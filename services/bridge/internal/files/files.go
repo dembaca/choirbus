@@ -193,6 +193,8 @@ type Handler struct {
 	// the copy ops waiting (copy.go), by agent and in all
 	waiting    map[string]int
 	waitingAll int
+	// the brief copy ops waiting, counted apart
+	briefWaiting int
 }
 
 // requestDeadline is the checks' and the kept parts' own short deadline.

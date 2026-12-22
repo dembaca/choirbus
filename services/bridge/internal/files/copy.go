@@ -13,9 +13,11 @@ package files
 // before the bridge restarted) answers that its result is no longer kept.
 //
 // A wait holds one of the request scaffold's workers, so at most
-// copyWaitersPerAgent waits per agent and copyWaiters in all run at once: a
-// copy that would wait beyond them answers pending at once, and the other
-// requests of every agent keep their workers.
+// copyWaitersPerAgent waits per agent and copyWaiters in all run at once, and
+// beside them copyBriefWaiters brief ones, which never take a wait of a post
+// with files: a copy that would wait beyond them answers pending at once (the
+// session asks a brief one again), and the other requests of every agent keep
+// their workers.
 
 import (
 	"context"
@@ -41,10 +43,12 @@ const copyBriefWait = 3 * time.Second
 const positionPoll = 500 * time.Millisecond
 
 // copyWaitersPerAgent and copyWaiters bound the copy ops that wait: one per
-// agent, two in all, of the scaffold's four workers.
+// agent, two in all, of the scaffold's four workers; copyBriefWaiters bounds
+// the brief ones beside them, so one worker is always free.
 const (
 	copyWaitersPerAgent = 1
 	copyWaiters         = 2
+	copyBriefWaiters    = 1
 )
 
 // errNotAgentMessage is the copy op's answer for another agent's message and
@@ -120,11 +124,12 @@ func (h *Handler) copyOf(ctx context.Context, agent string, p payload) ([]reques
 	if done {
 		return replies, err
 	}
-	if !h.takeWaiter(agent) {
+	release, ok := h.slot(agent, p.Brief)
+	if !ok {
 		h.log().Info("files: a copy answers pending at once, too many wait", "agent", agent, "channel", p.Channel)
 		return pending()
 	}
-	defer h.giveWaiter(agent)
+	defer release()
 	tick := time.NewTicker(positionPoll)
 	defer tick.Stop()
 	for {
@@ -162,6 +167,25 @@ func (h *Handler) settled(ctx context.Context, agent, home string, seq uint64) (
 		return true, nil, nil, errNotKept
 	}
 	return false, changed, nil, nil
+}
+
+// slot takes the wait a copy op needs, a brief one's apart from the others
+// (#1304), and returns how to give it back.
+func (h *Handler) slot(agent string, brief bool) (func(), bool) {
+	if !brief {
+		return func() { h.giveWaiter(agent) }, h.takeWaiter(agent)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.briefWaiting >= copyBriefWaiters {
+		return nil, false
+	}
+	h.briefWaiting++
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.briefWaiting--
+	}, true
 }
 
 // takeWaiter takes one of the copy waits; false when the agent, or all

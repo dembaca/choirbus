@@ -3508,6 +3508,16 @@ async def _ask_route(client: ChatPort, me: Any, kind: str,
     return out | {"route": "coordinator", "to": coord}
 
 
+def _link_word(out: Mapping[str, Any]) -> str:
+    """What the ask_posted event says of a queued ask's link into its thread that did not get
+    there (#1304): Mattermost has no copy, or the post was refused; else ""."""
+    if why := out.get("mirror_refused"):
+        return f" Its link into the thread is not in Mattermost ({why}): do not ask again."
+    if why := out.get("link_refused"):
+        return f" Its link into the thread was refused ({why}): do not ask again."
+    return ""
+
+
 # One queued ask is posted at a time in this process (RT-6.11 step 2): the
 # heartbeat and resolve_ask can both be on their way.
 _queue_post = asyncio.Lock()
@@ -3559,10 +3569,9 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
             target, head = e["who"], _headline(e["need"])[0]
     left = len(asks.queued(me.id, key))
     try:
-        _get_inbox().notify(askroute.POSTED, (
-            f"Your queued ask to {target} is posted (ask {out['ask']}): {head}. "
-            f"{left} more wait." if left else
-            f"Your queued ask to {target} is posted (ask {out['ask']}): {head}."))
+        said = f"Your queued ask to {target} is posted (ask {out['ask']}): {head}."
+        more = f" {left} more wait." if left else ""
+        _get_inbox().notify(askroute.POSTED, said + more + _link_word(out))
     except Exception as exc:  # noqa: BLE001 — the ask is out all the same
         log.info("ask %s: agent not told: %s", out["ask"], exc)
     return str(out["ask"])

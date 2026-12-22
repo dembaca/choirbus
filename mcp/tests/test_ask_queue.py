@@ -131,6 +131,20 @@ async def test_at_most_five_wait_per_target(bus):
 
 
 @pytest.mark.asyncio
+async def test_a_queued_asks_refused_link_is_in_the_event(bus, monkeypatch):
+    first = await _ask(need="Merge #61?")
+    await _ask(need="Archive #60?", context="Nothing uses it.")
+    real = server._post_ask
+
+    async def post_ask(*args, **kw):
+        return await real(*args, **kw) | {"mirror_refused": "post refused by Mattermost"}
+
+    monkeypatch.setattr(server, "_post_ask", post_ask)
+    await server.resolve_ask(first["ask"])
+    assert "not in Mattermost (post refused by Mattermost)" in bus.inbox.sent[0][1]
+
+
+@pytest.mark.asyncio
 async def test_resolve_ask_posts_the_next_at_once_and_tells_the_agent(bus):
     first = await _ask(need="Merge #61?")
     await _ask(need="Archive #60?", context="Nothing uses it.")

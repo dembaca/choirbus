@@ -497,9 +497,10 @@ Mattermost post (`mm_root`) that the bridge did not write, because its check fai
 or `the copy's result is no longer kept` (the home's reader passed it, the result is gone).
 The op waits up to 20 s for the result, or 3 s with the request's optional `"brief": true`, which a session
 sends for a reply without files; a bridge before 0.132.0 refuses that unknown key and is asked again without it.
-At most one copy op waits per agent and two in all; one beyond answers `pending` at once
+At most one copy op waits per agent and two in all, and one `brief` one beside them; one beyond answers
+`pending` at once, and a session that gets that for a reply asks again within its 4 s
 ([arc42 §6.33 step 5](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)). A bridge or a
-session before it ignores the key and carries or shows the post without its files.
+session before `files` ignores that key and carries or shows the post without its files.
 
 ## Over NATS: a permission prompt by DM
 

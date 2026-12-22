@@ -139,6 +139,26 @@ func TestABriefCopyWaitsBriefly(t *testing.T) {
 	}
 }
 
+// #1304: brief copy ops wait in a slot of their own, so replies never make a
+// post with files answer pending, and the other way round.
+func TestABriefCopyTakesNoWaitOfAPostWithFiles(t *testing.T) {
+	r, _, _ := copyRig(t)
+	release, ok := r.h.slot(agent, true)
+	if !ok {
+		t.Fatal("no brief wait")
+	}
+	defer release()
+	if _, again := r.h.slot("agent-b", true); again {
+		t.Fatal("a second brief wait")
+	}
+	for _, a := range []string{agent, "agent-b"} {
+		if !r.h.takeWaiter(a) {
+			t.Fatalf("%s: no wait for its files", a)
+		}
+		defer r.h.giveWaiter(a)
+	}
+}
+
 // Another agent's message and a channel the bridge does not mirror answer
 // alike.
 func TestTheCopyOfAnythingElseIsNotAMessageOfThatAgent(t *testing.T) {

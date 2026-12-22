@@ -4,6 +4,7 @@ Mattermost says so in the tool result (`mirror_refused`), instead of only the br
 says it answers files (piece 8); a written reply, a silent or away bridge change nothing."""
 from __future__ import annotations
 
+import json
 from types import MappingProxyType
 
 import pytest
@@ -30,7 +31,8 @@ async def test_a_refused_mirror_comes_back_to_the_agent(monkeypatch: pytest.Monk
     got = parse_post_id(post.id)  # type: ignore[attr-defined]
     assert got is not None
     assert script.asked == [("file", {"op": "copy", "channel": "home", "seq": got[1], "brief": True})]
-    assert script.timeouts == [natsfiles.MIRROR_SEC] and natsfiles.MIRROR_SEC <= 5
+    (timeout,) = script.timeouts
+    assert timeout == pytest.approx(natsfiles.MIRROR_SEC, abs=0.5) and natsfiles.MIRROR_SEC <= 5
     note = post.raw["file_copy"]  # type: ignore[attr-defined]
     assert note["mirror_refused"] == WHY and "do not post it again" in note["mirror_note"]
 
@@ -78,6 +80,46 @@ def test_an_asks_refused_link_is_said() -> None:
     plain: dict[str, object] = {}
     server._with_link_copy(plain, Post(message=""))
     assert plain == {}
+
+
+PENDING = {"post_id": "", "attached": [], "refused": [], "pending": True}
+REFUSED = {"post_id": "", "attached": [], "refused": [], "pending": False, "why": WHY}
+
+
+async def test_a_pending_given_at_once_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bridge's waits are taken by other replies: the reason comes with the next request."""
+    monkeypatch.setattr(natsfiles, "MIRROR_RETRY_SEC", 0.01)
+    post, script = await _reply(monkeypatch, Script(PENDING, PENDING, REFUSED))
+    assert len(script.asked) == 3 and all(p["brief"] for _, p in script.asked)
+    assert post.raw["file_copy"]["mirror_refused"] == WHY  # type: ignore[attr-defined]
+
+
+async def test_a_pending_after_the_wait_is_not_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(natsfiles, "AT_ONCE_SEC", 0.0)
+    post, script = await _reply(monkeypatch, Script(PENDING, REFUSED))
+    assert len(script.asked) == 1 and "file_copy" not in post.raw  # type: ignore[attr-defined]
+
+
+async def test_reply_in_thread_shows_the_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    _world(monkeypatch)
+    monkeypatch.setattr(natsfiles, "request", Script(REFUSED))
+    out = json.loads(await server.reply_in_thread(root_id=PERSON_POST, message="done", kind="DONE"))
+    assert out["mirror_refused"] == WHY and "do not post it again" in out["mirror_note"]
+
+
+async def test_ask_human_shows_its_refused_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    _world(monkeypatch)
+    monkeypatch.setattr(natsfiles, "request", Script(REFUSED))
+    out = json.loads(await server.ask_human(need="Merge #42?", decision="merge #42", human="dembaca",
+                                            root_id=PERSON_POST))
+    assert out["linked_in"] == PERSON_POST
+    assert out["mirror_refused"] == WHY and "do not ask again" in out["mirror_note"]
+
+
+def test_a_queued_asks_event_says_its_link_did_not_get_there() -> None:
+    assert WHY in server._link_word({"mirror_refused": WHY})
+    assert "no such root" in server._link_word({"link_refused": "no such root"})
+    assert server._link_word({"linked_in": PERSON_POST}) == ""
 
 
 async def test_without_the_bridges_files_signal_nothing_is_asked(monkeypatch: pytest.MonkeyPatch) -> None:

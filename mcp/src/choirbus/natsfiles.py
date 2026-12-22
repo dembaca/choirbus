@@ -30,10 +30,12 @@ touches nothing: the flags say "agent", "trusted" or "data", never "peer".
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import logging
 import re
+import time
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from . import files
@@ -133,6 +135,10 @@ NOT_KEPT_NOTE = "the bridge handled the post; what became of it and its files is
 # A reply without files asks only whether it was written (#1304): the bridge waits 3 s for a
 # brief copy op, the request a little longer.
 MIRROR_SEC = 4.0
+# A ``pending`` answered within AT_ONCE_SEC is the bridge's waits being taken (another reply's
+# or agent's), not a result still to come: ask again after MIRROR_RETRY_SEC, inside MIRROR_SEC.
+AT_ONCE_SEC = 1.0
+MIRROR_RETRY_SEC = 0.6
 NO_REASON = "the bridge wrote no post for it and gave no reason"
 MIRROR_NOTE = ("the reply is on the bus but the bridge did not write it to Mattermost, so people "
                "there do not see it: do not post it again")
@@ -208,21 +214,34 @@ async def copy_reply(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> di
     return _files_result(answer, ids) | _unwritten_note(answer)
 
 
+def _asked_too_soon(answer: Any, asked: float, deadline: float) -> bool:
+    """Whether ``answer`` is a ``pending`` given at once, with time left to ask again."""
+    now = time.monotonic()
+    return (isinstance(answer, Mapping) and answer.get("pending") is True
+            and now - asked < AT_ONCE_SEC and deadline - now > MIRROR_RETRY_SEC)
+
+
 async def mirror_refusal(bus: NatsBus, channel: str, seq: int) -> dict[str, str]:
     """What to show beside the agent's own reply `seq` in `channel`, a reply without files
     naming a Mattermost post: ``mirror_refused`` and ``mirror_note`` when the bridge did not
     write it (#1304, ``unwritten``); empty for a written reply or an answer still pending.
-    Asks with ``brief``; a bridge before it refuses the unknown key and is asked without.
-    Raises ``RequestError`` when the bridge is away or answers an error (also ``NOT_KEPT``:
+    Asks with ``brief``; a bridge before it refuses the unknown key and is asked without. A
+    ``pending`` answered at once is asked again (``AT_ONCE_SEC``). Raises ``RequestError`` when the bridge is away or answers an error (also ``NOT_KEPT``:
     the outcome is unknown)."""
-    payload = {"op": "copy", "channel": channel, "seq": seq}
-    try:
-        answer = await request(bus, "file", payload | {"brief": True}, timeout=MIRROR_SEC)
-    except RequestError as exc:
-        if 'unknown field "brief"' not in str(exc):
-            raise
-        answer = await request(bus, "file", payload, timeout=MIRROR_SEC)
-    return _unwritten_note(answer)
+    payload: dict[str, Any] = {"op": "copy", "channel": channel, "seq": seq, "brief": True}
+    deadline = time.monotonic() + MIRROR_SEC
+    while True:
+        asked = time.monotonic()
+        try:
+            answer = await request(bus, "file", dict(payload), timeout=deadline - asked)
+        except RequestError as exc:
+            if "brief" not in payload or 'unknown field "brief"' not in str(exc):
+                raise
+            del payload["brief"]
+            continue
+        if not _asked_too_soon(answer, asked, deadline):
+            return _unwritten_note(answer)
+        await asyncio.sleep(MIRROR_RETRY_SEC)
 
 
 def _part_data(part: Any) -> bytes:
