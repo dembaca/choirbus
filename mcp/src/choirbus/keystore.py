@@ -158,7 +158,9 @@ def _claim_shared(store: KeyStore, entry: str) -> bool:
     """Whether this installation (`entry`) may take the shared seed over: NKEY_SEED_TAKEN, read and
     written under its own lock, names it, or names nobody and is written with it now (#1334). A busy
     lock (#1271) or a failed write takes nothing: the installation makes its own key, so two first
-    starts at once never both take it."""
+    starts at once never both take it. Neither does a store with `NKEY_SEEDS` and no mark: a host of
+    0.131.0's code from before the mark (a `dev` host) gave an installation its own entry there,
+    which may hold the shared seed already; 0.130.0 never writes NKEY_SEEDS."""
     try:
         handle = _seed_lock(store, NKEY_SEED_TAKEN)
     except SeedLockBusy as exc:
@@ -168,6 +170,8 @@ def _claim_shared(store: KeyStore, entry: str) -> bool:
         taken = store.load(NKEY_SEED_TAKEN)
         if taken is not None:
             return taken == entry
+        if store.load(NKEY_SEEDS) is not None:
+            return False
         store.save(NKEY_SEED_TAKEN, entry)
         return True
     except (KeyStoreError, OSError) as exc:

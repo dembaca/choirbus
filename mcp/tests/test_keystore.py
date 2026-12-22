@@ -1177,3 +1177,15 @@ def test_two_first_starts_at_once_take_the_shared_seed_once(tmp_path):
     for t in threads:
         t.join()
     assert sorted(v == "SSHARED" for v in got.values()) == [False, True]
+
+
+def test_a_store_where_a_dev_host_gave_an_installation_its_own_key_gives_nobody_the_shared_one(tmp_path):
+    """#1334, the review: a host that ran 0.131.0's code before the mark took the shared seed into A's
+    own entry and wrote NKEY_SEEDS, with no mark: B makes a new key, A keeps its own."""
+    s = keystore.HostFile(tmp_path / "login")
+    s.save(keystore.NKEY_SEED, "SSHARED")
+    s.save("nkey_seed_a", "SSHARED")
+    s.save(keystore.NKEY_SEEDS, "1")
+    assert _start(s, "nkey_seed_b") != "SSHARED"
+    assert _start(s, "nkey_seed_a") == "SSHARED"
+    assert s.load(keystore.NKEY_SEED_TAKEN) is None

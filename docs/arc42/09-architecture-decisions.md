@@ -8093,7 +8093,7 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    0.131.0): the shared seed goes to the first installation that starts, at most, and to none after
    a rotate at any installation. The mark `nkey_seed_taken` beside it names the installation that
    took it (its own entry's name) or holds `rotated`; it is read and written under its own lock, and
-   a start that finds that lock busy past the 5 s, or cannot write the mark, takes nothing. Every
+   a start that finds that lock busy past the 5 s, or cannot write the mark, takes nothing, and so does one on a store with `nkey_seeds` and no mark (a host that ran 0.131.0's code before the mark gave an installation an entry of its own, which may hold the shared seed already; 0.130.0 never writes `nkey_seeds`). Every
    further installation makes a key of its own and asks for one login approval. *Why:* with the
    takeover once per installation a rotate at one console left exactly that key for a console not
    started since, and two installations with one key, owner and session nonce had one NATS name,
