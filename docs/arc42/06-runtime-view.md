@@ -3076,7 +3076,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 
 | Step | Failure | System Response |
 |------|---------|----------------|
-| 1 | No `jq` on the host, or the hook ran out of time | The prompt goes on to the command file, which tells the model to run nothing and to point to `choirbus-info.sh` |
+| 1 | No `jq` on the host, or the hook ran out of time | The prompt goes on to the command file, which tells the model to run nothing and to point to the command typed again in full and to `/choirbus:join`, never to a script (0.131.0; before, to `choirbus-info.sh`) |
 | 2 | An argument other than the three words | Exit 2 with the usage line |
 | 2 | The roster is not readable | `Roster not read: <cause>`; the other lines still print |
 | 3 | No server answers | Exit 3 with the cause line (step 3) |

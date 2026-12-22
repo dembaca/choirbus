@@ -10,5 +10,7 @@ out of time, or the command was typed without the plugin's name (`/roster`), whi
 not take: it answers only `/choirbus:roster` typed in full.
 
 Run nothing: no tool, no script. Tell the person in one sentence that `/choirbus:roster` got no
-answer from the bus here (typed as `/roster`, it should be typed in full), and that they can run
-`choirbus-info.sh roster` in their own shell, from the folder `cli/` beside this plugin.
+answer from the bus here (typed as `/roster`, it should be typed in full), and that they can type `/choirbus:roster`
+again in full; if it stays unanswered, `/choirbus:join` says why the bus does not answer (no
+`jq` on the host, or the server not there: reconnect it in `/mcp`). Never point them to a
+script or a shell.
