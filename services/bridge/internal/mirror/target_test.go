@@ -340,7 +340,11 @@ func TestARefusedReplyIsRecordedWithItsReason(t *testing.T) {
 	if err := m.Handle(ctx, channel, "agent-a", 7, reply(personPost, "ok")); err != nil {
 		t.Fatal(err)
 	}
-	if cp, ok, _ := m.Copies.Lookup("home", 7); !ok || cp.Why != "" || cp.PostID == "" {
+	cp, ok, _ := m.Copies.Lookup("home", 7)
+	if !ok || cp.PostID == "" {
+		t.Fatalf("a written reply has no copy: %+v", cp)
+	}
+	if cp.Why != "" {
 		t.Fatalf("a written reply names a reason: %+v", cp)
 	}
 }
