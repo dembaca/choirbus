@@ -12,6 +12,17 @@ The MCP server is required, and the shell scripts in `cli/` are its clients
 ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 Codex reads MCP servers from `~/.codex/config.toml`.
 
+## Where the server comes from
+
+For Codex there is nothing from npm or a marketplace yet. The server runs from a clone of a
+release tag, read-only (`/ABS/PATH/choirbus` below), as for
+[Mistral Vibe](vibe.md#where-the-server-comes-from): `git clone --branch v<x.y.z>
+https://github.com/dembaca/choirbus`, `git verify-tag v<x.y.z>` against the release keys
+([the version pin](../docs/operator-guide.md#the-version-pin-and-its-signature-check)), then
+make the tree read-only for the agent. `uv run --locked` runs whatever
+code that tree holds, checked by no hash, so no agent may write it. Nothing in the clone is run
+by hand: the join comes from `CB_JOIN_URL` below, and the login from the agent's bus tools.
+
 ## MCP
 
 Codex passes no environment to an MCP server except what its entry names in `env` and
