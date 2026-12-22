@@ -718,7 +718,7 @@ class Login:
     async def _refresh_kept(self, human: str) -> str:
         """After `rotate` (RT-6.34 step 10): the login lives in this process's memory only. The
         kept refresh token is refreshed and its successor kept in memory, never stored; without
-        one, or when Keycloak no longer takes it (the rotation revoked it), no new approval starts,
+        one, or when Keycloak no longer takes it (it ran out, or its session was ended), no new approval starts,
         since it would bind a new login to the old key: the error says to restart."""
         if self._kept:
             try:
@@ -1476,7 +1476,7 @@ class Login:
             lock = self._file_lock(self._entry(human), ROTATE_LOCK_WAIT_SEC) if human else contextlib.nullcontext()
             async with lock:
                 self._rotate_at.append(now)  # counted once a removal is attempted
-                _, failed = await self._remove_held(human)
+                failed = await self._remove_held(human)
         except LoginError as exc:  # the lock held by another process (an approval waiting)
             log.warning("rotate: %s", exc)
             return ROTATE_BUSY
@@ -1484,14 +1484,14 @@ class Login:
             return ROTATE_FAILED
         return ROTATED
 
-    async def _remove_held(self, human: str) -> tuple[str | None, int]:
-        """Under the entry's lock: the stored refresh token, read before it goes, and how many
-        removals the stores refused. From now on the login lives in memory; a login already kept
-        there (an earlier rotation) stays, it may still be good."""
-        stored = await self._io(self._stored_refresh, human) if human else None
+    async def _remove_held(self, human: str) -> int:
+        """Under the entry's lock: the stored refresh token is read before it goes and kept in memory,
+        then removed; how many removals the stores refused. A login already kept there (an earlier
+        rotation) stays, it may still be good."""
         if self._kept is None:
+            stored = await self._io(self._stored_refresh, human) if human else None
             self._kept = stored or ""
-        return stored, await self._io(self._remove_login, human)
+        return await self._io(self._remove_login, human)
 
     def _remove_login(self, human: str) -> int:
         """This installation's seed marked rotated, the person's refresh entry out of the store and
@@ -1524,7 +1524,7 @@ class Login:
         if self._again_task is not None:
             self._again_task.cancel()
             self._again_task = None
-        for task in list(self._rotate_tasks):  # a rotation's store work or revocation still running
+        for task in list(self._rotate_tasks):  # a rotation's store work still running
             task.cancel()
 
     def carries(self, text: str) -> bool:
