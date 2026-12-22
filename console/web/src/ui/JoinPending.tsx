@@ -51,16 +51,18 @@ export function JoinHint({ count, onShow }: { count: number; onShow: () => void 
 /**
  * The logins that wait for the person (ADR-040 point 3.3): what each host announced, never a
  * link or a code. "Sign in" opens the console's own login page for devices; the code comes from
- * the person's terminal. The one poll of the app, on every view (the top bar's badge needs it):
+ * the person's terminal. The one poll of the app, on every view (the top bar's badge needs it)
+ * while `on` (the person has those views):
  * null when the console has no route or the read failed.
  */
-export function useJoinPending(api: ConsoleApi): { waiting: Waiting | null; count: number; now: number } {
+export function useJoinPending(api: ConsoleApi, on: boolean): { waiting: Waiting | null; count: number; now: number } {
   const [waiting, setWaiting] = useState<Waiting | null>(null)
   const now = useNow(POLL_MS)
   useEffect(() => {
+    if (!on) return
     let live = true
     api.joinPending().then((w) => { if (live) setWaiting(w) }).catch(() => { if (live) setWaiting(null) })
     return () => { live = false }
-  }, [api, now])
+  }, [api, on, now])
   return { waiting, count: waiting?.entries.length ?? 0, now }
 }

@@ -62,7 +62,7 @@ describe("the Agents page's line and the folded rail's box", () => {
     expect(hint).toContain(">Show on Asks</button>")
     const rail = renderToStaticMarkup(<JoinRail count={2} onShow={() => {}} />)
     expect(rail).toContain('class="rail rail--hot rail--joins"')
-    expect(rail).toContain('title="2 agents wait to join" aria-label="2 agents wait to join">+2</button>')
+    expect(rail).toContain('title="2 agents wait to join" aria-label="2 agents wait to join">+2<span class="rail__label sr-only"> to join</span></button>')
   })
   it("go where they are told on a click", () => {
     const show = () => {}

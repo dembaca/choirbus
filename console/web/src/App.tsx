@@ -265,7 +265,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   }, [api])
   usePolled(readsOn, loadPrompts, 30_000)
   // the logins that wait (ADR-040 point 3.3): one poll, on every view
-  const joins = useJoinPending(api)
+  const joins = useJoinPending(api, readsOn)
   const { seeNotice, seeAllNotices } = useNoticeSeen(api, fail, loadNotices, setNotices)
   // The per-agent numbers (#201, `GET /v1/agent-stats`): rows of own or
   // trusted agents only, read every 30 s like the asks; null until the first

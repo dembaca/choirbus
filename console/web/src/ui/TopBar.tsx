@@ -140,7 +140,7 @@ export function endSessionKeys(e: { preventDefault: () => void; currentTarget: H
 export function badgeTitle(openAsks: number, forMe: number, warnings: number, joins = 0): string {
   let title = forMe > 0 ? `${openAsks} open, ${forMe} for you` : `${openAsks} open`
   if (warnings > 0) title += `; ${warnings} ${warnings === 1 ? "warning" : "warnings"} about your login key`
-  if (joins > 0) title += `, ${headline(joins)}`
+  if (joins > 0) title += `${warnings > 0 ? ";" : ","} ${headline(joins)}`
   return title
 }
 

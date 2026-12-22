@@ -1,6 +1,6 @@
 /* The logins that wait for the person, at the top of the Asks page (ADR-040 point 3.3),
    and the one line about them on the Agents page. */
-.joinpending { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; margin-bottom: 12px;
+.joinpending { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
   border: 1px solid var(--border, currentColor); border-radius: var(--radius); background: var(--surface-2); }
 .joinpending__head { margin: 0; font-size: 15px; font-weight: 600; }
 .joinpending__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

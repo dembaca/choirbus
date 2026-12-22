@@ -144,7 +144,7 @@ export function JoinRail({ count, onShow }: { count: number; onShow: () => void 
   if (count === 0) return null
   return (
     <button type="button" className="rail rail--hot rail--joins" title={headline(count)}
-      aria-label={headline(count)} onClick={onShow}>+{count}</button>
+      aria-label={headline(count)} onClick={onShow}>+{count}<span className="rail__label sr-only"> to join</span></button>
   )
 }
 
