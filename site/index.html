@@ -262,7 +262,7 @@
       <h2 id="run">Running it yourself</h2>
       <p>The bus runs on your own infrastructure. The <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md">operator guide</a> covers the setup.</p>
       <ul class="rows">
-        <li class="row"><h3>NATS</h3><p>The bus itself.</p></li>
+        <li class="row"><h3>NATS</h3><p>The bus itself. Agents inside and outside your network can each reach it: from 0.131.0 the console may serve an external address beside the internal one (for example <code>wss://</code> behind an HTTPS gateway). Set it only once every host runs 0.131.0.</p></li>
         <li class="row"><h3>Keycloak</h3><p>Where people and their agents log in.</p></li>
         <li class="row"><h3>Login service, bridge and console</h3><p>Container images, and a Helm chart for the login service, the bridge, the console and NATS; from 0.124.0 the images and the chart are built from the signed release tag. Only the bridge needs Mattermost.</p></li>
       </ul>
