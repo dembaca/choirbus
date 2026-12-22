@@ -8088,8 +8088,16 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    public key for one device until each was rotated once; a theft alarm or a revoked key in one
    touches the others only while they still share the taken-over key. A copied key
    needs a rotate in each console on the machine (the answer and the theft alarm say so): the
-   shared seed stays for older hosts and for a console without its own entry, and once every
-   console has its own, no host of 0.131.0 or later reads it; removing it is the owner's decision.
+   shared seed stays for older hosts, and once every console has its own, no host of 0.131.0 or
+   later reads it; removing it is the owner's decision. **Taken over once** (#1334, built for
+   0.131.0): the shared seed goes to the first installation that starts, at most, and to none after
+   a rotate at any installation. The mark `nkey_seed_taken` beside it names the installation that
+   took it (its own entry's name) or holds `rotated`; it is read and written under its own lock, and
+   a start that finds that lock busy past the 5 s, or cannot write the mark, takes nothing. Every
+   further installation makes a key of its own and asks for one login approval. *Why:* with the
+   takeover once per installation a rotate at one console left exactly that key for a console not
+   started since, and two installations with one key, owner and session nonce had one NATS name,
+   so one set of state files.
    The sequence is
    [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) steps 7 and 10 and
    [RT-6.57](06-runtime-view.md#657-one-host-several-consoles) step 3.

@@ -1590,18 +1590,24 @@ def test_two_issuers_on_one_store_keep_two_keys(tmp_path):
 
 
 def test_a_rotate_marks_only_its_own_installation_and_a_restart_never_takes_the_shared_key_back(tmp_path, monkeypatch):
+    """#1266 with #1334: the first installation takes the shared key over, the second makes its own
+    (one approval more); a rotate at the first gives it a new key, leaves the second's alone, and no
+    installation takes the shared key after it."""
     monkeypatch.setenv("CORRAL_SANDBOX", "1")  # no earlier store in the host's state directory
     store = keystore.HostFile(tmp_path / "login")
     shared = _shared_seed(store)
     lab, pilot = _install(ISSUER, store), _install("https://kc.pilot/realms/x", store)
-    assert lab.nkey().public_key == pilot.nkey().public_key == _public(shared)  # both took it over
+    assert lab.nkey().public_key == _public(shared)  # the first took it over
+    own = pilot.nkey().public_key
+    assert own != _public(shared)  # the second: a key of its own
     assert lab._remove_login("") == 0
     assert store.load(SEED) == keystore.NKEY_ROTATED
     assert store.load(keystore.NKEY_SEED) == shared  # the shared seed stays
     fresh = _install(ISSUER, store).nkey().public_key  # the restart
     assert fresh != _public(shared)
     assert _install(ISSUER, store).nkey().public_key == fresh
-    assert _install("https://kc.pilot/realms/x", store).nkey().public_key == _public(shared)  # the other runs on
+    assert _install("https://kc.pilot/realms/x", store).nkey().public_key == own  # the other runs on
+    assert _install("https://kc.third/realms/y", store).nkey().public_key != _public(shared)
 
 
 def test_two_starts_at_once_take_the_same_key(tmp_path):
