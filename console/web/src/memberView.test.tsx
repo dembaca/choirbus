@@ -75,6 +75,8 @@ describe("a member answers her own asks (#1341)", () => {
     const html = read({ forMe: true }, "none")
     expect(html).not.toContain('aria-label="Answer"')
     expect(html).toContain("answer it in the chat or in the agent&#x27;s terminal")
+    // another person's ask says whose it is, without the right too
+    expect(read({ forMe: false, mayAnswer: false, human: "ann" }, "none")).toContain("This ask is ann&#x27;s to answer")
   })
 })
 

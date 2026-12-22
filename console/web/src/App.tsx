@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { keepAnchor, useAnchorWait } from "./anchorWait"
+import { keepAnchor, useAnchorWait, useAnswerRightWait } from "./anchorWait"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
 } from "./api/types"
@@ -239,6 +239,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // page's key panes, "Your signing keys") appear without a reload (RT-6.43 step 2); afterwards
   // today's "not known yet" line stays.
   useAnchorWait(api, me, setMe)
+  useAnswerRightWait(api, me, setMe)
 
   // Asks change at turn ends; asking every 30 s is faster than that.
   const fail = useCallback((what: string, error: unknown) => {

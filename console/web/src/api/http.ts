@@ -17,7 +17,7 @@
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
   GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
-  AnswerChoice, AnswerSent, KeysView,
+  AnswerChoice, AnswerSent, KeysView, Operator,
 } from "./types"
 import { AnswerRefused, KeysRefused, TrustRefused } from "./types"
 
@@ -101,6 +101,16 @@ export interface WireMe {
   member_answers?: string
   homes?: boolean
   join?: JoinInfo | null
+}
+
+/** What `/v1/me` says of a member's view (ADR-035, #1341), each field only as a value this page
+ * knows. */
+function memberFields(me: { member_view?: boolean; member_answers?: string }): Partial<Operator> {
+  const answers = me.member_answers
+  return {
+    ...(me.member_view === true ? { memberView: true } : {}),
+    ...(answers === "yes" || answers === "none" ? { memberAnswers: answers } : {}),
+  }
 }
 
 interface WireThread {
@@ -308,9 +318,7 @@ export function httpApi(base: string): ConsoleApi {
           ? { freshLogin: me.fresh_login } : {}),
         ...(typeof me.anchor === "string" && me.anchor !== "" ? { anchor: me.anchor } : {}),
         ...(typeof me.operator === "boolean" ? { operator: me.operator } : {}),
-        ...(me.member_view === true ? { memberView: true } : {}),
-        ...(me.member_answers === "yes" || me.member_answers === "none"
-          ? { memberAnswers: me.member_answers } : {}),
+        ...memberFields(me),
         ...(typeof me.homes === "boolean" ? { homes: me.homes } : {}),
         ...(me.join === undefined ? {} : { join: me.join }),
       }

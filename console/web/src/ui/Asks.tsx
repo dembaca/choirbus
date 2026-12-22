@@ -495,7 +495,7 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
           login={login} onLoginStale={onLoginStale} threads={onThread !== null} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>}
-        <ReaderNote reads={onThread === null} mine={mine} member={memberAnswers} human={ask.human} />
+        <ReaderNote reads={onThread === null} mine={mine} member={memberAnswers} ask={ask} />
       </div>
       <ChatButton ask={ask} fresh={fresh} onThread={onThread} />
     </div>
@@ -508,20 +508,23 @@ function mayType(ask: Ask, threads: boolean, member: MemberAnswers | undefined):
   return (threads || member === "yes") && (ask.forMe === true || ask.mayAnswer === true)
 }
 
-/** What a member reads under an ask without an answer box (#1341): the chat counts while she
- * has no key, the agent's terminal always. */
-const MEMBER_NOTE: Record<MemberAnswers, (human: string | null | undefined) => string> = {
-  yes: (human) => `This ask is ${human ? `${human}'s` : "not yours"} to answer; you read it.`,
-  none: () => "You cannot answer here: answer it in the chat or in the agent's terminal.",
+/** What a member reads under an ask of hers without an answer box (#1341): the chat counts
+ * while she has no key, the agent's terminal always. */
+const NOT_HERE = "You cannot answer here: answer it in the chat or in the agent's terminal."
+
+/** A member's line: whose the ask is, or why her own cannot be answered here. */
+function memberNote(ask: Ask): string {
+  if (ask.forMe === true || ask.mayAnswer === true) return NOT_HERE
+  return `This ask is ${ask.human ? `${ask.human}'s` : "not yours"} to answer; you read it.`
 }
 
 /** Under an unfolded ask without an answer box: whom it is for, or for a member why not here. */
-function ReaderNote({ reads, mine, member, human }: {
-  reads: boolean; mine: boolean; member?: MemberAnswers; human?: string | null
+function ReaderNote({ reads, mine, member, ask }: {
+  reads: boolean; mine: boolean; member?: MemberAnswers; ask: Ask
 }) {
   if (mine) return null
   if (!reads) return <p className="muted">This ask is not meant for you; you read it.</p>
-  return <p className="muted">{member ? MEMBER_NOTE[member](human)
+  return <p className="muted">{member ? memberNote(ask)
     : "You read this ask here; answer it in the chat, where its agent posted it."}</p>
 }
 

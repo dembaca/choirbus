@@ -8,7 +8,7 @@ vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>()
   return { ...actual, useEffect: (fn: () => void | (() => void)) => { effects.push(fn) } }
 })
-const { useAnchorWait } = await import("./anchorWait")
+const { useAnchorWait, useAnswerRightWait } = await import("./anchorWait")
 
 const who = (over: Partial<Operator> = {}): Operator => ({ username: "ann", displayName: "ann", groups: [],
   build: { version: null, revision: null }, ...over })
@@ -50,5 +50,36 @@ describe("useAnchorWait", () => {
   it("asks no more once the page closed", async () => {
     vi.useFakeTimers()
     expect(await reads(who({ operator: true }), 60_000, true)).toBe(0)
+  })
+})
+
+describe("useAnswerRightWait (#1341)", () => {
+  /** The values of `memberAnswers` the page holds after `ms`, the server saying `later`. */
+  async function held(me: Operator, later: Operator["memberAnswers"], ms: number) {
+    let asked = 0
+    let now: Operator | null = me
+    const api = { me: async () => { asked++; return who({ memberAnswers: later }) } }
+    effects.length = 0
+    const Probe = () => {
+      useAnswerRightWait(api, me, (u) => { now = typeof u === "function" ? u(now) : u })
+      return null
+    }
+    renderToStaticMarkup(<Probe />)
+    const stops = effects.map((e) => e())
+    await vi.advanceTimersByTimeAsync(ms)
+    stops.forEach((stop) => { if (typeof stop === "function") stop() })
+    await vi.advanceTimersByTimeAsync(ms)
+    return { asked, right: (now as Operator | null)?.memberAnswers }
+  }
+
+  it("asks a member without the right every 30 s and takes the right when it comes", async () => {
+    vi.useFakeTimers()
+    expect(await held(who({ memberAnswers: "none" }), "yes", 65_000)).toEqual({ asked: 2, right: "yes" })
+  })
+
+  it("does not ask a member who has it, nor an operator", async () => {
+    vi.useFakeTimers()
+    expect(await held(who({ memberAnswers: "yes" }), "none", 65_000)).toEqual({ asked: 0, right: "yes" })
+    expect((await held(who({ operator: true }), "yes", 65_000)).asked).toBe(0)
   })
 })
