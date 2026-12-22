@@ -3055,8 +3055,7 @@ async def reply_in_thread(
 
     to="all" and kind as for post_message. While you hold the coordinator
     crown a reply in your home or a DM starts with 👑. props, files: as for post_message.
-    mirror_refused: your reply to a person's post is on the bus, but the bridge did not write
-    it to Mattermost (the reason); do not post it again.
+    mirror_refused: your reply is not in Mattermost; do not repost.
 
     channel_id: the id, or the ~name of your home, a guest channel or the lobby
     """
