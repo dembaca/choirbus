@@ -1348,6 +1348,15 @@ def _modern(ctx: Any) -> bool:
     return isinstance(version, str) and version >= jointool.PROTOCOL
 
 
+def _naming_envelope(ctx: Any, params: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The envelope a request names the client by (2026-07-28): its own, or an empty one for the
+    first request there that carries none (the name unknown); None where nothing names it."""
+    meta = _envelope(params)
+    if meta is None and not _client_named and _modern(ctx):
+        return {}
+    return meta
+
+
 async def _note_client(ctx: Any, call_next: Any) -> Any:
     """The harness's name, for the stats (RT-6.9) and the join (RT-6.51 step 5): from the
     initialize handshake, and once initialized its workspace from roots/list (RT-6.17 step 2).
@@ -1364,8 +1373,7 @@ async def _note_client(ctx: Any, call_next: Any) -> Any:
         elif ctx.method == "notifications/initialized":
             _learn_roots_soon(ctx.session)
             _handshake_done = True
-        elif (meta := _envelope(params)) is not None or (not _client_named and _modern(ctx)):
-            meta = meta or {}
+        elif (meta := _naming_envelope(ctx, params)) is not None:
             _take_name(_client_name(meta.get(CLIENT_INFO_META_KEY)), meta.get(PROTOCOL_VERSION_META_KEY),
                        meta.get(CLIENT_CAPABILITIES_META_KEY), once=True)
             _handshake_done = True

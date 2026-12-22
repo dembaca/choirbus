@@ -185,17 +185,28 @@ async def _ask(call: Round, key: str, flow: codeflow.Flow, task: asyncio.Task[st
     """The dialog: from PROTOCOL in the tool's result, before it as the server's own request,
     whose answer is round 2 at once (#1302)."""
     if _before(call.protocol, PROTOCOL) and call.elicit is not None:
-        try:
-            answer = await call.elicit(_message(), flow.url, key)
-        except Exception as exc:  # noqa: BLE001 - no back channel, a refused request: no dialog, the kind only
-            log.warning("login: the sign-in dialog was not shown (%s)", type(exc).__name__)
-            if not (flow.done or task.done()):
-                flow.close()
-                task.cancel()
-            return NO_DIALOG.format(why=f"the client did not show it ({type(exc).__name__})")
-        return await _finish(flow, task, answer)
+        return await _ask_itself(call.elicit, key, flow, task)
     ask = ElicitRequest(params=ElicitRequestURLParams(message=_message(), url=flow.url, elicitation_id=key))
     return InputRequiredResult(input_requests={KEY: ask}, request_state=key)
+
+
+async def _ask_itself(elicit: Callable[[str, str, str], Awaitable[Any]], key: str, flow: codeflow.Flow,
+                      task: asyncio.Task[str]) -> str:
+    """Before PROTOCOL: the dialog as the server's own request; its answer is round 2 at once."""
+    try:
+        answer = await elicit(_message(), flow.url, key)
+    except Exception as exc:  # noqa: BLE001 - no back channel, a refused request: no dialog, the kind only
+        log.warning("login: the sign-in dialog was not shown (%s)", type(exc).__name__)
+        _end(flow, task)
+        return NO_DIALOG.format(why=f"the client did not show it ({type(exc).__name__})")
+    return await _finish(flow, task, answer)
+
+
+def _end(flow: codeflow.Flow, task: asyncio.Task[str]) -> None:
+    """Close a sign-in whose redirect has not come: the listener and its waiting task."""
+    if not (flow.done or task.done()):
+        flow.close()
+        task.cancel()
 
 
 async def _open(call: Round, running: login.Login) -> str | InputRequiredResult:
@@ -218,10 +229,8 @@ async def _open(call: Round, running: login.Login) -> str | InputRequiredResult:
 async def _finish(flow: codeflow.Flow, task: asyncio.Task[str], answer: Any) -> str:
     """Round 2: the person's answer; on "accept" the sign-in's outcome once it is there. A decline
     after the redirect came does not stop the sign-in under way."""
-    under_way = flow.done or task.done()
-    if _action(answer) != "accept" and not under_way:
-        flow.close()
-        task.cancel()
+    if _action(answer) != "accept" and not (flow.done or task.done()):
+        _end(flow, task)
         return DECLINED
     if task.cancelled():  # a second answer after a decline
         return DECLINED
