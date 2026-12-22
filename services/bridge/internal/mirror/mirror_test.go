@@ -80,6 +80,14 @@ func (f *fakeStore) Post(_ context.Context, _ string, seq uint64) (Post, bool, e
 	p, ok := f.posts[seq]
 	return p, ok, nil
 }
+func (f *fakeStore) Seq(_ context.Context, _ string, post string) (uint64, bool, error) {
+	for seq, p := range f.posts {
+		if p.ID == post && !p.Reaction {
+			return seq, true, nil
+		}
+	}
+	return 0, false, nil
+}
 func (f *fakeStore) Save(_ context.Context, _ string, seq uint64, p Post) error {
 	f.posts[seq] = p
 	f.pos = seq

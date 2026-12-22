@@ -81,6 +81,9 @@ type Sink interface {
 type Store interface {
 	Position(ctx context.Context, home string) (uint64, bool, error)
 	Post(ctx context.Context, home string, seq uint64) (Post, bool, error)
+	// Seq is the way back: the stream sequence of the message a Mattermost post of
+	// this home mirrors or carries (target.go: a bot's post that is the bridge's own copy).
+	Seq(ctx context.Context, home, post string) (uint64, bool, error)
 	// Save remembers a mirror and moves the home's position. A message that
 	// became a post also gets the way back from the post to its sequence; a
 	// Post with Reaction set gets none, so a reaction never replaces the way

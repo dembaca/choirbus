@@ -81,7 +81,34 @@ func (m *Mirror) target(ctx context.Context, channelID, sender, linked, id strin
 	case t.Webhook:
 		return refuse("a webhook's post")
 	case t.AuthorBot && (linked == "" || !strings.EqualFold(t.AuthorName, linked)):
-		return refuse("a bot's post, not the sender's own")
+		own, err := m.ownCopy(ctx, sender, t.ID)
+		if err != nil {
+			return Target{}, false, err
+		}
+		if !own {
+			return refuse("a bot's post, not the sender's own and not a copy of this home's")
+		}
 	}
 	return t, true, nil
+}
+
+// ownCopy says whether the Mattermost post `id` is this bridge's own copy of a
+// message of this home (#1304): the store's way back from the post to its
+// sequence names one, and that sequence's entry names the post again. A new
+// agent of the same person can then continue a thread whose root an earlier
+// agent's bot wrote; on NATS every agent of the home may answer that message
+// (`root`), so the check protects nothing there. A prop on the post proves
+// nothing, the bridge's own record does. An ask of another agent stays refused:
+// its thread is where a person answers it (ask.go). A failed read is returned,
+// so the message is tried again.
+func (m *Mirror) ownCopy(ctx context.Context, sender, id string) (bool, error) {
+	seq, ok, err := m.Store.Seq(ctx, m.Home, id)
+	if err != nil || !ok {
+		return false, err
+	}
+	p, ok, err := m.Store.Post(ctx, m.Home, seq)
+	if err != nil || !ok || p.ID != id || p.Reaction {
+		return false, err
+	}
+	return p.Asker == "" || p.Asker == sender, nil
 }
