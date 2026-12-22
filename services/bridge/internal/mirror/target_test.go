@@ -237,3 +237,81 @@ func TestAReplyToAPersonsReplyChecksTheThreadsRoot(t *testing.T) {
 		t.Fatalf("a failed read of the root must be retried: %v %+v", err, sink.posts)
 	}
 }
+
+const copyPost = "cccccccccccccccccccccccccc" // the bridge's own copy of agent-b's earlier post
+
+// #1304: a new agent continues a thread whose root an earlier agent's bot wrote,
+// as long as that root is the bridge's own copy of a message of this home: on
+// NATS every agent of the home may answer it. A person's reply in that thread
+// passes by its root.
+func TestAReplyInAThreadOfThisHomesOwnCopyIsWritten(t *testing.T) {
+	m, sink, st, tg, _ := targetMirror(t)
+	st.posts[3] = Post{ID: copyPost}
+	tg.posts[copyPost] = Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}
+	tg.posts[personNote] = Target{ID: personNote, ChannelID: "chan", RootID: copyPost, AuthorName: "dembaca"}
+	ctx := context.Background()
+	if err := m.Handle(ctx, channel, "agent-a", 5, reply(copyPost, "continuing")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Handle(ctx, channel, "agent-a", 6, reply(personNote, "done")); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.posts) != 2 {
+		t.Fatalf("%+v", sink.posts)
+	}
+	for _, p := range sink.posts {
+		if p.root != copyPost {
+			t.Fatalf("%+v", sink.posts)
+		}
+	}
+}
+
+// A bot's post the bridge holds no copy record of passes no better than before, whatever
+// its props say; another agent's ask stays out; so does a copy in another channel.
+func TestABotsPostThatIsNoCopyOfThisHomeStaysRefused(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		known  Post
+		target Target
+	}{
+		"no record":   {Post{}, Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}},
+		"another ask": {Post{ID: copyPost, Asker: "agent-b"}, Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}},
+		"old ask":     {Post{ID: copyPost, Answers: []string{"A", "B"}}, Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}},
+		"a reaction":  {Post{ID: copyPost, Reaction: true}, Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}},
+		"elsewhere":   {Post{ID: copyPost}, Target{ID: copyPost, ChannelID: "elsewhere", AuthorName: "agent-b-bot", AuthorBot: true}},
+		"deleted":     {Post{ID: copyPost}, Target{ID: copyPost, ChannelID: "chan", DeleteAt: 1, AuthorName: "agent-b-bot", AuthorBot: true}},
+		"webhook":     {Post{ID: copyPost}, Target{ID: copyPost, ChannelID: "chan", Webhook: true, AuthorName: "agent-b-bot", AuthorBot: true}},
+	} {
+		m, sink, st, tg, logs := targetMirror(t)
+		if tc.known.ID != "" {
+			st.posts[3] = tc.known
+		}
+		tg.posts[copyPost] = tc.target
+		if err := m.Handle(ctx, channel, "agent-a", 5, reply(copyPost, "hi")); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(sink.posts) != 0 || !strings.Contains(logs.String(), "naming a Mattermost post is not written") {
+			t.Errorf("%s: written %+v, log %q", name, sink.posts, logs.String())
+		}
+	}
+}
+
+// A failed read of the way back may pass and is tried again.
+func TestAFailedReadOfTheWayBackIsTriedAgain(t *testing.T) {
+	m, sink, st, tg, _ := targetMirror(t)
+	tg.posts[copyPost] = Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}
+	m.Store = failingSeq{st}
+	err := m.Handle(context.Background(), channel, "agent-a", 5, reply(copyPost, "hi"))
+	if err == nil {
+		t.Fatal("no retry")
+	}
+	if len(sink.posts) != 0 || st.pos != 0 {
+		t.Fatalf("written or moved on: %+v %d", sink.posts, st.pos)
+	}
+}
+
+type failingSeq struct{ *fakeStore }
+
+func (failingSeq) Seq(context.Context, string, string) (uint64, bool, error) {
+	return 0, false, errors.New("kv unavailable")
+}
