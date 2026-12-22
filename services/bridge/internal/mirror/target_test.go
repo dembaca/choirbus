@@ -271,6 +271,7 @@ func TestABotsPostThatIsNoCopyOfThisHomeStaysRefused(t *testing.T) {
 	}{
 		"no record":   {Post{}, Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}},
 		"another ask": {Post{ID: copyPost, Asker: "agent-b"}, Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}},
+		"old ask":     {Post{ID: copyPost, Answers: []string{"A", "B"}}, Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}},
 		"a reaction":  {Post{ID: copyPost, Reaction: true}, Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}},
 		"elsewhere":   {Post{ID: copyPost}, Target{ID: copyPost, ChannelID: "elsewhere", AuthorName: "agent-b-bot", AuthorBot: true}},
 		"deleted":     {Post{ID: copyPost}, Target{ID: copyPost, ChannelID: "chan", DeleteAt: 1, AuthorName: "agent-b-bot", AuthorBot: true}},
@@ -290,8 +291,7 @@ func TestABotsPostThatIsNoCopyOfThisHomeStaysRefused(t *testing.T) {
 	}
 }
 
-// A failed read of the way back may pass
-// and is tried again.
+// A failed read of the way back may pass and is tried again.
 func TestAFailedReadOfTheWayBackIsTriedAgain(t *testing.T) {
 	m, sink, st, tg, _ := targetMirror(t)
 	tg.posts[copyPost] = Target{ID: copyPost, ChannelID: "chan", AuthorName: "agent-b-bot", AuthorBot: true}

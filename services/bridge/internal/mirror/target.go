@@ -110,5 +110,10 @@ func (m *Mirror) ownCopy(ctx context.Context, sender, id string) (bool, error) {
 	if err != nil || !ok || p.ID != id || p.Reaction {
 		return false, err
 	}
-	return p.Asker == "" || p.Asker == sender, nil
+	if p.Asker == "" {
+		// An ask stored before #1265 has no Asker but keeps its answers (#654): it counts
+		// as another agent's ask. An ask without alternatives from before stays a rest.
+		return len(p.Answers) == 0, nil
+	}
+	return p.Asker == sender, nil
 }
