@@ -309,7 +309,7 @@ export function httpApi(base: string): ConsoleApi {
         ...(typeof me.anchor === "string" && me.anchor !== "" ? { anchor: me.anchor } : {}),
         ...(typeof me.operator === "boolean" ? { operator: me.operator } : {}),
         ...(me.member_view === true ? { memberView: true } : {}),
-        ...(me.member_answers === "yes" || me.member_answers === "none" || me.member_answers === "old_login_service"
+        ...(me.member_answers === "yes" || me.member_answers === "none"
           ? { memberAnswers: me.member_answers } : {}),
         ...(typeof me.homes === "boolean" ? { homes: me.homes } : {}),
         ...(me.join === undefined ? {} : { join: me.join }),

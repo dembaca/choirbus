@@ -508,13 +508,11 @@ function mayType(ask: Ask, threads: boolean, member: MemberAnswers | undefined):
   return (threads || member === "yes") && (ask.forMe === true || ask.mayAnswer === true)
 }
 
-const NOT_HERE = "You cannot answer here: answer it in the agent's terminal."
-
-/** What a member reads under an ask without an answer box (#1341). */
+/** What a member reads under an ask without an answer box (#1341): the chat counts while she
+ * has no key, the agent's terminal always. */
 const MEMBER_NOTE: Record<MemberAnswers, (human: string | null | undefined) => string> = {
   yes: (human) => `This ask is ${human ? `${human}'s` : "not yours"} to answer; you read it.`,
-  none: () => NOT_HERE,
-  old_login_service: () => `${NOT_HERE} This installation's login service is older than 0.131.0.`,
+  none: () => "You cannot answer here: answer it in the chat or in the agent's terminal.",
 }
 
 /** Under an unfolded ask without an answer box: whom it is for, or for a member why not here. */

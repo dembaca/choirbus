@@ -52,7 +52,7 @@ describe("a member's own view (ADR-035)", () => {
 })
 
 describe("a member answers her own asks (#1341)", () => {
-  const read = (over: Partial<typeof ask>, memberAnswers?: "yes" | "none" | "old_login_service") =>
+  const read = (over: Partial<typeof ask>, memberAnswers?: "yes" | "none") =>
     renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, ...over }} fresh={0} onThread={null}
       memberAnswers={memberAnswers} />)
 
@@ -71,13 +71,10 @@ describe("a member answers her own asks (#1341)", () => {
     expect(html).toContain("This ask is ann&#x27;s to answer")
   })
 
-  it("sends her to the terminal without the right, and names an old login service", () => {
-    for (const answers of ["none", "old_login_service"] as const) {
-      const html = read({ forMe: true }, answers)
-      expect(html).not.toContain('aria-label="Answer"')
-      expect(html).toContain("answer it in the agent&#x27;s terminal")
-      expect(html.includes("older than 0.131.0")).toBe(answers === "old_login_service")
-    }
+  it("sends her to the chat or the terminal without the right", () => {
+    const html = read({ forMe: true }, "none")
+    expect(html).not.toContain('aria-label="Answer"')
+    expect(html).toContain("answer it in the chat or in the agent&#x27;s terminal")
   })
 })
 

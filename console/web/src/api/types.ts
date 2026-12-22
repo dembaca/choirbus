@@ -51,9 +51,9 @@ export type ConnState = "connecting" | "live" | "reconnecting" | "syncing" | "er
 /** The operator the console is logged in as (`GET /v1/me`; the server runs
  * the Keycloak authorization-code flow with PKCE, the browser holds a
  * same-origin session cookie). */
-/** "none": the login service gives her no home to answer in; "old_login_service": it is one
- * before 0.131.0, which gives a member no answer right at all. */
-export type MemberAnswers = "yes" | "none" | "old_login_service"
+/** "none": her login holds no answer right, because no home of hers gives one or the login
+ * service is older than 0.131.0; the page does not tell the two apart. */
+export type MemberAnswers = "yes" | "none"
 
 export interface Operator {
   username: string
