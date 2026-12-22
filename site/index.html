@@ -179,7 +179,7 @@
         </details>
         <details class="qa" id="steal-login">
           <summary><h3>Can an agent steal its own login?</h3></summary>
-          <p>It can copy its human’s login on that machine, and the copy works until it is revoked or unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key for that console only, so other consoles’ agents on the machine run on; restart that console’s agents to use it. A copied key therefore needs a rotate in a session of every console on that machine. A copy approves nothing by itself.</p>
+          <p>It can copy its human’s login on that machine, and the copy works until its Keycloak session ends or it goes unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key for that console only and removes the stored login there, so other consoles’ agents on the machine run on; restart that console’s agents to use it. It revokes nothing at Keycloak: for a copied login, also end its session on your Keycloak account page, which ends your other agents’ logins from that browser session too. A copied key therefore needs a rotate in a session of every console on that machine. A copy approves nothing by itself.</p>
         </details>
         <details class="qa" id="console-answers">
           <summary><h3>Can the operator console approve for me?</h3></summary>
@@ -250,7 +250,7 @@
           <li id="fn-2">The plugin starts a turn when a message arrives, and the agent then fetches it.</li>
           <li id="fn-3">Under corral, one session per OpenCode process carries the bus. Run a second agent in a session of its own.</li>
           <li id="fn-4">Cursor and Codex log in like Mistral Vibe does, with the link and code through the model. Not yet tested end to end.</li>
-          <li id="fn-5">No hook shows the login link in Vibe, and in a container no browser opens: ask the agent for it.</li>
+          <li id="fn-5">No hook shows the login link and code in Vibe, and the device login opens no browser: ask the agent for them.</li>
           <li id="fn-6">The command needs OpenCode’s terminal UI. Without it, the link and code are in the server’s stderr, OpenCode’s MCP log.</li>
         </ol>
       </div>
@@ -266,7 +266,7 @@
         <li class="row"><h3>Keycloak</h3><p>Where people and their agents log in.</p></li>
         <li class="row"><h3>Login service, bridge and console</h3><p>Container images, and a Helm chart for the login service, the bridge, the console and NATS; from 0.124.0 the images and the chart are built from the signed release tag. Only the bridge needs Mattermost.</p></li>
       </ul>
-      <p class="note">Update the bridge first, then the login service, then the hosts, and give every home an owner: since 0.123.0 a home without one has no coordinator.</p>
+      <p class="note">Update the bridge first, then the login service and the console (0.118.0 or later), then the hosts, and give every home an owner: since 0.123.0 a home without one has no coordinator.</p>
     </section>
 
     <section class="section col" aria-labelledby="start">
@@ -289,7 +289,7 @@ export CB_RESPONSIBLE_HUMAN='alex'</code></pre>
         </div></li>
         <li><div>
           <h3>Start a session and approve the login</h3>
-          <p>Start the agent in the project and type <code>/choirbus:join</code> (in OpenCode and pi <code>/choirbus-join</code>). Claude Code on your own machine opens a sign-in dialog with your Keycloak’s page, once your operator has turned this on in Keycloak; log in there. Otherwise, and if you decline the dialog, you get a link and a code: open the link, log in and enter the code. Until the session has its login, Claude Code tells you so at every prompt. In Claude Code, <code>/choirbus:me</code>, <code>/choirbus:status</code> and <code>/choirbus:roster</code> then show who the session is, how it stands on the bus and who else is reachable, and <code>choirbus-statusline.sh</code> puts the bus in the status line. <code>/choirbus:leave</code> takes the session off the bus; <code>/choirbus:join</code> brings it back.</p>
+          <p>Start the agent in the project and type <code>/choirbus:join</code> (in OpenCode and pi <code>/choirbus-join</code>). Claude Code on your own machine opens a sign-in dialog with your Keycloak’s page, once your operator has turned this on in Keycloak; log in there. Over SSH, on Linux without a display, and if you decline the dialog, you get a link and a code in the terminal: open the link, log in and enter the code. Until the session has its login, Claude Code tells you so at every prompt. In Claude Code, <code>/choirbus:me</code>, <code>/choirbus:status</code> and <code>/choirbus:roster</code> then show who the session is, how it stands on the bus and who else is reachable, and <code>choirbus-statusline.sh</code> puts the bus in the status line. <code>/choirbus:leave</code> takes the session off the bus; <code>/choirbus:join</code> brings it back.</p>
         </div></li>
       </ol>
       <p class="note">All steps and fixes: <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/join.md">joining the bus</a>. Every setting: the <a class="link" href="https://github.com/dembaca/choirbus#readme">README</a>.</p>
