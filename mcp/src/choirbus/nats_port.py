@@ -1137,7 +1137,7 @@ class NatsPort:
                     startstage.report("nats", f"the bus did not start: {_describe(exc)}",
                                       hostsettings.with_nats_hint("check the bus URL and your network, then restart the session"))
                     raise
-                _tell_retry(exc)
+                _tell_retry(exc, refused=getattr(self._bus, "login_refused", False))
                 self._bus = None
                 self._up = False
                 log.warning("nats: the home %s did not start (%s), trying again in %.0f s",
@@ -5382,14 +5382,25 @@ class NatsPort:
         return name is not None and any(p.user_id == user_id for p in self._posts.get(name, {}).values())
 
 
-def _tell_retry(exc: BaseException) -> None:
+# #1316: NATS tells a refused client only that authorization failed; the reason is the login
+# service's and stays in its log (a host is told none: it would help a thief of a session too).
+_REFUSED_WHY = ("the bus did not start: NATS refused this session's login and gives the host no reason. "
+                "The login service's log has it.")
+_REFUSED_STEP = ("one known cause: a login used from two networks in turn is blocked for a while (30 min "
+                 "by default), and a new approval does not help then; the session keeps trying")
+
+
+def _tell_retry(exc: BaseException, *, refused: bool = False) -> None:
     """A start that is tried again: a late channel record is told to the person (start stage
-    `nats`), since a refused or held login looks the same from here (#880); other retries
-    are the log's alone."""
-    if isinstance(exc, _RecordLate):
-        startstage.report("nats", f"the bus did not start: {_describe(exc)}",
-                          hostsettings.with_nats_hint("check the login (bus_info's login) and that the home's owner "
-                                                      "added you; the session keeps trying"))
+    `nats`), with the refused login as its cause where NATS refused the connect (#1316), else
+    as a login to check (#880); other retries are the log's alone."""
+    if not isinstance(exc, _RecordLate):
+        return
+    why, step = ((_REFUSED_WHY, _REFUSED_STEP) if refused else
+                 (f"the bus did not start: {_describe(exc)}",
+                  "check the login (bus_info's login) and that the home's owner added you; the session "
+                  "keeps trying"))
+    startstage.report("nats", why, hostsettings.with_nats_hint(step))
 
 
 def _final(exc: BaseException) -> bool:
