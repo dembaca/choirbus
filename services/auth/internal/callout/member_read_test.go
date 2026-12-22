@@ -168,7 +168,7 @@ func TestAMembersReaderReadsTheirSphereAndNothingElse(t *testing.T) {
 	}
 }
 
-func TestAMembersReaderPublishesOnlyItsSeenAndSubscribesOnlyItsOwnDeliverSubjects(t *testing.T) {
+func TestAMembersReaderPublishesOnlyItsSeenAndAnswersAndSubscribesOnlyItsOwnDeliverSubjects(t *testing.T) {
 	c, _ := memberLab(t)
 	key := newHost()
 	a, err := c.reader(c.memberTok(nil), MemberReadKind, key)
@@ -182,7 +182,8 @@ func TestAMembersReaderPublishesOnlyItsSeenAndSubscribesOnlyItsOwnDeliverSubject
 	if a.denied(t) {
 		t.Fatal("the own confirmation subject refused")
 	}
-	for _, s := range []string{"bus.ans.annown.ann~k", "bus.remark.annown.ann~k", "bus.ans.memberhome.ann~k",
+	// bus.ans.annown.ann~k, her own agent's home, is hers to answer since #1341 (member_answer_test.go)
+	for _, s := range []string{"bus.remark.annown.ann~k", "bus.ans.memberhome.ann~k",
 		"trust.annown.ann~k", "notice.confirm.bob.x", notices.ConfirmSubject("ann~k", loginToken(newHost())),
 		"presence.ann~k.person-ann~k", "bus.ch.annown.person-ann~k", "stats.person-ann~k",
 		"$JS.API.CONSUMER.CREATE.PRESENCE.x", "$JS.API.STREAM.INFO.PRESENCE", "_INBOX.x"} {

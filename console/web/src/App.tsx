@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { keepAnchor, useAnchorWait } from "./anchorWait"
+import { keepAnchor } from "./anchorWait"
+import { useLaterMe } from "./laterMe"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
 } from "./api/types"
@@ -91,11 +92,6 @@ export function roleOf(me: Operator | null, asked: View): {
 
 /** The operators' own reads (the per-agent stats): on for an operator, never for a member. */
 export function operatorReads(readsOn: boolean, member: boolean): boolean { return readsOn && !member }
-
-/** Its children for an operator only (the graph, ADR-035 point 5). */
-function OperatorsOnly({ on, children }: { on: boolean; children: ReactNode }) {
-  return on ? <>{children}</> : null
-}
 
 // The owner's "Seen" and "Seen all" (RT-6.34): taken off the list at once, then read again; a
 // refusal is said and the next read shows the notices again. "Seen all": the server confirms its
@@ -237,8 +233,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // it does, /v1/me is asked again on the plan of anchorWait.ts (operators every 5 s for a
   // minute, others every 30 s for five minutes), so the pages that need the anchor (the Manage
   // page's key panes, "Your signing keys") appear without a reload (RT-6.43 step 2); afterwards
-  // today's "not known yet" line stays.
-  useAnchorWait(api, me, setMe)
+  // today's "not known yet" line stays. A member's right to answer is waited for too (#1341).
+  useLaterMe(api, me, setMe)
 
   // Asks change at turn ends; asking every 30 s is faster than that.
   const fail = useCallback((what: string, error: unknown) => {
@@ -496,12 +492,11 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 </div>
                 {/* #353: the graph of the list's scope and search, folded at
                     start; its libraries load when it unfolds */}
-                {/* the graph is the operators' (GET /v1/graph, ADR-035 point 5) */}
-                <OperatorsOnly on={!member}><GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
+                <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
                   height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
-                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} /></OperatorsOnly>
+                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}

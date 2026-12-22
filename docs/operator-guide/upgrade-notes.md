@@ -55,17 +55,17 @@ password every time.
 
 **One device key per installation** (#1266,
 [RT-6.34 steps 7 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): a host
-keeps its NATS user key per console (issuer and client) instead of one per store. Nothing to do: at
-its first start each installation takes the store's shared key over, so no agent asks for a new
-approval. From then on `/choirbus:join rotate` gives only its own installation a new key; the
+keeps its NATS user key per console (issuer and client) instead of one per store. The first
+installation that starts takes the store's shared key over and asks for no new approval; **every
+further console on the same store makes a key of its own, and its first agent asks for one login
+approval** (#1334: two consoles with one key gave an agent one name, so one set of state files).
+After a rotate at any console no console takes the shared key over. From then on `/choirbus:join rotate` gives only its own installation a new key; the
 others run on. The shared entry `nkey_seed` stays in the store, only read, so a host before 0.131.0
-on the same laptop keeps its key; a later release that serves no such host removes it. Until an
-installation's first rotate, installations that took the shared key over still share one public key.
+on the same laptop keeps its key; a later release that serves no such host removes it. No two installations of 0.131.0 or later share one public key.
 **A copied host key needs a rotate in every console's session on that machine,** one per console:
 a rotate leaves the shared `nkey_seed` in the store, so a host before 0.131.0 runs on with the old
-key, and a console that has no key of its own yet takes it over at its first start. A host of
-0.131.0 or later reads the shared entry only for a console without an entry of its own; once every
-console on the store has rotated, no such host needs it. Removing it is not automated.
+key; no console of 0.131.0 or later takes it over after that rotate. A host of 0.131.0 or later
+reads the shared entry only for the first console without an entry of its own. Removing it is not automated.
 
 **A note on an unsigned yes: the login service and the bridge before the hosts** (#1265,
 [RT-6.11 step 11](../arc42/06-runtime-view.md#611-asking-a-human)): a host that pins keys now writes
@@ -108,6 +108,15 @@ and OpenCode and pi have no way to rotate: there the person removes the store's 
 or types the command in Claude Code on that machine. Where a runbook or a person's notes name
 `choirbus-login.sh rotate`, point them to the slash command.
 
+**A rotate revokes nothing at Keycloak** (#1315,
+[RT-6.34 step 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): Keycloak revokes a
+refresh token by its session and client, so the rotate's revocation ended every login approved in
+the same browser session, on other stores and machines too. `/choirbus:join rotate` now removes
+the key and the stored login on this store only; the old token stays valid until it runs out. For
+a copied key, the person also ends its Keycloak session on the account page (Sessions), which ends
+the other agents' logins of that browser session too; each then asks for a new approval. Nothing
+to configure.
+
 **The crown keeps its place at the 23-hour renewal** (#1242,
 [RT-6.38 step 1](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)): before, a crown holder's
 claim was renewed as a new claim every 23 hours, so the crown moved behind the agents that stood behind it
@@ -119,15 +128,15 @@ place only while every agent of the home with a claim or a membership shows 0.13
 until the last host is updated. No setting changes. One bound remains: a place is kept for 7 days at most,
 so the crown rotates once a week at the latest.
 
-**One login approval after a rotate, and a browser under corral** (#1260,
+**One login approval after a rotate, and no browser for it** (#1260, #1302,
 [RT-6.34 steps 4, 8 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): after
 `/choirbus:join rotate` and a restart, the sessions on one key store no longer each give up after
 30 s while the first one's approval waits; they wait for it and take its login, so the person
 approves once. Only sessions of 0.131.0 follow: an older one beside them still gives up and tries
 again at its next reconnect. `/choirbus:join` shows a waiting approval's link and code first, and
-the status line shows `🔑 login waiting`. Inside a corral sandbox the server no longer tries to open a
-browser for the approval (on macOS the sandbox refuses `/usr/bin/open` the system services it
-needs, and none is opened for it); the terminal line says to open the link and type the code.
+the status line shows `🔑 login waiting`. The server no longer opens a browser for the approval,
+anywhere: the page asked for a code shown only in the terminal, and beside the sign-in dialog it
+was the wrong window; the terminal shows the link and the code, open the link and type the code.
 Nothing to do; no setting changes.
 
 **A retired home counts against the limit for 48 hours, not 30 days** (#1264,

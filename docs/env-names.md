@@ -789,7 +789,7 @@ server it starts.
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
-| `MM_AGENT_BUS_ROOT` | `CB_AGENT_BUS_ROOT` | no | `opencode/plugin/choirbus.ts` | the bus checkout; also in the Claude Code and Cursor adapter docs and in `skills/choirbus/SKILL.md` (under its new name since 0.106.0); set alone since 0.106.0: no server, no bus, the reason printed once |
+| `MM_AGENT_BUS_ROOT` | `CB_AGENT_BUS_ROOT` | no | `opencode/plugin/choirbus.ts` | the bus checkout; also in the OpenCode, pi and Cursor adapter docs and in `skills/choirbus/SKILL.md` (under its new name since 0.106.0); set alone since 0.106.0: no server, no bus, the reason printed once |
 | `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | same | internal: the old name alone still read |
 | `MM_BUS_KEY` | `CB_BUS_KEY` | no | same | internal: the old name alone still read |
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal: the old name alone still read |

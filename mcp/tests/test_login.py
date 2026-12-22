@@ -384,7 +384,7 @@ TYPE_THE_CODE = "open https://kc/device, log in and type the code ABCD-EFGH show
 
 async def test_the_machine_notice_says_only_the_own_human_can_approve():
     err = io.StringIO()
-    shown = login_notice.Shown("https://kc", opener=lambda link: False, err=err)
+    shown = login_notice.Shown(err=err)
     await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
                                           "ABCD-EFGH", 600))
     line = err.getvalue()
@@ -397,16 +397,20 @@ async def test_the_machine_notice_says_only_the_own_human_can_approve():
         assert "type the code {code} shown here" in text and "matches" not in text
 
 
-async def test_the_browser_opens_the_plain_link_never_the_complete_one():
-    """The owner's go of 2026-12-04: Keycloak opened with the complete link skips its code page,
-    so the browser gets the plain link, where the person types the code (RISK-29)."""
-    opened: list[str] = []
+async def test_no_browser_opens_for_the_device_login(monkeypatch):
+    """#1302 (the owner's word of 2026-12-22): the code page it opened asked for a code shown only
+    in the terminal, and beside the sign-in dialog it was the wrong window; the complete link that
+    would carry the code stays out (RISK-29). stderr keeps the plain link and the code."""
+    started: list[object] = []
+    monkeypatch.setattr("subprocess.run", lambda *a, **kw: started.append(a))
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: started.append(a))
     err = io.StringIO()
-    shown = login_notice.Shown("https://kc", opener=lambda link: opened.append(link) or True, err=err)
-    await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
-                                          "ABCD-EFGH", 600))
-    assert opened == ["https://kc/device"] and "user_code" not in err.getvalue()
-    assert "a browser was opened for it; otherwise open https://kc/device," in err.getvalue()
+    shown = login_notice.Shown(err=err)
+    got = await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
+                                                "ABCD-EFGH", 600))
+    assert got is None and started == [] and not hasattr(login_notice, "open_browser")
+    assert "open https://kc/device, log in" in err.getvalue() and "ABCD-EFGH" in err.getvalue()
+    assert "user_code" not in err.getvalue() and "browser" not in err.getvalue()
 
 
 # --- sessions of one OS user: one lock, one token per (issuer, client, human) ----
@@ -759,7 +763,7 @@ def _login_env(monkeypatch, tmp_path):
 
 def _check_current():
     """RT-6.34, #154: the stdio server logs in itself, on keystore.default(), and
-    tells the human at this machine (browser, stderr)."""
+    tells the human at this machine (stderr, no browser)."""
     lg = login.current()
     assert isinstance(lg, login.Login)
     assert isinstance(lg._store, login.Deferred)          # chosen off the event loop, on first use
@@ -1586,18 +1590,24 @@ def test_two_issuers_on_one_store_keep_two_keys(tmp_path):
 
 
 def test_a_rotate_marks_only_its_own_installation_and_a_restart_never_takes_the_shared_key_back(tmp_path, monkeypatch):
+    """#1266 with #1334: the first installation takes the shared key over, the second makes its own
+    (one approval more); a rotate at the first gives it a new key, leaves the second's alone, and no
+    installation takes the shared key after it."""
     monkeypatch.setenv("CORRAL_SANDBOX", "1")  # no earlier store in the host's state directory
     store = keystore.HostFile(tmp_path / "login")
     shared = _shared_seed(store)
     lab, pilot = _install(ISSUER, store), _install("https://kc.pilot/realms/x", store)
-    assert lab.nkey().public_key == pilot.nkey().public_key == _public(shared)  # both took it over
+    assert lab.nkey().public_key == _public(shared)  # the first took it over
+    own = pilot.nkey().public_key
+    assert own != _public(shared)  # the second: a key of its own
     assert lab._remove_login("") == 0
     assert store.load(SEED) == keystore.NKEY_ROTATED
     assert store.load(keystore.NKEY_SEED) == shared  # the shared seed stays
     fresh = _install(ISSUER, store).nkey().public_key  # the restart
     assert fresh != _public(shared)
     assert _install(ISSUER, store).nkey().public_key == fresh
-    assert _install("https://kc.pilot/realms/x", store).nkey().public_key == _public(shared)  # the other runs on
+    assert _install("https://kc.pilot/realms/x", store).nkey().public_key == own  # the other runs on
+    assert _install("https://kc.third/realms/y", store).nkey().public_key != _public(shared)
 
 
 def test_two_starts_at_once_take_the_same_key(tmp_path):

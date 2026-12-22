@@ -802,7 +802,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1260 (0.131.0): hooks.json names the followed approval; the plugins' join lines show a waiting approval first.
 # #1265 (0.131.0): UNSIGNED_HINT, the instructions and SKILL.md: not again where the bridge's link already stands (RT-6.11 step 11).
 # ADR-040 (0.131.0): the tool `join`'s docstring and commands/join.md (call it when the hook offers the dialog).
-_MODEL_TEXT_SHA256 = "0c5375e3308718892969ca1fc1843b587e884f796fde3a6f76338d9374fa324f"
+# #1313 (0.131.0): commands/me.md, roster.md and status.md point to jq, /choirbus:join and /mcp, no script.
+_MODEL_TEXT_SHA256 = "026cb1754c138e72d690fb9c70b77fcbebab95dd52144fe80ea0ddc1c6f4058d"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
