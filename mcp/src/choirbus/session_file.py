@@ -1147,9 +1147,7 @@ def _finish(name: str, held: list[int], depth: int = 0) -> bool:
     if depth >= 8 or src == name or not key_ok(src):
         return False
     if not _BOT_ID_RE.fullmatch(src):
-        if not _same_install(_marker_lines(state_dir() / f"copied-{src}.env"), install()):
-            return False  # another installation's takeover is not this one's to finish (#1333)
-        fd = _claim(src)
+        fd = _claim_of_this_install(src)
         if fd is None:
             return False
         held.append(fd)
@@ -1162,12 +1160,34 @@ def _finish(name: str, held: list[int], depth: int = 0) -> bool:
     return _take(src, name)[1] == "done"
 
 
+def _claim_of_this_install(src: str) -> int | None:
+    """_claim(src), but None for a name whose marker names another installation or none: another
+    installation's takeover is not this one's to finish (#1333)."""
+    if not _same_install(_marker_lines(state_dir() / f"copied-{src}.env"), install()):
+        return None
+    return _claim(src)
+
+
 def _being_taken(name: str) -> bool:
     """Whether another name's marker carries CB_TAKING=<name> or CB_MOVING=<name>: that
     takeover is its to finish."""
     lines = {f"{intent}{name}" for intent in _INTENTS}
     return any(lines & set(_marker_lines(m)) for m in state_dir().glob("copied-*.env")
                if m.name != f"copied-{name}.env" and not m.is_symlink())
+
+
+def _takes_no_predecessor(bot_id: str) -> bool:
+    """Whether this start takes no predecessor's name over: without a bot on the workspace tie
+    when another server of the workspace holds the tie (_hold_tie), and without a known
+    installation (#1333: no issuer or client), which is one line in the log. A bot id's state
+    may still be copied: it is that bot's installation's."""
+    if not _BOT_ID_RE.fullmatch(bot_id) and session_tie()[0] == "workspace" and not _hold_tie():
+        return True
+    if not install():
+        logging.getLogger(__name__).info("session: no predecessor's state taken over: the login's "
+                                         "issuer or client is not known, so neither is the installation (#1333)")
+        return True
+    return False
 
 
 def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
@@ -1180,13 +1200,7 @@ def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
     own unfinished takeover finished first (_finish); a predecessor still running is passed
     over, not waited for. Else the bot id, or None without one. Without a bot on the
     workspace tie only the holder of tie-<hash>.lock takes a predecessor (_hold_tie)."""
-    if not _BOT_ID_RE.fullmatch(bot_id) and session_tie()[0] == "workspace" and not _hold_tie():
-        return None, []
-    if not install():
-        logging.getLogger(__name__).info("session: no predecessor's state taken over: the login's "
-                                         "issuer or client is not known, so neither is the installation (#1333)")
-        return (bot_id if _BOT_ID_RE.fullmatch(bot_id) and bot_id != name else None), []
-    for pred in _candidates(bot_id, name):
+    for pred in ([] if _takes_no_predecessor(bot_id) else _candidates(bot_id, name)):
         fd = _claim(pred)
         if fd is None:
             continue
