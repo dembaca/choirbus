@@ -37,13 +37,12 @@ export CB_LOGIN_ISSUER=https://<keycloak-host>/realms/<realm>
 export CB_LOGIN_CLIENT_ID=<client-id>   # the Keycloak client of this bus, public
 ```
 
-The session's MCP server (in a keyless corral session the relay in the sandbox) starts the device flow: it opens a browser
-or writes the address and the code to its stderr (no DM goes out since 0.118.0, RT-6.34 step 4); a human confirms in the browser at
-Keycloak. The refresh token stays in the server's store, under corral in the sandbox's home (RT-6.34, #154). Nothing reaches
+The session's MCP server (in a keyless corral session the relay in the sandbox) starts the device flow: it writes the address and the code to its stderr and opens no browser (from 0.131.0, #1302; no DM
+goes out since 0.118.0, RT-6.34 step 4); the harness's line shows them, and a human opens the link and confirms at Keycloak. The refresh token stays in the server's store, under corral in the sandbox's home (RT-6.34, #154). Nothing reaches
 the bus before that confirmation.
 
-- [ ] A browser opens on the approval page, or the server's stderr (its MCP log) shows the address and the code, never the device code
-- [ ] The login link shows only at the host's own machine (browser, stderr, the harness's line),
+- [ ] No browser opens; the server's stderr (its MCP log) and the harness's line show the address and the code, never the device code
+- [ ] The login link shows only at the host's own machine (stderr, the harness's line),
       in no DM and no post. It is not a secret: the person check at Keycloak is the barrier,
       not the link (RT-6.34)
 - [ ] The token carries `aud` and `groups`

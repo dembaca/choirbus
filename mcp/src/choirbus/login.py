@@ -29,9 +29,9 @@ responsible human no approval starts in the first place (`LoginError`). The refr
 human) under a file lock, so sessions of one OS user take turns. The host does not check the token's
 signature; the login service does.
 
-The approval link goes to the human at this machine (a browser, else the address
-and code on this server's stderr) and to the responsible human as a direct
-message (`login_notice`), never into a channel; never the device code. Secrets (tokens, seed) are never in a
+The approval link goes to the human at this machine (the address and code on this
+server's stderr and the harness's line, no browser since 0.131.0) and, before 0.118.0, to the
+responsible human as a direct message (`login_notice`), never into a channel; never the device code. Secrets (tokens, seed) are never in a
 log line, an exception, the environment or an argument vector; every object
 here hides them in its repr.
 """
@@ -1953,7 +1953,7 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
     """Start the login in the background when configured; the session never
     waits for it. One per process: a second call returns the running task.
     None when the login is off. The human sees the approval at this machine
-    (a browser, else stderr) and, while this session has a bot, in a DM with its ask
+    (stderr and the harness's line, no browser) and, while this session has a bot, in a DM with its ask
     in the home (#154, RT-6.34); a session decided to hold no bot has the machine only
     (piece 14c-3)."""
     global _current, _task
@@ -1977,7 +1977,7 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
 
     # The approval is at this machine only: no DM and no ask in the home (RT-6.34, ADR-032).
     # While it waits, the console's "join pending" row names it, never a link or a code (ADR-040).
-    notifier = Announced(Shown(settings.issuer), os.environ)
+    notifier = Announced(Shown(), os.environ)
     # Outside corral an earlier version's token and key move over once (#154);
     # under corral the host's state directory is not reachable.
     _current = Login(settings, store=default_store(), notifier=notifier, migrate=not corral_sandbox())

@@ -1782,7 +1782,7 @@ GATED_LOGIN = ("no NATS login starts: the console's served settings are not conf
 # ADR-028's amendment of 2026-12-11 (RT-6.34 step 9): where the harness shows the login's link
 # and code to the person, bus_info says so instead of carrying them.
 SHOWN_ELSEWHERE = ("your human sees the link and the code outside this session (the harness's "
-                   "login line, /choirbus:join, the browser); they are not yours to show")
+                   "login line, /choirbus:join); they are not yours to show")
 
 
 def _no_login_reason() -> str:
