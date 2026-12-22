@@ -21,6 +21,15 @@ home from it. No settings fingerprint moves: neither label is among the fingerpr
 host that goes straight from 0.117.x or older to 0.131.0 reports the lobby and the homes as changed
 once at its first start; that is harmless.
 
+**A `CB_NATS_URL` in a host's environment only selects** (#1280,
+[RT-6.48 step 13](../arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings),
+[internal and external NATS address](../operator-guide.md#internal-and-external-nats-address)).
+Until now it silently won over the console's. From 0.131.0, once the console serves a NATS
+address, it is dropped unless it names exactly the served internal or external one. A host that
+used it on purpose to reach another NATS connects to the console's after the upgrade. `bus_info`
+shows the dropped value (scheme, host and port) with the reason in `settings.nats`. Before the
+upgrade, look for `CB_NATS_URL` in launchers and `.envrc` files.
+
 **The bus's client takes the standard flow, with the password every time** (ADR-040,
 [the client's settings](../operator-guide.md#prepare-keycloak)). In Keycloak's admin console, realm
 of the bus:
