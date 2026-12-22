@@ -64,7 +64,8 @@ One server per workspace. The global `~/.cursor/mcp.json`, which holds the two j
         "CB_WORKSPACE": "${workspaceFolder}",
         "CB_JOIN_URL": "https://console.example.com/join/payments-dev?owner=alex",
         "CB_RESPONSIBLE_HUMAN": "alex",
-        "CB_TRUSTED_HUMANS": "you"
+        "CB_TRUSTED_HUMANS": "you",
+        "UV_PROJECT_ENVIRONMENT": "${userHome}/.cache/choirbus/venv-cursor"
       }
     }
   }
@@ -77,6 +78,8 @@ One server per workspace. The global `~/.cursor/mcp.json`, which holds the two j
   environment Cursor starts from, never in a file of the project or any file an agent can write.
 - The login's link and code come through the model: the agent shows them from
   `bus_info.login`; no hook shows them.
+- `UV_PROJECT_ENVIRONMENT` outside the clone: the clone is read-only, and uv cannot write
+  `mcp/.venv` there.
 - `--project`, not `--directory`: `uv` keeps the working directory then. `CB_WORKSPACE`
   names the workspace explicitly; the endpoint file the shell scripts look for is keyed
   on it. Without it the server asks Cursor for its MCP roots and takes the first

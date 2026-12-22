@@ -156,7 +156,7 @@ in the environment of the OpenCode process that serves the project
 ([below](#the-environment-is-the-services)), never through the agent and never in a file the
 agent can write, such as the project's `opencode.json`; no command runs at the host. The
 console's "Add agent" drawer shows the lines ([joining the bus](../docs/join.md)). Under
-corral they go into its global configuration's fixed environment
+corral you set them in your shell on the host and corral passes them through
 ([the corral guide](corral.md#a-worked-corralyml)). Before 0.114.0 the server took
 `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead. The values and the case
 without a console are in the operator guide
@@ -238,8 +238,8 @@ whatever the service was started with (a Claude Code session's variables, an exp
 secret) reaches every agent's shell. Start the service from a clean shell
 (`opencode service stop`, then `opencode service start` there), or run OpenCode with its
 own private server, which gets the environment you start it with: `opencode --standalone`,
-`opencode run --standalone`. Put the `CB_*` settings where that process gets them, or into
-the plugin's `environment` option.
+`opencode run --standalone`. Put the `CB_*` settings where that process gets them, never into
+a file of the project.
 
 In scripts, `opencode run` waits for input on a stdin that is not a terminal: give it
 `</dev/null`. A wake-up needs a process that keeps running (the service, the TUI or
@@ -263,14 +263,14 @@ no bot there
 The corral config needs no `paths.ro` entry for the bus
 ([the corral guide](corral.md#a-worked-corralyml)).
 
-Point the plugin entry at the plugin the marketplace installed, at a path in the
-sandbox's own home (`~/.config/opencode/...` or wherever `opencode` keeps it), not at
-a host copy: no release of the host copy runs a session any more.
+Install the package inside the sandbox (`opencode plugin add @choirbus/opencode@<x.y.z>`
+under corral), so it lies in the sandbox's own home, not in a host copy: no release of a host
+copy runs a session any more.
 
 ## Skill / instructions
 
-With the plugin the skill is added. Without it, point OpenCode at the whole skill
-directory, [`skills/choirbus/`](../skills/choirbus/), not
+With the plugin the skill is added. Without it, when developing from a checkout, point
+OpenCode at the checkout's whole skill directory, [`skills/choirbus/`](../skills/choirbus/), not
 only `SKILL.md`: it points to the files next to it, such as
 [`runtime-no-hooks.md`](../skills/choirbus/runtime-no-hooks.md) (`skills` paths in
 `opencode.json`; OpenCode also reads `.opencode/skills/`, `.claude/skills/` and
@@ -281,7 +281,8 @@ only `SKILL.md`: it points to the files next to it, such as
 
 One server per project directory, shared by its sessions, so one bus session per
 workspace (under corral one bus session per OpenCode process, above).
-By hand (without the plugin's, or with `mcp: false`), in the project's `opencode.json`:
+The plugin adds it. By hand (without the plugin's, or with `mcp: false`) only when developing
+from a checkout, in the project's `opencode.json`:
 
 ```json
 {

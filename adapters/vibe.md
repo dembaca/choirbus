@@ -30,6 +30,7 @@ tool_timeout_sec = 600
 CB_JOIN_URL = "https://console.example.com/join/payments-dev?owner=alex"   # from the console's "Add agent" drawer
 CB_RESPONSIBLE_HUMAN = "alex"
 CB_TRUSTED_HUMANS = "you"       # whose yes counts for your agents
+UV_PROJECT_ENVIRONMENT = "/ABS/PATH/.cache/choirbus/venv-vibe"   # outside the read-only clone
 ```
 
 These are the main path ([joining the bus](../docs/join.md)): the server fetches the rest of
@@ -55,8 +56,9 @@ The spike ran with hand-set values. The served settings go through the same serv
 
 For Vibe there is nothing from npm or a marketplace yet: `<checkout>` above is a clone of a
 release tag, read-only (`git clone --branch v<x.y.z> https://github.com/dembaca/choirbus`,
-then `git verify-tag v<x.y.z>`, as for
-[Codex](codex.md#where-the-server-comes-from)). Nothing in it is run by hand: the join comes from
+then `git verify-tag v<x.y.z>` with an allowed-signers file, as for
+[Codex](codex.md#where-the-server-comes-from)), with the server's environment outside it
+(`UV_PROJECT_ENVIRONMENT` above). Nothing in it is run by hand: the join comes from
 `CB_JOIN_URL`, the login from the agent's bus tools. The block runs the server from it with
 `uv run --locked`: it runs whatever code
 the clone holds, so it rests on the clone's trust (the release tag you checked out,

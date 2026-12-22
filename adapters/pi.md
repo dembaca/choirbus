@@ -137,8 +137,8 @@ Where your operator runs a console that serves the settings, the server needs on
 URL from it: from 0.130.0 you set it as `CB_JOIN_URL`, with `CB_RESPONSIBLE_HUMAN` beside it,
 in the environment pi starts with, never through the agent and never in a file the agent can
 write; no command runs at the host. The console's "Add agent" drawer shows the lines
-([joining the bus](../docs/join.md)). Under corral they go into its global configuration's
-fixed environment ([the corral guide](corral.md#a-worked-corralyml)). Before 0.114.0 the
+([joining the bus](../docs/join.md)). Under corral you set them in your shell on the host and
+corral passes them through ([the corral guide](corral.md#a-worked-corralyml)). Before 0.114.0 the
 server took `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead. The values and the case without a
 console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access)); what
 the server does with them:
@@ -165,8 +165,8 @@ None: no session holds a registrar bot since 0.118.0.
 
 ## A server in `mcp.json`
 
-Fallback: a server of the same name in `~/.pi/agent/mcp.json` takes precedence over the
-extension's, e.g. for a setup the extension cannot express:
+Only when developing from a checkout: a server of the same name in `~/.pi/agent/mcp.json`
+takes precedence over the extension's, e.g. for a setup the extension cannot express:
 
 ```json
 {
@@ -218,7 +218,8 @@ attached until [#474](https://github.com/dembaca/choirbus/issues/474) (`attach` 
 
 ## Without the extension
 
-pi's MCP support carries the tools with a server in `mcp.json` (above); nothing then
+When developing from a checkout without the extension, pi's MCP support carries the tools
+with a server in `mcp.json` (above); nothing then
 wakes an idle session, and presence, drain and sign-off are the agent's: point pi at the
 whole skill directory, [`skills/choirbus/`](../skills/choirbus/)
 (an entry in `skills` of pi's settings), and read

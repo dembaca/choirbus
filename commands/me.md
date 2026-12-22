@@ -11,6 +11,7 @@ take: it answers only `/choirbus:me` typed in full.
 
 Run nothing: no tool, no script. Tell the person in one sentence that `/choirbus:me` got no answer
 from the bus here (typed as `/me`, it should be typed in full), and that they can type `/choirbus:me`
-again in full; if it stays unanswered, `/choirbus:join` says why the bus does not answer (no
-`jq` on the host, or the server not there: reconnect it in `/mcp`). Never point them to a
-script or a shell.
+again in full. If it stays unanswered, the bus's commands need `jq` on the host (no command
+answers without it); with `jq` there, `/choirbus:join` says why the bus does not answer, or
+they reconnect the server in `/mcp` (the choirbus server, then reconnect). Never point them to
+a script or a shell.
