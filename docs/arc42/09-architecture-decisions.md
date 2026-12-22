@@ -5677,6 +5677,22 @@ accepts the console as the single point, in writing. The guard against a forward
 console's `/settings/v1` did not change, so old and new hosts read the same answer. The MCP server has a
 dependency for DNS lookups (`dnspython`), and corral's sandbox lets DNS queries out.
 
+**Addendum 2026-12-22 (Option D of #1280, built 0.131.0, no new ADR): the console serves an internal and an
+external NATS address.** The console may serve a second address, `CB_NATS_EXTERNAL_URL` (from its
+`CB_CONSOLE_SERVE_NATS_EXTERNAL_URL`), beside `CB_NATS_URL`: the one agents reach from outside, over the public
+internet or an HTTPS gateway, when the internal one is not reachable. Both are under the fingerprint; the external
+one is its last line and is written only when it is set, so every fingerprint of a console that does not serve it
+stays byte for byte as it was and older hosts and existing TXT records keep working (an operator sets it after
+every host runs 0.131.0 and publishes the new fingerprint with it). A host connects to the internal address within
+about 3 s and then to the external one. A `CB_NATS_URL` in the host's environment no longer wins over the console's
+value: it only selects among the two served addresses (naming one uses that one alone), and any other value is
+dropped and shown in `bus_info`'s `settings.nats` with its reason; without a console nothing changes
+([RT-6.48 step 13](06-runtime-view.md#648-the-console-serves-a-persons-settings)). **Why:** the sessions whose
+environment still held the old address silently went to another NATS (#1280), and one NATS name does not fit both
+a host inside the network and one outside it. **Rejected:** dropping the environment variable altogether (an
+internal and an external address, with or without a VPN, are a real use, and a host must be able to choose one)
+and "the console wins silently" (a person who set a value would not learn that it was ignored).
+
 ## ADR-029: The console sets a home's ask mode, mandate and debug until ADR-025's records exist
 
 **Status:** Accepted 2026-12-10 (bus ask n1:ai-agent-bus-dev:13157; the owner's decision

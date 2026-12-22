@@ -45,7 +45,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AbstractSet, Any, Protocol, cast
+from typing import AbstractSet, Any, NamedTuple, Protocol, cast
 
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
@@ -223,6 +223,8 @@ def login_failure(exc: Exception) -> bool:
     own login errors, the authorization errors nats-py raises after a connect, and - a
     refused CONNECT during the handshake - its plain `Error` with the server's text
     (`_process_err` names the parent, the handshake path does not, nats-py 2.x)."""
+    if isinstance(exc, ConnectBoth):  # both addresses refused the login: the login's cadence, not a retry at once
+        return login_failure(exc.first) and login_failure(exc.second)
     return (isinstance(exc, (LoginError, AuthorizationError, InvalidUserCredentialsError))
             or bool(_REFUSED_CREDENTIAL.search(str(exc))))
 
@@ -2116,7 +2118,7 @@ def connect_reason(exc: BaseException) -> str:
     e: BaseException | None = exc
     while e is not None and id(e) not in seen:
         seen.add(id(e))
-        if isinstance(e, RedirectRefused):
+        if isinstance(e, (RedirectRefused, ConnectBoth)):
             # Our own text, fixed above: the operator sees why, not a bare timeout (#85).
             return str(e)
         if isinstance(e, ssl.SSLCertVerificationError):
@@ -2274,6 +2276,10 @@ def _tls_mode(servers: tuple[str, ...]) -> bool:
     return _schemes(servers) <= _SECURE_SCHEMES
 
 
+# How long the internal address gets when the console serves an external one too (#1280).
+INTERNAL_WINDOW = 3.0
+
+
 @dataclass(frozen=True)
 class NatsSettings:
     servers: tuple[str, ...]
@@ -2292,6 +2298,10 @@ class NatsSettings:
     tls_ca_file: str | None = None  # CA bundle that verifies a tls:// server (default: the system's)
     # wss:// only: (host, proxy URL) for each server that goes through HTTPS_PROXY (#658)
     ws_proxies: tuple[tuple[str, str], ...] = ()
+    # The console's external NATS address (CB_NATS_EXTERNAL_URL, #1280): tried when `servers`, the
+    # internal one, does not connect within `internal_window` seconds. Empty: no second try.
+    external: tuple[str, ...] = ()
+    internal_window: float = INTERNAL_WINDOW
     trusted: tuple[str, ...] = ()  # this session's trusted humans' names, for the hello (normalised)
     trusted_cut: bool = False  # normalising dropped or truncated names (set by __post_init__)
 
@@ -2299,11 +2309,9 @@ class NatsSettings:
         # One spelling per scheme: a URL's scheme is lowercased here, and _check_server refuses
         # an upper-case one on any path (nats-py would read `WSS://host` as a host name and dial
         # plain TCP, the token in clear).
-        servers = []
-        for url in self.servers:
-            norm, _ = _normalise_scheme(url)
-            servers.append(norm)
-        object.__setattr__(self, "servers", tuple(servers))
+        for field_name in ("servers", "external"):
+            object.__setattr__(self, field_name,
+                               tuple(_normalise_scheme(url)[0] for url in getattr(self, field_name)))
         names, cut = normalise_trusted(self.trusted)
         object.__setattr__(self, "trusted", names)
         object.__setattr__(self, "trusted_cut", cut or self.trusted_cut)
@@ -2318,15 +2326,53 @@ class NatsSettings:
         if self.name_prefix and (len(self.name_prefix) < 2 or not NAME_PREFIX_RE.fullmatch(self.name_prefix)):
             raise ValueError("invalid name prefix: two or more of letters, digits, - and _, "
                              "a letter or digit first")
-        for url in self.servers:
+        for url in (*self.servers, *self.external):
             _check_server(url)  # the access token goes over this connection
         _tls_mode(self.servers)
+        if self.external:
+            _tls_mode(self.external)  # each address is one pool of one scheme; the two may differ
 
-    def tls_context(self) -> ssl.SSLContext | None:
-        """For tls:// and wss:// servers: a context that verifies the certificate and the host name."""
-        if not _tls_mode(self.servers):
+    def tls_context(self, servers: tuple[str, ...] | None = None) -> ssl.SSLContext | None:
+        """For tls:// and wss:// servers (the internal ones, or the pool given): a context that
+        verifies the certificate and the host name."""
+        if not _tls_mode(self.servers if servers is None else servers):
             return None
         return ssl.create_default_context(cafile=self.tls_ca_file)
+
+
+class ConnectBoth(Exception):
+    """Both of the console's NATS addresses failed: the text names both tries and why (no URL);
+    `first` and `second` are the two failures."""
+
+    def __init__(self, text: str, first: Exception, second: Exception) -> None:
+        super().__init__(text)
+        self.first, self.second = first, second
+
+
+class _DialHooks(NamedTuple):
+    hello: str
+    key: Any
+    refused: list[str]
+
+
+async def connect_in_order(settings: NatsSettings,
+                           dial: Callable[[tuple[str, ...], float | None], Awaitable[NatsClient]]) -> NatsClient:
+    """The connected client: the internal servers first, and only with an external address served
+    (`settings.external`) within `internal_window` seconds, then the external ones, which get the
+    session's own connect timeout. Without an external address one plain try, as before. A
+    cancellation passes; both failing raise ConnectBoth, naming both tries."""
+    if not settings.external:
+        return await dial(settings.servers, None)
+    try:
+        return await dial(settings.servers, settings.internal_window)
+    except Exception as first:  # noqa: BLE001 — any failure of the first try leads to the second
+        # a certificate mismatch inside may be a man in the middle: never silent, even when the external one connects
+        log.warning("nats bus: the internal address failed, trying the external one: %s", connect_reason(first))
+        try:
+            return await dial(settings.external, None)
+        except Exception as second:  # noqa: BLE001
+            raise ConnectBoth(f"the internal NATS address failed ({connect_reason(first)}) and then the "
+                              f"external one ({connect_reason(second)})", first, second) from second
 
 
 @dataclass(frozen=True)
@@ -2780,68 +2826,9 @@ class NatsBus:
                             lobby_name=self._s.lobby_channel if self._s.lobby else "",
                             project=project_word())
         del token
-        nc = NatsClient()
-        # nats-py has no argument for the public key with a signature callback; this is the
-        # attribute its own seed path sets. The seed itself stays in login.
-        nc._public_nkey = key.public_key
-
-        def sign(nonce: str) -> bytes:
-            return base64.b64encode(key.sign(nonce.encode()))
-
-        async def lost() -> None:
-            if self._nc is nc and not self._stopping:
-                self._connected = False
-                self._wake.set()
-
         refused: list[str] = []
-
-        async def error(exc: Exception) -> None:
-            text = str(exc)
-            if goals_refused(text, self.name):
-                # RT-6.46 step 4: this login did not make or check the agent's goals
-                # consumer for its home, so the credential denies its subject. No goal
-                # record on this connection; not a name mismatch.
-                log.info("nats bus: no goal record on this connection (the login service "
-                         "denies deliver.<name>.goals until it has made the goals consumer)")
-                return
-            if "permissions violation" in text.lower():
-                refused.append("permissions violation")
-                m = _PUBLISH_DENIED_RE.search(text)
-                if m:
-                    self._denied = [*self._denied[-63:], m.group(1)]
-            log.warning("nats bus: %s", connect_reason(exc))
-
-        # tls://: the TLS handshake comes first, before any NATS protocol, with the certificate
-        # verified. nats-py otherwise upgrades only when the server's INFO says tls_required,
-        # which a man in the middle simply leaves out (the CONNECT with the token would go in clear).
-        # wss:// is TLS inside the WebSocket handshake: the same verified context, and no
-        # handshake-first (the WebSocket handshake is the first thing on the wire anyway).
-        if _websocket(self._s.servers):
-            # No redirects: the CONNECT carries the access token. (nats-py turns a server the
-            # NATS server announces — connect_urls — into nats:// unless the current one is
-            # tls://, and never resets the transport: with reconnect enabled a wss pool would
-            # ws_connect("nats://…") and fail. No downgrade, just no failover into a cluster.)
-            nc._transport = _websocket_transport(dict(self._s.ws_proxies))
-        tls = self._s.tls_context()
-        tls_kw: dict[str, Any] = {}
-        if tls is not None:
-            tls_kw["tls"] = tls
-            if not _websocket(self._s.servers):
-                tls_kw["tls_handshake_first"] = True
-        try:
-            # nats-py bounds the TCP connect and the INFO, not a TLS handshake that never ends
-            # (a plaintext peer behind tls:// leaves the client waiting for a TLS record).
-            await asyncio.wait_for(
-                nc.connect(list(self._s.servers), token=hello, signature_cb=sign, allow_reconnect=False,
-                           connect_timeout=int(self._connect_timeout), error_cb=error,
-                           disconnected_cb=lost, closed_cb=lost, **tls_kw),
-                self._connect_timeout * 2)
-        except BaseException:  # also a cancellation: no half-open client is left behind
-            try:  # bounded: a TLS peer that never answers the shutdown must not hold this up
-                await asyncio.wait_for(asyncio.shield(nc.close()), 2)
-            except Exception:
-                pass
-            raise
+        hooks = _DialHooks(hello, key, refused)
+        nc = await connect_in_order(self._s, lambda servers, window: self._dial(servers, window, hooks))
         del hello
         self._nc = nc
         self._watch_read_loop(nc)
@@ -2896,6 +2883,73 @@ class NatsBus:
             self._wake.set()
         else:
             self._schedule_renew()
+
+    async def _dial(self, servers: tuple[str, ...], window: float | None, hooks: _DialHooks) -> NatsClient:
+        """One NATS client connected to `servers` (one scheme), within `window` seconds (None: the
+        session's connect timeout); closed again when it fails."""
+        timeout = self._connect_timeout if window is None else window
+        hello, key, refused = hooks.hello, hooks.key, hooks.refused
+        nc = NatsClient()
+        # nats-py has no argument for the public key with a signature callback; this is the
+        # attribute its own seed path sets. The seed itself stays in login.
+        nc._public_nkey = key.public_key
+
+        def sign(nonce: str) -> bytes:
+            return base64.b64encode(key.sign(nonce.encode()))
+
+        async def lost() -> None:
+            if self._nc is nc and not self._stopping:
+                self._connected = False
+                self._wake.set()
+
+        async def error(exc: Exception) -> None:
+            text = str(exc)
+            if goals_refused(text, self.name):
+                # RT-6.46 step 4: this login did not make or check the agent's goals
+                # consumer for its home, so the credential denies its subject. No goal
+                # record on this connection; not a name mismatch.
+                log.info("nats bus: no goal record on this connection (the login service "
+                         "denies deliver.<name>.goals until it has made the goals consumer)")
+                return
+            if "permissions violation" in text.lower():
+                refused.append("permissions violation")
+                m = _PUBLISH_DENIED_RE.search(text)
+                if m:
+                    self._denied = [*self._denied[-63:], m.group(1)]
+            log.warning("nats bus: %s", connect_reason(exc))
+
+        # tls://: the TLS handshake comes first, before any NATS protocol, with the certificate
+        # verified. nats-py otherwise upgrades only when the server's INFO says tls_required,
+        # which a man in the middle simply leaves out (the CONNECT with the token would go in clear).
+        # wss:// is TLS inside the WebSocket handshake: the same verified context, and no
+        # handshake-first (the WebSocket handshake is the first thing on the wire anyway).
+        if _websocket(servers):
+            # No redirects: the CONNECT carries the access token. (nats-py turns a server the
+            # NATS server announces — connect_urls — into nats:// unless the current one is
+            # tls://, and never resets the transport: with reconnect enabled a wss pool would
+            # ws_connect("nats://…") and fail. No downgrade, just no failover into a cluster.)
+            nc._transport = _websocket_transport(dict(self._s.ws_proxies))
+        tls = self._s.tls_context(servers)
+        tls_kw: dict[str, Any] = {}
+        if tls is not None:
+            tls_kw["tls"] = tls
+            if not _websocket(servers):
+                tls_kw["tls_handshake_first"] = True
+        try:
+            # nats-py bounds the TCP connect and the INFO, not a TLS handshake that never ends
+            # (a plaintext peer behind tls:// leaves the client waiting for a TLS record).
+            await asyncio.wait_for(
+                nc.connect(list(servers), token=hello, signature_cb=sign, allow_reconnect=False,
+                           connect_timeout=int(timeout), error_cb=error,
+                           disconnected_cb=lost, closed_cb=lost, **tls_kw),
+                timeout * 2 if window is None else timeout)
+        except BaseException:  # also a cancellation: no half-open client is left behind
+            try:  # bounded: a TLS peer that never answers the shutdown must not hold this up
+                await asyncio.wait_for(asyncio.shield(nc.close()), 2)
+            except Exception:
+                pass
+            raise
+        return nc
 
     def _watch_read_loop(self, nc: NatsClient) -> None:
         """Wake the supervisor when `nc`'s read loop ends with the client closed, also

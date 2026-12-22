@@ -421,6 +421,7 @@ from your TXT record or the one its person set by hand
    | `loginIssuer` | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
    | `loginClientId` | `CB_LOGIN_CLIENT_ID` | `agent-bus` |
    | `natsUrl` | `CB_NATS_URL` | `tls://nats.example.test:4222`, with `nats.expose.port`'s port (`…:443`) |
+   | `natsExternalUrl` | `CB_NATS_EXTERNAL_URL` | optional, `wss://nats.example.test` (from 0.131.0; see [Internal and external NATS address](#internal-and-external-nats-address)) |
    | `recordsUrl` | `CB_RECORDS_URL` | `https://console.example.test` (required: without it hosts read no signed record) |
    | `recordSigners` | `CB_RECORD_SIGNERS` | the entry `bridge-keygen` printed |
    | `mmChatUrl` | `CB_MM_CHAT_URL` | `https://chat.example.test` (hosts ignore it; the fingerprint covers it) |
@@ -465,6 +466,32 @@ from your TXT record or the one its person set by hand
 hosts then follow the console with no comparison, and a console breach reaches every such
 host with a new record key and a new login. A host joined with a fingerprint refuses it. Never
 set it on an agent's word.
+
+### Internal and external NATS address
+
+From 0.131.0 the console may serve a second NATS address, `console.serve.natsExternalUrl`
+(`CB_CONSOLE_SERVE_NATS_EXTERNAL_URL`, served as `CB_NATS_EXTERNAL_URL`): the one agents
+reach from outside, for instance over the public internet or behind an HTTPS gateway
+(`wss://`), where the internal `natsUrl` is not reachable. It takes the internal address's
+checks (`tls://` or `wss://`, no empty item), each address of one scheme, the two may differ.
+
+- **Both are in the fingerprint,** the external one as a last line that is written only when
+  it is set. Every fingerprint of a console that does not serve it stays as it was. Setting it
+  changes the fingerprint: set it **only after every host runs 0.131.0**, since an older host
+  does not know the line, fails the fingerprint check and drops off the bus, and publish the new
+  fingerprint in the TXT record at `_choirbus.<the console's host>` (or hand it out) at the
+  same time. The command in step 2 above prints the seventh value then.
+- **Internal first, then external.** With no selection a host connects to the internal address
+  within about 3 seconds and, when that fails, to the external one. A host that can reach only the
+  external address therefore waits about 3 seconds at each start; it can avoid that by selecting
+  the external address (next point).
+- **A host's `CB_NATS_URL` only selects.** Beside a console it must name one of the two served
+  addresses: the internal one, which then is the only one tried, or the external one, which is
+  then the only one tried, without the internal try and the wait. Any other value is ignored: the
+  console's addresses are used, and `bus_info`'s `settings.nats` shows the dropped value and why,
+  with a hint in the session start's note. Without a console (no `CB_JOIN_URL`) nothing changes
+  and `CB_NATS_EXTERNAL_URL` in a plain environment is ignored.
+- A failed start names both tries, the internal and the external address.
 
 ## Remove a person
 

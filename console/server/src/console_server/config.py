@@ -267,6 +267,7 @@ SERVE: tuple[tuple[str, str], ...] = (
     ("CB_LOGIN_ISSUER", "CB_CONSOLE_SERVE_LOGIN_ISSUER"),
     ("CB_LOGIN_CLIENT_ID", "CB_CONSOLE_SERVE_LOGIN_CLIENT_ID"),
     ("CB_NATS_URL", "CB_CONSOLE_SERVE_NATS_URL"),
+    ("CB_NATS_EXTERNAL_URL", "CB_CONSOLE_SERVE_NATS_EXTERNAL_URL"),
     ("CB_RECORDS_URL", "CB_CONSOLE_SERVE_RECORDS_URL"),
     # the form's label stays MM_REGISTRAR_KEYS, so no fingerprint moves; the host applies it as
     # CB_RECORD_SIGNERS (#671, served.HOST_NAME)
@@ -309,7 +310,7 @@ def check_served(host_name: str, name: str, value: str) -> None:
                           f" among them), at most {SERVED_VALUE_MAX} characters")
     if host_name in _HTTPS_SERVED:
         _plain_url(value, name, ("https",))
-    elif host_name == "CB_NATS_URL":
+    elif host_name in ("CB_NATS_URL", "CB_NATS_EXTERNAL_URL"):
         _nats_urls(value, name)
     elif host_name == "MM_REGISTRAR_KEYS":
         # parsed as the hosts parse it (attest.pinned): every entry a key

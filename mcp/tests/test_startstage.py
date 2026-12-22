@@ -588,13 +588,13 @@ def test_a_nats_url_of_the_environment_that_differs_from_the_console_is_named_as
     from choirbus import nats_port
 
     late = nats_port._RecordLate("the login service did not deliver the channel record for ~home")
-    monkeypatch.setattr(hostsettings._state, "differs", ())
+    monkeypatch.setattr(hostsettings._state, "nats", None)
     nats_port._tell_retry(late)
     assert hostsettings.NATS_HINT not in startstage.line() and "keeps trying" in startstage.line()
     startstage.clear("nats")
-    monkeypatch.setattr(hostsettings._state, "differs", ("CB_NATS_URL (set in the environment)",))
+    monkeypatch.setattr(hostsettings._state, "nats", {"selected": "internal", "dropped": "tls://x:4222"})
     nats_port._tell_retry(late)
     said = startstage.line()
-    assert "CB_NATS_URL in the environment names another NATS than the console's" in said
+    assert "names neither of the console's NATS addresses" in said
     assert "take it out of the environment" in said and "the session keeps trying" in said
     assert "channel record" in said  # the cause the start gave stays

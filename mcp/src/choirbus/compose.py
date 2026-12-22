@@ -209,12 +209,21 @@ def nats_settings_from_env(home: str, lobby: str = "",
     asked = tuple(dict.fromkeys(
         g for g in (n.strip().lstrip("~").lower() for n in guests)
         if g and g not in (home, lobby) and g in listed and CHANNEL_RE.fullmatch(g)))[:MAX_GUESTS]
-    return NatsSettings(servers=urls, home=home, guests=asked,
+    external = _external_urls()
+    return NatsSettings(servers=urls, home=home, guests=asked, external=external,
                         lobby=bool(lobby) and lobby != home and lobby in listed,
                         lobby_channel=lobby or "lobby",
                         props_prefix=a2a.user_prefix(environ), tls_ca_file=get("CB_NATS_CA_FILE") or None,
-                        ws_proxies=nats_proxies(urls, environ),
+                        ws_proxies=nats_proxies((*urls, *external), environ),
                         trusted=tuple((get("CB_TRUSTED_HUMANS") or get("CB_OWNER")).split(",")))
+
+
+def _external_urls() -> tuple[str, ...]:
+    """The console's external NATS address, tried after the internal one (#1280); () without a
+    console that serves one, or when the host's CB_NATS_URL selected one address."""
+    from . import hostsettings
+
+    return tuple(u for u in re.split(r"[,\s]+", hostsettings.external_servers()) if u)
 
 
 def nats_proxies(urls: Sequence[str], environ: Mapping[str, str] | None = None) -> tuple[tuple[str, str], ...]:

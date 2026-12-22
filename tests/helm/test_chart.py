@@ -421,6 +421,16 @@ def test_console_names_are_listed_in_env_names():
     assert env["CB_CONSOLE_PIN_TAG_FILE"] == "/etc/choirbus/pin-tag"
 
 
+def test_console_serves_an_external_nats_address_only_when_set():
+    """#1280: console.serve.natsExternalUrl is CB_CONSOLE_SERVE_NATS_EXTERNAL_URL; unset, no variable."""
+    name = "CB_CONSOLE_SERVE_NATS_EXTERNAL_URL"
+    assert name not in env_of(render(*CONSOLE), "console")
+    env = env_of(render(*CONSOLE, "--set", "console.serve.natsExternalUrl=wss://bus.example.test"), "console")
+    assert env[name] == "wss://bus.example.test"
+    err = fails(*CONSOLE, "--set", "console.extraEnv." + name + "=x")
+    assert name in err
+
+
 def test_console_names_what_is_missing():
     err = fails("--set", "console.enabled=true")
     assert "console.publicUrl" in err
