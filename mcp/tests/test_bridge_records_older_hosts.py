@@ -97,8 +97,10 @@ PROVEN = {
         # no reader of a bridge record changed: the tags pass again; #1295 (0.131.0, RT-6.52 step 8):
         # natsbus publishes an ask state record beside the ask record (askstate.py) and reads other
         # agents' (`_on_ask_state`, `ask_states`), an agent's record, no bridge's, and dispatches
-        # crown, member and ask state records by one table; PublishRefused names a refused publish: the tags pass again
-        "6622362db716b2a5bb7675d442b0b0d80bfb7358eb804c33e19171c9eaf20505",
+        # crown, member and ask state records by one table; PublishRefused names a refused publish: the tags pass again;
+        # #1280 (0.131.0): natsbus connects to the console's internal address, then its external one
+        # (`_dial` split out of `_open`, `connect_in_order`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "9f9935ea74a01e345311360ec9958f574b2a1c806c85820f9140fcba32423a7c",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -156,9 +156,10 @@ def test_a_hand_set_value_never_hides_a_mismatch_and_wins_on_a_match(store):
     env = given(served.fingerprint(dict(served_otherwise, CB_NATS_URL=hand)), CB_NATS_URL=hand)
     assert run(env, store, answering(body(served_otherwise))).reason
     # the fingerprint over the served values: a match, and the value set by hand stays
-    env = given(served.fingerprint(served_otherwise), CB_NATS_URL=hand)
+    env = given(served.fingerprint(served_otherwise), CB_NATS_URL=hand, CB_MM_TEAM="mine")
     assert run(env, store, answering(body(served_otherwise))).reason == ""
-    assert env["CB_NATS_URL"] == hand and env["CB_MM_TEAM"] == "agents"
+    # a value set by hand stays, except CB_NATS_URL (#1280): it only selects among the console's addresses
+    assert env["CB_NATS_URL"] == "tls://served.example.org:4222" and env["CB_MM_TEAM"] == "mine"
 
 
 @pytest.mark.parametrize("value", ["agents team", "web‮app", "a\\b", "zero​width", "tab\t"])
@@ -346,13 +347,20 @@ def test_a_key_the_console_serves_for_the_first_time_is_no_override(store):
 
 def test_a_value_set_in_the_environment_that_the_console_serves_otherwise_is_an_override(store):
     """#867, RT-6.48 step 13: `differs` names the host's setting with where it is set; the hand-set
-    value stays, an empty hand-set value or a console that serves none is no override."""
+    value stays, an empty hand-set value or a console that serves none is no override. A foreign
+    CB_NATS_URL is no override but dropped (#1280): the console's internal address is used."""
+    env = given(CB_RECORDS_URL="https://other.example.org/records")
+    state = run(env, store, answering())
+    assert state.differs == ("CB_RECORDS_URL (set in the environment)",)
     env = given(CB_NATS_URL="tls://mine.example.org:4222", CB_RECORDS_URL=SIX["CB_RECORDS_URL"])
     state = run(env, store, answering())
-    assert state.reason == "" and state.differs == ("CB_NATS_URL (set in the environment)",)
-    assert env["CB_NATS_URL"] == "tls://mine.example.org:4222"
-    assert hostsettings.info()["differs"] == ["CB_NATS_URL (set in the environment)"]
-    assert hostsettings.info()["hint"] == hostsettings.NATS_HINT  # #1280: the likely cause of a failed start, with the fix
+    assert state.reason == "" and state.differs == ()
+    assert env["CB_NATS_URL"] == SIX["CB_NATS_URL"]
+    assert hostsettings.info()["differs"] == []
+    assert hostsettings.info()["nats"] == {"selected": "internal", "dropped": "tls://mine.example.org:4222",
+                                           "reason": hostsettings.NATS_DROPPED}
+    assert hostsettings.info()["hint"] == hostsettings.NATS_HINT  # #1280: shown with the fix
+    assert hostsettings.NATS_HINT in hostsettings.notices()  # the session start's note and /choirbus:join
     assert hostsettings.with_nats_hint("restart").startswith(hostsettings.NATS_HINT) and "restart" in hostsettings.with_nats_hint("restart")
     quiet = run(given(CB_NATS_URL="tls://mine.example.org:4222"), store, answering(body({**ALL, "CB_NATS_URL": ""})))
     assert quiet.differs == ()  # the console serves none for it: nothing is overridden
@@ -366,9 +374,77 @@ def test_the_nats_hint_is_no_false_alarm(store):
     both = run(given(CB_NATS_URL="tls://b:4222 tls://a:4222"), store, answering(body({**ALL, "CB_NATS_URL": "tls://a:4222,tls://b:4222"})))
     assert both.differs == ()  # a list in another order is the same
     refused = run({**given(CB_NATS_URL="tls://mine.example.org:4222"), "CB_SETTINGS_FINGERPRINT": "0" * 64}, store, answering())
-    assert refused.reason and refused.differs and hostsettings.nats_hint() == "" and "hint" not in hostsettings.info()  # a fingerprint mismatch is the cause then
+    assert refused.reason and hostsettings.nats_hint() == "" and "hint" not in hostsettings.info()  # a fingerprint mismatch is the cause then
     only_urls = run(given(CB_RECORDS_URL="https://other.example.org/records"), store, answering())
     assert only_urls.differs == ("CB_RECORDS_URL (set in the environment)",) and hostsettings.nats_hint() == ""  # another one: no NATS hint
+
+
+# --- the internal and the external NATS address (#1280, RT-6.48 step 13) ----------------------
+
+EXTERNAL = "wss://bus.example.org"
+WITH_EXTERNAL = {**ALL, "CB_NATS_EXTERNAL_URL": EXTERNAL}
+
+
+def with_external(store, env_more=None, corral=False):
+    env = given(served.fingerprint(WITH_EXTERNAL), **(env_more or {}), **({"CORRAL_SANDBOX": "1"} if corral else {}))
+    return env, run(env, store, answering(body(WITH_EXTERNAL)))
+
+
+def test_without_a_selection_both_addresses_are_kept_in_order(store):
+    env, state = with_external(store)
+    assert state.reason == "" and env["CB_NATS_URL"] == SIX["CB_NATS_URL"]
+    assert "CB_NATS_EXTERNAL_URL" not in env  # never put into the environment
+    assert hostsettings.external_servers() == EXTERNAL
+    assert hostsettings.info()["nats"] == {"selected": "both"} and "hint" not in hostsettings.info()
+
+
+def test_a_cb_nats_url_naming_the_internal_address_selects_it_alone(store):
+    env, state = with_external(store, {"CB_NATS_URL": "TLS://nats.example.org:4222/"})
+    assert state.reason == "" and hostsettings.external_servers() == ""
+    assert hostsettings.info()["nats"] == {"selected": "internal"}
+
+
+def test_a_cb_nats_url_naming_the_external_address_selects_it_alone(store):
+    env, state = with_external(store, {"CB_NATS_URL": EXTERNAL + "/"})
+    assert state.reason == "" and env["CB_NATS_URL"] == EXTERNAL + "/" and hostsettings.external_servers() == ""
+    assert hostsettings.info()["nats"] == {"selected": "external"} and "differs" in hostsettings.info()
+    assert hostsettings.info()["differs"] == []
+
+
+def test_a_foreign_cb_nats_url_is_dropped_with_its_reason_and_both_stay(store):
+    env, state = with_external(store, {"CB_NATS_URL": "tls://" + "x" * 100 + ":4222"})
+    info = hostsettings.info()["nats"]
+    assert env["CB_NATS_URL"] == SIX["CB_NATS_URL"] and hostsettings.external_servers() == EXTERNAL
+    assert info["selected"] == "both" and info["reason"] == hostsettings.NATS_DROPPED
+    assert info["dropped"] == ("tls://" + "x" * 100)[:hostsettings.DROPPED_SHOWN]
+    assert hostsettings.info()["hint"] == hostsettings.NATS_HINT
+
+
+def test_a_cb_nats_external_url_in_the_environment_is_never_used(store):
+    env = given(CB_NATS_EXTERNAL_URL="wss://own.example.org")
+    run(env, store, answering())  # the console serves none
+    assert hostsettings.external_servers() == "" and "nats" in hostsettings.info()
+    plain = {"CB_NATS_EXTERNAL_URL": EXTERNAL, "CB_NATS_URL": "tls://a:4222"}
+    run(plain, store, never())  # no console at all: nothing changes
+    assert plain == {"CB_NATS_EXTERNAL_URL": EXTERNAL, "CB_NATS_URL": "tls://a:4222"}
+    assert hostsettings.external_servers() == "" and "nats" not in hostsettings.info()
+
+
+def test_the_external_address_is_in_the_fingerprint_and_the_corral_cache_keeps_it(store):
+    wrong = given(FP)  # the fingerprint without it
+    assert run(wrong, store, answering(body(WITH_EXTERNAL))).reason
+    env, state = with_external(store, corral=True)
+    assert state.reason == ""
+    offline = given(served.fingerprint(WITH_EXTERNAL), CORRAL_SANDBOX="1")
+    again = run(offline, store, silent())
+    assert again.source == "cache" and again.reason == "" and hostsettings.external_servers() == EXTERNAL
+    confirmed = json.loads(store.load(CONFIRMED) or "")
+    assert confirmed["settings"]["CB_NATS_EXTERNAL_URL"] == EXTERNAL
+
+
+def test_a_console_that_serves_none_keeps_its_confirmed_set_as_before(store):
+    assert run(given(), store, answering()).reason == ""
+    assert "CB_NATS_EXTERNAL_URL" not in json.loads(store.load(CONFIRMED) or "")["settings"]
 
 
 def test_under_tls_only_a_console_that_moved_since_the_confirmed_set_is_shown(store):

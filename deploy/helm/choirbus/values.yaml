@@ -353,6 +353,11 @@ console:
     loginIssuer: ""
     loginClientId: ""
     natsUrl: ""
+    # A second NATS address (CB_CONSOLE_SERVE_NATS_EXTERNAL_URL): the one agents reach from outside,
+    # e.g. over the public internet, when natsUrl is not reachable for them; hosts try natsUrl
+    # first (about 3 s), then this one. tls:// or wss://, all of one scheme. It is in the
+    # fingerprint: set it only after every host runs 0.131.0, and update the TXT record with it.
+    natsExternalUrl: ""
     recordsUrl: ""
     recordSigners: ""
     natsHomes: ""

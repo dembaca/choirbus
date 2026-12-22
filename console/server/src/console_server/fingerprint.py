@@ -5,7 +5,7 @@ for the fingerprint a person gives beside the console's address (RT-6.48 step
 It fetches the console's served settings as a host will (https only, no
 redirect, a bounded size and a deadline; the URL, the reading and the
 fingerprint all come from ``choirbus.served``), prints the six
-values it hashed and the fingerprint, and says what they are: values the
+(or seven) values it hashed and the fingerprint, and says what they are: values the
 console served, which prove nothing alone. The operator compares them with the
 services' own configuration (Keycloak, NATS, the bridge) before handing the
 fingerprint out by another way than the console; a console taken over before
@@ -51,6 +51,8 @@ def report(url: str, answer: served.Answer) -> str:
     lines = [f"Fetched from {url}", ""]
     for name in served.FINGERPRINTED:
         value = values.get(name, "")
+        if name in served.OPTIONAL_LINE and not value:
+            continue  # no line in the canonical form either
         if name == served.KEYS:
             value = served.canonical_keys(value)
         lines.append(f"  {name}={shown(value)}" if name in values else f"  {name}= (not served: counts as empty)")

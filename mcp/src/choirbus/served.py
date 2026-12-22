@@ -4,15 +4,15 @@
 The console answers ``GET /settings/v1`` with ``{"form": 1, "settings": {...},
 "pin": ...}``, the settings under the host's own names. Nothing served is
 trusted at its first fetch: the person gives the console's address and a
-fingerprint over six of the values, which the operator computed from the same
+fingerprint over six of the values (seven with the external NATS address, when served), which the operator computed from the same
 answer and handed out by another way than the console. This module is the one
 place that says how the fingerprint is computed, how the console's address
 becomes the URL fetched and how an answer is read, so the operator's command
 (the console server's ``console-settings-fingerprint``) and the host compute
 byte for byte the same.
 
-The canonical form, fixed with the form's version 1: six lines in the order of
-FINGERPRINTED, each ``<name>=<value>`` and one line feed, UTF-8, the value as
+The canonical form, fixed with the form's version 1: six lines (a seventh, ``CB_NATS_EXTERNAL_URL``, only when it is served and not empty, #1280)
+in the order of FINGERPRINTED, each ``<name>=<value>`` and one line feed, UTF-8, the value as
 served after JSON decoding; a value holding a control character is refused, a
 value not served counts as empty; the keys (``MM_REGISTRAR_KEYS``) are one
 value, each entry trimmed, empty entries and duplicates dropped, sorted by
@@ -52,12 +52,15 @@ KEYS = "MM_REGISTRAR_KEYS"  # the form's label (#671: the host's setting is CB_R
 HOST_NAME = {KEYS: "CB_RECORD_SIGNERS"}
 
 # what a console may serve, in the ADR table's order (the answer's order)
-SERVED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL", KEYS,
-          "CB_MM_CHAT_URL", "CB_MM_TEAM", "CB_AGENT_LOBBY", "CB_AGENT_HOMES",
+SERVED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_NATS_EXTERNAL_URL",
+          "CB_RECORDS_URL", KEYS, "CB_MM_CHAT_URL", "CB_MM_TEAM", "CB_AGENT_LOBBY", "CB_AGENT_HOMES",
           "CB_NATS_HOMES", "CB_MM_BRIDGE_BOT")
-# the six values under the fingerprint, in the canonical form's order
+# the values under the fingerprint, in the canonical form's order: six, and the external NATS
+# address last, whose line is written only when it is served (#1280), so no fingerprint of a
+# console that does not serve it moves
 FINGERPRINTED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL",
-                 "CB_MM_CHAT_URL", KEYS)
+                 "CB_MM_CHAT_URL", KEYS, "CB_NATS_EXTERNAL_URL")
+OPTIONAL_LINE = frozenset({"CB_NATS_EXTERNAL_URL"})  # a line written only when its value is not empty
 # a pin's tag and commit as the console verifies them (console_server.pin): the
 # host runs the MCP server by that commit, so nothing else may pass the reader
 PIN_TAG_RE = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
@@ -114,7 +117,8 @@ def canonical_keys(value: str) -> str:
 
 
 def canonical(values: Mapping[str, object]) -> bytes:
-    """The six lines the fingerprint hashes; refuses a value that is not a
+    """The lines the fingerprint hashes (six, a seventh when the external NATS address is
+    served); refuses a value that is not a
     string or holds a control character (a line feed included)."""
     lines = []
     for name in FINGERPRINTED:
@@ -125,6 +129,8 @@ def canonical(values: Mapping[str, object]) -> bytes:
             raise Refused(f"{name}: holds a control character or a lone surrogate")
         if name == KEYS:
             value = canonical_keys(value)
+        if name in OPTIONAL_LINE and not value:
+            continue
         lines.append(f"{name}={value}\n")
     return "".join(lines).encode("utf-8")
 

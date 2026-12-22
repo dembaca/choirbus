@@ -39,7 +39,8 @@ def test_the_canonical_form_and_its_fingerprint() -> None:
 
 
 def test_values_not_served_count_as_empty() -> None:
-    assert served.canonical({}) == b"".join(f"{n}=\n".encode() for n in served.FINGERPRINTED)
+    six = [n for n in served.FINGERPRINTED if n != "CB_NATS_EXTERNAL_URL"]
+    assert served.canonical({}) == b"".join(f"{n}=\n".encode() for n in six)  # no line for the external NATS address
     assert served.fingerprint({}) == EMPTY
 
 
@@ -50,7 +51,20 @@ def test_the_order_of_the_keys_does_not_count_and_values_outside_the_six_do_not_
 
 def test_each_of_the_six_counts() -> None:
     for name in served.FINGERPRINTED:
-        assert served.fingerprint(dict(VALUES, **{name: VALUES[name] + "x"})) != FINGERPRINT, name
+        assert served.fingerprint(dict(VALUES, **{name: VALUES.get(name, "") + "x"})) != FINGERPRINT, name
+
+
+def test_the_external_nats_address_adds_a_last_line_only_when_it_is_served() -> None:
+    """#1280: every fingerprint of a console that does not serve it stays as it was (older hosts, TXT records)."""
+    assert served.FINGERPRINTED[-1] == "CB_NATS_EXTERNAL_URL"
+    assert served.fingerprint(dict(VALUES, CB_NATS_EXTERNAL_URL="")) == FINGERPRINT  # an empty value writes no line
+    assert served.canonical(dict(VALUES, CB_NATS_EXTERNAL_URL="wss://bus.example.org")) == (
+        CANONICAL + b"CB_NATS_EXTERNAL_URL=wss://bus.example.org\n")
+    assert served.fingerprint(dict(VALUES, CB_NATS_EXTERNAL_URL="wss://bus.example.org")) != FINGERPRINT
+    with pytest.raises(served.Refused):
+        served.canonical(dict(VALUES, CB_NATS_EXTERNAL_URL="wss://a\nb"))
+    with pytest.raises(served.Refused):
+        served.canonical(dict(VALUES, CB_NATS_EXTERNAL_URL=5))
 
 
 def test_a_value_is_taken_as_served_not_trimmed() -> None:
