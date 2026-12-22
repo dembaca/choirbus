@@ -454,7 +454,7 @@ each component's pull request renames its own reads.
 | `MM_LOGIN_ISSUER` | `CB_LOGIN_ISSUER` | no | `compose.py`, `login.py` | |
 | `MM_LOGIN_NKEY` | `CB_LOGIN_NKEY` | no | `login.py` | |
 | `MM_NATS_CA_FILE` | `CB_NATS_CA_FILE` | no | `compose.py`, `natsbus.py` | |
-| `MM_NATS_HOMES` | `CB_NATS_HOMES` | no | `compose.py`, `lease.py`, `nats_port.py`, `server.py` | The channels over NATS: homes, and the guests and the lobby the hello asks for (plan B piece 12, RT-6.22 step 7) |
+| `MM_NATS_HOMES` | `CB_NATS_HOMES` | no | `compose.py` | Read by nothing since 0.132.0 (#1326): every channel of the session runs over NATS, a host that still has it set logs one line. Until 0.131.0 the channels over NATS: homes, and the guests and the lobby the hello asks for (plan B piece 12, RT-6.22 step 7) |
 | `MM_NATS_MEMORY` | `CB_NATS_MEMORY` | no | `compose.py` | |
 | `MM_NATS_URL` | `CB_NATS_URL` | no | `compose.py` | beside a console (`CB_JOIN_URL`) it only selects among the console's two NATS addresses; any other value is dropped (RT-6.48 step 13) |
 | `CB_NATS_EXTERNAL_URL` | `CB_NATS_EXTERNAL_URL` | no | `hostsettings.py`, `compose.py` | new with 0.131.0 (#1280): no old spelling; the console's served external NATS address, never read from the host's own environment; tried after the internal one (3 s) |
@@ -497,8 +497,8 @@ and the MCP server resolves them in that
 Mattermost team to the channel ids `MM_CHANNEL_ID` and
 `MM_PROJECT_CHANNEL_ID`. A session that runs over NATS still gets its home
 and lobby from that adapter: `compose.py` wraps the Mattermost adapter in the
-NATS port and hands it the adapter's channel names, and `MM_NATS_HOMES` only
-picks which of them run over NATS. There is no way today to name a home
+NATS port and hands it the adapter's channel names, and until 0.131.0 `MM_NATS_HOMES`
+picked which of them run over NATS (since 0.132.0 all of them do, #1326). There is no way today to name a home
 without a Mattermost channel, so the two are Mattermost settings.
 `BRIDGE_HOMES` is the bridge's choice of which homes it mirrors; its values
 are home names on both sides, and the setting is about mirroring, not about
@@ -768,7 +768,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_CONSOLE_SERVE_MM_TEAM` | yes | same | served as `CB_MM_TEAM` |
 | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_CONSOLE_SERVE_AGENT_LOBBY` | yes | same | served as `CB_AGENT_LOBBY` (from 0.118.0 to 0.121.x also as `CB_MM_CHANNEL`, for hosts before 0.118.0); the old name, read with a notice from 0.118.0 to 0.121.x, refuses the start since 0.122.0 |
 | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_CONSOLE_SERVE_AGENT_HOMES` | yes | same | served as `CB_AGENT_HOMES` (from 0.118.0 to 0.121.x also as `CB_MM_PROJECT_CHANNEL`, for hosts before 0.118.0); the old name, read with a notice from 0.118.0 to 0.121.x, refuses the start since 0.122.0 |
-| `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_CONSOLE_SERVE_NATS_HOMES` | no | same | served as `CB_NATS_HOMES` |
+| `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_CONSOLE_SERVE_NATS_HOMES` | no | same | served as `CB_NATS_HOMES`, for hosts before 0.132.0 only (#1326) |
 | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | yes | same | served as `CB_MM_BRIDGE_BOT` |
 | `CB_CONSOLE_TRUSTED_PROXIES` | `CB_CONSOLE_TRUSTED_PROXIES` | no | same, `served.py` | new with 0.110.0: IPs or CIDRs, comma-separated, as `CB_BRIDGE_TRUSTED_PROXIES`; only their `X-Forwarded-For` gives `/settings/v1` a per-client bucket and names the source network of `POST /join/v1/pending` (RT-6.51 step 12), empty: the global bucket alone, and all hosts behind one ingress share one /24 there |
 | `CB_CONSOLE_PIN_TAG` | `CB_CONSOLE_PIN_TAG` | no | same, `pin.py` | new with 0.110.0: the pinned release, `v<x.y.z>`; with `CB_CONSOLE_PIN_COMMIT`, both or neither |

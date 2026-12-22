@@ -164,17 +164,15 @@ def shared_key() -> bool:
 
 def botless_expected(environ: Mapping[str, str] | None = None) -> bool:
     """Whether this session may run without a Mattermost bot, read from its settings alone,
-    before any login: its home, every guest channel and the lobby listed in CB_NATS_HOMES
-    (compose.all_channels_listed; being on the bus takes the login)."""
+    before any login: it has a home (CB_AGENT_HOMES, else a configured lobby). No session holds a
+    bot since 0.118.0 (ADR-032), and since 0.132.0 no list of NATS channels is asked (#1326), so
+    the host key is kept for every session that has a channel to run on."""
     from . import compose
 
     # CB_AGENT_HOMES as client.channel_list reads it (comma-separated, a leading ~
     # dropped; the adapter is the composition root's alone, test_adapter_boundary)
     project = (n.strip().lstrip("~").strip() for n in env("CB_AGENT_HOMES", environ=environ).split(","))
-    chans = [*(n for n in project if n), env("CB_AGENT_LOBBY", "agents", environ=environ).strip().lstrip("~")]
-    names = [c.lower() for c in chans if c]
-    listed = compose.nats_homes_from_env(environ)
-    return bool(names) and all(c in listed for c in names)
+    return any(project) or bool(compose.configured_lobby(environ))
 
 
 def nkey_store(environ: Mapping[str, str] | None = None) -> str:

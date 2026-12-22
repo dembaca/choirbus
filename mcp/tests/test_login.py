@@ -1510,11 +1510,12 @@ BOTLESS = {"CB_NATS_HOMES": "home, guest, agents", "CB_AGENT_HOMES": "home,guest
 
 
 @pytest.mark.parametrize(("extra", "want"), [
-    ({}, "host"),                                   # every channel listed, no bot: may run without one
-    ({"CB_NATS_HOMES": "home, guest"}, "ephemeral"),  # the lobby not on NATS: a bot is needed
-    ({"CB_AGENT_HOMES": "", "CB_NATS_HOMES": "home"}, "ephemeral"),  # the lobby is the home, not on NATS
+    ({}, "host"),                                   # a home, no bot: may run without one
+    ({"CB_NATS_HOMES": "home, guest"}, "host"),     # #1326: the list decides nothing, the key is kept
+    ({"CB_AGENT_HOMES": "", "CB_NATS_HOMES": "home"}, "host"),  # the lobby is the home
+    ({"CB_AGENT_HOMES": "", "CB_AGENT_LOBBY": ""}, "ephemeral"),  # no home, no lobby: no channel
     ({"CB_LOGIN_NKEY": "ephemeral"}, "ephemeral"),  # an explicit setting wins
-    ({"CB_AGENT_LOBBY": ""}, "host"),                # the lobby's default, agents, is listed
+    ({"CB_AGENT_LOBBY": ""}, "host"),                # a home without a lobby
     ({"CB_AGENT_HOMES": "~Home, ~guest"}, "host"),  # a leading ~ and case, as channel_list
 ])
 def test_the_nkey_store_defaults_to_host_without_a_bot(monkeypatch, extra, want):

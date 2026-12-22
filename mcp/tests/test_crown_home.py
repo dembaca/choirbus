@@ -31,7 +31,7 @@ def _a_session_over_nats(monkeypatch):
     """bus_info reads a session over NATS (ADR-032): a double that is no NatsPort counts as one."""
     from choirbus import compose
 
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
 
 
 

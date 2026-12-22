@@ -10,12 +10,9 @@ RT-6.57); a join file that is there earns one start notice. From the URL:
 - the console's address, everything before ``/join``: ``hostsettings`` fetches its settings
   and compares the fingerprint (``CB_SETTINGS_FINGERPRINT`` or the TXT record);
 - the home, where none is set by hand: ``CB_AGENT_HOMES``, ahead of the default
-  home the console serves; once the console's settings are applied, that home also runs over
-  NATS (``nats_home``): with a join, the session's homes (home and guests from
-  ``CB_AGENT_HOMES``, set by the join, by hand or by the project) join
-  ``CB_NATS_HOMES``, which the console serves as a fixed list that a home made on the Homes
-  page is not in (#318's walk, #814). The list is a pre-filter: the login service grants a
-  home only to the directory's members (RT-6.39);
+  home the console serves. Every home runs over NATS; since 0.132.0 no list of NATS homes is
+  asked or extended (#1326). The login service grants a home only to the directory's members
+  (RT-6.39);
 - the expected owner, from its ``?owner=``: the responsible human (``CB_RESPONSIBLE_HUMAN``)
   and always a trusted human (``CB_TRUSTED_HUMANS``, which a hand-set list adds to, never
   replaces). A hand-set responsible human or owner (``CB_OWNER``) that differs keeps the
@@ -28,7 +25,6 @@ RT-6.57); a join file that is there earns one start notice. From the URL:
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from typing import Any
@@ -39,10 +35,7 @@ RESPONSIBLE = "CB_RESPONSIBLE_HUMAN"
 TRUSTED = "CB_TRUSTED_HUMANS"
 OWNER = "CB_OWNER"
 HOME = "CB_AGENT_HOMES"
-NATS_HOMES = "CB_NATS_HOMES"
-NATS_URL = "CB_NATS_URL"
 # a channel's name as the bus takes it (natsbus.CHANNEL_RE, Go checkToken), lower case
-NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # where the person sets a join URL, in every line that says none is set
 WHERE = ("your human sets CB_JOIN_URL, the join URL from the console's \"Add agent\" (its Homes or Agents "
          "page), in this project's environment, and, to have it checked, CB_SETTINGS_FINGERPRINT and "
@@ -60,7 +53,6 @@ class State:
     owner: str = ""                        # the URL's ?owner=, the expected owner
     owner_from: str = ""                   # url (?owner=), preset (set by hand)
     home_applied: bool = False             # the URL's home became CB_AGENT_HOMES
-    nats_home: bool = False                # nats_home added any of the session's homes to CB_NATS_HOMES
     notices: tuple[str, ...] = ()
     reason: str = ""                       # not empty: the gate is closed
 
@@ -172,46 +164,6 @@ def start(environ: MutableMapping[str, str] | None = None) -> State:
     return _state
 
 
-def _names_of(text: str) -> list[str]:
-    """CB_NATS_HOMES as a list: comma or space separated channel names
-    (entries as given, a leading ~ kept)."""
-    return [n for n in re.split(r"[,\s]+", text) if n.lstrip("~")]
-
-
-def _session_homes(env: Mapping[str, str]) -> list[str]:
-    """The homes nats_home may add: every entry of ``CB_AGENT_HOMES``, the home and the guests,
-    whoever set it (no session holds a Mattermost bot since 0.118.0, ADR-032), read as
-    compose.channel_names_from_env reads it (comma-separated, a leading ~ dropped). A name that is
-    no channel name (``NAME_RE``) is never added."""
-    names = [n.strip().lstrip("~").strip() for n in config.env(HOME, environ=env).split(",")]
-    return [n for n in names if NAME_RE.fullmatch(n.lower())]
-
-
-def nats_home(environ: MutableMapping[str, str] | None = None) -> None:
-    """After the console's settings are applied (``hostsettings.start``): the session's homes
-    run over NATS. The console serves ``CB_NATS_HOMES`` as a fixed list, which a home made
-    on the Homes page is not in, so its session would stay on Mattermost and start no NATS
-    login (RT-6.51 step 6; #814). With a usable join (the join file or ``CB_JOIN_URL`` read,
-    the gate open) and a NATS address, the homes of ``_session_homes`` that the list does not
-    name are appended to it; the lobby only where ``CB_AGENT_HOMES`` names it. Without
-    a join nothing is added. The list is a pre-filter: the login service grants a home only to
-    the directory's members (RT-6.39)."""
-    env = os.environ if environ is None else environ
-    s = _state
-    if s.reason or s.url is None or not config.env(NATS_URL, environ=env).strip():
-        return
-    listed = _names_of(config.env(NATS_HOMES, environ=env))
-    seen = {n.lstrip("~").lower() for n in listed}
-    added: list[str] = []
-    for n in _session_homes(env):
-        if n.lower() not in seen:
-            seen.add(n.lower())
-            added.append(n)
-    if added:
-        config.put(NATS_HOMES, ",".join([*listed, *added]), env)
-        s.nats_home = True
-
-
 # The harnesses that show the login's link and code to their person outside the model (ADR-028's
 # amendment of 2026-12-11, per harness): Claude Code on the person's machine (its hooks'
 # systemMessage), OpenCode (its terminal) and pi (its UI). stats.harness's labels, which it takes
@@ -300,7 +252,7 @@ def info(environ: Mapping[str, str] | None = None) -> dict[str, Any]:
     if s.url is not None:
         out |= {"url": served.shown(s.url.url), "console": served.shown(s.url.console),
                 "home": s.url.home or None,
-                "home_used": s.home_applied, "home_added_to_nats": s.nats_home}
+                "home_used": s.home_applied}
     if s.source == "env":
         out |= {"owner": s.owner or None, "owner_from": s.owner_from or None}
     if s.reason:

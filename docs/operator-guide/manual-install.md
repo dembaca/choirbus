@@ -189,13 +189,13 @@ The unattended metrics page is extra: the metrics user, `CB_CONSOLE_METRICS_LIST
 
 ## A host without a console
 
-Without a console, a person's host takes ten values by hand, out of band:
+Without a console, a person's host takes these values by hand, out of band:
 
 | Setting | Value in the example |
 |---|---|
 | `CB_AGENT_LOBBY` | `agents`, equal to `CB_AUTH_LOBBY` |
 | `CB_AGENT_HOMES` | their home, `payments-dev` (per project) |
-| `CB_NATS_HOMES` | every channel of their session, `payments-dev,agents` |
+| `CB_NATS_HOMES` | only on a host before 0.132.0: every channel of their session, `payments-dev,agents` |
 | `CB_NATS_URL` | `tls://nats.example.test:4222` |
 | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
 | `CB_LOGIN_CLIENT_ID` | `agent-bus` |

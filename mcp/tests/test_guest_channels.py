@@ -31,7 +31,7 @@ def _a_session_over_nats(monkeypatch):
     """bus_info reads a session over NATS (ADR-032): a double that is no NatsPort counts as one."""
     from choirbus import compose
 
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
 
 
 
@@ -366,6 +366,17 @@ async def test_bus_info_lists_home_guests_and_lobby(chat, monkeypatch):
     chat.guest_channel_names = ("guest-a",)  # what the NATS port names from CB_AGENT_HOMES
     info = json.loads(await server.bus_info())
     assert (info["home"], info["guests"], info["lobby"]) == ("agents", ["guest-a"], "lobby")
+    assert "lobby_note" not in info
+
+
+async def test_bus_info_says_so_when_no_lobby_is_configured(chat, monkeypatch):
+    """#1326: a home without a configured lobby runs without one; bus_info says so as a hint, no warning."""
+    monkeypatch.setattr(server, "_get_client", lambda: chat)
+    monkeypatch.setattr(chat, "channel_name", "", raising=False)
+    info = json.loads(await server.bus_info())
+    assert info["home"] == "agents" and info["lobby"] == ""
+    assert info["lobby_note"] == server.NO_LOBBY_NOTE
+    assert server.NO_LOBBY_NOTE not in info.get("warning", "")
 
 
 TO_ALL = {"a2a": {"v": 1, "to": "all"}}
