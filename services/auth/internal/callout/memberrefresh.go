@@ -25,11 +25,16 @@ const (
 	// memberRefreshGap is the least time between two passes, so no member's consumer is made
 	// anew more than once in it.
 	memberRefreshGap = 10 * time.Second
-	// memberRefreshTimeout bounds one pass.
+	// memberRefreshTimeout bounds one pass, memberRefreshEach one member's part of it: a directory
+	// that hangs holds that member's person lock for no longer, so their own login is not kept
+	// waiting for the whole pass.
 	memberRefreshTimeout = 30 * time.Second
 	// memberSeenMax bounds what this replica remembers of the agents it indexed.
 	memberSeenMax = 20000
 )
+
+// memberRefreshEach is one member's part of a pass, a variable for the tests.
+var memberRefreshEach = 5 * time.Second
 
 // MemberRefresher is the consumers' part of the pass (consumers.Manager). A Consumers without it
 // leaves the members to their renewal.
@@ -38,9 +43,17 @@ type MemberRefresher interface {
 	RefreshMember(ctx context.Context, person, login string, read func(context.Context) (consumers.MemberSphere, error)) (bool, error)
 }
 
+// seenAgent is an agent as last indexed on this replica: its owner, home and channels, and when its
+// record ran out. One that came back after that is new for the members again: their next renewal
+// took its filters out (a continued session).
+type seenAgent struct {
+	key string
+	exp int64
+}
+
 type memberSync struct {
 	mu      sync.Mutex
-	seen    map[string]string // agent -> owner, home and channels as last indexed here
+	seen    map[string]seenAgent // agent -> what was last indexed here
 	pending bool
 	running bool
 	wait    time.Duration // 0: memberRefreshWait; tests shorten both
@@ -48,7 +61,7 @@ type memberSync struct {
 }
 
 // agentIndexed notes an agent just written to the trust index and starts a pass when it is new
-// here or its owner or homes changed. A renewal of a known agent starts nothing; after a restart
+// here or its owner or homes changed, or when it comes back after its record ran out. A renewal of a known agent starts nothing; after a restart
 // each agent's first renewal counts as new once, which one pass takes together.
 func (s *Service) agentIndexed(r directory.AgentTrust) {
 	if _, ok := s.consumerHook().(MemberRefresher); !ok {
@@ -59,14 +72,14 @@ func (s *Service) agentIndexed(r directory.AgentTrust) {
 	key := r.Owner + "\x00" + r.Home + "\x00" + strings.Join(chs, ",")
 	ms := &s.members
 	ms.mu.Lock()
-	if ms.seen[r.Agent] == key {
+	if old, ok := ms.seen[r.Agent]; ok && old.key == key && old.exp > s.now().Unix() {
 		ms.mu.Unlock()
 		return
 	}
 	if ms.seen == nil || len(ms.seen) >= memberSeenMax {
-		ms.seen = map[string]string{}
+		ms.seen = map[string]seenAgent{}
 	}
-	ms.seen[r.Agent] = key
+	ms.seen[r.Agent] = seenAgent{key: key, exp: r.Exp}
 	ms.pending = true
 	start := !ms.running
 	ms.running = true
@@ -106,6 +119,8 @@ func (s *Service) memberPasses() {
 
 // refreshMember makes one login's consumer anew; it says whether it did, and only logs why not.
 func (s *Service) refreshMember(ctx context.Context, mr MemberRefresher, sd PersonSphere, ml consumers.MemberLogin) bool {
+	ctx, cancel := context.WithTimeout(ctx, memberRefreshEach)
+	defer cancel()
 	read := func(ctx context.Context) (consumers.MemberSphere, error) {
 		sp, err := sd.Sphere(ctx, ml.Sub)
 		return memberSphere(sp), err

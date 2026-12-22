@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -240,5 +241,61 @@ func TestAnOperatorsConsumerIsNeverAdjusted(t *testing.T) {
 	}
 	if !now.Created.Equal(before.Created) {
 		t.Fatal("an operator's consumer was made anew")
+	}
+}
+
+// countedLogins counts how often a pass looks for the logged-in members.
+type countedLogins struct {
+	*consumers.Manager
+	passes atomic.Int32
+}
+
+func (c *countedLogins) MemberLogins(ctx context.Context) ([]consumers.MemberLogin, error) {
+	c.passes.Add(1)
+	return c.Manager.MemberLogins(ctx)
+}
+
+func TestAnAgentThatComesBackAfterItsRecordRanOutIsNewAgain(t *testing.T) {
+	c, _, _ := memberReading(t, true)
+	cl := &countedLogins{Manager: c.mgr}
+	c.svc.SetConsumers(cl)
+	ran := time.Now().Add(2500 * time.Millisecond)
+	rec := directory.AgentTrust{Agent: "agent-back", Owner: "ann", Home: "annown", Channels: []string{"annown"}, Exp: ran.Unix()}
+	c.svc.agentIndexed(rec)
+	waitFor(t, "the first pass", func() bool { return cl.passes.Load() == 1 })
+	c.svc.agentIndexed(rec) // a renewal with the same record, its record still valid
+	time.Sleep(900 * time.Millisecond)
+	if n := cl.passes.Load(); n != 1 {
+		t.Fatalf("a renewal of a known agent made %d passes", n)
+	}
+	// the record ran out: the same agent with the same homes is new again
+	time.Sleep(time.Until(ran) + 1100*time.Millisecond)
+	rec.Exp = time.Now().Add(time.Hour).Unix()
+	c.svc.agentIndexed(rec)
+	waitFor(t, "the second pass", func() bool { return cl.passes.Load() == 2 })
+}
+
+// hangingSphere is a directory whose sphere read waits for its deadline.
+type hangingSphere struct{ Persons }
+
+func (hangingSphere) Sphere(ctx context.Context, _ string) (directory.Sphere, error) {
+	<-ctx.Done()
+	return directory.Sphere{}, ctx.Err()
+}
+
+func TestAHangingDirectoryHoldsOneMembersLockOnlyForTheirOwnDeadline(t *testing.T) {
+	old := memberRefreshEach
+	memberRefreshEach = 150 * time.Millisecond
+	t.Cleanup(func() { memberRefreshEach = old })
+	c, _, _ := memberReading(t, true)
+	h := c.svc.personHooks()
+	c.svc.SetPersons(h.verifier, hangingSphere{h.dir})
+	start := time.Now()
+	if _, err := c.login("ann", newHost(), Hello{Home: "annown"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the member's deadline", func() bool { return strings.Contains(c.logs.String(), "context deadline exceeded") })
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("the member waited %v, the pass's whole deadline", d)
 	}
 }
