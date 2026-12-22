@@ -1269,14 +1269,18 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")
     # carol's credential is what an older login service granted: presence.<name> (RT-6.37)
     # dave's credential is one whose login did not make its goals consumer (RT-6.46 step 4)
-    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin(), "dave": FakeLogin()}
+    # erin's is one whose home is not granted, as a halted one (goals and trust denied);
+    # frank's one whose login did not make its trust consumer (RT-6.52 step 10a)
+    denied = {"dave": ("goals",), "erin": ("goals", "trust"), "frank": ("trust",)}
+    logins = {w: FakeLogin() for w in ("alice", "bob", "carol", "dave", "erin", "frank")}
     names = {w: agent_name(w, lg.nkey().public_key) for w, lg in logins.items()}
     admin_pw = os.urandom(8).hex()
     users = [f'{{user: admin, password: "{admin_pw}"}}']
     for w, lg in logins.items():
         n = names[w]
         # exactly what callout/perms.go grants for the channel `home`
-        deny = f', deny: ["deliver.{n}.goals"]' if w == "dave" else ""
+        subjects = ", ".join(f'"deliver.{n}.{feed}"' for feed in denied.get(w, ()))
+        deny = f", deny: [{subjects}]" if subjects else ""
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '
@@ -1692,15 +1696,57 @@ async def test_the_trust_consumer_delivers_the_stream_subject_to_the_handler(
     assert seen == [(b"one", "ann.lee"), (b"two", "bob")]
 
 
-def test_only_the_goals_subject_counts_as_goals_refused() -> None:
-    """RT-6.46 step 4: only the refused subscription on the agent's own goals subject is
-    tolerated; another refused deliver subject is still a name mismatch."""
-    ok = 'nats: permissions violation for subscription to "deliver.agent-a.goals"'
-    assert natsbus.goals_refused(ok, "agent-a")
-    assert natsbus.goals_refused(ok.upper().replace("DELIVER.AGENT-A.GOALS", "deliver.agent-a.goals"), "agent-a")
-    assert not natsbus.goals_refused(ok, "agent-b")
-    assert not natsbus.goals_refused('nats: permissions violation for subscription to "deliver.agent-a.dm"', "agent-a")
-    assert not natsbus.goals_refused('nats: permissions violation for publish to "deliver.agent-a.goals"', "agent-a")
+@pytest.mark.parametrize("who", ["erin", "frank"])
+async def test_a_denied_trust_subject_is_no_name_mismatch(
+        rig: Rig, who: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.50 step 8, RT-6.52 step 10a: the login service denies `deliver.<name>.trust` when that
+    login made no trust consumer, with `.goals` when the home is not granted (a halted one).
+    The bus starts all the same, with one line, gets its other deliver subjects, and no
+    follow record counts on that connection."""
+    from choirbus import follow
+
+    monkeypatch.setattr(follow, "_denied", False)
+    caplog.set_level(logging.INFO, logger="choirbus.natsbus")
+    agent, events = await rig.agent(who)
+    assert agent._connected and agent.fatal is None
+    assert follow._denied
+    assert caplog.text.count("no trust object on this connection") == 1
+    alice, _ = await rig.agent("alice")
+    await alice.post("home", f"for {who}")
+    await until(lambda: any(e.message.text == f"for {who}" for e in events), what=f"{who} reads the channel")
+
+
+async def test_a_reconnect_that_may_read_the_carrier_lets_the_follows_count_again(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.54 step 3: the denial is the connection's; the next one that is granted the trust
+    subject takes it back."""
+    from choirbus import follow
+
+    monkeypatch.setattr(follow, "_denied", False)
+    alice, _ = await rig.agent("alice")
+    assert not follow._denied
+    alice._feeds_denied.add("trust")
+    alice._tell_carrier()
+    assert follow._denied
+    assert alice._nc is not None
+    alice._nc._transport.close()
+    await until(lambda: rig.logins["alice"].calls == 2 and alice._connected, timeout=10)
+    assert not follow._denied
+
+
+def test_only_the_goals_and_trust_subjects_are_tolerated() -> None:
+    """RT-6.46 step 4, RT-6.52 step 10a: only the refused subscriptions on the agent's own goals
+    and trust subjects are tolerated; another refused deliver subject is still a name mismatch."""
+    def denied(subject: str, act: str = "subscription") -> str:
+        return natsbus.feed_refused(f'nats: permissions violation for {act} to "{subject}"', "agent-a")
+
+    assert denied("deliver.agent-a.goals") == "goals"
+    assert denied("deliver.agent-a.trust") == "trust"
+    assert natsbus.feed_refused('NATS: PERMISSIONS VIOLATION FOR SUBSCRIPTION TO "deliver.agent-a.trust"', "agent-a") == "trust"
+    for other in ("deliver.agent-b.goals", "deliver.agent-b.trust", "deliver.agent-a.dm", "deliver.agent-a.keys",
+                  "deliver.agent-a.presence", "deliver.agent-a.ch.trust", "deliver.agent-a.trust.x"):
+        assert denied(other) == "", other
+    assert denied("deliver.agent-a.goals", "publish") == "" == denied("deliver.agent-a.trust", "publish")
 
 
 async def test_a_refused_publish_is_not_a_success(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:

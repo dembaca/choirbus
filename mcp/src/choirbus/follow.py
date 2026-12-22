@@ -20,7 +20,8 @@ since, a pin that ended or a host no longer pinned ends it.
 A newer record that this host cannot judge (its pins are unusable, or the key that signed it is
 not pinned here, as a new key's before it counts here) **suspends** the home: it
 may be the end of the follow, so nothing counts there until a record at least as new verifies
-or the server starts anew. A record's `exp` means nothing here beyond the schema: `until` is its term.
+or the server starts anew. While the login service denies this session the carrier (RT-6.52 step
+10a), nothing kept counts either. A record's `exp` means nothing here beyond the schema: `until` is its term.
 """
 
 from __future__ import annotations
@@ -82,6 +83,7 @@ _kept: dict[str, pinning.Checked] = {}  # home -> the newest envelope that verif
 _suspended: dict[str, tuple[int, str]] = {}  # home -> (iat, why) of a newer record this host could not judge
 _caught_up = False
 _delivered = False  # the carrier delivered anything at all since this server's start
+_denied = False     # the login service denies this connection the carrier (carrier())
 # The refusals that say something about this host, not about the record: its pins are missing or
 # unusable, or the signing credential is not (yet) one of the owner's pinned keys.
 HOST_SIDE = frozenset({"not-pinned", "signer-key"})
@@ -92,12 +94,12 @@ _noted: dict[tuple[str, ...], None] = {}  # insertion order = age
 
 def reset() -> None:
     """Forget everything (tests, and a server that starts anew reads the carrier again)."""
-    global _caught_up, _delivered
+    global _caught_up, _delivered, _denied
     _kept.clear()
     _suspended.clear()
     _judged.clear()
     _noted.clear()
-    _caught_up = _delivered = False
+    _caught_up = _delivered = _denied = False
 
 
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
@@ -124,6 +126,13 @@ def delivered(pending: int) -> None:
     _delivered = True
     if pending == 0:
         _caught_up = True
+
+
+def carrier(readable: bool) -> None:
+    """Whether the bus's connection may read the trust carrier (NatsBus._open). While the login
+    service denies it, an end or a narrower record would not arrive, so nothing kept counts."""
+    global _denied
+    _denied = not readable
 
 
 def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
@@ -203,6 +212,9 @@ def current(home: str, now: float | None = None) -> tuple[Record | None, str]:
         return None, "this host has no pinned key: your human registers a passkey in the console's \"Your signing keys\" page (it follows nobody until then)"
     if state.problem:
         return None, f"the pins cannot be used ({state.problem})"
+    if _denied:
+        return None, ("the login service gives this session no trust objects now (its home is not granted, or it"
+                      " could not make the consumer): it follows nobody until a later login gets them")
     if not _delivered:
         return None, f"no follow record for ~{home}: the trust carrier has delivered nothing since this server's start"
     if not _caught_up:
