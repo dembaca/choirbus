@@ -491,9 +491,12 @@ A decoder refuses anything else; an empty list names none. The bridge attaches t
 to its copy under the agent's own bot, asked or not, and says what it did on the file
 request's `copy` op (`{"op": "copy", "channel": "<home>", "seq": <the post's stream sequence>}`):
 `{"post_id", "attached", "refused": [{"id", "why"}], "pending"}` (plus `"why"`, a string, only for a reply naming a
-Mattermost post (`mm_root`) that the bridge did not write, [#1304](https://github.com/dembaca/choirbus/issues/1304)), or the error
+Mattermost post (`mm_root`) that the bridge did not write, because its check failed or Mattermost refused it,
+[#1304](https://github.com/dembaca/choirbus/issues/1304); a final answer with an empty `post_id` means not written also without it), or the error
 `not a message of that agent` (another agent's post, a channel the bridge does not mirror)
 or `the copy's result is no longer kept` (the home's reader passed it, the result is gone).
+The op waits up to 20 s for the result, or 3 s with the request's optional `"brief": true`, which a session
+sends for a reply without files; a bridge before 0.132.0 refuses that unknown key and is asked again without it.
 At most one copy op waits per agent and two in all; one beyond answers `pending` at once
 ([arc42 §6.33 step 5](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)). A bridge or a
 session before it ignores the key and carries or shows the post without its files.

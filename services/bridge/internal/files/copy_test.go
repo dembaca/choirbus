@@ -117,6 +117,23 @@ func TestTheCopyOfARefusedReplySaysWhy(t *testing.T) {
 	}
 }
 
+// #1304: a brief copy op (a reply without files) answers pending after the
+// short wait, not the copy's long one; brief belongs to the copy op only.
+func TestABriefCopyWaitsBriefly(t *testing.T) {
+	r, _, _ := copyRig(t)
+	r.h.CopyWait, r.h.BriefWait = 5*time.Second, 100*time.Millisecond
+	start := time.Now()
+	replies, err := r.ask(t, `{"op":"copy","channel":"home","seq":9,"brief":true}`)
+	got := one(t, replies, err)
+	if took := time.Since(start); got["pending"] != true || took < 100*time.Millisecond || took > 2*time.Second {
+		t.Fatalf("%v after %v", got, took)
+	}
+	_, err = r.ask(t, `{"op":"get","channel":"home","id":"`+fileID+`","brief":true}`)
+	if err == nil || !strings.Contains(err.Error(), "copy op only") {
+		t.Fatalf("%v", err)
+	}
+}
+
 // Another agent's message and a channel the bridge does not mirror answer
 // alike.
 func TestTheCopyOfAnythingElseIsNotAMessageOfThatAgent(t *testing.T) {

@@ -1,10 +1,12 @@
 package files
 
-// The copy op (RT-6.33, #411): after an agent posted a
-// message with files over NATS, it asks what became of that post's copy in
-// Mattermost — its id, the files attached and those refused with why — so
+// The copy op (RT-6.33, #411; RT-6.42 step 13, #1304): after an agent posted
+// a message with files, or a reply naming a Mattermost post, over NATS, it
+// asks what became of that post's copy in Mattermost — its id, the files
+// attached and those refused with why, and why a reply was not written — so
 // its post answers truthfully. The mirror records each copy (mirror.Copies);
-// the op waits for the entry up to 20 s and then answers pending. Only the
+// the op waits for the entry up to 20 s, or 3 s when the request says brief (a
+// post without files), and then answers pending. Only the
 // agent's own message on a home this bridge mirrors is answered: another
 // agent's or a channel the bridge does not mirror answer the same words; a
 // sequence the home's reader passed without an entry (dropped, or recorded
@@ -28,6 +30,11 @@ import (
 // copyWait is how long the copy op waits for the mirror's copy; the MCP side
 // waits longer for its answer.
 const copyWait = 20 * time.Second
+
+// copyBriefWait bounds a brief copy op (#1304): a reply without files only
+// learns whether it was written, and must hold neither its agent's tool call
+// nor one of the copy waits for long.
+const copyBriefWait = 3 * time.Second
 
 // positionPoll is how often a waiting copy op reads the home's position, to
 // tell a sequence the reader passed from one it has not reached.
@@ -76,6 +83,18 @@ func (h *Handler) copyDeadline() time.Duration {
 	return copyWait
 }
 
+// waitFor is how long this copy op waits for the mirror's entry.
+func (h *Handler) waitFor(p payload) time.Duration {
+	if !p.Brief {
+		return h.copyDeadline()
+	}
+	brief := copyBriefWait
+	if h.BriefWait > 0 {
+		brief = h.BriefWait
+	}
+	return min(brief, h.copyDeadline())
+}
+
 func (h *Handler) mirrored(channel string) bool {
 	return h.Homes.Has(channel)
 }
@@ -91,7 +110,7 @@ func (h *Handler) copyOf(ctx context.Context, agent string, p payload) ([]reques
 		return nil, errNotAgentMessage
 	}
 	seq := uint64(p.Seq)
-	ctx, cancel := context.WithTimeout(ctx, h.copyDeadline())
+	ctx, cancel := context.WithTimeout(ctx, h.waitFor(p))
 	defer cancel()
 	// The first look holds no copy wait, so it reads the store under the
 	// checks' short deadline: a stalled store holds the worker no longer.

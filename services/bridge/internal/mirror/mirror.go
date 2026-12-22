@@ -283,9 +283,10 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		}
 		if err != nil {
 			if errors.As(err, &refused) {
-				// skipped by the reader for good: the copy op reports it
+				// skipped by the reader for good: the copy op reports it, and of a
+				// reply naming a Mattermost post also why (#1304)
 				m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
-					Refused: refuseAll(msg.Files, WhyRefused)})
+					Refused: refuseAll(msg.Files, WhyRefused), Why: replyWhy(msg, WhyRefused)})
 			}
 			return err
 		}
@@ -667,6 +668,15 @@ func Cut(text string) string {
 	}
 	runes := []rune(text)
 	return string(runes[:MaxPost]) + " …"
+}
+
+// replyWhy is the reason a copy's record keeps for a post that was not written: only a
+// reply naming a Mattermost post has one (#1304).
+func replyWhy(msg message.Msg, why string) string {
+	if msg.MMRoot == "" {
+		return ""
+	}
+	return why
 }
 
 // replyTarget checks the Mattermost post a reply or reaction names (target.go), and the

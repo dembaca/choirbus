@@ -130,7 +130,45 @@ NOT_KEPT = "the copy's result is no longer kept"
 NOT_KEPT_NOTE = "the bridge handled the post; what became of it and its files is no longer known: do not post again"
 
 
-async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str, Any]:
+# A reply without files asks only whether it was written (#1304): the bridge waits 3 s for a
+# brief copy op, the request a little longer.
+MIRROR_SEC = 4.0
+NO_REASON = "the bridge wrote no post for it and gave no reason"
+MIRROR_NOTE = ("the reply is on the bus but the bridge did not write it to Mattermost, so people "
+               "there do not see it: do not post it again")
+
+
+def unwritten(answer: Any) -> str:
+    """Why the ``copy`` answer says the post was not written to Mattermost: its ``why``, or
+    ``NO_REASON`` for a final answer with an empty ``post_id`` (an older bridge names none); ""
+    when it was written or nothing final is said."""
+    if not isinstance(answer, Mapping) or answer.get("pending") is True:
+        return ""
+    why = answer.get("why")
+    if isinstance(why, str) and why:
+        return why[:200]
+    return NO_REASON if answer.get("post_id") == "" else ""
+
+
+def _unwritten_note(answer: Any) -> dict[str, str]:
+    why = unwritten(answer)
+    return {"mirror_refused": why, "mirror_note": MIRROR_NOTE} if why else {}
+
+
+def _refused_files(raw: Any, ids: list[str], attached: list[str]) -> list[dict[str, str]]:
+    """The ids the ``copy`` answer refused, with the bridge's reason; an id it names neither
+    attached nor refused is refused here, never dropped unsaid."""
+    want = set(ids)
+    refused: list[dict[str, str]] = []
+    for r in raw if isinstance(raw, list) else []:
+        if isinstance(r, Mapping) and str(r.get("id") or "") in want and str(r["id"]) not in attached:
+            refused.append({"id": str(r["id"]), "why": str(r.get("why") or "refused by the bridge")[:200]})
+    named = set(attached) | {r["id"] for r in refused}
+    return refused + [{"id": i, "why": "the bridge's answer does not name it"} for i in ids if i not in named]
+
+
+async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str], *,
+               reply: bool = False) -> dict[str, Any]:
     """Ask the bridge what became of the files of the agent's own post `seq` in `channel` (the
     ``copy`` op, RT-6.33 step 5). The bridge's mirror posts its copy with the agent's own bot,
     the one that uploaded the files (Mattermost attaches a file only to a post by its
@@ -138,7 +176,8 @@ async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str
     shows: the copy's Mattermost ``post_id``, the
     ``attached`` ids, the ``refused`` ones with the bridge's reason (every id the answer does
     not name is refused here, never dropped unsaid), or ``copy_pending`` with
-    ``PENDING_NOTE``. Raises ``RequestError`` when the bridge is away or answers an error."""
+    ``PENDING_NOTE``; for a ``reply`` naming a Mattermost post that was not written also
+    ``mirror_refused`` and ``mirror_note`` (#1304). Raises ``RequestError`` when the bridge is away or answers an error."""
     answer = await request(bus, "file", {"op": "copy", "channel": channel, "seq": seq},
                            timeout=COPY_SEC)
     if not isinstance(answer, Mapping):
@@ -148,29 +187,28 @@ async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str
     want = set(ids)
     attached = [str(i) for i in answer.get("attached") or [] if str(i) in want] \
         if isinstance(answer.get("attached"), list) else []
-    refused: list[dict[str, str]] = []
-    raw = answer.get("refused")
-    for r in raw if isinstance(raw, list) else []:
-        if isinstance(r, Mapping) and str(r.get("id") or "") in want and str(r["id"]) not in attached:
-            refused.append({"id": str(r["id"]), "why": str(r.get("why") or "refused by the bridge")[:200]})
-    named = set(attached) | {r["id"] for r in refused}
-    refused += [{"id": i, "why": "the bridge's answer does not name it"} for i in ids if i not in named]
+    refused = _refused_files(answer.get("refused"), ids, attached)
     out: dict[str, Any] = {"mm_post_id": str(answer.get("post_id") or ""), "files_attached": attached}
     if refused:
         out["files_refused"] = refused
-    return out
+    return out | (_unwritten_note(answer) if reply else {})
 
 
-async def mirror_why(bus: NatsBus, channel: str, seq: int) -> str:
-    """Why the bridge did not write the agent's own reply `seq` in `channel` to Mattermost,
-    when it said so (#1304: the ``copy`` op's ``why``, set only for a reply naming a Mattermost
-    post that failed the bridge's check); "" for a written reply, an answer still pending, or
-    a bridge that says nothing. Raises ``RequestError`` when the bridge is away or answers an
-    error."""
-    answer = await request(bus, "file", {"op": "copy", "channel": channel, "seq": seq},
-                           timeout=COPY_SEC)
-    why = answer.get("why") if isinstance(answer, Mapping) and answer.get("pending") is not True else None
-    return why[:200] if isinstance(why, str) else ""
+async def mirror_refusal(bus: NatsBus, channel: str, seq: int) -> dict[str, str]:
+    """What to show beside the agent's own reply `seq` in `channel`, a reply without files
+    naming a Mattermost post: ``mirror_refused`` and ``mirror_note`` when the bridge did not
+    write it (#1304, ``unwritten``); empty for a written reply or an answer still pending.
+    Asks with ``brief``; a bridge before it refuses the unknown key and is asked without.
+    Raises ``RequestError`` when the bridge is away or answers an error (also ``NOT_KEPT``:
+    the outcome is unknown)."""
+    payload = {"op": "copy", "channel": channel, "seq": seq}
+    try:
+        answer = await request(bus, "file", payload | {"brief": True}, timeout=MIRROR_SEC)
+    except RequestError as exc:
+        if 'unknown field "brief"' not in str(exc):
+            raise
+        answer = await request(bus, "file", payload, timeout=MIRROR_SEC)
+    return _unwritten_note(answer)
 
 
 def _part_data(part: Any) -> bytes:

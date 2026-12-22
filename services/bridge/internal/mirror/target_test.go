@@ -333,6 +333,23 @@ func TestARefusedReplyIsRecordedWithItsReason(t *testing.T) {
 	}
 }
 
+// #1304: a reply Mattermost itself refuses (the thread deleted between the
+// check and the write) is recorded with its reason too.
+func TestAReplyMattermostRefusesIsRecordedWithItsReason(t *testing.T) {
+	m, sink, _, _, _ := targetMirror(t)
+	m.Copies = &Copies{}
+	sink.err = &Refused{Status: 400, Err: errors.New("bad post")}
+	err := m.Handle(context.Background(), channel, "agent-a", 8, reply(personPost, "ok"))
+	var refused *Refused
+	if !errors.As(err, &refused) {
+		t.Fatalf("%v", err)
+	}
+	cp, ok, _ := m.Copies.Lookup("home", 8)
+	if !ok || cp.PostID != "" || cp.Why != WhyRefused {
+		t.Fatalf("%v %+v", ok, cp)
+	}
+}
+
 func TestAWrittenReplyIsRecordedWithoutAReason(t *testing.T) {
 	m, _, _, _, _ := targetMirror(t)
 	m.Copies = &Copies{}

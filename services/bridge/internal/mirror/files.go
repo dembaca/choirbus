@@ -67,8 +67,9 @@ type Copy struct {
 	PostID   string
 	Attached []string
 	Refused  []RefusedFile
-	// Why is the reason a reply naming a Mattermost post was not written (target.go),
-	// "" for a post that was mirrored; the copy op reports it (#1304).
+	// Why is the reason a reply naming a Mattermost post was not written (its
+	// check in target.go failed, or Mattermost refused it), "" for every other
+	// entry; the copy op reports it (#1304).
 	Why string
 }
 

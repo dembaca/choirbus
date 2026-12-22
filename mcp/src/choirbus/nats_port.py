@@ -2409,7 +2409,8 @@ class NatsPort:
         try:
             if got is None:
                 raise bridge_requests.RequestError("the post's own copy has no stream sequence")
-            result = await natsfiles.copy(copy_bus, name, got[1], file_ids)
+            result = await natsfiles.copy(copy_bus, name, got[1], file_ids,
+                                          reply=mm_root is not None)
         except bridge_requests.RequestError as exc:
             # The post is on the bus: sending it again would post it twice.
             result = {"copy_error": str(exc)[:200],
@@ -2449,14 +2450,12 @@ class NatsPort:
             return post
         try:
             asked: Any = bus  # the real bus; the port's BusLike is its narrower view
-            why = await natsfiles.mirror_why(asked, name, got[1])
+            note = await natsfiles.mirror_refusal(asked, name, got[1])
         except Exception as exc:  # noqa: BLE001 - an advisory note: the reply is sent, whatever fails here
             log.debug("nats: the bridge's word on the reply %s was not read: %s", post.id, exc)
             return post
-        if not why:
+        if not note:
             return post
-        note = {"mirror_refused": why, "mirror_note": "the reply is on the bus but the bridge did "
-                "not write it to Mattermost, so people there do not see it: do not post it again"}
         return dataclasses.replace(post, raw=MappingProxyType({**post.raw, "file_copy": note}))
 
     def _carries_replies(self, bus: BusLike, name: str) -> None:

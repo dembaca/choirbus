@@ -2394,6 +2394,17 @@ def _with_copy(result: dict[str, Any], post: Post) -> dict[str, Any]:
     return result | dict(got) if isinstance(got, Mapping) else result
 
 
+def _with_link_copy(result: dict[str, Any], linked: Post) -> None:
+    """RT-6.42 step 13 (#1304): the ask's link into a person's thread that the bridge did not
+    write to Mattermost says so; the ask itself is posted."""
+    got = linked.raw.get("file_copy") if linked.raw else None
+    why = got.get("mirror_refused") if isinstance(got, Mapping) else None
+    if why:
+        result["mirror_refused"] = why
+        result["mirror_note"] = ("the ask is posted, but the bridge did not write the link into the "
+                                 "thread to Mattermost, so people there do not see it: do not ask again")
+
+
 def _with_unmentioned(result: dict[str, Any], removed: list[str],
                       unasked: list[str] | None = None, word: str = "",
                       ask: bool = False) -> dict[str, Any]:
@@ -3044,6 +3055,8 @@ async def reply_in_thread(
 
     to="all" and kind as for post_message. While you hold the coordinator
     crown a reply in your home or a DM starts with 👑. props, files: as for post_message.
+    mirror_refused: your reply to a person's post is on the bus, but the bridge did not write
+    it to Mattermost (the reason); do not post it again.
 
     channel_id: the id, or the ~name of your home, a guest channel or the lobby
     """
@@ -3629,6 +3642,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
             linked = await client.post(link, root_id=root_id,
                                        props=a2a.props(kind=a2a.ASK_LINK))
             out["linked_in"] = root_id
+            _with_link_copy(out, linked)
             # RT-6.22: an ask from a guest thread keeps that thread the agent's.
             await _as_guest(client, me.id, await _guest_target(client, "", root_id), linked)
         except (Refused, NatsPortError) as exc:
