@@ -164,3 +164,13 @@ def test_a_held_lock_of_the_shared_memory_is_tried_again(host: Path, monkeypatch
     assert st.pinned and _creds(st) == set() and "before 0.131.0" in st.problem
     os.close(held)                                                         # released: no new record
     assert _creds(_state_now()) == {OWN.cred}
+
+
+def test_a_full_memory_takes_no_entry_over(host: Path) -> None:
+    """#1330, uqfn's read: a memory with eight owners takes no ninth, by first use or by takeover."""
+    _write_legacy(host, _rec(_entry(OWN)))
+    full = {f"anchor-{i}": _legacy_entry(_rec(_entry(OWN))) for i in range(ownerkeys.MAX_ANCHORS)}
+    ownerkeys.save_memory(full, name=MEM)
+    st = _at(INST_A, _rec(_entry(OWN)))
+    assert st.pinned and _creds(st) == set() and "eight owners" in ownerkeys.info().get("problem", st.problem)
+    assert OWNER not in json.loads((host / MEM).read_text())["owners"]
