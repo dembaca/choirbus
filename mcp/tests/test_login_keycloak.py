@@ -152,13 +152,18 @@ def _redirect_of(resp: httpx.Response) -> str:
     return ""
 
 
+def _this_browser(shared: _Browser | None, client: httpx.AsyncClient) -> _Browser:
+    """The person's browser of several approvals (#1315), else a fresh one for this approval."""
+    return shared if shared is not None else _Browser(client)
+
+
 async def play_human(link: str, user: str, *, approve: bool = True, code: str = "",
                      browser: _Browser | None = None) -> None:
     """Open the approval link, type the code, log in and answer the consent page, as a person in a
     browser. The bus hands out only the plain link, where Keycloak asks for the code (RT-6.34).
     `browser`: one that keeps its cookies across approvals, as a person's browser does (#1315)."""
     async with httpx.AsyncClient(follow_redirects=False, timeout=30) as client:
-        browser = browser or _Browser(client)
+        browser = _this_browser(browser, client)
         page = await browser.go("GET", link)
         typed = False
         for _ in range(8):
