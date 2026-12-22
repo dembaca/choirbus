@@ -107,7 +107,10 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again; #1326 (0.132.0): no
         # CB_NATS_HOMES (`nats_homes_from_env` went, `configured_lobby` came, `botless_expected` changed),
         # which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "9247b705a071c8657d5dcfb56acdacd5952978f691d318cdb1175d48f22bcf90",
+        # #1326 (0.132.0, review): config's `UNREAD` gained CB_NATS_HOMES and compose's lobby is checked as
+        # a channel name (`lobby_problem`), as far as this walk reaches them; no reader of a bridge record
+        # changed: the tags pass again
+        "1545a1c6195da5fe370871907478e79785c2e7ac2cf036127272ce909812eea0",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -116,7 +119,10 @@ PROVEN = {
         # RT-6.57): config knows CB_HOOK_SESSION_ID and CB_WORKSPACE_KEY, no reader of a bridge record
         # changed: the tags pass again; #1130 (0.131.0): config's `UNREAD` gained CB_MM_CHANNEL_ID and
         # CB_MM_PROJECT_CHANNEL_ID, no reader of a bridge record changed: the tags pass again
-        "62114d0b8e62500217fa138013e0cc83744968f2b63ed4c9af35296423441c2e",
+        # #1326 (0.132.0, review): config's `UNREAD` gained CB_NATS_HOMES and compose's lobby is checked as
+        # a channel name (`lobby_problem`), as far as this walk reaches them; no reader of a bridge record
+        # changed: the tags pass again
+        "24b676f1b8c790f232314ad43399dfe6e69f521657e165bd654e77d1ad6b7e45",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

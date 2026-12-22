@@ -75,3 +75,26 @@ def test_a_cb_nats_homes_still_set_is_ignored_with_one_line(
     assert port._s.guests == ("guest",) and port._s.lobby is True
     assert [r.getMessage() for r in caplog.records].count(compose.NATS_HOMES_IGNORED) == 1
     assert login.settings_from_env().nkey_store == "host"
+
+
+@pytest.mark.parametrize("value", ["Town Square", "a.b", "x" * 65])
+def test_a_lobby_that_is_no_channel_name_is_left_out_and_said(
+        nats_env: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str) -> None:
+    monkeypatch.setenv("CB_AGENT_HOMES", "proj")
+    monkeypatch.setenv("CB_AGENT_LOBBY", value)
+    with caplog.at_level(logging.WARNING, logger="choirbus.compose"):
+        port = compose.nats_port_of(compose.client_from_env())
+    assert compose.session_channels(port) == ["proj"] and port._s.lobby is False
+    assert compose.lobby_problem() == compose.LOBBY_INVALID
+    assert compose.LOBBY_INVALID in caplog.text and value not in caplog.text
+
+
+def test_an_invalid_lobby_is_named_when_there_is_no_home(nats_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CB_AGENT_LOBBY", "Town Square")
+    with pytest.raises(BusRuntimeError, match="CB_AGENT_LOBBY is not a channel name"):
+        compose.client_from_env()
+
+
+def test_a_lobby_in_capitals_stays(nats_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CB_AGENT_LOBBY", "~Agents")
+    assert compose.configured_lobby() == "Agents" and compose.lobby_problem() == ""

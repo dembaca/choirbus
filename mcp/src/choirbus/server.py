@@ -1674,7 +1674,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         "announced": _announced(identity.nats_name(client) or ""),  # #665
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
-        **({} if client.channel_name else {"lobby_note": NO_LOBBY_NOTE}),  # #1326: a hint, no warning
+        **({} if client.channel_name else {"lobby_note": compose.lobby_problem() or NO_LOBBY_NOTE}),  # #1326: a hint
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         **_closed_line(),  # RT-6.50 step 8: halted or retired homes
         **_nats_proxy_line(),  # RT-6.36 step 1, #658

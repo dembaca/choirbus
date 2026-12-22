@@ -35,7 +35,6 @@ RESPONSIBLE = "CB_RESPONSIBLE_HUMAN"
 TRUSTED = "CB_TRUSTED_HUMANS"
 OWNER = "CB_OWNER"
 HOME = "CB_AGENT_HOMES"
-# a channel's name as the bus takes it (natsbus.CHANNEL_RE, Go checkToken), lower case
 # where the person sets a join URL, in every line that says none is set
 WHERE = ("your human sets CB_JOIN_URL, the join URL from the console's \"Add agent\" (its Homes or Agents "
          "page), in this project's environment, and, to have it checked, CB_SETTINGS_FINGERPRINT and "

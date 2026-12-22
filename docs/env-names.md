@@ -283,8 +283,9 @@ reason for the rule and its tests name each of them:
   `CB_ENV_UNREAD` in the shell lib, one set, which since 0.125.0 also holds
   `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD`, read by nothing since the bot went in
   0.118.0, #828, and since 0.131.0 `CB_MM_CHANNEL_ID` and `CB_MM_PROJECT_CHANNEL_ID`,
-  #1130), the refusal for `MM_RELEASE_SIGNERS`, `MM_RELEASE_URL`,
-  `MM_TEAM_ID`, `MM_BOT_TOKEN_FD`, `MM_CHANNEL_ID` and `MM_PROJECT_CHANNEL_ID` reads `<OLD> is no longer read since 0.106.0, and nothing
+  #1130, and since 0.132.0 `CB_NATS_HOMES`, #1326), the refusal for `MM_RELEASE_SIGNERS`,
+  `MM_RELEASE_URL`, `MM_TEAM_ID`, `MM_BOT_TOKEN_FD`, `MM_CHANNEL_ID`, `MM_PROJECT_CHANNEL_ID`
+  and `MM_NATS_HOMES` reads `<OLD> is no longer read since 0.106.0, and nothing
   on a host replaces it: remove it` instead of naming the new name. `MM_BOT_TOKEN_FD` was an
   internal value read quietly until 0.124.0, so its line says since 0.125.0
   (`config.REMOVED_SINCE`, `cb_env_removed_since`).
@@ -454,7 +455,7 @@ each component's pull request renames its own reads.
 | `MM_LOGIN_ISSUER` | `CB_LOGIN_ISSUER` | no | `compose.py`, `login.py` | |
 | `MM_LOGIN_NKEY` | `CB_LOGIN_NKEY` | no | `login.py` | |
 | `MM_NATS_CA_FILE` | `CB_NATS_CA_FILE` | no | `compose.py`, `natsbus.py` | |
-| `MM_NATS_HOMES` | `CB_NATS_HOMES` | no | `compose.py` | Read by nothing since 0.132.0 (#1326): every channel of the session runs over NATS, a host that still has it set logs one line. Until 0.131.0 the channels over NATS: homes, and the guests and the lobby the hello asks for (plan B piece 12, RT-6.22 step 7) |
+| `MM_NATS_HOMES` | `CB_NATS_HOMES` | no | `compose.py` | Read by nothing since 0.132.0 (#1326): every channel of the session runs over NATS, a host that still has it set logs one line, and the old name set alone refuses with "remove it". Until 0.131.0 the channels over NATS: homes, and the guests and the lobby the hello asks for (plan B piece 12, RT-6.22 step 7) |
 | `MM_NATS_MEMORY` | `CB_NATS_MEMORY` | no | `compose.py` | |
 | `MM_NATS_URL` | `CB_NATS_URL` | no | `compose.py` | beside a console (`CB_JOIN_URL`) it only selects among the console's two NATS addresses; any other value is dropped (RT-6.48 step 13) |
 | `CB_NATS_EXTERNAL_URL` | `CB_NATS_EXTERNAL_URL` | no | `hostsettings.py`, `compose.py` | new with 0.131.0 (#1280): no old spelling; the console's served external NATS address, never read from the host's own environment; tried after the internal one (3 s) |

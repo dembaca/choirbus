@@ -111,7 +111,7 @@ def test_the_settings_notes_are_shown_without_a_login(tmp_path):
 
     seen: list[str] = []
     notes = ["unknown setting CB_PROJECT_CHANNEL (did you mean CB_AGENT_HOMES?)",
-             "the session has no home: this session is off the bus and starts no NATS login"]
+             "Choirbus start: settings: the console did not answer. Next: restart the session."]
 
     class Stub(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 - http.server's name
@@ -145,7 +145,7 @@ def test_the_settings_notes_are_shown_without_a_login(tmp_path):
         srv.shutdown()
     out = json.loads(p.stdout)
     assert "did you mean CB_AGENT_HOMES?" in out["systemMessage"]
-    assert "starts no NATS login" in out["systemMessage"]
+    assert "Next: restart the session" in out["systemMessage"]
     assert "/v1/login/shown" not in seen
 
 

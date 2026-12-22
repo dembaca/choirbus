@@ -478,7 +478,7 @@ def is_nats_home(name: str) -> bool:
 def _warn_down(why: str) -> None:
     if why not in _nats_warned:
         _nats_warned.add(why)
-        log.warning("the home ~%s runs its crown over NATS (CB_NATS_HOMES), but the NATS side is not "
+        log.warning("the home ~%s runs its crown over NATS, but the NATS side is not "
                     "reachable (%s): no crown and no Mattermost election there (RT-6.38)", _nats_home, why)
 
 

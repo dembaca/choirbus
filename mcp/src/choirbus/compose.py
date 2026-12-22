@@ -154,8 +154,25 @@ def channel_names_from_env(environ: Mapping[str, str] | None = None) -> ChannelN
 
 
 def configured_lobby(environ: Mapping[str, str] | None = None) -> str:
-    """CB_AGENT_LOBBY, trimmed of blanks and a leading ~; "" when unset: no lobby (#1326)."""
+    """CB_AGENT_LOBBY, trimmed of blanks and a leading ~; "" when unset: no lobby (#1326), and ""
+    when it is no channel name of the bus: the session starts without one (lobby_problem)."""
+    return "" if lobby_problem(environ) else _lobby_value(environ)
+
+
+def _lobby_value(environ: Mapping[str, str] | None) -> str:
     return env("CB_AGENT_LOBBY", environ=environ).strip().lstrip("~").strip()
+
+
+LOBBY_INVALID = ("no lobby: CB_AGENT_LOBBY is not a channel name (lower case a-z, 0-9, _ and -, "
+                 "at most 64), so this session runs with its home and guests alone (#1326)")
+
+
+def lobby_problem(environ: Mapping[str, str] | None = None) -> str:
+    """Why the configured lobby is left out, or "": the setting is named, never its value."""
+    from .natsbus import CHANNEL_RE
+
+    value = _lobby_value(environ)
+    return "" if not value or CHANNEL_RE.fullmatch(value.lower()) else LOBBY_INVALID
 
 
 # Since 0.132.0 (#1326) every home runs over NATS and no list is asked: a CB_NATS_HOMES a host
@@ -271,12 +288,15 @@ def _nats_port() -> BusClient:
     the reason, which bus_info and the start line show; the lease keeps it as why the home has no
     crown (lease.use_nats). Every channel runs over NATS (#1326): no list is asked."""
     say_nats_homes_ignored()
+    if problem := lobby_problem():
+        log.warning("%s", problem)
     names = channel_names_from_env()
     home = names.work.lower()
     if not home:
         lease.use_nats("", None)
         raise BusRuntimeError("the session has no home: the join URL names no ?home=, the console "
-                              "serves no home and no lobby, and CB_AGENT_HOMES is empty (#1326)")
+                              "serves no home and no lobby, and CB_AGENT_HOMES is empty (#1326)"
+                              + (f"; {problem}" if problem else ""))
     from . import login
     from .nats_port import DEFAULT_MEMORY, NatsPort
 
