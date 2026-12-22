@@ -119,7 +119,7 @@ async def post(c: Console, path: str, body: Any, cookie: str = "",
 async def test_a_person_outside_the_group_logs_in_with_a_members_reader(console: Console) -> None:
     """ADR-035 points 1 and 5: a member's session reads with a reader of her own, which names
     the kind person-read at the connect and subscribes to no stats; it opens the fleet, asks,
-    prompts, notices with their "Seen", goals and groups, and nothing else of today's views."""
+    prompts, notices with their "Seen", goals, groups and the graph, and nothing else of today's views."""
     dialer = Dialer()
     cookie = await person_login(console, dialer=dialer)
     view = console.sessions.views()[0]
@@ -138,11 +138,11 @@ async def test_a_person_outside_the_group_logs_in_with_a_members_reader(console:
     assert me["member_view"] is True
     assert me["homes"] is False        # no CB_CONSOLE_DIRECTORY_API in these settings
     for path in ("/v1/asks", "/v1/prompts", "/v1/notices", "/v1/groups?by=none&scope=everyone",
-                 "/v1/goals"):
+                 "/v1/goals", "/v1/graph?scope=everyone"):
         status, _h, _b = await get(console, path, cookie=cookie)
         assert status == 200, path
-    # the stats, the graph, the metrics, the threads stay the operators'
-    for path in ("/v1/stats", "/v1/agent-stats", "/v1/graph", "/metrics", "/v1/threads/x"):
+    # the stats, the metrics, the threads stay the operators'
+    for path in ("/v1/stats", "/v1/agent-stats", "/metrics", "/v1/threads/x"):
         status, _h, body = await get(console, path, cookie=cookie)
         assert status == 403, path
         assert json.loads(body) == {"error": "the operators group's view"}, path
@@ -655,7 +655,8 @@ async def test_a_person_outside_the_group_without_nats_reads_nothing() -> None:
     try:
         cookie = await person_login(c)
         assert c.sessions.views()[0].reader is None
-        for path in ("/v1/fleet", "/v1/asks", "/v1/groups", "/v1/goals", "/v1/notices", "/v1/prompts"):
+        for path in ("/v1/fleet", "/v1/asks", "/v1/groups", "/v1/goals", "/v1/notices", "/v1/prompts",
+                     "/v1/graph"):
             status, _h, body = await get(c, path, cookie=cookie)
             assert status == 403, path
     finally:

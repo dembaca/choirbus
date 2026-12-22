@@ -7,7 +7,7 @@ import { Asks, readOnlyOf, Unfolded } from "./ui/Asks"
 import { MEMBER_NAV, NAV, TopBar } from "./ui/TopBar"
 
 // ADR-035 point 5: a member who is no operator reads her own sphere: Agents, Asks, Progress and
-// Manage, never Stats; her asks read only (no answer, no thread), with no graph.
+// Manage, never Stats; her asks read only (no answer, no thread), with the graph.
 
 const who = (o: Partial<Operator>): Operator => ({ username: "pat", displayName: "Pat", groups: [], ...o } as Operator)
 
@@ -52,10 +52,10 @@ describe("a member's own view (ADR-035)", () => {
 })
 
 describe("a member's shell (ADR-035)", () => {
-  it("draws no graph and polls no per-agent stats; an operator's shell keeps both", () => {
+  it("draws the graph (#1337) and polls no per-agent stats; an operator's shell keeps both", () => {
     const member = who({ operator: false, memberView: true })
     const html = renderToStaticMarkup(<App api={mockApi()} initialMe={member} />)
-    expect(html).not.toContain('aria-label="Graph, folded"')
+    expect(html).toContain('aria-label="Graph, folded"')
     expect(html).not.toContain(">Stats<")
     expect(html).toContain(">Asks<")
     expect(operatorReads(true, true)).toBe(false)
