@@ -882,23 +882,18 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 		return "", append(who, "anchor", anchor), chargedToPerson{err}
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
-	sp, err := sd.Sphere(ctx, id.Subject)
-	if err != nil {
-		return "", who, chargedToPerson{fmt.Errorf("%w: sphere: %v", token.ErrDirectory, err)}
-	}
-	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
-		"agents", len(sp.Agents), "cut", sp.Cut)
-	homes, exp, answerUntil, err := memberAnswerRight(ctx, dir, id.Subject, sp.Homes, now)
+	sp, ans, err := memberScope(ctx, sd, dir, id.Subject, now)
 	if err != nil {
 		return "", who, chargedToPerson{err}
 	}
-	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
+	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
+		"agents", len(sp.Agents), "cut", sp.Cut, "answer_homes", ans.homes, "answer_until", ans.until)
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
-	uc.Expires = exp
-	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, homes)
+	uc.Expires = ans.exp
+	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, ans)
 	uc.Limits.Subs = maxPersonSubs
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
@@ -915,7 +910,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, chargedToPerson{err}
 	}
-	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, answerUntil); err != nil {
+	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, ans.until); err != nil {
 		return "", who, chargedToPerson{err}
 	}
 	return userJWT, who, nil
@@ -958,38 +953,6 @@ func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *j
 		}
 	}
 	return nil
-}
-
-// memberAnswerRight is a member's answer right (#1341, ADR-035 point 4 as amended; no remark yet):
-// the homes where an agent that is the member's or trusts them asks (Persons.Answerable, read at
-// every issue like an operator's), cut to the sphere's homes, with the credential's end and the
-// right's (answerRight). The login's own record says so in answer_until, no new field: a console of
-// 0.130.0 takes exactly its fields. A directory read that fails is the error, which refuses.
-func memberAnswerRight(ctx context.Context, dir Persons, sub string, sphere []string, now time.Time) (homes []string, exp, until int64, err error) {
-	answerable, err := dir.Answerable(ctx, sub)
-	if err != nil {
-		return nil, 0, 0, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
-	}
-	homes, exp, until = answerRight(inSphere(answerable, sphere), now)
-	return homes, exp, until, nil
-}
-
-// inSphere is the answerable homes that are also the sphere's (#1341): a member answers only where
-// they read.
-func inSphere(answerable, sphere []string) []string {
-	return slices.DeleteFunc(slices.Clone(answerable), func(h string) bool { return !slices.Contains(sphere, h) })
-}
-
-// memberPermissions: publish only the login's own confirmation subject (RT-6.34) and, for each home
-// of `homes`, the answer subject with its own anchor (#1341); no remark, which the console offers
-// no member yet; subscribe only on the login's deliver subjects (the denies come with
-// memberConsumers). No trust subject, no JetStream API, no wildcard.
-func memberPermissions(bus, tok, login string, homes []string) jwt.Permissions {
-	var p jwt.Permissions
-	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
-	allowEach(&p.Pub.Allow, homes, func(h string) string { return AnswerSubject(bus, h, tok) })
-	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
-	return p
 }
 
 // senderPermissions: publish exactly the person's own trust subjects, subscribe to nothing.

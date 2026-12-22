@@ -534,7 +534,7 @@ class Console:
         if target is None:
             return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
         if not view.answer_right():
-            return self._no_answer_right(view)
+            return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
         slot = self.answer_bounds.take(who, req)
         if slot is None:
             return self._answer_refused("rate", 429)
@@ -645,20 +645,6 @@ class Console:
         if not operator.operator and not self._member_view(headers):
             return self._answer_refused("not_operator", 403)
         return operator
-
-    def _no_answer_right(self, view: View) -> httpd.Response:
-        """The refusal before the publish of a credential whose own record names no answer right
-        now: a credential awaiting its renewal (one the fresh-login window cut, #1167, or a
-        member's whose right ended with it, #1341) 503 `unavailable`, try again; a member's with
-        none at all (`answer_until` 0: no home of her sphere where an agent that is hers or
-        trusts her asks, or a login service before 0.131.0) 403 `no_right` with no way to a new
-        login: a refusal by NATS comes after the publish (`_answer_not_sent`); an operator's whose right ended or never came 403
-        `login_stale` with the fresh login's path (#628)."""
-        if view.answer_renewing():
-            return self._answer_refused("unavailable", 503)
-        if _member_reader(view):
-            return self._answer_refused("no_right", 403)
-        return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
 
     def _answer_not_sent(self, who: str, req: answers.Request,
                          slot: "asyncio.Future[answers.Result]", sent: str,
@@ -1197,7 +1183,7 @@ class Console:
                  # its own record's answer_until holds, else "none" (no home where she may
                  # answer yet, or a login service before 0.131.0); the next renewal reads the
                  # right again
-                 "member_answers": _answers_here(view),
+                 "member_answers": answers.member_answers(view),
                  # the person's anchor from the login's own record (never the login name): what
                  # the Manage page's signed objects name; absent until that record arrived
                  **_anchor_field(view),
@@ -1698,14 +1684,6 @@ _ERROR_WORD = re.compile(r"[a-z_]{1,40}")     # Keycloak's error=, else not logg
 def _b64u_cookie() -> str:
     import base64
     return base64.urlsafe_b64encode(secrets.token_bytes(24)).rstrip(b"=").decode()
-
-
-def _answers_here(view: Any) -> str:
-    """`/v1/me`'s `member_answers` (#1341): "yes" while the session's reader holds an answer
-    right by its own record (answer_until after now), else "none"."""
-    reader = getattr(view, "reader", None)
-    until = getattr(reader, "answer_until", None)
-    return "yes" if isinstance(until, int) and until > time.time() else "none"
 
 
 def _member_reader(view: Any) -> bool:
