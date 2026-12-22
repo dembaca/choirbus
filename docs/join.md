@@ -37,11 +37,16 @@ your homes) shows these steps with your values filled in: choose the home and th
    the model, would do without it; the others need it.
 3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode and pi
    `/choirbus-join`) and log in as yourself. A login by anyone but the URL's owner is refused.
-   - **Claude Code on your own machine** (from 0.131.0) opens a sign-in dialog with Keycloak's
+   - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
+     display) opens a sign-in dialog with Keycloak's
      page, once your operator has [changed the bus's client](operator-guide/upgrade-notes.md).
-     Under corral, ⌘-click the link.
+     Open its link with the dialog; it asks for your password. Without corral a browser page
+     that asks for a code may open too: that is the device login below, and either one is
+     enough. Where no browser opens (under corral), copy the link in one piece, without the
+     dialog's frame lines.
    - **Otherwise, and if you decline the dialog,** you get a link and a code: open the link,
-     log in, enter the code, approve.
+     log in, enter the code, approve. After a declined dialog, type `/choirbus:join` again:
+     it shows them. No command in your shell signs in.
 
    When the dialog is offered, and what Claude Code shows at each prompt while the session has
    no login, is in [a host logs in to Keycloak (RT-6.34)](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak),

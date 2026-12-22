@@ -15,6 +15,7 @@ the server is not there and how to start it without a new session.
 
 Run nothing: no tool, no script, no bus tool that shows the login. Tell the person in one
 sentence that the command got no answer from the bus here (typed without the plugin's name,
-it should be typed in full as `/choirbus:join`), and that they can run
-`choirbus-login.sh` (with `again` for a new approval) in their own shell, from the folder
-`cli/` beside this plugin. Never ask for, repeat or post a login link or code.
+it should be typed in full as `/choirbus:join`), and that they can type `/choirbus:join` in
+full, or, where the session start said the server is not there, reconnect it in `/mcp` (the
+choirbus server, then reconnect) and type it then. Never point them to a script or a shell:
+without this session's server none signs in (#1302). Never ask for, repeat or post a login link or code.
