@@ -567,17 +567,19 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	}
 }
 
-// reportBurst logs the burst's line, and on GitHub Actions also writes it to the step summary:
-// a passing test's t.Log is not shown in `go test ./...`, and the count is wanted from green
-// runs too.
+// reportBurst logs the burst's line, and on GitHub Actions also writes it as a notice to the
+// standard output of `go test` itself (the test binary's parent): a passing test's own output is
+// not shown in `go test ./...`, and the count is wanted from green runs too, in the run's log and
+// its annotations.
 func reportBurst(t *testing.T, line string) {
 	t.Helper()
 	t.Log(line)
-	if path := os.Getenv("GITHUB_STEP_SUMMARY"); path != "" {
-		if f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0); err == nil {
-			_, _ = fmt.Fprintf(f, "- %s: %s\n", t.Name(), line)
-			_ = f.Close()
-		}
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		return
+	}
+	if f, err := os.OpenFile(fmt.Sprintf("/proc/%d/fd/1", os.Getppid()), os.O_WRONLY|os.O_APPEND, 0); err == nil {
+		_, _ = fmt.Fprintf(f, "::notice title=%s::%s\n", t.Name(), line)
+		_ = f.Close()
 	}
 }
 
