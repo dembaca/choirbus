@@ -208,11 +208,11 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         await cb(online("agent-a", ack("svc-own-name", 3)))
         assert [c["name"] for c in view.fleet.cards()] == ["agent-a"]
         assert view.fleet.synced and wake.is_set()
-        st = dialer.conns[0].subs[r.deliver_stats]
+        st, st2 = dialer.conns[0].subs[r.deliver_stats], (await other_connection(r)).subs[r.deliver_stats]
         line = SimpleNamespace(subject="stats.agent-a", data=b"{}",
                                reply=ack("svc-stats", 1).replace("PRESENCE", "STATS"))
         await st(line)
-        await (await other_connection(r)).subs[r.deliver_stats](line)   # the overlap's repeat counts once
+        await st2(line)                          # the overlap's repeat counts once
         await st(SimpleNamespace(subject="stats.agent-a", data=b"{}", reply=None))
         await st(SimpleNamespace(subject="stats.agent-a", data=b"{}",
                                  reply=ack("other", 2).replace("PRESENCE", "STATS")))
@@ -355,8 +355,8 @@ async def test_a_renewals_overlap_drops_repeats_not_a_new_consumer() -> None:
         await cb(online("agent-a", ack(consumer, 1, 1)))
         await cb(crown)
         assert view.fleet.holder_of("dev") == "agent-a"
-        await cb2(crown)                                # the overlap's repeat, on the other connection
-        await cb2(online("agent-a", ack(consumer, 1, 1)))
+        await cb2(online("agent-a", ack(consumer, 1, 1)))   # the overlap's repeats, on the other connection
+        await cb2(crown)
         assert view.fleet.holder_of("dev") == "agent-a"
         assert view.fleet.synced
         # a consumer made anew: sequence 1 again, a later stream sequence
