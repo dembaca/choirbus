@@ -24,7 +24,9 @@ from choirbus import keystore, login
 TEST = "mcp/tests/test_nkey_older_hosts.py"
 HOST = "v0.130.0"  # the last release with the one shared seed entry
 WRITERS = ("device_seed", "rotate_device_seed", "nkey_seed_entry")
-PROVEN = {"keystore": "36f484cb25fd79dcc2d958f70de7fa62af5d7ccfbfb39d37d69f1ecb1591326d"}
+# #1334 (0.131.0): the shared seed goes to one installation at most and never after a rotate
+# (NKEY_SEED_TAKEN, `_claim_shared`); the older host on the same store runs on: the tag passes again
+PROVEN = {"keystore": "8f3803e8f13b6dd92958d83753789cfa7263496e1899beac1f9a600b4449a84f"}
 
 
 def _digests() -> dict[str, str]:

@@ -852,8 +852,10 @@ type MemberConsumers interface {
 // is no operator reads, through consumers the login service makes for this login, their own
 // sphere: the homes they own or belong to, their own agents and the agents of those homes, the ask
 // cards and goal records of those homes, and their own prompts and theft notices; never STATS. It publishes only the "Seen" on its own
-// theft notices (notice.confirm.<anchor>.<login>): no answer, remark or trust subject. 15 minutes,
-// as an operator's credential, and the login's own record as an operator's (AnswerUntil 0). key is
+// theft notices (notice.confirm.<anchor>.<login>) and, since 0.131.0 (#1341), an answer
+// (<bus>.ans.<home>.<anchor>) in each home where it may answer (memberPermissions): no remark or
+// trust subject. 15 minutes, as an operator's credential, and the login's own record as an
+// operator's (AnswerUntil the credential's end with an answer right, else 0). key is
 // the login's public key as hostKey verified it. Every refusal after the verified token is the
 // person's to bear, never the console gateway's address's (chargedToPerson): a bucket of the
 // person's own (s.readers, ErrTooManyReads) counts every attempt first, as on the send-only path,
@@ -880,18 +882,18 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 		return "", append(who, "anchor", anchor), chargedToPerson{err}
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
-	sp, err := sd.Sphere(ctx, id.Subject)
+	sp, ans, err := memberScope(ctx, memberDir{sd, dir}, id.Subject, now)
 	if err != nil {
-		return "", who, chargedToPerson{fmt.Errorf("%w: sphere: %v", token.ErrDirectory, err)}
+		return "", who, chargedToPerson{err}
 	}
 	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
-		"agents", len(sp.Agents), "cut", sp.Cut)
+		"agents", len(sp.Agents), "cut", sp.Cut, "answer_homes", ans.homes, "answer_until", ans.until)
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
-	uc.Expires = now.Add(Lifetime).Unix()
-	uc.Permissions = memberPermissions(tok, login)
+	uc.Expires = ans.exp
+	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, ans)
 	uc.Limits.Subs = maxPersonSubs
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
@@ -908,7 +910,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, chargedToPerson{err}
 	}
-	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, 0); err != nil {
+	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, ans.until); err != nil {
 		return "", who, chargedToPerson{err}
 	}
 	return userJWT, who, nil
@@ -920,12 +922,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 // person owns or belongs to.
 func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *jwt.UserClaims, person string,
 	id consumers.Identity, login string, sp directory.Sphere) error {
-	agents := make([]consumers.MemberAgent, 0, len(sp.Agents))
-	for _, a := range sp.Agents {
-		agents = append(agents, consumers.MemberAgent{Name: a.Name, Owner: a.Owner})
-	}
-	if err := mc.EnsureMember(ctx, person, id, login, consumers.MemberSphere{Homes: sp.Homes, Agents: agents},
-		s.cfg.Console.MaxLogins); err != nil {
+	if err := mc.EnsureMember(ctx, person, id, login, memberSphere(sp), s.cfg.Console.MaxLogins); err != nil {
 		return fmt.Errorf("consumers could not be made: %w", err)
 	}
 	c := s.consumerHook()
@@ -953,13 +950,13 @@ func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *j
 	return nil
 }
 
-// memberPermissions: publish only the login's own confirmation subject (RT-6.34); subscribe only on
-// the login's deliver subjects (the denies come with memberConsumers).
-func memberPermissions(tok, login string) jwt.Permissions {
-	var p jwt.Permissions
-	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
-	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
-	return p
+// memberSphere is a directory sphere as the consumers read it.
+func memberSphere(sp directory.Sphere) consumers.MemberSphere {
+	agents := make([]consumers.MemberAgent, 0, len(sp.Agents))
+	for _, a := range sp.Agents {
+		agents = append(agents, consumers.MemberAgent{Name: a.Name, Owner: a.Owner})
+	}
+	return consumers.MemberSphere{Homes: sp.Homes, Agents: agents}
 }
 
 // senderPermissions: publish exactly the person's own trust subjects, subscribe to nothing.

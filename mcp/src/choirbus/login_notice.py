@@ -111,7 +111,7 @@ NOTICE_HOST_KEY = (
     "and end the Keycloak session (account page, Sessions): a copy of the token could otherwise "
     "keep refreshing, since the rotate revokes nothing; that also ends the logins of your other agents "
     "approved in that browser session, and each asks for a new approval. Rotate every other console's key on that machine as well: the store keeps the "
-    "old shared key for hosts before 0.131.0 and for a console that has no key of its own yet."
+    "old shared key for hosts before 0.131.0, which run on with it."
 )
 
 

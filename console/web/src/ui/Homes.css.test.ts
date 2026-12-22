@@ -11,7 +11,7 @@ describe("the member's Manage page rows (#927)", () => {
     expect(row).toMatch(/border-top:\s*1px solid var\(--line\)/)
     expect(css).toMatch(/\.homes-row__name\s*\{[^}]*overflow-wrap:\s*anywhere/)
     expect(css).toMatch(/\.homes-row__meta\s*\{[^}]*gap:/)
-    expect(tsx.match(/className="homes-row__meta"/g)).toHaveLength(2)
+    expect(tsx.match(/className="homes-row__meta"/g)).toHaveLength(1)
   })
 
   it("styles the Add agent button in the page head like the page's other primary buttons", () => {

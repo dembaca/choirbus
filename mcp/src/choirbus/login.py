@@ -108,8 +108,8 @@ _REVOKE_HINT = ("The old login is not revoked at Keycloak and stays valid until 
 _ROTATED_REST = (" Running agents keep the old key until they restart: restart every agent of this console on "
                  "this machine, this one too; each starts with a new key, the first asks for a new approval. "
                  + _REVOKE_HINT + " A copied key: rotate in a session of every other console on this machine "
-                 "too; the store keeps the old shared key for hosts before 0.131.0 and for a console that has "
-                 "no key of its own yet.")
+                 "too; the store keeps the old shared key for hosts before 0.131.0, and after this rotate no "
+                 "console takes it over.")
 ROTATED = _ROTATED_KEY + "." + _ROTATED_REST
 ROTATE_FAILED = ("Host key not fully rotated: the store refused a removal (see the server's log). Running "
                  "agents keep the old key until they restart; try again or remove the entries by hand.")
