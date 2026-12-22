@@ -29,6 +29,9 @@ HOME = "work"
 def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.setenv("CB_MM_BOT_USER_ID", UID)
+    # One installation (#1333): a takeover stays within it.
+    monkeypatch.setenv("CB_LOGIN_ISSUER", "https://login.example/realms/choirbus")
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "choirbus-host")
     d = session_file.state_dir()
     d.mkdir(parents=True)
     return d
@@ -77,7 +80,7 @@ def test_latch_copies_every_kind_and_skips_locks(state: Path, monkeypatch: pytes
         # The way back keeps every copied source; the counters are moved (published once).
         assert (state / session_file._kind_file(kind, UID)).exists() == (kind not in session_file.MOVED_KINDS)
     assert not any((state / f"{lock}-{NAME}.lock").exists() for lock in ("asks", "remind", "stats"))
-    assert (state / f"copied-{NAME}.env").read_text() == f"CB_COPIED_FROM={UID}\nCB_TIE={session_file.tie()}\n"
+    assert (state / f"copied-{NAME}.env").read_text() == f"CB_COPIED_FROM={UID}\nCB_TIE={session_file.tie()}\nCB_INSTALL={session_file.install()}\n"
     assert (state / f"key-{NAME}.lock").exists()
 
 
@@ -109,7 +112,7 @@ def test_the_copy_comes_before_the_key(state: Path, monkeypatch: pytest.MonkeyPa
 def test_latch_without_a_bot_writes_the_marker(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert session_file.latch(NAME, HOME, "") == []
     # No bot id to tie to: the sweep's day rule applies; the tie names the session.
-    assert (state / f"copied-{NAME}.env").read_text() == f"CB_TIE={session_file.tie()}\n"
+    assert (state / f"copied-{NAME}.env").read_text() == f"CB_TIE={session_file.tie()}\nCB_INSTALL={session_file.install()}\n"
     assert session_file.state_key("") == NAME
 
 
@@ -388,7 +391,7 @@ def _name_run(state: Path, name: str, uid: str, what: str) -> None:
     (state / f"asks-{name}.env").write_text(f"{what}\n")
     (state / f"stats-{name}.jsonl").write_text(f'{{"k":"{what}"}}\n')
     ids = f"CB_COPIED_FROM={uid}\n" if uid else ""
-    (state / f"copied-{name}.env").write_text(f"{ids}CB_TIE={session_file.tie()}\n")
+    (state / f"copied-{name}.env").write_text(f"{ids}CB_TIE={session_file.tie()}\nCB_INSTALL={session_file.install()}\n")
     (state / f"key-{name}.lock").write_text("")
 
 
@@ -611,7 +614,8 @@ def _killed_latch(state: Path, tmp_path: Path, at: int, mode: str, name: str, ui
 
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "XDG_STATE_HOME": str(state.parent),
            "CLAUDE_CODE_SESSION_ID": "s-1", "CB_WORKSPACE": str(tmp_path),
-           "CB_MM_BOT_USER_ID": uid, "PYTEST_CURRENT_TEST": os.environ.get("PYTEST_CURRENT_TEST", "x")}
+           "CB_MM_BOT_USER_ID": uid, "PYTEST_CURRENT_TEST": os.environ.get("PYTEST_CURRENT_TEST", "x"),
+           **{k: os.environ[k] for k in ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID")}}
     r = subprocess.run([sys.executable, "-c", _KILLED_LATCH, str(at), mode, name, uid], env=env,
                        capture_output=True, text=True, timeout=60)
     assert r.returncode in (0, -9), r.stderr
@@ -727,7 +731,7 @@ def test_a_name_being_taken_is_passed_over_under_its_lock(state: Path, tmp_path:
     _harness(monkeypatch, tmp_path, "claude")
     _name_run(state, NAME, UID, "run 1")
     (state / f"copied-{NAME_B}.env").write_text(
-        f"CB_COPIED_FROM={UID}\nCB_TIE={session_file.tie()}\nCB_TAKING={NAME}\n")
+        f"CB_COPIED_FROM={UID}\nCB_TIE={session_file.tie()}\nCB_INSTALL={session_file.install()}\nCB_TAKING={NAME}\n")
     fd = _hold(state, NAME_B)  # that start still runs
     try:
         monkeypatch.setattr(session_file, "_candidates", lambda bot, name: [NAME])  # listed before
@@ -744,7 +748,7 @@ def test_a_source_another_name_took_is_not_taken_again(state: Path, tmp_path: Pa
     resolved into its own file (no double), the source's state is not copied again."""
     _harness(monkeypatch, tmp_path, "claude")
     _name_run(state, NAME, UID, "run 1")
-    (state / f"copied-{NAME}.env").write_text(f"CB_COPIED_FROM={UID}\nCB_TIE={session_file.tie()}\n"
+    (state / f"copied-{NAME}.env").write_text(f"CB_COPIED_FROM={UID}\nCB_TIE={session_file.tie()}\nCB_INSTALL={session_file.install()}\n"
                                              f"CB_TAKEN_BY={NAME_D}\n")
     (state / f"stats-{NAME}.jsonl").unlink()
     (state / f"asks-{NAME}.env").write_text("taken by the other one\n")
@@ -752,7 +756,7 @@ def test_a_source_another_name_took_is_not_taken_again(state: Path, tmp_path: Pa
     (state / f"stats-{NAME_B}.jsonl").write_text(part + '{"k":"x"}\n')  # appended, not yet removed
     (state / f"stats-{NAME}.jsonl.moving-999999").write_text('{"k":"x"}\n')
     (state / f"copied-{NAME_B}.env").write_text(
-        f"CB_COPIED_FROM={UID}\nCB_TIE={session_file.tie()}\nCB_TAKING={NAME}\n"
+        f"CB_COPIED_FROM={UID}\nCB_TIE={session_file.tie()}\nCB_INSTALL={session_file.install()}\nCB_TAKING={NAME}\n"
         f"CB_APPENDING=stats-{NAME}.jsonl.moving-999999:{len(part)}\n")
     (state / f"key-{NAME_B}.lock").write_text("")
     session_file.latch(NAME_C, HOME, UID)
