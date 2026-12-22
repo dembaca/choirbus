@@ -342,6 +342,10 @@ def _fake_clients_have_a_nats_name(monkeypatch):
     monkeypatch.setattr(identity, "self_me", self_me)
 
 
+# The issuer and client the tests' memory of the owner's keys belongs to (#1330).
+TEST_INSTALLATION = ("https://kc.example.test/realms/bus", "agent-bus")
+
+
 @pytest.fixture(autouse=True)
 def _owner_keys_forgotten() -> Iterator[None]:
     """The key list records and the bound owner of one test never reach the next (RT-6.55)."""
@@ -349,6 +353,9 @@ def _owner_keys_forgotten() -> Iterator[None]:
 
     ownerkeys.reset()
     ownerkeys.bind(ownerkeys._no_owner)
+    # one installation for every test (#1330): the memory is named after it; a test of two binds its own
+    ownerkeys.bind_installation(lambda: TEST_INSTALLATION)
     yield
     ownerkeys.reset()
     ownerkeys.bind(ownerkeys._no_owner)
+    ownerkeys.bind_installation(ownerkeys._from_login)
