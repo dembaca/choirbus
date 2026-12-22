@@ -804,7 +804,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # ADR-040 (0.131.0): the tool `join`'s docstring and commands/join.md (call it when the hook offers the dialog).
 # #1313 (0.131.0): commands/me.md, roster.md and status.md point to jq, /choirbus:join and /mcp, no script.
 # #1312 (0.132.0): the same three: the hint may be said again, the agent cannot see the bridge's line in its copy.
-_MODEL_TEXT_SHA256 = "6b55cd5fe1aa4be5a5074b1c176d63b320ad85b27b0cf20ead8256d214957986"
+_MODEL_TEXT_SHA256 = "cb6c21a2ef4237121ce6b2ea05df9f9ad6cf29874fe52faaa59e3d0dda946027"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
