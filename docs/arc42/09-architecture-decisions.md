@@ -3664,7 +3664,9 @@ administrator's consent are ADR-025's; how a person's key reaches the host is AD
    - **A member reads the homes she belongs to** (added 2026-12-13, #927, ask
      n1:ai-agent-bus-dev:16940): read-only, each home's name, owner and state, never its other
      people; and her own agents that hold a credential now (`GET /v1/my-agents`: name, home,
-     last credential). See RT-6.50 step 4.
+     last credential; a card "Your agents" on the Manage page showed them until 0.131.0, removed
+     by #1337 since the Agents page does, and the route now only feeds the rows' counts). See
+     RT-6.50 step 4.
 
 3. **What a home's owner may do to their own home**, all through the console or the command
    line, all as themselves: change its members; choose and drop the bridges that carry it; halt
@@ -7331,7 +7333,7 @@ who are no operators see more in the console (#927).
   `test_person.py`, `test_fleet.py`). Point 6's member group check is the login service's
   alone (amended there).
 - **The console's pages are built for 0.125.0** (point 5's views: `App.roleOf` with `member`,
-  `TopBar.MEMBER_NAV` without Stats, no graph, no per-agent stats, the asks read only through
+  `TopBar.MEMBER_NAV` without Stats, no graph (hers since 0.131.0, #1337), no per-agent stats, the asks read only through
   `Unfolded`'s `onThread={null}` around the answer box, no threads in `Detail`;
   `memberView.test.tsx`), with the operator guide and the site.
 - **Read by an independent Opus subagent** before the owner's question; its two blockers (which
@@ -7439,7 +7441,9 @@ who are no operators see more in the console (#927).
 5. **The console** connects a member's session with the kind `person-read` and a reader of its
    own (`PersonReader` with a member scope), and opens for it the routes whose data comes from
    that reader alone: the fleet stream, `/v1/asks`, `/v1/goals`, `/v1/groups`, `/v1/notices`
-   with its "Seen", `/v1/prompts`. It keeps `/v1/stats`, `/v1/agent-stats`, `/v1/graph`,
+   with its "Seen", `/v1/prompts`, and since 0.131.0 `/v1/graph` (#1337: the graph is built
+   from the same reading as the list beside it; until then it stayed the operators' without a
+   reason). It keeps `/v1/stats`, `/v1/agent-stats`,
    `/v1/threads/…`, `/metrics`, the answer to an ask and the remark for operators (403 as today).
    The pages show a member the Agents, Asks and Progress views with the rows her reader
    delivers, without answer buttons, and no Stats and no Administration tab. Her send-only

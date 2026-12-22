@@ -940,3 +940,24 @@ def test_an_operators_view_takes_no_home_from_an_attestation() -> None:
     f = _own_agent_elsewhere(member=False, att_exp=1e12)
     (card,) = f.cards()
     assert card["home"] == ""
+
+
+def test_a_members_graph_names_nothing_her_list_does_not() -> None:
+    """#1337: the graph is the members' too. It is built from the same reading as the list: no
+    agent, person or home beyond it, neither an agent of her home whose presence did not come nor
+    the home of her own agent working elsewhere, whose memberships she does not read."""
+    f = _own_agent_elsewhere(member=True, att_exp=1e12)
+    s, d = presence("theirs", "bob~k", "online")
+    feed(f, ("presence.member.home.theirs", b'{"v": 1}', ack("PRESENCE", "console", 3, 3, 1002.0)),
+         ("presence.member.home.unseen", b'{"v": 1}', ack("PRESENCE", "console", 4, 4, 1002.0)),
+         (s, d, ack("PRESENCE", "console", 5, 5, 1002.0)))
+    cards = f.cards()
+    graph = f.graph("ann~k")
+    of_kind = {k: [n for n in graph["nodes"] if n["kind"] == k]
+               for k in ("agent", "person", "channel")}
+    assert {n["id"] for n in of_kind["agent"]} == {f"agent:{c['name']}" for c in cards} \
+        == {"agent:mine", "agent:theirs"}
+    assert {n["label"] for n in of_kind["person"]} <= {c["for"] for c in cards}
+    assert {n["label"] for n in of_kind["channel"]} <= {c["home"] for c in cards}
+    # her agent elsewhere hangs on its owner, not on its home: it still has an edge
+    assert [e["kind"] for e in graph["edges"] if e["from"] == "agent:mine"] == ["trusts"]
