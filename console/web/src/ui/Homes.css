@@ -139,3 +139,6 @@
 /* #1264: retired homes folded under "Retired" at the end of the list */
 .homes-retired { list-style: none; padding: 8px 16px; border-top: 1px solid var(--line); }
 .homes-retired summary { cursor: pointer; color: var(--muted, #667); font-size: 13px; }
+
+/* #1337: the pin line takes the box's width; one long word, so it breaks anywhere */
+.homes-pin textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); font-family: var(--font-mono); word-break: break-all; }
