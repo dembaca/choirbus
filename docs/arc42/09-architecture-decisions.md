@@ -7546,6 +7546,25 @@ who are no operators see more in the console (#927).
   login the send-only credential, which reads nothing, and the console then shows the Manage
   page alone.
 
+**Amended 2026-12-22 (#1329): a new agent reaches a logged-in member at once.** A member's presence
+consumer holds one exact filter per agent of her sphere and was made anew only at her console's
+renewal, so an agent that logged in just after it appeared for her up to 10 minutes late. Now the
+login service, after it has indexed an agent that is new on this replica or with other homes (the
+trust index write of its credential, [RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)),
+makes the presence consumers of the logged-in members anew, on their sphere read fresh from the
+directory under the person's lock, never taken from the event, so nobody sees more than the next
+renewal would show. It runs after the agent's answer, on its own with its own deadline, so the
+agent's login is neither slower nor refused for it; logins within 2 seconds make one pass and two
+passes are 10 seconds apart. Which members are logged in is in JetStream itself: the presence
+consumers that carry the member marker and have a listener (`push_bound`), so a restart or another
+replica sees the same ones and no new store exists. A consumer is made anew by delete and add, as at
+a renewal, never `UpdateConsumer`: the server takes an updated filter list but does not deliver the
+records written before the update, and the new agent's attestation is written with its credential;
+a new consumer reads the last record of each subject again. It makes nothing that is gone, no
+operator's (no marker) and none nobody listens on (a new one would start its 15 minutes again); if
+the add fails after the delete it tries once more and logs a warning, the renewal makes it. No new
+JetStream right: the calls are the renewal's own.
+
 ## ADR-036: The start service: a start rule, the owner's quota and a start on a coordinator's request
 
 **Status:** Proposed 2026-12-16; not built. The owner saw the draft ("Startdienst, so OK") and

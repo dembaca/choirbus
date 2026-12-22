@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -45,6 +46,9 @@ const PersonStatsHistory = StatsMaxAge
 const (
 	metaPerson      = "person"
 	metaPersonLogin = "person_login"
+	// metaMember marks a member's presence consumer (ADR-035, #1329): only one that carries it is
+	// adjusted between two renewals; an operator's, which carries the same other keys, never is.
+	metaMember = "member"
 )
 
 // PersonDeliverToken is the second token of every person's deliver subject.
@@ -240,14 +244,7 @@ func (m *Manager) EnsureMember(ctx context.Context, person string, id Identity, 
 	meta := func() map[string]string {
 		return id.into(map[string]string{metaPerson: person, metaPersonLogin: login})
 	}
-	homes := slices.Compact(slices.Sorted(slices.Values(sp.Homes)))
-	pres := &nats.ConsumerConfig{
-		Durable: presName, DeliverSubject: PersonDeliver(login, "presence"),
-		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
-		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents}),
-		InactiveThreshold: PersonInactiveThreshold, Metadata: meta(), MemoryStorage: true,
-	}
-	pres.Metadata[metaChannels] = strings.Join(homes, ",")
+	pres := m.memberPresence(login, presName, sp, meta())
 	if err := m.ensurePersonConsumer(ctx, PresenceStream, pres, person); err != nil {
 		return err
 	}
@@ -255,6 +252,84 @@ func (m *Manager) EnsureMember(ctx context.Context, person string, id Identity, 
 		return err
 	}
 	return m.ensureNotices(ctx, person, ownerToken(id.Anchor), login, meta())
+}
+
+// memberPresence is a member's presence consumer on the sphere's filters, marked as a member's.
+func (m *Manager) memberPresence(login, name string, sp MemberSphere, meta map[string]string) *nats.ConsumerConfig {
+	homes := slices.Compact(slices.Sorted(slices.Values(sp.Homes)))
+	meta[metaMember] = "1"
+	meta[metaChannels] = strings.Join(homes, ",")
+	return &nats.ConsumerConfig{
+		Durable: name, DeliverSubject: PersonDeliver(login, "presence"),
+		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
+		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents}),
+		InactiveThreshold: PersonInactiveThreshold, Metadata: meta, MemoryStorage: true,
+	}
+}
+
+// MemberLogin is a member's login whose presence consumer someone still listens on: the login
+// service finds the logged-in members in JetStream itself, so a restart or another replica sees
+// the same ones (#1329).
+type MemberLogin struct {
+	Person, Login, Sub string
+}
+
+// MemberLogins lists the members' presence consumers that carry the member marker and have a
+// listener on their deliver subject. One without the marker is from before 0.131.0's last
+// renewal and becomes right at its next one; an operator's never has it.
+func (m *Manager) MemberLogins(ctx context.Context) ([]MemberLogin, error) {
+	cis, err := m.list(ctx, PresenceStream)
+	if err != nil {
+		return nil, err
+	}
+	var out []MemberLogin
+	for _, ci := range cis {
+		md := ci.Config.Metadata
+		if md[metaPerson] == "" || md[metaAgent] != "" || md[metaMember] != "1" || md[metaSub] == "" || !ci.PushBound {
+			continue
+		}
+		out = append(out, MemberLogin{Person: md[metaPerson], Login: md[metaPersonLogin], Sub: md[metaSub]})
+	}
+	return out, nil
+}
+
+// RefreshMember makes one member login's presence consumer anew on the sphere `read` returns,
+// between two renewals (#1329). The sphere is read under the person's lock, so an older read never
+// overwrites a newer one. It makes nothing that is not there: a consumer that is gone, is no
+// member's, has no listener any more (a new one would start its 15 minutes again) or already has the
+// filters is left alone. A new consumer reads the last record of each subject again, so nothing
+// written before is lost; if it cannot be made after the old one is deleted, it tries once more and
+// logs a warning, and the next renewal makes it. It says whether it made one.
+func (m *Manager) RefreshMember(ctx context.Context, person, login string, read func(context.Context) (MemberSphere, error)) (bool, error) {
+	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
+		return false, fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
+	}
+	unlock := m.lock("person\x00" + person)
+	defer unlock()
+	name, _ := PersonConsumerNames(person, login)
+	ci, err := m.info(ctx, PresenceStream, name)
+	if err != nil || ci == nil {
+		return false, err
+	}
+	md := ci.Config.Metadata
+	if md[metaPerson] != person || md[metaAgent] != "" || md[metaMember] != "1" || !ci.PushBound {
+		return false, nil
+	}
+	sp, err := read(ctx)
+	if err != nil {
+		return false, err
+	}
+	meta := maps.Clone(md)
+	want := m.memberPresence(login, name, sp, meta)
+	if samePerson(ci.Config, *want) {
+		return false, nil
+	}
+	err = m.ensurePersonConsumerOnce(ctx, PresenceStream, want, person)
+	if err != nil {
+		m.log.Warn("consumers", "event", "member consumer not made again, once more", "person", person, "reason", err.Error())
+		err = m.ensurePersonConsumerOnce(ctx, PresenceStream, want, person)
+	}
+	return err == nil, err
 }
 
 // PersonGoalsHistory is how far back the goals consumer starts: the whole GOALS stream, the
@@ -525,7 +600,7 @@ func samePerson(have, want nats.ConsumerConfig) bool {
 		!have.FlowControl && have.Heartbeat == 0 && have.DeliverGroup == "" &&
 		have.InactiveThreshold == want.InactiveThreshold && have.DeliverPolicy == want.DeliverPolicy &&
 		have.MemoryStorage == want.MemoryStorage &&
-		sameMeta(have.Metadata, want.Metadata, metaPersonLogin, metaChannels, metaAnchor, metaSub)
+		sameMeta(have.Metadata, want.Metadata, metaPersonLogin, metaChannels, metaAnchor, metaSub, metaMember)
 }
 
 // capLogins refuses a new login when the person's other logins on PRESENCE
