@@ -6,6 +6,7 @@ would make, so no server is needed (the live ones are test_nats_live).
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -942,6 +943,10 @@ def test_an_operators_view_takes_no_home_from_an_attestation() -> None:
     assert card["home"] == ""
 
 
+def _labels(graph: dict[str, Any], kind: str) -> set[str]:
+    return {n["label"] for n in graph["nodes"] if n["kind"] == kind}
+
+
 def test_a_members_graph_names_nothing_her_list_does_not() -> None:
     """#1337: the graph is the members' too. It is built from the same reading as the list: no
     agent, person or home beyond it, neither an agent of her home whose presence did not come nor
@@ -951,13 +956,14 @@ def test_a_members_graph_names_nothing_her_list_does_not() -> None:
     feed(f, ("presence.member.home.theirs", b'{"v": 1}', ack("PRESENCE", "console", 3, 3, 1002.0)),
          ("presence.member.home.unseen", b'{"v": 1}', ack("PRESENCE", "console", 4, 4, 1002.0)),
          (s, d, ack("PRESENCE", "console", 5, 5, 1002.0)))
-    cards = f.cards()
-    graph = f.graph("ann~k")
-    of_kind = {k: [n for n in graph["nodes"] if n["kind"] == k]
-               for k in ("agent", "person", "channel")}
-    assert {n["id"] for n in of_kind["agent"]} == {f"agent:{c['name']}" for c in cards} \
-        == {"agent:mine", "agent:theirs"}
-    assert {n["label"] for n in of_kind["person"]} <= {c["for"] for c in cards}
-    assert {n["label"] for n in of_kind["channel"]} <= {c["home"] for c in cards}
+    cards, graph = f.cards(), f.graph("ann~k")
+    assert _labels(graph, "agent") == _field(cards, "name") == {"mine", "theirs"}
+    assert _labels(graph, "person") <= _field(cards, "for")
+    assert _labels(graph, "channel") <= _field(cards, "home")
     # her agent elsewhere hangs on its owner, not on its home: it still has an edge
-    assert [e["kind"] for e in graph["edges"] if e["from"] == "agent:mine"] == ["trusts"]
+    mine = [e["kind"] for e in graph["edges"] if e["from"] == "agent:mine"]
+    assert mine == ["trusts"]
+
+
+def _field(cards: list[dict[str, Any]], key: str) -> set[str]:
+    return {c[key] for c in cards}
