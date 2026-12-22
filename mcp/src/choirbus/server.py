@@ -3655,7 +3655,10 @@ async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> st
                  f"{wait} min. The question has it in full."),
         recommendation="", decision="", where=f"ask {question}",
         blocking=asks.questions(me.id).get(question, "").endswith(" 1"),
-        answers=[], root_id=question, forwarded=True)
+        # #1352: only a question goes to a 👑, so it stays one for the human: class approach,
+        # which takes no signature, with its alternatives.
+        answers=asks.answers_of(me.id, question), root_id=question, forwarded=True,
+        kind=askroute.QUESTION, typed=askclass.Typed("approach"))
     asks.resolve(me.id, question)
     stats.record("forwarded", id=question)  # RT-6.9: the question closes; the new ask reached a human
     try:
