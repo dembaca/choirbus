@@ -320,3 +320,29 @@ gateway in `CB_AUTH_CALLOUT_GATEWAYS` 20 times that (`CB_AUTH_CALLOUT_RATE`,
 only the watch against a stolen token, never this limit. A halted or retired home is granted to no
 agent (`<presence>.homestate.<agent>.v1` says why), carried by no bridge
 (`bridgeHomes`) and in no person's trust homes (`Persons.ownedHomes`).
+
+### Console functions by role
+
+What a person can do in the console, by who they are (ADR-015, ADR-035; since 0.131.0, #1341).
+A **member** is a signed-in person of the member group, an **operator** one of the operators'
+group as well. An **administrator** (`CB_AUTH_DIRECTORY_ADMIN_GROUP`) has no function of their
+own in the console: their acts run on the command line (`authd dir`), and in the console they are
+a member or an operator like anyone. A PR that adds, removes or gates a console function or
+route updates this table.
+
+| Function (route) | Member | Operator | Administrator |
+| --- | --- | --- | --- |
+| Manage: own homes, the homes of other people, offers, adding an agent (`/v1/homes`, `/v1/homes/act`, `/v1/my-agents`) | yes | yes | no more than their group |
+| Manage: own signing keys, the pin line (`/v1/keys`, `/v1/keys/act`) and follow records | yes | yes | no more than their group |
+| Logins waiting for the person (`/v1/join-pending`) | own | own | no more than their group |
+| Agents and its graph (`/v1/fleet`, `/v1/groups`, `/v1/graph`) | own sphere | all the login may read | no more than their group |
+| Asks and Progress (`/v1/asks`, `/v1/goals`, `/v1/prompts`) | own sphere | all the login may read | no more than their group |
+| Theft notices and their "Seen" (`/v1/notices`) | own | own | no more than their group |
+| Answer an ask, signed with a passkey where one is registered (`/v1/asks/answer`) | asks they may answer, in homes of their sphere where their login has the right | asks they may answer | no more than their group |
+| Threads and "Chat with agent" (`/v1/threads/…`) | no | yes | no more than their group |
+| Stats (`/v1/stats`, `/v1/agent-stats`) | no | yes | no more than their group |
+| Metrics (`/metrics`) | no | yes | no more than their group |
+| Administration tab | no | shown, without functions yet | no more than their group |
+
+A member reads the bus only where the login service gives their session a reader of its own
+(0.125.0 or later, and a console connected to the bus); without one they have the Manage page alone.
