@@ -537,6 +537,10 @@ class Console:
             if view.answer_renewing():
                 # a credential cut by the fresh-login window, renewed at its end (#1167)
                 return self._answer_refused("unavailable", 503)
+            if _member_reader(view):
+                # a member's reader without the right (none of her homes asks her, or a login
+                # service before 0.131.0): a new login would not change it, so no way to one (#1341)
+                return self._answer_refused("no_right", 403)
             # the credential's own record: its answer right ended, or it has none (#628)
             return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
         slot = self.answer_bounds.take(who, req)
@@ -638,13 +642,15 @@ class Console:
         return httpd.Response.json({"sent": True}, status=200, headers=API_HEADERS)
 
     def _answerer(self, headers: dict[str, str]) -> auth.Operator | httpd.Response:
-        """The session's operator who may answer, or the refusal: 401 without a session,
-        403 `not_operator` outside the operators group (RT-6.43 step 1)."""
+        """The session's person who may answer, or the refusal: 401 without a session,
+        403 `not_operator` for a session that is neither in the operators group nor a member's
+        with a reader of her own (RT-6.43 step 1; a member since 0.131.0, #1341: which ask and
+        which choice stay `answer_check`'s, the right her own credential's)."""
         operator = self._operator(headers)
         if operator is None:
             self.telemetry.note_answer_refused("no_session")
             return _unauthorized()
-        if not operator.operator:
+        if not operator.operator and not self._member_view(headers):
             return self._answer_refused("not_operator", 403)
         return operator
 
@@ -665,6 +671,10 @@ class Console:
         if sent == "refused" and _renewing(view):
             sent = "unavailable"
         stale = view is None or not view.answer_right()
+        if sent == "refused" and _member_reader(view):
+            # a member's: NATS refused the home; no fresh login changes that (#1341)
+            slot.set_result(answers.Result(403, {"state": "no_right"}))
+            return self._answer_refused("no_right", 403)
         if sent == "refused" and not stale:
             log.warning("console answer: NATS refused the answer in home %s while the credential"
                         " holds its answer right: no answer right there", req.home)
@@ -1179,8 +1189,13 @@ class Console:
                  # alone. A hint for the page; every route checks again
                  "operator": operator.operator,
                  # a member who is no operator reads her own sphere (ADR-035 point 5): the
-                 # Agents, Asks and Progress views without answers, no Stats, no Administration
+                 # Agents, Asks and Progress views, answers where her own credential may (#1341), no Stats, no Administration
                  "member_view": self._member_view(headers),
+                 # whether this login's credential may answer asks here (#1341): "yes" while
+                 # its own record's answer_until holds, else "none" (no home where she may
+                 # answer, or a login service before 0.131.0); the page then points to the
+                 # chat or the agent's terminal, never to a new login
+                 "member_answers": _answers_here(view),
                  # the person's anchor from the login's own record (never the login name): what
                  # the Manage page's signed objects name; absent until that record arrived
                  **_anchor_field(view),
@@ -1681,6 +1696,14 @@ _ERROR_WORD = re.compile(r"[a-z_]{1,40}")     # Keycloak's error=, else not logg
 def _b64u_cookie() -> str:
     import base64
     return base64.urlsafe_b64encode(secrets.token_bytes(24)).rstrip(b"=").decode()
+
+
+def _answers_here(view: Any) -> str:
+    """`/v1/me`'s `member_answers` (#1341): "yes" while the session's reader holds an answer
+    right by its own record (answer_until after now), else "none"."""
+    reader = getattr(view, "reader", None)
+    until = getattr(reader, "answer_until", None)
+    return "yes" if isinstance(until, int) and until > time.time() else "none"
 
 
 def _member_reader(view: Any) -> bool:
