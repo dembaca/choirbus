@@ -89,6 +89,12 @@ class FakeLogin:
     def shown(self) -> None:
         self._shown = True
 
+    def other_waiting(self) -> int:
+        return 0  # one session per seed: no other process's approval to wait for (#1260)
+
+    def browser_opened(self) -> bool | None:
+        return None  # as `Login.browser_opened` since #1314: no browser is tried, so never known
+
     def state(self) -> Any:
         from choirbus.login import LoginState
 

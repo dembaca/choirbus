@@ -1,0 +1,111 @@
+package callout
+
+// #1341 (ADR-035 point 4 as amended, RT-6.43): a member's reader answers the asks of the agents
+// that are the member's or trust them, in the homes of their sphere only, under their own anchor;
+// no remark, no trust subject. Through the real server, with the real directory and trust index.
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/notices"
+)
+
+// memberAnswerLab is memberLab with agent-x2 of x.k, which trusts ann, in memberhome (her
+// sphere) and agent-h2 of x.k, which trusts her too, in the halted home.
+func memberAnswerLab(t *testing.T) (*cl, *directory.Store) {
+	t.Helper()
+	c, dir := memberLab(t)
+	exp := time.Now().Add(Lifetime).Unix()
+	for _, r := range []directory.AgentTrust{
+		{Agent: "agent-x2", Owner: "x.k", Trusted: []string{"ann.k"}, Channels: []string{"memberhome"}, Home: "memberhome", Exp: exp, Iat: 4},
+		{Agent: "agent-h2", Owner: "x.k", Trusted: []string{"ann.k"}, Channels: []string{"halted"}, Home: "halted", Exp: exp, Iat: 4},
+	} {
+		if err := dir.PutAgentTrust(ctx5(t), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c, dir
+}
+
+func TestAMemberAnswersInTheirSphereOnlyUnderTheirOwnAnchor(t *testing.T) {
+	c, _ := memberAnswerLab(t)
+	key := newHost()
+	a, err := c.reader(c.memberTok(nil), MemberReadKind, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// her own agent's home and a home of her sphere whose agent trusts her
+	for _, s := range []string{"bus.ans.annown.ann~k", "bus.ans.memberhome.ann~k"} {
+		if !c.published(t, a, s, answerBody(0)) {
+			t.Errorf("answer on %s refused", s)
+		}
+	}
+	deniedEach(t, a, []string{
+		"bus.remark.annown.ann~k", "bus.remark.memberhome.ann~k", // no remark for members
+		"bus.ans.bobhome.ann~k",     // agent-bob1 trusts her, but bobhome is not her sphere's
+		"bus.ans.foreignhome.ann~k", // her own agent's home, which she does not belong to
+		"bus.ans.halted.ann~k",      // a halted home
+		"bus.ans.guestg.ann~k",      // an agent that is not hers and does not trust her
+		"bus.ans.annown.bob~k",      // another anchor
+		"bus.ans.annown.*", "bus.ans.>", "trust.annown.ann~k",
+	})
+	if r := c.ownRecord(t, key); r.AnswerUntil != r.Exp || r.Exp-r.IAT > int64(Lifetime.Seconds()) {
+		t.Errorf("the record's answer_until %d, its exp %d", r.AnswerUntil, r.Exp)
+	}
+}
+
+func TestAMemberWhoLeftAHomeAnswersThereNoMoreWithTheNextCredential(t *testing.T) {
+	c, dir := memberAnswerLab(t)
+	ch, rev, ok, err := dir.Channel(ctx5(t), "memberhome")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	ch.Members = slices.DeleteFunc(ch.Members, func(m string) bool { return m == "sub-ann" })
+	if _, err := dir.PutChannel(ctx5(t), ch, rev); err != nil {
+		t.Fatal(err)
+	}
+	a, err := c.reader(c.memberTok(nil), MemberReadKind, newHost())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.published(t, a, "bus.ans.annown.ann~k", answerBody(0)) {
+		t.Error("her own home refused")
+	}
+	deniedEach(t, a, []string{"bus.ans.memberhome.ann~k"}) // a home she left
+}
+
+// deniedEach fails for each subject whose publish the server takes.
+func deniedEach(t *testing.T, a *agent, subjects []string) {
+	t.Helper()
+	for _, s := range subjects {
+		if err := a.nc.Publish(s, answerBody(0)); err != nil {
+			t.Fatal(err)
+		}
+		if !a.denied(t) {
+			t.Errorf("publish %s allowed", s)
+		}
+	}
+}
+
+func TestWithoutAnAnswerableHomeTheMembersReaderPublishesOnlyItsSeen(t *testing.T) {
+	p := memberPermissions("bus", "ann~k", "login", memberAnswer{})
+	if got := p.Pub.Allow; len(got) != 1 || got[0] != notices.ConfirmSubject("ann~k", "login") {
+		t.Errorf("publish rights %v", got)
+	}
+	p = memberPermissions("bus", "ann~k", "login", memberAnswer{homes: []string{"annown"}})
+	if got := p.Pub.Allow; !slices.Equal([]string(got), []string{notices.ConfirmSubject("ann~k", "login"), "bus.ans.annown.ann~k"}) {
+		t.Errorf("publish rights %v", got)
+	}
+}
+
+func TestInSphereKeepsOnlyTheSpheresHomes(t *testing.T) {
+	if got := inSphere([]string{"annown", "bobhome", "memberhome"}, []string{"memberhome", "annown", "pubmember"}); !slices.Equal(got, []string{"annown", "memberhome"}) {
+		t.Errorf("inSphere %v", got)
+	}
+	if got := inSphere(nil, []string{"annown"}); len(got) != 0 {
+		t.Errorf("inSphere of nothing %v", got)
+	}
+}

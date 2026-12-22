@@ -48,6 +48,10 @@ export const HARNESS_LABEL: Record<Harness, string> = {
  * the top bar; every view's failed load shows in the notice under it. */
 export type ConnState = "connecting" | "live" | "reconnecting" | "syncing" | "error"
 
+/** "none": her login holds no answer right, because no home of hers gives one or the login
+ * service is older than 0.131.0; the page does not tell the two apart. */
+export type MemberAnswers = "yes" | "none"
+
 /** The operator the console is logged in as (`GET /v1/me`; the server runs
  * the Keycloak authorization-code flow with PKCE, the browser holds a
  * same-origin session cookie). */
@@ -72,9 +76,12 @@ export interface Operator {
    * older server, an old test's shape) is true: today's behaviour. */
   operator?: boolean
   /** A member who is no operator, reading her own sphere with a reader of her own (ADR-035
-   * point 5): the Agents, Asks and Progress views, read only (no answers, no threads), no
-   * Stats and no graph. Absent: the Manage page alone, as before. */
+   * point 5): the Agents, Asks and Progress views, without threads and with no
+   * Stats; answers where `memberAnswers` says so. Absent: the Manage page alone, as before. */
   memberView?: boolean
+  /** Whether the person may answer asks here (#1341), as `/v1/me` says for the session; the
+   * page reads it for a member (`memberView`) alone. Absent from an older server. */
+  memberAnswers?: MemberAnswers
   /** Whether the Manage page is on (`GET /v1/homes` answers 501 when not). */
   homes?: boolean
   /** "Add agents" for the console's default home, or null/absent. */
