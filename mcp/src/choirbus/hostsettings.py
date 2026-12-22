@@ -40,7 +40,7 @@ import re
 import time
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import config, dnsfp, hostjoin, keystore, release, served, startstage
 
@@ -328,40 +328,59 @@ def _mismatch(state: State, why_none: str = "") -> str:
     return f"{head}. {WHERE}"
 
 
-def _select_nats(values: Mapping[str, str], env: Mapping[str, str]) -> tuple[dict[str, str], str, str] | None:
+class _Nats(NamedTuple):
+    """What `_select_nats` decided: the info shown (None: the console serves no internal address,
+    nothing changes here), the value CB_NATS_URL then holds and the external address to try after it."""
+
+    info: dict[str, str] | None = None
+    value: str = ""
+    external: str = ""
+
+
+def _hand_nats(env: Mapping[str, str]) -> str:
+    """The CB_NATS_URL set in the environment; '' when none (or an old name set alone: the settings'
+    own start refuses it, not this look)."""
+    try:
+        return config.env(NATS_URL, environ=env)
+    except config.EnvConflict:
+        return ""
+
+
+def _select_nats(values: Mapping[str, str], env: Mapping[str, str]) -> _Nats:
     """Which of the console's NATS addresses this host uses (#1280, RT-6.48 step 13): the internal
     one (CB_NATS_URL) and the external one (CB_NATS_EXTERNAL_URL, optional). A CB_NATS_URL in the
     environment only selects: naming the internal one, that alone; naming the external one, that
     alone; any other value is dropped (the settings say so and why) and none is set, which leaves
-    the internal one first and, when served, the external one after it. Returns the info shown, the
-    value CB_NATS_URL then holds and the external address to try after it ('' for none); None when
-    the console serves no internal address (nothing here changes)."""
+    the internal one first and, when served, the external one after it. Nothing changes (an empty
+    `_Nats`) when the console serves no internal address."""
     internal, external = values.get(NATS_URL, ""), values.get(NATS_EXTERNAL, "")
     if not internal:
-        return None
-    try:
-        hand = config.env(NATS_URL, environ=env)
-    except config.EnvConflict:  # an old name set alone: the settings' own start refuses it, not this look
-        hand = ""
-    if hand and _same(NATS_URL, hand, internal):
-        return {"selected": "internal"}, hand, ""
-    if hand and external and _same(NATS_URL, hand, external):
-        return {"selected": "external"}, hand, ""
+        return _Nats()
+    hand = _hand_nats(env)
+    if _names(hand, internal):
+        return _Nats({"selected": "internal"}, hand)
+    if _names(hand, external):
+        return _Nats({"selected": "external"}, hand)
     info = {"selected": "both" if external else "internal"}
     if hand:
         info |= {"dropped": served.shown(hand)[:DROPPED_SHOWN], "reason": NATS_DROPPED}
-    return info, internal, external
+    return _Nats(info, internal, external)
 
 
-def _apply(values: Mapping[str, str], env: MutableMapping[str, str],
-           nats: tuple[dict[str, str], str, str] | None = None) -> None:
+def _names(hand: str, served_value: str) -> bool:
+    """Whether a hand-set CB_NATS_URL names a served address (both given)."""
+    return bool(hand and served_value) and _same(NATS_URL, hand, served_value)
+
+
+def _apply(values: Mapping[str, str], env: MutableMapping[str, str], nats: _Nats | None = None) -> None:
     """The served values fill only the names not set by hand: a value set by hand wins. A
     label is applied under its host setting's name (served.HOST_NAME, #671). The two NATS
     addresses are the exception: `_select_nats` says what CB_NATS_URL holds, and the external one
     is never put into the environment."""
-    if nats is not None:
-        config.put(NATS_URL, nats[1], env)
-    skipped = (NATS_EXTERNAL,) if nats is None else (NATS_URL, NATS_EXTERNAL)
+    nats = nats or _Nats()
+    if nats.info is not None:
+        config.put(NATS_URL, nats.value, env)
+    skipped = (NATS_EXTERNAL,) if nats.info is None else (NATS_URL, NATS_EXTERNAL)
     for name in served.SERVED:
         if name in skipped:
             continue
@@ -433,8 +452,7 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     if state.fingerprint_source != "tls-only" and state.computed not in state.given:
         raise served.Refused(_mismatch(state, why_none))
     _apply(values, env, nats)
-    if nats is not None:
-        state.nats, state.external = nats[0], nats[2]
+    state.nats, state.external = nats.info, nats.external
     names = _followed(got, corral)
     before = confirmed.get("others")
     state.changed = _changed(values, before, names)
@@ -623,6 +641,13 @@ def with_nats_hint(step: str) -> str:
     return f"{hint}; then: {step}" if (hint := nats_hint()) else step
 
 
+def _beside_info(s: State) -> dict[str, Any]:
+    """The optional keys of `info`: `nats` (selected internal|external|both; dropped and reason for a
+    foreign value, #1280), `dns` when a lookup was made and the start's `notices`."""
+    return ({"nats": dict(s.nats)} if s.nats is not None else {}) | (
+        {"dns": s.dns} if s.dns is not None else {}) | ({"notices": list(s.notices)} if s.notices else {})
+
+
 def info() -> dict[str, Any]:
     """bus_info's `settings` (RT-6.48 step 13): where the values came from, the console,
     the computed and given fingerprints, which of the six a value set in the environment overrides (each with where it is set),
@@ -638,12 +663,7 @@ def info() -> dict[str, Any]:
                            "changed": list(s.changed), "pin": s.pin or None}
     if s.fingerprint_source == "tls-only" and s.moved:  # names only; with a fingerprint a matching change is the operator's
         out["changed_since_confirmed"] = list(s.moved)
-    if s.nats is not None:
-        out["nats"] = dict(s.nats)  # selected internal|external|both; dropped and reason for a foreign value
-    if s.dns is not None:
-        out["dns"] = s.dns
-    if s.notices:
-        out["notices"] = list(s.notices)
+    out |= _beside_info(s)
     if s.source == "cache":
         out |= {"cached_at": s.cached_at, "unanswered": s.unanswered}
     if s.reason:

@@ -120,19 +120,18 @@ def canonical(values: Mapping[str, object]) -> bytes:
     """The lines the fingerprint hashes (six, a seventh when the external NATS address is
     served); refuses a value that is not a
     string or holds a control character (a line feed included)."""
-    lines = []
-    for name in FINGERPRINTED:
-        value = values.get(name, "")
-        if not isinstance(value, str):
-            raise Refused(f"{name}: not a string")
-        if has_control(value):
-            raise Refused(f"{name}: holds a control character or a lone surrogate")
-        if name == KEYS:
-            value = canonical_keys(value)
-        if name in OPTIONAL_LINE and not value:
-            continue
-        lines.append(f"{name}={value}\n")
+    lines = [f"{name}={value}\n" for name in FINGERPRINTED if (value := _line_value(name, values.get(name, "")))
+             or name not in OPTIONAL_LINE]
     return "".join(lines).encode("utf-8")
+
+
+def _line_value(name: str, value: object) -> str:
+    """One value as its canonical line holds it; refuses what is no string or holds a control character."""
+    if not isinstance(value, str):
+        raise Refused(f"{name}: not a string")
+    if has_control(value):
+        raise Refused(f"{name}: holds a control character or a lone surrogate")
+    return canonical_keys(value) if name == KEYS else value
 
 
 def fingerprint(values: Mapping[str, object]) -> str:
