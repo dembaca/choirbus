@@ -80,7 +80,8 @@ export const ANSWER_RIGHT_EVERY = 30_000
  * again every 30 s. A failed read is skipped. */
 export function useAnswerRightWait(api: Pick<ConsoleApi, "me">, me: Operator | null,
                                    setMe: Dispatch<SetStateAction<Operator | null>>): void {
-  const on = me?.memberAnswers === "none"
+  // a member only: the server says "none" to an operator without the right too
+  const on = me?.memberView === true && me.memberAnswers === "none"
   useEffect(() => {
     if (!on) return
     let gone = false
@@ -89,4 +90,12 @@ export function useAnswerRightWait(api: Pick<ConsoleApi, "me">, me: Operator | n
     }, ANSWER_RIGHT_EVERY)
     return () => { gone = true; clearInterval(timer) }
   }, [api, on, setMe])
+}
+
+/** What the page waits for from `/v1/me` after the login: the person's anchor, and a member's
+ * right to answer. */
+export function useLaterMe(api: Pick<ConsoleApi, "me">, me: Operator | null,
+                           setMe: Dispatch<SetStateAction<Operator | null>>): void {
+  useAnchorWait(api, me, setMe)
+  useAnswerRightWait(api, me, setMe)
 }

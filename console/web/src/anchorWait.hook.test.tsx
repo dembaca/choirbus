@@ -74,12 +74,12 @@ describe("useAnswerRightWait (#1341)", () => {
 
   it("asks a member without the right every 30 s and takes the right when it comes", async () => {
     vi.useFakeTimers()
-    expect(await held(who({ memberAnswers: "none" }), "yes", 65_000)).toEqual({ asked: 2, right: "yes" })
+    expect(await held(who({ memberView: true, memberAnswers: "none" }), "yes", 65_000)).toEqual({ asked: 2, right: "yes" })
   })
 
   it("does not ask a member who has it, nor an operator", async () => {
     vi.useFakeTimers()
-    expect(await held(who({ memberAnswers: "yes" }), "none", 65_000)).toEqual({ asked: 0, right: "yes" })
-    expect((await held(who({ operator: true }), "yes", 65_000)).asked).toBe(0)
+    expect(await held(who({ memberView: true, memberAnswers: "yes" }), "none", 65_000)).toEqual({ asked: 0, right: "yes" })
+    expect((await held(who({ operator: true, memberAnswers: "none" }), "yes", 65_000)).asked).toBe(0)
   })
 })

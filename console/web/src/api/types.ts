@@ -79,8 +79,8 @@ export interface Operator {
    * point 5): the Agents, Asks and Progress views, without threads and with no
    * Stats; answers where `memberAnswers` says so. Absent: the Manage page alone, as before. */
   memberView?: boolean
-  /** Whether a member may answer asks here (#1341), as `/v1/me` says for her session; absent
-   * from an operator's and from an older server. */
+  /** Whether the person may answer asks here (#1341), as `/v1/me` says for the session; the
+   * page reads it for a member (`memberView`) alone. Absent from an older server. */
   memberAnswers?: MemberAnswers
   /** Whether the Manage page is on (`GET /v1/homes` answers 501 when not). */
   homes?: boolean
