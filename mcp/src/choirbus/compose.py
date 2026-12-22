@@ -294,9 +294,12 @@ def _nats_port() -> BusClient:
     home = names.work.lower()
     if not home:
         lease.use_nats("", None)
+        if problem:  # a BusError's text is a literal (test_bus_error.py), so two of them
+            raise BusRuntimeError("the session has no home: the join URL names no ?home=, the console serves "
+                                  "no home, CB_AGENT_HOMES is empty, and CB_AGENT_LOBBY is not a channel "
+                                  "name (lower case a-z, 0-9, _ and -, at most 64) (#1326)")
         raise BusRuntimeError("the session has no home: the join URL names no ?home=, the console "
-                              "serves no home and no lobby, and CB_AGENT_HOMES is empty (#1326)"
-                              + (f"; {problem}" if problem else ""))
+                              "serves no home and no lobby, and CB_AGENT_HOMES is empty (#1326)")
     from . import login
     from .nats_port import DEFAULT_MEMORY, NatsPort
 
