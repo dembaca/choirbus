@@ -8579,7 +8579,11 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    - **Two windows, one sign-in** (the second host test): without corral the device login opens
      the browser itself at the start, Keycloak's page that asks for the code, beside the dialog,
      whose link asks for the password; the person took the one for the other. The dialog's text
-     and the hook's `Sign-in:` line say which is which and that either one is enough. The dialog
+     and the hook's `Sign-in:` line say which is which and that either one is enough. The host
+     opens no browser for the device login any more (the third host test, the owner's word): the
+     code page asked for a code the person had not seen yet, shown only in the terminal, and only
+     the complete link, which RISK-29 keeps out, would have made it useful; the device login keeps
+     its link and code in the terminal (`/choirbus:join`, the prompt line) and stderr. The dialog
      says to open the link with the dialog itself, and to copy it only where no browser opens,
      in one piece: a link copied from the dialog's wrapped box took its frame lines along, and
      Keycloak refused it (`invalid_scope`, `invalid_redirect_uri`; the realm and the request were

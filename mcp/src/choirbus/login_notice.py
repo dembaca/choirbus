@@ -11,11 +11,12 @@ owner's go of 2026-12-04). Never the complete link, which carries the code and
 makes Keycloak skip its code page: the typed code is what stops a link someone
 else sends (RISK-29).
 
-* At this machine (`Shown`): the MCP server opens the plain verification link in the
-  desktop's browser (only an https link on the issuer's scheme, host and port,
-  without a shell, never a console browser that would take its stdio) and
-  writes the address and the code to its stderr, which the harness keeps in
-  its MCP log. Never the device code.
+* At this machine (`Shown`): the MCP server writes the address and the code to its stderr,
+  which the harness keeps in its MCP log, and the hook API hands them to the person's terminal
+  (`/choirbus:join`, the prompt line). Never the device code. It opens no browser (#1302, the
+  owner's word of 2026-12-22): the page it opened asked for a code the person had not seen yet,
+  shown only in the terminal, and beside the harness's sign-in dialog (ADR-040) it was the wrong
+  window; the complete link that would spare the typing stays out (RISK-29).
 Since 0.118.0 that is the only way: no session has a bot, so there is no direct message and
 no ask in the home (ADR-032, B2b-3). `settle_without_bot` still closes the login asks that a
 session of 0.117.x with a bot left open under the same state key.
@@ -26,20 +27,14 @@ terminal of the agent that tells it (`theft_pending`, handed to the harness by t
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import logging
-import os
 import re
-import shutil
-import subprocess
 import sys
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TextIO
-from urllib.parse import urlsplit
 
 from . import asks
 from .login import span_text
@@ -50,45 +45,13 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 STDERR_TEXT = (
-    "choirbus: login approval for this agent: {opened}open {link}, log in as yourself and "
+    "choirbus: login approval for this agent: open {link}, log in as yourself and "
     "type the code {code} shown here. Only the agent's own human can approve its login; anyone else's approval is refused and revoked. So approve only a login you "
     "just started yourself: one started elsewhere would run in your name. Valid for {span}."
 )
-OPENED = "a browser was opened for it; otherwise "
 STDERR_REFUSED = ("choirbus: login refused: the person who approved is not the responsible "
                   "human; the login was dropped.")
-BROWSER_TIMEOUT_SEC = 10.0
 
-
-def open_browser(url: str) -> bool:
-    """Open `url` in the desktop's browser: an argument vector, no shell. False
-    where there is no desktop browser; never a console one (lynx, w3m), which
-    would take this stdio server's terminal. Never inside a corral sandbox (#1260, the owner's
-    decision of 2026-12-21): its strict Mach lookup refuses `open` the services it needs, and no
-    service is opened for it; the terminal line says to open the link."""
-    from .keystore import under_corral
-
-    if under_corral():
-        return False
-    if sys.platform == "win32":
-        try:
-            os.startfile(url)  # an https link the caller checked
-        except OSError:
-            return False
-        return True
-    if sys.platform == "darwin":
-        argv = ["/usr/bin/open", url]
-    else:
-        exe = shutil.which("xdg-open")
-        if not exe or not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-            return False
-        argv = [exe, url]
-    try:
-        done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=BROWSER_TIMEOUT_SEC, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0
 
 
 class _Notifier(Protocol):
@@ -102,23 +65,12 @@ class _Notifier(Protocol):
 
 
 class Shown:
-    """The approval at this machine: a browser, and the address and the code on
-    stderr. Never the device code, which no DeviceGrant carries."""
+    """The approval at this machine: the address and the code on stderr, and no browser (#1302).
+    Never the device code, which no DeviceGrant carries."""
 
-    def __init__(self, issuer: str, *, opener: Callable[[str], bool] = open_browser,
-                 err: TextIO | None = None) -> None:
+    def __init__(self, issuer: str, *, err: TextIO | None = None) -> None:
         self._issuer = issuer
-        self._opener = opener
         self._err = err
-
-    def _browsable(self, link: str) -> bool:
-        from .login import same_site
-        try:
-            parts = urlsplit(link)
-        except ValueError:
-            return False
-        return (parts.scheme == "https" and not parts.username and not parts.password
-                and same_site(self._issuer, link))
 
     def _say(self, text: str) -> None:
         print(text, file=self._err if self._err is not None else sys.stderr, flush=True)
@@ -126,24 +78,15 @@ class Shown:
     async def start(self) -> None:
         return None
 
-    async def waiting(self, grant: DeviceGrant) -> bool:
-        """The browser and stderr; whether a browser opened (#1260: the terminal line says
-        so when none did, as under corral, whose sandbox refuses `open` on macOS)."""
+    async def waiting(self, grant: DeviceGrant) -> None:
+        """stderr only; None: no browser was tried, so the terminal line adds no "no browser"
+        (#1260). The person opens the link the terminal shows and types its code there."""
         from .login import NotifyError
         link = grant.verification_uri  # the plain link: the person types the code there
-        opened = False
-        if self._browsable(link):
-            try:
-                opened = bool(await asyncio.to_thread(self._opener, link))
-            except Exception as exc:  # noqa: BLE001 - no browser: the address on stderr
-                log.info("login: no browser opened (%s)", type(exc).__name__)
         try:
-            self._say(STDERR_TEXT.format(opened=OPENED if opened else "", link=link,
-                                         code=grant.user_code, span=span_text(grant.expires_in)))
+            self._say(STDERR_TEXT.format(link=link, code=grant.user_code, span=span_text(grant.expires_in)))
         except (OSError, ValueError):
-            if not opened:
-                raise NotifyError("neither a browser nor stderr showed the approval") from None
-        return opened
+            raise NotifyError("stderr did not show the approval") from None
 
     async def settled(self, outcome: str) -> None:
         return None

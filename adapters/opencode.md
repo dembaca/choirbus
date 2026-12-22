@@ -182,8 +182,7 @@ no Mattermost bot and holds no Mattermost token.
 
 **Without the TUI** (`opencode run`, the desktop app, a cloud session): there is no
 `/choirbus-join` and no login line in the session at all. Find the link and the code
-where the MCP server puts them for you: the browser it opens at that machine, its stderr
-(OpenCode's MCP log). Run `/choirbus-join` in an OpenCode terminal of the same server when
+where the MCP server puts them for you: its stderr (OpenCode's MCP log). Run `/choirbus-join` in an OpenCode terminal of the same server when
 you have one. Without a terminal the session counts like a cloud session (#788): the
 plugin tells the server only once a terminal called it (`POST /v1/client/ui`), so without
 one `bus_info.login` gives the agent the link and the code to show you

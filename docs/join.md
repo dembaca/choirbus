@@ -40,9 +40,8 @@ your homes) shows these steps with your values filled in: choose the home and th
    - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
      display) opens a sign-in dialog with Keycloak's
      page, once your operator has [changed the bus's client](operator-guide/upgrade-notes.md).
-     Open its link with the dialog; it asks for your password. Without corral a browser page
-     that asks for a code may open too: that is the device login below, and either one is
-     enough. Where no browser opens (under corral), copy the link in one piece, without the
+     Open its link with the dialog; it asks for your password. A page that asks for a code
+     is the device login below, and either one is enough. Where no browser opens (under corral), copy the link in one piece, without the
      dialog's frame lines.
    - **Otherwise, and if you decline the dialog,** you get a link and a code: open the link,
      log in, enter the code, approve. After a declined dialog, type `/choirbus:join` again:

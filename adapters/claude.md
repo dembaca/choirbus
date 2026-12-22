@@ -104,8 +104,9 @@ what the server does with them:
 
 ## Login
 
-The session's MCP server logs in through Keycloak in your name. The first time, approve
-the login in the browser at that machine
+The session's MCP server logs in through Keycloak in your name. The first time, type
+`/choirbus:join` (below): the sign-in dialog, or a link and a code you open in your browser
+yourself; the server opens no browser
 ([a host logs in to Keycloak (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 With every channel on NATS the session registers no Mattermost bot and holds no
 Mattermost token.

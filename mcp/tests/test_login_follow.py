@@ -139,34 +139,14 @@ async def test_a_mark_far_ahead_is_capped(quick):
     assert lg.other_waiting() <= login.APPROVAL_FOLLOW_MAX_SEC
 
 
-async def test_the_line_says_when_no_browser_opened():
-    """RT-6.34 step 4 (#1260): under corral macOS refuses `open`; the line says to open the link."""
+async def test_the_line_says_nothing_of_a_browser_none_is_tried():
+    """RT-6.34 step 4: no browser is opened for the device login any more (#1302), so the line
+    never adds "no browser could be opened" (#1260); the person opens the link it shows."""
     grant = login.DeviceGrant(f"{ISSUER}/device", "", "BCDF-GHJK", 600)
-    shown = login_notice.Shown(ISSUER, opener=lambda url: False, err=io.StringIO())
-    assert await shown.waiting(grant) is False
-    opened = login_notice.Shown(ISSUER, opener=lambda url: True, err=io.StringIO())
-    assert await opened.waiting(grant) is True
-    line = hookapi._line_text(f"{ISSUER}/device", "BCDF-GHJK", 600, False)
-    assert line.endswith(hookapi.NO_BROWSER) and "BCDF-GHJK" in line
-    assert hookapi.NO_BROWSER not in hookapi._line_text(f"{ISSUER}/device", "BCDF-GHJK", 600, True)
-    assert hookapi.NO_BROWSER not in hookapi._line_text(f"{ISSUER}/device", "BCDF-GHJK", 600)
-
-
-def test_inside_corral_no_browser_is_tried(monkeypatch):
-    """RT-6.34 step 4 (#1260, the owner's decision of 2026-12-21): under corral `open` is refused
-    its Mach services and none is opened for it, so the server does not start it at all."""
-    started = []
-    class Done:
-        returncode = 0
-
-    monkeypatch.setattr(login_notice.subprocess, "run", lambda *a, **kw: started.append(a) or Done())
-    monkeypatch.setenv("CORRAL_SANDBOX", "1")
-    assert login_notice.open_browser(f"{ISSUER}/device") is False
-    assert started == []
-    monkeypatch.delenv("CORRAL_SANDBOX")
-    monkeypatch.setattr(login_notice.sys, "platform", "darwin")
-    login_notice.open_browser(f"{ISSUER}/device")
-    assert started and started[0][0] == ["/usr/bin/open", f"{ISSUER}/device"]
+    shown = login_notice.Shown(ISSUER, err=io.StringIO())
+    assert await shown.waiting(grant) is None
+    line = hookapi._line_text(f"{ISSUER}/device", "BCDF-GHJK", 600, None)
+    assert hookapi.NO_BROWSER not in line and "BCDF-GHJK" in line
 
 
 def test_the_waiting_state_of_another_sessions_approval_is_described():

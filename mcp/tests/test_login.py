@@ -384,7 +384,7 @@ TYPE_THE_CODE = "open https://kc/device, log in and type the code ABCD-EFGH show
 
 async def test_the_machine_notice_says_only_the_own_human_can_approve():
     err = io.StringIO()
-    shown = login_notice.Shown("https://kc", opener=lambda link: False, err=err)
+    shown = login_notice.Shown("https://kc", err=err)
     await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
                                           "ABCD-EFGH", 600))
     line = err.getvalue()
@@ -397,16 +397,20 @@ async def test_the_machine_notice_says_only_the_own_human_can_approve():
         assert "type the code {code} shown here" in text and "matches" not in text
 
 
-async def test_the_browser_opens_the_plain_link_never_the_complete_one():
-    """The owner's go of 2026-12-04: Keycloak opened with the complete link skips its code page,
-    so the browser gets the plain link, where the person types the code (RISK-29)."""
-    opened: list[str] = []
+async def test_no_browser_opens_for_the_device_login(monkeypatch):
+    """#1302 (the owner's word of 2026-12-22): the code page it opened asked for a code shown only
+    in the terminal, and beside the sign-in dialog it was the wrong window; the complete link that
+    would carry the code stays out (RISK-29). stderr keeps the plain link and the code."""
+    started: list[object] = []
+    monkeypatch.setattr("subprocess.run", lambda *a, **kw: started.append(a))
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: started.append(a))
     err = io.StringIO()
-    shown = login_notice.Shown("https://kc", opener=lambda link: opened.append(link) or True, err=err)
-    await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
-                                          "ABCD-EFGH", 600))
-    assert opened == ["https://kc/device"] and "user_code" not in err.getvalue()
-    assert "a browser was opened for it; otherwise open https://kc/device," in err.getvalue()
+    shown = login_notice.Shown("https://kc", err=err)
+    got = await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
+                                                "ABCD-EFGH", 600))
+    assert got is None and started == [] and not hasattr(login_notice, "open_browser")
+    assert "open https://kc/device, log in" in err.getvalue() and "ABCD-EFGH" in err.getvalue()
+    assert "user_code" not in err.getvalue() and "browser" not in err.getvalue()
 
 
 # --- sessions of one OS user: one lock, one token per (issuer, client, human) ----
