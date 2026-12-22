@@ -8454,6 +8454,10 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
       console's own configuration, never from anything the host sent, with the line "Type the code
       from your terminal; type anything there if you do not see it." The entry goes when the host
       ends it, after 10 minutes without a renewal, or when the person dismisses it.
+      **Changed 2026-12-22 (the owner's decision):** the rows, the button and the notes are in a
+      section "Waiting to join" at the top of the Asks page, not on the Agents page. The Asks
+      badge counts the waiting logins; the Agents page shows one line "1 agent waits to join"
+      with "Show on Asks", and its folded panel a box "+1" that leads there too.
 4. **Why the console's unauthenticated route is safe.** The route takes an owner from the post,
    with no login. An entry carries neither a link nor a code: the link is the console's own, the
    code the person types always comes from their own terminal. A stranger who posts in someone's
@@ -8491,7 +8495,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      `GET /v1/join-pending` (a login required): the entries whose owner is the person's username,
      each with home, host, project, harness, source address and time but never its id, and
      `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served). It
-     polls every 15 s while the Agents page is open; no dismiss in 0.131.0.
+     polls every 15 s while the console is open, on every view; no dismiss in 0.131.0.
 5. **Security of the main way.**
    - **The code of the host's own sign-in is worth nothing alone:** the host asks with a challenge,
      and the token endpoint then wants the PKCE verifier, which never leaves the MCP server.

@@ -1,7 +1,7 @@
 /* The panel "At a glance" (#283), as the design draws it: no card of its own,
    a small upper-case label on the page's ground in line with the "Agents"
    heading; the four tiles, "Needs you" and "Flock by status" are the cards.
-   Folded, a narrow rail with three numbers. */
+   Folded, a narrow rail with three numbers, and a fourth while agents wait to join. */
 .glance { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .glance__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
 .glance__head h2 {
@@ -114,6 +114,7 @@
 }
 .rail--working { color: var(--state-working); }
 .rail--hot { background: var(--ask-fill); color: var(--on-ask); box-shadow: none; }
+.rail--joins { border: 0; cursor: pointer; }
 
 /* the page: the panel on the left of the list, the graph strip on its right
    (#353); a narrow window puts the panel above and the strip below */
@@ -135,6 +136,12 @@
   .agents-page__list > .page-head { grid-area: head; min-width: 0; }
   .agents-page__list > .agents { grid-area: list; min-width: 0; }
   .agents-page > .graph-strip { grid-area: strip; }
+  /* the line about agents waiting to join: a row of its own, only while it is there */
+  .agents-page:has(.joinhint) {
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas: "panel join join" "panel head head" "panel list strip";
+  }
+  .agents-page__list > .joinhint { grid-area: join; }
 }
 @media (width < 900px) {
   .agents-page, .agents-page--rail { grid-template-columns: minmax(0, 1fr); }
