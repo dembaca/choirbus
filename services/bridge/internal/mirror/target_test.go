@@ -322,29 +322,28 @@ func TestARefusedReplyIsRecordedWithItsReason(t *testing.T) {
 	m, _, _, _, _ := targetMirror(t)
 	m.Copies = &Copies{}
 	ctx := context.Background()
-	if err := m.Handle(ctx, channel, "agent-a", 5, reply(otherAsk, "hi")); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.Handle(ctx, channel, "agent-a", 6, reply(otherNote, "me too")); err != nil {
-		t.Fatal(err)
-	}
-	for _, seq := range []uint64{5, 6} {
-		cp, ok, _ := m.Copies.Lookup("home", seq)
-		if !ok || cp.PostID != "" {
+	for seq, root := range map[uint64]string{5: otherAsk, 6: otherNote} {
+		if err := m.Handle(ctx, channel, "agent-a", seq, reply(root, "hi")); err != nil {
+			t.Fatal(err)
+		}
+		cp, _, _ := m.Copies.Lookup("home", seq)
+		if cp.PostID != "" || !strings.Contains(cp.Why, "a bot's post, not the sender's own") {
 			t.Fatalf("seq %d: %+v", seq, cp)
 		}
-		if !strings.Contains(cp.Why, "a bot's post, not the sender's own") {
-			t.Fatalf("seq %d: no reason: %+v", seq, cp)
-		}
 	}
-	if err := m.Handle(ctx, channel, "agent-a", 7, reply(personPost, "ok")); err != nil {
+}
+
+func TestAWrittenReplyIsRecordedWithoutAReason(t *testing.T) {
+	m, _, _, _, _ := targetMirror(t)
+	m.Copies = &Copies{}
+	if err := m.Handle(context.Background(), channel, "agent-a", 7, reply(personPost, "ok")); err != nil {
 		t.Fatal(err)
 	}
 	cp, ok, _ := m.Copies.Lookup("home", 7)
-	if !ok || cp.PostID == "" {
-		t.Fatalf("a written reply has no copy: %+v", cp)
+	if !ok {
+		t.Fatal("no copy recorded")
 	}
-	if cp.Why != "" {
-		t.Fatalf("a written reply names a reason: %+v", cp)
+	if cp.PostID == "" || cp.Why != "" {
+		t.Fatalf("%+v", cp)
 	}
 }
