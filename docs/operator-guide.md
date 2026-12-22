@@ -481,16 +481,24 @@ checks (`tls://` or `wss://`, no empty item), each address of one scheme, the tw
   does not know the line, fails the fingerprint check and drops off the bus, and publish the new
   fingerprint in the TXT record at `_choirbus.<the console's host>` (or hand it out) at the
   same time. The command in step 2 above prints the seventh value then.
+  With a TXT record you may set it earlier: publish two `v=cb1` records, the old fingerprint and
+  the new one. An older host ignores the external address, matches the old record and stays on
+  the bus; remove that record once every host is updated. This does not help a host whose
+  fingerprint is set by hand.
 - **Internal first, then external.** With no selection a host connects to the internal address
   within about 3 seconds and, when that fails, to the external one. A host that can reach only the
   external address therefore waits about 3 seconds at each start; it can avoid that by selecting
-  the external address (next point).
+  the external address (next point). The 3 seconds cover the whole connect, the login service's
+  check of the login included, so a slow login service sends a host to the external address too.
+- **One CA file for both.** A host's `CB_NATS_CA_FILE` replaces the system's CAs for both
+  addresses. With a private CA on the internal address and a public certificate on the external
+  one, it must be a bundle of both: with the private CA alone the external certificate fails.
 - **A host's `CB_NATS_URL` only selects.** Beside a console it must name one of the two served
   addresses: the internal one, which then is the only one tried, or the external one, which is
   then the only one tried, without the internal try and the wait. Any other value is ignored: the
   console's addresses are used, and `bus_info`'s `settings.nats` shows the dropped value and why,
-  with a hint in the session start's note. Without a console (no `CB_JOIN_URL`) nothing changes
-  and `CB_NATS_EXTERNAL_URL` in a plain environment is ignored.
+  with a hint in the session start's note. Without a console (neither `CB_JOIN_URL` nor
+  `CB_SETTINGS_URL`) nothing changes and `CB_NATS_EXTERNAL_URL` in a plain environment is ignored.
 - A failed start names both tries, the internal and the external address.
 
 ## Remove a person
