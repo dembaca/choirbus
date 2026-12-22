@@ -166,7 +166,7 @@ code*). Checked against the code of the 0.125.0 release branch: the agent's
 credential `callout/perms.go` (`Subjects.permissions`, `denyGoals`, `denyTrust`),
 a person's `callout/person.go` (`personPermissions`, `senderPermissions`,
 `memberPermissions`, `personConsumers`, `memberConsumers`, `authorizePerson`,
-`authorizeSender`, `authorizeMember`), the bridge's
+`authorizeSender`, `authorizeMember`; between two renewals `callout/memberrefresh.go` makes a logged-in member's presence consumer anew after an agent's credential, #1329, with the calls of the renewal and no new right), the bridge's
 `callout/bridge.go` (`bridgePermissions`), the limits in `callout/limit.go` and
 `callout/service.go`, the streams and consumers in `internal/consumers/`
 (`streams.go`, `manager.go` `desired`, `person.go`, `bridgehome.go`,

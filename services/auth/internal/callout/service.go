@@ -290,6 +290,7 @@ type Service struct {
 	nmu        sync.Mutex           // guards notices
 	notices    map[string]time.Time // notice key -> when it was published
 	persons    personHooks          // the console's path (person.go); unset: none issued
+	members    memberSync           // the members' presence consumers after a new agent (memberrefresh.go)
 }
 
 // SetAnchors sets where anchors come from. nil (the default) takes the

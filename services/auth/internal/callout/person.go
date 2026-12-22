@@ -920,12 +920,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 // person owns or belongs to.
 func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *jwt.UserClaims, person string,
 	id consumers.Identity, login string, sp directory.Sphere) error {
-	agents := make([]consumers.MemberAgent, 0, len(sp.Agents))
-	for _, a := range sp.Agents {
-		agents = append(agents, consumers.MemberAgent{Name: a.Name, Owner: a.Owner})
-	}
-	if err := mc.EnsureMember(ctx, person, id, login, consumers.MemberSphere{Homes: sp.Homes, Agents: agents},
-		s.cfg.Console.MaxLogins); err != nil {
+	if err := mc.EnsureMember(ctx, person, id, login, memberSphere(sp), s.cfg.Console.MaxLogins); err != nil {
 		return fmt.Errorf("consumers could not be made: %w", err)
 	}
 	c := s.consumerHook()
@@ -951,6 +946,15 @@ func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *j
 		}
 	}
 	return nil
+}
+
+// memberSphere is a directory sphere as the consumers read it.
+func memberSphere(sp directory.Sphere) consumers.MemberSphere {
+	agents := make([]consumers.MemberAgent, 0, len(sp.Agents))
+	for _, a := range sp.Agents {
+		agents = append(agents, consumers.MemberAgent{Name: a.Name, Owner: a.Owner})
+	}
+	return consumers.MemberSphere{Homes: sp.Homes, Agents: agents}
 }
 
 // memberPermissions: publish only the login's own confirmation subject (RT-6.34); subscribe only on
