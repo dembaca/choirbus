@@ -202,9 +202,14 @@ async def _ask_itself(elicit: Callable[[str, str, str], Awaitable[Any]], key: st
     return await _finish(flow, task, answer)
 
 
+def _waits(flow: codeflow.Flow, task: asyncio.Task[str]) -> bool:
+    """Whether a sign-in still waits for its redirect (none came, nothing ended it)."""
+    return not (flow.done or task.done())
+
+
 def _end(flow: codeflow.Flow, task: asyncio.Task[str]) -> None:
     """Close a sign-in whose redirect has not come: the listener and its waiting task."""
-    if not (flow.done or task.done()):
+    if _waits(flow, task):
         flow.close()
         task.cancel()
 
@@ -229,7 +234,7 @@ async def _open(call: Round, running: login.Login) -> str | InputRequiredResult:
 async def _finish(flow: codeflow.Flow, task: asyncio.Task[str], answer: Any) -> str:
     """Round 2: the person's answer; on "accept" the sign-in's outcome once it is there. A decline
     after the redirect came does not stop the sign-in under way."""
-    if _action(answer) != "accept" and not (flow.done or task.done()):
+    if _action(answer) != "accept" and _waits(flow, task):
         _end(flow, task)
         return DECLINED
     if task.cancelled():  # a second answer after a decline

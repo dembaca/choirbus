@@ -1352,9 +1352,14 @@ def _naming_envelope(ctx: Any, params: Mapping[str, Any]) -> Mapping[str, Any] |
     """The envelope a request names the client by (2026-07-28): its own, or an empty one for the
     first request there that carries none (the name unknown); None where nothing names it."""
     meta = _envelope(params)
-    if meta is None and not _client_named and _modern(ctx):
+    if meta is None and _unnamed_on_modern(ctx):
         return {}
     return meta
+
+
+def _unnamed_on_modern(ctx: Any) -> bool:
+    """No name yet on a connection that speaks 2026-07-28, where none will come but the envelope."""
+    return not _client_named and _modern(ctx)
 
 
 async def _note_client(ctx: Any, call_next: Any) -> Any:
