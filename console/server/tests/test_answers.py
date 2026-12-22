@@ -654,3 +654,78 @@ def test_the_bounds_count_per_person_over_their_logins() -> None:
         assert b.repeat("s-1", req(ask="n1:dev:1"), now=150.0) is not None
         assert b.repeat("s-1", req(ask="n1:dev:1"), now=170.0) is None      # past REPEAT_SEC
     asyncio.run(run())
+
+
+# --- a member's answer (#1341, RT-6.43, ADR-035 point 4 as amended) ---------------------------
+
+MEMBER = auth.Operator(operator=False, username="dion", display="Dion", groups=(), sub="s-2",
+                       auth_time=time.time())
+
+
+def member_console(console: Console, monkeypatch: pytest.MonkeyPatch, view: View, reader: Reader) -> None:
+    """The session is a member's who is no operator, with a reader of her own."""
+    reader.member = True  # type: ignore[attr-defined]
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(console, "_operator", lambda headers: MEMBER)
+    monkeypatch.setattr(console, "_member_view", lambda headers: True)
+    monkeypatch.setattr(answers, "CONFIRM_WAIT_SEC", 0.05)
+    monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
+
+
+async def test_a_member_answers_an_ask_her_credential_may_answer(console, monkeypatch) -> None:
+    """A member's session answers like an operator's once her own record names an answer right
+    (answer_until after now): which ask and which choice stay answer_check's, the publish her
+    own reader's, so NATS checks the home and the anchor."""
+    f, _feed = fleet_of()
+    view, reader = view_of(f)
+    member_console(console, monkeypatch, view, reader)
+    reader.answer_until = int(time.time()) + 60
+    assert (await post(console, body_of()))[0] == 202 and len(reader.sent) == 1
+    assert (await post(console, body_of(ask=B_ASK)))[0] == 404   # another owner's ask: answer_check's
+    assert len(reader.sent) == 1
+
+
+async def test_a_member_without_the_right_is_told_so_never_to_log_in_again(console, monkeypatch) -> None:
+    """A member's credential without an answer right (answer_until 0: no home where she may answer,
+    or a login service before 0.131.0) or one NATS refuses in that home: 403 `no_right` with no
+    way to a fresh login, which would not change it; nothing published."""
+    f, _feed = fleet_of()
+    view, reader = view_of(f)
+    member_console(console, monkeypatch, view, reader)
+    reader.answer_until = 0
+    assert await post(console, body_of()) == (403, {"state": "no_right"})
+    reader.answer_until, reader.refused = int(time.time()) + 60, True
+    assert await post(console, body_of()) == (403, {"state": "no_right"})
+    assert reader.sent == []
+    assert 'reason="login_stale"' not in console.telemetry.render()
+
+
+async def test_a_session_neither_operator_nor_member_reader_may_not_answer(console, monkeypatch) -> None:
+    f, _feed = fleet_of()
+    view, reader = view_of(f)
+    member_console(console, monkeypatch, view, reader)
+    monkeypatch.setattr(console, "_member_view", lambda headers: False)
+    assert await post(console, body_of()) == (403, {"state": "not_operator"})
+    assert reader.sent == []
+
+
+def test_me_says_whether_this_login_may_answer() -> None:
+    from console_server import app
+    view = View("presence")
+    assert app._answers_here(view) == "none"
+    reader = Reader(view)
+    view.reader = reader  # type: ignore[assignment]
+    for until, want in ((None, "none"), (0, "none"), (int(time.time()) - 1, "none"), (int(time.time()) + 60, "yes")):
+        reader.answer_until = until
+        assert app._answers_here(view) == want, until
+
+
+def test_a_members_record_with_an_answer_right_passes_the_decoder_of_0_130_0() -> None:
+    """#1341: the login service writes no new field, so a console of 0.130.0 (whose decoder this is,
+    unchanged) takes a member's record with an answer right as it takes an operator's."""
+    from console_server import nats_read
+    iat = int(time.time())
+    raw = json.dumps({"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": iat, "exp": iat + 900,
+                      "answer_until": iat + 900}).encode()
+    rec = nats_read.decode_record(raw)
+    assert rec is not None and rec.answer_until == iat + 900

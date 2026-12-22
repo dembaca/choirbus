@@ -852,8 +852,10 @@ type MemberConsumers interface {
 // is no operator reads, through consumers the login service makes for this login, their own
 // sphere: the homes they own or belong to, their own agents and the agents of those homes, the ask
 // cards and goal records of those homes, and their own prompts and theft notices; never STATS. It publishes only the "Seen" on its own
-// theft notices (notice.confirm.<anchor>.<login>): no answer, remark or trust subject. 15 minutes,
-// as an operator's credential, and the login's own record as an operator's (AnswerUntil 0). key is
+// theft notices (notice.confirm.<anchor>.<login>) and, since 0.131.0 (#1341), an answer
+// (<bus>.ans.<home>.<anchor>) in each home where it may answer (memberPermissions): no remark or
+// trust subject. 15 minutes, as an operator's credential, and the login's own record as an
+// operator's (AnswerUntil the credential's end with an answer right, else 0). key is
 // the login's public key as hostKey verified it. Every refusal after the verified token is the
 // person's to bear, never the console gateway's address's (chargedToPerson): a bucket of the
 // person's own (s.readers, ErrTooManyReads) counts every attempt first, as on the send-only path,
@@ -886,12 +888,22 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
 		"agents", len(sp.Agents), "cut", sp.Cut)
+	// The answer right (#1341, ADR-035 point 4 as amended; no remark yet): the homes where an agent
+	// that is the member's or trusts them asks (Persons.Answerable, read at every issue like an
+	// operator's), cut to the sphere's homes, own anchor only. The login's own record says so in
+	// answer_until, no new field: a console of 0.130.0 takes exactly its fields.
+	answerable, err := dir.Answerable(ctx, id.Subject)
+	if err != nil {
+		return "", who, chargedToPerson{fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)}
+	}
+	homes, exp, answerUntil := answerRight(inSphere(answerable, sp.Homes), now)
+	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
-	uc.Expires = now.Add(Lifetime).Unix()
-	uc.Permissions = memberPermissions(tok, login)
+	uc.Expires = exp
+	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, homes)
 	uc.Limits.Subs = maxPersonSubs
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
@@ -908,7 +920,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, chargedToPerson{err}
 	}
-	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, 0); err != nil {
+	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, answerUntil); err != nil {
 		return "", who, chargedToPerson{err}
 	}
 	return userJWT, who, nil
@@ -953,11 +965,20 @@ func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *j
 	return nil
 }
 
-// memberPermissions: publish only the login's own confirmation subject (RT-6.34); subscribe only on
-// the login's deliver subjects (the denies come with memberConsumers).
-func memberPermissions(tok, login string) jwt.Permissions {
+// inSphere is the answerable homes that are also the sphere's (#1341): a member answers only where
+// they read.
+func inSphere(answerable, sphere []string) []string {
+	return slices.DeleteFunc(slices.Clone(answerable), func(h string) bool { return !slices.Contains(sphere, h) })
+}
+
+// memberPermissions: publish only the login's own confirmation subject (RT-6.34) and, for each home
+// of `homes`, the answer subject with its own anchor (#1341); no remark, which the console offers
+// no member yet; subscribe only on the login's deliver subjects (the denies come with
+// memberConsumers). No trust subject, no JetStream API, no wildcard.
+func memberPermissions(bus, tok, login string, homes []string) jwt.Permissions {
 	var p jwt.Permissions
 	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
+	allowEach(&p.Pub.Allow, homes, func(h string) string { return AnswerSubject(bus, h, tok) })
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
 }
