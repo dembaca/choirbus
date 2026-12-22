@@ -882,7 +882,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 		return "", append(who, "anchor", anchor), chargedToPerson{err}
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
-	sp, ans, err := memberScope(ctx, sd, dir, id.Subject, now)
+	sp, ans, err := memberScope(ctx, memberDir{sd, dir}, id.Subject, now)
 	if err != nil {
 		return "", who, chargedToPerson{err}
 	}

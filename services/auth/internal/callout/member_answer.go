@@ -25,12 +25,24 @@ type memberAnswer struct {
 	exp, until int64
 }
 
+// memberDirectory is what memberScope reads: the sphere and the answerable homes.
+type memberDirectory interface {
+	PersonSphere
+	Answerable(ctx context.Context, sub string) ([]string, error)
+}
+
+// memberDir joins the directory's two readers a member's credential needs.
+type memberDir struct {
+	PersonSphere
+	Persons
+}
+
 // memberScope reads a member's sphere (ADR-035 point 2) and her answer right: the homes where an
 // agent that is hers or trusts her asks (Persons.Answerable, read at every issue like an
 // operator's), cut to the sphere's homes (inSphere). No remark yet. A directory read that fails
 // is the error, which refuses the credential.
-func memberScope(ctx context.Context, sd PersonSphere, dir Persons, sub string, now time.Time) (directory.Sphere, memberAnswer, error) {
-	sp, err := sd.Sphere(ctx, sub)
+func memberScope(ctx context.Context, dir memberDirectory, sub string, now time.Time) (directory.Sphere, memberAnswer, error) {
+	sp, err := dir.Sphere(ctx, sub)
 	if err != nil {
 		return sp, memberAnswer{}, fmt.Errorf("%w: sphere: %v", token.ErrDirectory, err)
 	}
