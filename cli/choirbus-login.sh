@@ -139,10 +139,11 @@ if (( ok != 0 )) && [[ "$status" != 503 && ! ( "$status" == 403 && "$path" == /v
   exit 1
 fi
 
-# One field as one printable line: control characters dropped, at most 300 characters.
+# One field as one printable line: control characters dropped, at most 300 characters, or the
+# second argument's bound (the rotate line is the server's own text and longer, #1302).
 field() {
-  jq -r --arg k "$1" '.[$k] // empty | if type == "number" then floor | tostring else . end
-    | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null
+  jq -r --arg k "$1" --argjson n "${2:-300}" '.[$k] // empty | if type == "number" then floor | tostring else . end
+    | strings | gsub("[[:cntrl:]]"; "") | .[0:$n]' <<<"$CB_BUS_BODY" 2>/dev/null
 }
 
 # One field of the join (hostjoin.info), as field does.
@@ -178,7 +179,7 @@ waiting_lines() {
 }
 [[ "$state" == waiting ]] && waiting_lines
 # What a rotate did (Login.rotate's line), first: it is what the person asked for.
-rotated="$(field rotated)"
+rotated="$(field rotated 1500)"  # whole: its restart hint ends it (#1302)
 [[ -n "$rotated" ]] && echo "$rotated"
 # Whether the session is on the bus, first (RT-6.34 step 10): the login's reason says what the token is,
 # not whether the session is connected. Only a server that says it (`bus`); the other plugins' lines are as before.

@@ -9,6 +9,11 @@ hands the code to the login (`Login.take_code`); on "decline" or "cancel" it clo
 and the device login goes on as the fallback (ADR-040 point 3). A client without URL mode, a
 protocol before 2026-07-28 and a remote session (CLAUDE_CODE_REMOTE) get no dialog: the device
 login is the way there. Every answer to the model names only the outcome, never a URL or a code.
+
+On a protocol from 2025-11-25 up to 2026-07-28 (a channel session: Claude Code registers a channel
+only there, channel.py; #1302) the same dialog goes as the server's own request, `elicitation/create`
+in URL mode, while the tool call waits for the person's answer; that answer is round 2. A client
+before 2025-11-25 has no URL mode at all.
 """
 
 from __future__ import annotations
@@ -18,7 +23,7 @@ import logging
 import os
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,6 +35,7 @@ from . import codeflow, hostjoin, login, owners, stats
 log = logging.getLogger(__name__)
 
 PROTOCOL = "2026-07-28"  # the first revision that elicits through InputRequiredResult
+URL_MODE = "2025-11-25"  # the first revision with URL mode, there as the server's own request (#1302)
 KEY = "signin"
 
 NO_LOGIN = "not signed in: no NATS login runs in this session; /choirbus:join shows why"
@@ -56,6 +62,9 @@ class Round:
     caps: Any
     responses: Mapping[str, Any] | None = None
     request_state: str | None = None
+    # Before PROTOCOL: sends the dialog as the server's own request and returns the person's answer
+    # (message, url, elicitation id); None where the connection can send none.
+    elicit: Callable[[str, str, str], Awaitable[Any]] | None = None
 
 
 # Round 1's open sign-ins by their request state: each a task that waits for the redirect and
@@ -113,21 +122,22 @@ def offered(client: str, environ: Mapping[str, str] | None = None) -> bool:
     return stats.harness(client) == "claude-code" and hostjoin.keeps_code_out(client, env)
 
 
-def _too_old(protocol: str | None) -> bool:
-    """Whether the client's protocol is before the first that elicits through input_required (one
-    that is no date counts as before)."""
+def _before(protocol: str | None, revision: str) -> bool:
+    """Whether the client's protocol is before `revision` (one that is no date counts as before)."""
     if not protocol or not _DATE.fullmatch(protocol):
         return True
-    return protocol < PROTOCOL
+    return protocol < revision
 
 
-def _dialog_refusal(protocol: str | None, caps: Any, environ: Mapping[str, str]) -> str:
+def _dialog_refusal(call: Round, environ: Mapping[str, str]) -> str:
     """Why this session gets no dialog, '' when it does."""
     if environ.get("CLAUDE_CODE_REMOTE", "").strip().lower() == "true":
         return "a remote session: a browser elsewhere never reaches its loopback"
-    if _too_old(protocol):
-        return f"the client speaks MCP {protocol or 'unknown'}, the dialog needs {PROTOCOL}"
-    elicitation = getattr(caps, "elicitation", None)
+    if _before(call.protocol, URL_MODE):
+        return f"the client speaks MCP {call.protocol or 'unknown'}, the dialog needs {URL_MODE} or later"
+    if _before(call.protocol, PROTOCOL) and call.elicit is None:
+        return "this connection cannot send the dialog"
+    elicitation = getattr(call.caps, "elicitation", None)
     if elicitation is None or getattr(elicitation, "url", None) is None:
         return "the client offers no dialog in URL mode"
     return ""
@@ -162,21 +172,33 @@ async def run(call: Round, environ: Mapping[str, str] | None = None) -> str | In
     now = running.state()
     if now.state == "token":
         return ALREADY.format(user=now.user)
-    if why := _dialog_refusal(call.protocol, call.caps, os.environ if environ is None else environ):
+    if why := _dialog_refusal(call, os.environ if environ is None else environ):
         return NO_DIALOG.format(why=why)
     if (waiting := _waiting()) is not None:  # one dialog at a time: the same one again
         key, flow, task = waiting
         # its redirect came, the listener is closed: the outcome, never a dead port
-        return await asyncio.shield(task) if flow.done else _ask(key, flow)
-    return await _open(running)
+        return await asyncio.shield(task) if flow.done else await _ask(call, key, flow, task)
+    return await _open(call, running)
 
 
-def _ask(key: str, flow: codeflow.Flow) -> InputRequiredResult:
+async def _ask(call: Round, key: str, flow: codeflow.Flow, task: asyncio.Task[str]) -> str | InputRequiredResult:
+    """The dialog: from PROTOCOL in the tool's result, before it as the server's own request,
+    whose answer is round 2 at once (#1302)."""
+    if _before(call.protocol, PROTOCOL) and call.elicit is not None:
+        try:
+            answer = await call.elicit(_message(), flow.url, key)
+        except Exception as exc:  # noqa: BLE001 - no back channel, a refused request: no dialog, the kind only
+            log.warning("login: the sign-in dialog was not shown (%s)", type(exc).__name__)
+            if not (flow.done or task.done()):
+                flow.close()
+                task.cancel()
+            return NO_DIALOG.format(why=f"the client did not show it ({type(exc).__name__})")
+        return await _finish(flow, task, answer)
     ask = ElicitRequest(params=ElicitRequestURLParams(message=_message(), url=flow.url, elicitation_id=key))
     return InputRequiredResult(input_requests={KEY: ask}, request_state=key)
 
 
-async def _open(running: login.Login) -> str | InputRequiredResult:
+async def _open(call: Round, running: login.Login) -> str | InputRequiredResult:
     """Round 1: the listener and the dialog, or why not."""
     try:
         authorize = await running.authorization_endpoint()
@@ -190,7 +212,7 @@ async def _open(running: login.Login) -> str | InputRequiredResult:
         return NO_DIALOG.format(why=f"no loopback port ({type(exc).__name__})")
     key = secrets.token_urlsafe(16)
     _keep(key, running, flow)
-    return _ask(key, flow)
+    return await _ask(call, key, flow, _flows[key][1])
 
 
 async def _finish(flow: codeflow.Flow, task: asyncio.Task[str], answer: Any) -> str:

@@ -156,9 +156,9 @@ class Caps:
 
 async def _run(answer=None, state=None, **given):
     """One round; `given` may name `protocol` and `caps`, the rest are the environment's variables."""
-    protocol, caps, env = given.pop("protocol", "2026-07-28"), given.pop("caps", Caps), given
+    protocol, caps, elicit = given.pop("protocol", "2026-07-28"), given.pop("caps", Caps), given.pop("elicit", None)
     responses = {jointool.KEY: {"action": answer}} if answer else None
-    return await jointool.run(jointool.Round(protocol, caps, responses, state), environ=env)
+    return await jointool.run(jointool.Round(protocol, caps, responses, state, elicit=elicit), environ=given)
 
 
 @pytest.fixture(autouse=True)
@@ -220,7 +220,8 @@ async def test_decline_closes_the_listener_and_leaves_the_device_login(running):
 
 
 @pytest.mark.parametrize("case", [
-    ("2025-11-25", Caps, {}, "the dialog needs 2026-07-28"),
+    ("2025-06-18", Caps, {}, "the dialog needs 2025-11-25 or later"),
+    ("2025-11-25", Caps, {}, "this connection cannot send the dialog"),  # #1302: no elicit given
     ("2026-07-28", None, {}, "no dialog in URL mode"),
     ("2026-07-28", Caps, {"CLAUDE_CODE_REMOTE": "true"}, "a remote session"),
 ])
@@ -355,7 +356,7 @@ async def test_another_person_in_the_dialog_leaves_the_device_login_waiting(monk
 @pytest.mark.parametrize("protocol", ["DRAFT-2026-v2", "2026-7-28", "9999"])
 async def test_a_protocol_that_is_no_date_gets_no_dialog(running, protocol):
     out = await _run(protocol=protocol)
-    assert isinstance(out, str) and "the dialog needs 2026-07-28" in out
+    assert isinstance(out, str) and "the dialog needs 2025-11-25 or later" in out
 
 
 async def test_a_second_answer_after_a_decline_is_declined_again(running):
@@ -379,3 +380,60 @@ async def test_only_known_redirect_errors_reach_the_model(running, sent, word):
     await _back(first.input_requests[jointool.KEY].params.url, **query)
     out = await _run(answer="accept", state=first.request_state)
     assert f"Keycloak sent the person back: {word})" in out and "Ignore" not in out
+
+
+# --- #1302: a channel session, MCP 2025-11-25 -------------------------------------------------
+
+@pytest.mark.parametrize("answer", ["accept", "decline"])
+async def test_on_2025_11_25_the_dialog_is_the_servers_own_request(running, answer):
+    """#1302: a channel session answers on 2025-11-25 only; there the dialog goes as the server's
+    own elicitation/create in URL mode, the tool waits for the person's answer and reads it as round 2."""
+    lg, _ = running
+    asked: list[tuple[str, str]] = []
+
+    async def elicit(message: str, url: str, key: str) -> ElicitResult:
+        asked.append((url, key))
+        if answer == "accept":
+            await _browse(url)
+        return ElicitResult(action=answer)
+
+    out = await _run(protocol="2025-11-25", elicit=elicit)
+    assert len(asked) == 1 and asked[0][0] not in out
+    if answer == "accept":
+        assert out == jointool.JOINED.format(user="alice") and lg.state().state == "token"
+    else:
+        assert out == jointool.DECLINED and lg.state().state != "token"
+
+
+async def test_on_2025_11_25_a_dialog_the_client_refuses_leaves_the_device_login(running):
+    """#1302: a client that refuses the request (no back channel, an error) gets no dialog: the
+    listener closes and the device login stays the way."""
+    async def elicit(message: str, url: str, key: str) -> ElicitResult:
+        raise RuntimeError("no")
+
+    out = await _run(protocol="2025-11-25", elicit=elicit)
+    assert isinstance(out, str) and "device login" in out and "RuntimeError" in out
+    await asyncio.sleep(0)  # the cancelled sign-in ends
+    assert jointool._waiting() is None
+
+
+async def test_through_the_sdks_client_on_2025_11_25(running, monkeypatch):
+    """#1302: server.join's wiring on the handshake era (a channel session): the SDK's client
+    answers the server's own URL-mode request, and the model gets the outcome only."""
+    from choirbus import server
+    monkeypatch.delenv("CLAUDE_CODE_REMOTE", raising=False)
+    lg, _ = running
+    app = MCPServer("join-test")
+    app.tool()(server.join)
+    seen: list[str] = []
+
+    async def dialog(context, params):
+        seen.append(params.url)
+        await _browse(params.url)
+        return ElicitResult(action="accept")
+
+    async with Client(app, mode="legacy", elicitation_callback=dialog) as client:
+        result = await client.call_tool("join", {})
+    text = "".join(c.text for c in result.content if isinstance(c, TextContent))
+    assert text == jointool.JOINED.format(user="alice")
+    assert seen and seen[0] not in text and lg.state().state == "token"
