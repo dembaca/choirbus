@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -559,27 +558,11 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	}
 	fit := float64(aliasScanBudget) / float64(ref)
 	floor := burstNamedFloor(fit)
-	reportBurst(t, fmt.Sprintf("fifty logins at once: %d of 50 carry a readable name, floor %d; reference scan during the burst %s (median of %d), %.1f fit the budget",
-		named, floor, ref, refs, fit))
+	t.Logf("fifty logins at once: %d of 50 carry a readable name, floor %d; reference scan during the burst %s (median of %d), %.1f fit the budget",
+		named, floor, ref, refs, fit)
 	if named < floor {
 		t.Errorf("only %d of the 50 logins carry a readable name, below %d (%.1f reference scans fit the %s budget on this machine now) — the lock starves the burst",
 			named, floor, fit, aliasScanBudget)
-	}
-}
-
-// reportBurst logs the burst's line, and on GitHub Actions also writes it as a notice to the
-// standard output of `go test` itself (the test binary's parent): a passing test's own output is
-// not shown in `go test ./...`, and the count is wanted from green runs too, in the run's log and
-// its annotations.
-func reportBurst(t *testing.T, line string) {
-	t.Helper()
-	t.Log(line)
-	if os.Getenv("GITHUB_ACTIONS") != "true" {
-		return
-	}
-	if f, err := os.OpenFile(fmt.Sprintf("/proc/%d/fd/1", os.Getppid()), os.O_WRONLY|os.O_APPEND, 0); err == nil {
-		_, _ = fmt.Fprintf(f, "::notice title=%s::%s\n", t.Name(), line)
-		_ = f.Close()
 	}
 }
 
@@ -597,13 +580,17 @@ func reportBurst(t *testing.T, line string) {
 //	                              GOMAXPROCS=2: 22–25, fit 50–59, 0.4–0.5
 //	the scan 50 ms slower (lock): GOMAXPROCS=1: 12–13, fit 35–43, 0.30–0.37
 //	                              GOMAXPROCS=2: 13, fit 67–78, 0.17–0.19
+//	CI (ubuntu-latest, auth.yml, three runs): 26, 26, 32 names, fit 17.2, 12.5, 22.8, 1.4–2.1,
+//	                              so floors of 10, 7 and 13
 //
 // What it finds for sure: the scan-and-publish under the lock 50 ms slower, red on every run.
 // What it does not: 20 ms slower is red on two cores but not always on one (0.65–0.8 is above
 // 0.6). 0.6 of fit keeps the healthy runs' worst (0.94) half again above the floor; never more
-// than 25, the old floor (half the burst), so a fast machine asks no more than before.
+// than 25, the old floor (half the burst), so a fast machine asks no more than before; never
+// less than 5, so a machine slow enough to bring fit near zero still fails a burst that names
+// nobody (CI's lowest floor was 7).
 func burstNamedFloor(fit float64) int {
-	return min(25, int(0.6*fit))
+	return max(5, min(25, int(0.6*fit)))
 }
 
 // fakeReflect is a fake whose Taken reflects what was published through it:
