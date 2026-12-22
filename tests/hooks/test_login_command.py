@@ -599,7 +599,17 @@ def test_the_script_says_a_dialog_opens_and_exits_10_when_the_server_offers_it(t
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, {**WAITING, "dialog": True})})
     assert p.returncode == 10
     assert p.stdout.splitlines()[-1].startswith("Sign-in: a dialog opens for it now")
+    assert "either one is enough" in p.stdout.splitlines()[-1]  # #1302: two windows, one sign-in
     assert "Code: BCDF-GHJK" in p.stdout  # the device login stays the other way, for the person
+
+
+@pytest.mark.parametrize("name", ["join.md", "login.md"])
+def test_the_command_texts_send_nobody_to_a_shell(name):
+    """#1302: read only when the hook did not answer; without the session's server the script
+    signs in nowhere, so the texts name /choirbus:join again or /mcp's reconnect."""
+    text = (ROOT / "commands" / name).read_text()
+    assert "choirbus-login.sh" not in text
+    assert "/mcp" in text and "/choirbus:join" in text
 
 
 def test_again_never_offers_the_dialog(tmp_path):
