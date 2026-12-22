@@ -136,6 +136,17 @@ function usePolled(on: boolean, load: () => unknown, ms: number): void {
   }, [load, ms])
 }
 
+/** What went wrong with the last read, until it is dismissed. */
+function PageNotice({ notice, onDismiss }: { notice: string | null; onDismiss: () => void }) {
+  if (!notice) return null
+  return (
+    <div className="notice" role="alert">
+      <span>{notice}</span>
+      <button type="button" aria-label="dismiss" onClick={onDismiss}>×</button>
+    </div>
+  )
+}
+
 /** `initialMe`: null in the app; for tests, the person as if `/v1/me` had answered. */
 export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator | null }) {
   const [cards, setCards] = useState<AgentCard[]>([])
@@ -465,12 +476,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
       />
       <main className="stage">
         <SignedOutNotice />
-        {notice && (
-          <div className="notice" role="alert">
-            <span>{notice}</span>
-            <button type="button" aria-label="dismiss" onClick={() => setNotice(null)}>×</button>
-          </div>
-        )}
+        <PageNotice notice={notice} onDismiss={() => setNotice(null)} />
         {/* RT-6.34: a warning about the operator's own login key on every page;
             the Asks page lists it under its heading, with "Seen" */}
         {view !== "asks" && <NoticeBanner notices={notices} onShow={() => setView("asks")} />}
