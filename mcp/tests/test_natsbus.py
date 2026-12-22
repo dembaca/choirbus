@@ -1260,6 +1260,12 @@ def live_nats() -> bool:
     return os.environ.get("CB_TEST_NATS") == "1"
 
 
+def _denied_feeds(who: str, name: str) -> str:
+    """The credential's deny list on its own deliver subjects, "" for none (callout/perms.go)."""
+    feeds = {"dave": ("goals",), "erin": ("goals", "trust"), "frank": ("trust",)}.get(who, ())
+    return ", deny: [" + ", ".join(f'"deliver.{name}.{feed}"' for feed in feeds) + "]" if feeds else ""
+
+
 @pytest.fixture
 async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     if not live_nats():
@@ -1271,7 +1277,6 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     # dave's credential is one whose login did not make its goals consumer (RT-6.46 step 4)
     # erin's is one whose home is not granted, as a halted one (goals and trust denied);
     # frank's one whose login did not make its trust consumer (RT-6.52 step 10a)
-    denied = {"dave": ("goals",), "erin": ("goals", "trust"), "frank": ("trust",)}
     logins = {w: FakeLogin() for w in ("alice", "bob", "carol", "dave", "erin", "frank")}
     names = {w: agent_name(w, lg.nkey().public_key) for w, lg in logins.items()}
     admin_pw = os.urandom(8).hex()
@@ -1279,8 +1284,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     for w, lg in logins.items():
         n = names[w]
         # exactly what callout/perms.go grants for the channel `home`
-        subjects = ", ".join(f'"deliver.{n}.{feed}"' for feed in denied.get(w, ()))
-        deny = f", deny: [{subjects}]" if subjects else ""
+        deny = _denied_feeds(w, n)
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '

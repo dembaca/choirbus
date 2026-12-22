@@ -204,6 +204,16 @@ class _Unsure(Exception):
     suspended home): a post stays a request and is judged again later (step 5 keeps only a verdict)."""
 
 
+def _carrier_gap(home: str) -> str:
+    """Why the carrier as read so far lets no record count, "" when it does."""
+    if _denied:
+        return ("the login service gives this session no trust objects now (its home is not granted, or it"
+                " could not make the consumer): it follows nobody until a later login gets them")
+    if not _delivered:
+        return f"no follow record for ~{home}: the trust carrier has delivered nothing since this server's start"
+    return "" if _caught_up else "the trust carrier has not been read to its end yet"
+
+
 def current(home: str, now: float | None = None) -> tuple[Record | None, str]:
     """The follow record of this host's owner for `home` as it counts now, or why none does."""
     now = time.time() if now is None else now
@@ -212,13 +222,8 @@ def current(home: str, now: float | None = None) -> tuple[Record | None, str]:
         return None, "this host has no pinned key: your human registers a passkey in the console's \"Your signing keys\" page (it follows nobody until then)"
     if state.problem:
         return None, f"the pins cannot be used ({state.problem})"
-    if _denied:
-        return None, ("the login service gives this session no trust objects now (its home is not granted, or it"
-                      " could not make the consumer): it follows nobody until a later login gets them")
-    if not _delivered:
-        return None, f"no follow record for ~{home}: the trust carrier has delivered nothing since this server's start"
-    if not _caught_up:
-        return None, "the trust carrier has not been read to its end yet"
+    if why := _carrier_gap(home):
+        return None, why
     if home in _suspended:
         return None, f"suspended: a newer follow record for ~{home} could not be judged here ({_suspended[home][1]})"
     c = _kept.get(home)
