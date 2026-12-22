@@ -8,7 +8,8 @@ vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>()
   return { ...actual, useEffect: (fn: () => void | (() => void)) => { effects.push(fn) } }
 })
-const { useAnchorWait, useAnswerRightWait } = await import("./anchorWait")
+const { useAnchorWait } = await import("./anchorWait")
+const { useAnswerRightWait } = await import("./laterMe")
 
 const who = (over: Partial<Operator> = {}): Operator => ({ username: "ann", displayName: "ann", groups: [],
   build: { version: null, revision: null }, ...over })

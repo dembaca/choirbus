@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { keepAnchor, useLaterMe } from "./anchorWait"
+import { keepAnchor } from "./anchorWait"
+import { useLaterMe } from "./laterMe"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
 } from "./api/types"
