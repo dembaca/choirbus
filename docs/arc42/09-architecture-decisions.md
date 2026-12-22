@@ -48,7 +48,7 @@ code does today and point here where a decision will change them.
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
-| ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; the host's dialog built in 0.131.0 | — |
+| ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; the host's dialog built in 0.131.0, on both MCP revisions from #1302 | — |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -8553,6 +8553,29 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    `systemMessage` line, the fallback with the code in the `systemMessage` line, the realm's change;
    the console's entry, lean (no dismiss, one bound per owner and one per network), in 0.131.0 too
    (the owner's decision).
+
+8. **Amendment 2026-12-22 (#1302, the owner's host test of 0.131.0): the dialog on both revisions.**
+   The host test found the dialog in neither way Claude Code starts:
+   - **A channel session** (`--channels`, which corral adds) answers on the handshake era only
+     (Claude Code registers a channel only there, RT-6.12), so Claude Code speaks 2025-11-25 and the
+     tool refused it as "too old". URL mode is in that revision too, as the server's own request
+     `elicitation/create` (`ServerSession.elicit_url`), and Claude Code declares it there from
+     2.1.287. So before 2026-07-28 the tool sends the dialog itself and waits in the tool call for
+     the person's answer, which it reads as round 2, raced against the sign-in: one that ends
+     first (the redirect taken in, or the listener's 5 minutes over) gives its outcome and the
+     dialog's request is withdrawn, so a dialog nobody answers never holds the call; a client that does not offer URL mode, or
+     refuses the request, gets no dialog and the device login, said as "the device login is the
+     way in this session", never as an old protocol. Before 2025-11-25 there is no URL mode.
+   - **A session without a channel** speaks 2026-07-28, where no `initialize` comes: the server
+     never read the client's name, so a join by `?owner=` alone waited for good (#1275's dead end).
+     The name now comes from the first request's envelope (`_meta`'s
+     `io.modelcontextprotocol/clientInfo`), once: a later different name is ignored and logged; an
+     envelope without the name, or a notification, names nothing, so a later one still counts and
+     until then the login waits and says so (#1275). No
+     roots are asked there (the protocol allows the server no request of its own); the workspace
+     comes from the session id or the environment, which Claude Code always sets.
+   - The server logs, at its start, the revision and the modes the client offers under
+     `elicitation`, so a host test shows which way a session can take.
 
 **Alternatives:**
 

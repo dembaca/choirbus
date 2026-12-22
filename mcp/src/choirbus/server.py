@@ -21,7 +21,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from mcp.server.mcpserver import Context, Image, MCPServer
-from mcp_types import InputRequiredResult
+from mcp_types import CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY, InputRequiredResult
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.utilities.func_metadata import ArgModelBase
 from pydantic import ValidationError
@@ -1305,22 +1305,68 @@ def _join_client(name: str) -> None:
     login.stop()  # a device flow under way ends: the gate is closed now (hostsettings.gate)
 
 
+def _client_name(info: Any) -> str | None:
+    name = info.get("name") if isinstance(info, Mapping) else None
+    return name if isinstance(name, str) else None
+
+
+def _elicitation_modes(caps: Any) -> str:
+    """What the client offers under `elicitation`, for the start's log line (#1302)."""
+    if not isinstance(caps, Mapping):  # a typed capabilities object
+        caps = caps.model_dump(exclude_none=True) if hasattr(caps, "model_dump") else {}
+    modes = caps.get("elicitation")
+    return ", ".join(sorted(str(k) for k in modes)) if isinstance(modes, Mapping) and modes else "none"
+
+
+def _take_name(name: str | None, protocol: Any, caps: Any, *, once: bool = False) -> None:
+    """The client's name, its revision and its dialog modes: from initialize (to 2025-11-25, once
+    per connection) or from the first request's envelope (2026-07-28, #1302; `once`). There a
+    later, different name is ignored and logged: the first one keyed the session. There an envelope
+    without a name names nothing: a later one with a name still counts, and until one comes the
+    login waits and says so (#1275)."""
+    if once and not name:
+        log.info("client: no clientInfo in the envelope (MCP %s): the client's name is still awaited",
+                 str(protocol)[:32])
+        return
+    if once and _client_named:
+        if (name or "") != _client_kind:
+            log.warning("client: a later name %r ignored, the session keeps %r", (name or "")[:64], _client_kind)
+        return
+    log.info("client %s, MCP %s, elicitation: %s", (name or "unknown")[:64], str(protocol)[:32],
+             _elicitation_modes(caps))
+    _name_client(name or "")
+    _join_client(name or "")  # unknown: a ?owner= join fails closed and says so (RT-6.51 step 5, #1275)
+    if name is not None:
+        stats.set_client(name)
+        if _hook_api is not None:
+            _hook_api.note_client(name)
+
+
+def _envelope(params: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The 2026-07-28 envelope of a request's params (`_meta` with the protocol version), or None."""
+    meta = params.get("_meta")
+    return meta if isinstance(meta, Mapping) and PROTOCOL_VERSION_META_KEY in meta else None
+
+
 async def _note_client(ctx: Any, call_next: Any) -> Any:
-    """The harness's name from the initialize handshake, for the stats (RT-6.9);
-    once initialized, its workspace from roots/list (RT-6.17 step 2)."""
+    """The harness's name, for the stats (RT-6.9) and the join (RT-6.51 step 5): from the
+    initialize handshake, and once initialized its workspace from roots/list (RT-6.17 step 2).
+    On 2026-07-28 no initialize comes (#1302): every request carries the client's name in its
+    envelope, read from the first that names one; there the server may send no request of its own,
+    so no roots are asked (the workspace comes from the session id or the environment), and the
+    handshake counts as done. A notification, which carries no envelope there, names nothing."""
     global _handshake_done
     try:
+        params: Mapping[str, Any] = ctx.params if isinstance(ctx.params, Mapping) else {}
         if ctx.method == "initialize":
-            info = (ctx.params or {}).get("clientInfo")
-            name = info.get("name") if isinstance(info, dict) else None
-            _name_client(name if isinstance(name, str) else "")
-            _join_client(name if isinstance(name, str) else "")
-            if isinstance(name, str):
-                stats.set_client(name)
-                if _hook_api is not None:
-                    _hook_api.note_client(name)
+            _take_name(_client_name(params.get("clientInfo")), params.get("protocolVersion"),
+                       params.get("capabilities"))
         elif ctx.method == "notifications/initialized":
             _learn_roots_soon(ctx.session)
+            _handshake_done = True
+        elif (meta := _envelope(params)) is not None:
+            _take_name(_client_name(meta.get(CLIENT_INFO_META_KEY)), meta.get(PROTOCOL_VERSION_META_KEY),
+                       meta.get(CLIENT_CAPABILITIES_META_KEY), once=True)
             _handshake_done = True
     except Exception as exc:  # noqa: BLE001 — the handshake goes on; rt from the environment
         log.info("client name not read: %s", exc)
@@ -1888,8 +1934,10 @@ async def join(ctx: Context) -> str | InputRequiredResult:
     """Only when your human typed /choirbus:join: opens their sign-in dialog. The answer is the
     outcome only; never call it on your own (RT-6.34 step 3, ADR-040)."""
     session = ctx.session
-    return await jointool.run(jointool.Round(ctx.protocol_version, getattr(session, "client_capabilities", None),
-                                             ctx.input_responses, ctx.request_state))
+    caps = getattr(session, "client_capabilities", None)
+    # before 2026-07-28 (a channel session) the dialog goes as the server's own request (#1302)
+    return await jointool.run(jointool.Round(ctx.protocol_version, caps, ctx.input_responses, ctx.request_state,
+                                             elicit=ctx.elicit_url))
 
 
 @tool()

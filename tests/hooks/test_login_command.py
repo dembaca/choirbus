@@ -217,6 +217,22 @@ def test_rotate_posts_the_nonce_and_prints_what_it_did_first(tmp_path):
     assert not any(v in p.stdout for v in EXTRA.values())
 
 
+@pytest.mark.parametrize("line", ["ROTATED", "ROTATED_REVOKING", "ROTATE_SLOW"])
+def test_the_whole_rotate_line_reaches_the_terminal(tmp_path, line):
+    """#1302: the rotate line is printed whole, its restart hint at the end too (it was cut at
+    300 characters, after "(best")."""
+    from choirbus import login
+    text = getattr(login, line)
+    assert len(text) <= 1500
+    srv = _serve({("POST", "/v1/login/rotate"): (200, {"rotated": text, "state": "token"})}, [])
+    try:
+        p = _run(tmp_path, f"http://127.0.0.1:{srv.server_port}", "rotate", CB_LOGIN_ROTATE_NONCE=NONCE)
+    finally:
+        srv.shutdown()
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.splitlines()[0] == text
+
+
 @pytest.mark.parametrize("nonce", [None, "", "x" * 64, NONCE[:-2]])
 def test_the_script_offers_no_rotate_of_its_own(tmp_path, nonce):
     """RT-6.34 step 10: a new host key is the person's typed /choirbus:join rotate; the script
