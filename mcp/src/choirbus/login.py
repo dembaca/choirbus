@@ -100,24 +100,24 @@ AGAIN_CAP_REASON = "too many new approvals this hour; restart the session"
 _ROTATED_KEY = ("Host key rotated for this console only: its key and any stored login are gone from this "
                 "session's store (every session of this console with the same store: the same corral sandbox, "
                 "or outside corral); other consoles' keys on this machine stay")
+# #1315: nothing is revoked at Keycloak. A revocation ends the client's place in the whole Keycloak
+# session, so every login approved in that browser session ended with it, other stores' and hosts'.
+_REVOKE_HINT = ("The old login is not revoked at Keycloak and stays valid until it runs out: if the key was "
+                "copied, end its Keycloak session too (account page, Sessions), which also ends the logins of "
+                "your other agents approved in that browser session; each then asks for a new approval.")
 _ROTATED_REST = (" Running agents keep the old key until they restart: restart every agent of this console on "
-                 "this machine, this one too; each starts with a new key, the first asks for a new approval. End the old "
-                 "Keycloak session too (account page, Sessions): a copy of the token could otherwise keep "
-                 "refreshing. A copied key: rotate in a session of every other console on this machine too; "
-                 "the store keeps the old shared key for hosts before 0.131.0 and for a console that has no "
-                 "key of its own yet.")
-# ROTATED when no login was stored, ROTATED_REVOKING when one was: its revocation runs after the
-# answer, in the background (the hook gives the route a few seconds), and a failure is only logged.
-ROTATED = _ROTATED_KEY + "; no login was stored here, so none is revoked." + _ROTATED_REST
-ROTATED_REVOKING = (_ROTATED_KEY + ", and the stored login is being revoked at Keycloak (best effort, see "
-                    "the server's log)." + _ROTATED_REST)
+                 "this machine, this one too; each starts with a new key, the first asks for a new approval. "
+                 + _REVOKE_HINT + " A copied key: rotate in a session of every other console on this machine "
+                 "too; the store keeps the old shared key for hosts before 0.131.0 and for a console that has "
+                 "no key of its own yet.")
+ROTATED = _ROTATED_KEY + "." + _ROTATED_REST
 ROTATE_FAILED = ("Host key not fully rotated: the store refused a removal (see the server's log). Running "
                  "agents keep the old key until they restart; try again or remove the entries by hand.")
 # Another process of this store holds the entry's lock past ROTATE_LOCK_WAIT_SEC: nothing removed,
 # not counted against ROTATE_MAX.
 ROTATE_SLOW = ("Host key rotation not finished within 2.5 s (the key store answers slowly): it goes on in "
                "this server, whose log says how it ended. Then restart every agent on this machine, this one "
-               "too, and end the old Keycloak session (account page, Sessions).")
+               "too. " + _REVOKE_HINT)
 ROTATE_BUSY = ("Host key not rotated: another agent on this store holds its lock (a login or an approval "
                "under way); nothing was removed. Try again in a moment.")
 # RT-6.34 step 10: rotations a person may start per rolling hour (AGAIN_WINDOW_SEC), in memory as
@@ -718,7 +718,7 @@ class Login:
     async def _refresh_kept(self, human: str) -> str:
         """After `rotate` (RT-6.34 step 10): the login lives in this process's memory only. The
         kept refresh token is refreshed and its successor kept in memory, never stored; without
-        one, or when Keycloak no longer takes it (the rotation revoked it), no new approval starts,
+        one, or when Keycloak no longer takes it (it ran out, or its session was ended), no new approval starts,
         since it would bind a new login to the old key: the error says to restart."""
         if self._kept:
             try:
@@ -1432,11 +1432,13 @@ class Login:
         that store makes a new host key and asks for a new approval. Only this installation's
         (#1266): its own seed entry keeps the rotate's mark (`keystore.rotate_device_seed`), so no
         start takes the shared seed of a release before 0.131.0 over again; other issuers' and
-        clients' seeds and refresh entries, and the shared seed, stay. The stored refresh token is read first and revoked at Keycloak, best
-        effort, in the background after the answer. This process keeps its key (its NATS name hangs on it, so it changes at the
+        clients' seeds and refresh entries, and the shared seed, stay. Nothing is revoked at Keycloak (#1315):
+        a revocation ends the client in the token's whole Keycloak session, so it ended the logins of every
+        store and host approved in the same browser session; the old token stays valid until it runs out,
+        and the line says how to end it. This process keeps its key (its NATS name hangs on it, so it changes at the
         restart, not under a live session) and from now on keeps its login in memory only: it
         writes nothing to the store again (`_refresh_kept`); a second rotation keeps the login it
-        holds. The line for the person: ROTATED, or ROTATED_REVOKING when a login was stored;
+        holds. The line for the person: ROTATED;
         ROTATE_EPHEMERAL where no key is kept (`CB_LOGIN_NKEY=ephemeral`), ROTATE_CAP_REASON over
         ROTATE_MAX an hour, ROTATE_BUSY when another process holds the lock past
         ROTATE_LOCK_WAIT_SEC (nothing removed, not counted). The store work runs as a task the answer
@@ -1463,8 +1465,8 @@ class Login:
         return task
 
     async def _rotate_store(self, now: float) -> str:
-        """`rotate`'s store work and its line: the key held, the entry's lock, the removals, the
-        revocation started."""
+        """`rotate`'s store work and its line: the key held, the entry's lock, the removals; nothing
+        revoked (#1315)."""
         human = self._human().strip()
         await self._io(self.nkey)  # held before its seed goes: this process keeps its key
         try:
@@ -1474,31 +1476,22 @@ class Login:
             lock = self._file_lock(self._entry(human), ROTATE_LOCK_WAIT_SEC) if human else contextlib.nullcontext()
             async with lock:
                 self._rotate_at.append(now)  # counted once a removal is attempted
-                stored, failed = await self._remove_held(human)
+                failed = await self._remove_held(human)
         except LoginError as exc:  # the lock held by another process (an approval waiting)
             log.warning("rotate: %s", exc)
             return ROTATE_BUSY
-        if stored:  # after the answer: Keycloak may take up to its timeout
-            self._keep(self._revoke_dropped(stored))
         if failed:
             return ROTATE_FAILED
-        return ROTATED_REVOKING if stored else ROTATED
+        return ROTATED
 
-    async def _remove_held(self, human: str) -> tuple[str | None, int]:
-        """Under the entry's lock: the stored refresh token, read before it goes, and how many
-        removals the stores refused. From now on the login lives in memory; a login already kept
-        there (an earlier rotation) stays, it may still be good."""
-        stored = await self._io(self._stored_refresh, human) if human else None
+    async def _remove_held(self, human: str) -> int:
+        """Under the entry's lock: the stored refresh token is read before it goes and kept in memory,
+        then removed; how many removals the stores refused. A login already kept there (an earlier
+        rotation) stays, it may still be good."""
         if self._kept is None:
+            stored = await self._io(self._stored_refresh, human) if human else None
             self._kept = stored or ""
-        return stored, await self._io(self._remove_login, human)
-
-    async def _revoke_dropped(self, token: str) -> None:
-        """The rotation's revocation, best effort: a failure is logged, the rotation stands."""
-        try:
-            await self._revoke(token)
-        except Exception as exc:  # noqa: BLE001 - a background task: nothing waits for it
-            log.warning("rotate: the stored login was not revoked (%s)", type(exc).__name__)
+        return await self._io(self._remove_login, human)
 
     def _remove_login(self, human: str) -> int:
         """This installation's seed marked rotated, the person's refresh entry out of the store and
@@ -1531,7 +1524,7 @@ class Login:
         if self._again_task is not None:
             self._again_task.cancel()
             self._again_task = None
-        for task in list(self._rotate_tasks):  # a rotation's store work or revocation still running
+        for task in list(self._rotate_tasks):  # a rotation's store work still running
             task.cancel()
 
     def carries(self, text: str) -> bool:

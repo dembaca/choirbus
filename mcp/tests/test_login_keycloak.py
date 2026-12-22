@@ -152,11 +152,18 @@ def _redirect_of(resp: httpx.Response) -> str:
     return ""
 
 
-async def play_human(link: str, user: str, *, approve: bool = True, code: str = "") -> None:
+def _this_browser(shared: _Browser | None, client: httpx.AsyncClient) -> _Browser:
+    """The person's browser of several approvals (#1315), else a fresh one for this approval."""
+    return shared if shared is not None else _Browser(client)
+
+
+async def play_human(link: str, user: str, *, approve: bool = True, code: str = "",
+                     browser: _Browser | None = None) -> None:
     """Open the approval link, type the code, log in and answer the consent page, as a person in a
-    browser. The bus hands out only the plain link, where Keycloak asks for the code (RT-6.34)."""
+    browser. The bus hands out only the plain link, where Keycloak asks for the code (RT-6.34).
+    `browser`: one that keeps its cookies across approvals, as a person's browser does (#1315)."""
     async with httpx.AsyncClient(follow_redirects=False, timeout=30) as client:
-        browser = _Browser(client)
+        browser = _this_browser(browser, client)
         page = await browser.go("GET", link)
         typed = False
         for _ in range(8):
@@ -192,8 +199,9 @@ async def play_human(link: str, user: str, *, approve: bool = True, code: str = 
 class Human:
     """A notifier whose human opens the link at once, in the background."""
 
-    def __init__(self, user: str, *, approve: bool = True, answer: bool = True) -> None:
-        self.user, self.approve, self.answer = user, approve, answer
+    def __init__(self, user: str, *, approve: bool = True, answer: bool = True,
+                 browser: _Browser | None = None) -> None:
+        self.user, self.approve, self.answer, self.browser = user, approve, answer, browser
         self.events: list[str] = []
         self.links: list[str] = []
         self._tasks: list[asyncio.Task] = []
@@ -203,7 +211,7 @@ class Human:
         self.links.append(grant.verification_uri)
         if self.answer:
             task = asyncio.create_task(play_human(grant.verification_uri, self.user, approve=self.approve,
-                                                      code=grant.user_code))
+                                                      code=grant.user_code, browser=self.browser))
             # A failure in the forms shows in the log at once, not only as an
             # expired code later.
             task.add_done_callback(lambda t: t.cancelled() or t.exception() is None
@@ -226,7 +234,8 @@ def stored(store: keystore.KeyStore, issuer: str, human: str = "alice", client: 
 
 
 def make(issuer: str, store: keystore.KeyStore, human: str, who: Human, **kw) -> login.Login:
-    return login.Login(login.Settings(issuer, CLIENT, kw.pop("nkey", "ephemeral")), store=store,
+    client = kw.pop("client", CLIENT)
+    return login.Login(login.Settings(issuer, client, kw.pop("nkey", "ephemeral")), store=store,
                        human=lambda: human, notifier=who, **kw)
 
 
@@ -385,6 +394,71 @@ async def test_mallorys_refresh_token_is_revoked_in_keycloak(issuer):
         resp = await client.post(meta["token_endpoint"], data={
             "grant_type": "refresh_token", "refresh_token": rec.revoked[0], "client_id": CLIENT})
     assert resp.status_code == 400 and resp.json()["error"] == "invalid_grant"
+
+
+# #1315: Keycloak revokes a refresh token by its session and client, not by the token, so a
+# revocation ends every login of the client approved in the same browser session.
+
+def _sid(token: str) -> str:
+    """The Keycloak session a refresh token belongs to (its `sid`)."""
+    part = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["sid"]
+
+
+# Keycloak's standard browser flow, as a realm without ADR-040's override has it: the second approval
+# in the same browser joins the first one's Keycloak session. (`agent-bus` here asks for the password
+# every time, and each approval gets a session of its own.)
+SSO = "agent-bus-sso"
+
+
+async def _refresh(issuer: str, token: str) -> httpx.Response:
+    async with httpx.AsyncClient() as client:
+        meta = (await client.get(f"{issuer}/.well-known/openid-configuration")).json()
+        return await client.post(meta["token_endpoint"], data={
+            "grant_type": "refresh_token", "refresh_token": token, "client_id": SSO})
+
+
+async def _two_stores_one_browser(issuer: str, tmp_path: Path, http: httpx.AsyncClient
+                                  ) -> tuple[login.Login, str, str]:
+    """Two stores (two consoles or machines) approved by alice in a browser signed in to the realm:
+    one Keycloak session.
+    The first store's login, its refresh token and the second's."""
+    browser = _Browser(http)
+    # The browser is signed in to the realm already (the console's login, here the standard flow's
+    # client): each device approval in it joins that Keycloak session.
+    redirect = "http://127.0.0.1:49152/callback"
+    await _sign_in(browser, _authorize_url(issuer, redirect, _pkce()[1], "console", SSO), redirect, "alice")
+    one, two = keystore.HostFile(tmp_path / "one"), keystore.HostFile(tmp_path / "two")
+    first = make(issuer, one, "alice", Human("alice", browser=browser), nkey="host", client=SSO)
+    await first.access_token()
+    await make(issuer, two, "alice", Human("alice", browser=browser), nkey="host", client=SSO).access_token()
+    mine, other = stored(one, issuer, client=SSO), stored(two, issuer, client=SSO)
+    assert mine and other and _sid(mine) == _sid(other), "the two approvals made two Keycloak sessions"
+    return first, mine, other
+
+
+async def test_a_rotate_leaves_the_other_logins_of_the_browser_session(issuer, tmp_path, monkeypatch):
+    """RT-6.34 step 10 (#1315, the owner's choice A): a rotate on one store revokes nothing, so the
+    other store, approved in the same browser session, still refreshes."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")  # no earlier store to take over
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        first, _, other = await _two_stores_one_browser(issuer, tmp_path, http)
+        assert await first.rotate() == login.ROTATED
+        while first._rotate_tasks:
+            await asyncio.gather(*first._rotate_tasks, return_exceptions=True)
+    resp = await _refresh(issuer, other)
+    assert resp.status_code == 200, resp.text
+
+
+async def test_the_old_revocation_ended_the_other_logins_of_the_browser_session(issuer, tmp_path, monkeypatch):
+    """The cause of #1315, against the real Keycloak: what the rotate did until 0.131.0, revoking
+    its stored token, ends the other store's login too, though that token was never revoked."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        first, mine, other = await _two_stores_one_browser(issuer, tmp_path, http)
+        await first._revoke(mine)
+    resp = await _refresh(issuer, other)
+    assert resp.status_code == 400 and resp.json()["error"] == "invalid_grant", resp.text
 
 
 @pytest.mark.parametrize("nkey", ["ephemeral", "host"])

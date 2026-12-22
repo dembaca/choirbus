@@ -1307,9 +1307,10 @@ service, not first for bot accounts the move removes; the action-bound approval 
      RT-6.34 step 10; since 0.131.0 only as typed by the person, proven by a one-time nonce from the prompt
      hook), which the warning in the terminal and the console's notice name: the seed and the stored
      refresh token leave the store of that session (the same corral sandbox, or outside corral), the stored
-     token is revoked at Keycloak, best effort, and its agents restart with a new key and a new approval; a
-     thief's own copy could keep refreshing until the owner ends the Keycloak session, which the notices ask
-     for.
+     token was revoked at Keycloak until 0.131.0 (from it nothing is revoked, #1315: the revocation ended
+     every login of the same browser session, RISK-51), and its agents restart with a new key and a new
+     approval; a thief's own copy could keep refreshing until the owner ends the Keycloak session, which
+     the notices ask for.
      (2) Not built: a maximum lifetime for the `agent-bus` client's offline token; it needs "Offline Session Max
      Limited" in the realm, whose effect on other clients is checked in the lab first. (3) Not built: DPoP for
      `agent-bus`, its key in hardware where there is one (only a hardware key helps against an agent that reads

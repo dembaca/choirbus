@@ -108,6 +108,15 @@ and OpenCode and pi have no way to rotate: there the person removes the store's 
 or types the command in Claude Code on that machine. Where a runbook or a person's notes name
 `choirbus-login.sh rotate`, point them to the slash command.
 
+**A rotate revokes nothing at Keycloak** (#1315,
+[RT-6.34 step 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): Keycloak revokes a
+refresh token by its session and client, so the rotate's revocation ended every login approved in
+the same browser session, on other stores and machines too. `/choirbus:join rotate` now removes
+the key and the stored login on this store only; the old token stays valid until it runs out. For
+a copied key, the person also ends its Keycloak session on the account page (Sessions), which ends
+the other agents' logins of that browser session too; each then asks for a new approval. Nothing
+to configure.
+
 **The crown keeps its place at the 23-hour renewal** (#1242,
 [RT-6.38 step 1](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)): before, a crown holder's
 claim was renewed as a new claim every 23 hours, so the crown moved behind the agents that stood behind it

@@ -217,7 +217,7 @@ def test_rotate_posts_the_nonce_and_prints_what_it_did_first(tmp_path):
     assert not any(v in p.stdout for v in EXTRA.values())
 
 
-@pytest.mark.parametrize("line", ["ROTATED", "ROTATED_REVOKING", "ROTATE_SLOW"])
+@pytest.mark.parametrize("line", ["ROTATED", "ROTATE_SLOW"])
 def test_the_whole_rotate_line_reaches_the_terminal(tmp_path, line):
     """#1302: the rotate line is printed whole, its restart hint at the end too (it was cut at
     300 characters, after "(best")."""
