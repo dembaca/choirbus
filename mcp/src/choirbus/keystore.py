@@ -105,6 +105,15 @@ def nkey_seed_entry(issuer: str, client_id: str) -> str:
     return "nkey_seed_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
 
 
+def owner_keys_entry(issuer: str, client_id: str) -> str:
+    """The entry of one installation's memory of the owner's keys (#1330, RT-6.55 step 6): its name
+    carries a hash of the issuer and the client, as nkey_seed_entry's does, so two installations on
+    one store keep two memories, and a key registered at one never closes the other."""
+    raw = "\0".join((issuer.rstrip("/"), client_id))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+    return "owner_keys_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
 def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make: Callable[[], str]) -> str:
     """The installation's seed from its own entry (#1266, RT-6.34 step 4), under that entry's lock.
     An entry never written takes the shared `NKEY_SEED` over once, so an installation keeps the

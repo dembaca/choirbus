@@ -19,6 +19,8 @@ from choirbus.signedobj import b64u
 
 DAY = 86400
 THIRD = Dev.make("owner-tablet")
+# This installation's memory (#1330): conftest binds every test to TEST_INSTALLATION.
+MEM = keystore.owner_keys_entry("https://kc.example.test/realms/bus", "agent-bus")
 
 
 def _entry(dev: Dev, added: Any = None, *, at: int = NOW) -> dict[str, Any]:
@@ -67,7 +69,7 @@ def _creds(st: trust.State) -> set[str]:
 
 
 def _memory(host: Path) -> dict[str, Any]:
-    return json.loads((host / "owner_keys").read_text())["owners"][OWNER]
+    return json.loads((host / MEM).read_text())["owners"][OWNER]
 
 
 # --- the record --------------------------------------------------------------------------------
@@ -114,13 +116,13 @@ def test_the_first_use_remembers_the_records_keys_and_a_record_with_none_is_no_f
     assert _state_now() == trust.UNPINNED                                   # nothing registered, nothing read: as before
     _see(_rec())
     st = _state_now()                                                        # every key removed: nothing counts, no memory made
-    assert st.pinned and st.problem and _creds(st) == set() and not (host / "owner_keys").exists()
+    assert st.pinned and st.problem and _creds(st) == set() and not (host / MEM).exists()
     _see(_rec(_entry(OWN), _entry(OWN_PHONE, _chain(OWN_PHONE, OWN)), iat=NOW + 5), seq=2)
     st = _state_now()
     assert st.pinned and _creds(st) == {OWN.cred, OWN_PHONE.cred} and st.trusted(NOW + 120) == {OWNER: ""}
     mem = _memory(host)
     assert mem["first_keys"] == [OWN.cred, OWN_PHONE.cred] and mem["rp_id"] == RP and mem["newest_iat"] == NOW + 5
-    assert oct((host / "owner_keys").stat().st_mode & 0o777) == "0o600"
+    assert oct((host / MEM).stat().st_mode & 0o777) == "0o600"
     assert any("first use" in line for line in ownerkeys.info()["changes"])
 
 
@@ -141,7 +143,7 @@ def test_a_memory_without_a_record_and_a_record_without_keys_leave_nothing_count
 def test_a_key_counts_only_while_the_record_and_the_memory_hold_it(host: Path) -> None:
     _see(_rec(_entry(OWN)))
     assert _creds(_state_now()) == {OWN.cred}
-    path = host / "owner_keys"
+    path = host / MEM
     doc = json.loads(path.read_text())
     mem = doc["owners"][OWNER]
     mem["keys"].append({"credential_id": BOB_PC.cred, "alg": "ES256", "public_key": BOB_PC.key["pub"],
@@ -229,13 +231,13 @@ def test_a_record_of_another_relying_party_or_origin_counts_nothing(host: Path) 
 def test_a_memory_that_is_refused_or_does_not_decode_is_no_first_use(host: Path) -> None:
     _see(_rec(_entry(OWN)))
     assert _state_now().pinned
-    (host / "owner_keys").write_text("{not json")
+    (host / MEM).write_text("{not json")
     ownerkeys.reset()
     _see(_rec(_entry(OWN)))
     st = _state_now()
     assert st.pinned and st.problem and _creds(st) == set()
-    (host / "owner_keys").unlink()
-    (host / "owner_keys").symlink_to(host / "elsewhere")
+    (host / MEM).unlink()
+    (host / MEM).symlink_to(host / "elsewhere")
     ownerkeys.reset()
     _see(_rec(_entry(OWN)))
     st = _state_now()
@@ -248,10 +250,10 @@ def test_a_second_owner_gets_an_entry_beside_the_first_and_a_ninth_finds_no_room
     ownerkeys.bind(lambda: ANN)
     _see(_rec(_entry(ANN_PC), anchor=ANN), anchor=ANN)
     assert _creds(_state_now()) == {ANN_PC.cred}
-    owners = json.loads((host / "owner_keys").read_text())["owners"]
+    owners = json.loads((host / MEM).read_text())["owners"]
     assert set(owners) == {OWNER, ANN} and owners[OWNER]["first_keys"] == [OWN.cred]
     full = {f"hu:o{i}": owners[OWNER] for i in range(8)}
-    (host / "owner_keys").write_text(json.dumps({"form": 1, "owners": full}))
+    (host / MEM).write_text(json.dumps({"form": 1, "owners": full}))
     ownerkeys.reset()
     _see(_rec(_entry(ANN_PC), anchor=ANN), anchor=ANN)
     st = _state_now()
@@ -294,7 +296,7 @@ def test_a_fixed_pin_counts_only_its_keys_that_the_record_lists(host: Path, monk
     _see(_rec(_entry(OWN), _entry(THIRD)))                                   # the server adds a key the pin lacks
     st = _state_now()
     assert _creds(st) == {OWN.cred} and st.pins[0].approves == frozenset({OWN.cred})   # no key-added needed
-    assert not (host / "owner_keys").exists()                                # never back to the memory
+    assert not (host / MEM).exists()                                # never back to the memory
     _see(_rec(_entry(OWN), iat=NOW + 5, removed={OWN_PHONE.cred: NOW + 4}), seq=2)
     assert _creds(_state_now()) == {OWN.cred}
     _see(_rec(_entry(OWN_PHONE), iat=NOW + 9, removed={OWN.cred: NOW + 8}), seq=3)
@@ -324,7 +326,7 @@ def test_a_pin_file_is_read_strictly_and_a_bad_one_leaves_nothing_counting(host:
     assert _creds(_state_now()) == {OWN.cred}
     path.chmod(0o666)
     st = _state_now()
-    assert st.pinned and "writable" in st.problem and _creds(st) == set() and not (host / "owner_keys").exists()
+    assert st.pinned and "writable" in st.problem and _creds(st) == set() and not (host / MEM).exists()
     path.chmod(0o600)
     link = folder / "link"
     link.symlink_to(path)
@@ -380,7 +382,7 @@ async def test_the_key_list_record_alone_pins_the_host_and_an_unsigned_yes_appro
     assert port.permission_approves("u1") is True
     _see(_rec(_entry(OWN)))
     assert trust.pinned() and trust.trusted(NOW + 120) == {OWNER: ""}
-    assert (host / "owner_keys").exists()                                    # the memory, made at first use
+    assert (host / MEM).exists()                                    # the memory, made at first use
     assert server._unsigned_approval("bot1", "ask1", "reaction", {"answer": "yes"}) is True
     assert server._unsigned_approval("bot1", "ask1", "post", {}) is True
     assert server._unsigned_approval("bot1", "ask1", "reaction", {"answer": "yes", "signed": True}) is False
@@ -486,11 +488,11 @@ def test_an_agent_with_no_right_over_the_record_cannot_make_a_key_count_for_appr
     and the settings directory. None of them adds a key the record lacks."""
     _see(_rec(_entry(OWN)))
     assert _creds(_state_now()) == {OWN.cred}
-    doc = json.loads((host / "owner_keys").read_text())
+    doc = json.loads((host / MEM).read_text())
     doc["owners"][OWNER]["keys"].append({"credential_id": BOB_PC.cred, "alg": "ES256",
                                          "public_key": BOB_PC.key["pub"], "label": "x", "seen": NOW, "approvals_since": NOW})
     doc["owners"][OWNER]["first_keys"].append(BOB_PC.cred)
-    (host / "owner_keys").write_text(json.dumps(doc))
+    (host / MEM).write_text(json.dumps(doc))
     monkeypatch.setenv("CB_OWNER_PIN", _pin_line(OWN, BOB_PC))               # the agent pins its own key too
     st = _state_now()
     assert _creds(st) == {OWN.cred}                                           # the record lists only the owner's
@@ -525,12 +527,12 @@ def test_a_removal_note_is_never_pushed_out_while_a_key_added_can_still_live(hos
 def test_a_memory_that_would_break_its_own_schema_is_never_written(host: Path) -> None:
     _see(_rec(_entry(OWN)))
     _state_now()
-    before = (host / "owner_keys").read_text()
+    before = (host / MEM).read_text()
     doc = json.loads(before)
     doc["owners"][OWNER]["retired"] = [signedobj.b64u(str(i).encode()) for i in range(ownerkeys.RETIRED_MAX + 1)]
     with pytest.raises(Refused):
         ownerkeys.save_memory(doc["owners"])
-    assert (host / "owner_keys").read_text() == before
+    assert (host / MEM).read_text() == before
 
 
 def test_the_lock_of_the_memory_is_tried_for_a_short_time_and_a_failure_counts_nothing(
@@ -539,7 +541,7 @@ def test_the_lock_of_the_memory_is_tried_for_a_short_time_and_a_failure_counts_n
 
     monkeypatch.setattr(ownerkeys, "LOCK_SEC", 0.2)
     host.mkdir(mode=0o700, parents=True)
-    held = os.open(host / "owner_keys.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    held = os.open(host / (MEM + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(held, fcntl.LOCK_EX)
     try:
         _see(_rec(_entry(OWN)))
@@ -550,8 +552,8 @@ def test_the_lock_of_the_memory_is_tried_for_a_short_time_and_a_failure_counts_n
     ownerkeys.reset()
     _see(_rec(_entry(OWN)))
     assert _creds(_state_now()) == {OWN.cred}                                # the lock is free again
-    (host / "owner_keys.lock").unlink()
-    (host / "owner_keys.lock").symlink_to(host / "elsewhere")                # a link, never the code without a lock
+    (host / (MEM + ".lock")).unlink()
+    (host / (MEM + ".lock")).symlink_to(host / "elsewhere")                # a link, never the code without a lock
     ownerkeys.reset()
     _see(_rec(_entry(OWN), iat=NOW + 9), seq=2)
     st = _state_now()
@@ -623,7 +625,7 @@ def test_what_the_servers_side_can_do_reaches_a_host_only_through_the_record(hos
 def test_a_memory_is_written_under_a_file_lock(host: Path) -> None:
     _see(_rec(_entry(OWN)))
     _state_now()
-    assert (host / "owner_keys.lock").exists()
+    assert (host / (MEM + ".lock")).exists()
 
 
 def test_a_held_lock_is_not_cached_and_a_full_memory_warns_for_as_long_as_it_lasts(
@@ -632,16 +634,131 @@ def test_a_held_lock_is_not_cached_and_a_full_memory_warns_for_as_long_as_it_las
 
     monkeypatch.setattr(ownerkeys, "LOCK_SEC", 0.1)
     host.mkdir(mode=0o700, parents=True)
-    held = os.open(host / "owner_keys.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    held = os.open(host / (MEM + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(held, fcntl.LOCK_EX)
     _see(_rec(_entry(OWN)))
     assert _creds(_state_now()) == set()
     os.close(held)                                                           # released: no new record, no reset
     assert _creds(_state_now()) == {OWN.cred}
-    doc = json.loads((host / "owner_keys").read_text())
+    doc = json.loads((host / MEM).read_text())
     doc["owners"][OWNER]["retired"] = [signedobj.b64u(str(i).encode()) for i in range(ownerkeys.RETIRED_MAX)]
-    (host / "owner_keys").write_text(json.dumps(doc))
+    (host / MEM).write_text(json.dumps(doc))
     ownerkeys.reset()
     _see(_rec(_entry(OWN)))
     _state_now()
-    assert "owner_keys is deleted" in ownerkeys.info()["warning"]
+    assert f"{MEM} is deleted" in ownerkeys.info()["warning"]
+
+
+# --- two installations on one store (#1330) ----------------------------------------------------
+
+INST_A = ("https://kc.example.test/realms/bus", "agent-bus")     # conftest's TEST_INSTALLATION
+INST_B = ("https://sso.other.test/realms/team", "choirbus")
+RP_B, ORIGIN_B = "console.other.test", "https://console.other.test"
+B_KEY = Dev.make("owner-at-b")
+
+
+def _at(inst: tuple[str, str] | None, raw: bytes | None = None) -> trust.State:
+    """A session of installation `inst`: only that installation's record (if any) is read."""
+    ownerkeys.reset()
+    ownerkeys.bind_installation(lambda: inst)
+    if raw is not None:
+        _see(raw)
+    return _state_now()
+
+
+def _legacy_entry(raw: bytes) -> dict[str, Any]:
+    """What a host before 0.131.0 wrote into the shared owner_keys for the record `raw`."""
+    return ownerkeys.first_use(ownerkeys.parse_record(raw, NOW + 60), NOW)
+
+
+def _write_legacy(host: Path, raw: bytes) -> bytes:
+    ownerkeys.save_memory({OWNER: _legacy_entry(raw)}, name=ownerkeys.ENTRY)
+    return (host / "owner_keys").read_bytes()
+
+
+def _rec_b(*devs: Dev) -> bytes:
+    return _rec(*(_entry(d) for d in devs), rp=RP_B, origin=ORIGIN_B)
+
+
+def test_a_key_at_one_installation_leaves_the_other_as_a_new_host(host: Path) -> None:
+    """#1330's four rows: B with no key on an empty store and after A's first use is unpinned (names),
+    as on a new host; B with a key of its own pins its own key; each in its own memory."""
+    assert not _at(INST_B).pinned                                       # row 1: unpinned, by names
+    st = _at(INST_A, _rec(_entry(OWN)))                                 # row 2: A pins its one key
+    assert st.pinned and _creds(st) == {OWN.cred}
+    assert (host / keystore.owner_keys_entry(*INST_A)).exists() and not (host / "owner_keys").exists()
+    assert not _at(INST_B).pinned                                       # row 3: no pin without pins
+    st = _at(INST_B, _rec_b(B_KEY))                                     # row 4: B's own first use
+    assert st.pinned and _creds(st) == {B_KEY.cred}
+    assert _creds(_at(INST_A, _rec(_entry(OWN)))) == {OWN.cred}         # A unchanged
+
+
+def test_the_shared_memory_goes_to_the_installation_its_record_names_and_is_never_written(host: Path) -> None:
+    """#1330: an entry a host before 0.131.0 wrote into owner_keys is taken over whole by the
+    installation whose record names its relying party id and origin, never a first use; the shared
+    file stays byte for byte, for a host before 0.131.0 on the same store."""
+    before = _write_legacy(host, _rec(_entry(OWN), _entry(OWN_PHONE)))
+    st = _at(INST_A, _rec(_entry(OWN), _entry(OWN_PHONE)))
+    assert _creds(st) == {OWN.cred, OWN_PHONE.cred}
+    own = json.loads((host / keystore.owner_keys_entry(*INST_A)).read_text())["owners"][OWNER]
+    # the old host's entry, not a first use at the takeover (NOW + 120)
+    assert own["first_keys"] == [OWN.cred, OWN_PHONE.cred] and own["first_seen"] == NOW and own["origin"] == ORIGIN
+    assert any("taken over" in c for c in ownerkeys.info().get("changes", []))
+    assert (host / "owner_keys").read_bytes() == before
+
+
+def test_the_other_installation_is_closed_before_the_takeover_and_a_new_host_after_it(host: Path) -> None:
+    """#1330: B's record names another console than the shared entry: whose it is is not clear, so
+    nothing counts and the problem says what to do; once A took the entry over, it is A's, and B is a
+    new host: its own key counts, and with no key it is unpinned."""
+    _write_legacy(host, _rec(_entry(OWN)))
+    st = _at(INST_B, _rec_b(B_KEY))
+    assert st.pinned and _creds(st) == set()
+    assert "before 0.131.0" in st.problem and ORIGIN in st.problem and "CB_OWNER_PIN" in st.problem
+    assert _at(INST_B).pinned and not _creds(_at(INST_B))               # no record yet: closed too
+    _at(INST_A, _rec(_entry(OWN)))                                      # A's session takes it over
+    assert _creds(_at(INST_B, _rec_b(B_KEY))) == {B_KEY.cred}
+    ownerkeys.save_memory({}, name=keystore.owner_keys_entry(*INST_B))  # B before its first key
+    assert not _at(INST_B).pinned
+
+
+def test_a_console_that_moved_before_or_after_the_takeover_stays_closed(host: Path) -> None:
+    """#1330, the check within one installation unchanged: a record of another relying party or
+    origin than the shared entry is taken over by nobody (before), and one other than this
+    installation's own memory counts nothing (after)."""
+    _write_legacy(host, _rec(_entry(OWN)))
+    moved = _rec(_entry(OWN), rp="new.example.test", origin="https://new.example.test")
+    st = _at(INST_A, moved)                                             # before: no takeover, closed
+    assert st.pinned and _creds(st) == set() and not (host / keystore.owner_keys_entry(*INST_A)).exists()
+    _at(INST_A, _rec(_entry(OWN)))                                      # the takeover
+    st = _at(INST_A, moved)                                             # after: its own check
+    assert st.pinned and _creds(st) == set() and "another relying party id or origin" in st.problem
+
+
+def test_a_withheld_record_within_one_installation_counts_nothing_and_says_whose_memory(host: Path) -> None:
+    """#1330: with a memory and no record read, nothing counts, and bus_info names the console."""
+    _at(INST_A, _rec(_entry(OWN)))
+    st = _at(INST_A)
+    assert st.pinned and _creds(st) == set()
+    assert "no record read yet" in ownerkeys.info()["problem"] and ORIGIN in ownerkeys.info()["problem"]
+
+
+def test_each_installation_has_its_own_lock(host: Path) -> None:
+    """#1330: a held lock of A's memory closes A (tried again, not cached) and never B."""
+    _at(INST_A, _rec(_entry(OWN)))
+    held = os.open(host / (keystore.owner_keys_entry(*INST_A) + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        import fcntl
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert _creds(_at(INST_B, _rec_b(B_KEY))) == {B_KEY.cred}
+        assert _creds(_at(INST_A, _rec(_entry(OWN)))) == set()
+    finally:
+        os.close(held)
+
+
+def test_an_installation_not_known_counts_nothing_unless_nothing_is_there(host: Path) -> None:
+    """#1330: without a running login the memory has no name: no record and no memory is names, as
+    before; anything else counts nothing and is tried again."""
+    assert not _at(None).pinned
+    st = _at(None, _rec(_entry(OWN)))
+    assert st.pinned and _creds(st) == set() and "installation is not known" in st.problem

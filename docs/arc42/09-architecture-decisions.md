@@ -3961,7 +3961,20 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      remembers the record's keys; from then on a key counts only while both the
      current record and the memory hold it, so an agent that edits the memory
      can only take keys away, and the server side can take keys away or add one
-     that is reported.
+     that is reported. **The memory is each installation's own** (#1330, 0.131.0):
+     its name carries a hash of the login's issuer and client, as the device key's
+     does (ADR-038 point 6 as amended), so a key registered at one installation
+     never closes another on the same host. The one memory every installation
+     shared before 0.131.0 is never written again; an installation without an
+     entry of its own takes the shared entry over whole when its record names the
+     entry's relying party id and origin, and treats it as another's (and itself
+     as a new host) once another installation's own memory holds the same anchor
+     with that relying party id and origin. Otherwise (no record yet, or one of
+     another console: the other installation, or this one's moved console) nothing
+     counts until that is clear. A takeover decides nothing an agent with write
+     access to the login store could not decide before: such an agent opens the
+     other installation by deleting the shared file (the next start is a first
+     use) as it could by forging another installation's memory.
    - **Approvals only from first keys or signed in.** A key counts for approvals
      when the host saw it at first use, or when a `key-added` (point 5) signed by
      a key that counted for approvals then brought it in. A key new on the

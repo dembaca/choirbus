@@ -43,7 +43,12 @@ from typing import Any
 from . import keystore, ownerpin, pinning, signedobj, trust
 from .signedobj import SignedObjectError
 
+# The one memory every installation on a store shared before 0.131.0 (#1330). From 0.131.0 a host
+# never writes it: each installation keeps its own (`keystore.owner_keys_entry`), and this one is
+# read only to take an entry over (`_legacy`), so a host before 0.131.0 on the same store keeps it.
 ENTRY = "owner_keys"
+# The start of each installation's own memory's name (`keystore.owner_keys_entry`).
+OWN_PREFIX = "owner_keys_"
 FORM = 1
 RECORD_MAX = 256 * 1024
 MAX_KEYS = 8
@@ -158,7 +163,31 @@ _owner: Callable[[], str] = _no_owner     # this session's owner anchor, from it
 _changes: list[str] = []                  # what `bus_info` reports of the last changes
 _resolved: tuple[tuple[Any, ...], trust.State, dict[str, Any]] | None = None
 _shown: dict[str, Any] = {}  # what `info` shows of the last resolution, cached or not
-_mem_only: dict[str, dict[str, Any]] = {}  # entries that could not be written, kept for this run
+_mem_only: dict[tuple[str, str], dict[str, Any]] = {}  # (memory, anchor) -> an entry not written, for this run
+
+
+def _from_login() -> tuple[str, str] | None:
+    """This session's installation: the issuer and client of its running login, None without one."""
+    from . import login
+
+    settings = getattr(login.current(), "settings", None)
+    issuer, client = getattr(settings, "issuer", ""), getattr(settings, "client_id", "")
+    return (issuer, client) if isinstance(issuer, str) and isinstance(client, str) and issuer and client else None
+
+
+_installation: Callable[[], tuple[str, str] | None] = _from_login
+
+
+def bind_installation(installation: Callable[[], tuple[str, str] | None]) -> None:
+    """Tests' way to name the installation; the server's is its running login (`_from_login`)."""
+    global _installation
+    _installation = installation
+
+
+def memory_name() -> str:
+    """The entry of this installation's memory (#1330), "" while the installation is not known."""
+    got = _installation()
+    return keystore.owner_keys_entry(*got) if got else ""
 
 
 def bind(owner: Callable[[], str]) -> None:
@@ -357,11 +386,11 @@ def _store() -> keystore.HostFile:
     return keystore.HostFile(keystore.store_directory())
 
 
-def load_memory(store: keystore.HostFile | None = None) -> dict[str, dict[str, Any]]:
+def load_memory(store: keystore.HostFile | None = None, name: str = ENTRY) -> dict[str, dict[str, Any]]:
     """The memory's entries by anchor, {} when there is no file; keystore.KeyStoreError for a
     file that is refused (a link, another user's, too open) and ValueError for one that does not
     decode: then nothing counts, never a first use."""
-    text = (store or _store()).load(ENTRY, limit=MEMORY_MAX)
+    text = (store or _store()).load(name, limit=MEMORY_MAX)
     if text is None:
         return {}
     try:
@@ -373,16 +402,17 @@ def load_memory(store: keystore.HostFile | None = None) -> dict[str, dict[str, A
             signedobj._str(128)(anchor)
             signedobj._fit(entry, _ENTRY)
     except SignedObjectError as exc:
-        raise ValueError(f"owner_keys does not decode ({exc})") from None
+        raise ValueError(f"{name} does not decode ({exc})") from None
     return dict(doc["owners"])
 
 
-def save_memory(owners: Mapping[str, Mapping[str, Any]], store: keystore.HostFile | None = None) -> None:
+def save_memory(owners: Mapping[str, Mapping[str, Any]], store: keystore.HostFile | None = None,
+                name: str = ENTRY) -> None:
     """Writes the memory after the same checks that read it: a memory that would break its own schema
     is never written (SignedObjectError), the file stays as it was."""
     for entry in owners.values():
         signedobj._fit(entry, _ENTRY)
-    (store or _store()).save(ENTRY, signedobj.canonical({"form": FORM, "owners": dict(owners)}).decode("utf-8"))
+    (store or _store()).save(name, signedobj.canonical({"form": FORM, "owners": dict(owners)}).decode("utf-8"))
 
 
 # --- what counts -------------------------------------------------------------------------------
@@ -405,7 +435,7 @@ class LockError(OSError):
 
 
 @contextlib.contextmanager
-def _file_lock() -> Iterator[None]:
+def _file_lock(name: str = ENTRY) -> Iterator[None]:
     """An exclusive lock for the memory's read-change-write, so that two servers of one user never
     write over each other. Taken without blocking and tried again for LOCK_SEC; a lock file that is a
     link, cannot be opened or stays held leaves nothing counting (LockError), never the code without one."""
@@ -413,7 +443,7 @@ def _file_lock() -> Iterator[None]:
     try:
         folder = keystore.store_directory()
         os.makedirs(folder, mode=0o700, exist_ok=True)
-        fd = os.open(folder / (ENTRY + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = os.open(folder / (name + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         end = time.monotonic() + LOCK_SEC
         while True:
             try:
@@ -437,72 +467,161 @@ def _file_lock() -> Iterator[None]:
 
 
 def from_memory(owner: str, rec: Record | None, now: int) -> tuple[trust.State | None, dict[str, Any]]:
-    """The state the memory and the record make for `owner`, with what `bus_info` shows. None
-    (names, as before) only while the host has no memory and no record at all: nobody has registered
-    a key. A record without a key and no memory is a person who removed every key: nothing counts.
-    The memory is written when a record is taken in."""
+    """The state this installation's memory and the record make for `owner`, with what `bus_info`
+    shows. None (names, as before) only while the host has no memory and no record at all: nobody
+    has registered a key. A record without a key and no memory is a person who removed every key:
+    nothing counts. The memory is written when a record is taken in; each installation keeps its own
+    (#1330), and the one shared before 0.131.0 is only read (`_legacy`)."""
     info: dict[str, Any] = {"source": "memory"}
+    name = memory_name()
+    if not name:
+        if rec is None and not _memory_sig():
+            return None, info
+        why = "this session's installation is not known yet (no running login): nothing counts"
+        return _closed(why), {**info, "problem": why, "transient": True}
     try:
-        with _file_lock():
-            return _locked_memory(owner, rec, now, info)
+        with _file_lock(name):
+            return _locked_memory(name, owner, rec, now, info)
     except LockError as exc:
         return _closed(f"{exc}: nothing counts"), {**info, "problem": str(exc), "transient": True}
 
 
-def _locked_memory(owner: str, rec: Record | None, now: int,
+def _locked_memory(name: str, owner: str, rec: Record | None, now: int,
                    info: dict[str, Any]) -> tuple[trust.State | None, dict[str, Any]]:
     try:
-        owners = {**load_memory(), **_mem_only}
+        owners = {**load_memory(name=name), **{a: e for (n, a), e in _mem_only.items() if n == name}}
     except (keystore.KeyStoreError, ValueError, OSError) as exc:
         return _closed(f"the memory of the owner's keys is refused: {exc}"), {**info, "problem": str(exc)}
-    entry = owners.get(owner)
+    entry, merges = owners.get(owner), True
     if entry is None:
-        if rec is None:
-            return (None, info) if not owners else (None, {**info, "elsewhere": len(owners)})
-        if not [k for k in rec.keys if k.cred not in rec.removed]:
-            why = "the owner's key list is empty: nothing counts until the person registers a key"
-            return _closed(why), {**info, "problem": why}
-        if len(owners) >= MAX_ANCHORS:
-            return _closed("the memory holds eight owners: delete owner_keys to start it anew"), info
-        entry = first_use(rec, now)
-        _note(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered")
-        owners[owner] = entry
-        _persist(owners, owner)
-    elif rec is not None and (rec.rp, rec.origin) == (entry["rp_id"], entry["origin"]) \
+        entry, merges, early = _start(name, owners, owner, rec, now, info)
+        if early is not None:
+            return early
+    if merges and rec is not None and (rec.rp, rec.origin) == (entry["rp_id"], entry["origin"]) \
             and (rec.iat, rec.seq) > (entry["newest_iat"], entry["newest_seq"]):
         entry, said = merge(entry, rec, now)
         for line in said:
             _note(line)
         owners[owner] = entry
-        _persist(owners, owner)
-    return _counting(owner, entry, rec, now, info)
+        _persist(name, owners, owner)
+    return _counting(name, owner, entry, rec, now, info)
 
 
-def _persist(owners: dict[str, dict[str, Any]], owner: str) -> None:
+Result = tuple[trust.State | None, dict[str, Any]]
+
+
+def _start(name: str, owners: dict[str, dict[str, Any]], owner: str, rec: Record | None, now: int,
+           info: dict[str, Any]) -> tuple[dict[str, Any], bool, Result | None]:
+    """An owner this installation's memory has no entry for: the shared entry taken over (`_legacy`),
+    which a newer record then merges into, else a first use from the record, which it does not; or
+    the result to give at once (closed, or names)."""
+    taken, closed = _legacy(name, owner, rec)
+    if closed is not None:
+        return {}, False, (closed, {**info, "problem": closed.problem})
+    if taken is not None:
+        owners[owner] = taken
+        _note("the memory of this owner's keys from before 0.131.0 (owner_keys) is taken over for this installation")
+        _persist(name, owners, owner)
+        return taken, True, None
+    if rec is None:
+        return {}, False, ((None, info) if not owners else (None, {**info, "elsewhere": len(owners)}))
+    if not [k for k in rec.keys if k.cred not in rec.removed]:
+        why = "the owner's key list is empty: nothing counts until the person registers a key"
+        return {}, False, (_closed(why), {**info, "problem": why})
+    if len(owners) >= MAX_ANCHORS:
+        return {}, False, (_closed(f"the memory holds eight owners: delete {name} to start it anew"), info)
+    entry = first_use(rec, now)
+    _note(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered")
+    owners[owner] = entry
+    _persist(name, owners, owner)
+    return entry, False, None
+
+
+def _legacy(name: str, owner: str, rec: Record | None) -> tuple[dict[str, Any] | None, trust.State | None]:
+    """The owner's entry in the memory every installation shared before 0.131.0 (`ENTRY`, #1330),
+    for an installation whose own memory has none: (entry, None) to take it over, (None, closed)
+    while it is not clear whose it is, (None, None) when it is none of this installation's.
+
+    It is this installation's when the record names its relying party id and origin: taken over
+    whole (first keys, removals, retired keys), never a first use. It is another's when another
+    installation's own memory already took it over (the same anchor, relying party id and origin):
+    then this installation starts as on a new host. Else (no record yet, or one of another relying
+    party or origin: the other installation, or this one's console moved) it stays closed. The
+    file is never written or deleted here: a host before 0.131.0 on the same store keeps it."""
     try:
-        save_memory(owners)
-        _mem_only.pop(owner, None)
+        with _file_lock(ENTRY):
+            old = load_memory(name=ENTRY).get(owner)
+    except LockError as exc:
+        return None, _closed(f"{exc} (the memory from before 0.131.0): nothing counts")
+    except (keystore.KeyStoreError, ValueError, OSError) as exc:
+        return None, _closed(f"the memory of the owner's keys from before 0.131.0 is refused: {exc}")
+    if old is None:
+        return None, None
+    if rec is not None and (rec.rp, rec.origin) == (old["rp_id"], old["origin"]):
+        return copy.deepcopy(old), None
+    if _taken_elsewhere(name, owner, old):
+        return None, None
+    seen = "no key list record is read yet" if rec is None else f"this installation's record names console {rec.origin}"
+    why = (f"the memory of the owner's keys from before 0.131.0 (the file owner_keys, shared by every installation "
+           f"on this store) names console {old['origin']}, and {seen}: nothing counts until it is clear whose it is. "
+           f"If it is another installation's, it counts no more here once a session of that installation has run "
+           f"0.131.0 or later; meanwhile set CB_OWNER_PIN in this installation's projects only. If this "
+           f"installation's console moved on purpose, delete owner_keys and {name} in the login store")
+    return None, _closed(why)
+
+
+def _taken_elsewhere(name: str, owner: str, old: Mapping[str, Any]) -> bool:
+    """Whether another installation's own memory holds `owner` with the shared entry's relying party
+    id and origin: it took the entry over, so the entry is that installation's (#1330). Read
+    without that memory's lock: a write replaces the file whole."""
+    for other in _memory_files():
+        if other in (name, ENTRY):
+            continue
+        try:
+            held = load_memory(name=other).get(owner)
+        except (keystore.KeyStoreError, ValueError, OSError):
+            continue
+        if held is not None and (held["rp_id"], held["origin"]) == (old["rp_id"], old["origin"]):
+            return True
+    return False
+
+
+def _memory_files() -> list[str]:
+    """The names of the memories in the login store: the shared one and each installation's."""
+    try:
+        names = os.listdir(keystore.store_directory())
+    except OSError:
+        return []
+    return sorted(n for n in names if n == ENTRY or (n.startswith(OWN_PREFIX) and not n.endswith(".lock")))
+
+
+def _persist(name: str, owners: dict[str, dict[str, Any]], owner: str) -> None:
+    try:
+        save_memory(owners, name=name)
+        _mem_only.pop((name, owner), None)
     except (keystore.KeyStoreError, OSError, SignedObjectError) as exc:
-        _mem_only[owner] = owners[owner]
+        _mem_only[(name, owner)] = owners[owner]
         _note(f"the memory could not be written ({exc}): kept for this run only")
 
 
-def _with_warning(shown: dict[str, Any], entry: Mapping[str, Any], now: int) -> dict[str, Any]:
+def _with_warning(shown: dict[str, Any], entry: Mapping[str, Any], now: int, name: str = ENTRY) -> dict[str, Any]:
     """`shown` with the standing warning while the memory's lists are full (RT-6.55 step 7)."""
     if crowded(entry, now):
         shown["warning"] = ("the memory's lists of removed keys are full: new keys count for following only, "
-                            "and stay so until the file owner_keys is deleted; deleting it trusts the current "
+                            f"and stay so until the file {name} is deleted; deleting it trusts the current "
                             "record as a first use (RT-6.55 step 7)")
     return shown
 
 
-def _counting(owner: str, entry: dict[str, Any], rec: Record | None, now: int,
+def _counting(name: str, owner: str, entry: dict[str, Any], rec: Record | None, now: int,
               info: dict[str, Any]) -> tuple[trust.State, dict[str, Any]]:
     if rec is None:
-        return _closed("the owner's key list is not read yet: nothing counts"), {**info, "problem": "no record read yet"}
+        why = (f"no record read yet: the owner's key list of this installation (console {entry['origin']}) is not "
+               "read yet, so nothing counts; it comes with the login service's record once the session is on the bus")
+        return _closed("the owner's key list is not read yet: nothing counts"), {**info, "problem": why}
     if (rec.rp, rec.origin) != (entry["rp_id"], entry["origin"]):
         why = ("the record names another relying party id or origin than the memory's: nothing counts; if the "
-               "console moved on purpose, delete the file owner_keys in the login store to start the memory anew")
+               f"console moved on purpose, delete the file {name} in the login store to start the memory anew")
         return _closed(why), {**info, "problem": why}
     mem = {k["credential_id"]: k for k in entry["keys"]}
     following = [k for k in rec.keys if k.cred in mem and (mem[k.cred]["public_key"], mem[k.cred]["alg"]) == (k.pub, k.alg)]
@@ -511,7 +630,7 @@ def _counting(owner: str, entry: dict[str, Any], rec: Record | None, now: int,
                        rec, int(entry["first_seen"]))
     shown = {**info, "keys": [k.label for k in following],
              "approvals": sorted(c[:8] for c in ok & {k.cred for k in following})}
-    return state, _with_warning(shown, entry, now)
+    return state, _with_warning(shown, entry, now, name)
 
 
 def from_pin(pin: ownerpin.OwnerPin, owner: str, rec: Record | None, source: str) -> tuple[trust.State, dict[str, Any]]:
@@ -555,7 +674,7 @@ def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
     got = ownerpin.given()
     rec = record_of(owner) if owner else None
     key = (id(file_state), owner, rec.digest if rec else "", got.source, got.problem,
-           got.pin, _memory_sig(), at // 60 if rec is None else 0)
+           got.pin, memory_name(), _memory_sig(), at // 60 if rec is None else 0)
     with _lock:
         if _resolved is not None and _resolved[0] == key:
             return _resolved[1]
@@ -567,11 +686,17 @@ def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
 
 
 def _memory_sig() -> tuple[Any, ...]:
-    try:
-        st = (keystore.store_directory() / ENTRY).stat()
-    except OSError:
-        return ()
-    return (st.st_ino, st.st_size, st.st_mtime_ns)
+    """Every memory in the store (the shared one and each installation's, #1330), by name and stat:
+    another installation's takeover changes what counts here too."""
+    out = []
+    folder = keystore.store_directory()
+    for name in _memory_files():
+        try:
+            st = (folder / name).stat()
+        except OSError:
+            continue
+        out.append((name, st.st_ino, st.st_size, st.st_mtime_ns))
+    return tuple(out)
 
 
 def _resolve(file_state: trust.State, owner: str, rec: Record | None, got: ownerpin.Given,
