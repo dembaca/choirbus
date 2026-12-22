@@ -26,7 +26,7 @@ HOST = "v0.130.0"  # the last release with the one shared seed entry
 WRITERS = ("device_seed", "rotate_device_seed", "nkey_seed_entry")
 # #1334 (0.131.0): the shared seed goes to one installation at most and never after a rotate
 # (NKEY_SEED_TAKEN, `_claim_shared`); the older host on the same store runs on: the tag passes again
-PROVEN = {"keystore": "8a62c5bf2924f8de106b5917e9647171aa5a9f2e0a50e703b8485f53859a657d"}
+PROVEN = {"keystore": "8aa16f4146bacb07ce884bd0c9b3698bb952753dbb77c57c8dc307d6c1c7f695"}
 
 
 def _digests() -> dict[str, str]:

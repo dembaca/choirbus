@@ -149,7 +149,7 @@ def _first_seed(store: KeyStore, entry: str, own: str | None, valid: Callable[[s
     other installation took it and no rotate retired it (`_claim_shared`, #1334); else new."""
     if own is None:
         shared = store.load(NKEY_SEED)
-        if shared and valid(shared) and _claim_shared(store, entry):
+        if _usable_seed(shared, valid) and _claim_shared(store, entry):
             return shared
     return make()
 
