@@ -166,11 +166,15 @@ type Mirror struct {
 	people      personCache
 	mentions    mentionLimit
 	answerDrops answerDropLog
-	noteLimit   noteLimit
-	folds       map[string]Fold // fold.<home>, read once (loadFolds)
-	foldsRead   bool
-	lookup      lookupState
-	clock       func() time.Time // tests: the lookup bound's and the note limit's clock
+	// Console is CB_BRIDGE_CONSOLE_URL as its origin, "" for none: the link in the signature line of
+	// an ask that needs one (#1312). noConsoleSaid keeps the log of its absence to one line.
+	Console       string
+	noConsoleSaid bool
+	noteLimit     noteLimit
+	folds         map[string]Fold // fold.<home>, read once (loadFolds)
+	foldsRead     bool
+	lookup        lookupState
+	clock         func() time.Time // tests: the lookup bound's and the note limit's clock
 }
 
 // Handle mirrors one message; sender is the subject's last token, seq the
@@ -235,7 +239,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		}
 		m.logOutsider(ctx, cid, sender, keep)
 		in = m.withoutAsk(msg.Props)
-		text = m.questionLine(msg, text, cards)
+		text = m.askText(ctx, sender, seq, msg, text, cards)
 	}
 	cards = m.withDebugCard(cards, id, msg)
 	props := m.senderProps(in)

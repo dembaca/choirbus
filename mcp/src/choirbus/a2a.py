@@ -319,7 +319,7 @@ USER_PROPS_MAX = 2000  # serialised characters
 # claim one. A forged `<prefix>nats_id` would make a session take another agent's post for a copy
 # of its own and drop it, or re-root a person's reply onto its ask (#441's Fable read).
 BRIDGE_KEYS = frozenset({"nats_id", "nats_root", "shown_as", "ask_card", "ask_answers", "ask_to",
-                         "a2a_kind"})
+                         "ask_signed", "a2a_kind"})
 
 
 def user_props(raw: object) -> tuple[dict[str, Any], str]:

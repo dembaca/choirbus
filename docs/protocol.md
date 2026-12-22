@@ -162,7 +162,11 @@ after the props prefix: `ask_card`, the card's attachments as JSON text,
 `ask_answers`, the alternatives as JSON text, and `ask_to`, the username its first
 line mentions; a reminder carries `ask_to` alone. The bridge posts the copy with the
 card and the card's question after the mention, and keeps that one mention when the
-username is an active person's account; the three props never reach Mattermost. A post
+username is an active person's account; the three props never reach Mattermost. An ask that only a
+signed answer releases (a class of effect or host on a host that pins keys, RT-6.56) adds a fourth, `ask_signed` =
+`"1"` (0.132.0, [#1312](https://github.com/dembaca/choirbus/issues/1312)): the bridge ends the copy's text with a line
+holding the link to the ask in the console, and the prop does not reach Mattermost either (a bridge before 0.132.0 copies
+it into the post's hidden props and writes no line). A post
 that is no ask carries its debug card, if any, as `debug_card`, JSON text of the one grey
 card, which the bridge posts under its copy
 ([arc42 §6.31 step 5](arc42/06-runtime-view.md#631-mcp-debug)). People's answers come back as their events

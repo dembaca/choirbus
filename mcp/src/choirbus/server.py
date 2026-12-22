@@ -3597,6 +3597,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
         # RT-6.11: the alternatives as data too, so a reader need not parse the
         # Answer line (a text that is itself "yes" or holds a " · " broke that)
         props["ask_answers"] = list(answers)
+    props |= _signed_only(typed)
     stats.record("post", chars=len(text), w=a2a.ASK)
     # RT-6.31 step 5: the debug card after the ask's own, about the thread it came from.
     shown = await _with_debug(client, me.id, props, channel_id="", root_id="", thread=root_id,
@@ -3715,6 +3716,13 @@ def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
         return None, effective, ("an effect or host ask has the answers ['go', 'no-go'] or none: the second is the "
                                  "refusal that needs no signature; put other alternatives in a question")
     return typed, (askroute.APPROVAL if typed and typed.cls != "approach" else effective), ""
+
+
+def _signed_only(typed: askclass.Typed | None) -> dict[str, bool]:
+    """#1312 (RT-6.11 step 7): `ask_signed` for an ask only a signed answer approves (RT-6.56: class
+    effect or host, on a host that pins keys); the bridge then says so in the copy, with the console's
+    link, from the start. The prop never reaches Mattermost; nothing for any other ask."""
+    return {"ask_signed": True} if typed and typed.cls in ("effect", "host") and trust.pinned() else {}
 
 
 def _typed_dict(typed: askclass.Typed | None) -> dict[str, str]:
