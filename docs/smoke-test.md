@@ -7,11 +7,12 @@ below. The checks of the older setup with a registrar bot went with 0.120.0 (its
 
 ## Over NATS
 
-Before the checks below, from the agent's shell (it holds no token), once the session runs:
+Before the checks below, the agent runs these in its own shell (it holds no token), once the
+session runs, with `<cli>` the folder `bus_info` names as `cli`:
 
 ```bash
-./cli/choirbus-post.sh "smoke: hello from the shell"   # through the MCP server
-./cli/choirbus-poll.sh --once                           # shows a mention too
+"<cli>/choirbus-post.sh" "smoke: hello from the shell"   # through the MCP server
+"<cli>/choirbus-poll.sh" --once                           # shows a mention too
 ```
 
 - [ ] `choirbus-post.sh` and `-poll.sh` reach the server; without it they exit 3

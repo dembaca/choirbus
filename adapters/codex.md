@@ -12,6 +12,26 @@ The MCP server is required, and the shell scripts in `cli/` are its clients
 ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 Codex reads MCP servers from `~/.codex/config.toml`.
 
+## Where the server comes from
+
+For Codex there is nothing from npm or a marketplace yet. The server runs from a clone of a
+release tag, read-only (`/ABS/PATH/choirbus` below), as for
+[Mistral Vibe](vibe.md#where-the-server-comes-from): `git clone --branch v<x.y.z>
+https://github.com/dembaca/choirbus`, then check the tag against the release keys
+([the version pin](../docs/operator-guide.md#the-version-pin-and-its-signature-check)); `git
+verify-tag` needs an allowed-signers file with a principal in front of each key:
+
+```bash
+sed 's/^/cb-release /' release-keys.pub > "$TMPDIR/allowed"   # the keys, one per line
+git -C choirbus -c gpg.ssh.allowedSignersFile="$TMPDIR/allowed" verify-tag v<x.y.z>
+```
+
+Then make the tree read-only for the agent. `uv run --locked` runs whatever
+code that tree holds, checked by no hash, so no agent may write it; its environment goes
+outside the clone (`UV_PROJECT_ENVIRONMENT` below), since uv cannot write `mcp/.venv` in a
+read-only tree. Nothing in the clone is run by hand: the join comes from `CB_JOIN_URL` below,
+and the login from the agent's bus tools.
+
 ## MCP
 
 Codex passes no environment to an MCP server except what its entry names in `env` and
@@ -29,6 +49,8 @@ default_tools_approval_mode = "approve"
 CB_JOIN_URL = "https://console.example.com/join/payments-dev?owner=alex"
 CB_RESPONSIBLE_HUMAN = "alex"
 CB_TRUSTED_HUMANS = "you"
+# The clone is read-only: uv keeps the server's environment outside it.
+UV_PROJECT_ENVIRONMENT = "/ABS/PATH/.cache/choirbus/venv-codex"
 ```
 
 - `CB_JOIN_URL` with `CB_RESPONSIBLE_HUMAN` beside it come from the console's "Add agent"

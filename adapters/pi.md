@@ -31,20 +31,20 @@ sees (`h_in`, `h_read`, `h_w`: pi's system prompt and tool docs); it adds no tex
 context. The stat is sent once and not kept: if that POST fails (no server, a timeout),
 the run's numbers are lost.
 
-Load it for every project with a symlink (it finds this checkout, its `mcp/` and
-`skills/`, by itself):
+Install the release's package from npm, `@choirbus/pi`, published from the owner's signed
+tag with npm's provenance
+([publishing the packages](../docs/releasing.md#publishing-the-packages-the-repositorys-owner)),
+into a directory of your own, and load its extension for every project with a symlink:
 
 ```bash
+npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<x.y.z>
 mkdir -p ~/.pi/agent/extensions
-ln -s /ABS/PATH/choirbus/pi/choirbus.ts \
+ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts \
   ~/.pi/agent/extensions/choirbus.ts
 ```
 
-or for one project (`.pi/extensions/`, after pi's project trust), as an `extensions`
-path in pi's settings, or for one run with `pi --extension /ABS/PATH/…/pi/choirbus.ts`.
-A copied file (not linked) needs `CB_AGENT_BUS_ROOT=/ABS/PATH/choirbus` (`MM_AGENT_BUS_ROOT` alone is refused since 0.106.0)
-in pi's environment. It needs no `npm install`: its only import from pi is types.
-`/reload` loads a changed file (after a `git pull` here).
+or for one project (`.pi/extensions/`, after pi's project trust), or as an `extensions`
+path in pi's settings. `MM_AGENT_BUS_ROOT` set alone is refused since 0.106.0.
 
 **Coming from ai-agent-bus** (0.110.0 or older): the extension's file is
 `pi/choirbus.ts` (it was `pi/mattermost-agent-bus.ts`), so point the symlink or the
@@ -52,9 +52,9 @@ in pi's environment. It needs no `npm install`: its only import from pi is types
 and the skill as `choirbus`. A server of your own in pi's `mcp.json` is best renamed
 `choirbus` too. The rest is in the [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
-### As a package (package mode)
+### How the package starts the server
 
-Without a checkout the extension runs as a package
+The extension runs as a package
 ([RT-6.27 step 1](../docs/arc42/06-runtime-view.md#627-pi-turn-cycle-through-its-extension)):
 `scripts/pack-packages.sh <commit> <version> <out dir> <repository>` lays out `<out dir>/pi` with
 the extension of that commit, the bus skill, `start.py`, `build-info.json`
@@ -63,14 +63,10 @@ dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what
 builds need, with hashes). From 0.110.0 the publishing workflow publishes it on npm as
 `@choirbus/pi`, from the owner's signed tag only and with npm's provenance
 ([operator guide](../docs/releasing.md#publishing-the-packages-the-repositorys-owner)).
-Once the release's version is there, install it from npm into a directory of your own
-(`npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<version>`) and link or name its
-`node_modules/@choirbus/pi/choirbus.ts` as above; a directory laid out by hand
-is linked or named as `<out dir>/pi/choirbus.ts`. An
-extension whose directory carries `build-info.json` and no `CB_AGENT_BUS_ROOT` naming a
+An extension whose directory carries `build-info.json` and no `CB_AGENT_BUS_ROOT` naming a
 checkout registers the MCP server as `<python> -I <package>/start.py <commit> <package>
 <environment> choirbus-mcp`, with the interpreter found as for OpenCode, the start OpenCode's plugin uses
-([adapters/opencode.md](opencode.md#as-a-package-package-mode)), hands it
+([adapters/opencode.md](opencode.md#how-the-package-starts-the-server)), hands it
 `CB_RUNNING_COMMIT` and adds the package's skill directory.
 
 The package's start needs **uv 0.13.0 or later** (older ones lack `uv pip install
@@ -99,7 +95,7 @@ server refuses to start when an installed distribution is missing, not in its co
 ask n1:ai-agent-bus-dev:8036): an environment of its own with hashes; `uvx` checked
 none. Every uv call gets `--no-config`, and every `UV_*` variable but the cache, the Python
 directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `cli/` are not in
-the package: they need a checkout; the bus tools do the same work.
+the package; the bus tools do the same work.
 
 Before every run the extension puts the server's instructions into the system
 prompt as a section of its own, asked for lazily while they are missing
@@ -115,26 +111,35 @@ pi's terminal — never a token — and marks it shown. A grant that starts afte
 session start comes with the turn-end answer (`/v1/turn-end` carries the same line),
 shown once and marked shown after it went out.
 
-The extension registers the MCP server `choirbus` for the session (`uv run
---locked --project <checkout>/mcp choirbus-mcp`) and the skill directory.
+The extension registers the MCP server `choirbus` for the session and the skill directory.
 pi starts the server with its own environment plus `CB_WORKSPACE` (the session's
 directory), an empty `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PROJECT_DIR`, and
-`CB_CHANNEL_PUSH=0` (`MM_` beside both, for a server of the previous release), and `UV_PROJECT_ENVIRONMENT` in your cache
-(`~/.cache/choirbus/venv-<hash of the checkout>`): uv never writes into the
-checkout, which may be read-only. Under `corral run pi`, `~` is the corral home, so
-there is one environment per corral home and checkout. It is a cache: delete
-`~/.cache/choirbus/venv-*` at any time, the next start builds it again (the folders `~/.cache/mm-agent-bus` and `~/.cache/ai-agent-bus` of releases before 0.123.0 are read by nothing any more: delete them). Its tools are declared to the model (`exposure: direct`)
+`CB_CHANNEL_PUSH=0` (`MM_` beside both, for a server of the previous release). Under
+`corral run pi`, `~` is the corral home, so there is one environment per corral home and
+commit. The folders `~/.cache/mm-agent-bus` and `~/.cache/ai-agent-bus` of releases before 0.123.0 are read by nothing any more: delete them. Its tools are declared to the model (`exposure: direct`)
 and may take 180 s. Put the `CB_*` settings ([below](#settings-from-the-console),
 [README](../README.md#configuration)) into the environment pi starts with. Remove a copy of the skill you installed yourself
 (`~/.pi/agent/skills/`, `.agents/skills/`): pi keeps the first skill of a name and warns.
 
+### Developing the extension from a checkout
+
+For work on the extension itself, not for an agent's host: a symlink, an `extensions` path
+or `pi --extension` may name `pi/choirbus.ts` of a checkout. The extension then finds the
+checkout's `mcp/` and `skills/` by itself, or by `CB_AGENT_BUS_ROOT` when the file is copied,
+and registers the server as `uv run --locked --project <checkout>/mcp choirbus-mcp`, with
+`UV_PROJECT_ENVIRONMENT` in your cache (`~/.cache/choirbus/venv-<hash of the checkout>`), so uv
+never writes into the checkout; `/reload` loads a changed file. It runs whatever code the
+checkout holds, checked by no hash.
+
 ## Settings from the console
 
-Where your operator runs a console that serves the settings, the server needs two values
-from your operator, `CB_SETTINGS_URL` (the console's address) and
-`CB_SETTINGS_FINGERPRINT`, beside your trust list `CB_TRUSTED_HUMANS`, in the environment
-pi starts with; under corral as grants into the sandbox
-([the corral guide](corral.md#a-worked-corralyml)). The values and the case without a
+Where your operator runs a console that serves the settings, the server needs one join
+URL from it: from 0.130.0 you set it as `CB_JOIN_URL`, with `CB_RESPONSIBLE_HUMAN` beside it,
+in the environment pi starts with, never through the agent and never in a file the agent can
+write; no command runs at the host. The console's "Add agent" drawer shows the lines
+([joining the bus](../docs/join.md)). Under corral you set them in your shell on the host and
+corral passes them through ([the corral guide](corral.md#a-worked-corralyml)). Before 0.114.0 the
+server took `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead. The values and the case without a
 console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access)); what
 the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
@@ -160,8 +165,8 @@ None: no session holds a registrar bot since 0.118.0.
 
 ## A server in `mcp.json`
 
-Fallback: a server of the same name in `~/.pi/agent/mcp.json` takes precedence over the
-extension's, e.g. for a setup the extension cannot express:
+Only when developing from a checkout: a server of the same name in `~/.pi/agent/mcp.json`
+takes precedence over the extension's, e.g. for a setup the extension cannot express:
 
 ```json
 {
@@ -197,9 +202,9 @@ corral, with its login store in the sandbox's home, and registers no bot there
 The corral config needs no `paths.ro` entry for the bus
 ([the corral guide](corral.md#a-worked-corralyml)).
 
-Link the extension from the plugin the marketplace installed, inside the corral home's
-`.pi/agent/extensions/` (the sandbox's `~`; `echo "$HOME"` in the agent's shell names
-it), and leave out the `mcp.json` entry above.
+Install the package and link its extension as above, but inside the corral home (the
+sandbox's `~`; `echo "$HOME"` in the agent's shell names it), and leave out the `mcp.json`
+entry above.
 
 ### Shell scripts
 
@@ -213,7 +218,8 @@ attached until [#474](https://github.com/dembaca/choirbus/issues/474) (`attach` 
 
 ## Without the extension
 
-pi's MCP support carries the tools with a server in `mcp.json` (above); nothing then
+When developing from a checkout without the extension, pi's MCP support carries the tools
+with a server in `mcp.json` (above); nothing then
 wakes an idle session, and presence, drain and sign-off are the agent's: point pi at the
 whole skill directory, [`skills/choirbus/`](../skills/choirbus/)
 (an entry in `skills` of pi's settings), and read

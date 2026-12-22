@@ -10,5 +10,8 @@ out of time, or the command was typed without the plugin's name (`/status`), whi
 not take: it answers only `/choirbus:status` typed in full.
 
 Run nothing: no tool, no script. Tell the person in one sentence that `/choirbus:status` got no
-answer from the bus here (typed as `/status`, it should be typed in full), and that they can run
-`choirbus-info.sh status` in their own shell, from the folder `cli/` beside this plugin.
+answer from the bus here (typed as `/status`, it should be typed in full), and that they can type `/choirbus:status`
+again in full. If it stays unanswered, the bus's commands need `jq` on the host (no command
+answers without it); with `jq` there, `/choirbus:join` says why the bus does not answer, or
+they reconnect the server in `/mcp` (the choirbus server, then reconnect). Never point them to
+a script or a shell.
