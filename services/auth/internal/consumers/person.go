@@ -317,12 +317,9 @@ func (m *Manager) RefreshMember(ctx context.Context, person, login string, read 
 	unlock := m.lock("person\x00" + person)
 	defer unlock()
 	name, _ := PersonConsumerNames(person, login)
-	ci, err := m.info(ctx, PresenceStream, name)
+	ci, err := m.memberConsumer(ctx, name, person)
 	if err != nil || ci == nil {
 		return false, err
-	}
-	if ci.Config.Metadata[metaPerson] != person || !isMemberPresence(&ci.ConsumerInfo) {
-		return false, nil
 	}
 	sp, err := read(ctx)
 	if err != nil {
@@ -335,6 +332,19 @@ func (m *Manager) RefreshMember(ctx context.Context, person, login string, read 
 	}
 	err = m.makeMemberAgain(ctx, want, person)
 	return err == nil, err
+}
+
+// memberConsumer is the member's presence consumer of that name that RefreshMember may touch: nil
+// when it is gone or is no member's with a listener, an error only when JetStream fails.
+func (m *Manager) memberConsumer(ctx context.Context, name, person string) (*consumerInfo, error) {
+	ci, err := m.info(ctx, PresenceStream, name)
+	if err != nil || ci == nil {
+		return nil, err
+	}
+	if ci.Config.Metadata[metaPerson] != person || !isMemberPresence(&ci.ConsumerInfo) {
+		return nil, nil
+	}
+	return ci, nil
 }
 
 // makeMemberAgain makes the consumer anew (the old one is deleted first) and tries once more when
