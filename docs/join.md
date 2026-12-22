@@ -36,8 +36,17 @@ your homes) shows these steps with your values filled in: choose the home and th
    owner as `?owner=`: whose login is kept. Harnesses that show the login's code to you, not to
    the model, would do without it; the others need it.
 3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode and pi
-   `/choirbus-join`): it shows the login's link and code. Open the link, log in as yourself,
-   enter the code, approve. A login by anyone but the URL's owner is refused.
+   `/choirbus-join`) and log in as yourself. A login by anyone but the URL's owner is refused.
+   - **Claude Code on your own machine** (from 0.131.0) opens a sign-in dialog with Keycloak's
+     page, once your operator has [changed the bus's client](operator-guide/upgrade-notes.md).
+     Under corral, ⌘-click the link.
+   - **Otherwise, and if you decline the dialog,** you get a link and a code: open the link,
+     log in, enter the code, approve.
+
+   When the dialog is offered, and what Claude Code shows at each prompt while the session has
+   no login, is in [a host logs in to Keycloak (RT-6.34)](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak),
+   step 3. The console also shows you that a login waits
+   ([RT-6.51](arc42/06-runtime-view.md#651-joining-with-one-url), step 12).
 
 ## Checked values
 
