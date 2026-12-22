@@ -7458,8 +7458,11 @@ who are no operators see more in the console (#927).
    `/v1/threads/…`, `/metrics` and the remark for operators (403 as today). Since 0.131.0 (#1341,
    point 4 as amended) it opens the answer to an ask (`POST /v1/asks/answer`) to her session
    too: which ask and which choice stay `answer_check`'s, the bounds as an operator's, the
-   publish her own reader's; a credential without the right, or one NATS refuses in that home,
-   is 403 `no_right` with no way to a new login, which would not change it; `/v1/me` says
+   publish her own reader's; a credential without any right (`answer_until` 0) is 403
+   `no_right` with no way to a new login, one whose right ended with it 503 `unavailable` until
+   its renewal reads the right again, and one NATS refuses in that home while it holds its right
+   403 `no_right` with the fresh login's path, as an operator's (#1088): the right is read at
+   every issue, so an agent's newer trust comes with a new login or the next renewal; `/v1/me` says
    `member_answers` (`yes` while her record's `answer_until` holds, else `none`).
    The pages show a member the Agents, Asks and Progress views with the rows her reader
    delivers, the answer box and its passkey signing for the asks she may answer, and no Stats

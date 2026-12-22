@@ -534,15 +534,7 @@ class Console:
         if target is None:
             return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
         if not view.answer_right():
-            if view.answer_renewing():
-                # a credential cut by the fresh-login window, renewed at its end (#1167)
-                return self._answer_refused("unavailable", 503)
-            if _member_reader(view):
-                # a member's reader without the right (none of her homes asks her, or a login
-                # service before 0.131.0): a new login would not change it, so no way to one (#1341)
-                return self._answer_refused("no_right", 403)
-            # the credential's own record: its answer right ended, or it has none (#628)
-            return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
+            return self._no_answer_right(view)
         slot = self.answer_bounds.take(who, req)
         if slot is None:
             return self._answer_refused("rate", 429)
@@ -654,6 +646,20 @@ class Console:
             return self._answer_refused("not_operator", 403)
         return operator
 
+    def _no_answer_right(self, view: View) -> httpd.Response:
+        """The refusal before the publish of a credential whose own record names no answer right
+        now: a credential awaiting its renewal (one the fresh-login window cut, #1167, or a
+        member's whose right ended with it, #1341) 503 `unavailable`, try again; a member's with
+        none at all (`answer_until` 0: no home of her sphere where an agent that is hers or
+        trusts her asks, or a login service before 0.131.0) 403 `no_right` with no way to a new
+        login: a refusal by NATS comes after the publish (`_answer_not_sent`); an operator's whose right ended or never came 403
+        `login_stale` with the fresh login's path (#628)."""
+        if view.answer_renewing():
+            return self._answer_refused("unavailable", 503)
+        if _member_reader(view):
+            return self._answer_refused("no_right", 403)
+        return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
+
     def _answer_not_sent(self, who: str, req: answers.Request,
                          slot: "asyncio.Future[answers.Result]", sent: str,
                          view: View | None = None) -> httpd.Response:
@@ -671,10 +677,6 @@ class Console:
         if sent == "refused" and _renewing(view):
             sent = "unavailable"
         stale = view is None or not view.answer_right()
-        if sent == "refused" and _member_reader(view):
-            # a member's: NATS refused the home; no fresh login changes that (#1341)
-            slot.set_result(answers.Result(403, {"state": "no_right"}))
-            return self._answer_refused("no_right", 403)
         if sent == "refused" and not stale:
             log.warning("console answer: NATS refused the answer in home %s while the credential"
                         " holds its answer right: no answer right there", req.home)
@@ -1193,8 +1195,8 @@ class Console:
                  "member_view": self._member_view(headers),
                  # whether this login's credential may answer asks here (#1341): "yes" while
                  # its own record's answer_until holds, else "none" (no home where she may
-                 # answer, or a login service before 0.131.0); the page then points to the
-                 # chat or the agent's terminal, never to a new login
+                 # answer yet, or a login service before 0.131.0); the next renewal reads the
+                 # right again
                  "member_answers": _answers_here(view),
                  # the person's anchor from the login's own record (never the login name): what
                  # the Manage page's signed objects name; absent until that record arrived

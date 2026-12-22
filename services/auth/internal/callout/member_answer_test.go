@@ -43,7 +43,7 @@ func TestAMemberAnswersInTheirSphereOnlyUnderTheirOwnAnchor(t *testing.T) {
 			t.Errorf("answer on %s refused", s)
 		}
 	}
-	for _, s := range []string{
+	deniedEach(t, a, []string{
 		"bus.remark.annown.ann~k", "bus.remark.memberhome.ann~k", // no remark for members
 		"bus.ans.bobhome.ann~k",     // agent-bob1 trusts her, but bobhome is not her sphere's
 		"bus.ans.foreignhome.ann~k", // her own agent's home, which she does not belong to
@@ -51,14 +51,7 @@ func TestAMemberAnswersInTheirSphereOnlyUnderTheirOwnAnchor(t *testing.T) {
 		"bus.ans.guestg.ann~k",      // an agent that is not hers and does not trust her
 		"bus.ans.annown.bob~k",      // another anchor
 		"bus.ans.annown.*", "bus.ans.>", "trust.annown.ann~k",
-	} {
-		if err := a.nc.Publish(s, answerBody(0)); err != nil {
-			t.Fatal(err)
-		}
-		if !a.denied(t) {
-			t.Errorf("publish %s allowed", s)
-		}
-	}
+	})
 	if r := c.ownRecord(t, key); r.AnswerUntil != r.Exp || r.Exp-r.IAT > int64(Lifetime.Seconds()) {
 		t.Errorf("the record's answer_until %d, its exp %d", r.AnswerUntil, r.Exp)
 	}
@@ -81,11 +74,19 @@ func TestAMemberWhoLeftAHomeAnswersThereNoMoreWithTheNextCredential(t *testing.T
 	if !c.published(t, a, "bus.ans.annown.ann~k", answerBody(0)) {
 		t.Error("her own home refused")
 	}
-	if err := a.nc.Publish("bus.ans.memberhome.ann~k", answerBody(0)); err != nil {
-		t.Fatal(err)
-	}
-	if !a.denied(t) {
-		t.Error("an answer in a home she left allowed")
+	deniedEach(t, a, []string{"bus.ans.memberhome.ann~k"}) // a home she left
+}
+
+// deniedEach fails for each subject whose publish the server takes.
+func deniedEach(t *testing.T, a *agent, subjects []string) {
+	t.Helper()
+	for _, s := range subjects {
+		if err := a.nc.Publish(s, answerBody(0)); err != nil {
+			t.Fatal(err)
+		}
+		if !a.denied(t) {
+			t.Errorf("publish %s allowed", s)
+		}
 	}
 }
 

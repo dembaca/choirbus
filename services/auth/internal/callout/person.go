@@ -888,15 +888,10 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
 		"agents", len(sp.Agents), "cut", sp.Cut)
-	// The answer right (#1341, ADR-035 point 4 as amended; no remark yet): the homes where an agent
-	// that is the member's or trusts them asks (Persons.Answerable, read at every issue like an
-	// operator's), cut to the sphere's homes, own anchor only. The login's own record says so in
-	// answer_until, no new field: a console of 0.130.0 takes exactly its fields.
-	answerable, err := dir.Answerable(ctx, id.Subject)
+	homes, exp, answerUntil, err := memberAnswerRight(ctx, dir, id.Subject, sp.Homes, now)
 	if err != nil {
-		return "", who, chargedToPerson{fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)}
+		return "", who, chargedToPerson{err}
 	}
-	homes, exp, answerUntil := answerRight(inSphere(answerable, sp.Homes), now)
 	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
@@ -963,6 +958,20 @@ func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *j
 		}
 	}
 	return nil
+}
+
+// memberAnswerRight is a member's answer right (#1341, ADR-035 point 4 as amended; no remark yet):
+// the homes where an agent that is the member's or trusts them asks (Persons.Answerable, read at
+// every issue like an operator's), cut to the sphere's homes, with the credential's end and the
+// right's (answerRight). The login's own record says so in answer_until, no new field: a console of
+// 0.130.0 takes exactly its fields. A directory read that fails is the error, which refuses.
+func memberAnswerRight(ctx context.Context, dir Persons, sub string, sphere []string, now time.Time) (homes []string, exp, until int64, err error) {
+	answerable, err := dir.Answerable(ctx, sub)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
+	}
+	homes, exp, until = answerRight(inSphere(answerable, sphere), now)
+	return homes, exp, until, nil
 }
 
 // inSphere is the answerable homes that are also the sphere's (#1341): a member answers only where
