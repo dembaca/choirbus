@@ -169,7 +169,7 @@
   "services/bridge/internal/message/message.go::Decode": [43],
   "services/bridge/internal/message/message.go::noDuplicateKeys": [20],
   "services/bridge/internal/mirror/files.go::copyFiles": [17],
-  "services/bridge/internal/mirror/mirror.go::Handle": [41],
+  "services/bridge/internal/mirror/mirror.go::Handle": [35],
   "services/bridge/internal/permission/permission.go::prompt": [16],
   "services/bridge/internal/permission/poll.go::pollOne": [17],
   "services/bridge/internal/presence/attest.go::DecodeAttestation": [20],
