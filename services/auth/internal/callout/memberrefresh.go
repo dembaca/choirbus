@@ -60,6 +60,16 @@ type memberSync struct {
 	gap     time.Duration
 }
 
+// known says whether the agent was indexed here with this owner, home and channels and its record
+// has not run out since; the caller holds the lock.
+func (ms *memberSync) known(agent, key string, now int64) bool {
+	old, ok := ms.seen[agent]
+	if !ok || old.key != key {
+		return false
+	}
+	return old.exp > now
+}
+
 // agentIndexed notes an agent just written to the trust index and starts a pass when it is new
 // here or its owner or homes changed, or when it comes back after its record ran out. A renewal of a known agent starts nothing; after a restart
 // each agent's first renewal counts as new once, which one pass takes together.
@@ -72,7 +82,7 @@ func (s *Service) agentIndexed(r directory.AgentTrust) {
 	key := r.Owner + "\x00" + r.Home + "\x00" + strings.Join(chs, ",")
 	ms := &s.members
 	ms.mu.Lock()
-	if old, ok := ms.seen[r.Agent]; ok && old.key == key && old.exp > s.now().Unix() {
+	if ms.known(r.Agent, key, s.now().Unix()) {
 		ms.mu.Unlock()
 		return
 	}

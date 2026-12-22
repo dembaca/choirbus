@@ -266,6 +266,17 @@ class Dedupe:
         self._seen_on: dict[tuple[int, int], int] = {}   # the connection each was read on
         self._last_cseq = 0
 
+    def _repeat(self, key: tuple[int, int], cseq: int, conn: int) -> bool:
+        """Whether the delivery is the other connection's copy of one read. The same pair
+        again on the same connection is a consumer made anew: the memory is cleared."""
+        if cseq > self._last_cseq or key not in self._seen_on:
+            return False
+        if self._seen_on[key] != conn:
+            return True
+        self._seen.clear()
+        self._seen_on.clear()
+        return False
+
     def take(self, reply: str | None, conn: int = 0) -> str:
         """The consumer's name for a delivery to read, '' to drop it. `conn`
         names the connection it came on (any int that differs per connection)."""
@@ -278,11 +289,8 @@ class Dedupe:
         elif consumer != self.consumer:
             return ""
         key = (ack.consumer_seq, ack.stream_seq)
-        if ack.consumer_seq <= self._last_cseq and key in self._seen_on:
-            if self._seen_on[key] != conn:
-                return ""
-            self._seen.clear()      # the same connection again: the consumer was made anew
-            self._seen_on.clear()
+        if self._repeat(key, ack.consumer_seq, conn):
+            return ""
         if len(self._seen) == self._seen.maxlen:
             self._seen_on.pop(self._seen[0], None)
         self._seen.append(key)

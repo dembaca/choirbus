@@ -212,8 +212,7 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         line = SimpleNamespace(subject="stats.agent-a", data=b"{}",
                                reply=ack("svc-stats", 1).replace("PRESENCE", "STATS"))
         await st(line)
-        st2 = (await other_connection(r)).subs[r.deliver_stats]
-        await st2(line)                          # the overlap's repeat, on the other connection, counts once
+        await (await other_connection(r)).subs[r.deliver_stats](line)   # the overlap's repeat counts once
         await st(SimpleNamespace(subject="stats.agent-a", data=b"{}", reply=None))
         await st(SimpleNamespace(subject="stats.agent-a", data=b"{}",
                                  reply=ack("other", 2).replace("PRESENCE", "STATS")))
