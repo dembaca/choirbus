@@ -135,9 +135,14 @@ def _no_browser_here(environ: Mapping[str, str]) -> str:
     link is copied into the browser beside it."""
     if environ.get("SSH_CONNECTION") or environ.get("SSH_TTY"):
         return "an SSH session: a browser at another machine never reaches this one's loopback"
-    if _PLATFORM.startswith("linux") and not (environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY")):
+    if _PLATFORM.startswith("linux") and not _display(environ):
         return "no display here: no browser on this machine reaches its loopback"
     return ""
+
+
+def _display(environ: Mapping[str, str]) -> bool:
+    """Whether a Linux host has a desktop: an X or a Wayland display."""
+    return bool(environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY"))
 
 
 def _before(protocol: str | None, revision: str) -> bool:
