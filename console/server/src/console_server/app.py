@@ -534,11 +534,7 @@ class Console:
         if target is None:
             return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
         if not view.answer_right():
-            if view.answer_renewing():
-                # a credential cut by the fresh-login window, renewed at its end (#1167)
-                return self._answer_refused("unavailable", 503)
-            # the credential's own record: its answer right ended, or it has none (#628)
-            return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
+            return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
         slot = self.answer_bounds.take(who, req)
         if slot is None:
             return self._answer_refused("rate", 429)
@@ -638,13 +634,15 @@ class Console:
         return httpd.Response.json({"sent": True}, status=200, headers=API_HEADERS)
 
     def _answerer(self, headers: dict[str, str]) -> auth.Operator | httpd.Response:
-        """The session's operator who may answer, or the refusal: 401 without a session,
-        403 `not_operator` outside the operators group (RT-6.43 step 1)."""
+        """The session's person who may answer, or the refusal: 401 without a session,
+        403 `not_operator` for a session that is neither in the operators group nor a member's
+        with a reader of her own (RT-6.43 step 1; a member since 0.131.0, #1341: which ask and
+        which choice stay `answer_check`'s, the right her own credential's)."""
         operator = self._operator(headers)
         if operator is None:
             self.telemetry.note_answer_refused("no_session")
             return _unauthorized()
-        if not operator.operator:
+        if not operator.operator and not self._member_view(headers):
             return self._answer_refused("not_operator", 403)
         return operator
 
@@ -1179,8 +1177,13 @@ class Console:
                  # alone. A hint for the page; every route checks again
                  "operator": operator.operator,
                  # a member who is no operator reads her own sphere (ADR-035 point 5): the
-                 # Agents, Asks and Progress views without answers, no Stats, no Administration
+                 # Agents, Asks and Progress views, answers where her own credential may (#1341), no Stats, no Administration
                  "member_view": self._member_view(headers),
+                 # whether this login's credential may answer asks here (#1341): "yes" while
+                 # its own record's answer_until holds, else "none" (no home where she may
+                 # answer yet, or a login service before 0.131.0); the next renewal reads the
+                 # right again
+                 "member_answers": answers.member_answers(view),
                  # the person's anchor from the login's own record (never the login name): what
                  # the Manage page's signed objects name; absent until that record arrived
                  **_anchor_field(view),

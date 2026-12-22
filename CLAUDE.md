@@ -17,6 +17,9 @@ is not done until the docs say what the code now does:
   do with it. A PR that adds, removes or changes any of them, or a credential's
   permissions or limits, updates that section in the same PR and keeps it current; other
   docs link to it instead of listing rights.
+- **What the console lets whom do is one table.** [Console functions by role](docs/arc42/08-crosscutting-concepts.md#console-functions-by-role)
+  says for a member, an operator and an administrator. A PR that adds, removes or gates a
+  console function or route updates it in the same PR.
 - **Runtime texts are product, not docs.** `SKILL.md`, the MCP `instructions` in
   `mcp/src/…/server.py`, the hook `reason` texts and the `hooks/hooks.json`
   description are read by agents at runtime. Update them with the behaviour.

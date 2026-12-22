@@ -589,7 +589,12 @@ class View:
         an answer meanwhile is "try again" (503), not a fresh login. One from an older login
         service carries no answer right, and the next try says so."""
         r = self.reader
-        return r is not None and r._capped() and not self.answer_right(now)
+        if r is None:
+            return False
+        # a member's reader whose right ended with its credential (#1341): its renewal reads the
+        # right again, so an answer meanwhile is "try again"; one with none (0) is no renewal's
+        ended = r._capped() or (bool(getattr(r, "member", False)) and bool(r.answer_until))
+        return ended and not self.answer_right(now)
 
     async def answer_ask(self, req: answers.Request, target: tuple[str, natsbus.OpenAsk],
                          name: str, wait: float | None = None) -> str:

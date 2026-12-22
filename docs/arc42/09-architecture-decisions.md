@@ -43,7 +43,7 @@ code does today and point here where a decision will change them.
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); the addition of 2026-12-18 (the console's login rule by the member group, no realm role) built 0.130.0 (#1191); point 5 (no Mattermost setting served to hosts) not met | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open; amended 2026-12-17 (NATS behind an HTTPS gateway, 0.129.0) and 2026-12-19 (same-network groups for the watch against a stolen token, for 0.131.0) | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
-| ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats, no other publish than her notices' "Seen"; the console shows her Agents, Asks and Progress read-only | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0 | #927 |
+| ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats; she publishes her notices' "Seen" and, since 0.131.0, answers in the homes of her sphere where an agent that is hers or trusts her asks; the console shows her Agents, Asks and Progress, and the answer box for those asks | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0; amended 2026-12-22 for the answer (#1341) | #927, #1341 |
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
 | ADR-037 | The evidence log: a small NATS client of its own, reading only, writes one JSON line per message to standard output or a file, and the log stack collects, keeps and protects it; scope and depth configurable, the default metadata only and no DMs; `PROMPTS` content and a session's login stream excluded by its code; it receives only on its own consumers and publishes only their acknowledgements; its configuration and hash in the log, gaps and a heartbeat shown; a class of rights "a reader on named subjects" in the login service and a row in Section 8.2 | Proposed 2026-12-16; not built; its four questions decided by the owner on 2026-12-16 | — |
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
@@ -7408,9 +7408,10 @@ who are no operators see more in the console (#927).
    the browser): `person-read` gives the member's reader, tagged `person-member`; anything else,
    an older console's request included, gives the send-only credential as today. Both are the
    member's own rights, so the kind only chooses between them and can give nothing the person
-   could not hold. **The member's reader never holds a trust publish right and never an answer
-   or remark right**; its one publish is the "Seen" on its own theft notices
-   (`notice.confirm.<anchor>.<login>`, 128 bytes, its own anchor and login, as an operator's).
+   could not hold. **The member's reader never holds a trust publish right and never a remark
+   right**; it publishes the "Seen" on its own theft notices
+   (`notice.confirm.<anchor>.<login>`, 128 bytes, its own anchor and login, as an operator's)
+   and, since 0.131.0, an answer to an ask (point 4, amended 2026-12-22).
    An operator's login is unchanged and gets the operator's reader whatever kind it names.
    With `CB_AUTH_CONSOLE_CLIENT_ID` unset the path stays off, as the operator's.
 2. **Her sphere, computed by the login service at each issue** (every renewal, 15 minutes at
@@ -7456,17 +7457,40 @@ who are no operators see more in the console (#927).
    an empty `FilterSubjects`.
 4. **Her rights in NATS:** sub `deliver.person.<login>.>` with `stats` denied, and `goals`,
    `askcards`, `prompts` denied unless this login made the consumer (as an operator's); pub
-   `notice.confirm.<anchor>.<login>` alone; no JetStream API. Limits as an operator's (payload
-   8 KiB, 8 subscriptions, 15 minutes).
+   `notice.confirm.<anchor>.<login>` and, since 0.131.0, `<bus>.ans.<home>.<anchor>` with her own
+   anchor for each home of `Persons.Answerable` (the homes where an agent that is hers or trusts
+   her directly asks, read at every issue like an operator's) that is also a home of her sphere
+   (point 2), `callout.inSphere`, `memberPermissions`; no remark (`<bus>.remark`), no trust
+   subject, no wildcard, no JetStream API; an empty list adds no subject, and a directory read
+   that fails refuses the credential. Her login's own record names the right as an operator's
+   does, `answer_until` (the credential's end with a home, else 0), with no new field: a console
+   of 0.130.0 takes exactly the record's fields. Limits as an operator's (payload 8 KiB, 8
+   subscriptions, 15 minutes). **Amended 2026-12-22** (#1341, the owner's decision in the
+   console thread ruyg45z9r78kufthx4q1auhqpa): once a member has registered a signing key, an
+   unsigned 👍 in the chat approves no `effect` or `host` ask
+   ([RT-6.52](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)), and the only place
+   to sign is the console's Asks page
+   ([RT-6.56](06-runtime-view.md#656-a-signed-approval-over-the-bus)); without the answer right
+   such a member could approve only in the agent's terminal. The remark stays an operator's
+   until the console offers members a remark field.
 5. **The console** connects a member's session with the kind `person-read` and a reader of its
    own (`PersonReader` with a member scope), and opens for it the routes whose data comes from
    that reader alone: the fleet stream, `/v1/asks`, `/v1/goals`, `/v1/groups`, `/v1/notices`
    with its "Seen", `/v1/prompts`, and since 0.131.0 `/v1/graph` (#1337: the graph is built
    from the same reading as the list beside it; until then it stayed the operators' without a
    reason). It keeps `/v1/stats`, `/v1/agent-stats`,
-   `/v1/threads/…`, `/metrics`, the answer to an ask and the remark for operators (403 as today).
+   `/v1/threads/…`, `/metrics` and the remark for operators (403 as today). Since 0.131.0 (#1341,
+   point 4 as amended) it opens the answer to an ask (`POST /v1/asks/answer`) to her session
+   too: which ask and which choice stay `answer_check`'s, the bounds as an operator's, the
+   publish her own reader's; a credential without any right (`answer_until` 0) is 403
+   `no_right` with no way to a new login, one whose right ended with it 503 `unavailable` until
+   its renewal reads the right again, and one NATS refuses in that home while it holds its right
+   403 `no_right` with the fresh login's path, as an operator's (#1088): the right is read at
+   every issue, so an agent's newer trust comes with a new login or the next renewal; `/v1/me` says
+   `member_answers` (`yes` while her record's `answer_until` holds, else `none`).
    The pages show a member the Agents, Asks and Progress views with the rows her reader
-   delivers, without answer buttons, and no Stats and no Administration tab. Her send-only
+   delivers, the answer box and its passkey signing for the asks she may answer, and no Stats
+   and no Administration tab. Her send-only
    credential for trust objects stays a connection of its own per send (RT-6.52 step 10a). The
    gate in the console is the second line; what she can read at all is set by point 3, so a
    console that opened a route by mistake shows nothing beyond her sphere. In her view, the
@@ -7503,9 +7527,12 @@ who are no operators see more in the console (#927).
 - **A captured console server** holds members' readers beside the operators'. Each reads less
   than an operator's, and nothing a member's reader reads is outside an operator's reading, so
   capture gains nothing new to read. A captured server could name the kind `person-read` or the
-  send-only kind for a member; both are her own rights already. The member's reader publishes
-  only her "Seen", so a captured server cannot answer or remark in a member's name (it could
-  not before either).
+  send-only kind for a member; both are her own rights already. **Since 0.131.0 (point 4 as
+  amended) a captured server can answer as a logged-in member**, unsigned, in the homes where
+  her credential may answer, for as long as it can renew her credential, as it can as an
+  operator (RISK-12); on a host that pins keys such an answer approves nothing with effect
+  without her passkey's signature (RT-6.56), which the server does not hold. It still cannot
+  remark in a member's name.
 - **Fail-open filters.** A consumer without a filter reads a whole stream. The member's
   consumers are made by their own path, from lists checked by form, never with an empty filter
   list (point 3); a directory or trust index read that fails refuses the credential, as for an

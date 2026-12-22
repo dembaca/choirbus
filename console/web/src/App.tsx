@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { keepAnchor, useAnchorWait } from "./anchorWait"
+import { keepAnchor } from "./anchorWait"
+import { useLaterMe } from "./laterMe"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
 } from "./api/types"
@@ -232,8 +233,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // it does, /v1/me is asked again on the plan of anchorWait.ts (operators every 5 s for a
   // minute, others every 30 s for five minutes), so the pages that need the anchor (the Manage
   // page's key panes, "Your signing keys") appear without a reload (RT-6.43 step 2); afterwards
-  // today's "not known yet" line stays.
-  useAnchorWait(api, me, setMe)
+  // today's "not known yet" line stays. A member's right to answer is waited for too (#1341).
+  useLaterMe(api, me, setMe)
 
   // Asks change at turn ends; asking every 30 s is faster than that.
   const fail = useCallback((what: string, error: unknown) => {

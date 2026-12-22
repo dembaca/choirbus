@@ -146,9 +146,11 @@ async def test_a_person_outside_the_group_logs_in_with_a_members_reader(console:
         status, _h, body = await get(console, path, cookie=cookie)
         assert status == 403, path
         assert json.loads(body) == {"error": "the operators group's view"}, path
-    # the answer stays the operators'; the "Seen" is hers (an unknown key: 404, nothing sent)
+    # #1341: her session may answer (an empty body: 400, nothing sent), her credential decides
+    # where; this one's record names none; the "Seen" is hers (an unknown key: 404, nothing sent)
+    assert me["member_answers"] == "none"
     status, doc = await post(console, "/v1/asks/answer", {}, cookie)
-    assert status == 403 and "not_operator" in json.dumps(doc)
+    assert status == 400 and doc["state"] == "body"
     status, _doc = await post(console, "/v1/notices/confirm?id=" + "k" * 16, {}, cookie)
     assert status in (400, 404)
     assert conn.published == []

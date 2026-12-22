@@ -51,6 +51,35 @@ describe("a member's own view (ADR-035)", () => {
   })
 })
 
+describe("a member answers her own asks (#1341)", () => {
+  const read = (over: Partial<typeof ask>, memberAnswers?: "yes" | "none") =>
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, ...over }} fresh={0} onThread={null}
+      memberAnswers={memberAnswers} />)
+
+  it("shows the answer box for an ask she may answer, without a thread", () => {
+    for (const over of [{ forMe: true }, { forMe: false, mayAnswer: true }]) {
+      const html = read({ ...over, end: "open" as const }, "yes")
+      expect(html).toContain('aria-label="Answer"')
+      expect(html).not.toContain("Chat with agent")
+      expect(html).not.toContain("read its thread")
+    }
+  })
+
+  it("says whose ask it is where it is not hers", () => {
+    const html = read({ forMe: false, mayAnswer: false, human: "ann" }, "yes")
+    expect(html).not.toContain('aria-label="Answer"')
+    expect(html).toContain("This ask is ann&#x27;s to answer")
+  })
+
+  it("sends her to the chat or the terminal without the right", () => {
+    const html = read({ forMe: true }, "none")
+    expect(html).not.toContain('aria-label="Answer"')
+    expect(html).toContain("answer it in the chat or in the agent&#x27;s terminal")
+    // another person's ask says whose it is, without the right too
+    expect(read({ forMe: false, mayAnswer: false, human: "ann" }, "none")).toContain("This ask is ann&#x27;s to answer")
+  })
+})
+
 describe("a member's shell (ADR-035)", () => {
   it("draws the graph (#1337) and polls no per-agent stats; an operator's shell keeps both", () => {
     const member = who({ operator: false, memberView: true })
