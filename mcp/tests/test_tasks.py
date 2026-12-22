@@ -181,6 +181,60 @@ def test_an_untrusted_copy_is_no_task_and_takes_no_thread(bridge_bot):
     assert tasks.build(posts, bridge_bot, now_ms=NOW, untrusted={"9ogkjye4wbrjubjpfu6ad8te6a"}) == []
 
 
+ABOT = "d" * 26  # the bridge's bot of agent-a
+
+
+def _copy(pid, uid, message, nats, *, root="", at=0):
+    return P(pid, uid, message, root=root, at=at, props={"x_nats_id": nats, "from_bot": "true"})
+
+
+@pytest.fixture
+def copies_read(bridge_bot):
+    """A thread read back as the bridge's copies (a Mattermost id, the agents' bots as authors):
+    the crown's TASK to agent-a's bot, agent-a's ACK and RESULT."""
+    tasks.note_agents({"cb-leit": "agent-leit", "agent-leit": "agent-leit",
+                       "cb-a": "agent-a", "agent-a": "agent-a"}, ["cb-"])
+    root = "ds7k6nmaqin1fxt54pcnr7ibsr"
+    posts = [_copy(root, BOT, "\U0001F451 `TASK` · #1307 · @cb-a", "n1:dev:30590", at=0),
+             _copy("m2", ABOT, "`ACK` · on it", "n1:dev:30593", root=root, at=1),
+             _copy("m3", ABOT, "`RESULT` · PR #1309", "n1:dev:30628", root=root, at=2)]
+    yield {**bridge_bot, ABOT: "cb-a"}, root, posts
+
+
+@pytest.mark.parametrize("last", [
+    ("the assignee's DONE as a copy", lambda root: _copy("m4", ABOT, "`DONE` · merged", "n1:dev:30633", root=root, at=3)),
+    ("the crown's DONE as a copy", lambda root: _copy("m5", BOT, "\U0001F451 `DONE`", "n1:dev:31014", root=root, at=3)),
+    ("the crown's DONE over NATS", lambda root: P("n1:dev:31014", LEIT, "\U0001F451 `DONE`", root="n1:dev:30590", at=3)),
+])
+def test_the_bridges_copies_take_and_close_a_task_as_their_agents(copies_read, last):
+    """RT-6.14 step 3, #1307: a copy counts as its agent's post (the agent's NATS name, as the
+    TASK's mention and the roster's crown give it), so the assignee's copied ACK takes the task
+    and a DONE closes it, copied or over NATS. Before, the bot's name took nothing and the task
+    stayed `open`, or, where the read lacked the bot's link, in `review` with reminders."""
+    names, root, posts = copies_read
+    _name, make = last
+    [row] = tasks.build([*posts, make(root)], names, now_ms=NOW, coordinators={"agent-leit"})
+    assert (row["by"], row["agent"], row["pr"], row["status"]) == ("agent-leit", "agent-a", "#1309", "done")
+
+
+def test_the_assignees_waiting_over_nats_moves_a_copied_task(copies_read):
+    """RT-6.14 step 3, #1307: the assignee's WAITING over NATS, in the NATS thread of the copied
+    root, moves the task its copies took."""
+    names, root, posts = copies_read
+    posts.append(P("n1:dev:31020", A, "`WAITING` · on the release", root="n1:dev:30590", at=3))
+    [row] = tasks.build(posts, names, now_ms=NOW)
+    assert (row["agent"], row["status"]) == ("agent-a", "blocked")
+
+
+def test_a_persons_post_claiming_to_be_a_copy_stays_the_persons(copies_read):
+    """RT-6.14 step 3, #1104 review: only an agent's bot's copy counts as that agent; a person's
+    post with the prop is still the person's and closes nothing."""
+    names, root, posts = copies_read
+    posts.append(_copy("m6", HUMAN, "`DONE`", "n1:dev:31014", root=root, at=3))
+    [row] = tasks.build(posts, names, now_ms=NOW)
+    assert row["status"] == "review"
+
+
 def test_a_word_after_the_done_reopens_nothing():
     """RT-6.14 step 3, #1104: the assignee's ACK "nothing open from my side" after the starter's
     DONE left the task `active`; a closed task stays closed, a CANCEL still drops it."""

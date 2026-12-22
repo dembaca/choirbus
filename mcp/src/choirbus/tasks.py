@@ -127,6 +127,16 @@ def title(message: str) -> str:
     return _first_line(_LEAD.sub("", first), TITLE)
 
 
+def _author(p: Post, names: Mapping[str, str]) -> str:
+    """Who wrote `p` for the task rows: its username, but for the bridge's copy of an agent's NATS
+    post (`mirrored`, by the agent's bot) that agent's NATS name (`agent_of`), as its NATS original
+    and the roster's crown name it. A read that holds copies (a thread older than the session, a
+    guest channel read from Mattermost) then takes, moves and closes a task like the originals
+    (RT-6.14 step 3, #1307)."""
+    name = names.get(p.user_id) or p.user_id
+    return agent_of(name) if mirrored(p) and is_agent_name(name.lower()) else name
+
+
 def _live(posts: Sequence[Post]) -> list[Post]:
     """Ordinary posts, oldest first: no deleted or system posts."""
     return sorted((p for p in posts if not p.delete_at and not p.type),
@@ -156,7 +166,7 @@ def build(
     order = _live(posts)
 
     def who(p: Post) -> str:
-        return names.get(p.user_id) or p.user_id
+        return _author(p, names)
 
     tasks: dict[str, dict[str, Any]] = {}
     last_assignments = 0
@@ -236,14 +246,13 @@ def _aliases(order: Sequence[Post], tasks: dict[str, dict[str, Any]],
     session, read back from Mattermost) stands for that NATS post: its NATS id -> the copy's id,
     so a reply over NATS, which names the NATS root, moves it (#1104, RT-6.14 step 3). Only roots
     that are tasks, and the oldest copy of one NATS post: a later root naming the same post takes
-    nothing. Its author is the bridge's bot: the task's `by` is the agent's NATS name
-    (`agent_of`), so the root's author's own DONE over NATS closes it."""
+    nothing. Its `by` is the agent's NATS name (`_author`), so the root's author's own DONE over
+    NATS closes it."""
     alias: dict[str, str] = {}
     for p in order:
         nats = _agents_copy(p, who) if p.id in tasks else ""
         if nats and nats not in alias:
             alias[nats] = p.id
-            tasks[p.id]["by"] = agent_of(tasks[p.id]["by"])
     return alias
 
 
