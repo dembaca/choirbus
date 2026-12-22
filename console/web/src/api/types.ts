@@ -51,6 +51,10 @@ export type ConnState = "connecting" | "live" | "reconnecting" | "syncing" | "er
 /** The operator the console is logged in as (`GET /v1/me`; the server runs
  * the Keycloak authorization-code flow with PKCE, the browser holds a
  * same-origin session cookie). */
+/** "none": the login service gives her no home to answer in; "old_login_service": it is one
+ * before 0.131.0, which gives a member no answer right at all. */
+export type MemberAnswers = "yes" | "none" | "old_login_service"
+
 export interface Operator {
   username: string
   displayName: string
@@ -75,6 +79,9 @@ export interface Operator {
    * point 5): the Agents, Asks and Progress views, read only (no answers, no threads), no
    * Stats and no graph. Absent: the Manage page alone, as before. */
   memberView?: boolean
+  /** Whether a member may answer asks here (#1341), as `/v1/me` says for her session; absent
+   * from an operator's and from an older server. */
+  memberAnswers?: MemberAnswers
   /** Whether the Manage page is on (`GET /v1/homes` answers 501 when not). */
   homes?: boolean
   /** "Add agents" for the console's default home, or null/absent. */

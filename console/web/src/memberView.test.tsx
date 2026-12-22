@@ -51,6 +51,36 @@ describe("a member's own view (ADR-035)", () => {
   })
 })
 
+describe("a member answers her own asks (#1341)", () => {
+  const read = (over: Partial<typeof ask>, memberAnswers?: "yes" | "none" | "old_login_service") =>
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, ...over }} fresh={0} onThread={null}
+      memberAnswers={memberAnswers} />)
+
+  it("shows the answer box for an ask she may answer, without a thread", () => {
+    for (const over of [{ forMe: true }, { forMe: false, mayAnswer: true }]) {
+      const html = read({ ...over, end: "open" as const }, "yes")
+      expect(html).toContain('aria-label="Answer"')
+      expect(html).not.toContain("Chat with agent")
+      expect(html).not.toContain("read its thread")
+    }
+  })
+
+  it("says whose ask it is where it is not hers", () => {
+    const html = read({ forMe: false, mayAnswer: false, human: "ann" }, "yes")
+    expect(html).not.toContain('aria-label="Answer"')
+    expect(html).toContain("This ask is ann&#x27;s to answer")
+  })
+
+  it("sends her to the terminal without the right, and names an old login service", () => {
+    for (const answers of ["none", "old_login_service"] as const) {
+      const html = read({ forMe: true }, answers)
+      expect(html).not.toContain('aria-label="Answer"')
+      expect(html).toContain("answer it in the agent&#x27;s terminal")
+      expect(html.includes("older than 0.131.0")).toBe(answers === "old_login_service")
+    }
+  })
+})
+
 describe("a member's shell (ADR-035)", () => {
   it("draws no graph and polls no per-agent stats; an operator's shell keeps both", () => {
     const member = who({ operator: false, memberView: true })
