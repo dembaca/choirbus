@@ -199,31 +199,9 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 	}
 	// Replies (target.go): a Mattermost post named by its id is checked
 	// before anything is looked up or written; one that fails is skipped.
-	var mmTarget Target
-	if named := msg.MMRoot + msg.MMRef; named != "" {
-		t, ok, err := m.target(ctx, cid, sender, linked, named)
-		if err != nil {
-			return err
-		}
-		why := t.Why
-		if ok && msg.MMRoot != "" && t.RootID != "" {
-			// A reply to a reply joins its thread: the thread's root passes the
-			// same check, so no reply lands in another agent's thread.
-			var rt Target
-			rt, ok, err = m.target(ctx, cid, sender, linked, t.RootID)
-			if err != nil {
-				return err
-			}
-			why = rt.Why
-		}
-		if !ok {
-			if msg.Kind == message.Post {
-				m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
-					Refused: refuseAll(msg.Files, WhyNotMirrored), Why: why})
-			}
-			return m.save(ctx, seq, Post{})
-		}
-		mmTarget = t
+	mmTarget, skipped, err := m.replyTarget(ctx, cid, sender, linked, seq, msg)
+	if err != nil || skipped {
+		return err
 	}
 	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
 	link, done := m.linker(ctx, cid)
@@ -689,4 +667,38 @@ func Cut(text string) string {
 	}
 	runes := []rune(text)
 	return string(runes[:MaxPost]) + " …"
+}
+
+// replyTarget checks the Mattermost post a reply or reaction names (target.go), and the
+// thread's root a reply joins. skipped says the message was recorded and moved past: it
+// failed the check, and a reply's copy record keeps the reason (#1304).
+func (m *Mirror) replyTarget(ctx context.Context, cid, sender, linked string, seq uint64,
+	msg message.Msg) (Target, bool, error) {
+	named := msg.MMRoot + msg.MMRef
+	if named == "" {
+		return Target{}, false, nil
+	}
+	t, ok, err := m.target(ctx, cid, sender, linked, named)
+	if err != nil {
+		return Target{}, false, err
+	}
+	why := t.Why
+	if ok && msg.MMRoot != "" && t.RootID != "" {
+		// A reply to a reply joins its thread: the thread's root passes the
+		// same check, so no reply lands in another agent's thread.
+		var rt Target
+		rt, ok, err = m.target(ctx, cid, sender, linked, t.RootID)
+		if err != nil {
+			return Target{}, false, err
+		}
+		why = rt.Why
+	}
+	if ok {
+		return t, false, nil
+	}
+	if msg.Kind == message.Post {
+		m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
+			Refused: refuseAll(msg.Files, WhyNotMirrored), Why: why})
+	}
+	return Target{}, true, m.save(ctx, seq, Post{})
 }

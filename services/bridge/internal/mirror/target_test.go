@@ -330,8 +330,11 @@ func TestARefusedReplyIsRecordedWithItsReason(t *testing.T) {
 	}
 	for _, seq := range []uint64{5, 6} {
 		cp, ok, _ := m.Copies.Lookup("home", seq)
-		if !ok || cp.PostID != "" || !strings.Contains(cp.Why, "a bot's post, not the sender's own") {
+		if !ok || cp.PostID != "" {
 			t.Fatalf("seq %d: %+v", seq, cp)
+		}
+		if !strings.Contains(cp.Why, "a bot's post, not the sender's own") {
+			t.Fatalf("seq %d: no reason: %+v", seq, cp)
 		}
 	}
 	if err := m.Handle(ctx, channel, "agent-a", 7, reply(personPost, "ok")); err != nil {
