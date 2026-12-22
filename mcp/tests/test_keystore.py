@@ -1100,7 +1100,10 @@ def test_a_start_takes_the_seed_another_start_stored_meanwhile(tmp_path):
 
 # --- the shared seed goes to one installation at most (#1334) ------------------------------------
 
-def _start(s, entry, made=iter(f"SOWN{i}" for i in range(100))):
+_MADE = iter(f"SOWN{i}" for i in range(100))  # one sequence of new seeds for the module
+
+
+def _start(s, entry, made=_MADE):
     return keystore.device_seed(s, entry, lambda v: v.startswith("S"), lambda: next(made))
 
 
