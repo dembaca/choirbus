@@ -1277,7 +1277,8 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     # dave's credential is one whose login did not make its goals consumer (RT-6.46 step 4)
     # erin's is one whose home is not granted, as a halted one (goals and trust denied);
     # frank's one whose login did not make its trust consumer (RT-6.52 step 10a)
-    logins = {w: FakeLogin() for w in ("alice", "bob", "carol", "dave", "erin", "frank")}
+    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin(), "dave": FakeLogin(),
+              "erin": FakeLogin(), "frank": FakeLogin()}
     names = {w: agent_name(w, lg.nkey().public_key) for w, lg in logins.items()}
     admin_pw = os.urandom(8).hex()
     users = [f'{{user: admin, password: "{admin_pw}"}}']
