@@ -105,9 +105,9 @@ PROVEN = {
         # 0.131.0 (RT-6.50 step 8): natsbus takes a denied trust subject as it takes a denied goals one
         # (`feed_refused`, `_tell_carrier`) and follow.py knows the denial (`carrier`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again; #1348 (0.132.0): natsbus
-        # drains its feeds before a planned renewal and judges the own home (`home_grant`), no reader's behaviour:
-        # the tags pass again
-        "e07f8558bfdbec149e456528671d6abcbe7c374951be0d736835fce077c8405d",
+        # drains its feeds before a planned renewal and judges the own home (`home_grant`), and renews
+        # sooner while it is missing, no reader's behaviour: the tags pass again
+        "b8c970b5de68903756f738900f213aef24104178dde30192ca5a8ca6ed54126f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

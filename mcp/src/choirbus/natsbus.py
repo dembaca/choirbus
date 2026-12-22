@@ -106,6 +106,11 @@ MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
 PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has not read the presence stream
 RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew a minute before
+# While the own home is not granted (HOME_MISSING), a session renews sooner for a while, to see that
+# the person was let in (RT-6.10 step 8): spread, so sessions started together do not log in together.
+HOME_LOOK_SEC = 120.0
+HOME_LOOK_JITTER = 0.25  # of HOME_LOOK_SEC, to either side
+HOME_LOOK_WINDOW_SEC = 3600.0  # so long after the home was found missing; then RENEW_SEC again
 SEND_WAIT_SEC = 10.0  # a send waits this long for a planned reconnect
 KEYS_STREAM = "KEYS"  # the owner's key list record's own stream (RT-6.55), consumer `<name>_keys`
 TRUST_STREAM = "TRUST"  # consumers.TrustStream: the carrier of the follow records (RT-6.54)
@@ -2704,6 +2709,9 @@ class NatsBus:
         self._home_grant = ""
         self._home_judged: tuple[int, int] | None = None
         self._home_known = asyncio.Event()
+        self._opened_at = 0.0  # when the connection was made (monotonic): its credential's age
+        self._looks_until = 0.0  # till when a missing home is looked for sooner; 0: not (any more)
+        self._client_ip = ""  # this host as the server's INFO last named it; never logged
         self.on_home_grant: Callable[[str], None] | None = None  # the verdict changed (the port)
         self._last_anchor: dict[str, str] = {}  # account -> the anchor of its last record that decoded
 
@@ -2864,7 +2872,9 @@ class NatsBus:
         nc = await connect_in_order(self._s, lambda servers, window: self._dial(servers, window, hooks))
         del hello
         self._nc = nc
+        self._opened_at = time.monotonic()  # not before: the login may have waited for its approval
         self._watch_read_loop(nc)
+        self._note_address(nc.client_ip)
         self._gaps.reset()
         self._stale.clear()
         self._cancel_gap_timer()  # this connection starts from `since`: the held-back gap is covered
@@ -3029,10 +3039,36 @@ class NatsBus:
             self._renew_task.cancel()
         self._renew_task = asyncio.create_task(self._renew_after())
 
+    def _renew_wait(self) -> float:
+        """How old this connection's credential gets: RENEW_SEC, or less while the own home is
+        missing and looked for (RT-6.10 step 8)."""
+        if time.monotonic() >= self._looks_until:
+            return self._renew_sec
+        spread = random.uniform(1 - HOME_LOOK_JITTER, 1 + HOME_LOOK_JITTER)
+        return min(self._renew_sec, HOME_LOOK_SEC * spread)
+
+    def _end_looks(self, why: str) -> None:
+        """RENEW_SEC again, for as long as the home stays missing."""
+        if self._looks_until:
+            log.info("nats bus: the missing home is not looked for sooner any more: %s", why)
+        self._looks_until = 0.0
+
+    def _note_address(self, ip: str | None) -> None:
+        """This host's address as the server sees it. Another one than before ends the looks: a host
+        that changes networks would else log in from both within minutes, which the login service's
+        theft watch may take for a copied login (RT-6.34). One the server does not name is no change."""
+        if not ip:
+            return
+        if self._client_ip and ip != self._client_ip:
+            self._end_looks("this host's network changed")
+        self._client_ip = ip
+
     async def _renew_after(self) -> None:
-        await asyncio.sleep(self._renew_sec)
+        wait = self._renew_wait()
+        await asyncio.sleep(max(0.0, self._opened_at + wait - time.monotonic()))
         if not self._stopping:
-            log.info("nats bus: renewing the connection before its credential expires")
+            log.info("nats bus: renewing the connection %s", "to see whether the home is granted"
+                     if wait < self._renew_sec else "before its credential expires")
             self._planned = True
             self._wake.set()
 
@@ -3085,6 +3121,7 @@ class NatsBus:
                         return
                     except Exception as exc:
                         failures += 1
+                        self._end_looks("a login or a connection failed")
                         login_failed = login_failure(exc)
                         wait = next(login_waits if login_failed else server_waits)
                         # The first tries are news; a long outage is not a warning a turn.
@@ -4641,6 +4678,9 @@ class NatsBus:
         and a home that is granted (again) gets the membership and the ask record at once."""
         self._home_grant = verdict
         self._ask_sent = self._ask_failed = self._hint_sent = None
+        self._looks_until = time.monotonic() + HOME_LOOK_WINDOW_SEC if verdict == HOME_MISSING else 0.0
+        if self._connected:  # else _open schedules it
+            self._schedule_renew()
         if verdict == HOME_GRANTED:
             self._member_now.set()
             self._ask_now.set()
