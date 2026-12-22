@@ -101,10 +101,13 @@ PROVEN = {
         # #1280 (0.131.0): natsbus connects to the console's internal address, then its external one
         # (`_dial` split out of `_open`, `connect_in_order`), which this walk reaches; no reader of a bridge record changed: the tags pass again;
         # #1330 (0.131.0): ownerkeys keeps one memory per installation (`_start`, `ownertakeover`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again;
+        # 0.131.0 (RT-6.50 step 8): natsbus takes a denied trust subject as it takes a denied goals one
+        # (`feed_refused`, `_tell_carrier`) and follow.py knows the denial (`carrier`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again; #1326 (0.132.0): no
         # CB_NATS_HOMES (`nats_homes_from_env` went, `configured_lobby` came, `botless_expected` changed),
         # which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "d249104b7141f25c348ac7a0351040efa59a432960956af54744363d25d3ebc8",
+        "9247b705a071c8657d5dcfb56acdacd5952978f691d318cdb1175d48f22bcf90",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
