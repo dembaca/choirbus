@@ -38,7 +38,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 from . import keystore, ownerpin, pinning, signedobj, trust
 from .signedobj import SignedObjectError
@@ -497,14 +497,20 @@ def _locked_memory(name: str, owner: str, rec: Record | None, now: int,
         entry, merges, early = _start(name, owners, owner, rec, now, info)
         if early is not None:
             return early
-    if merges and rec is not None and (rec.rp, rec.origin) == (entry["rp_id"], entry["origin"]) \
-            and (rec.iat, rec.seq) > (entry["newest_iat"], entry["newest_seq"]):
+    if merges and _news_for(rec, entry):
         entry, said = merge(entry, rec, now)
         for line in said:
             _note(line)
         owners[owner] = entry
         _persist(name, owners, owner)
     return _counting(name, owner, entry, rec, now, info)
+
+
+def _news_for(rec: Record | None, entry: Mapping[str, Any]) -> TypeGuard[Record]:
+    """Whether `rec` is of the entry's relying party and origin and newer than what it holds."""
+    if rec is None or (rec.rp, rec.origin) != (entry["rp_id"], entry["origin"]):
+        return False
+    return (rec.iat, rec.seq) > (entry["newest_iat"], entry["newest_seq"])
 
 
 Result = tuple[trust.State | None, dict[str, Any]]
@@ -587,12 +593,12 @@ def _sibling(name: str, owner: str, rec: Record | None) -> tuple[str, dict[str, 
     record cannot tell a moved issuer from a second installation (ADR-024)."""
     if rec is None:
         return None
-    best: tuple[str, dict[str, Any]] | None = None
-    for other, held in _held_elsewhere(name, owner):
-        if (held["rp_id"], held["origin"]) == (rec.rp, rec.origin) and (
-                best is None or (held["newest_iat"], held["newest_seq"]) > (best[1]["newest_iat"], best[1]["newest_seq"])):
-            best = (other, held)
-    return None if best is None else (best[0], copy.deepcopy(best[1]))
+    same = [(other, held) for other, held in _held_elsewhere(name, owner)
+            if (held["rp_id"], held["origin"]) == (rec.rp, rec.origin)]
+    if not same:
+        return None
+    other, held = max(same, key=lambda oh: (oh[1]["newest_iat"], oh[1]["newest_seq"]))
+    return other, copy.deepcopy(held)
 
 
 def _held_elsewhere(name: str, owner: str) -> Iterator[tuple[str, dict[str, Any]]]:

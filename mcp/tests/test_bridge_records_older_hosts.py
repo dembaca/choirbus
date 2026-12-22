@@ -102,7 +102,7 @@ PROVEN = {
         # (`_dial` split out of `_open`, `connect_in_order`), which this walk reaches; no reader of a bridge record changed: the tags pass again;
         # #1330 (0.131.0): ownerkeys keeps one memory per installation (`_legacy`, `_start`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
-        "f6e90d1a85a64b705e5cdfa8df311f11301dded54ca9d71047b959afaed96d57",
+        "e14dbf01460bca4a32dce89bae774329fc742f2e74c671d784bb408f5bc1f52a",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
