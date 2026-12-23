@@ -93,18 +93,22 @@ def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def read(text: object) -> dict[str, Any]:
-    """The arguments in an `input_preview`, or Unreadable: a strict reader, since what it would pass over
-    nobody would see. Its numbers keep how they were written, for `write`."""
+def _parsed(text: object) -> Any:
     if not isinstance(text, str):
         raise Unreadable("no text")
     try:
-        args = json.loads(text, object_pairs_hook=_object, parse_int=_int, parse_float=_float,
+        return json.loads(text, object_pairs_hook=_object, parse_int=_int, parse_float=_float,
                           parse_constant=_constant)
     except Unreadable:
         raise
     except (ValueError, RecursionError):
         raise Unreadable("no JSON") from None
+
+
+def read(text: object) -> dict[str, Any]:
+    """The arguments in an `input_preview`, or Unreadable: a strict reader, since what it would pass over
+    nobody would see. Its numbers keep how they were written, for `write`."""
+    args = _parsed(text)
     if not isinstance(args, dict):
         raise Unreadable("no object")
     if _too_deep(args):

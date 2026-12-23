@@ -43,31 +43,35 @@ _SAMPLES = sorted({name.replace("*", stem) for name in permission.CREDENTIAL_NAM
 
 
 def names_credentials(command: str) -> bool:
-    """Whether a word of the command names a file of permission.py's lists, or may."""
-    if _ENCODED.search(command):
-        return True
+    """Whether a word of the command names a file of permission.py's lists, or may. ValueError when it cannot
+    be judged."""
+    words = {word for text in _readings(command) for word in (*_words(text), *_bare_words(text))}
+    paths = {part for word, _ in words for part in _parts(word)}
+    wild = {part for word, finds in words if finds for part in _parts(word)}
+    return any(map(_wildcard_names, paths)) or _any_file(paths) or any(map(_wildcard_finds, wild))
+
+
+def _readings(command: str) -> set[str]:
+    """The command as written, with the variables put in, and with all of them taken out."""
     texts = {command, os.path.expandvars(command), _VARIABLE.sub("", command)}
-    if sum(map(len, texts)) > WORDS_MAX:
-        return True
-    words = {word for text in texts for word in _words(text)}
-    plain = {part for word, _ in words for part in _parts(word)}
-    loose = {part for word, wild in words if wild for part in _parts(word) if _WILD.search(part)}
-    return (any(map(_wildcard_names, plain)) or any(map(permission._credential_file, plain))
-            or any(map(_wildcard_finds, loose)))
+    if _ENCODED.search(command) or sum(map(len, texts)) > WORDS_MAX:
+        raise ValueError("no command to judge by its words")
+    return texts
 
 
 def _words(text: str) -> Iterator[tuple[str, bool]]:
-    """Each word without its quotes, and whether the shell itself would put files in for a wildcard in it.
-    Then the text's words once more as if there were no quotes, for quotes that do not pair up and for a
-    command inside them."""
+    """Each word without its quotes, and whether the shell itself would put files in for a wildcard in it."""
     for raw in _WORD.findall(text):
         bare = _IN_QUOTES.sub("", raw)
         word = _QUOTES.sub(lambda m: next(g for g in m.groups() if g is not None), raw)
-        for one in _braces(word) if _BRACE.search(bare) else [word]:
-            yield one, bool(_WILD.search(bare))
-    for loose in (text, _JOINED.sub("", text)):
-        for word in re.sub(r"[\"'\\]", "", loose).split():
-            yield word, False
+        finds = bool(_WILD.search(bare))
+        yield from ((one, finds) for one in (_braces(word) if _BRACE.search(bare) else [word]))
+
+
+def _bare_words(text: str) -> list[tuple[str, bool]]:
+    """The words as if there were no quotes: for quotes that do not pair up and a command inside them."""
+    unquoted = (re.sub(r"[\"'\\]", "", one) for one in (text, _JOINED.sub("", text)))
+    return [(word, False) for one in unquoted for word in one.split()]
 
 
 def _braces(word: str) -> list[str]:
@@ -104,6 +108,8 @@ def _named_by(part: str) -> bool:
 
 def _wildcard_finds(word: str) -> bool:
     """Whether a wildcard finds such a file on this host now. In more than one folder it is not looked for: yes."""
+    if not _WILD.search(word):
+        return False
     if "**" in word or len([p for p in word.split("/") if _WILD.search(p)]) > 1:
         return True
     found = glob.glob(os.path.join(session_file.project_dir(), os.path.expanduser(word)))

@@ -4,6 +4,7 @@ request made here is held to the contract's own strict reader (test_permission_p
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import os
@@ -404,12 +405,12 @@ def test_no_line_of_the_host_holds_the_call_the_description_or_the_salt(
     caplog.set_level(logging.DEBUG)
     marker = "tulip"
     seen = []
-    for preview in (f'{{"{marker}": NaN}}', f'{{"{marker}": 1, "{marker}": 2}}', f'{{"command": "{marker}', f'{{"command": "{marker} \\ud800"}}',
-                    f'{{"command": "cat {marker}/.env"}}', f'{{"command": "echo {marker} {"{a,b}" * 9}"}}', f'{{"command": "{marker}"}}'):
-        for description in (marker, f"{marker} password: x", f"{marker} \ud800"):
-            made = make("Bash", preview, description)
-            _payload, short = promptoffer.request(BASE | {"text": "漢" * 21800}, made)
-            seen += [made, short]
+    previews = (f'{{"{marker}": NaN}}', f'{{"{marker}": 1, "{marker}": 2}}', f'{{"command": "{marker}',
+                f'{{"command": "{marker} \\ud800"}}', f'{{"command": "cat {marker}/.env"}}',
+                f'{{"command": "echo {marker} {"{a,b}" * 9}"}}', f'{{"command": "{marker}"}}')
+    for preview, description in itertools.product(previews, (marker, f"{marker} password: x", f"{marker} \ud800")):
+        made = make("Bash", preview, description)
+        seen += [made, promptoffer.request(BASE | {"text": "漢" * 21800}, made)[1]]
 
     def fails(command: str) -> bool:
         raise ValueError(command)
@@ -418,5 +419,5 @@ def test_no_line_of_the_host_holds_the_call_the_description_or_the_salt(
     seen.append(make("Bash", {"command": marker}, marker))
     said = caplog.text + "".join(map(repr, seen)) + "".join(r for m in seen for r in m.reasons)
     assert "permission check failed: ValueError" in said and marker not in said
-    for m in seen:
-        assert repr(m.salt) not in said and m.salt.hex() not in said and signedobj.b64u(m.salt) not in said
+    salts = {form for m in seen for form in (repr(m.salt), m.salt.hex(), signedobj.b64u(m.salt))}
+    assert not [form for form in salts if form in said]
