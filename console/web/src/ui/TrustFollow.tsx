@@ -84,9 +84,6 @@ export function followLook(s: SavedFollow | undefined, ownerAnchor: string | und
   return { value: "Coordinator", until: day }
 }
 
-export const FOLLOW_NOTE = "Counts only on hosts that hold your keys (the list on \"Your Passkeys\", or CB_OWNER_PIN where it is set), and each host checks the record itself: "
-  + "this page shows what you signed in this browser, not what a host holds. A followed crown gives your agents tasks in your name, never an approval. "
-  + "A record lasts 90 days: save again to renew it."
 export const REPO_NOTE = "The repo pattern is compared with the whole git remote as host/path (github.com/acme/* for every repo of acme, github.com/acme/app for one); * stands for any run of characters. A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
 
 /** The button's word: with the switch off, saving signs the record that ends the follow, and says so. */
@@ -175,15 +172,15 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
   return (
     <div className="homes-setting">
       <label className="homes-create__check">
-        <input type="checkbox" role="switch" aria-label={`Follow the crown of ${h}`} checked={c.on} onChange={(e) => { set({ on: e.target.checked }) }} />
-        Follow the crown: its tasks are tasks for my agents here, in my name
+        <input type="checkbox" role="switch" aria-label={`Accept tasks from the coordinator of ${h}`} checked={c.on} onChange={(e) => { set({ on: e.target.checked }) }} />
+        Accept tasks from the coordinator
       </label>
       {c.on && (
         <fieldset className="homes-follow">
           <legend>Conditions</legend>
           <div className="homes-create">
-            <Field label="Whose crown">
-              <select aria-label={`Whose crown in ${h}`} value={c.whose} onChange={(e) => { set({ whose: e.target.value === "any" ? "any" : "owner" }) }}>
+            <Field label="Whose coordinator">
+              <select aria-label={`Whose coordinator in ${h}`} value={c.whose} onChange={(e) => { set({ whose: e.target.value === "any" ? "any" : "owner" }) }}>
                 <option value="owner">{ownerName} (the owner now)</option>
                 <option value="any">Home owner (whoever it is)</option>
               </select>
@@ -192,13 +189,12 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
               <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />Sandboxed only
             </label>
             <Field label="Repo (pattern on the git remote, optional)">
-              <input type="text" maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
+              <input type="text" title={REPO_NOTE} maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
             </Field>
             <Field label="Hosts (names, optional: all)">
               <input type="text" aria-label={`Hosts for ${h}`} placeholder="all hosts" value={c.hosts} onChange={(e) => { set({ hosts: e.target.value }) }} />
             </Field>
           </div>
-          <p className="homes-note">{REPO_NOTE}</p>
         </fieldset>
       )}
       <div className="homes-create">
@@ -376,7 +372,6 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
         <EndedNotice key={m.name} home={m.name} owner={names[m.owner] ?? "the new owner"}
           onFollow={() => { show(m, m.name) }} onLeave={() => { leave(m) }} />
       ))}
-      {can && <p className="homes-note homes-card__note">{FOLLOW_NOTE}</p>}
       <ul className="homes-list">
         {member.map((m) => (
           <MemberRow key={m.name} m={m} owner={names[m.owner] ?? "unknown"} stated={can ? agentsText(agents, m.name) : null}

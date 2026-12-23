@@ -51,6 +51,7 @@
 }
 .home-row__main[data-cols] .home-row__acts { grid-column: -2 / -1; justify-content: flex-end; }
 .home-row__cell--wide { grid-column: 2 / -2; }
+.home-row__main[data-cols] > .home-row__note { grid-column: 1 / -1; }
 .homes .homes-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; }
 @media (max-width: 860px) {
   .home-row__main[data-cols] { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }

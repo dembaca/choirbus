@@ -370,10 +370,10 @@ describe("Coordination Settings and Debug", () => {
 
   it("shows the current settings, who set them and when", () => {
     const html = both(home({ agents: set }))
-    expect(html).toContain("Ask mode: Coordinator first (set by andreas.dembach 2026-12-08T09:00:00Z)")
-    expect(html).toContain("Accept tasks from: 👑 of ops until 2026-12-20, ship it (set by dion 2026-12-08T09:05:00Z)")
-    expect(html).toContain("Debug: wake, asks until 2026-12-08T10:00:00Z (set by dion")
-    expect(html).toContain("End mandate")
+    expect(html).toContain('Ask mode: Coordinator first (<span title="2026-12-08T09:00:00Z">set by andreas.dembach 2026-12-08</span>)')
+    expect(html).toContain('Accept tasks from: 👑 of ops until 2026-12-20, ship it (<span title="2026-12-08T09:05:00Z">set by dion 2026-12-08</span>)')
+    expect(html).toContain('Debug: wake, asks until 2026-12-08T10:00:00Z (<span title="2026-12-08T09:00:00Z">set by dion 2026-12-08</span>)')
+    expect(html).not.toContain("End mandate")
     expect(html).not.toContain("<details open")               // Debug is folded until asked for
   })
   it("shows no debug once it has run out, and nothing set for a bare home", () => {
@@ -382,7 +382,6 @@ describe("Coordination Settings and Debug", () => {
     const bare = both(home())
     expect(bare).toContain("Ask mode: not set")
     expect(bare).toContain("Accept tasks from: Coordinator")
-    expect(bare).not.toContain("End mandate")
   })
   it("posts each save", () => {
     const r = run(home({ agents: set }), { mode: "direct", mHome: " web ", until: "2027-01-01", note: " n ", cats: ["crown"], forSec: 14400 })
@@ -405,12 +404,14 @@ describe("Coordination Settings and Debug", () => {
     expect(m.sent).toEqual([{ act: "agents", home: "alpha", mandate: { home: "ops" } }])
   })
   it("ends the mandate and switches debug off with null", () => {
-    const r = run(home({ agents: set }))
-    r.click("End the mandate of alpha"); r.click("Switch debug off in alpha")
+    const r = run(home({ agents: set }), { mHome: "" })
+    r.click("Save the mandate of alpha"); r.click("Switch debug off in alpha")
     expect(r.sent).toEqual([
       { act: "agents", home: "alpha", mandate: null },
       { act: "agents", home: "alpha", debug: null },
     ])
+    // nothing to end where no mandate stands: "Save" waits for a home
+    expect(button(run(home(), { mHome: "" }).tree, "Save the mandate of alpha").props.disabled).toBe(true)
   })
   it("offers this home's coordinator, then the person's homes and those they belong to, never a retired one (\"Tasks from\")", () => {
     const data = { owned: [home(), home({ name: "beta" }), home({ name: "gone", retired: { by: "a", at: "t" } } as Partial<HomeRecord>)],
@@ -418,7 +419,6 @@ describe("Coordination Settings and Debug", () => {
     expect(taskHomes(data, "alpha")).toEqual({ own: ["beta"], member: ["acme"] })
     const html = renderToStaticMarkup(<CoordinationSettings home={home()} onAct={noop} homes={taskHomes(data, "alpha")} />)
     expect(html).toMatch(/This home&#x27;s coordinator.*label="Your homes".*Coordinator of beta.*label="Homes you belong to".*Coordinator of acme/)
-    expect(html).not.toContain("End mandate")
     // a home the record names that neither list holds still shows as picked
     expect(renderToStaticMarkup(<CoordinationSettings home={home({ agents: set })} onAct={noop} />)).toContain('<option value="ops" selected="">Coordinator of ops</option>')
   })
@@ -464,7 +464,8 @@ describe("the home's Mattermost channel (#1192, RT-6.50 step 12, RT-6.42 step 3)
   it("shows the line in the home's row", () => {
     const tree = <HomeRow home={home({ bindings: { mattermost: "main" } })} names={names} open={false} onEdit={noop} onAct={noop}
       confirm={() => true} chat={{ state: "not_in", why: "not_in_team" }} />
-    expect(renderToStaticMarkup(tree)).toContain("You are not in the Mattermost channel yet")
+    // below the row's cells, over its full width
+    expect(renderToStaticMarkup(tree)).toMatch(/Tasks from.*<\/button><\/div><span class="home-row__note home-row__note--warn" role="status">You are not in the Mattermost channel yet/)
   })
 })
 

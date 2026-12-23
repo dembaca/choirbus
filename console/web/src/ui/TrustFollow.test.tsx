@@ -6,7 +6,7 @@ import { TrustRefused } from "../api/types"
 import { loads, parse, unb64u } from "../trust/signedobj"
 import type { Operator } from "../api/types"
 import {
-  FOLLOW_DEFAULT, FOLLOW_NOTE, followEnded, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followLook, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
+  FOLLOW_DEFAULT, followEnded, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followLook, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
 } from "./TrustFollow"
 
 vi.mock("../trust/passkey", async (orig) => ({
@@ -85,10 +85,10 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     saveFollow("ann", "projekt-x", { ...FOLLOW_DEFAULT, on: true, until: Math.floor(Date.now() / 1000) + 86400, owner: "alice" })
     const html = renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-alice": "alice" }}
       member={[HOME, { name: "quiet", owner: "sub-bob", state: "halted" }]} />)
-    for (const t of ["Homes of other people", "Owner alice", ">Coordinator<", ">until ", ">Off<", "Edit projekt-x", "never an approval"]) {
+    for (const t of ["Homes of other people", "Owner alice", ">Coordinator<", ">until ", ">Off<", "Edit projekt-x"]) {
       expect(html).toContain(t)
     }
-    expect(html).toContain(FOLLOW_NOTE.slice(0, 40))
+    expect(html).not.toContain("never an approval") // the note stands in the docs (RT-6.54), not on the page
     // without a login's anchor the rows are the list only: nothing to sign with
     const plain = renderToStaticMarkup(<OtherHomes api={mockApi()} me={{ ...me, anchor: undefined }} names={{}} member={[HOME]} />)
     expect(plain).not.toContain("<button")
@@ -161,7 +161,6 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     storage()
     const down = { ...mockApi(), keysList: vi.fn(async () => { throw new Error("down") }) }
     expect((await readFollowSigner(down, "ann", "page.example")).why).toBe(LIST_UNREAD)
-    expect(FOLLOW_NOTE).not.toContain("choirbus-trust")
   })
 
   it("keeps nothing when the gesture is cancelled or the send is refused", async () => {
