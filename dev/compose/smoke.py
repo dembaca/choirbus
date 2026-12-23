@@ -2449,13 +2449,10 @@ class _Signed:
             return "", {}
         return ident, post or {}
 
-    async def thumbs_up(self, user: str, ask: str, post: dict) -> dict:
-        """`user`'s 👍 on the copy, a new one also where theirs stands already; the event the agent gets."""
-        uid = mm("GET", f"/users/username/{user}")["id"]
-        if any(r["user_id"] == uid for r in mm("GET", f"/posts/{post['id']}/reactions") or []):
-            mm("DELETE", f"/users/{uid}/posts/{post['id']}/reactions/+1", token=person_token(user))
-            await asyncio.sleep(3)
-        _react(user, post["id"], "+1")
+    async def thumbs_up(self, user: str, ask: str, post: dict, emoji: str = "+1") -> dict:
+        """`user`'s yes on the copy; the event the agent gets. The host tells one emoji of one person on an ask
+        once, also when it was taken back and given again: a second yes needs the other emoji (RT-6.11)."""
+        _react(user, post["id"], emoji)
         return await events_until(self.a, lambda e: e.get("kind") == "reaction" and e.get("ask") == ask) or {}
 
     def refused(self, ev: dict, what: str, hint: str = "") -> None:
@@ -2482,7 +2479,7 @@ async def _row22_all_then_host(s: _Signed) -> int:
     s.refused(await s.thumbs_up(SIGNER, ask, post), "no setting signed")
     iat = await s.set_level("host")
     if iat:
-        s.refused(await s.thumbs_up(SIGNER, ask, post), "the same ask after the level is host")
+        s.refused(await s.thumbs_up(SIGNER, ask, post, "white_check_mark"), "the same ask after the level is host")
     await s.a.call("resolve_ask", post_id=ask)
     return iat
 
