@@ -929,7 +929,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1304 merged with dev after #1312 (0.132.0): both texts.
 # #1424 (0.132.0): SKILL.md and ask_human's docstring name a stop among the actions that make an approval (RT-6.25 step 1).
 # #1354 (0.132.0): SKILL.md: `mirror_refused` also comes as a later event (RT-6.47 step 13).
-_MODEL_TEXT_SHA256 = "c17e84568a0cb0ae0af7b0add3ec42650ee7741b741b1362a9983102e1d2f81d"
+# #1422 (0.132.0): hooks.json: /resume and /branch hand over the new id with the first prompt (RT-6.60).
+_MODEL_TEXT_SHA256 = "de75f29f7ef9fe055a67ad0355ac072e82a6d1b4f9d7dd23e63dff6a4e9fd147"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
