@@ -8,7 +8,7 @@ vi.mock("../trust/passkey", () => ({
 import { loads, unb64u, OWNER_KEY_LIFE, type Json } from "../trust/signedobj"
 import { mockApi } from "../api/mock"
 import { KeysRefused } from "../api/types"
-import { envelopeFor, FRESH_TEXT, isMovable, keysFailure, YourKeys } from "./YourKeys"
+import { CONSOLE_ONLY_TEXT, envelopeFor, FRESH_TEXT, isMovable, keysFailure, YourKeys } from "./YourKeys"
 
 const FRESH = { cred: "Zmw", pub: "cHVi", alg: "ES256" as const, label: "phone" }
 const LISTED = { credential_id: "b2xk", alg: "ES256" as const, public_key: "cHVi", label: "laptop", added: 1 }
@@ -18,11 +18,15 @@ const parts = (b64: string) => {
 }
 
 describe("RT-6.55 Your Passkeys", () => {
-  it("renders the page with only the way to add a passkey, and no explanatory line", () => {
+  it("renders the page with only the way to add a passkey, and says what a key changes", () => {
     const html = renderToStaticMarkup(<YourKeys api={mockApi()} anchor="ann" />)
     expect(html).toContain("Your Passkeys")
     expect(html).toContain("Add passkey")
-    expect(html).not.toContain("<p")
+    // a key on the list: a host takes only signed answers (RT-6.55)
+    expect(CONSOLE_ONLY_TEXT).toContain("given here in the console are signed")
+    expect(CONSOLE_ONLY_TEXT).toContain("no longer approves anything")
+    expect(html).toContain("no longer approves anything")
+    expect(html.match(/<p/g)).toHaveLength(1) // that line alone
     expect(html).not.toContain("CB_OWNER_PIN") // without a key no pin line
   })
 

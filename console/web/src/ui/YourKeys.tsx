@@ -25,6 +25,10 @@ export const isMovable = (stored: { cred: string } | null, view: KeysView | null
 const short = (id: string): string => (id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id)
 const day = (t: number): string => (t > 0 ? new Date(t * 1000).toISOString().slice(0, 10) : "")
 
+/** What a key on the list changes (dembaca, 2026-12-21; before that 2026-12-18): a host that reads the list then
+ * takes only signed answers. */
+export const CONSOLE_ONLY_TEXT = "Once you have added a passkey, your answers given here in the console are signed "
+  + "and count as authoritative in your name; a 👍 or a reply in Mattermost no longer approves anything."
 /** In place of the add button while the login is older than 10 minutes: adding or removing a key needs a fresh one. */
 export const FRESH_TEXT = "Adding or removing a key needs a recent sign-in (within the last 10 minutes)."
 
@@ -133,6 +137,7 @@ export function YourKeys({ api, anchor, freshLogin, loginStale = false, onView }
   }
   return (
     <Step title="Your Passkeys">
+      <p className="homes-note keys-console-only" role="note">{CONSOLE_ONLY_TEXT}</p>
       <div className="keys-box">
         <KeyRows keys={keys} onRemove={remove} stale={stale} />
         {stale
