@@ -186,6 +186,22 @@ def test_nats_a_late_channel_record_is_told_while_the_start_tries_again() -> Non
     assert row["stage"] == "nats" and "the session keeps trying" in row["step"]
 
 
+def test_nats_a_refused_login_is_named_as_the_cause_until_a_connect_succeeds() -> None:
+    """#1316: with the connect refused by NATS the late record is not the cause; without, it is told again."""
+    from choirbus import nats_port
+
+    late = nats_port._RecordLate("the channel record has not come")
+    nats_port._tell_retry(late, refused=True)
+    row = _rows()[0]
+    assert "NATS refused this session's login" in row["why"] and "channel record" not in row["why"]
+    assert "30 min by default" in row["step"] and "new approval does not help" in row["step"]
+    assert "you have no access yet" in row["step"] and "or your operator" in row["step"]
+    assert len(row["step"]) < startstage.MAX_TEXT  # nothing cut off
+    startstage.clear("nats")
+    nats_port._tell_retry(late, refused=False)
+    assert "has not come" in _rows()[0]["why"]
+
+
 def test_the_served_settings_are_in_the_process_before_the_login_reads_them(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.48 step 8, #825 (the suspicion: the login read its settings before the console's served

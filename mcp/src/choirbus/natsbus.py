@@ -251,6 +251,14 @@ def login_failure(exc: Exception) -> bool:
             or bool(_REFUSED_CREDENTIAL.search(str(exc))))
 
 
+def nats_refused(exc: Exception) -> bool:
+    """Whether NATS itself refused the CONNECT's credential (#1316), not one of the host's own
+    login errors, which say their reason themselves. NATS gives no further reason."""
+    if isinstance(exc, ConnectBoth):
+        return nats_refused(exc.first) and nats_refused(exc.second)
+    return not isinstance(exc, LoginError) and login_failure(exc)
+
+
 def reconnect_waits(jitter: Callable[[], float] | None = None, *,
                     cap: float = RECONNECT_MAX_SEC) -> Iterator[float]:
     """The wait before each reconnect attempt (RT-6.36 step 2): one second, doubling to
@@ -2618,6 +2626,7 @@ class NatsBus:
         self._connected = False
         self._stopping = False
         self._fatal: NatsBusError | None = None
+        self.login_refused = False  # NATS refused the last connect's credential (#1316)
         self._wake = asyncio.Event()
         self._ready = asyncio.Event()  # cleared during a planned reconnect: sends wait for it
         self._ready.set()
@@ -2880,6 +2889,7 @@ class NatsBus:
         except Exception as exc:
             # A first connect that fails is no end: the supervisor connects again with backoff
             # (a send raises "not connected" until it has).
+            self.login_refused = nats_refused(exc)
             log.warning("nats bus: first connect failed, retrying: %s", connect_reason(exc))
             retry = True
         self._loop = asyncio.get_running_loop()
@@ -3006,6 +3016,7 @@ class NatsBus:
             self._nc = None
             raise
         self._connected = True
+        self.login_refused = False
         self._lost = False  # logged in and subscribed: the next hello says lost only after a new loss
         self._stood = True
         self._member_now.set()  # announce the memberships again on this connection
@@ -3217,6 +3228,7 @@ class NatsBus:
                         return
                     except Exception as exc:
                         failures += 1
+                        self.login_refused = nats_refused(exc)
                         self._end_looks("a login or a connection failed")
                         login_failed = login_failure(exc)
                         wait = next(login_waits if login_failed else server_waits)
