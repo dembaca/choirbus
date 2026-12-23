@@ -3165,8 +3165,17 @@ anchors stay and have to be named, not denied.
      "trust", "settings", as in "the release keys" or "a key question") lift
      nothing on their own; the agent's declared class and action decide there.
    - **A lift carries its action.** The word that lifted names the action (the
-     floor's "merge" is the action `merge`, "install" is `install`). The
-     object and scope stay the agent's.
+     floor's "merge" is the action `merge`, "install" is `install`). A word
+     that asks for an act names the action before one that only holds its name
+     ("delete the merged branch" is a `delete`, since 0.132.0). The object and
+     scope stay the agent's.
+   - **Within `effect`, a declared `write` or `run` gives way** to another
+     action the ask names (since 0.132.0, #1379): of 242 real asks for another
+     action, 223 would have kept a declared `write`, so a person would have
+     signed a write for a merge; with the rule 6 do. A specific declared action stays (RT-6.11
+     step 9). Whatever the server set in place of the declared class or
+     action, the person reads it in the ask before answering, and so they do
+     a delete the ask asks for beside its one typed action.
    - **A permission prompt is classed by its tool and input.** A prompt for a
      tool the owner listed at the host as a write outside (a comment in an
      issue tracker, say) is `effect`. Every other prompt is `host`: a shell
@@ -9298,8 +9307,9 @@ narrower than `view-users` reads a group's members.
    who is also in `Members` keeps the home.
 10. **Leaving the Mattermost channel:** for now the bridge removes nobody, as under ADR-016. A person who left
     the group, or was removed from the members, keeps reading the channel's mirror until someone removes them
-    by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) names them as no
-    longer members, so the owner sees it. Removing the bridge's own group additions is a later decision of its
+    by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) is to name them as no
+    longer members, so the owner sees it; not built yet (#1429): today the report names only who is missing
+    from the channel (`Added`, `Missing`). Removing the bridge's own group additions is a later decision of its
     own: it needs the bridge to note whom it added through which group, and to never remove on a failed or
     empty read.
 11. **The groups are a record of their own, `homegroups.<home>`**, in `KV_BUS_DIRECTORY`: the home's name, its
