@@ -3351,7 +3351,7 @@ class NatsPort:
             if not self._keys.take(("post", m.mm)):
                 return
             self._replay_saw(("post", m.mm))
-            self._judge(("post", m.mm), ev.anchor)
+            self._judge(("post", m.mm), ev.anchor, lift=not ev.replayed)  # a late one as the replay's (#1363)
             self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
             self._people_post_at[ch] = max(self._people_post_at.get(ch, 0), ms)
             post = self.with_links(self._person_post(ev, cid))
@@ -3363,7 +3363,7 @@ class NatsPort:
                 self._person_replies[post.id] = post
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
-            self._tell_person(PostEvent(post=post, channel_type=None, edited=False))
+            self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed))
             return
         self._on_person_reaction(ev, cid)
 
@@ -3387,16 +3387,18 @@ class NatsPort:
                 self._reacts.get(seq, {}).pop((m.emoji, uid), None)
             return
         # Judged under the Mattermost id and, for a NATS post, the id the reads give it.
-        self._judge(("reaction", m.mm, m.emoji, ev.anchor), ev.anchor)
+        self._judge(("reaction", m.mm, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
         if seq is None:
-            self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=m.mm, emoji_name=m.emoji, create_at=ms), cid))
+            self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=m.mm, emoji_name=m.emoji, create_at=ms), cid,
+                                            replayed=ev.replayed))
             return
         target = post_id(ch, seq)
-        self._judge(("reaction", target, m.emoji, ev.anchor), ev.anchor)
+        self._judge(("reaction", target, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
         if not self._chat_answer_new(ch, seq, m.emoji, ev.anchor):
             return
         self._keep_reaction(ch, seq, m.emoji, uid, ms)
-        self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid))
+        self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid,
+                                        replayed=ev.replayed))
 
     def _keep_reaction(self, ch: str, seq: int, emoji: str, uid: str, ms: int) -> None:
         """A person's reaction on the NATS post `seq` of `ch`, kept for the reads only with its post."""
