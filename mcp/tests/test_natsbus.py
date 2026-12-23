@@ -3549,6 +3549,15 @@ def test_connect_reason_names_a_connect_over_the_control_line_and_keeps_a_nats_e
     assert natsbus.connect_reason(nats.errors.TimeoutError()) == "TimeoutError"  # a subclass: its type
 
 
+def test_a_nats_error_is_redacted_before_it_is_capped() -> None:
+    """#1447 review: a secret across the 200-character cap is redacted whole, not cut so that its
+    first part no longer looks like one and goes into the log."""
+    jwt = "eyJhbGciOiJSUzI1NiJ9." + "eyJzdWIiOiJhbGljZSJ9" * 3 + "." + "c2lnbmF0dXJl" * 4
+    text = ("nats: '" + "word " * 60)[:184] + jwt + "'"  # the cap keeps its first 16 characters
+    said = natsbus.connect_reason(nats.errors.Error(text))
+    assert len(said) <= 200 and jwt[:16] not in said and "[redacte" in said
+
+
 async def test_a_connect_over_the_control_line_is_tried_again_rarely_and_logged_once(
         monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     """#1447, RT-6.36 step 2: the same CONNECT is not sent again every 5 s. Each try waits the long
