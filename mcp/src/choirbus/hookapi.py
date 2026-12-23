@@ -739,11 +739,12 @@ class HookAPI:
             life.take_up()
         elif state in PRESENCE:
             life.turn(state == "working")  # before the slot: a turn begins or ends
-        if route not in _HEAVY_ROUTES:
-            reply = await route(client, query, payload)
-        else:
-            async with self._heavy:  # each makes several Mattermost calls: a few at a time
+        with owners.no_wait():  # #1420: a hook's call is over after 3 s
+            if route not in _HEAVY_ROUTES:
                 reply = await route(client, query, payload)
+            else:
+                async with self._heavy:  # each makes several Mattermost calls: a few at a time
+                    reply = await route(client, query, payload)
         status, answer = reply
         if status == 200 and (answer.get("wake") if route is wake else
                               answer.get("count", 0) > 0 if route is pending else
@@ -756,7 +757,8 @@ class HookAPI:
         """One check of a long poll: the inbox connected first (it is the one
         that rings the next), then wake() in its slot."""
         await _inbox_open()
-        return await self._run(wake, client, query, payload)
+        with owners.no_wait():
+            return await self._run(wake, client, query, payload)
 
     async def _long_poll(self, client: ChatPort, query: Mapping[str, str],
                          payload: Mapping[str, Any], reader: asyncio.StreamReader) -> Reply:

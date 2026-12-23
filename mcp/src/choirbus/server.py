@@ -4693,6 +4693,7 @@ async def _follow_marks(client: ChatPort, foreign: list[Post], out: dict[str, di
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
     client = _get_client()
     posts = [e.post for e in events if e.kind not in OWN_EVENTS]
+    await owners.settle_posts(client, posts)  # RT-6.16 step 1, #1420
     trusted = await client.trusted_humans() if posts else {}
     agents: set[str] = set()
     try:

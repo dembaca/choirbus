@@ -2823,6 +2823,7 @@ class NatsBus:
         self._states_refused_until = 0.0  # #1295: no ask state publish before this after a refusal
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
+        self._synced_at = 0.0  # time.monotonic() when it last turned True (#1420)
         self._presence_read = False  # True once the stored presence stream was read (a new session says so in its hello)
         self._memberships: list[str] = []  # channels this bus announces its membership of
         self._member_task: asyncio.Task[None] | None = None
@@ -4084,6 +4085,15 @@ class NatsBus:
         and claims are read; False again at each (re)connect."""
         return self._synced
 
+    def _note_synced(self) -> None:
+        if not self._synced:
+            self._synced_at = time.monotonic()
+        self._synced = True
+
+    def synced_for(self) -> float | None:
+        """Seconds since `synced` turned True, None while it is not."""
+        return time.monotonic() - self._synced_at if self._synced else None
+
     def claimed(self, channel: str, agent: str) -> bool:
         """Whether the agent holds a crown claim in the channel (not its membership)."""
         return agent in self._claims.get(channel, {})
@@ -5088,7 +5098,7 @@ class NatsBus:
             self._synced = False  # until a delivery with pending 0: the replay is not read yet
         self._presence_cseq = ack.consumer_seq
         if ack.pending == 0:
-            self._synced = True
+            self._note_synced()
             self._presence_read = True
         t = msg.subject.split(".")
         p = self._s.presence
