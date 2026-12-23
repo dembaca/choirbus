@@ -254,6 +254,40 @@ function liveParts(home: MemberHome, approvals?: (home: string) => MemberParts):
   return home.state === "retired" ? undefined : approvals?.(home.name)
 }
 
+/** A home of another person, laid out like an own one: the cell of its signed approvals in the row, its
+ * settings under it. `signer` is null where nothing can be signed: no follow line, no "Crown". */
+function MemberRow({ m, owner, now, signer, stated, parts, saved, open, onToggle, onAddAgent, onSaved }: {
+  m: MemberHome; owner: string; now: number; signer: { api: ConsoleApi; anchor: string } | null
+  stated: string | null; parts?: MemberParts; saved?: SavedFollow; open: boolean
+  onToggle: () => void; onAddAgent?: (home: string) => void; onSaved: (s: SavedFollow) => void
+}) {
+  return (
+    <li className={`home-row${open ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
+      <div className="home-row__main">
+        <div className="home-row__id">
+          <span className="home__name">{m.name}</span>
+          <span className="home-row__sub">
+            <span>Owner {owner}</span>
+            {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
+            {signer && <span>{followText(saved, m.owner_anchor, now)}</span>}
+          </span>
+        </div>
+        {parts?.cell}
+        <div className="home-row__acts">
+          <AddHere home={m} onAddAgent={onAddAgent} />
+          {signer && <button type="button" aria-expanded={open} aria-label={`Follow settings of ${m.name}`} onClick={onToggle}>Crown</button>}
+          {parts?.edit}
+        </div>
+      </div>
+      {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
+      {parts?.section}
+      {signer && open && (
+        <FollowForm api={signer.api} anchor={signer.anchor} home={m} ownerName={owner} saved={saved} onSaved={onSaved} />
+      )}
+    </li>
+  )
+}
+
 function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, approvals }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
@@ -290,38 +324,12 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
       })}
       {can && <p className="homes-note homes-card__note">{FOLLOW_NOTE}</p>}
       <ul className="homes-list">
-        {member.map((m) => {
-          const owner = names[m.owner] ?? "unknown"
-          const stated = can ? agentsText(agents, m.name) : null
-          const parts = liveParts(m, approvals)
-          return (
-            <li key={m.name} className={`home-row${open === m.name ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
-              <div className="home-row__main">
-                <div className="home-row__id">
-                  <span className="home__name">{m.name}</span>
-                  <span className="home-row__sub">
-                    <span>Owner {owner}</span>
-                    {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
-                    {can && <span>{followText(saved[m.name], m.owner_anchor, sec)}</span>}
-                  </span>
-                </div>
-                {parts?.cell}
-                <div className="home-row__acts">
-                  <AddHere home={m} onAddAgent={onAddAgent} />
-                  {can && <button type="button" aria-expanded={open === m.name} aria-label={`Follow settings of ${m.name}`}
-                    onClick={() => { setOpen(open === m.name ? null : m.name) }}>Crown</button>}
-                  {parts?.edit}
-                </div>
-              </div>
-              {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
-              {parts?.section}
-              {can && open === m.name && (
-                <FollowForm api={api} anchor={anchor} home={m} ownerName={owner} saved={saved[m.name]}
-                  onSaved={(s) => { setSaved((was) => ({ ...was, [m.name]: s })) }} />
-              )}
-            </li>
-          )
-        })}
+        {member.map((m) => (
+          <MemberRow key={m.name} m={m} owner={names[m.owner] ?? "unknown"} now={sec} signer={can ? { api, anchor } : null}
+            stated={can ? agentsText(agents, m.name) : null} parts={liveParts(m, approvals)} saved={saved[m.name]}
+            open={open === m.name} onToggle={() => { setOpen(open === m.name ? null : m.name) }} onAddAgent={onAddAgent}
+            onSaved={(s) => { setSaved((was) => ({ ...was, [m.name]: s })) }} />
+        ))}
       </ul>
     </section>
   )
