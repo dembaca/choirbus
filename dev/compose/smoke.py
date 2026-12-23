@@ -204,9 +204,6 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "CB_AGENT_HOMES": f"{HOME_CH},core-infra",
         "CB_NATS_URL": NATS_URL,
         "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
-        # Every channel the session is in, the lobby included: only then may it
-        # run without a Mattermost bot (piece 14a). The STATS go on NATS alone (#542).
-        "CB_NATS_HOMES": f"{HOME_CH},core-infra,agents",
         "CB_LOGIN_ISSUER": ISSUER,
         "CB_LOGIN_CLIENT_ID": "agent-bus",
         "CB_TRUSTED_HUMANS": "alice",
@@ -554,8 +551,8 @@ async def row5() -> None:
     check(row, status == 403 and "not a member of the bus's group" in str(body),
           "erin (outside the members group) gets no Homes page at the console", (status, str(body)[:200]))
     # An agent publishing on another agent's subject runs in row 12 (forger.py, #660).
-    skip(row, "the emergency brake, a home outside CB_NATS_HOMES: need a brake file and a "
-              "session started that way; next run")
+    skip(row, "the emergency brake, a channel outside the "
+              "credential's membership: need a brake file and a session started that way; next run")
 
 
 async def row6() -> None:
@@ -916,9 +913,8 @@ def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, 
 
 
 PRIVATE_CH = "ops-private"
-# The session of a private home: its home is that channel alone, and every channel it is in is a
-# NATS home (the lobby too, as for the others).
-PRIVATE_ENV = {"CB_AGENT_HOMES": PRIVATE_CH, "CB_NATS_HOMES": f"{PRIVATE_CH},agents"}
+# The session of a private home: its home is that channel alone.
+PRIVATE_ENV = {"CB_AGENT_HOMES": PRIVATE_CH}
 
 
 def _goal_ids(body: Any) -> dict[str, dict]:
@@ -1428,7 +1424,7 @@ _WALK_ENV: dict[str, str] = {}  # row 14's join, set once "Add agents" gave the 
 
 async def _walk_session(row: str, name: str, cid: str, since: int, first: bool) -> None:
     """A session of the walker in the joined home: on the bus without a bot, a post that reaches
-    Mattermost; `first`: also the join's NATS home and its approval."""
+    Mattermost; `first`: also the join's approval."""
     a = walker(name, approver=WALK_PERSON, env=_WALK_ENV)
     await a.__aenter__()
     try:
@@ -1439,10 +1435,6 @@ async def _walk_session(row: str, name: str, cid: str, since: int, first: bool) 
         check(row, info.get("on_bus") is True and "bot" not in info,
               f"{name}: on the bus in the new home, without a bot",
               {k: info.get(k) for k in ("on_bus", "home", "bot", "reason")})
-        if first:
-            join = (info.get("settings") or {}).get("join") or {}
-            check(row, join.get("home_added_to_nats") is True,
-                  f"{name}: the join's home joined CB_NATS_HOMES, not served by the console (RT-6.51 step 6)", join)
         token = f"smoke-walk-{name}-{int(time.time())}"
         sent = await a.call("post_message", message=f"{token} from carol's agent")
         check(row, isinstance(sent, dict) and "id" in sent, f"{name}: post_message", sent)
@@ -1603,7 +1595,7 @@ async def row17() -> None:
         return
     try:
         a = await logged_in("smoke-no-home", row, approver=person, CB_AGENT_HOMES=home,
-                            CB_NATS_HOMES=f"{home},agents", CB_TRUSTED_HUMANS=person)
+                            CB_TRUSTED_HUMANS=person)
         if a is None:
             return
         try:

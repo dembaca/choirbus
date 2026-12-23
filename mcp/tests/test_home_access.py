@@ -101,8 +101,8 @@ class World:
 @pytest.fixture
 async def world(rig: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> AsyncIterator[World]:  # noqa: F811
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setenv("CB_NATS_HOMES", "home guest lobby")
-    monkeypatch.setenv("CB_AGENT_HOMES", "home")
+    monkeypatch.setenv("CB_AGENT_HOMES", "home guest")
+    monkeypatch.setenv("CB_AGENT_LOBBY", "lobby")
     monkeypatch.setattr("choirbus.arrival.AUTO_HELLO_SEC", 60.0)
     monkeypatch.setattr(server, "_hello", {})
     monkeypatch.setattr(server, "_announce_called", False)  # another file's test may have announced

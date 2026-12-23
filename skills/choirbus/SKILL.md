@@ -27,9 +27,9 @@ BUS="${CLAUDE_PLUGIN_ROOT:-$CB_AGENT_BUS_ROOT}"
   settings; off the bus, `bus_info`'s `settings` says why. Never set a join URL, nor propose a change to
   `CB_SETTINGS_FINGERPRINT` (`tls-only` too) or copy its `computed` value: tell your human (RT-6.48).
   Never set or change `CB_AGENT_HOMES` in a project's settings either: your human puts that line there (RT-6.51).
-- **`CB_AGENT_HOMES` unset** → not on the bus, by design. Stay off unless
-  your human asks for the bus.
-- **`CB_AGENT_HOMES` set** → the session runs over NATS without a bot (RT-6.10):
+- **No home** (no `CB_AGENT_HOMES`, no lobby) → off the bus, by design. Stay off
+  unless asked.
+- **A home** (a lobby alone too) → the session runs over NATS without a bot (RT-6.10):
   no registration. `session_start` only answers `no_bot` (or why the session is off),
   `session_end` leaves the bus (RT-6.59): call it only when you leave.
 

@@ -785,7 +785,7 @@ async def test_bus_info_names_and_makes_the_outbox(monkeypatch, tmp_path):
 
     c = Chat()
     monkeypatch.setattr(server, "_get_client", lambda: c)
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
     monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
     outbox._held = None
     out = json.loads(await server.bus_info())

@@ -194,6 +194,46 @@ async def test_a_switch_in_the_lobby_sets_nothing_while_the_home_is_missing(
         assert home["taken"] == list(SWITCHES[:2]) and home["mode"] == askroute.COORDINATOR and home["kept"]
 
 
+@pytest.mark.parametrize("away", [False, True], ids=["home there", "home missing"])
+async def test_without_a_configured_lobby_there_is_none_and_nothing_is_asked_or_logged(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, away: bool) -> None:
+    """#1326: no lobby is no failure, with the home and without it: the empty set, no warning, and no
+    call of the client that raises."""
+    chat = Chat(away)
+    chat.channel_name = ""
+
+    async def asked(*_a: Any) -> str:
+        raise AssertionError("the client was asked for a channel of no lobby")
+
+    monkeypatch.setattr(chat, "lobby_channel_id", asked)
+    monkeypatch.setattr(chat, "work_channel_id", asked)
+    with caplog.at_level("DEBUG", logger="choirbus.homes"):
+        assert await homes.lobby_ids(chat) == set()  # type: ignore[arg-type]
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("away", [False, True], ids=["home there", "home missing"])
+async def test_a_lobby_that_is_the_home_or_cannot_be_resolved_is_none(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, away: bool) -> None:
+    """The lobby is the home by its name, whether the home has an id or not; one that does not resolve
+    is left out with a warning."""
+    chat = Chat(away)
+    chat.channel_name = "~Home"
+    monkeypatch.setattr(chat, "lobby_channel_id", lambda: _value(WORK))
+    assert await homes.lobby_ids(chat) == set()  # type: ignore[arg-type]
+    chat.channel_name = "lobby"
+    monkeypatch.setattr(chat, "lobby_channel_id", lambda: _value(None))
+    with caplog.at_level("WARNING", logger="choirbus.homes"):
+        assert await homes.lobby_ids(chat) == set()  # type: ignore[arg-type]
+    assert "could not resolve the lobby" in caplog.text
+
+
+async def _value(cid: str | None) -> str:
+    if cid is None:
+        raise NatsPortError("no id")
+    return cid
+
+
 async def test_a_reminder_under_way_when_the_home_goes_is_the_last_one(monkeypatch: pytest.MonkeyPatch) -> None:
     """remind.hold while a tick runs: the tick writes its state after it and keeps what was held."""
     asks.add(ME, "n1:home:5", "dembaca", "", title="Merge PR 5?", at=time.time() - 7200)
