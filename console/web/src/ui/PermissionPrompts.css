@@ -30,6 +30,7 @@
   display: inline-block;
   margin: 0 1px;
   padding: 0 4px;
+  border: 1px solid transparent;   /* drawn in forced colors, where the fill is not */
   border-radius: var(--radius-sm);
   background: var(--danger);
   color: var(--surface);
@@ -58,4 +59,4 @@
 .prompts__buttons .prompts__allow { border-color: var(--btn); background: var(--btn); color: var(--on-btn); }
 .prompts__buttons button:disabled { opacity: .55; cursor: not-allowed; }
 .prompts__buttons button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.prompts__said:empty { display: none; }
+.prompts__answer .prompts__said:empty { margin: 0; }

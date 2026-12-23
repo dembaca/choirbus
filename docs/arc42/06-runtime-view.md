@@ -2373,7 +2373,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     refusal), keeps the newest per (owner token, agent), and shows a row only while the record's `exp` is ahead
     and it was stored at most 30 minutes ago, and only when the asking agent's fresh attestation names this
     login's anchor as its owner. The text is plain text: line breaks kept, every other control or direction
-    character as a visible mark. The page shows each prompt under the asks with the chip "for you", the agent,
+    character as a visible mark. The page shows each prompt under the asks with the chip "permission", the agent,
     the home, its age and its state; the Asks number in the top bar counts the open ones.
     **The page (0.132.0, #1380)** draws a prompt whose row carries the whole text as
     [point 11 of the signed permission verdict](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)
@@ -2386,7 +2386,11 @@ The rule that an operator reads the guest channels of agents that trust them onl
     fresh gesture of the person's passkey over the digest of the drawn strings and is never sent without it,
     at any level of signed approvals; "Deny" is a click that names the prompt by `prompt_ref`. The DM's link
     (`?view=asks&agent=…&prompt=…`) marks its row, or says that no open prompt with this id is there for this
-    person. **Planned, not built (#1380):** the server's side of it (the text on the list and the route of
+    person. So that a click lands on what was read: open prompts stand oldest first; after every change of
+    the list's order or content all buttons are locked for a second; a prompt that shows another salt, tool,
+    home, call or description than it showed first under its agent and id gets no button any more ("Changed.
+    Answer at the terminal."); and a refusal that follows "sent" is shown, while without any confirmation the
+    buttons come back after ten seconds. **Planned, not built (#1380):** the server's side of it (the text on the list and the route of
     [the table in ADR-015](09-architecture-decisions.md#the-consoles-route-for-a-permission-prompts-answer)); until then no row
     is answerable and a verdict is the DM's or the terminal's (RT-6.13).
 

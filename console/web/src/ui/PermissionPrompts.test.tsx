@@ -15,7 +15,9 @@ import { placeOfSearch, searchOf } from "../nav"
 import { PasskeyError, sign } from "../trust/passkey"
 import { loads, unb64u, type Json } from "../trust/signedobj"
 import { Drawn, pieces } from "./Drawn"
-import { allowProof, answerPrompt, failedOf, GONE, NOTE, NOTE_HASH, NOTE_SHORT, offerOf, openPrompts, PermissionPrompts, saidOf } from "./PermissionPrompts"
+import { allowProof, answerPrompt, CHANGED, failedOf, GONE, listIsOld, NOTE, NOTE_HASH, NOTE_SHORT, offerOf, openPrompts, PermissionPrompts,
+  saidOf, shownSaid, whereOf } from "./PermissionPrompts"
+import { changedSince, LOCK_MS, ordered, ShiftLock, signatureOf, type Shown } from "./promptGuards"
 
 // RT-6.13 and RT-6.43 step 15, ADR-022's amendment of 2026-12-23 (#1380): the permission prompts on the
 // Asks page, whole, allowed with the passkey or denied; held to tests/vectors/permission-prompt.json.
@@ -127,11 +129,11 @@ describe("RT-6.43 the whole prompt on the page", () => {
 
   it("a tool name, a name and a record's text are drawn neutralized too", () => {
     const html = render([row({ tool: null, call: null, description: null, salt: null, allow: null, answerable: false,
-      name: "ann\u202e", text: "<b>x</b>\u200b", cut: true })])
+      name: "ann\u202e", text: "<b>x</b>\u2060", cut: true })])
     expect(html).toContain('data-cp="202E"')
-    expect(html).toContain('data-cp="200B"')
+    expect(html).toContain('data-cp="2060"')
     expect(html).not.toContain("<b>x")
-    expect(html).toContain("cut: the whole text is in the DM")
+    expect(html).toContain('title="The whole text is in the DM">cut<')
     expect(html).not.toContain("<button")
   })
 
@@ -297,7 +299,7 @@ describe("RT-6.43 the console's route", () => {
 
   it.each([
     [404, "unknown", GONE], [409, "not_offered", "Answer at the terminal."], [409, "agent_release", "Answer at the terminal."],
-    [429, "rate", "Too fast. Wait a moment."], [503, "unavailable", "Not sent. Try again."], [400, "body", "Not sent: body"],
+    [429, "rate", "Too fast. Wait a moment."], [503, "unavailable", "Not sent. Try again."], [400, "body", "Not sent. Reload the page."],
   ])("%i %s", async (status, state, text) => {
     const error = await answerWith(status, { state }).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(AnswerRefused)
@@ -344,5 +346,93 @@ describe("RT-6.43 the page against the console's rows and answers (shared vector
       expect((got as { error: AnswerRefused }).error).toMatchObject({ state: c.answer!.state, status: c.status })
       expect(failedOf((got as { error: unknown }).error).text).not.toBe("")
     }
+  })
+})
+
+describe("RT-6.43 a click lands on what was read", () => {
+  const buttonsOf = (html: string) => [...html.matchAll(/<button type="button" class="prompts__(allow|deny)"([^>]*)>/g)].map((m) => m[2])
+
+  it("1: open prompts oldest first, the ended ones below", () => {
+    const list = [row({ id: "abcde", asked: 30 }), row({ id: "abcdf", state: "closed", asked: 1 }), row({ id: "abcdg", asked: 10 })]
+    expect(ordered(list).map((p) => p.id)).toEqual(["abcdg", "abcde", "abcdf"])
+  })
+
+  it("1: every change of order or content locks all buttons for a second, the first showing too", () => {
+    const lock = new ShiftLock()
+    const one = signatureOf([row()])
+    expect(lock.left(one, 0)).toBe(LOCK_MS)
+    expect(lock.left(one, LOCK_MS)).toBe(0)
+    const two = signatureOf([row({ id: "abcdf" }), row()])
+    expect(lock.left(two, 5000)).toBe(LOCK_MS)
+    expect(lock.left(one, 5100)).toBe(LOCK_MS)   // back again: the rows moved again
+    expect(signatureOf([row({ call: "x" })])).not.toBe(one)
+    expect(signatureOf([row({ last: "refused" })])).not.toBe(one)
+    expect(signatureOf([row({ asked: 1 })])).toBe(one)   // an age moves nothing
+    expect(buttonsOf(render([row()])).every((a) => a.includes("disabled"))).toBe(true)
+  })
+
+  it.each([["salt", { salt: "EBESExQVFhcYGRobHB0eHw" }], ["tool", { tool: "Read" }], ["home", { home: "other" }],
+    ["call", { call: '{"command":"rm"}' }], ["description", { description: "Other" }]] as [string, Partial<PermissionPrompt>][])(
+    "2: another %s under the same agent and id takes the buttons for good", (_what, over) => {
+      const { api } = fakeApi()
+      expect(render([row()], { api })).toContain(">Allow<")
+      const swapped = render([row(over)], { api })
+      expect(swapped).not.toContain("<button")
+      expect(swapped).toContain(CHANGED)
+      expect(render([row()], { api })).toContain(CHANGED)   // the first text back: still the terminal
+    })
+
+  it("2: a row that never changed, or ended, is not marked", () => {
+    const shown: Shown = new Map()
+    expect(changedSince(shown, row({ call: null }))).toBe(false)
+    expect(changedSince(shown, row())).toBe(false)
+    expect(changedSince(shown, row({ state: "closed", call: null }))).toBe(false)
+    expect(changedSince(shown, row({ id: "abcdf", call: "x" }))).toBe(false)
+  })
+
+  it("3: a refusal that comes after sent is shown and gives the buttons back", () => {
+    const sent = saidOf({ state: "sent" }, "allow")
+    expect(sent).toMatchObject({ again: false, waits: true })
+    expect(shownSaid(sent, row())).toBe(sent)
+    expect(shownSaid(sent, row({ last: "refused" }))).toEqual({ text: "The host refused the signature.", again: true })
+    const stale = { ...sent, stale: true }   // the row said so before this answer went out
+    expect(shownSaid(stale, row({ last: "refused" }))).toBe(stale)
+    const done = saidOf({ state: "confirmed", outcome: "allowed" }, "allow")
+    expect(shownSaid(done, row({ last: "refused" }))).toBe(done)
+  })
+
+  it("4: the record's copy breaks its lines and drops the defusing space; a signed text never does", () => {
+    const record = render([row({ tool: null, call: null, description: null, salt: null, allow: null, answerable: false,
+      text: "**Permission** @\u200bann\nBash: ls" })])
+    expect(record).not.toContain("data-cp")
+    expect(record).toContain('</bdo>\n<bdo dir="ltr" class="drawn">Bash: ls')
+    expect(render([row({ call: "a\nb\u200b" })])).toContain('data-cp="000A"')
+  })
+
+  it("5: each row is a group named by tool, agent and id", () => {
+    expect(render([row()])).toContain('role="group" aria-label="Bash, agent1, abcde"')
+    expect(render([row({ agent: "a\u202e" })])).toContain('aria-label="Bash, a U+202E , abcde"')
+  })
+
+  it("has no for-you badge, a status line from the start, and keeps the DM for older servers", () => {
+    const html = render([row()])
+    expect(html).not.toContain("for you")
+    expect(html).toContain('role="status" tabindex="-1"')
+    expect(whereOf(row({ allow: null, where: "answer in the DM or the terminal; it may already be answered there" })))
+      .toBe("Answer in the DM or at the terminal.")
+  })
+
+  it("says refusals in words, and knows when the list is old", () => {
+    for (const state of ["no_right", "not_operator"]) expect(failedOf(new AnswerRefused(state, 403)).text).not.toContain(state)
+    expect(failedOf(new TypeError("Failed to fetch")).text).toBe("No word from the console. Try again.")
+    expect(listIsOld(new AnswerRefused("unknown", 404))).toBe(true)
+    expect(listIsOld(new AnswerRefused("not_offered", 409))).toBe(true)
+    expect(listIsOld(new AnswerRefused("rate", 429))).toBe(false)
+  })
+
+  it("reads no key list while no row has buttons", () => {
+    const keysList = vi.fn()
+    render([row({ answerable: false })], { api: { keysList } as unknown as ConsoleApi })
+    expect(keysList).not.toHaveBeenCalled()
   })
 })
