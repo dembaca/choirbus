@@ -22,6 +22,19 @@
    printed target may break anywhere. `contain` keeps the table's width out of the
    sizes of the boxes around it, which would else widen the page's grid */
 .md__table { max-width: 100%; overflow-x: auto; contain: inline-size; }
+/* a shade at an edge only while columns are hidden past it (scrollbars are often
+   hidden, on phones above all): two shades stay at the box's edges (`scroll`), two
+   covers in the card's colour move with the content (`local`) and hide them once
+   that end is reached. All behind the text, so no cell has a background of its own */
+.md__table {
+  --shade: color-mix(in srgb, var(--ink) 28%, transparent);
+  background:
+    linear-gradient(to right, var(--surface) 50%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 50%, transparent) right / 32px 100% no-repeat local,
+    linear-gradient(to right, var(--shade), transparent) left / 14px 100% no-repeat scroll,
+    linear-gradient(to left, var(--shade), transparent) right / 14px 100% no-repeat scroll,
+    var(--surface);
+}
 .md table { border-collapse: collapse; white-space: normal; overflow-wrap: normal; }
 .md th, .md td {
   padding: 3px 8px;
@@ -29,7 +42,10 @@
   text-align: left;
   vertical-align: top;
 }
-.md th { font-weight: 600; background: var(--idle-bg); }
+.md th { font-weight: 600; border-bottom-width: 2px; }
+/* a printed target breaks anywhere, so alone it would squeeze its column to a few
+   letters on a phone: an empty block holds a cell with one open to a readable width */
+.md :is(th, td):has(.md__target)::after { content: ""; display: block; width: 18ch; }
 .md .md__center { text-align: center; }
 .md .md__right { text-align: right; }
 .md pre {

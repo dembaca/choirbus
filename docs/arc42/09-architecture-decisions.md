@@ -2105,7 +2105,7 @@ agent.
   title) and, since 0.132.0, GFM pipe tables (#1463: at most 50 columns; as in GFM a table may follow a line of text
   with no blank line, since agents write one under a caption and nothing is lost either way; unlike GFM a row with
   more cells than the header is not cut but spans the table as its text; a short row ends in one spanning empty cell,
-  so the elements stay linear in the text; a wide table scrolls in its own box); block quotes, setext headings and
+  so the elements stay linear in the text; a wide table scrolls in its own box, a shade at an edge only while columns are hidden past it); block quotes, setext headings and
   italics stay text. **A link** becomes an anchor only for `https://`, all
   printable ASCII, no backslash, a plain host (letters, digits, hyphens; no userinfo, `%`, empty host or IPv6
   literal), with a letter unless a dotted-quad IPv4 address, never a last label that is a number (a browser reads it

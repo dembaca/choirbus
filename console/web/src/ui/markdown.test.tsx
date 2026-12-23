@@ -356,6 +356,12 @@ describe("the ask's tables (#1463, RT-6.43 step 6)", () => {
       `<td class="md__right">${a(url, "PR")}${tgt(url)}</td><td>&lt;img&gt;</td></tr>`)))
   })
 
+  it("renders five columns whose first header cell is empty", () => {
+    expect(md("|  | b | c | d | e |\n|--|--|--|--|--|\n| **x** | 1 | 2 | 3 | 4 |")).toBe(wrap(table(
+      "<th></th><th>b</th><th>c</th><th>d</th><th>e</th>",
+      "<tr><td><strong>x</strong></td><td>1</td><td>2</td><td>3</td><td>4</td></tr>")))
+  })
+
   it("needs no outer pipes, and reads `\\|` as a pipe in its cell, in code too", () => {
     expect(md("a|b\n-|-\nx \\| y|`p\\|q`")).toBe(wrap(table(ab, "<tr><td>x | y</td><td><code>p|q</code></td></tr>")))
     // an escaped backslash: the pipe after it splits
@@ -391,6 +397,17 @@ describe("the ask's tables (#1463, RT-6.43 step 6)", () => {
     ["too many columns", `${"|h".repeat(51)}|\n${"|-".repeat(51)}|`],
   ])("stays text: %s", (_name, src) => {
     expect(md(src)).toBe(wrap(`<p>${src.split("\n").map((l) => l.trim()).join("<br/>")}</p>`))
+  })
+
+  it("shades an edge only while columns are hidden past it", () => {
+    const box = [...css.matchAll(/\.md__table \{[^}]*\}/g)].map((m) => m[0]).join("\n")
+    // two covers that move with the content, two shades that stay at the edges
+    expect([...box.matchAll(/no-repeat (local|scroll)/g)].map((m) => m[1])).toEqual(["local", "local", "scroll", "scroll"])
+    expect(css).not.toMatch(/\.md th[^{]*\{[^}]*background/) // a cell's background would hide the shade
+  })
+
+  it("keeps a column with a printed link target readably wide", () => {
+    expect(css).toMatch(/:has\(\.md__target\)::after \{[^}]*width: 18ch/)
   })
 
   it("scrolls in its own box", () => {
