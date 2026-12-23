@@ -34,6 +34,8 @@ from . import (
     owners, ownpost, permission, rebind,
     identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, tasks, trust,
     unanswered, unread, usage, workspace_project,
+    natsfiles,
+    refusals,
 )
 from .a2a import attachment_props, props_view, with_debug
 from .buserror import BusError
@@ -1002,6 +1004,20 @@ def _crown_ctx_event(text: str, fields: dict[str, Any]) -> None:
 
 
 ctxhandover.sink = _crown_ctx_event
+
+
+def _refused_event(post_id: str, text: str) -> None:
+    """The bridge did not write a post of this agent to Mattermost (RT-6.47 step 13)."""
+    _get_inbox().refused(post_id, text)
+
+
+def _refused_said(post_id: str) -> None:
+    if _inbox is not None:
+        _inbox.drop_refused(post_id)
+
+
+refusals.reports.sink = _refused_event
+refusals.reports.unsink = _refused_said
 ctxhandover.waiting = lambda: _inbox is not None and _inbox.waits(ctxhandover.KIND)
 
 
@@ -2391,7 +2407,11 @@ def _with_copy(result: dict[str, Any], post: Post) -> dict[str, Any]:
     over NATS - the copy's Mattermost post id, the attached and the refused ids with the
     reason, or that the copy follows - shown to the agent, never dropped."""
     got = post.raw.get("file_copy") if post.raw else None
-    return result | dict(got) if isinstance(got, Mapping) else result
+    if not isinstance(got, Mapping):
+        return result
+    if natsfiles.says_unwritten(got):
+        refusals.reports.shown(post.id)  # its report (RT-6.47 step 13) says nothing new
+    return result | dict(got)
 
 
 def _with_link_copy(result: dict[str, Any], linked: Post) -> None:
@@ -2400,6 +2420,7 @@ def _with_link_copy(result: dict[str, Any], linked: Post) -> None:
     got = linked.raw.get("file_copy") if linked.raw else None
     why = got.get("mirror_refused") if isinstance(got, Mapping) else None
     if why:
+        refusals.reports.shown(linked.id)
         result["mirror_refused"] = why
         result["mirror_note"] = ("the ask is posted, but the bridge did not write the link into the "
                                  "thread to Mattermost, so people there do not see it: do not ask again")
