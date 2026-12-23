@@ -111,13 +111,14 @@ func TestAHomeGroupsPeopleFromARealKeycloak(t *testing.T) {
 	want(t, errors.Is(err, homegroups.ErrNoGroup), "a missing group: %v", err)
 	ctx := context.Background()
 	e := homegroups.NewExpander(c, "bus-members")
-	must(t, e.CheckMemberGroup(ctx))
+	_, err = e.CheckMemberGroup(ctx)
+	must(t, err)
 	got, err := e.GroupMembers(ctx, "/teams/alpha")
 	if err != nil || !slices.Equal(got, []string{ann}) {
 		t.Fatalf("bob is not in the member group: %v %v", got, err)
 	}
 	// a realm role passes token.InGroup by its short name, but is no group
-	err = homegroups.NewExpander(c, "bus-role").CheckMemberGroup(ctx)
+	_, err = homegroups.NewExpander(c, "bus-role").CheckMemberGroup(ctx)
 	if !errors.Is(err, homegroups.ErrNoGroup) {
 		t.Fatalf("a role as the member group: %v", err)
 	}

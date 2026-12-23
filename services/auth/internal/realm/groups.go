@@ -16,10 +16,25 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 )
 
-// GroupMembers are the `sub`s of the group's direct members, the group named by its full path.
-// homegroups.ErrNoGroup when the realm has no group there, homegroups.ErrTooMany past
+// memberPage is how many members one read of the members query asks for.
+const memberPage = 500
+
+// GroupMembers are the `sub`s of a home group's enabled direct members, the group named by its
+// full path. homegroups.ErrNoGroup when the realm has no group there, homegroups.ErrTooMany past
 // homegroups.MaxGroupMembers; any other answer is an error, never a shorter list.
 func (c *Client) GroupMembers(ctx context.Context, path string) ([]string, error) {
+	return c.membersUpTo(ctx, path, homegroups.MaxGroupMembers)
+}
+
+// MemberGroupMembers are those of the bus's member group, read alike up to
+// homegroups.MaxMemberGroup.
+func (c *Client) MemberGroupMembers(ctx context.Context, path string) ([]string, error) {
+	return c.membersUpTo(ctx, path, homegroups.MaxMemberGroup)
+}
+
+// membersUpTo reads the group's members page by page, homegroups.ErrTooMany once more than bound
+// are read (a disabled user counts toward it, but is not answered).
+func (c *Client) membersUpTo(ctx context.Context, path string, bound int) ([]string, error) {
 	if err := homegroups.CheckPath(path); err != nil {
 		return nil, err
 	}
@@ -27,36 +42,61 @@ func (c *Client) GroupMembers(ctx context.Context, path string) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	q := "?briefRepresentation=true&first=0&max=" + strconv.Itoa(homegroups.MaxGroupMembers+1)
+	var out []string
+	for first := 0; first <= bound; first += memberPage {
+		p, err := c.membersPage(ctx, id, first)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p.ids...)
+		if first+p.read > bound {
+			return nil, homegroups.ErrTooMany
+		}
+		if p.read < memberPage {
+			return out, nil
+		}
+	}
+	return nil, homegroups.ErrTooMany
+}
+
+// page is one answer of the members query: the enabled members' ids and how many it held.
+type page struct {
+	ids  []string
+	read int
+}
+
+// membersPage reads the members of group id from first on.
+func (c *Client) membersPage(ctx context.Context, id string, first int) (page, error) {
+	q := "?briefRepresentation=true&first=" + strconv.Itoa(first) + "&max=" + strconv.Itoa(memberPage)
 	code, body, err := c.get(ctx, adminRead{path: "/groups/" + url.PathEscape(id) + "/members" + q, what: "realm group members"})
 	if err != nil {
-		return nil, err
+		return page{}, err
 	}
 	if code != http.StatusOK {
-		return nil, fmt.Errorf("realm group members: status %d", code)
+		return page{}, fmt.Errorf("realm group members: status %d", code)
 	}
 	return memberIDs(body)
 }
 
-// memberIDs reads the members query's answer.
-func memberIDs(body []byte) ([]string, error) {
+// memberIDs reads the members query's answer; a user disabled in the realm is left out.
+func memberIDs(body []byte) (page, error) {
 	var users []struct {
-		ID string `json:"id"`
+		ID      string `json:"id"`
+		Enabled *bool  `json:"enabled"`
 	}
 	if err := json.Unmarshal(body, &users); err != nil {
-		return nil, fmt.Errorf("realm group members: unreadable answer")
+		return page{}, fmt.Errorf("realm group members: unreadable answer")
 	}
-	if len(users) > homegroups.MaxGroupMembers {
-		return nil, homegroups.ErrTooMany
-	}
-	out := make([]string, 0, len(users))
+	p := page{read: len(users)}
 	for _, u := range users {
 		if u.ID == "" {
-			return nil, fmt.Errorf("realm group members: a member without an id")
+			return page{}, fmt.Errorf("realm group members: a member without an id")
 		}
-		out = append(out, u.ID)
+		if u.Enabled == nil || *u.Enabled {
+			p.ids = append(p.ids, u.ID)
+		}
 	}
-	return out, nil
+	return p, nil
 }
 
 // groupID is the id of the group at path, each segment percent-encoded (a space as %20, never

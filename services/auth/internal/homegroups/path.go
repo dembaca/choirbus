@@ -77,6 +77,8 @@ func checkSegment(s string) error {
 		return fmt.Errorf("%w: a space at a segment's start or end", ErrPath)
 	case strings.Contains(s, "  "):
 		return fmt.Errorf("%w: two spaces in a row", ErrPath)
+	case s == "." || s == "..":
+		return fmt.Errorf("%w: a segment \".\" or \"..\" (read in a URL, it would name another group)", ErrPath)
 	}
 	if i := strings.IndexFunc(s, notSegmentRune); i >= 0 {
 		r, _ := utf8.DecodeRuneInString(s[i:])

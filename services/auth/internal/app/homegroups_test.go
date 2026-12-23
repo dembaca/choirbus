@@ -85,6 +85,10 @@ func TestTheHomeGroupsListRefusesWhatItShould(t *testing.T) {
 
 type realmOf map[string][]string
 
+func (r realmOf) MemberGroupMembers(ctx context.Context, path string) ([]string, error) {
+	return r.GroupMembers(ctx, path)
+}
+
 func (r realmOf) GroupMembers(_ context.Context, path string) ([]string, error) {
 	if subs, ok := r[path]; ok {
 		return subs, nil
@@ -106,7 +110,7 @@ func TestTheStartSaysWhenTheMemberGroupIsNoGroup(t *testing.T) {
 	var logs bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	checkMemberGroup(context.Background(), homegroups.NewExpander(realmOf{"/bus-members": {"a"}}, "bus-members"), log)
-	logHas(t, &logs, "home groups on")
+	logHas(t, &logs, "home groups on", "member_group_size=1", "bound=50000")
 	want(t, !strings.Contains(logs.String(), "level=ERROR"), "a real member group: %s", &logs)
 	logs.Reset()
 	checkMemberGroup(context.Background(), homegroups.NewExpander(realmOf{}, "bus-role"), log)

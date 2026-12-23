@@ -6,6 +6,7 @@ package homegroups
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -198,13 +199,19 @@ func TestTheShortNameWarningOnlyWithGroupsAndOnceAnHour(t *testing.T) {
 }
 
 type fakeRealm struct {
-	groups map[string][]string
-	fail   map[string]error
-	reads  map[string]int
+	groups      map[string][]string
+	fail        map[string]error
+	reads       map[string]int
+	memberReads int
 }
 
 func newFakeRealm(groups map[string][]string) *fakeRealm {
 	return &fakeRealm{groups: groups, fail: map[string]error{}, reads: map[string]int{}}
+}
+
+func (f *fakeRealm) MemberGroupMembers(ctx context.Context, path string) ([]string, error) {
+	f.memberReads++
+	return f.GroupMembers(ctx, path)
 }
 
 func (f *fakeRealm) GroupMembers(_ context.Context, path string) ([]string, error) {
@@ -255,8 +262,49 @@ func TestAFailedMemberGroupReadAndABigGroupGiveNobody(t *testing.T) {
 
 func TestTheMemberGroupMustBeAGroupOfTheRealm(t *testing.T) {
 	r := newFakeRealm(map[string][]string{"/bus": {"a"}})
-	must(t, NewExpander(r, "/bus").CheckMemberGroup(context.Background()))
+	size, err := NewExpander(r, "/bus").CheckMemberGroup(context.Background())
+	must(t, err)
+	want(t, size == 1, "the member group's size %d", size)
 	// a role in the claim passes token.InGroup, but group-by-path finds nothing
-	err := NewExpander(r, "bus-role").CheckMemberGroup(context.Background())
+	_, err = NewExpander(r, "bus-role").CheckMemberGroup(context.Background())
 	wantErr(t, err, ErrNoGroup, "CB_AUTH_MEMBER_GROUP", "/bus-role")
+}
+
+// A "." or ".." segment would name another group in a path read as a URL: refused.
+func TestDotSegmentsAreRefused(t *testing.T) {
+	for _, p := range []string{"/.", "/..", "/teams/./alpha", "/teams/../alpha", "/teams/.."} {
+		wantErr(t, CheckPath(p), ErrPath, `"." or ".."`)
+	}
+	pathPasses(t, "/a.b")
+	pathPasses(t, "/...")
+}
+
+// bigGroup is n user ids, u0000 on.
+func bigGroup(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("u%05d", i)
+	}
+	return out
+}
+
+// The member group is read up to its own bound, far above a home group's.
+func TestAMemberGroupOverAThousandIsReadInFull(t *testing.T) {
+	r := newFakeRealm(map[string][]string{"/bus": bigGroup(1500), "/teams/alpha": {"u00001", "u01499", "x"}})
+	members(t, NewExpander(r, "/bus"), "/teams/alpha", []string{"u00001", "u01499"})
+	want(t, r.memberReads == 1, "the member group was not read by its own read: %d", r.memberReads)
+}
+
+// Past its bound the member group gives no home's group people at all, never a list cut short;
+// a home's group keeps its own, lower bound even at the member group's path.
+func TestAMemberGroupPastItsBoundGivesNobody(t *testing.T) {
+	r := newFakeRealm(map[string][]string{"/bus": bigGroup(MaxMemberGroup + 1), "/teams/alpha": {"u00001"}})
+	e := NewExpander(r, "/bus")
+	_, err := e.GroupMembers(context.Background(), "/teams/alpha")
+	wantErr(t, err, ErrTooMany, "/bus")
+	r.groups["/bus"] = bigGroup(MaxGroupMembers + 1)
+	_, err = e.GroupMembers(context.Background(), "/teams/alpha")
+	must(t, err)
+	_, err = e.GroupMembers(context.Background(), "/bus") // cached as the member group, but too many for a home's group
+	wantErr(t, err, ErrTooMany)
 }

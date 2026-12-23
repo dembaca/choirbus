@@ -465,10 +465,10 @@ func groupReader(ctx context.Context, s Settings, rc *realm.Client, log *slog.Lo
 func checkMemberGroup(ctx context.Context, exp *homegroups.Expander, log *slog.Logger) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	err := exp.CheckMemberGroup(ctx)
+	size, err := exp.CheckMemberGroup(ctx)
 	switch {
 	case err == nil:
-		log.Info("home groups on", "member_group", exp.MemberGroup())
+		log.Info("home groups on", "member_group", exp.MemberGroup(), "member_group_size", size, "bound", homegroups.MaxMemberGroup)
 	case errors.Is(err, homegroups.ErrNoGroup):
 		log.Error("CB_AUTH_MEMBER_GROUP is no group of the realm: no home's group people reach the bridge (groups_unread) until it names a real group by its path; a role or a client role is no group",
 			"setting", "CB_AUTH_MEMBER_GROUP", "read_as", exp.MemberGroup(), "reason", err.Error())
