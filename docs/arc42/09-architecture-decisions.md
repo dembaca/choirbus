@@ -5044,7 +5044,8 @@ as one more record set by a person's key (point 2); for two acts it loosens ADR-
 
    These forms are all that is new to declare: no new field, and an older reader shows them as text. **Anything beside them is
    signed:** another form, a second object, a `host` word, another action found in the texts the server reads (RT-6.25 step 1),
-   a class or action the server set over the declared one, an act the host does not know. **That no word was found proves
+   also by a word that only holds its name ("run the deploy script"), a class or action the server set over the declared one, an
+   act the host does not know. **That no word was found proves
    nothing:** an agent can call a merge a comment. The yes then approves the comment only, as the host's line says; the bus
    stops no merge. The person reading the text, the 24 h and what the agent's sandbox and tokens allow limit the damage.
 5. **The asking host decides twice, and the stricter counts.** As it posts the ask it keeps the result and writes the line from
