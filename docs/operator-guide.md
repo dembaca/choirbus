@@ -705,7 +705,8 @@ keeps the key counting ([a removed key without a time bound, RISK-52](arc42/11-r
 Whoever does not want to rely on that sets `CB_OWNER_PIN` on the host to a pin line without the
 lost key and restarts the session; the key then no longer counts there, whatever the record
 says (RT-6.55 step 8). With `CB_OWNER_PIN_FILE` already set, a new line in that file is enough,
-no restart. **Check:** `bus_info.trust.keys` names the lost key's label under `unpinned`.
+no restart. **Check:** in `bus_info.trust.keys` the lost key must not be under `keys`; while the record
+still lists it, its label is under `unpinned`.
 
 ## Back up and restore
 
