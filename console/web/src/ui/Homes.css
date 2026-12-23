@@ -177,6 +177,8 @@
 .approvals-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .approvals-missing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line); color: var(--ask-text); }
 .approvals-home select { font: inherit; }
+/* under its label in another's home too, where the section spans the row */
+.approvals-home .approvals-buttons { justify-content: flex-start; }
 .approvals-member { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 0 16px 10px; }
 .approvals-member > section { flex-basis: 100%; }
 .approvals-scrim { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 24, .45); }
