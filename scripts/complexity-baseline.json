@@ -51,7 +51,6 @@
   "mcp/src/choirbus/lease.py::note_handover": [17],
   "mcp/src/choirbus/lease.py::shown_as": [17],
   "mcp/src/choirbus/links.py::send.one": [18],
-  "mcp/src/choirbus/login.py::_accept": [16],
   "mcp/src/choirbus/mandate.py::_judge": [25],
   "mcp/src/choirbus/mandate.py::_record_holder": [16],
   "mcp/src/choirbus/mandate.py::_signed": [18],
