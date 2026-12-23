@@ -3276,3 +3276,42 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 7 | The record, the realm or the member group cannot be read within 2 s (a read that outlasts it goes on and fills the cache), the member group is past its bound, or there is no realm client | The answer carries the owner and the direct members, no group people, and `groups_unread: true`; never an error answer, so the bridge still adds the direct members (`TestAFailedGroupReadKeepsTheDirectMembersAndSaysUnread`) |
 | 7 | A home's group is past its bound of 1000 people | That group adds nobody and is named in `too_large`; the people of the other groups come as usual; `groups_unread: true` beside it for older bridges; the bridge compares no channel and retries only with `groups_unread_other` (`TestAGroupPastItsBoundDropsOutAloneAndIsNamed`, `TestKeeperDoesNotRetryOnlyForAGroupTooLarge`) |
 | 8 | The member group is no group of the realm, or the realm does not answer at the start | Logged; the start goes on, the groups grant from the claim, and the bridge's answers say `groups_unread` |
+
+## 6.62 A home without a coordinator: the pattern record
+
+**Purpose:** A home's owner sets the home's organisation pattern, `coordinator` (the default, today's crown) or `ad-hoc` (no 👑), in a record they sign with their passkey; the owner's own hosts check it against the key they pinned and route and wake by it, and nothing else ([ADR-026](09-architecture-decisions.md#adr-026-organisation-patterns-per-home-and-what-a-pattern-may-not-change), proposed, updated 2026-12-23). **Proposed, not built:** the build plan is in #807, its first part planned for 0.134.0. Today a home is always `coordinator`, and a person's plain post wakes nobody where no agent claims the crown (`lease.plain_post_wakes`, RT-6.53 step 6), which this scenario changes.
+
+**Trigger:** The trust consumer of a session's home delivers an envelope of kind `pattern` (as RT-6.54's `follow`); the heartbeat's tick; a `TASK` that names nobody or a person's plain post in the home; `bus_info`; the console's Manage page.
+
+**Participants:** MCP server, Operator console, Login service, Central bridge; the console signs the record, the login service carries it and names the home's owner, the MCP server checks, routes, wakes and watches, the bridge reads withdrawn claims for the 👑 in Mattermost
+
+**Quality goal illustrated:** `#secure` No remote control: a pattern only routes and wakes, decided by the owner's own key at the owner's own host, and anything in doubt is today's `coordinator`; `#efficient` A home of peers pays for no crown
+
+### Sequence
+
+1. **The record** (kind `pattern`, beside `follow` and `chat-approvals` in `signedobj.SCHEMAS`, with shared vectors): the signer's anchor and credential, `home`, `pattern` (`coordinator`, `ad-hoc`), `partners` (`allowed`, `none`), `until` at most 90 days after `iat`, and `iat`, `exp`, `nonce` as every signed object. Any other field refuses it whole.
+2. **The console signs it.** The Manage page's row of a home the person owns has a pattern switch; "Save with passkey" builds the record with a term of 90 days, checks it by its own rules and has one of the person's passkeys sign it (a key the key list record lists counts, RT-6.55 step 7). To end `ad-hoc` the owner signs `coordinator`, a newer record.
+3. **The carrier** is RT-6.54 step 2's, unchanged: the owner's console login publishes on `<trust>.<home>.<owner anchor>`; each agent's trust consumer delivers from the start of the stream at each start and login. No new subject or right.
+4. **What a server keeps.** On the home owner's hosts the record is judged as RT-6.54 step 3 judges a follow (this host's pinned owner, one of the owner's keys, the assertion, `iat` not in the future) and kept when its `iat` is newer than the one held. A host of another owner drops a `pattern` record by someone else silently: it cannot check that key and needs no record (ADR-026 point 2).
+5. **The check, at every tick.** The record counts while its signer is the home's owner as the login service attests it (`CrownView.home_owner`), its home is the session's, `until` has not passed and the pins verify it again. Else the host is `coordinator`. It does not claim the crown before its trust consumer has caught up, so a start does not flap.
+6. **The switch to `ad-hoc`.** At its next tick the holder posts its stall digest once as a `HANDOVER` to nobody and releases the crown. Each of the owner's hosts in `ad-hoc` publishes `{"v":1,"withdrawn":true}` on its claim subject; host, bridge and console read a withdrawn claim as none, so no 👑 shows and no server sees a holder. No server of the owner sends the header's bus line, keeps the goal record or greets new agents (ADR-026 point 8). Ask mode `coordinator` falls back to `direct`; a mandate, and another person's follow of the crown, are inert.
+7. **An open call.** A `TASK` that names nobody, or a person's plain post, from an author the reading server trusts, wakes one agent or every listening agent whose server trusts the author, marked `open_call` (open for the owner, ADR-026 point 8). A post by someone untrusted wakes no model; the watch's server answers its thread once with RT-6.16 step 4's line for no crown holder. A person of another owner's circle still wakes their own agent, as in RT-6.53 step 6.
+8. **Taking it.** The agent posts its `ACK`; its server reads the thread after the post (`server._claimed`, RT-6.14 step 3) and counts only `ACK`s from agents whose attested circle trusts the call's author. If a counted `ACK` came first, the server answers `taken_by` and the agent does not start.
+9. **The watch.** The first listening agent of the home, by the start of its presence and then its NATS name, checks the open items as RT-6.19 step 2 does, with step 4's backoff, and posts a reminder in the item's thread naming who is next. It wakes no model and grants nothing.
+10. **Visible.** `bus_info.pattern` says the pattern, who signed it, `until`, whether it counts and otherwise why. Each presence states `pattern` only as the literal `"ad-hoc"` (as `follows`, RT-6.54 step 8); the roster and the console's home row show it, and an agent of the owner that states none while claiming the crown shows as such.
+11. **The end.** At `until`, or on a newer `coordinator` record, the host is `coordinator` again: the owner's hosts claim at their next tick, and the claim order picks a holder (RT-6.53).
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 1 | A record off the schema, a term over 90 days, an unknown `pattern` | Refused; nothing is kept; the host stays `coordinator` |
+| 3 | The carrier drops or holds back a record | The record held stays until its `until`; with none held, `coordinator` |
+| 4 | Signed by a key the host does not pin, by anyone but its owner, or `iat` in the future | Refused, logged once on the owner's hosts; the record held stays |
+| 4 | An older record replayed | Nothing changes |
+| 5 | The signer is no longer the home's owner (a handover), the pins cannot be read, the carrier is not read to its end, the home is suspended as in RT-6.54 step 3 | `coordinator`; `bus_info.pattern.why` says which |
+| 6 | An older host of the owner does not know the kind | It claims and may hold the crown; `ad-hoc` hosts ignore it, other owners' hosts see it as holder; a plain post may get two answers; the switch's release names the version in its `Needs:` line |
+| 6 | An older reader sees a withdrawn claim | It counts it as a claim; withdrawn claims ship in a release before the switch |
+| 7 | One agent is woken and does not take the call | The others see it in their digest and may `ACK`; the watch reminds its author |
+| 8 | Two counted `ACK`s at once | Every server reads the same thread; the later one gets `taken_by` |
+| 9 | Two servers both think they watch | A reminder names its item and period; none is posted where one already stands |

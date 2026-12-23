@@ -1444,6 +1444,7 @@ def test_whom_a_plain_post_wakes_by_itself() -> None:
              ("hu:carol", "hu:dave", "hu:bob", "hu:frank", "hu:zed", "hu:", "b", "carol")}
     assert wakes == {"hu:carol": "a", "hu:dave": "a", "hu:bob": "me", "hu:frank": "b", "hu:zed": "a",
                      "hu:": "a", "b": "a", "carol": "a"}
+    # nobody claims: nobody wakes, the starting point of RT-6.62 (ADR-026, proposed), which its open call changes
     assert lease.plain_post_wakes(lease.CrownView(me="me"), "hu:bob") == ""
     # no holder (only a foreign owner's agents, ADR-030 part C): the first claimant of the circle
     nobody = lease.CrownView(me="me", claimants=("x", "me"), circles=(("x", frozenset({"carol"})),
