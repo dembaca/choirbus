@@ -174,7 +174,8 @@ def carrier(readable: bool, *, home: bool = True) -> None:
     Set back at the denial, since the replay may come before the next connection is told readable."""
     global _caught_up, _denied
     _denied = not readable
-    if _denied and (_replays or not home):
+    replay_comes = _replays or not home
+    if _denied and replay_comes:
         _caught_up = False
 
 

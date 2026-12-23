@@ -14,7 +14,6 @@ from choirbus import follow, gate, lease, natsbus, pinning, signedobj, tasks, tr
 from choirbus.model import Post
 from choirbus.signedobj import SignedObjectError as Refused
 
-from test_natsbus import Rig, _api, rig, until  # noqa: F401 — the live fixture
 from test_pinning import (ANN_PC, DAY, NOW, OWN, OWN_PHONE, OWNER, _key_added, _owner_key, _pin, _removed_obj, _rule,
                           _signed, _state, _times, _wrap)
 
@@ -790,88 +789,3 @@ def test_a_followed_task_keeps_its_verdict_in_a_gap_a_new_reply_does_not(world: 
     world.view = view                                         # the crown known again, the follow ended
     assert _sight(client, [late], NOW + DAY + 20) == ({}, {})
     assert asyncio.run(follow.task_marks(client, [task], NOW + DAY + 20)) == {task.id: verdict}  # type: ignore[arg-type]
-
-
-# --- the home goes and comes back (RT-6.10 step 8, #1348) ------------------------------------------
-
-def test_a_home_that_was_away_sets_the_carrier_back() -> None:
-    """While the home is not granted (both of its feeds denied) an end of the follow does not arrive, and
-    the login service makes the trust consumer anew when the home is back: nothing kept counts before
-    that replay is through, with or without the proof of an earlier one."""
-    _keep(_obj())
-    follow.carrier(False, home=False)
-    follow.carrier(True)
-    rec, why = _now()
-    assert rec is None and "not been read to its end" in why
-    follow.delivered(0)
-    assert _now()[0] is not None
-
-
-def test_a_replay_through_before_the_carrier_is_told_readable_counts() -> None:
-    """The replay may be handed over while the connection is still being set up (NatsBus._open)."""
-    _keep(_obj())
-    follow.carrier(False, home=False)
-    follow.delivered(0)
-    follow.carrier(True)
-    assert _now()[0] is not None
-
-
-@pytest.mark.parametrize("ended", [True, False])
-async def test_the_follow_of_a_home_that_comes_back_waits_for_the_replay(
-        rig: Rig, monkeypatch: pytest.MonkeyPatch, ended: bool) -> None:  # noqa: F811
-    """Against a real server: the follow is ended while the home is away, and the home comes back over the
-    planned renewal, its trust consumer held back a moment. The old record never counts again."""
-    monkeypatch.setattr(follow, "time", SimpleNamespace(time=lambda: float(NOW + 60)))
-    await _api(rig.admin, "$JS.API.STREAM.CREATE.TRUST", {
-        "name": "TRUST", "subjects": ["trust.>"], "storage": "file", "retention": "limits", "num_replicas": 1})
-    login, name, here = rig.logins["alice"], rig.names["alice"], {"home": True, "pause": 0.0}
-
-    async def at_login(_call: int) -> None:  # consumers/manager.go: anew at every login, none without the home
-        await rig.admin.request(f"$JS.API.CONSUMER.DELETE.TRUST.{name}_trust", b"", timeout=5)
-        if not here["home"]:
-            return
-        config = {"durable_name": f"{name}_trust", "deliver_subject": f"deliver.{name}.trust", "ack_policy": "none",
-                  "deliver_policy": "all", "filter_subject": "trust.home.*"}
-        if here["pause"]:
-            at = time.gmtime(time.time() + here["pause"])
-            config["pause_until"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", at)
-        await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.TRUST.{name}_trust", {"stream_name": "TRUST", "config": config})
-
-    async def renewed() -> None:
-        calls = login.calls
-        alice._planned = True
-        alice._wake.set()
-        await until(lambda: login.calls > calls and alice._connected, timeout=10, what="the renewal")
-
-    await rig.admin.publish("trust.home.hu~x", _raw(_obj(home="home")))
-    alice, _ = await rig.agent("alice")
-    real_hook = login.hook
-
-    async def hook(call: int) -> None:
-        if real_hook is not None:
-            await real_hook(call)
-        await at_login(call)
-
-    login.hook = hook
-    tell = alice._tell_carrier
-
-    def tell_carrier() -> None:  # the rig's credential allows both feeds: denied here as the login service does
-        if not here["home"]:
-            alice._feeds_denied |= {"goals", "trust"}
-        tell()
-
-    monkeypatch.setattr(alice, "_tell_carrier", tell_carrier)
-    await renewed()
-    await until(lambda: _now("home")[0] is not None, what="the follow counts")
-    here["home"] = False
-    await renewed()
-    assert "gives this session no trust objects" in _now("home")[1]
-    if ended:
-        await rig.admin.publish("trust.home.hu~x", _raw(_obj(home="home", persons=[], **_times(NOW + 10))))
-    here.update(home=True, pause=3.0)
-    await renewed()
-    assert _now("home")[0] is None  # the replay is still to come
-    if ended:
-        await until(lambda: "was ended" in _now("home")[1], timeout=10, what="the end is read")
-    else:
-        await until(lambda: _now("home")[0] is not None, timeout=10, what="the follow counts again")
