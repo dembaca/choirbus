@@ -652,35 +652,6 @@ export function agentCounts(cards: AgentCard[] | undefined): ((home: string) => 
   return (home) => by.get(bare(home)) ?? 0
 }
 
-/** Her own agents that hold a credential now (#927): the readable name (else the credential's name, which
- * is then the one line), home and the time of the last credential, read-only. An empty list says "none signed in now", never "you have none". */
-export function MyAgents({ agents, now = Date.now() }: { agents: MyAgent[] | null; now?: number }) {
-  return (
-    <section className="homes-card" aria-label="Your agents">
-      <div className="homes-card__head">
-        <div className="homes-card__title">
-          <h2>Your agents</h2>
-          <span className="homes-card__sub">signed in now</span>
-        </div>
-      </div>
-      {agents === null ? <p className="homes-note homes-card__body">Loading…</p> : agents.length === 0
-        ? <p className="homes-note homes-card__body">None of your agents is signed in now.</p>
-        : <ul className="homes-list">
-          {agents.map((a) => (
-            <li key={a.name} className="homes-row">
-              <span className="homes-row__name">{a.alias ?? a.name}</span>
-              <span className="homes-row__meta">
-                {a.alias !== undefined && a.alias !== a.name && <span className="homes-note">{a.name}</span>}
-                <span className="homes-note">{a.home === "" ? "no home" : `home ${a.home}`}</span>
-                <span className="homes-note">{a.last_login > 0 ? `last credential ${ago(now - a.last_login * 1000)}` : "last credential unknown"}</span>
-              </span>
-            </li>
-          ))}
-        </ul>}
-    </section>
-  )
-}
-
 /** "3 min ago" for a span in milliseconds; seconds below a minute. */
 export function ago(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
@@ -763,7 +734,6 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   const operator = me.operator !== false
   const [data, setData] = useState<HomesAnswer | null>(null)
   const [mine, setMine] = useState<MyAgent[] | null>(null)
-  const [mineGone, setMineGone] = useState(false) // the login service has no such list yet
   const [error, setError] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [agentsDrafts, setAgentsDrafts] = useState<Record<string, AgentsDraft>>({})
@@ -783,15 +753,12 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
     }
   }, [api])
   useEffect(() => { if (on) void load() }, [on, load])
-  // her own agents: a person outside the operators' group reads this list (the operators read the
-  // Agents page), and everyone's rows of other people's homes count them (RT-6.54 step 8)
+  // her own agents only feed the counts in the rows of other people's homes (RT-6.54 step 8):
+  // where the list is not there, no count and no banner
   useEffect(() => {
     if (!on) return
-    api.myAgents().then((list) => { if (list === null) setMineGone(true); else setMine(list) }).catch((e: unknown) => {
-      // for an operator the list only feeds the counts (RT-6.54 step 8): no count, no banner
-      if (!operator && !(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
-    })
-  }, [on, operator, api])
+    api.myAgents().then(setMine).catch(() => {})
+  }, [on, api])
 
   const act = useCallback((body: HomeAct) => {
     setError(null)
@@ -848,7 +815,6 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
           </YourHomes>
           <TrustSection api={api} me={me} cards={cards} data={data} />
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} />}
-          {!operator && !mineGone && <MyAgents agents={mine} />}
           <p className="homes-note">{ROOM_TEXT}</p>
         </div>
       )}
