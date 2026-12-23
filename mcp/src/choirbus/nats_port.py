@@ -172,7 +172,6 @@ from .natsbus import (
     NatsSettings,
     clean_why,
     closed_text,
-    home_missing_text,
 )
 from .port import AttestedCircle
 
@@ -819,6 +818,7 @@ class NatsPort:
         self._bus_options = dict(bus_options or {})
         self._bus: BusLike | None = None
         self._fatal: NatsPortError | None = None
+        self._record_late = False  # the last start gave up waiting for the channel record (alone)
         self._ungranted_told: Any = None  # (bus, the ungranted channels) last told (#825)
         # RT-6.10 step 8: the verdict on the own home (natsbus.HOME_*) this port last acted on, '' until
         # its start went through; the change is worked off under the lock, one at a time.
@@ -1145,12 +1145,13 @@ class NatsPort:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 — final, or it may pass: again
+                self._record_late = isinstance(exc, _RecordLate)
                 if _final(exc):
                     self.fail(exc)
                     startstage.report("nats", f"the bus did not start: {_describe(exc)}",
                                       hostsettings.with_nats_hint("check the bus URL and your network, then restart the session"))
                     raise
-                _tell_retry(exc)
+                _tell_retry(exc, self._asks_home_alone())
                 self._bus = None
                 self._up = False
                 log.warning("nats: the home %s did not start (%s), trying again in %.0f s",
@@ -1211,10 +1212,38 @@ class NatsPort:
         """The bus is up and the credential's channel record came, whatever it names (a halted
         own home leaves the other channels running, RT-6.50 step 8). Before that (a refused or held
         login connects, then waits for the record and tries again) the session is not on the bus,
-        whatever name its bus has (bus_info, RT-6.48 step 20)."""
-        bus = self._live()
-        ids = getattr(bus, "channel_ids", None)
-        return self._up and callable(ids) and ids() is not None
+        whatever name its bus has (bus_info, RT-6.48 step 20); nor while no channel is left to it
+        (`alone`): the bus then runs on only to see the home come."""
+        return self._up and self._granted_ids() is not None and not self.alone()
+
+    def _granted_ids(self) -> dict[str, str] | None:
+        """The live bus's channel record, name -> chat id; None while none was read."""
+        ids = getattr(self._live(), "channel_ids", None)
+        return ids() if callable(ids) else None
+
+    def others(self) -> list[str]:
+        """The guests and the lobby this session can use: granted by this credential, and known since
+        the ids were last read (`resolve`; one granted later is read with the home, or at a restart)."""
+        granted = natsbus.other_channels(self._s, self._granted_ids() or {})
+        return granted if self._ids is None else [ch for ch in granted if ch in self._ids]
+
+    def _asks_home_alone(self) -> bool:
+        return not self._asked_extra()
+
+    def alone(self) -> str:
+        """Why the session is off the bus for want of any channel, '' while it has one (RT-6.10 step 8;
+        since #1326 no lobby is assumed): its home is away and no guest channel or lobby is granted;
+        or, once a start gave up waiting for the channel record, it asks for its home alone, and the
+        login service lets nobody in whom it grants no channel: the likely cause, not a certain one,
+        since any refused login looks the same from here."""
+        if self._granted_ids() is not None:
+            return "" if self.others() else self.home_away()
+        if not (self._record_late and self._asks_home_alone()):
+            return ""
+        return ("the login service has not let this session in; the likely cause: it has no guest channel and no "
+                f"lobby, so it gets in only with its home ~{self._s.home}, and access to that is missing: its owner "
+                "can add your person on the console's Homes page; the session keeps trying, without a restart")
+
 
     def _home_grant(self) -> str:
         """The live bus's verdict on the own home (natsbus.HOME_*), '' for none (yet)."""
@@ -1225,8 +1254,8 @@ class NatsPort:
         '' while it is granted, halted or retired, or not judged yet."""
         if self._home_grant() != natsbus.HOME_MISSING:
             return ""
-        why = getattr(self._live(), "home_missing_why", None)
-        return str(why()) if callable(why) else home_missing_text(self._s.home)
+        text = natsbus.home_no_chat_text if self._s.home in (self._granted_ids() or {}) else natsbus.home_missing_text
+        return text(self._s.home, alone=not self.others())
 
     def home_away(self) -> str:
         """Why nothing goes to the own home now: not granted (home_missing), halted or retired
@@ -1235,7 +1264,8 @@ class NatsPort:
             return self.home_missing()
         said = next((closed_text(h) for h in self._closed(self._live()) if h.channel == self._s.home),
                     f"~{self._s.home} is halted or retired")
-        return f"{said}; the login service grants it to no one, nothing sent (RT-6.50 step 8)"
+        only = "" if self.others() else f"; {natsbus.ALONE}"
+        return f"{said}; the login service grants it to no one, nothing sent (RT-6.50 step 8){only}"
 
     def crown_away(self) -> lease.CrownView | None:
         """The crown's view while the own home is away (RT-6.10 step 8): nobody's, with the reason,
@@ -1390,7 +1420,9 @@ class NatsPort:
                    if own["channel"] in (bus.channel_ids() or {}) else
                    "its owner can add you on the console's Homes page (or correct the name in CB_AGENT_HOMES)")
             startstage.report("home", own["why"], hostsettings.with_nats_hint(
-                f"{can}; until then the session runs only in its granted channels, and the home comes by itself"))
+                f"{can}; until then the session " + ("runs only in its granted channels" if self.others() else
+                                                     "is off the bus (no guest channel, no lobby)")
+                + ", and the home comes by itself"))
         elif missing:
             startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
                               "granted; make or join it on the console's Homes page, or take it out "
@@ -2667,6 +2699,8 @@ class NatsPort:
             return ""
         if a2a.kind_of({"props": props or {}, "message": message}) == a2a.ASK:
             return ""  # an ask is for people: Mattermost
+        if self.alone():
+            return ""  # dm_relay refuses it with the reason
         bus = self._bus if self._fatal is None else None
         if bus is None or not bus.connected:
             return ""
@@ -2709,7 +2743,9 @@ class NatsPort:
         direct channel it wrote (`{"post": <id>, "channel": <id>}`), not the recipient, so the
         caller's answer repeats the name it gave. Answers '' without a bus or a connected one;
         a refusal raises ValueError in plain words, a bridge that did not answer RequestError:
-        nothing falls back to Mattermost."""
+        nothing falls back to Mattermost. A session without any channel sends none (`alone`)."""
+        if why := self.alone():
+            raise ValueError(f"nothing sent: {why}")
         bus = self._bus if self._fatal is None else None
         if bus is None or not bus.connected:
             return ""
@@ -5416,6 +5452,8 @@ class NatsPort:
         bridge for piece 10, RequestError when it refused or did not answer."""
         from . import requests
 
+        if why := self.alone():
+            raise NatsPortRefusal(f"the prompt stays in the terminal: {why}")
         if not self.permission_bridge():
             raise NatsPortError("no fresh word from the bridge says it relays permission prompts "
                                 f"in ~{self._s.home} (plan B piece 10): the prompt stays in the terminal")
@@ -5571,14 +5609,17 @@ class NatsPort:
         return name is not None and any(p.user_id == user_id for p in self._posts.get(name, {}).values())
 
 
-def _tell_retry(exc: BaseException) -> None:
+def _tell_retry(exc: BaseException, home_alone: bool = False) -> None:
     """A start that is tried again: a late channel record is told to the person (start stage
     `nats`), since a refused or held login looks the same from here (#880); other retries
-    are the log's alone."""
+    are the log's alone. `home_alone`: the session asks for its home and nothing else, so a person
+    without access to it is refused the login itself (RT-6.10 step 8)."""
     if isinstance(exc, _RecordLate):
+        step = ("ask the home's owner to add your person on the console's Homes page (with no guest channel and no "
+                "lobby the session gets in only with its home), else check the login (bus_info's login)"
+                if home_alone else "check the login (bus_info's login) and that the home's owner added you")
         startstage.report("nats", f"the bus did not start: {_describe(exc)}",
-                          hostsettings.with_nats_hint("check the login (bus_info's login) and that the home's owner "
-                                                      "added you; the session keeps trying"))
+                          hostsettings.with_nats_hint(f"{step}; the session keeps trying"))
 
 
 def _final(exc: BaseException) -> bool:

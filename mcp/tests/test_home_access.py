@@ -34,7 +34,8 @@ class World:
     """alice's session as the server runs it, over the rig's bus; `grant` is what the login service
     does with the next credential: the records first, then the consumers of what it grants."""
 
-    def __init__(self, r: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, r: Rig, monkeypatch: pytest.MonkeyPatch, guests: tuple[str, ...] = ("guest",),
+                 lobby: str = "lobby") -> None:
         self.rig, self.login, self.name = r, r.logins["alice"], r.names["alice"]
         self.granted: tuple[str, ...] = ALL3
         self.closed: list[dict[str, Any]] = []
@@ -42,8 +43,10 @@ class World:
         self.login.hook = self._login
         inner = FakeBus(FakeRegistrar())
         inner.registrar.session = inner.registrar.info
-        settings = NatsSettings(servers=(r.url,), home="home", guests=("guest",), lobby=True, lobby_channel="lobby")
-        self.port = NatsPort(settings, ("home",), echo_wait=2.0, bus_options={"heartbeat_sec": 0.2})
+        settings = NatsSettings(servers=(r.url,), home="home", guests=guests, lobby=bool(lobby),
+                                lobby_channel=lobby or "lobby")
+        names = nats_port.ChannelNames("home", lobby, "", guests)
+        self.port = NatsPort(settings, ("home",), names=names, echo_wait=2.0, bus_options={"heartbeat_sec": 0.2})
         server.wire_nats(self.port)
         self.client = compose.Remembered(self.port)  # type: ignore[arg-type]
         self.inbox = WebSocketInbox(client=self.client, source=NatsEvents(self.port))  # type: ignore[arg-type]

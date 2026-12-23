@@ -188,7 +188,7 @@ case "$bus_on" in
   true)
     bus_home="$(jq -r '.bus.home // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:100]' <<<"$CB_BUS_BODY" 2>/dev/null)"
     bus_name="$(jq -r '.bus.name // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:100]' <<<"$CB_BUS_BODY" 2>/dev/null)"
-    bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+    bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:600]' <<<"$CB_BUS_BODY" 2>/dev/null)"
     # the marks as bytes: no emoji literal in the shell code (RT-6.2 step 6)
     if [[ -n "$bus_why" ]]; then # its home is not granted (RT-6.10 step 8)
       printf '\xe2\x9c\x93 On the bus as %s, without its home: %s\n' "${bus_name:-this session}" "$bus_why"
@@ -201,7 +201,7 @@ case "$bus_on" in
       # this join brought a session back that had left (RT-6.59 step 4): its bus starts in the background
       printf '\xe2\x86\xbb Joining again: the bus starts; /choirbus:status shows when it is on\n'
     else
-      bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null)"
+      bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:600]' <<<"$CB_BUS_BODY" 2>/dev/null)"
       printf '\xe2\x9c\x97 Not on the bus: %s\n' "${bus_why:-the reason is not known}"
     fi
     ;;

@@ -582,6 +582,11 @@ def test_the_join_starts_with_whether_the_session_is_on_the_bus_and_drops_the_re
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, away)})
     assert p.stdout.splitlines()[0] == ("✓ On the bus as nats-ann-shop-ab12, without its home: access to your home ~shop "
                                         "is missing: its owner can add you")
+    # whole, as the server gives it (hookapi.REASON_MAX): a home's name stands in it up to twice
+    for on_bus in (True, False):
+        long = {**token, "bus": {**on["bus"], "on_bus": on_bus, "reason": "a" * 595 + " end."}}
+        p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, long)})
+        assert p.stdout.splitlines()[0].endswith("a end.")
     off = {**token, "bus": {"on_bus": False, "reason": "the NATS bus is not up yet"}}
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, off)})
     assert p.stdout.splitlines()[0] == "✗ Not on the bus: the NATS bus is not up yet"

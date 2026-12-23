@@ -1675,8 +1675,29 @@ def _on_the_bus(client: BusClient) -> bool:
 
 # #1326: a session with a home and no configured lobby runs without one; said once in bus_info, a
 # hint, so nobody looks for a lobby after the update (since 0.132.0 no name `agents` is assumed).
-NO_LOBBY_NOTE = ("no lobby: the console serves none and CB_AGENT_LOBBY is unset, so this session "
-                 "runs with its home and guests alone (#1326)")
+NO_LOBBY = "no lobby: the console serves none and CB_AGENT_LOBBY is unset"
+NO_LOBBY_NOTE = f"{NO_LOBBY}, so this session runs with its home and guests alone (#1326)"
+
+
+def _alone(client: BusClient) -> str:
+    """Why the session has no channel at all and is off the bus (NatsPort.alone, RT-6.10 step 8), else ''."""
+    port = compose.nats_port_of(client)
+    return port.alone() if port is not None else ""
+
+
+def _lobby_note(client: BusClient) -> dict[str, str]:
+    """bus_info's `lobby_note` without a configured lobby (#1326), nothing with one. While the home is
+    away (RT-6.10 step 8) it names the channels there are, and who may set a lobby."""
+    if client.channel_name:
+        return {}
+    bad, port = compose.lobby_problem(), compose.nats_port_of(client)
+    if port is None or not (port.home_away() or port.alone()):
+        return {"lobby_note": bad or NO_LOBBY_NOTE}
+    guests = ", ".join(f"~{ch}" for ch in port.others())
+    has = f"runs in its guest channels alone ({guests})" if guests else "has no channel at all"
+    return {"lobby_note": f"{compose.LOBBY_NO_NAME if bad else NO_LOBBY}, so until its home is there this session "
+                          f"{has}; a lobby comes from the console's settings or CB_AGENT_LOBBY, which your human "
+                          "sets, never you (#1326)"}
 
 
 async def _no_bot_info(client: BusClient) -> dict[str, Any]:
@@ -1698,7 +1719,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         "announced": _announced(identity.nats_name(client) or ""),  # #665
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
-        **({} if client.channel_name else {"lobby_note": compose.lobby_problem() or NO_LOBBY_NOTE}),  # #1326: a hint
+        **_lobby_note(client),  # #1326: a hint
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         **_closed_line(),  # RT-6.50 step 8: halted or retired homes
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
@@ -1790,6 +1811,11 @@ LOGIN_HOW = ("approve the NATS login: bus_info's login says where and for how lo
              "a session whose every channel runs over NATS needs nothing else, no bot")
 
 
+ALONE_HOW = ("tell your human what the reason says: once the home's owner has settled it on the console's Homes "
+             "page, the session comes on the bus by itself; a guest channel (CB_AGENT_HOMES) or a lobby (the console's settings or "
+             "CB_AGENT_LOBBY) is theirs to set, never yours")
+
+
 def _off_how(client: BusClient | None = None) -> str:
     """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
     while the NATS login is awaited the login's (#637), the sandbox's, else how a session
@@ -1799,7 +1825,7 @@ def _off_how(client: BusClient | None = None) -> str:
     if hostsettings.gate():
         return hostsettings.HOW
     if client is not None and compose.has_nats_side(client):
-        return LOGIN_HOW
+        return ALONE_HOW if _alone(client) else LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
     return ("give the session a home (a join URL with ?home=, or CB_AGENT_HOMES) and join a "
@@ -1858,12 +1884,15 @@ def _status_off_why() -> str:
 
 def _status_conn(client: BusClient) -> tuple[str, str | None]:
     """conn and why of a session with a client: online on the bus, else off for a failed login,
-    else connecting (why "login" while the login waits for a person). A home left out of
-    CB_NATS_HOMES (why "home") is gone since 0.132.0 (#1326)."""
+    else connecting (why "login" while the login waits for a person). Off with why "home": on NATS,
+    but its home is away and it has no other channel (RT-6.10 step 8)."""
     if lease.has_left():
         return "off", "left"  # RT-6.59: the session left with /choirbus:leave
     if _on_the_bus(client):
         return "online", None
+    port = compose.nats_port_of(client)
+    if port is not None and port.home_away() and port.alone():
+        return "off", "home"
     state = login_info()["state"]
     if state in ("error", "cooling"):
         return "off", "login"
@@ -1910,7 +1939,7 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
     if compose.has_nats_side(client):
-        return _login_wait_reason()
+        return _alone(client) or _login_wait_reason()
     return reason
 
 
@@ -2010,6 +2039,7 @@ async def bus_info_dict() -> dict[str, Any]:
         "reason": _off_bus_reason(client, exc),
         "login": login_info(for_model=True),
         "how": _off_how(client),
+        **(_lobby_note(client) if client is not None and _alone(client) else {}),
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
         **_cli_line(),  # #673: the shell clients' folder
         "release": release.info(VERSION),

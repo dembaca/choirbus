@@ -1897,21 +1897,37 @@ def closed_text(h: ClosedHome) -> str:
 HOME_GRANTED, HOME_CLOSED, HOME_MISSING = "granted", "closed", "missing"
 
 
-def home_missing_text(home: str) -> str:
+# A session whose home is away and that has no other channel (RT-6.10 step 8): no lobby is assumed (#1326).
+ALONE = ("until then this session is off the bus, since it has no other channel (no guest channel, no lobby); "
+         "the home comes by itself, without a restart")
+
+
+def _meanwhile(home: str, alone: bool) -> str:
+    return ALONE if alone else ("until then you run only in your granted channels, and nothing meant for "
+                                f"~{home} is sent elsewhere")
+
+
+def home_missing_text(home: str, alone: bool = False) -> str:
     """Why nothing goes to or comes from the own home while the login service does not grant it
     (RT-6.10 step 8). The same words for a home that does not exist: never whether it does, nor
-    who its owner is."""
+    who its owner is. `alone`: the session has no other channel."""
     return (f"access to your home ~{home} is missing: its owner can add your person on the console's Homes "
-            "page; until then you run only in your granted channels, and nothing meant for "
-            f"~{home} is sent elsewhere")
+            f"page; {_meanwhile(home, alone)}")
 
 
-def home_no_chat_text(home: str) -> str:
+def home_no_chat_text(home: str, alone: bool = False) -> str:
     """The same while the login service grants the own home, but its directory holds no Mattermost id
     for it (RT-6.10 step 8): only a person with access is told so."""
     return (f"your home ~{home} has no Mattermost channel yet, so nothing can be sent there: the bridge makes "
-            "it once Mattermost is on for the home (its owner sets that on the console's Homes page); until "
-            f"then you run only in your granted channels, and nothing meant for ~{home} is sent elsewhere")
+            "it once Mattermost is on for the home (its owner sets that on the console's Homes page); "
+            f"{_meanwhile(home, alone)}")
+
+
+def other_channels(s: NatsSettings, ids: Mapping[str, str]) -> list[str]:
+    """The guests and the lobby the session asks for that the channel record `ids` names with a chat id:
+    what is left to it while its own home is away."""
+    asked = [*s.guests, *([s.lobby_channel] if s.lobby else [])]
+    return [ch for ch in dict.fromkeys(asked) if ch != s.home and ids.get(ch)]
 
 
 _BOT_RECORD_KEYS = {"v", "agent", "bot", "username", "owner_account", "iat", "exp"}
@@ -4810,8 +4826,9 @@ class NatsBus:
 
     def home_missing_why(self) -> str:
         """What HOME_MISSING means now, for the agent and the person (RT-6.10 step 8)."""
-        granted = self._chan_record is not None and self._s.home in self._chan_record[2]
-        return (home_no_chat_text if granted else home_missing_text)(self._s.home)
+        ids = self._chan_record[2] if self._chan_record is not None else {}
+        text = home_no_chat_text if self._s.home in ids else home_missing_text
+        return text(self._s.home, alone=not other_channels(self._s, ids))
 
     @property
     def home_grant(self) -> str:

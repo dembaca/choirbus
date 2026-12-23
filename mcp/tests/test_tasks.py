@@ -807,7 +807,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # over_nats sentence by CB_NATS_URL, NO_REGISTRATION and the sandbox refusal without the list.
 # #1382 (0.132.0): runtime-claude-code.md: with pinned keys only the no to a permission prompt counts (RT-6.13 step 10).
 # #1348 (0.132.0): SKILL.md, channels.md and wait_for_events name `home_access` and a missing home (RT-6.10 step 8).
-_MODEL_TEXT_SHA256 = "b66e4e38cfdb92c74662854503211a72d266c0ba1c4a71d8babcbb89e26b3d02"
+_MODEL_TEXT_SHA256 = "6f11ee919294f1419587ebdb9f7e932f2243d2bbd0b40c9d614e97b22f07ec9f"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
