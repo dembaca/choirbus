@@ -194,12 +194,17 @@ func (e *Expander) cachedOrRead(ctx context.Context, path string, fetch fetcher)
 }
 
 // startRead is the read of path under way, started detached from ctx when there is none; e.mu is
-// held.
+// held. A request whose ctx is already done starts no read: it gets ctx's error.
 func (e *Expander) startRead(ctx context.Context, path string, fetch fetcher) *groupRead {
 	if r, ok := e.reads[path]; ok {
 		return r
 	}
 	r := &groupRead{done: make(chan struct{})}
+	if err := ctx.Err(); err != nil {
+		r.err = err
+		close(r.done)
+		return r
+	}
 	e.reads[path] = r
 	go e.runRead(context.WithoutCancel(ctx), path, fetch, r)
 	return r
