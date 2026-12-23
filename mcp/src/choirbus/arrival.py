@@ -54,7 +54,10 @@ async def guests_joined(client: ChatPort, home: str) -> list[str]:
             log.info("guest line not posted: %s", type(exc).__name__)
             continue
         finally:
+            here = cid in _saying  # not when it went meanwhile (lost)
             _saying.discard(cid)
+        if not here:
+            continue
         _joined.add(cid)
         done.append(cid)
     return done
@@ -63,7 +66,9 @@ async def guests_joined(client: ChatPort, home: str) -> list[str]:
 def lost(ids: Iterable[str]) -> None:
     """These channels are no longer granted (RT-6.10 step 8): no `left` can go out there, and one that
     comes back is told `joined as guest` again."""
-    _joined.difference_update(ids)
+    gone = set(ids)
+    _joined.difference_update(gone)
+    _saying.difference_update(gone)
 
 
 async def guests_left(client: ChatPort, home: str, timeout: float) -> int:

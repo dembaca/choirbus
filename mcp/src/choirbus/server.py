@@ -436,9 +436,9 @@ GUEST_LEFT_SEC = 1.0
 
 async def _guests_left(timeout: float = GUEST_LEFT_SEC) -> None:
     """`left` in the guest channels told `joined as guest`, the arrival's wait ended. Never raises."""
-    task = _arrival_task
-    if task is not None and not task.done():
-        task.cancel()
+    for task in (_arrival_task, *_guest_lines):
+        if task is not None and not task.done():
+            task.cancel()
     if _client is None:
         return
     try:
@@ -1025,6 +1025,10 @@ async def _home_access(here: bool, why: str) -> None:
         await lease.home_lost(client)
 
 
+# The `joined as guest` lines on their way for channels that came: a leave ends them (_guests_left).
+_guest_lines: set[asyncio.Task[Any]] = set()
+
+
 async def _others_access(came: dict[str, str], went: dict[str, str]) -> None:
     """RT-6.10 step 8 (#1423): guests or the lobby came or went with a credential (NatsPort.on_others): one
     event for those that came, one for those that went, and the guest lines of RT-6.22 step 9."""
@@ -1035,7 +1039,8 @@ async def _others_access(came: dict[str, str], went: dict[str, str]) -> None:
                                 {"channels": ",".join(chans), "granted": "true" if here else "false"})
     arrival.lost(went.values())
     if came:
-        _in_background(arrival.guests_joined(client, client.work_channel_name))
+        _guest_lines.add(task := _in_background(arrival.guests_joined(client, client.work_channel_name)))
+        task.add_done_callback(_guest_lines.discard)
 
 
 def _crown_ctx_event(text: str, fields: dict[str, Any]) -> None:
@@ -3266,11 +3271,12 @@ async def _handover_named(client: ChatPort, message: str, post: Post) -> None:
         log.info("handover not noted: %s", type(exc).__name__)
 
 
-def _in_background(coro: Any) -> None:
+def _in_background(coro: Any) -> asyncio.Task[Any]:
     """Bookkeeping that must not hold up the tool's answer."""
     task = asyncio.get_running_loop().create_task(coro)
     _background.add(task)
     task.add_done_callback(_background.discard)
+    return task
 
 
 async def _task_closed(client: ChatPort, root_id: str) -> None:

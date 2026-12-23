@@ -163,6 +163,25 @@ async def test_the_line_is_not_said_twice_while_the_first_is_on_its_way(make: An
     assert await w.sent("guest") == 1
 
 
+async def test_a_line_that_goes_out_as_the_guest_goes_is_said_again_at_its_return(make: Any) -> None:
+    w = make()
+    await w.start("home", "guest")
+    arrival.reset()
+    post, sent = w.client.post, asyncio.Event()
+
+    async def slow(*a: Any, **kw: Any) -> Any:
+        sent.set()
+        await asyncio.sleep(0.2)
+        return await post(*a, **kw)
+
+    w.client.post = slow
+    task = asyncio.create_task(arrival.guests_joined(w.client, "home"))
+    await sent.wait()
+    arrival.lost([GUEST_ID])
+    assert await task == [] and arrival._joined == set()
+    assert await arrival.guests_joined(w.client, "home") == [GUEST_ID]
+
+
 async def test_only_a_channel_of_the_settings_comes(make: Any) -> None:
     """The record alone gives nothing: a channel the session does not ask for stays none of its own."""
     w = make(guests=(), lobby="")
