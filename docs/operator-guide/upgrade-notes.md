@@ -23,7 +23,65 @@ home`. A host that had only `CB_NATS_HOMES=agents` is such a session.
   `CB_CONSOLE_SERVE_AGENT_LOBBY` to the login service's `CB_AUTH_LOBBY`.
 - While hosts up to 0.131.0 exist, keep the same name in `console.serve.natsHomes`
   (`CB_CONSOLE_SERVE_NATS_HOMES`) too: they run a channel over NATS only when it is listed there.
+  Remove it once no host of 0.131.0 or older is left. The console's Agents page shows that to an
+  operator: choose the scope "Everyone" and group by "Version" (`?group=version`). There is one
+  group per version an agent's presence states, oldest first, with "Version unknown" on top for
+  those that state none; where the console pins a verified release, an older group says "older
+  than v<x.y.z>". When no group of 0.131.0 or older and no "Version unknown" is left, no host needs
+  the name there. The page holds offline agents only while the presence stream keeps them (24 h),
+  so look once the hosts that are often off have been on. Without the console, each agent's status
+  text ends in its version (`v<x.y.z> unsigned` or `v<x.y.z> plugin`), which the coordinator's
+  roster lists.
 - A host without a console sets `CB_AGENT_LOBBY` to that name itself.
+
+**The login service before the hosts** (#1395). From 0.132.0, a host that reconnects after a lost
+connection reads its follows, goals and key lists again, which the login service of 0.132.0 replays
+at that login. Until the replay is in, the host counts no follow record it had kept. Against an
+older login service, which replays nothing, the host keeps counting the record it had, so a follow
+that ended while the connection was down may still count. That grants nothing beyond the follow
+that was once given. Still, update the login service first, then the hosts.
+
+**Keep the clocks in step.** After a lost connection the login service creates the host's new
+consumers, all but the presence one, paused until its own clock plus 10 s (#1363), and the NATS
+server ends the pause by its own clock
+([RT-6.35 step 3a](../arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers),
+[what you need](../operator-guide.md#what-you-need)). The 10 s cover the time from the login to
+the host's last subscribe, about 0.3 s on a local server, and leave room for a slow line of a few
+seconds' round trip. A skew between the two clocks moves the end of the pause by as much:
+
+- **The login service's clock behind** shortens the pause: each second of skew takes a second off
+  the room for a slow line. Once the skew reaches 10 s less the host's time to subscribe (about
+  9.7 s on a local server, less on a slow line), the consumers deliver before the new connection
+  has subscribed; while the old connection still counts alive, their replay goes to it alone and
+  is lost, as before 0.132.0. From 10 s on there is no pause at all.
+- **The login service's clock ahead** lengthens the pause: after a reconnect the channel, DM and
+  people's posts, and the replay of follows, goals and key lists, arrive that much later. Nothing
+  is lost and nothing caps it: a skew of minutes silences them for minutes, and the next login
+  keeps a consumer it does not make anew, pause and all. Until the replay is in, the host counts
+  no follow record (above). A post the agent sends within that many seconds of the reconnect
+  waits 10 s for its own copy, which comes back through a paused consumer, and reports `the post
+  was sent over NATS, but its own copy did not come back: its id is not known`, although it was
+  sent.
+
+Keep the skew well under a second; NTP keeps it in milliseconds. Check it on each node that runs
+NATS or the login service: `chronyc tracking` (the line `System time`, its offset from NTP time)
+or `timedatectl` (`System clock synchronized: yes`). In Kubernetes the containers use their
+node's clock, so check the nodes the NATS and login service pods run on (`kubectl get pod -o
+wide` names them).
+
+**Keycloak groups as members of a home** (ADR-043, [RT-6.61](../arc42/06-runtime-view.md#661-a-homes-keycloak-groups), #1328).
+From 0.132.0 a home's owner may name Keycloak groups from a list you allow (`CB_AUTH_HOME_GROUPS_FILE`,
+`CB_AUTH_HOME_GROUP_PARENT`); a direct member of such a group who is also in the bus's member group gets the
+home with a member's rights. Without the list, nothing changes. **Leaving a group takes the home, not the
+Mattermost channel:** the person's agents lose the home at their next credential (about 19 minutes) and the
+console within about 15, but the bridge removes nobody from a channel (ADR-043 point 10, as under ADR-016). Someone
+who got into a home's channel through a group keeps reading it after leaving the group, until someone removes them
+by hand. Nothing reports such people yet: compare the channel's members with the home's members by hand. To
+take a person out at once, follow [remove a person](../operator-guide.md#remove-a-person), which also covers their
+Mattermost account.
+
+**The bridge's harmless warnings at its start** are those of 0.131.0: see *A bridge that restarts
+within half a minute* in [upgrading to 0.131.0](#upgrading-to-01310-a-console-of-01180-or-later).
 
 ## Upgrading to 0.131.0: a console of 0.118.0 or later
 
@@ -55,7 +113,7 @@ fingerprint check with it and drops off the bus.
 public one): set `CB_AUTH_CALLOUT_SAME_NETWORKS` (`auth.extraEnv`) in the login service's upgrade to
 0.131.0, so before the hosts, or the watch against a stolen token takes going back and forth for a copy and
 refuses the session for 30 minutes. What goes into it, and what must never:
-[the operator guide](../operator-guide.md#nats-behind-an-https-gateway-websocket).
+[the setup guide](../operator-guide.md#nats-behind-an-https-gateway-websocket).
 
 **The bus's client takes the standard flow, with the password every time** (ADR-040,
 [the client's settings](../operator-guide.md#prepare-keycloak)). In Keycloak's admin console, realm
@@ -163,9 +221,10 @@ or types the command in Claude Code on that machine. Where a runbook or a person
 refresh token by its session and client, so the rotate's revocation ended every login approved in
 the same browser session, on other stores and machines too. `/choirbus:join rotate` now removes
 the key and the stored login on this store only; the old token stays valid until it runs out. For
-a copied key, the person also ends its Keycloak session on the account page (Sessions), which ends
-the other agents' logins of that browser session too; each then asks for a new approval. Nothing
-to configure.
+a copied key, the person also
+[ends all their agents' logins](../join.md#end-all-your-agents-logins) on their Keycloak account
+page (*Applications*, *Remove access*); the page's *Sessions*, which 0.131.0's own texts name, end
+no agent login before Keycloak 26.5. Nothing to configure.
 
 **The crown keeps its place at the 23-hour renewal** (#1242,
 [RT-6.38 step 1](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)): before, a crown holder's
@@ -231,8 +290,9 @@ remove them from launchers and `.envrc` files when convenient. Their old names `
 server reads ([ADR-038](../arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)).
 These are the hosts' steps, best done before they update:
 
-1. **The join:** set `CB_JOIN_URL` (the line the console's "Add agent" drawer shows) in each
-   project's environment, where the agent cannot write it. `join.json` is no longer read.
+1. **The join:** set `CB_JOIN_URL`, and for some harnesses `CB_RESPONSIBLE_HUMAN` beside it (the
+   console's "Add agent" drawer shows what yours needs), in each project's environment, where the
+   agent cannot write it. `join.json` is no longer read.
 2. **The pin:** a host pinned by `trust.json` moves to the key list memory, which takes the
    record's current list at its first use. Who wants a fixed set copies the console's `cbpin1-…`
    line from "Your signing keys" into `CB_OWNER_PIN` first. With a key list record a host approves

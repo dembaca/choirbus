@@ -2575,6 +2575,10 @@ class NatsBus:
         # once one has stood in this process (`_stood`): a first connect that failed lost nothing
         self._lost = False
         self._stood = False
+        # #1350 (RT-6.54 step 3): this connection's login is a later one of the process and no new
+        # session, so a trust delivery with consumer sequence 1 proves a login service that makes
+        # the trust consumer anew at every login (follow.replayed)
+        self._later_login = False
         # the newest BUS stream sequence handed to the agent in this process, on any consumer
         self._bus_handed = 0
         self._tasks: list[asyncio.Task[None]] = []
@@ -2639,7 +2643,7 @@ class NatsBus:
         self._trust_flags: dict[str, tuple[bool, bool]] = {}
         from . import ownerkeys  # RT-6.55: which owner's key list record counts at this host
 
-        ownerkeys.bind(self._own_owner_anchor)
+        ownerkeys.bind(self._own_owner_anchor, self._own_login)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -2876,6 +2880,7 @@ class NatsBus:
         self._own_echo = time.monotonic()  # a new connection gets the window to see its own presence
         self._own_echo_wall = time.time()
         self._open_wall = self._own_echo_wall  # a person's event older than this is late (#1363)
+        self._before_login()
         token = await self._login.access_token()
         key = self._login.nkey()
         hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self._hello_since(),
@@ -2946,6 +2951,17 @@ class NatsBus:
             self._wake.set()
         else:
             self._schedule_renew()
+
+    def _before_login(self) -> None:
+        """#1350 (RT-6.54 step 3): whether this login can prove a replaying login service, and after
+        a lost connection no kept follow record counts until the trust carrier's replay is through
+        (follow.lost, which waits for that proof). The old connection is closed by now: nothing it
+        still held can mark the carrier read."""
+        from . import follow  # as in _on_trust_msg
+
+        self._later_login = self._stood and self._presence_read
+        if self._lost and self._stood:
+            follow.lost()
 
     async def _dial(self, servers: tuple[str, ...], window: float | None, hooks: _DialHooks) -> NatsClient:
         """One NATS client connected to `servers` (one scheme), within `window` seconds (None: the
@@ -3867,7 +3883,8 @@ class NatsBus:
     async def _on_trust_msg(self, msg: Any) -> None:
         """A person's signed object from the carrier (`<trust>.<home>.<anchor>`). A follow record
         (RT-6.54) is judged here against the host's pins and kept in memory (follow.offer): it
-        pins nothing. Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
+        pins nothing. The state is the process's, not the connection's: a replay counts on
+        whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
@@ -3876,6 +3893,8 @@ class NatsBus:
         if ack is None:
             log.warning("nats bus: dropped a trust object without this consumer's JetStream metadata")
             return
+        if ack.consumer_seq == 1 and self._later_login:
+            follow.replayed()  # made anew at a later login: this login service replays (#1350)
         data = bytes(msg.data)
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
@@ -4198,6 +4217,11 @@ class NatsBus:
         """This session's owner anchor as its attestation record names it, '' while none is known."""
         att = self.attestation_of(self.name)
         return att.owner_anchor if att is not None else ""
+
+    def _own_login(self) -> str:
+        """The person of this host's own Keycloak login (the token's `preferred_username`), whom the
+        login service must attest as the owner for the owner's keys to count (RT-6.55 step 7a, #1397)."""
+        return self._owner
 
     def _on_account_msg(self, account: str, msg: Any, ack: Any) -> None:
         """RT-6.42 step 3: the newest message counts; one that does not decode erases the record

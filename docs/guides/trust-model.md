@@ -88,8 +88,9 @@ not.
   ([the owner's key at the host](../arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
 - A *host* ask needs a fresh passkey tap each time. An *effect* ask needs one tap every 8 hours, then a click.
   Questions and a plain no still need no signature.
-- On a pinned host, a chat message can no longer answer your coding tool's permission prompts. On a host that is not
-  pinned, the responsible human can answer Claude Code's prompts by Mattermost direct message
+- On a pinned host, a yes in the chat no longer allows your coding tool's permission prompt: you allow it at the
+  terminal. A no by Mattermost direct message still denies it. On a host that is not pinned, the responsible human can
+  answer Claude Code's prompts with yes or no by direct message
   ([permission prompts](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
 
 ## What you still have to trust
@@ -98,7 +99,8 @@ Even with a passkey, you still trust three services:
 
 - **The login service, the first time:** a host takes the key the login service first names as yours. To rule out a
   false one, compare the key yourself and set it in `CB_OWNER_PIN`
-  ([how a host takes keys](../../mcp/src/choirbus/ownerkeys.py)).
+  ([how a host takes keys](../../mcp/src/choirbus/ownerkeys.py)). Once a host has your key, whoever takes the login
+  service over can block your approvals there, but cannot approve in your name. Code.
 - **The console, when you sign:** whoever takes it over can show you one thing and have you sign another, because your
   passkey's dialog does not show the text being signed
   ([signed approvals, the decision](../arc42/09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)).

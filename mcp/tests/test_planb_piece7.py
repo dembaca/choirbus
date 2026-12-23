@@ -332,6 +332,7 @@ async def test_against_a_real_server_a_reply_and_a_reaction_go_out_naming_the_pe
     async def keep(m: Any) -> None:
         seen.append(m)
     sub = await rig.admin.subscribe("bus.ch.home.*", cb=keep)
+    await rig.admin.flush()  # the server holds it before another connection sends
     await _record(rig, "alice", {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(rig.logins["alice"], owner="alice")
     try:

@@ -2190,25 +2190,26 @@ def _asked(need: str) -> str:
 
 
 def _ask_shape(need: str, context: str, recommendation: str, decision: str, where: str,
-               answers: list[str]) -> str:
+               answers: list[str], note: str = "") -> str:
     """Why an ask's shape is refused, '' when it passes: more than one question (RT-6.11), or
     too long for its full card (_card_too_long, #667 part 2)."""
     if _questions(f"{need} {context}") > 1:
         return ("one question per ask: ask the most important one now, wait for the "
                 "answer, then the next — it may settle the rest")
-    return _card_too_long(need, context, recommendation, decision, where, answers)
+    return _card_too_long(need, context, recommendation, decision, where, answers, note)
 
 
 def _card_too_long(need: str, context: str, recommendation: str, decision: str, where: str,
-                   answers: list[str]) -> str:
+                   answers: list[str], note: str = "") -> str:
     """Why an ask is too long for its full card (#667 part 2), '' when it fits: its texts
     together over natsbus.ASK_CARD_TEXT_MAX characters, counted as written (before spaces are
     collapsed, so the asks file, which keeps each part up to that bound as written, never cuts
     what the card shows: review of #667 part 2); an answer over ASK_ANSWER_MAX (the card keeps
     answers by the record's rule, which cuts a longer one); or its card, encoded with the
     longest id a home can give, over ASK_CARD_MAX_BYTES (text of three bytes a character, CJK,
-    passes the first and not the last). Checked before an ask is posted or queued."""
-    head, ctx = _title_and_context(need, context)
+    passes the first and not the last). `note`, the server's own line, counts too. Checked before
+    an ask is posted or queued."""
+    head, ctx = _title_and_context(need, context, note)
     if long := next((a for a in answers if len(" ".join(a.split())) > natsbus.ASK_ANSWER_MAX), ""):
         return (f"answers: {long[:40]!r}… is over {natsbus.ASK_ANSWER_MAX} characters: keep each "
                 "answer short, the detail goes into context")
@@ -2225,11 +2226,13 @@ def _card_too_long(need: str, context: str, recommendation: str, decision: str, 
     return ""
 
 
-def _title_and_context(need: str, context: str) -> tuple[str, str]:
+def _title_and_context(need: str, context: str, note: str = "") -> tuple[str, str]:
     """The bold title of an ask and its context, with the rest of `need` as the
-    first paragraph (RT-6.11 step 1); for the direct and the queued post alike."""
+    first paragraph (RT-6.11 step 1); for the direct and the queued post alike.
+    `note`, what the server set in the agent's place (RT-6.11 step 9), stands before
+    all of it: a text too long for a reader is cut at its end."""
     head, rest = _headline(need)
-    return head, f"{rest}\n\n{context}" if rest and context.strip() else rest or context
+    return head, "\n\n".join(p for p in (note, rest, context) if p.strip())
 
 
 # What in an ask holds no question of its own (RT-6.11 step 1): a code span or
@@ -3339,7 +3342,7 @@ async def ask_human(
     argument, an unknown one is refused); more go to context. For a decision:
     context — the situation; recommendation — what you would do and why;
     decision — written out, which a 👍 approves as it stands. These three are
-    markdown: more than a few sentences as short lines or a list. where: PR,
+    markdown: long ones as short lines or a list. where: PR,
     thread or host; PRs and issues as markdown links. blocking: true if you
     cannot go on without it. answers: 2–4 plain texts,
     no emojis (the server adds 👍 = first, the go, and 👎, or 1️⃣–4️⃣; an
@@ -3350,8 +3353,8 @@ async def ask_human(
     One question per ask: several in need and context are refused (an answer
     often settles the next). A further ask while one to that human is open is
     queued, up to 5 (queue_full above): {queued: true, position, behind}; it is
-    posted, routed then, when the open one is answered or resolved, and an
-    ask_posted event tells you. Ask the most important question first.
+    posted, routed then, when the open one is answered or resolved (event
+    ask_posted). Ask the most important first.
 
     In a channel session end the turn: the answer arrives as a tag (RT-6.11).
     Otherwise it comes through wait_for_events: a reply, or {kind: reaction,
@@ -3362,16 +3365,16 @@ async def ask_human(
     settled, call resolve_ask. Mention humans nowhere else; write their name
     without @.
 
-    kind: question (approach, order, who does X) or approval (default); the
-    floor reads decision, answers and need's questions (all of need without a
-    decision): a merge, deploy, release, install, delete, push, external write
-    or spending there makes it an approval. In ask mode coordinator a question
-    goes to your 👑, whose answer is advice (RT-6.25). only_human: only the human can answer
-    (their own settings or action): it goes to them, never via the 👑.
+    kind: question (approach, order, who does X) or approval (default); a merge,
+    deploy, release, install, delete, push, external write, spending or restart in
+    decision, answers or need's questions (all of need without a decision; behind a bare
+    "go ahead?" context and recommendation too) makes it an approval. In ask mode
+    coordinator a question goes to your 👑: advice (RT-6.25). only_human: only the
+    human can answer (their settings or action), never the 👑.
 
-    ask_class (RT-6.11): effect or host with action, object, scope (a refusal names the actions);
-    approach for a question. The server lifts it, never lowers. Where keys are pinned only a
-    signed answer approves effect or host.
+    ask_class (RT-6.11): effect or host with action, object, scope (a refusal names them);
+    approach for a question. The server only lifts it; an action the ask names replaces a
+    declared write or run (class_set). With pinned keys effect and host need a signed answer.
     """
     _done_typing()
     if bad := _ask_args_bad(root_id, dict(need=need, context=context, recommendation=recommendation,
@@ -3401,17 +3404,16 @@ async def ask_human(
         return _refused("ask_human", f"human: {who!r} is not one person's username; pass the "
                                      "username of the one human to ask, without @ (never channel, here or all)")
     # RT-6.25: the server's floor decides the class, then the mode whom it goes to.
-    effective, floored = askroute.classify(
-        kind, *askroute.decided(need, decision, answer_list, asked=_asked(need)))
+    texts = _floor_texts(need, decision, answer_list, (context, recommendation), (ask_class, action, object, scope))
+    effective, floored = askroute.classify(kind, *texts)
+    note = _class_note(kind, ask_class, action, texts, (need, object, scope))
     if hint := _approval_hint(effective, answer_list):
-        return _out("ask_human", {"posted": False, "hint": hint})
-    if shape := _ask_shape(need, context, recommendation, decision, where, answer_list):
+        return _unposted(hint, note)
+    if shape := _ask_shape(need, context, recommendation, decision, where, answer_list, note.person):
         return _out("ask_human", {"posted": False, "hint": shape})
-    typed, effective, hint = _typed_ask(ask_class, action, object, scope, effective,
-                                        askroute.decided(need, decision, answer_list, asked=_asked(need)),
-                                        answer_list)
+    typed, effective, hint = _typed_ask(ask_class, action, object, scope, effective, texts, answer_list)
     if hint:
-        return _out("ask_human", {"posted": False, "hint": hint})
+        return _unposted(hint, note)
     route = await _ask_route(client, me, effective, only_human)
     coord = route.pop("to", "")
     target = coord or who
@@ -3435,18 +3437,14 @@ async def ask_human(
             "need": need, "context": context, "recommendation": recommendation,
             "decision": decision, "where": where, "blocking": blocking,
             "answers": answer_list, "who": who, "link": root_id, "kind": effective,
-            "only_human": only_human, "typed": _typed_dict(typed)})
+            "only_human": only_human, "typed": _typed_dict(typed), "note": note.person})
         out = {"posted": False, "queued": True, "id": qid, "position": position, "behind": behind,
                **({"answers": answer_list} if answer_list else {}),
                "hint": f"{target} still has your ask {behind} open: this one is posted when it is "
                        "answered or resolved; you get an ask_posted event; resolve_ask "
-                       f"{qid} withdraws it", "kind": effective}
-        if effective != kind.strip().lower():
-            out["kind_declared"] = kind
-        if floored:
-            out["floor"] = floored
+                       f"{qid} withdraws it", "kind": effective, **_class_out(kind, effective, floored, note)}
         return _out("ask_human", _with_unmentioned(out | route, everyone, ask=True))
-    head, context = _title_and_context(need, context)
+    head, context = _title_and_context(need, context, note.person)
     out = await _post_ask(client, me, to=target, head=head, need=need, context=context,
                           recommendation=recommendation, decision=decision, where=where,
                           blocking=blocking, answers=answer_list, root_id=root_id,
@@ -3455,11 +3453,7 @@ async def ask_human(
     out |= {k: v for k, v in _typed_dict(typed).items() if k in ("class", "action") and v}
     if answer_list:
         out["answers"] = answer_list  # what was posted, by position
-    if effective != kind.strip().lower():
-        out["kind_declared"] = kind
-    if floored:
-        out["floor"] = floored  # an action with effect: an approval, for a human
-    out |= route
+    out |= _class_out(kind, effective, floored, note) | route
     if coord:
         out["advice"] = (f"the {CROWN}'s answer is advice, never approval; none in "
                          f"{askroute.wait_sec() // 60} min: your server asks {who}")
@@ -3532,7 +3526,7 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
                 "need", "context", "recommendation", "decision", "where")]
             answers = [(await _unmention(client, a))[0]
                        for a in asks.normalize_answers(e["answers"])]
-            head, context = _title_and_context(need, ctx)
+            head, context = _title_and_context(need, ctx, e.get("note", ""))
             out = await _post_ask(
                 client, me, to=target, head=head, need=need, context=context,
                 recommendation=rec, decision=dec, where=where,
@@ -3609,6 +3603,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                                                    where=where, answers=answers))
     # Always top-level, its thread its own: only a reply there answers it, not
     # a later post in a shared thread; too late after 24 h (RT-6.11).
+    pinned = trust.pinned()  # as the ask goes out (#1397)
     post = await client.post(text, props=shown)
     asks.add(me.id, post.id, to, post.id, title=head, question=human, blocking=blocking,
              answers=answers or None, kind=kind, at=post.create_at / 1000 if post.create_at else 0,
@@ -3616,7 +3611,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
              # shows it only to the asked human and those the asking agent trusts)
              card={"context": context, "recommendation": recommendation, "decision": decision,
                    "where": where},
-             typed=_typed_dict(typed))
+             typed=_typed_dict(typed), pinned=pinned)
     # RT-6.9: coord marks a question to the 👑 (RT-6.25), else it reached a human.
     # forwarded: the server's ask for a question the 👑 left open, which counts already.
     stats.record("ask", id=post.id, **({"coord": 1} if human else {}), **({"forwarded": 1} if forwarded else {}))
@@ -3645,6 +3640,25 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     return out
 
 
+async def _forwarded_card(client: ChatPort, uid: str, question: str, title: str,
+                          note: str) -> tuple[str, str, str]:
+    """RT-6.25 step 6, #1357: the forwarded ask's context, recommendation and decision: the
+    question's own, with `note` (why the human is asked) before its context. Mentions are turned
+    plain again. A decision the floor or the host words would lift to an approval is left out
+    (ask_human never sends one to the 👑, but the lists may have grown since). When all of it no
+    longer fits the full card (_card_too_long), the context goes, then everything but the note."""
+    kept = asks.card(uid, question)
+    context, rec, dec = [(await _unmention(client, kept[k]))[0]
+                         for k in ("context", "recommendation", "decision")]
+    if askclass.lift(askclass.Typed("approach"), askroute.named(dec), dec).cls != "approach":
+        dec = ""
+    answers = asks.answers_of(uid, question)
+    for parts in ((f"{note}\n\n{context}".strip(), rec, dec), (note, rec, dec)):
+        if not _card_too_long(title, *parts, f"ask {question}", answers):
+            return parts
+    return note, "", ""
+
+
 async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> str:
     """RT-6.25 step 6: the 👑 left the question unanswered: ask the human
     once, linked both ways; close the question (✅) and tell the agent. The
@@ -3653,13 +3667,18 @@ async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> st
     me = await identity.self_me(client)
     title = asks.titles(me.id).get(question) or "A question for the coordinator"
     wait = askroute.wait_sec() // 60
+    context, recommendation, decision = await _forwarded_card(
+        client, me.id, question, title,
+        f"Asked the {CROWN} {coord} first (ask mode coordinator): no answer within {wait} min. "
+        "The question has it in full.")
     out = await _post_ask(
-        client, me, to=human, head=title, need=title,
-        context=(f"Asked the {CROWN} {coord} first (ask mode coordinator): no answer within "
-                 f"{wait} min. The question has it in full."),
-        recommendation="", decision="", where=f"ask {question}",
+        client, me, to=human, head=title, need=title, context=context,
+        recommendation=recommendation, decision=decision, where=f"ask {question}",
         blocking=asks.questions(me.id).get(question, "").endswith(" 1"),
-        answers=[], root_id=question, forwarded=True)
+        # #1352: only a question goes to a 👑, so it stays one for the human: class approach,
+        # which takes no signature, with its alternatives.
+        answers=asks.answers_of(me.id, question), root_id=question, forwarded=True,
+        kind=askroute.QUESTION, typed=askclass.Typed("approach"))
     asks.resolve(me.id, question)
     stats.record("forwarded", id=question)  # RT-6.9: the question closes; the new ask reached a human
     try:
@@ -3702,6 +3721,46 @@ def _answers_hint(answer_list: list[str]) -> str:
     return ""
 
 
+def _floor_texts(need: str, decision: str, answers: list[str], described: tuple[str, str],
+                 typed: tuple[str, str, str, str]) -> tuple[str, ...]:
+    """What the server reads an ask's class from (askroute.decided). `described` is the context and the
+    recommendation, `typed` the class, action, object and scope the agent declared: object and scope
+    count beside a declared `write` or `run`, which says little (#1379); beside a specific action they
+    name its thing (a branch `fix/login`), not another act."""
+    cls, action, obj, scope = typed
+    texts = askroute.decided(need, decision, answers, asked=_asked(need), described=described)
+    weak = cls.strip().lower() == "effect" and action.strip().lower() in askclass.WEAK
+    return (*texts, obj, scope) if weak else texts
+
+
+def _class_note(kind: str, declared: str, action: str, texts: tuple[str, ...],
+                beside: tuple[str, ...]) -> askclass.SetNote:
+    """RT-6.11 step 9: what the agent and the person are told when the server set another class or action
+    than declared (a question without a class is an approach), and the ask's word that did; empty for
+    nothing set, nothing declared, or a declaration that is refused. The person is also told of a delete
+    the ask asks for beside its action, whatever was declared: `beside`, the whole need, the object and the
+    scope, is read for it too, since a line too many costs little and a hidden delete does not."""
+    cls, action = declared.strip().lower(), action.strip().lower()
+    if not cls and kind.strip().lower() == askroute.QUESTION:
+        cls = "approach"
+    if cls and not askclass.known(cls, action):
+        return askclass.SetNote()
+    base, named = askclass.Typed(cls or "approach", action), askroute.named(*texts)
+    note = askclass.set_note(base, named, *texts) if cls else askclass.SetNote()
+    delete = askclass.delete_note(askroute.delete_asked(*texts, *beside), askclass.lift(base, named, *texts).action)
+    return askclass.SetNote(note.agent, " ".join(p for p in (note.person, delete) if p))
+
+
+def _class_out(kind: str, effective: str, floored: str | None, note: askclass.SetNote) -> dict[str, str]:
+    """What the server's words changed, for ask_human's result (RT-6.11 step 9, RT-6.25 step 1)."""
+    return ({"kind_declared": kind} if effective != kind.strip().lower() else {}) \
+        | ({"floor": floored} if floored else {}) | ({"class_set": note.agent} if note.agent else {})
+
+
+def _unposted(hint: str, note: askclass.SetNote) -> str:
+    return _out("ask_human", {"posted": False, "hint": f"{hint}. The server set {note.agent}" if note.agent else hint})
+
+
 def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
                decided: tuple[str, ...], answer_list: list[str]) -> tuple[askclass.Typed | None, str, str]:
     """RT-6.11 step 1 (ADR-021): the class the server sets for an ask_human call, from what the agent
@@ -3709,7 +3768,7 @@ def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
     kind was declared) and, when it is refused, the hint for the agent naming what is allowed."""
     try:
         typed = askclass.resolve(declared, action, obj, scope, question=effective == askroute.QUESTION,
-                                 floor_word=askroute.floor(*decided), pinned=trust.pinned(), texts=decided)
+                                 named=askroute.named(*decided), pinned=trust.pinned(), texts=decided)
     except askclass.ClassError as exc:
         return None, effective, str(exc)
     if typed and typed.cls != "approach" and (declared.strip() or trust.pinned()) \
@@ -4156,21 +4215,24 @@ def _note_heard(events: list[Any], items: list[dict[str, Any]], *, pushed: bool 
 
 def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> bool:
     """Whether a trusted human's unsigned answer, a reply or a reaction (a console answer v1 is
-    one too), is one that approves nothing: the host pins (ADR-024, RT-6.52) and the thread
-    holds an open ask for an approval. A plain refusal (👎 on an ask with no answers of its own)
-    and a remark need no signature, and a question (RT-6.25) is of the class `approach`, which
+    one too), is one that approves nothing: the host pins (ADR-024, RT-6.52), or it did when an ask
+    of the thread went out (#1397), and the thread holds an open ask for an approval. A plain
+    refusal (👎 on an ask with no answers of its own) and a remark need no signature, and a question (RT-6.25) is of the class `approach`, which
     words still answer. On an ask with answers 👎 picks the second one, which the ask records as
     what it approved: it is signed like any answer, but the second answer of an ask whose answers
     are exactly go / no-go is its no-go: a refusal, no signature (ADR-021 point 4). It is judged by
     the stored answers, not the class: an ask made before a host pinned, or by an older host, may
     carry free alternatives."""
-    if not trust.pinned() or item.get("signed") is True:  # RT-6.56: signed, and checked at this host
+    thread = kind != "reaction"
+    if item.get("signed") is True:  # RT-6.56: signed, and checked at this host
+        return False
+    if not asks.wants_signature(uid, root, thread=thread):  # no pin, neither now nor when the ask went out
         return False
     if kind == "reaction" and (not (item.get("answer") or item.get("choice"))
                                or (item.get("answer") == "no" and (not item.get("chosen")
                                                                    or asks.go_no_go(uid, root)))):
         return False  # a remark, or a plain 👎 (on a two-answer ask 👎 picks the second answer: signed)
-    return asks.approval_open(uid, root, thread=kind != "reaction")
+    return asks.approval_open(uid, root, thread=thread)
 
 
 # RT-6.52 (#1153): what an agent does with an unsigned answer; `unsigned` alone read as "no right".
@@ -4179,14 +4241,24 @@ UNSIGNED_HINT = ("this host pins keys, so an approval counts only signed (RT-6.5
                  "or to give the go at your terminal; if the bridge's link to the console is already in the "
                  "ask's thread (RT-6.11 step 11), do not repeat it, otherwise say it as before")
 
+# #1397: the pin is gone, so no signature can be checked here either: the way out is a new ask.
+WAS_PINNED_HINT = ("this host pinned keys when this ask went out and pins none now, so an unsigned yes does not "
+                   "approve it and a signed one cannot be checked here (RT-6.52); a no counts: close this ask "
+                   "with resolve_ask and ask anew, or let the person give the go at your terminal")
+
 
 def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any]) -> None:
     """RT-6.52: on a pinned host a trusted human's answer that is not signed approves nothing
     (ADR-022 point 5): marked `not_approver` and `unsigned`, with `unsigned_hint` saying where a
-    signed answer comes from (#1153); the ask stays waiting as for any not_approver (RT-6.42 step 9)."""
+    signed answer comes from (#1153); the ask stays waiting as for any not_approver (RT-6.42 step 9).
+    With the pin gone since the ask went out (#1397) it is no `unsigned`, which tells the agent to keep the
+    ask open for a signature: nothing here could check one, so the hint says to ask anew."""
     if uid and root and cls == gate.TRUSTED and not item.get("not_approver") \
             and _unsigned_approval(uid, root, kind, item):
         item["not_approver"] = True
+        if not trust.pinned():
+            item["unsigned_hint"] = WAS_PINNED_HINT
+            return
         item["unsigned"] = True
         item["unsigned_hint"] = UNSIGNED_HINT
         askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
@@ -4398,15 +4470,27 @@ async def _task_marks(client: ChatPort, events: list[Any], trusted: Any, agents:
     """Per post id, the keys that make an agent's post in the home a task without a confirmation
     ask, never approval: `mandated` and `mandated_by` for one the home's mandate covers (RT-6.26
     step 4), `followed` and `followed_by` for one of the home's crown holder, another person's
-    agent, that this host's follow record covers (RT-6.54 step 4)."""
+    agent, that this host's follow record covers (RT-6.54 step 4); `follow_pending` with why for
+    one that may be followed but could not be judged yet (the trust carrier not read to its end
+    after a lost connection, the crown not known): a request for now, judged again later, and
+    `not_followed` once that lasted past follow.PENDING_SEC: an ordinary request (step 4a)."""
     classed = [(e.post, gate.author_class(e.post, trusted, agents, foreign_of(e))) for e in events
                if e.kind not in (*OWN_EVENTS, "reaction", "dm") and not e.guest and not e.lobby]
     out: dict[str, dict[str, str]] = {}
     for pid, (post_id, by) in (await mandate.judge(client, [p for p, cls in classed if cls in gate.AGENTS])).items():
         out[pid] = {"mandated": post_id, "mandated_by": by}
-    for pid, (record, by) in (await follow.judge(client, [p for p, cls in classed if cls == gate.FOREIGN])).items():
-        out.setdefault(pid, {}).update(followed=record, followed_by=by)
+    await _follow_marks(client, [p for p, cls in classed if cls == gate.FOREIGN], out)
     return out
+
+
+async def _follow_marks(client: ChatPort, foreign: list[Post], out: dict[str, dict[str, str]]) -> None:
+    """Into `out` (_task_marks): `followed` and `followed_by` (RT-6.54 step 4), or `follow_pending`
+    or `not_followed` with why for a post that could not be judged yet (step 4a, #1350)."""
+    unsure: dict[str, dict[str, str]] = {}
+    for pid, (record, by) in (await follow.judge(client, foreign, unsure=unsure)).items():
+        out.setdefault(pid, {}).update(followed=record, followed_by=by)
+    for pid, mark in unsure.items():
+        out.setdefault(pid, {}).update(mark)
 
 
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
@@ -4873,72 +4957,109 @@ async def _permission_over_nats(port: Any, params: dict[str, Any], rid: str, too
         permission.note("not relayed", rid, tool, "responsible human not attested")
         return
     anchor, name = target
-    text = permission.prompt(params)
+    credential = await permission.credential_prompt(params)
+    pinned = trust.pinned()
+    text = permission.prompt(params, pinned=pinned, credential=credential)
     stats.record("post", chars=len(text), w="other")
     post_id = await port.permission_prompt(rid, anchor, name, text)
-    _relay.add(rid, post_id, tool, to=anchor, name=name)
+    # #1397: kept with the prompt, so a pin that goes away never makes an unsigned yes to it count
+    _relay.add(rid, post_id, tool, to=anchor, name=name, pinned=pinned or trust.pinned())
     permission.note("dm posted", rid, tool, "over the bridge")
 
 
-async def _permission_line(port: Any, rid: str, text: str) -> None:
-    """A line under a prompt the bridge DMed, which closes it there (RT-6.13 step 7); a failure
-    is logged, never raised."""
+async def _permission_line(port: Any, rid: str, text: str, *, close: bool = True) -> bool:
+    """A line under a prompt the bridge DMed, which closes it there unless `close` is false
+    (RT-6.13 steps 7 and 10): whether it was posted; a failure is logged, never raised."""
     stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
     try:
-        await port.permission_note(rid, text, close=True)
+        await port.permission_note(rid, text, close=close)
     except Exception as exc:  # noqa: BLE001 — a note, never the verdict
         log.info("permission prompt %s: no line under it: %s", rid, type(exc).__name__)
+        return False
+    return True
 
 
-def _refused_approver() -> str:
-    """Why a verdict's sender may not approve: on a host that pins keys no unsigned verdict does
-    (ADR-022 point 5, RT-6.52), else the sender is no trusted approver (RT-6.42 step 9)."""
-    return ("an unsigned verdict approves nothing on a host that pins keys (RT-6.52)" if trust.pinned()
-            else "not a trusted approver")
+async def _tell_unsigned_yes(port: Any, rid: str, pending: permission.Pending) -> None:
+    """The line that a yes does not count here, once per prompt (RT-6.13 step 10). `told` is set before
+    the request, so two answers close together send one; a line that failed clears it, so a later yes
+    tries again."""
+    if pending.told:
+        return
+    pending.told = True
+    pending.told = await _permission_line(port, rid, permission.unsigned_yes(rid, pinned=trust.pinned()),
+                                          close=False)
+
+
+UNSIGNED_VERDICT = "an unsigned verdict approves nothing on a host that pins keys (RT-6.52)"
+
+
+def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
+    """What a person's direct message says of a prompt, (behavior, request id): a reaction on an
+    open prompt's post, or `yes <id>` / `no <id>`. None for anything else."""
+    if message.kind == "reaction":
+        rid = _relay.for_post(message.mm)
+        if rid is None:
+            permission.note("unknown id", "", reason="a reaction on a post that is no open prompt")
+            return None
+        behavior = {"yes": "allow", "no": "deny"}.get(asks.answer_of(message.emoji or "") or "")
+        return (behavior, rid) if behavior else None  # another emoji on a prompt: a remark
+    if message.kind != "post":
+        return None  # an unreaction withdraws nothing: the first answer went to Claude Code
+    parsed = permission.parse(message.text)
+    if parsed is None:
+        permission.note("not a verdict", "", reason="a direct message that is no yes or no with an id")
+    return parsed
+
+
+def _verdict_refused(port: Any, anchor: str, message: natsbus.PersonMessage, behavior: str,
+                     pending: permission.Pending) -> str:
+    """Why this verdict on an open prompt does not count, "" when it does (RT-6.13 steps 7 and 10).
+    Only a deny goes without `permission_approves`: a refusal needs no signature (ADR-022 point 2). A
+    prompt that went out while the host pinned takes no unsigned yes after the pin is gone either (#1397)."""
+    if anchor != pending.to:
+        return "not the responsible human"
+    if (message.kind == "post" and message.mm_root is not None and message.mm_root != pending.post_id) \
+            or (message.kind == "reaction" and message.mm != pending.post_id):
+        # A reply counts in the prompt's own thread only. A top-level `yes <id>` names the id
+        # alone: one bridge serves the home, and it carries such a post only from the DM of
+        # that very prompt (RT-6.13 step 7).
+        return "not under the prompt"
+    if not port.permission_refuses(anchor):
+        return "not a trusted approver"
+    if behavior == "deny":
+        return ""
+    return "" if _unsigned_yes_counts(port, anchor, pending) else UNSIGNED_VERDICT
+
+
+def _unsigned_yes_counts(port: Any, anchor: str, pending: permission.Pending) -> bool:
+    """Whether the host pins no key now and pinned none when the prompt went out (#1397)."""
+    return not pending.pinned and bool(port.permission_approves(anchor))
 
 
 async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> None:
     """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7): a verdict
     only from the very person the prompt went to, one of this session's attested trusted
-    anchors who approves (RT-6.42 step 9), within the prompt's 24 h; anything else approves
-    nothing and reaches no agent. Never a Mattermost call."""
+    anchors who approves (RT-6.42 step 9), within the prompt's 24 h; on a host that pins keys a
+    refusal alone (step 10). Anything else approves nothing and reaches no agent. Never a
+    Mattermost call."""
     port = compose.nats_port_of(_get_client())
     if port is None:
         return
-    if message.kind == "reaction":
-        rid = _relay.for_post(message.mm)
-        if rid is None:
-            permission.note("unknown id", "", reason="a reaction on a post that is no open prompt")
-            return
-        behavior = {"yes": "allow", "no": "deny"}.get(asks.answer_of(message.emoji or "") or "")
-        if behavior is None:
-            return  # another emoji on a prompt: a remark
-    elif message.kind == "post":
-        parsed = permission.parse(message.text)
-        if parsed is None:
-            permission.note("not a verdict", "", reason="a direct message that is no yes or no with an id")
-            return
-        behavior, rid = parsed
-    else:
-        return  # an unreaction withdraws nothing: the first answer went to Claude Code
+    verdict = _verdict_of(message)
+    if verdict is None:
+        return
+    behavior, rid = verdict
     pending = _relay.get(rid)
     if pending is None or not pending.to:
         permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
         await _permission_line(port, rid, f"No open permission prompt `{rid}`: answered in the terminal, "
                                           "or more than 24 h old.")
         return
-    if anchor != pending.to:
-        permission.note("verdict refused", rid, pending.tool, "not the responsible human")
-        return
-    if (message.kind == "post" and message.mm_root is not None and message.mm_root != pending.post_id) \
-            or (message.kind == "reaction" and message.mm != pending.post_id):
-        # A reply counts in the prompt's own thread only. A top-level `yes <id>` names the id
-        # alone: one bridge serves the home, and it carries such a post only from the DM of
-        # that very prompt (RT-6.13 step 7).
-        permission.note("verdict refused", rid, pending.tool, "not under the prompt")
-        return
-    if not port.permission_approves(anchor):
-        permission.note("verdict refused", rid, pending.tool, _refused_approver())
+    refused = _verdict_refused(port, anchor, message, behavior, pending)
+    if refused:
+        permission.note("verdict refused", rid, pending.tool, refused)
+        if refused == UNSIGNED_VERDICT:  # the right person: say why, the prompt stays open
+            await _tell_unsigned_yes(port, rid, pending)
         return
     if _relay.take(rid) is None:  # expired since the check above
         return

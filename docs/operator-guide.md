@@ -1,4 +1,6 @@
-# Operator guide
+# Setup guide
+
+How to use an installation: the [user guide](guides/user-guide.md), the [operator guide](guides/operator-guide.md) (the console role), the [admin guide](guides/admin-guide.md) and [who an agent listens to](guides/trust-model.md).
 
 How to run the central services of a Choirbus installation with the Helm chart, as
 recipes: each says what it is for, the steps, and how to check the result. A person who
@@ -29,6 +31,14 @@ Helm release `choirbus` in the namespace `choirbus`.
   same name, except with NATS on 443: then NATS needs an address of its own.
 - **Certificates** for NATS and the login service's admin API: your own Secrets, or
   cert-manager.
+- **Synchronized clocks** (NTP) on the nodes that run NATS and the login service. From 0.132.0,
+  after an agent's connection was lost, its new consumers wait 10 s before they deliver
+  ([RT-6.35 step 3a](arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
+  The login service sets that time by its own clock, and the NATS server reads it by its clock,
+  so a skew between them shortens or lengthens the wait by as much. Keep it well under a second
+  (NTP keeps it in milliseconds): a clock behind takes away the room the 10 s leave for a slow
+  line, one ahead delays the posts after a reconnect
+  ([keep the clocks in step](operator-guide/upgrade-notes.md#upgrading-to-01320-the-lobby-is-set-not-assumed)).
 
 What runs, each as exactly one instance:
 
@@ -117,7 +127,40 @@ client and the groups.
    only *Service accounts roles* as its flow and the one client role `view-users` of
    `realm-management`. Its secret goes into a Secret; set `CB_AUTH_REALM_CLIENT_ID` and
    `CB_AUTH_REALM_SECRET_FILE` through `auth.extraEnv` and an extra volume. Without it the
-   check answers 501.
+   check answers 501. From 0.132.0 the same client reads the members of the Keycloak groups a
+   home names ([a home's Keycloak groups (RT-6.61)](arc42/06-runtime-view.md#661-a-homes-keycloak-groups)),
+   for the bridge and the home owner's view.
+6. **Optional, groups as home members** (0.132.0): the groups a home's owner may name are a
+   list you set, a file of full paths, one per line (`#` comments; nothing is trimmed, since a
+   space is part of a name), in `CB_AUTH_HOME_GROUPS_FILE`, and one parent whose subgroups are
+   all allowed, in `CB_AUTH_HOME_GROUP_PARENT`. **Every home owner sees the names on that
+   list**, so put no group there whose name must stay hidden from them. The bus's member,
+   admin, approver and operators' groups can never be listed: the start refuses. Only direct
+   members of a group count; name a subgroup to give it a home. The group mapper must write full
+   paths (*Full group path* on): a home counts a group only by its full path (`/teams/alpha`, a
+   top-level group as `/x`), and a token with short names gives nobody a home through a group;
+   the login service then logs `group claim without full paths`, once an hour per person.
+   `CB_AUTH_MEMBER_GROUP` must name a real group, not a role: the start says so when the realm
+   has no group at its path, and the bridge then adds no group people (`groups_unread`).
+   Without the realm client the start warns, the groups still grant at each credential, and the
+   bridge adds nobody through them. The bridge's members request reads a home's groups and the
+   member group within 2 s; a group not read in that time makes the answer carry the direct
+   members only, with `groups_unread`. The read goes on in the background for up to 30 s and
+   fills a cache that holds 60 s: the owner's view of the home's groups, opened again within
+   that minute, has the people (an agent's login reads no group at all: its token's claim
+   grants). The bridge's member sync asks a home every 15 min, after the cache has expired; after
+   a `groups_unread` it adds the direct members, removes nobody, and asks that home again every
+   10 s, up to 6 times, so a group read within the 30 s reaches the channel from the cache
+   within about 40 s. Still unread after that, the bridge logs `the home's Keycloak groups
+   stayed unread` once and asks every 15 min again, retrying after each `groups_unread`. The
+   bound: a member group whose pages read within the 30 s (50000 people at most, under 0.3 s a
+   page). Leaving a group takes
+   effect at the next issue: for an agent after about 19 min, for the open console's reading
+   after about 10 to 15 min, on the Manage page after 4.5 min. A group deleted in Keycloak and
+   created again with the same path gets the home again: the home names the path, so delete
+   the group from the home too. A home's group record that cannot be read grants nothing
+   through groups for that home only (logged with the home's name); `authd dir group add` or
+   `rm` replaces it.
 
 **Check:** log in with the device flow as a member and decode the access token: `aud` names
 the client, `groups` names the member group, `preferred_username` is the username, and a
@@ -135,7 +178,12 @@ refresh token came back.
    `system_post_all` and `system_post_all_public`, a member of the team. Its token goes into a
    Secret (`bridge.secrets.mmToken`).
 4. **The admin account for the agents' own bots** (recommended): a regular user (no bot can
-   create bots) with `system_admin`, used by nobody interactively, with MFA. Its personal
+   create bots) with `system_admin`, a service account of its own, never a person's account,
+   used by nobody interactively, with MFA. Set its email notifications to *Never* (signed
+   in as it once: *Settings → Notifications → Email notifications*): Mattermost sends this
+   account a welcome DM from each new bot, and with mail on a mail for each, to the
+   account's address. The bridge hides the DM (`CB_BRIDGE_MM_HIDE_BOT_DM`, on by default),
+   not the mail. Its personal
    access token goes into `bridge.secrets.mmAdminToken`, and `bridge.mattermost.botPrefix`
    names the bots' prefix (`cb-` suggested; a running installation keeps its prefix). Without
    it every person's post reaches the agents unnamed (`-`). With it set, the bridge refuses to
@@ -395,7 +443,8 @@ your services sign.
 4. **The join URL:** `https://console.example.test/join/payments-dev?owner=alice`. It is no
    secret and holds no token; a person who logs in to the console gets it themselves in the
    "Add agent" drawer. They set it as `CB_JOIN_URL` in the environment their agent starts
-   from, never through an agent ([joining the bus](join.md)). With no TXT record, hand out the fingerprint too.
+   from, never through an agent; some harnesses need `CB_RESPONSIBLE_HUMAN` beside it
+   ([joining the bus](join.md)). With no TXT record, hand out the fingerprint too.
 5. **Their own settings,** which the console never serves: `CB_TRUSTED_HUMANS`, their
    `CB_AGENT_HOMES` per project when it is not the default, and where your certificates come
    from a private CA, `CB_NATS_CA_FILE` and `SSL_CERT_FILE` (a bundle of the system's CAs plus
@@ -517,7 +566,9 @@ checks (`tls://` or `wss://`, no empty item), each address of one scheme, the tw
    ([the brake](../services/auth/README.md#token-check-internaltoken)). The chart has no
    value for it: mount the file with `auth.extraVolumes` and `.extraVolumeMounts` and name it
    in `auth.extraEnv`.
-3. **Their homes:** remove them as a member (`authd dir members rm <home> --sub <sub>`); a
+3. **Their homes:** remove them as a member (`authd dir members rm <home> --sub <sub>`), and from
+   the Keycloak groups a home names (RT-6.61): leaving a group takes the home, but the bridge removes
+   nobody from a Mattermost channel, so take them out of those channels by hand. A
    home they owned is found by `authd dir orphaned` and offered to someone else.
 4. **Disable their Mattermost account too.** A person deactivated only in Mattermost is no
    longer refused by the bus; and for up to 24 hours after an offboarding in Keycloak alone the
