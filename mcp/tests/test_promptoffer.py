@@ -399,6 +399,10 @@ def test_fits_is_the_bound_the_request_itself_has() -> None:
 
 # --- what never shows -----------------------------------------------------------------------------------------
 
+def _forms(salt: bytes) -> tuple[str, str, str]:
+    return repr(salt), salt.hex(), signedobj.b64u(salt)
+
+
 def test_no_line_of_the_host_holds_the_call_the_description_or_the_salt(
         caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     """Whatever goes wrong: a refused preview, a check that fails or does not answer, a request too large."""
@@ -417,7 +421,6 @@ def test_no_line_of_the_host_holds_the_call_the_description_or_the_salt(
 
     monkeypatch.setattr(shellpaths, "names_credentials", fails)
     seen.append(make("Bash", {"command": marker}, marker))
-    said = caplog.text + "".join(map(repr, seen)) + "".join(r for m in seen for r in m.reasons)
+    said = caplog.text + "".join(f"{m!r} {m.reasons}" for m in seen)
     assert "permission check failed: ValueError" in said and marker not in said
-    salts = {form for m in seen for form in (repr(m.salt), m.salt.hex(), signedobj.b64u(m.salt))}
-    assert not [form for form in salts if form in said]
+    assert not [m for m in seen if any(form in said for form in _forms(m.salt))]

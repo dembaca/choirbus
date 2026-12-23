@@ -45,10 +45,12 @@ _SAMPLES = sorted({name.replace("*", stem) for name in permission.CREDENTIAL_NAM
 def names_credentials(command: str) -> bool:
     """Whether a word of the command names a file of permission.py's lists, or may. ValueError when it cannot
     be judged."""
-    words = {word for text in _readings(command) for word in (*_words(text), *_bare_words(text))}
-    paths = {part for word, _ in words for part in _parts(word)}
-    wild = {part for word, finds in words if finds for part in _parts(word)}
-    return any(map(_wildcard_names, paths)) or _any_file(paths) or any(map(_wildcard_finds, wild))
+    words: set[tuple[str, bool]] = set()
+    for text in _readings(command):
+        words.update(_words(text), _bare_words(text))
+    paths = _parts(word for word, _ in words)
+    return (any(map(_wildcard_names, paths)) or _any_file(paths)
+            or any(map(_wildcard_finds, _parts(word for word, finds in words if finds))))
 
 
 def _readings(command: str) -> set[str]:
@@ -70,8 +72,8 @@ def _words(text: str) -> Iterator[tuple[str, bool]]:
 
 def _bare_words(text: str) -> list[tuple[str, bool]]:
     """The words as if there were no quotes: for quotes that do not pair up and a command inside them."""
-    unquoted = (re.sub(r"[\"'\\]", "", one) for one in (text, _JOINED.sub("", text)))
-    return [(word, False) for one in unquoted for word in one.split()]
+    both = f"{text} {_JOINED.sub('', text)}"
+    return [(word, False) for word in re.sub(r"[\"'\\]", "", both).split()]
 
 
 def _braces(word: str) -> list[str]:
@@ -90,20 +92,22 @@ def _braces(word: str) -> list[str]:
     return done
 
 
-def _parts(word: str) -> set[str]:
-    """What in a word may be a path: the word, the parts around its signs, and what is glued to an option."""
-    parts = {word, *_PARTS.split(word)}
-    parts |= {p[2:] for p in parts if _OPTION.match(p)}
-    return {p for p in parts if p.strip()}
+def _parts(words: Iterable[str]) -> set[str]:
+    """What in the words may be a path: each word, the parts around its signs, and what is glued to an option."""
+    parts: set[str] = set()
+    for word in words:
+        parts.update([word], _PARTS.split(word))
+    parts.update([p[2:] for p in parts if _OPTION.match(p)])
+    return set(filter(str.strip, parts))
 
 
 def _wildcard_names(word: str) -> bool:
     """Whether a wildcard with a letter of its own could stand for a listed name (`.en*`, `*.pe?`)."""
-    return any(_named_by(part) for part in word.casefold().split("/") if _WILD.search(part))
+    return any(map(_named_by, filter(_WILD.search, word.casefold().split("/"))))
 
 
 def _named_by(part: str) -> bool:
-    return bool(re.search(r"\w", _CLASS.sub("", part))) and bool(fnmatch.filter(_SAMPLES, part))
+    return bool(re.search(r"\w", _CLASS.sub("", part)) and fnmatch.filter(_SAMPLES, part))
 
 
 def _wildcard_finds(word: str) -> bool:
