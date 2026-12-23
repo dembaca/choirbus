@@ -56,6 +56,7 @@ from urllib.parse import urlsplit
 
 import nkeys  # type: ignore[import-untyped]
 from nats.aio.client import Client as NatsClient
+from nats.errors import Error as NatsError
 
 import hmac
 
@@ -81,6 +82,10 @@ def connect_reason(exc: BaseException) -> str:
     note where nats-py connects again by itself (#1195)."""
     reason = _connect_reason(exc)
     words = str(exc).strip()
+    if type(exc) is NatsError and reason.startswith("nats: "):
+        # The server's words, redacted by natsbus (#1447); the console's own guard looks at
+        # the text as it came.
+        return f"Error: {reason}" if _NATS_WORDS.fullmatch(words) else "Error"
     if reason != type(exc).__name__ or not _NATS_WORDS.fullmatch(words):
         return reason
     if reason in _RECONNECTS:

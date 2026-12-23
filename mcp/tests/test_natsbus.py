@@ -3545,17 +3545,23 @@ def test_connect_reason_names_a_connect_over_the_control_line_and_keeps_a_nats_e
     jwt = "eyJhbGciOiJSUzI1NiJ9." + "eyJzdWIiOiJhbGljZSJ9" * 3 + "." + "c2lnbmF0dXJl" * 4
     said = natsbus.connect_reason(nats.errors.Error(f"nats: 'odd {jwt}'"))
     assert jwt not in said and said.startswith("nats: 'odd ")
-    assert len(natsbus.connect_reason(nats.errors.Error("nats: " + "x " * 500))) <= 200
+    for odd in ("nats: " + "x " * 500, "nats: 'line\nbreak'", "nats: 'a\r\x1b[31mb'", "nats: 'caf\u00e9'"):
+        wrapped = RuntimeError("x")
+        wrapped.__cause__ = nats.errors.Error(odd)
+        assert natsbus.connect_reason(nats.errors.Error(odd)) == natsbus.connect_reason(wrapped) == "Error"
+    longest = "nats: " + ("odd " * 50)[:194]
+    assert natsbus.connect_reason(nats.errors.Error(longest)) == longest
+    assert natsbus.connect_reason(nats.errors.Error(longest + "x")) == "Error"
     assert natsbus.connect_reason(nats.errors.TimeoutError()) == "TimeoutError"  # a subclass: its type
 
 
-def test_a_nats_error_is_redacted_before_it_is_capped() -> None:
-    """#1447 review: a secret across the 200-character cap is redacted whole, not cut so that its
-    first part no longer looks like one and goes into the log."""
+def test_a_nats_error_is_redacted_before_its_length_is_checked() -> None:
+    """#1447 review: a text that is too long only for the secret in it is redacted and then shown."""
     jwt = "eyJhbGciOiJSUzI1NiJ9." + "eyJzdWIiOiJhbGljZSJ9" * 3 + "." + "c2lnbmF0dXJl" * 4
-    text = ("nats: '" + "word " * 60)[:184] + jwt + "'"  # the cap keeps its first 16 characters
+    text = "nats: '" + "word " * 24 + jwt + "'"
+    assert len(text) > 200
     said = natsbus.connect_reason(nats.errors.Error(text))
-    assert len(said) <= 200 and jwt[:16] not in said and "[redacte" in said
+    assert said.startswith("nats: 'word ") and "[redacte" in said and jwt[:16] not in said
 
 
 async def test_a_connect_over_the_control_line_is_tried_again_rarely_and_logged_once(
