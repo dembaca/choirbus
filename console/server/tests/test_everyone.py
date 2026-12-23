@@ -235,7 +235,18 @@ async def test_the_join_page_is_public_plain_and_names_no_fingerprint(secure: Co
     text = body.decode()
     url = "https://console.example/bus/join/payments-dev?owner=alice"
     assert "export CB_JOIN_URL=&#x27;" + url + "&#x27;" in text and "choirbus join" not in text
-    assert "export CB_RESPONSIBLE_HUMAN=&#x27;alice&#x27;" in text and "/choirbus:join" in text
+    assert "/choirbus:join" in text
+    # #1370: a block for each line, the second under where it is needed (hostjoin.keeps_code_out)
+    first, second = ("<pre><code>export CB_JOIN_URL=&#x27;" + url + "&#x27;</code></pre>",
+                     "<pre><code>export CB_RESPONSIBLE_HUMAN=&#x27;alice&#x27;</code></pre>")
+    assert first in text and second in text
+    between = text[text.index(first) + len(first):text.index(second)]
+    enough, _, needed = between.partition("<strong>Set this line too</strong>")
+    assert "enough in Claude Code on your own machine, and in OpenCode and pi" in enough
+    for where in ("Cursor", "Codex", "Vibe", "any cloud session", "<code>opencode run</code>",
+                  "OpenCode desktop app", "pi in print or RPC mode"):
+        assert where in needed and where not in enough, where
+    assert "without the second line the session stays off the bus" in text
     assert "_choirbus.console.example" in text and "fingerprint" in text
     assert "v=cb1" not in text and "fp=" not in text
     # the URL it shows is one the host's parser takes, as made
@@ -244,6 +255,7 @@ async def test_the_join_page_is_public_plain_and_names_no_fingerprint(secure: Co
                                                    "payments-dev", "alice")
     status, _h, body = await get(secure, "/join")
     assert status == 200 and b"default home" in body
+    assert b"CB_RESPONSIBLE_HUMAN" not in body and b"Set this line too" not in body   # no owner named
 
 
 async def test_the_join_page_refuses_what_the_host_would(secure: Console) -> None:
@@ -267,7 +279,8 @@ def test_join_urls_are_the_hosts_and_the_environment_lines() -> None:
     assert made.url == "https://console.example/bus/join/dev?owner=alice"
     assert made.record == "_choirbus.console.example"
     assert join.command(made) == ["export CB_JOIN_URL='" + made.url + "'",
-                                  "export CB_RESPONSIBLE_HUMAN='alice'"]     # ADR-038 point 1
+                                  "export CB_RESPONSIBLE_HUMAN='alice'"]     # ADR-038 point 1;
+    # both, whatever the harness: older web bundles show them as they are (#1370)
     assert join.command(join.make("https://console.example/bus/")) == [
         "export CB_JOIN_URL='https://console.example/bus/join'"]          # no owner, no line
     assert join.make("https://10.0.0.1").record == ""                     # an IP: no record
