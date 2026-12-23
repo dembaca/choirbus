@@ -47,22 +47,10 @@ export function ApprovalsSelect({ a, home, pair }: { a: Approvals; home: string;
   )
 }
 
-/** The same for a row of another person's home, which has no other settings: the cell for the row, its "Edit"
- * for the row's actions and, while open, the section under the row. */
+/** The same for a row of another person's home, which has no other settings of its own: the cell for the row
+ * and the select its "Edit" shows; `edit` tells the signed approvals which row is open. */
 export function memberApprovals(a: Approvals, home: string, pair: boolean): MemberParts {
-  const open = a.editing === home && a.anchor !== ""
-  return {
-    cell: <ApprovalsCell a={a} home={home} />,
-    edit: a.anchor !== "" && <button type="button" aria-expanded={open} aria-label={`Edit ${home}`} onClick={() => { a.edit(open ? null : home) }}>Edit</button>,
-    section: open && (
-      <div className="home-row__edit">
-        <section aria-label={`Coordination Settings of ${home}`}>
-          <h3 className="homes-add__title">Coordination Settings</h3>
-          <ApprovalsSelect a={a} home={home} pair={pair} />
-        </section>
-      </div>
-    ),
-  }
+  return { cell: <ApprovalsCell a={a} home={home} />, select: <ApprovalsSelect a={a} home={home} pair={pair} />, edit: a.edit }
 }
 
-export interface MemberParts { cell: ReactNode; edit: ReactNode; section: ReactNode }
+export interface MemberParts { cell: ReactNode; select: ReactNode; edit: (home: string | null) => void }

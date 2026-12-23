@@ -4,13 +4,13 @@ import { loadFollows, type SavedFollow } from "./TrustFollow"
 
 /** "Yes, and follow <owner> here" (RT-6.54 step 9): an ask of the person's own agent in a home of
  * another person, whose crown this browser signed no follow for, may be answered with yes and
- * lead on to that home's Crown form. Two acts: the answer goes out as every yes does and counts
+ * lead on to that home's follow form. Two acts: the answer goes out as every yes does and counts
  * for this one ask; the follow is the record the form signs with the passkey, or nothing. */
 export interface FollowOffer {
   home: string
   /** The owner's name as the page shows it. */
   owner: string
-  /** Open the home's Crown form on the Manage page. */
+  /** Open the home's follow form on the Manage page. */
   go: () => void
 }
 

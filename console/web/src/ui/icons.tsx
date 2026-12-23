@@ -89,3 +89,17 @@ export function SpeechBubbleIcon({ size = 14, label = "Thread" }: { size?: numbe
     </svg>
   )
 }
+
+/** A row's actions as marks; decorative, the button carries the name and the tooltip. */
+function RowIcon({ d }: { d: string }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  )
+}
+/** A bot's face: "Add agent". */
+export const BotIcon = () => <RowIcon d="M12 4v4M5 8h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM9 13v.01M15 13v.01M10 16h4M2 12v3M22 12v3" />
+export const PencilIcon = () => <RowIcon d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />
+export const TrashIcon = () => <RowIcon d="M4 7h16M10 3h4M6 7l1 13h10l1-13M10 11v5M14 11v5" />

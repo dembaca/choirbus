@@ -180,7 +180,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {}, prefs = DEFAULT_PREFS,
   onPrefs = () => {}, onFollow }: {
   api: ConsoleApi
-  /** Open a home's Crown form on the Manage page (RT-6.54 step 9); without it no ask offers
+  /** Open a home's follow form on the Manage page (RT-6.54 step 9); without it no ask offers
    * "Yes, and follow here". */
   onFollow?: (home: string) => void
   /** The grouping and the folded groups, remembered per person (#800). */

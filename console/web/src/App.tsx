@@ -546,7 +546,7 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
 /** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
 function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, onAddAgent, follow }: {
   view: View
-  /** The home whose Crown form the Manage page opens (RT-6.54 step 9, nav.followPlace). */
+  /** The home whose follow form the Manage page opens (RT-6.54 step 9, nav.followPlace). */
   follow?: string
   api: ConsoleApi
   me: Operator | null

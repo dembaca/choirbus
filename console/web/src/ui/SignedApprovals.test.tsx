@@ -20,7 +20,7 @@ import { sign } from "../trust/passkey"
 const NOW = 1_800_000_000
 const Member = ({ a }: { a: Approvals }) => {
   const parts = memberApprovals(a, "acme", false)
-  return <>{parts.cell}{parts.edit}{parts.section}</>
+  return <>{parts.cell}{parts.select}</>
 }
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [] } as unknown as Operator
 const data = { owned: [{ name: "shop", retired: false }, { name: "old", retired: true }],
@@ -162,7 +162,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(html).toContain("Signed approvals")
     expect(html).toContain(">Host only</span>")
     expect(html).toMatch(/<option value="host" selected="">Host only</)
-    expect(html).toContain('aria-label="Edit acme"')
+    expect(html).toContain('aria-label="Signed approvals of acme"')
     expect(html).not.toContain(">Sign<") // nothing picked
   })
 
