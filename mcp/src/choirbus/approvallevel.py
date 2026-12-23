@@ -1,8 +1,8 @@
 """Which approvals need a signature at this host: the person's signed setting (RT-6.52 step 12; ADR-025's
 amendment of 2026-12-23, "Signed approvals"; #1379).
 
-**It loosens nothing yet.** `bus_info` shows what this module says; no ask, no approval and no presence
-reads it, so on a host that pins keys every approval still needs its signature.
+It says which level holds; what a level loosens is `approvalclass.py`'s and `waiver.py`'s (RT-6.11 step 12),
+which ask it as an ask goes out and again as its answer comes. `bus_info` shows it.
 
 The setting is one record per person, kind `chat-approvals` (signedobj.py), on the trust carrier beside the
 follow records. `offer` takes what the carrier brings, `current` is the one question a caller asks. It
@@ -369,14 +369,24 @@ def _utc(at: int) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
 
 
-NOT_YET = "shown only: no host acts on it yet, every approval still needs a signature"
+# What holds at a level, for bus_info (RT-6.11 step 12): from the level that counts, never the one signed.
+_ONLY_OWNER = "; only this host's owner's own yes, to an ask in this home"
+HOLDS = {
+    "all": "every approval needs a signature",
+    "most": "the yes to a routine ask (an issue, a comment on one, a CI run) counts without a signature, every other "
+            "approval needs one" + _ONLY_OWNER,
+    "host": "the yes to a routine or an impact ask (merge, tag, release, publish, deploy, push, spend) counts without "
+            "a signature; what may touch a machine needs one" + _ONLY_OWNER,
+    "none": "an approval counts without a signature" + _ONLY_OWNER,
+}
 
 
 async def info(now: float | None = None) -> Mapping[str, Any] | None:
     """bus_info's `signed_approvals`, None on a host without pins: which approvals the person's setting asks
-    a signature for in this home, until when, and why it is `all` where a person can do something about it."""
+    a signature for in this home, until when, why it is `all` where a person can do something about it, and
+    what the level means."""
     if not trust.pinned():
         return None
     got = await current(now)
     return {"level": got.level, **({"until": _utc(got.until)} if got.until else {}),
-            **({"why": got.why} if got.act else {}), "note": NOT_YET}
+            **({"why": got.why} if got.act else {}), "note": HOLDS[got.level]}

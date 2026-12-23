@@ -143,7 +143,9 @@ PROVEN = {
         # rules, pinning its proofs, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1379 (0.132.0): NatsBus hands a `chat-approvals` to approvallevel, names the attested home to it and
         # asks it at the heartbeat, which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "5ff722a457996df6f5c57c083932da1e05582cd963da048eece1b22c8f162144",
+        # #1379 (0.132.0, RT-6.11 step 12): follow counts the lost readings (`reading`), which the trust handler takes
+        # at its start, and approvallevel's note names what holds; no reader of a bridge record changed: the tags pass again
+        "fd2b398463e02ff7bfc3531a1d2bc986bb7edd637d38fc35a3a5e07d20bc8611",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -412,6 +412,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "ctx", "candidate",  # crown_ctx (RT-6.6 step 16)
                 "home", "channels", "granted",  # home_access (RT-6.10 step 8)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
+                "signature_waived",  # RT-6.11 step 12: it approves without a signature, by which level and setting
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):
             meta[key] = str(item[key])

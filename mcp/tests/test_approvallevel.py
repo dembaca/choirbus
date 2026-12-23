@@ -1,6 +1,6 @@
 """RT-6.52 step 12, #1379: which approvals need a signature by the person's own signed setting, as this
 host judges and remembers it (ADR-025's amendment of 2026-12-23, points 1, 2, 3 and 10). In doubt `all`,
-an older record never comes back, and nothing is loosened by it yet."""
+an older record never comes back. What a level loosens: test_waiver.py."""
 from __future__ import annotations
 
 import asyncio
@@ -472,14 +472,15 @@ def _shown(at: int = 120) -> Any:
 
 
 def test_bus_info_shows_the_level_until_when_and_what_a_person_can_do(host: SimpleNamespace) -> None:
-    note = {"note": approvallevel.NOT_YET}
+    every, impact = ({"note": approvallevel.HOLDS[level]} for level in ("all", "host"))
     follow.delivered(0, first=True)
-    assert _shown() == {"level": "all"} | note                  # nothing signed: nothing to put right
+    assert _shown() == {"level": "all"} | every                  # nothing signed: nothing to put right
     _offer(_record("host"))
     until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 30 * DAY))
-    assert _shown() == {"level": "host", "until": until} | note
+    assert _shown() == {"level": "host", "until": until} | impact
     assert "ended on" in _shown(31 * DAY)["why"] and _shown(31 * DAY)["level"] == "all"
-    assert "no host acts on it yet" in approvallevel.NOT_YET
+    assert _shown(31 * DAY)["note"] == approvallevel.HOLDS["all"] == "every approval needs a signature"
+    assert set(approvallevel.HOLDS) == set(signedobj.APPROVAL_LEVELS)
     host.state = trust.State()
     assert _shown() is None
 

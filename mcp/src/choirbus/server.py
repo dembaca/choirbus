@@ -30,12 +30,12 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, gate,
+    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, rebind,
     identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, tasks, trust,
-    unanswered, unread, usage, workspace_project,
+    unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
     refusals,
 )
@@ -3556,6 +3556,7 @@ async def ask_human(
     coord = route.pop("to", "")
     target = coord or who
     pending = asks.open_to(me.id, target)
+    approval = _approval_class((ask_class, action, object, scope), typed, texts, (need, decision, *answer_list))
     if pending:
         # The human answers one question at a time, each in a word (RT-6.11);
         # the 👑 too (RT-6.25 step 3): a further ask waits its turn.
@@ -3575,7 +3576,7 @@ async def ask_human(
             "need": need, "context": context, "recommendation": recommendation,
             "decision": decision, "where": where, "blocking": blocking,
             "answers": answer_list, "who": who, "link": root_id, "kind": effective,
-            "only_human": only_human, "typed": _typed_dict(typed), "note": note.person})
+            "only_human": only_human, "typed": _typed_dict(typed), "note": note.person, "approval": approval})
         out = {"posted": False, "queued": True, "id": qid, "position": position, "behind": behind,
                **({"answers": answer_list} if answer_list else {}),
                "hint": f"{target} still has your ask {behind} open: this one is posted when it is "
@@ -3586,7 +3587,7 @@ async def ask_human(
     out = await _post_ask(client, me, to=target, head=head, need=need, context=context,
                           recommendation=recommendation, decision=decision, where=where,
                           blocking=blocking, answers=answer_list, root_id=root_id,
-                          human=who if coord else "", kind=effective, typed=typed)
+                          human=who if coord else "", kind=effective, typed=typed, approval=approval)
     out["kind"] = effective
     out |= {k: v for k, v in _typed_dict(typed).items() if k in ("class", "action") and v}
     if answer_list:
@@ -3681,7 +3682,7 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
                 blocking=e["blocking"], answers=answers,
                 root_id=e.get("link", ""),
                 human=e["who"] if coord else "", kind=str(e.get("kind") or ""),
-                typed=_typed_of(e))
+                typed=_typed_of(e), approval=e.get("approval", ""))
         except Exception as exc:
             posted = set(asks.open_asks(me.id)) - before
             if not posted:
@@ -3712,9 +3713,11 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                     context: str, recommendation: str, decision: str, where: str,
                     blocking: bool, answers: list[str], root_id: str,
                     human: str = "", forwarded: bool = False, kind: str = "",
-                    typed: askclass.Typed | None = None) -> dict[str, Any]:
+                    typed: askclass.Typed | None = None, approval: str = "") -> dict[str, Any]:
     """Post and record an ask to `to` (RT-6.11 step 1); with human, a
-    question to the 👑 `to` that falls back to that human (RT-6.25 step 3)."""
+    question to the 👑 `to` that falls back to that human (RT-6.25 step 3).
+    approval: its approval class (approvalclass.classify), "" for Host (RT-6.11 step 12)."""
+    waived = await waiver.at_post(client, to, typed, approval)
     # The question is the card's title, so it stands in the card; the text
     # keeps the mention, which notifies (RT-6.11 step 1).
     # Top-level in the home (below): the 👑 there only (ADR-002).
@@ -3734,7 +3737,8 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
         if value.strip():
             fields.append((title, _paragraphs(value), False))
     fields.append(("Answer", (f"reply in this thread · the {CROWN}'s answer is advice, never approval"
-                              if human else asks.answer_line(answers, bool(decision.strip()))), False))
+                              if human else asks.answer_line(answers, bool(decision.strip()))
+                              + waiver.line(waived, typed)), False))
     props = (attachment_props(fields, fallback=f"{to}: {_one_line(need)}", urgent=blocking,
                               title=head)
              | (a2a.props(kind=a2a.ASK) or {}))
@@ -3742,7 +3746,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
         # RT-6.11: the alternatives as data too, so a reader need not parse the
         # Answer line (a text that is itself "yes" or holds a " · " broke that)
         props["ask_answers"] = list(answers)
-    props |= _signed_only(typed)
+    props |= _signed_only(typed, waived)
     stats.record("post", chars=len(text), w=a2a.ASK)
     # RT-6.31 step 5: the debug card after the ask's own, about the thread it came from.
     shown = await _with_debug(client, me.id, props, channel_id="", root_id="", thread=root_id,
@@ -3759,12 +3763,13 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
              # shows it only to the asked human and those the asking agent trusts)
              card={"context": context, "recommendation": recommendation, "decision": decision,
                    "where": where},
-             typed=_typed_dict(typed), pinned=pinned)
+             typed=_typed_dict(typed), pinned=pinned, unsigned=waiver.kept(waived, post.id))
     # RT-6.9: coord marks a question to the 👑 (RT-6.25), else it reached a human.
     # forwarded: the server's ask for a question the 👑 left open, which counts already.
     stats.record("ask", id=post.id, **({"coord": 1} if human else {}), **({"forwarded": 1} if forwarded else {}))
     out = await slim.post(client, post)
     out["ask"] = post.id
+    out |= waiver.told(waived)
     if root_id:
         # Linked from the thread it came from, without the mention: one notification.
         # links.send shows `ask <id>` as the ask's headline, linked (RT-6.15 step 2).
@@ -3929,10 +3934,22 @@ def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
     return typed, (askroute.APPROVAL if typed and typed.cls != "approach" else effective), ""
 
 
-def _signed_only(typed: askclass.Typed | None) -> dict[str, bool]:
+def _approval_class(declared: tuple[str, str, str, str], typed: askclass.Typed | None, read: tuple[str, ...],
+                    said: tuple[str, ...]) -> str:
+    """RT-6.11 step 12: the approval class of an ask_human call, from what the agent declared, what the server
+    made of it, the texts it read (_floor_texts) and the need, the decision and the answers."""
+    cls, action, obj, scope = declared
+    return approvalclass.classify(askclass.Typed(cls.strip().lower(), action.strip().lower(), obj, scope),
+                                  typed, read, said)
+
+
+def _signed_only(typed: askclass.Typed | None, waived: waiver.Waiver | None) -> dict[str, bool]:
     """#1312 (RT-6.11 step 7): `ask_signed` for an ask only a signed answer approves (RT-6.56: class
     effect or host, on a host that pins keys); the bridge then says so in the copy, with the console's
-    link, from the start. The prop never reaches Mattermost; nothing for any other ask."""
+    link, from the start. The prop never reaches Mattermost; nothing for any other ask, one whose
+    unsigned approval is enough (`waived`, step 12) among them."""
+    if waived:
+        return {}
     return {"ask_signed": True} if typed and typed.cls in ("effect", "host") and trust.pinned() else {}
 
 
@@ -4444,12 +4461,15 @@ WAS_PINNED_HINT = ("this host pinned keys when this ask went out and pins none n
                    "with resolve_ask and ask anew, or let the person give the go at your terminal")
 
 
-def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any]) -> None:
+def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any],
+                   verdict: waiver.Verdict = waiver.NO_WAIVER) -> None:
     """RT-6.52: on a pinned host a trusted human's answer that is not signed approves nothing
     (ADR-022 point 5): marked `not_approver` and `unsigned`, with `unsigned_hint` saying where a
     signed answer comes from (#1153); the ask stays waiting as for any not_approver (RT-6.42 step 9).
     With the pin gone since the ask went out (#1397) it is no `unsigned`, which tells the agent to keep the
-    ask open for a signature: nothing here could check one, so the hint says to ask anew."""
+    ask open for a signature: nothing here could check one, so the hint says to ask anew. `verdict`: the
+    better hint for an ask that went out needing no signature (RT-6.11 step 12), and no note to sign
+    where none is missing."""
     if uid and root and cls == gate.TRUSTED and not item.get("not_approver") \
             and _unsigned_approval(uid, root, kind, item):
         item["not_approver"] = True
@@ -4457,8 +4477,23 @@ def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any
             item["unsigned_hint"] = WAS_PINNED_HINT
             return
         item["unsigned"] = True
-        item["unsigned_hint"] = UNSIGNED_HINT
-        askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
+        item["unsigned_hint"] = verdict.hint or UNSIGNED_HINT
+        if verdict.sign:
+            askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
+
+
+async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[str, Any]) -> None:
+    """RT-6.52, RT-6.11 step 12: an unsigned answer that approves nothing is marked so (_mark_unsigned),
+    unless the owner's signed setting says it is enough (waiver.at_answer): then `signature_waived` names
+    the approval class, the level and the setting's number, and the item is never `signed`."""
+    if not (uid and root and cls == gate.TRUSTED and not item.get("not_approver")
+            and _unsigned_approval(uid, root, event.kind, item)):
+        return
+    got = await waiver.at_answer(uid, root, event.post.user_id, event.kind, item)
+    if got.waiver is not None:
+        item["signature_waived"] = str(got.waiver)
+        return
+    _mark_unsigned(uid, root, cls, event.kind, item, got)
 
 
 def _human_task(event: Any, item: dict[str, Any]) -> bool:
@@ -4792,7 +4827,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         if uid and root and cls == gate.TRUSTED and asks.expired(
                 uid, root, e.post.create_at / 1000, thread=e.kind != "reaction"):
             item["expired"] = True
-        _mark_unsigned(uid, root, cls, e.kind, item)
+        await _judge_unsigned(uid, root, cls, e, item)
         # RT-6.9: the first answer by a trusted human ends the ask's wait. A
         # remark emoji answers nothing; the file remembers, so a second
         # reaction or a restarted server counts nothing again.

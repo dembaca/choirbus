@@ -4200,7 +4200,7 @@ class NatsBus:
         pins nothing. The state is the process's, not the connection's: a replay counts on
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
-        A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12); it loosens nothing yet.
+        A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
 

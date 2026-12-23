@@ -173,7 +173,7 @@ name merge, deploy, release, install, delete, push, restart, stop, an external w
 (tool, run, sandbox, secret, login, install, trust, permission, settings) with its `action`, `object`, `scope`; `approach` for a
 question. Your server lifts a class by the ask's words, never lowers it, and sets the action they name over a declared `write`
 or `run` (`class_set`): declare a merge as `merge`. A refusal names the actions. Where keys are pinned
-only a signed answer approves `effect` or `host`; refusing and `approach` need none.
+only a signed answer approves `effect` or `host`, unless its result says `signature: not needed`; refusing and `approach` need none.
 A human sets it: `ask-mode coordinator` in the home; once the registrar's
 keys are pinned only its owner, in the console (`signed: true`).
 
@@ -183,7 +183,8 @@ from a trusted human approves exactly what that ask names, like a written
 `APPROVE`, and only within 24 h of the ask: an old yes (`expired: true`) or a
 `not_approver` one (RT-6.42) approves nothing; resolve it and ask again, unless it is also `unsigned`
 (a host that pins keys wants a signed answer for an `effect` or `host` ask: marked `signed`, RT-6.56):
-then keep the ask open and tell the person what its `unsigned_hint` says (RT-6.52); after each unsigned 👍 you may say it again (RT-6.11 step 11). An answer from the
+then keep the ask open and tell the person what its `unsigned_hint` says (RT-6.52); after each unsigned 👍 you may say it again (RT-6.11 step 11). One marked
+`signature_waived` approves without a signature (step 12): never call it signed. An answer from the
 operator console is the same reaction with `via: console`, judged alike (RT-6.11). A reaction on any other post
 approves nothing, and `null` (any other emoji) is a remark, never a decision.
 Once the ask is settled, call `resolve_ask(post_id, note)`.
