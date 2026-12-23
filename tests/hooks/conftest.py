@@ -465,29 +465,29 @@ class MmChat(FakeChat):
         return post_of({"id": "n" * 26, "user_id": ME, "create_at": 5000, **body})
 
 
-def _elsewhere(request) -> bool:
-    """A test outside tests/hooks. In one run with mcp/tests (rootdir mcp/) pytest applies this
-    conftest's autouse fixtures to those tests too, so each of them steps aside."""
-    return HERE not in request.path.parents
+def _hooks_only(patch):
+    """An autouse fixture for the tests under tests/hooks alone: in one run with mcp/tests
+    (rootdir mcp/) pytest applies this conftest's autouse fixtures to those tests too."""
+    def fixture(request, monkeypatch):
+        if HERE in request.path.parents:
+            patch(monkeypatch)
+
+    return pytest.fixture(autouse=True, name=patch.__name__)(fixture)
 
 
-@pytest.fixture(autouse=True)
-def _card_reminder_given(request, monkeypatch):
+@_hooks_only
+def _card_reminder_given(monkeypatch):
     """The card reminder (RT-6.14 step 1) is once a process: given by default here, so no other
     turn end blocks for it; test_turn_end's card test turns it on."""
-    if _elsewhere(request):
-        return
     from choirbus import hellocard
 
     monkeypatch.setattr(hellocard, "_card_reminded", True)
 
 
-@pytest.fixture(autouse=True)
-def _the_hook_clients_have_a_nats_name(request, monkeypatch):
+@_hooks_only
+def _the_hook_clients_have_a_nats_name(monkeypatch):
     """A session's key is its NATS name (ADR-032): the port the hook API holds here stands for a
     session, so it is named by the bot id of the fake (as mcp/tests/conftest.py does for FakeChat)."""
-    if _elsewhere(request):
-        return
     from choirbus import identity, lease
 
     real, real_name, real_me = identity.nats_name, identity.self_name, identity.self_me
