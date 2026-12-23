@@ -3685,7 +3685,7 @@ class NatsBus:
         """Announce each membership on its own: a channel the login service did not grant
         (a guest the human is not in) is refused, and the others go out all the same."""
         for ch in list(self._memberships):
-            if self._not_granted(ch) or (ch == self._s.home and self._home_away()):
+            if self._home_away() if ch == self._s.home else self._not_granted(ch):
                 continue  # announced again once it is granted (_set_home_grant, or at that connection)
             try:
                 await self._publish(f"{self._s.presence}.member.{ch}.{self.name}", encode_claim())

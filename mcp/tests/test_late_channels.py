@@ -260,15 +260,20 @@ async def test_a_guest_in_use_stays_when_its_chat_id_goes(make: Any) -> None:
 
 # --- without the home ---------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("late", ["guest", "lobby"])
-async def test_a_session_off_the_bus_comes_on_by_a_guest_or_the_lobby_and_goes_off_again(make: Any, late: str) -> None:
-    """The home has no Mattermost channel yet and nothing else was granted: the grant alone brings the
-    session on the bus, in that channel, and its end takes it off, with the reason."""
-    w = make()
+async def _off_the_bus(make: Any) -> Late:
+    """A session whose home has no Mattermost channel yet, and that was granted nothing else."""
+    w: Late = make()
     w.no_chat = True
     await w.start("home")
     assert [e["granted"] for e in await w.events()] == ["false"]
     assert not w.port.started and OFF in (await server.bus_info_dict())["reason"]
+    return w
+
+
+@pytest.mark.parametrize("late", ["guest", "lobby"])
+async def test_a_session_off_the_bus_comes_on_by_a_guest_or_the_lobby(make: Any, late: str) -> None:
+    """The grant alone brings it on the bus, in that channel; what is the home's stays refused."""
+    w = await _off_the_bus(make)
     await w.renew("home", late)
     assert await w.others() == [(late, "true")]
     assert w.port.started and w.port.alone() == "" and w.port.home_id == ""
@@ -278,6 +283,14 @@ async def test_a_session_off_the_bus_comes_on_by_a_guest_or_the_lobby_and_goes_o
     assert "granted channels" in startstage.line()
     await _posts_to(w, late)
     assert "no Mattermost channel yet" in await server.post_message("x")  # the home's stays the home's
+
+
+@pytest.mark.parametrize("late", ["guest", "lobby"])
+async def test_a_session_whose_last_channel_goes_is_off_the_bus_again(make: Any, late: str) -> None:
+    w = await _off_the_bus(make)
+    await w.renew("home", late)
+    await w.others()
+    assert w.port.started
     await w.renew("home")
     (event,) = await w.events()
     assert (event["channels"], event["granted"]) == (late, "false") and OFF in event["post"]["message"].lower()
