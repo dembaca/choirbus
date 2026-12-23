@@ -16,10 +16,10 @@ GO = ("go", "no-go")
 ISSUE, NEW, CI = "comment on issue org/app#5", "new issue in org/app", "CI run checks.yml in org/app at main"
 
 
-def _class(need: str, action: str, obj: str = "", scope: str = "", **more: str) -> str:
+def _class(need: str, action: str, obj: str = "", **more: str) -> str:
     """The approval class ask_human gives an ask on a host that pins keys, by its own steps; `more` is its
-    `cls` and other texts."""
-    cls, decision = more.get("cls", "effect"), more.get("decision", "")
+    `cls`, `scope` and other texts."""
+    cls, scope, decision = more.get("cls", "effect"), more.get("scope", ""), more.get("decision", "")
     behind = (more.get("context", ""), more.get("recommendation", ""))
     texts = server._floor_texts(need, decision, list(GO), behind, (cls, action, obj, scope))
     with mock.patch.object(trust, "pinned", lambda: True):
@@ -80,7 +80,7 @@ def test_each_form_of_a_routine_ask(need: str, action: str, obj: str) -> None:
     ("run", ISSUE, ""), ("write", CI, ""),              # the other action's form
 ])
 def test_a_near_miss_of_a_form_is_host(action: str, obj: str, scope: str) -> None:
-    assert _class("Do it as agreed?", action, obj, scope) == HOST
+    assert _class("Do it as agreed?", action, obj, scope=scope) == HOST
 
 
 @pytest.mark.parametrize(("need", "action", "obj"), [
