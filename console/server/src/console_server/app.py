@@ -880,10 +880,7 @@ class Console:
         parser refuses has none. Never a fingerprint (RT-6.48 step 2). It grants nothing:
         the login service checks at the login who may join."""
         out: dict[str, Any] = {}
-        for rec in (r for rows in lists if isinstance(rows, list) for r in rows):
-            name = rec.get("name") if isinstance(rec, dict) else None
-            if not isinstance(name, str) or rec.get("retired") or rec.get("state") == "retired":
-                continue
+        for name in (n for rows in lists for n in _live_homes(rows)):
             try:
                 made = self._join(name, username)
             except Refused:
@@ -1720,6 +1717,14 @@ class _Login(NamedTuple):
     restarted: bool    # started by a restart: its failure shows the page
     back: str = "/"    # the web app's address to return to (#793, auth.return_path)
 _ERROR_WORD = re.compile(r"[a-z_]{1,40}")     # Keycloak's error=, else not logged
+
+
+def _live_homes(rows: Any) -> list[str]:
+    """The names of the homes in one list of `GET /v1/homes` that are not retired: an own home
+    says so with `retired`, one the person is a member of with its `state`."""
+    return [r["name"] for r in (rows if isinstance(rows, list) else [])
+            if isinstance(r, dict) and isinstance(r.get("name"), str)
+            and not r.get("retired") and r.get("state") != "retired"]
 
 
 def _b64u_cookie() -> str:

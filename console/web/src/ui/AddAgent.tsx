@@ -29,20 +29,23 @@ const URL_ALONE: ReadonlySet<TabId> = new Set<TabId>(["claude", "opencode", "pi"
  * person that this one is a member of (`owner`: that person's name, where the answer has it). */
 export interface Choice { key: string; label: string; owner?: string; channel: string | null; entry: JoinEntry }
 
+/** Each own home, then each home the person is a member of, those that are not retired. */
+function liveHomes(homes: HomesAnswer): { name: string; owner?: string }[] {
+  const own = homes.owned.filter((h) => !h.retired).map((h) => ({ name: h.name }))
+  const theirs = (homes.member ?? []).filter((h) => h.state !== "retired")
+    .map((h) => ({ name: h.name, owner: homes.names[h.owner] }))
+  return [...own, ...theirs]
+}
+
 /** The default home when the console has one, then each own home and then each home the person is
  * a member of, those that are not retired and have a join (RT-6.50 step 11). */
 export function homeChoices(me: Operator, homes: HomesAnswer | null): Choice[] {
   const out: Choice[] = []
   if (me.join) out.push({ key: "", label: "the default home", channel: null, entry: me.join })
-  for (const h of homes?.owned ?? []) {
-    const entry = homes?.join[h.name]
-    if (!h.retired && entry) out.push({ key: h.name, label: h.name, channel: h.name, entry })
-  }
-  for (const h of homes?.member ?? []) {
-    const entry = homes?.join[h.name]
-    if (h.state !== "retired" && entry) {
-      out.push({ key: h.name, label: h.name, owner: homes?.names[h.owner], channel: h.name, entry })
-    }
+  if (homes === null) return out
+  for (const { name, owner } of liveHomes(homes)) {
+    const entry = homes.join[name]
+    if (entry) out.push({ key: name, label: name, owner, channel: name, entry })
   }
   return out
 }

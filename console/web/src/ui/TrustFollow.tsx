@@ -240,6 +240,12 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
   return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} />
 }
 
+/** The row's "Add agent": none for a retired home or where the page cannot open the drawer. */
+function AddHere({ home, onAddAgent }: { home: MemberHome; onAddAgent?: (home: string) => void }) {
+  if (!onAddAgent || home.state === "retired") return null
+  return <button type="button" aria-label={`Add agent to ${home.name}`} onClick={() => { onAddAgent(home.name) }}>Add agent</button>
+}
+
 function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
@@ -286,8 +292,7 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent }
                   <span className="homes-note">Owner {owner}</span>
                   {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
                   {can && <span className="homes-note">{followText(saved[m.name], m.owner_anchor, sec)}</span>}
-                  {onAddAgent && m.state !== "retired" && <button type="button" aria-label={`Add agent to ${m.name}`}
-                    onClick={() => { onAddAgent(m.name) }}>Add agent</button>}
+                  <AddHere home={m} onAddAgent={onAddAgent} />
                   {can && <button type="button" aria-expanded={open === m.name} aria-label={`Follow settings of ${m.name}`}
                     onClick={() => { setOpen(open === m.name ? null : m.name) }}>Crown</button>}
                 </span>
