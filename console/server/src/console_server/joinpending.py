@@ -294,3 +294,12 @@ def answer(entries: Entries, raw: bytes, source: str) -> Reply:
     except BadRequest as exc:
         return Reply(400, {"error": "bad_request", "field": exc.field})
     return _apply(entries, req, source)
+
+
+def agent_logins(issuer: str, client_id: str) -> dict[str, str] | None:
+    """Where a person ends all their agents' logins (#1378): the Applications page of their Keycloak
+    account and the agents' client id there, from the console's own served settings, never from
+    an entry; None unless both are served."""
+    if not issuer or not client_id:
+        return None
+    return {"page": issuer + "/account/applications", "client_id": client_id}
