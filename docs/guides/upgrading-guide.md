@@ -1,8 +1,10 @@
 # Upgrading guide
 
 For the person who runs the central services. First the order that always holds, then what a release needs on top,
-newest first. Releases before 0.118.0 are not listed: their steps are in their [CHANGELOG](../../CHANGELOG.md)
-entries, and no host before 0.118.0 still runs since 0.122.0.
+newest first.
+
+From a release before 0.130.0, first follow the [upgrade notes as of 0.131.0](https://github.com/dembaca/choirbus/blob/v0.131.0/docs/operator-guide/upgrade-notes.md), then go on here.
+From before 0.123.0 the bridge goes before the login service.
 
 ## Every upgrade
 
@@ -11,8 +13,7 @@ entries, and no host before 0.118.0 still runs since 0.122.0.
    them. With a NATS of your own, compare the login service's NATS user with
    [`nats-server.example.conf`](../../services/auth/nats-server.example.conf); every right is listed in
    [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
-3. Update in this order: **the login service, then the bridge (and the console), then the hosts.** One exception:
-   from a release before 0.123.0, the bridge goes before the login service.
+3. Update in this order: **the login service, then the bridge (and the console), then the hosts.**
 4. Do the chart upgrade as in [update to a new release](../operator-guide.md#update-to-a-new-release), which also
    shows how to hold one service back.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
@@ -44,8 +45,8 @@ clock, and the NATS server ends the wait by its own
 ([RT-6.35 step 3a](../arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
 
 - Keep the skew well under a second (NTP keeps it in milliseconds). With the login service's clock several
-  seconds behind, posts are lost after a reconnect; ahead, they arrive that much later, and a post may report `the post was sent over NATS, but its own copy did not come
-  back: its id is not known` although it was sent.
+  seconds behind, posts are lost after a reconnect; ahead, they arrive that much later, and a post may report
+  `the post was sent over NATS, but its own copy did not come back: its id is not known` although it was sent.
 - Check each node that runs NATS or the login service: `chronyc tracking` (line `System time`) or `timedatectl`
   (`System clock synchronized: yes`). In Kubernetes these are the pods' nodes (`kubectl get pod -o wide`).
 
@@ -75,7 +76,7 @@ written to Mattermost for good, only when both bridge and host run 0.132.0
 ## Upgrading to 0.131.0: a console of 0.118.0 or later
 
 **Order:** the Keycloak client (below), the login service, the bridge and the console, then the hosts. On a
-Claude Code host, update Claude Code before the plugin. From before 0.123.0 the bridge goes first.
+Claude Code host, update Claude Code before the plugin.
 
 ### Before you start
 
@@ -223,99 +224,3 @@ Best done before the hosts update:
    `~/.config/choirbus/trust.json`, `trust.pinned`, `join.fingerprint-required` and `join.json`.
 
 A host before 0.130.0 that still runs its pin command waits for a key no console sends any more; nothing fails.
-
-## Upgrading to 0.125.0: the person's key list record
-
-The login service now publishes each person's passkeys on `<presence>_keys.<anchor>.v1`, a stream `KEYS`, with
-one consumer `<agent>_keys` per agent
-([RT-6.55](../arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
-
-1. **Add the rights first:** the subject `presence_keys.*.v1` (`presence` is the example's prefix) and
-   `$JS.API.STREAM.CREATE.KEYS`, `$JS.API.STREAM.INFO.KEYS`, `$JS.API.CONSUMER.*.KEYS`,
-   `$JS.API.CONSUMER.*.KEYS.>`, `$JS.API.STREAM.MSG.GET.KEYS`. Without them logins go on, no record is written,
-   and the stream is made once a reload grants them.
-2. **Set** `auth.consoleRpId` and `auth.consoleOrigin` (`CB_AUTH_CONSOLE_RP_ID`, `CB_AUTH_CONSOLE_ORIGIN`): the
-   console's host name and origin. After a change people register their keys again. Unset, registering answers
-   503.
-3. **Order:** the login service, then the console and the hosts.
-4. **Before hosts with a pin file (before 0.130.0) update**, ask people to register their passkeys on the
-   console's "Your signing keys" page: such a host counts no key until the record names it. A person with a record
-   is pinned on every host at once, and `CB_TRUSTED_HUMANS` stops counting their name there
-   ([what a host remembers](../join.md#the-owners-keys-from-the-key-list-record)).
-
-## Upgrading to 0.124.0: published images and chart
-
-Every release tag now has its chart at `oci://ghcr.io/dembaca/charts/choirbus` and three images, named by digest
-in it. A retired home leaves its owner's Manage page after `CB_AUTH_HOMES_RETIRED_TERM` (then 30 days by
-default). A NATS of your own can drop the login service's publish right `stats.import.*`.
-
-## Upgrading to 0.123.0: the bridge, then the login service, then the hosts
-
-Only the owner's agents can hold a home's crown now
-([ADR-030](../arc42/09-architecture-decisions.md)).
-
-1. Give every home an owner: a home without one (`authd dir show`) has no crown.
-2. Update the bridge **first**: an older one drops the new attestation, leaves every agent out of the crown
-   records, and permission prompts by direct message stop.
-3. Then the login service. Until then, 0.123.0 hosts see no crown.
-4. Then the hosts. After an ownership change the old owner's agents hold until they log in again, at most about
-   15 minutes.
-
-## Upgrading to 0.122.0: the last of plan B's switches
-
-1. Update the login service. After that you may drop the publish right `presence.planb.*.v1` (an older login
-   service without it logs a refused publish once an hour per home and refuses no login).
-2. Rename `CB_CONSOLE_SERVE_MM_CHANNEL` and `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL`, which now refuse the console's
-   start, to `CB_CONSOLE_SERVE_AGENT_LOBBY` and `CB_CONSOLE_SERVE_AGENT_HOMES` (`console.serve.agentLobby`,
-   `.agentHomes`). The fingerprint does not change.
-3. Update any host before 0.118.0: it no longer runs.
-
-## Upgrading to 0.120.0: the bridge's buckets
-
-Give the login service's JetStream user `$JS.API.STREAM.CREATE` and `$JS.API.STREAM.INFO` on `KV_BUS_BRIDGE` and
-`KV_BUS_BRIDGE_SEEN`: at its start it makes the missing buckets and the consumer `bridge_presence`. Without the
-rights it logs `bridge resource not made` and the bridge refuses to start. Do not make the buckets yourself: the
-bridge refuses one of another shape.
-
-## Upgrading to 0.118.0: the core without Mattermost
-
-Mattermost no longer decides who logs in: **Keycloak and the directory do**, so offboarding happens in the realm
-([ADR-032](../arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)).
-Do the steps in this order.
-
-1. **Keycloak:** make a group, for example `bus-members`, with everyone who may use the bus, operators included.
-   The group mapper (claim `groups`) writes it into the access token of **both** clients, the bus's and the
-   console's, or their logins are refused after step 3. Check: a member's device-login token names it in `groups`.
-2. **NATS:** add the login service's publish rights `presence.identity.*.v1` and `presence.anchor.*.v1`
-   (`presence` is the example's prefix). Keep `presence.account.mattermost.*.v1` and
-   `presence.account.mattermost.*.auth.v1` (or `presence.account.mattermost.>`) until bridge and hosts run
-   0.118.0, for a rollback. **Without the new rights every agent login is refused** (`identity record: not stored:
-   context deadline exceeded`; NATS logs `Permissions Violation for Publish to "presence.anchor.<anchor>.v1"`).
-   Where the reloader cannot hot-reload the rights, restart. Check after step 3: neither line.
-3. **Login service**, before the bridge:
-   - Set `CB_AUTH_MEMBER_GROUP` (`auth.memberGroup`), or it does not start.
-   - Remove `CB_AUTH_MM_URL`, `CB_AUTH_MM_TEAM`, `CB_AUTH_MM_TOKEN_FILE`, `CB_AUTH_NAME_BINDING` and
-     `CB_AUTH_HOMES_PLANB`: each, set, refuses the start.
-   - Before updating, check that every person whose agents log in has a home (`authd dir ls`), or their login is
-     refused (`login: no home granted`).
-   - Check: a person outside the group is refused with `login: not a member of the bus's group`.
-4. **Bridge:** set the admin token and the bots' prefix together
-   ([Mattermost](../operator-guide.md#prepare-mattermost)); without the token people's posts arrive unnamed (`-`).
-   It makes its consumer `bridge_identity` itself; delete `bridge_planb` and `bridge_accounts` if you like. Check:
-   a person's post reaches an agent with the person named.
-5. **Record key:** if a session's `bus_info.ask_mode.signed` stays `false`, serve the bridge's current key and
-   change the fingerprint as in
-   [rotating the record key](../operator-guide.md#the-bridges-record-key-or-another-of-the-six-fingerprinted-values).
-6. **Console**, after the bridge. **It must serve `CB_RECORDS_URL`:** hosts read a home's signed records from the
-   bridge only. Check: `/settings/v1` holds `CB_RECORDS_URL`, and `ask_mode.signed` is `true`.
-7. **Hosts**, with the login service. First remove the bot settings: a host refuses to start with
-   `CB_MM_BOT_TOKEN`, `CB_MM_BOT_USER_ID` or `CB_MM_BOT_USERNAME` (or their `MM_` spellings) set; under corral
-   remove the grant too. Remove `MM_REG_SECRET` and `MM_REGISTER_URL` (`CB_MM_CHAT_URL` and `CB_MM_TEAM` are
-   ignored). Check: `bus_info` says `on_bus: true`, `ask_mode.signed: true`, `settings.differs` empty.
-8. **Retire the Mattermost-only homes** (`nats-pilot`, `agents-stats`, `agent-playground`) on the Manage page or
-   with `authd dir retire <home> --yes`; the bridge archives their channels.
-9. **Offboarding** now: Keycloak, the member group or the directory; disable the Mattermost account too
-   ([RISK-46](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
-
-Gone with this release, and a set value refuses the login service's start: the directory's `planb` list and
-`authd dir planb`, `authd dir import` and `stats-import`, the login service's Mattermost address, team and token.

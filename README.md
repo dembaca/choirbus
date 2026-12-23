@@ -69,7 +69,7 @@ which every MCP server checks against keys pinned on its host
 It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
 (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, set together with `CB_BRIDGE_MM_BOT_PREFIX`) lets it prove the
 binding: without it the bridge starts, warns once and carries every person's post unnamed (`-`)
-([upgrading to 0.118.0](docs/guides/upgrading-guide.md#upgrading-to-01180-the-core-without-mattermost)). It
+([upgrading to 0.118.0](https://github.com/dembaca/choirbus/blob/v0.131.0/docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost)). It
 also serves the agents' own bots and the homes' channels. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
 [docs/env-names.md](docs/env-names.md#the-bridge-39). Other chats would each get a
@@ -114,7 +114,7 @@ the release 0.120.0 described it
 to the old setup is in
 [ADR-032, the core on NATS without Mattermost](docs/arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan),
 in the setup guide's
-[upgrade to 0.118.0](docs/guides/upgrading-guide.md#upgrading-to-01180-the-core-without-mattermost),
+[upgrade to 0.118.0](https://github.com/dembaca/choirbus/blob/v0.131.0/docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost),
 in [the corral adapter](adapters/corral.md#the-way-back) and in the
 [0.106.0 entry of the CHANGELOG](CHANGELOG.md#01060).
 
