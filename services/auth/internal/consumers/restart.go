@@ -101,16 +101,24 @@ func startsBySequence(ci *consumerInfo) bool {
 	return ci.Config.DeliverPolicy == nats.DeliverByStartSequencePolicy && ci.Config.OptStartSeq > 0
 }
 
+// startAt is where startOf starts a consumer: after seq when restart is set (restartOf), else
+// by the consumer's since key (sinceKey).
+type startAt struct {
+	key     string
+	seq     uint64
+	restart bool
+}
+
 // startOf sets cfg's start before the consumer is made: after seq on a restart (start); else a
 // channel's, its people's or the direct messages' consumer starts at the stream's next message by
 // sequence, not as "new messages", so its start stays in its configuration for a later login
 // with the marker SinceUnhandled (restartOf, #1446), and a post stored between the stream's read
 // and the making is not lost (#1351). The other consumers keep the policy config gave them.
-func (m *Manager) startOf(ctx context.Context, cfg *nats.ConsumerConfig, key string, seq uint64, restart bool) error {
-	if restart {
-		return m.start(ctx, cfg, seq)
+func (m *Manager) startOf(ctx context.Context, cfg *nats.ConsumerConfig, at startAt) error {
+	if at.restart {
+		return m.start(ctx, cfg, at.seq)
 	}
-	if key == "" {
+	if at.key == "" {
 		return nil
 	}
 	si, err := m.js.StreamInfo(BusStream, nats.Context(ctx))

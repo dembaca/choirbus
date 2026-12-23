@@ -1099,7 +1099,7 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	if fresh && stamp != "" {
 		cfg.Metadata[metaLogin] = stamp // the login's time, as an update would keep it
 	}
-	if err := m.startOf(ctx, cfg, key, seq, restart); err != nil {
+	if err := m.startOf(ctx, cfg, startAt{key: key, seq: seq, restart: restart}); err != nil {
 		return err
 	}
 	if err := m.add(ctx, w, cfg); err != nil {
