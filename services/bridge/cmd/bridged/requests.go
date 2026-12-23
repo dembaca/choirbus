@@ -77,7 +77,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	// attestations of the agents (attests).
 	perm := &permission.Handler{Log: log, Homes: set, Accounts: accounts,
 		Bridge: client, Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix,
-		PromptsPrefix: cfg.PromptsPrefix, Presence: snapshot, Attest: attests}
+		PromptsPrefix: cfg.PromptsPrefix, Console: cfg.ConsoleURL, Presence: snapshot, Attest: attests}
 	if cfg.AdminToken != "" {
 		perm.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 	}

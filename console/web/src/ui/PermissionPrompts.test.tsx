@@ -16,7 +16,7 @@ import { PasskeyError, sign } from "../trust/passkey"
 import { loads, unb64u, type Json } from "../trust/signedobj"
 import { Drawn, pieces } from "./Drawn"
 import { allowProof, answerPrompt, CHANGED, NOTE, NOTE_HASH, NOTE_SHORT, offerOf, openPrompts, PermissionPrompts, whereOf } from "./PermissionPrompts"
-import { changedSince, LOCK_MS, ordered, ShiftLock, signatureOf, type Shown } from "./promptGuards"
+import { changedSince, LineWatch, LOCK_MS, ordered, ShiftLock, signatureOf, type Shown } from "./promptGuards"
 import { failedOf, GONE, listIsOld, saidOf, shownSaid } from "./promptSaid"
 
 // RT-6.13 and RT-6.43 step 15, ADR-022's amendment of 2026-12-23 (#1380): the permission prompts on the
@@ -376,6 +376,17 @@ describe("RT-6.43 a click lands on what was read", () => {
     expect(signatureOf([row({ last: "refused" })])).not.toBe(one)
     expect(signatureOf([row({ asked: 1 })])).toBe(one)   // an age moves nothing
     expect(buttonsOf(render([row()])).every((a) => a.includes("disabled"))).toBe(true)
+  })
+
+  it("1: a status line that comes, changes or goes moves the rows: each locks again", () => {
+    const watch = new LineWatch()
+    const said = { text: "Not sent. Try again.", again: true }
+    expect(watch.moved(null)).toBe(false)     // no line yet, nothing moved
+    expect(watch.moved(said)).toBe(true)
+    expect(watch.moved({ ...said })).toBe(false)
+    expect(watch.moved(null)).toBe(true)      // cleared by the next click: the rows below move up
+    expect(watch.moved({ ...said, again: false })).toBe(true)
+    expect(watch.moved(said)).toBe(true)      // the buttons are back, and with them the row's own line
   })
 
   it.each([["salt", { salt: "EBESExQVFhcYGRobHB0eHw" }], ["tool", { tool: "Read" }], ["home", { home: "other" }],

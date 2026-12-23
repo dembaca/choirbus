@@ -33,6 +33,18 @@ export class ShiftLock {
   }
 }
 
+/** Whether a row's own line came, went or changed since the last look: each moves what stands below it. */
+export class LineWatch {
+  private line = ""
+
+  moved(said: { text: string; again: boolean } | null): boolean {
+    const line = said === null ? "" : `${said.again} ${said.text}`
+    const moved = line !== this.line
+    this.line = line
+    return moved
+  }
+}
+
 export type Shown = Map<string, { first: string; changed: boolean }>
 
 // kept beside the client, not in the component: a look at another page forgets nothing

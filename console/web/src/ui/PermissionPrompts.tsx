@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react"
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { ConsoleApi, Operator, PermissionPrompt, PromptSent } from "../api/types"
 import { since } from "../clock"
 import { unb64u, type Bytes } from "../trust/signedobj"
@@ -6,7 +6,7 @@ import { PROMPT_MAX_BYTES, PROMPT_SALT_BYTES, promptRef, verdictProof } from "..
 import { holdKeyRepeat } from "./Asks"
 import { HostKeyPick, useHostKey, useSigner, type Picker } from "./AskSign"
 import { Drawn, outsideAscii } from "./Drawn"
-import { changedSince, ordered, ShiftLock, shownFor, signatureOf } from "./promptGuards"
+import { changedSince, LineWatch, ordered, ShiftLock, shownFor, signatureOf } from "./promptGuards"
 import { failedOf, GONE, listIsOld, outcomeWord, saidOf, shownSaid, UNCONFIRMED_MS, type Said } from "./promptSaid"
 import "./PermissionPrompts.css"
 
@@ -282,9 +282,10 @@ function Cut({ p }: { p: PermissionPrompt }) {
  * after an ask's answer, the buttons being disabled then. */
 function useStatusLine(kept: Said | null, said: Said | null, onShift: () => void) {
   const status = useRef<HTMLParagraphElement | null>(null)
-  useEffect(() => {
-    if (said !== null) onShift()
-  }, [said?.text])
+  const watch = useRef(new LineWatch())
+  useLayoutEffect(() => {   // before the paint: the rows never move while open
+    if (watch.current.moved(said)) onShift()
+  }, [said?.text, said?.again])
   useEffect(() => {
     if (kept !== null) status.current?.focus()
   }, [kept?.text])
