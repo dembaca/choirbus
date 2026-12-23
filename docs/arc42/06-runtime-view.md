@@ -3329,3 +3329,28 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 7 | The record, the realm or the member group cannot be read within 2 s (a read that outlasts it goes on and fills the cache), the member group is past its bound, or there is no realm client | The answer carries the owner and the direct members, no group people, and `groups_unread: true`; never an error answer, so the bridge still adds the direct members (`TestAFailedGroupReadKeepsTheDirectMembersAndSaysUnread`) |
 | 7 | A home's group is past its bound of 1000 people | That group adds nobody and is named in `too_large`; the people of the other groups come as usual; `groups_unread: true` beside it for older bridges; the bridge compares no channel and retries only with `groups_unread_other` (`TestAGroupPastItsBoundDropsOutAloneAndIsNamed`, `TestKeeperDoesNotRetryOnlyForAGroupTooLarge`) |
 | 8 | The member group is no group of the realm, or the realm does not answer at the start | Logged; the start goes on, the groups grant from the claim, and the bridge's answers say `groups_unread` |
+
+## 6.64 A person's own settings without a passkey
+
+**Purpose:** **Proposed, not built** ([ADR-025's amendment of 2026-12-24](09-architecture-decisions.md#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes), #1494). A person who never had a passkey sets "Accept tasks from" and "Accept foreign requests from" for their own agents without a signature.
+
+**Trigger:** The Manage page's save of such a setting by a person the login service lists no key for.
+
+**Participants:** Operator console, MCP server; NATS server (the trust carrier), Login service
+
+**Quality goal illustrated:** `#secure` Unsigned only where the host trusts names anyway, never once a key was pinned; `#usable` A person's own settings without a passkey
+
+### Sequence
+
+1. **The page sends.** Without a key on the person's list, the page sends the record unsigned: the same kind and subject as signed (RT-6.52 step 10a), with empty `proofs`, over the person's send-only credential.
+2. **The host checks "never pinned".** It takes the record only while it has no fixed pin, no memory of the owner's keys and no older `trust.json`, and has read the presence consumer and the trust carrier to their end with no key list record for its owner; the subject's anchor must be the record's signer and the host's owner.
+3. **It counts.** The newest unsigned record by `iat` holds, as its signed twin would; `bus_info` says that it is unsigned.
+4. **The first passkey.** The key list record arrives, the host pins at first use and takes no unsigned record again. The signed defaults hold until the page signs the settings anew.
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 2 | A carrier not read to its end, a lock, an unreadable store, a key list record (an empty one too) | No unsigned record counts; the signed defaults hold |
+| 2 | A host before this release | It refuses the envelope and keeps what holds without a record |
+| 4 | A host that has not read the key list record yet | It acts on the unsigned record until it reads the key list record, at its next login at the latest |

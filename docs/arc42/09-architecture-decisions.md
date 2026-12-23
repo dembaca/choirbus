@@ -4740,7 +4740,7 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is accepted and built: the host from 0.132.0, and the console's Manage page that signs it.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is accepted and built: the host from 0.132.0, and the console's Manage page that signs it. A proposed amendment of 2026-12-24 at the end (#1494): without a passkey, a person's own settings count unsigned.
 
 **Built as / notes:**
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
@@ -5363,6 +5363,49 @@ the host tells them apart.
   newer one is signed or the server starts anew.
 - **The open asks in the presence** (point 11) are at most 16, the newest, by the same judgement as the level beside them; when the
   presence gets too long they go first. A malformed list costs only itself on the way to the page, never the level or the number.
+
+**Amendment 2026-12-24 (proposed, not built; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
+Status: proposed 2026-12-24; nothing is built until the owner accepts it. Decided by the owner on the way: "without a passkey"
+means that no key of the person was ever pinned at their hosts, so removing a passkey switches no signature off (2026-12-23);
+unsigned, only a person's settings for their own agents count, "Accept foreign requests from" (ADR-045) among them, each person
+deciding for themselves (2026-12-24). With a passkey every one of them stays signed. The scenario is
+[RT-6.64](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey).
+
+*Why.* A host without a pin runs on names (ADR-024 point 9): every approval from the person's chat or console account counts
+there unsigned. A signed setting counts nowhere there, since no key verifies it: such a host follows nobody (`follow.current`),
+and foreign requests stay "as today" (ADR-045 point 1). The unsigned way gives the person's console login no more than their
+chat account already has on that host.
+
+1. **Which settings.** A person's own, for their own agents:
+
+   | Setting (kind) | Unsigned | Why |
+   |----------------|----------|-----|
+   | Accept tasks from (`follow`, RT-6.54) | yes | the person's own agents, in the person's name |
+   | Accept foreign requests from (`foreign-requests`, ADR-045) | yes | the owner's decision of 2026-12-24 |
+   | Require Signed Approvals (`chat-approvals`) | not needed | without a pin every approval counts unsigned already |
+   | Mandate, ask mode, debug (point 2; the bridge's records today, ADR-029) | no | a home's settings, binding other members' agents |
+   | Standing rule (point 2, not built) | no | it approves with nobody asked |
+   | The keys (`key-added`, the fixed pin `CB_OWNER_PIN`) | no | they are the passkey |
+
+2. **"Never pinned", at the host, strict.** An unsigned record counts only while all of these hold: no fixed pin; `trust.load`
+   unpinned and without a `problem` (no entry for the owner in any installation's memory of the owner's keys,
+   `ownerkeys.from_memory`, and no older `trust.json`); and the presence consumer and the trust carrier read to their end with
+   **no key list record** for the owner's anchor. The login service writes that record once a person has a key list and keeps
+   it, with the removed credential ids, after every key is gone (`callout.publishKeys`; an empty one closes the host,
+   `ownerkeys._start`). So a lost store or a new machine learns "pinned once" from the server again. Only a login service that
+   drops or hides the record makes a host think "never pinned", and that host is on names then in any case. In doubt (a carrier
+   not read, a lock, an unreadable store) no unsigned record counts.
+3. **The path.** The same kinds on the same subject, `<trust>.<home>.<anchor>`, in an envelope with empty `proofs`; the Manage
+   page sends it without the passkey gesture. Who can write it: the person's own console login within 10 minutes of a Keycloak
+   sign-in (the send-only credential, [the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)), and so
+   whoever controls that Keycloak account, the console, the login service or the NATS server. The host takes it only when the
+   subject's anchor is the record's signer and its own owner's (#1397); the newest by `iat` counts. No new subject or right.
+4. **The first passkey.** The login service writes the key list record at once (RT-6.55 step 4). Each host pins at first use
+   and from then on takes **no unsigned record**, for good, since its memory holds the entry; a new host pins from the record.
+   Until the person signs, the signed defaults hold (follow nobody, "All", "as today"). The page shows the unsigned settings and
+   signs them with one gesture. The unsigned records stay on the carrier until their 90 days and count nowhere.
+5. **Older hosts** refuse an envelope whose `proofs` are not their kind's (`pinning.parse_envelope`) and keep what holds without
+   a record: they follow nobody and keep foreign requests "as today". Stricter, never looser.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
