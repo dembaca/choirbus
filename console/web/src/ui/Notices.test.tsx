@@ -37,8 +37,41 @@ describe("the theft notice (RT-6.34)", () => {
     expect(html).not.toContain("chip--open")
     expect(noticeText({ ...base, kind: "host_key" })).toContain("Rotate the host key")
     expect(noticeText({ ...base, kind: "host_key" })).toContain("of the same console on that machine, in the same corral sandbox")
-    expect(noticeText({ ...base, kind: "host_key" })).toContain("account page, Sessions")
     expect(noticeText({ ...base, verdict: "moved" })).toContain("Nothing is refused")
+  })
+
+  // #1378: signing out sessions leaves the agents' offline logins running on Keycloak 26.4.2; the
+  // application's Remove access ends them there and on 26.8.1.
+  it.each(["session", "host_key"] as const)("a copied %s: how to end all the agents' logins, with the served address and client id", (kind) => {
+    const logins = { page: "https://kc.example/realms/ops/account/applications", client_id: "agent-bus" }
+    const html = renderToStaticMarkup(<Notices notices={[{ ...base, kind }]} agentLogins={logins} onSeen={noSeen} nowMs={NOW} />)
+    expect(html).toContain('<a href="https://kc.example/realms/ops/account/applications" target="_blank" rel="noopener noreferrer">')
+    expect(html).toContain("the application with the client ID <code>agent-bus</code>")
+    expect(html).toContain("choose Remove access")
+    expect(html).toContain("on every machine; each agent then needs a new approval")
+    expect(html).toContain("up to 15 more minutes")
+    // the login service refuses the copied Keycloak session, which an approval in the same browser joins
+    expect(html).toContain("Before you approve, sign out of that page or use a private window: in the same browser session the bus may refuse the new login for up to 30 minutes.")
+    expect(html).not.toContain("Sessions")
+  })
+
+  it("names the page in words where the console serves no address, and only for a copy", () => {
+    for (const agentLogins of [null, undefined]) {
+      const html = renderToStaticMarkup(<Notices notices={[base]} agentLogins={agentLogins} onSeen={noSeen} nowMs={NOW} />)
+      expect(html).not.toContain("<a ")
+      expect(html).toContain("your Keycloak account page, Applications")
+      expect(html).toContain("client ID (your operator knows it)")
+      expect(html).toContain("choose Remove access")
+    }
+    const moved = renderToStaticMarkup(<Notices notices={[{ ...base, verdict: "moved" }]} onSeen={noSeen} nowMs={NOW} />)
+    expect(moved).not.toContain("Remove access")
+  })
+
+  it("a copied host key: rotate first, then end the logins, then restart", () => {
+    const text = noticeText({ ...base, kind: "host_key" })
+    const at = ["Rotate the host key", "every other console", "end all your agents' logins", "restart"].map((w) => text.indexOf(w))
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
   })
 
   it("keeps an unconfirmed copied notice past the old 24 h + 24 h", () => {

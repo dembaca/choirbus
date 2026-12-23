@@ -153,12 +153,34 @@ async def test_on_a_host_that_pins_nobody_a_proof_is_ignored_and_the_answer_goes
     w = _world(monkeypatch, tmp_path)
     monkeypatch.setattr(trust, "load", lambda: trust.UNPINNED)
     monkeypatch.setattr(trust, "pinned", lambda: False)
+    asks.resolve(ME, ASK_ID)  # the ask goes out on the host that pins nobody (#1397: not while it pinned)
+    asks.add(ME, ASK_ID, OWNER, ASK_ID, title="Merge PR 118?", answers=["go", "no-go"], at=time.time(), card=CARD,
+             typed=TYPED)
     try:
         await w.inbox.ensure_connected()
         card, env = _approval(w)
         await _send(w, "go", card, env)
         ((e, item),) = await w.items()
         assert "signed" not in item and "unsigned" not in item and server._ask_answer(e, item)
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_signed_yes_to_an_ask_sent_while_pinned_approves_nothing_once_the_pin_is_gone(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.52 step 8 (#1397): without a pin no signature is looked at, so a signed answer is an unsigned one,
+    which such an ask does not take; the agent is told to ask anew, and the ask counts as unanswered."""
+    w = _world(monkeypatch, tmp_path)
+    monkeypatch.setattr(trust, "load", lambda: trust.UNPINNED)
+    monkeypatch.setattr(trust, "pinned", lambda: False)
+    try:
+        await w.inbox.ensure_connected()
+        card, env = _approval(w)
+        await _send(w, "go", card, env)
+        ((e, item),) = await w.items()
+        assert item["not_approver"] is True and "signed" not in item and not server._ask_answer(e, item)
+        assert item["unsigned_hint"] == server.WAS_PINNED_HINT
+        assert asks.held_asks(ME) == {ASK_ID: True}
     finally:
         await w.inbox.close()
 

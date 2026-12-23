@@ -114,8 +114,14 @@ PROVEN = {
         # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again; its review: the renewal's round trip (`_close_for_renewal`) and
         # a late person's event marked `replayed` (PersonEvent's new last field, default False), which
-        # this walk reaches; no reader of a bridge record changed: the tags pass again
-        "4b5aede8fde3dca3200fe4ab1ed3cede9fbe450bb81bec046564fa3f47de0d71",
+        # this walk reaches; no reader of a bridge record changed: the tags pass again; #1350 (0.132.0,
+        # RT-6.54 step 3): natsbus's trust handler and `_before_login` tell follow.py of a replay and a
+        # lost connection (`follow.replayed`, `follow.lost`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        # #1397 (0.132.0): ownerkeys compares the attested owner with the host's own login, which natsbus
+        # binds (`_own_login`) and this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1350 with #1397 (0.132.0): both changes above together in this walk; the tags pass again
+        "dbdaae98486ee573df81cee2bdbca6bfdd85208c5b6bdbbf05c788e5e9f448aa",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
