@@ -34,6 +34,7 @@ from choirbus.natsbus import parse_ack
 
 log = logging.getLogger("console.prompts")
 
+Stamp = tuple[float, int]       # a delivery's (stream time, stream sequence): the order of the book
 PROMPTS_STREAM = "PROMPTS"
 PROMPTS_PREFIX = "prompt"       # the login service's and the bridge's default; the console reads no other
 RECORD_MAX = 4096
@@ -290,9 +291,9 @@ def _join_texts(parts: list[dict[str, Any]]) -> Joined:
                   last=next((p["last"] for p in parts if "last" in p), None), **known)
 
 
-def _counts(held: tuple[int, float, dict[str, Any]], now: float) -> bool:
+def _counts(held: tuple[Stamp, dict[str, Any]], now: float) -> bool:
     """A held message still counts: exp ahead, and stored at most LIFE_SEC ago."""
-    return held[2]["exp"] > now and now - held[1] <= LIFE_SEC
+    return held[1]["exp"] > now and now - held[0][0] <= LIFE_SEC
 
 
 class PromptBook:
@@ -302,9 +303,11 @@ class PromptBook:
     def __init__(self, stream: str = PROMPTS_STREAM, count: Callable[[], None] | None = None) -> None:
         self.stream = stream
         self.count = count
-        self._records: dict[tuple[str, str], tuple[int, float, dict[str, Any]]] = {}
-        self._texts: dict[tuple[str, str, str, int], tuple[int, float, dict[str, Any]]] = {}
-        self.seq = 0            # the highest stream sequence of a text message taken
+        # each with its stamp, (the stream's time, sequence): the stream is memory, so after a NATS
+        # restart the sequence starts at 1 again, as Fleet orders its deliveries
+        self._records: dict[tuple[str, str], tuple[Stamp, dict[str, Any]]] = {}
+        self._texts: dict[tuple[str, str, str, int], tuple[Stamp, dict[str, Any]]] = {}
+        self.newest: Stamp = (0.0, 0)   # the newest stamp of a text message taken
         self.refused = 0
 
     def on_delivery(self, subject: str, data: bytes, reply: str | None, consumer: str) -> bool:
@@ -317,8 +320,8 @@ class PromptBook:
         try:
             if "~" in subject.rsplit(".", 1)[-1]:
                 key, message = decode_text(subject, data)
-                return self._take_text(key, message, ack.stream_seq, ack.time)
-            return self._take_record(*decode_record(subject, data), ack.stream_seq, ack.time)
+                return self._take_text(key, message, (ack.time, ack.stream_seq))
+            return self._take_record(*decode_record(subject, data), (ack.time, ack.stream_seq))
         except Refused as exc:
             self.refused += 1
             if self.count is not None:
@@ -326,44 +329,42 @@ class PromptBook:
             log.warning("console: a prompt record dropped: %s", exc)
             return False
 
-    def _take_record(self, token: str, agent: str, rec: dict[str, Any],
-                     seq: int, stored: float) -> bool:
+    def _take_record(self, token: str, agent: str, rec: dict[str, Any], stamp: Stamp) -> bool:
         old = self._records.get((token, agent))
-        if old is not None and old[0] >= seq:
+        if old is not None and old[0] >= stamp:
             return False
         if len(self._records) >= RECORDS_MAX and old is None:
             return False
-        self._records[(token, agent)] = (seq, stored, rec)
+        self._records[(token, agent)] = (stamp, rec)
         return True
 
-    def _take_text(self, key: tuple[str, str, str, int], obj: dict[str, Any],
-                   seq: int, stored: float) -> bool:
+    def _take_text(self, key: tuple[str, str, str, int], obj: dict[str, Any], stamp: Stamp) -> bool:
         old = self._texts.get(key)
-        if old is not None and old[0] >= seq:
+        if old is not None and old[0] >= stamp:
             return False
         self._texts.pop(key, None)          # written anew: it goes last, the oldest is first
         if len(self._texts) >= TEXTS_MAX:
             del self._texts[next(iter(self._texts))]
-        self._texts[key] = (seq, stored, obj)
-        self.seq = max(self.seq, seq)
+        self._texts[key] = (stamp, obj)
+        self.newest = max(self.newest, stamp)
         return True
 
     def of(self, token: str, now: float) -> dict[str, dict[str, Any]]:
         """The agents' fresh records under the owner token: exp ahead, and stored at most
         FRESH_SEC ago (both: a record that outlives its stream's 35 minutes is not shown)."""
         out: dict[str, dict[str, Any]] = {}
-        for (tok, agent), (_seq, stored, rec) in self._records.items():
+        for (tok, agent), ((stored, _seq), rec) in self._records.items():
             if tok == token and rec["exp"] > now and now - stored <= FRESH_SEC:
                 out[agent] = rec
         return out
 
-    def _counting(self, key: tuple[str, str, str], now: float) -> list[tuple[int, dict[str, Any]]]:
-        """(sequence, message) of the prompt's parts that count now, in the order of the parts."""
+    def _counting(self, key: tuple[str, str, str], now: float) -> list[tuple[Stamp, dict[str, Any]]]:
+        """(stamp, message) of the prompt's parts that count now, in the order of the parts."""
         out = []
         for part in (1, 2):
             held = self._texts.get((*key, part))
             if held is not None and _counts(held, now):
-                out.append((held[0], held[2]))
+                out.append(held)
         return out
 
     def joined(self, token: str, agent: str, rid: str, now: float) -> Joined | None:
@@ -371,16 +372,16 @@ class PromptBook:
         held = self._counting((token, agent, rid), now)
         if not held:
             return None
-        ends = [(seq, o) for seq, o in held if o["kind"] == "closed"]
+        ends = [(stamp, o) for stamp, o in held if o["kind"] == "closed"]
         if ends:
             end = max(ends, key=lambda e: e[0])[1]
             return Joined("closed", outcome=end.get("outcome"), asked=end["closed"], closed=end["closed"])
-        return _join_texts([o for _seq, o in held])
+        return _join_texts([o for _stamp, o in held])
 
-    def refused_since(self, token: str, agent: str, rid: str, seq: int, now: float) -> bool:
-        """A text message of the prompt newer than ``seq`` says the host refused a signature."""
-        return any(s > seq and o.get("last") == "refused"
-                   for s, o in self._counting((token, agent, rid), now))
+    def refused_since(self, token: str, agent: str, rid: str, since: Stamp, now: float) -> bool:
+        """A text message of the prompt newer than ``since`` says the host refused a signature."""
+        return any(stamp > since and o.get("last") == "refused"
+                   for stamp, o in self._counting((token, agent, rid), now))
 
     def texts_of(self, token: str) -> set[tuple[str, str]]:
         """(agent, request id) of every prompt with a text message under the owner token."""

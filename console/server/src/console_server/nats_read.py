@@ -649,7 +649,8 @@ class View:
         own = self.fleet.own(token)      # only agents whose FRESH attestation names this anchor
         return {"prompts": prompts.rows(
             self.prompt_book, token=token, now=self.fleet.server_now,
-            owner_of=lambda a: token if a in own else "", home_of=self.fleet.home_of,
+            owner_of=lambda a: token if a in own else "", # the page signs the row's home: the one the answer goes to, where there is one
+            home_of=lambda a: self.fleet.verdict_home(a, token) or self.fleet.home_of(a),
             name_of=self.fleet.shown_name,
             offers=lambda a: prompt_answer.offers(self.fleet, token, a)),
             "state": self.bus()["state"]}

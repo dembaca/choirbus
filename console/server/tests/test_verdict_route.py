@@ -68,9 +68,10 @@ def session(given: dict[str, Any]) -> tuple[View, Verdicts, int]:
     view.anchor = lambda: TOKEN                  # type: ignore[method-assign]
     view.reader = reader = Verdicts(view)
     reader.ok = given["publish"] != "unavailable"
-    # "none": the home is not one the credential may answer in, which NATS tells at the publish
-    reader.refused = given["publish"] == "refused" or given["right"] == "none"
-    reader.answer_until = 0 if given["right"] == "ended" else None
+    reader.refused = given["publish"] == "refused"
+    # "none": a member's login whose record names no answer right; "ended": an operator's, over
+    reader.member = given["right"] == "none"      # type: ignore[attr-defined]
+    reader.answer_until = None if given["right"] == "held" else 0
     return view, reader, deliver(view.prompt_book, case)
 
 

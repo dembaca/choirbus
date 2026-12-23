@@ -65,7 +65,7 @@ def watch(fleet: Fleet, book: PromptBook, token: str, req: verdicts.Request
           ) -> Callable[[], tuple[str, str | None] | None]:
     """Made before the publish: what the prompt's messages say of the verdict since, asked at each
     delivery: (`confirmed`, the outcome), (`rejected`, None) for a refused signature, or None."""
-    before = book.seq
+    before = book.newest
 
     def said() -> tuple[str, str | None] | None:
         now = fleet.server_now

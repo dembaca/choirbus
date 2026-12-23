@@ -58,11 +58,11 @@ class Bridge:
     """What the bridge publishes, as this login's prompts consumer delivers it."""
 
     def __init__(self, view: View, agent: str = A) -> None:
-        self.view, self.agent, self.seq = view, agent, 0
+        self.view, self.agent, self.seq, self.at = view, agent, 0, NOW
 
     def put(self, subject: str, data: bytes) -> bool:
         self.seq += 1
-        taken = self.view.prompt_book.on_delivery(subject, data, ack(self.seq), CONSUMER)
+        taken = self.view.prompt_book.on_delivery(subject, data, ack(self.seq, self.at), CONSUMER)
         self.view.fire()
         return taken
 
@@ -167,6 +167,50 @@ def test_the_book_of_texts_is_bounded_oldest_first(monkeypatch: pytest.MonkeyPat
     for rid in ("aaaaa", "bbbbb", "ccccc"):
         bridge.text(*texts(), rid=rid)
     assert view.prompt_book.texts_of("dion") == {(A, "bbbbb"), (A, "ccccc")}
+
+
+def test_after_a_nats_restart_the_sequence_starts_again_and_the_newer_time_wins() -> None:
+    """The stream is memory: its messages are ordered by (time, sequence)."""
+    view, _reader, bridge = setup()
+    bridge.seq, bridge.at = 40, NOW - 10
+    bridge.record("aaaaa")
+    bridge.text(*texts(), rid=RID)
+    bridge.text(closed("denied"), rid="bbbbb", first=2)
+    bridge.seq, bridge.at = 0, NOW                          # the restart
+    bridge.record("aaaaa", state="answered")
+    bridge.text(closed("allowed"), rid=RID)
+    bridge.text(closed("allowed"), rid="bbbbb")
+    got = {r["id"]: r for r in view.prompts()["prompts"]}
+    assert (got[RID]["state"], got[RID]["answerable"], got[RID]["call"]) == ("closed", False, None)
+    assert (got["aaaaa"]["state"], got["bbbbb"]["outcome"]) == ("answered", "allowed")
+    bridge.seq, bridge.at = 60, NOW - 5                     # an older delivery, sequence or not
+    assert not bridge.put(f"prompt.dion.{A}~{RID}~1", json.dumps(texts()[0]).encode())
+
+
+async def test_a_refusal_after_a_nats_restart_is_heard(console, monkeypatch) -> None:  # noqa: F811
+    view, reader, bridge = setup()
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    bridge.seq, bridge.at = 40, NOW - 10
+    bridge.text(*texts())
+
+    def restarted() -> None:
+        bridge.seq, bridge.at = 0, NOW
+        bridge.text(*texts(last="refused"))
+
+    reader.on_send = restarted
+    assert await post(console, yes(), path=PATH) == (200, {"state": "refused"})
+
+
+async def test_the_rows_home_is_the_one_the_answer_goes_to(console, monkeypatch, quick) -> None:  # noqa: F811
+    """The page signs the row's home."""
+    view, reader, bridge = setup()
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    monkeypatch.setattr(view.fleet, "home_of", lambda agent: "elsewhere")
+    bridge.text(*texts())
+    [row] = view.prompts()["prompts"]
+    assert (await post(console, yes(), path=PATH))[0] == 202
+    assert [home for home, _ in reader.bodies] == [row["home"]] == [view.fleet.verdict_home(A, "dion")]
+    assert row["home"] not in ("", "elsewhere")
 
 
 # --- the rows ------------------------------------------------------------------------------------
