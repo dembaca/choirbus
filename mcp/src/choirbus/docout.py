@@ -53,6 +53,7 @@ class Out:
         self._missing: list[str] = []
         self._hidden = ""
         self._marked: dict[str, int] = {}
+        self._unknown = 0
         self._lost: dict[str, tuple[int, int]] = {}
 
     def line(self, text: str) -> None:
@@ -74,6 +75,10 @@ class Out:
         """Something the text cannot hold, a picture say: named once in the note."""
         if what not in self._missing:
             self._missing.append(what)
+
+    def unknown(self) -> None:
+        """Count an element with text that the format does not know: a newer program may show it."""
+        self._unknown += 1
 
     def note(self, text: str) -> None:
         """Say once what the text does not hold."""
@@ -104,7 +109,9 @@ class Out:
         marked = [f"marked in the text: {counts}"] if counts else []
         lost = [f"{n}{f' of {of}' if of else ''} {what} could not be read in full"
                 for what, (n, of) in self._lost.items()]
-        missing = [f"not shown: {', '.join(self._missing)}"] if self._missing else []
+        unknown = [f"text in unknown elements ({self._unknown})"] if self._unknown else []
+        unseen = ", ".join(self._missing + unknown)
+        missing = [f"not shown: {unseen}"] if unseen else []
         return "; ".join(hidden + marked + self.notes + lost + missing)
 
     @property

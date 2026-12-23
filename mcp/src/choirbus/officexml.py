@@ -9,6 +9,7 @@ Of alternatives (`mc:AlternateContent`) the one an Office program shows is told,
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import NamedTuple
 from xml.parsers import expat
@@ -22,7 +23,8 @@ ON, OFF = ("1", "true", "on"), ("0", "false", "off")
 _OPEN = "http://schemas.openxmlformats.org/"  # the usual, "transitional" files
 _STRICT = "http://purl.oclc.org/ooxml/"
 _MS = "http://schemas.microsoft.com/office/"
-_ALTERNATIVES = _OPEN + "markup-compatibility/2006"
+_ALTERNATIVES = _OPEN + "markup-compatibility/2006}"
+_EITHER, _CHOICES = _ALTERNATIVES + "AlternateContent", (_ALTERNATIVES + "Choice", _ALTERNATIVES + "Fallback")
 _WORD = (_OPEN + "wordprocessingml/2006/main", _STRICT + "wordprocessingml/main")
 
 # The namespaces whose elements all count, with the formats that know them: w, x, p; - is the package's.
@@ -41,10 +43,12 @@ _KNOWN = {
     _OPEN + "package/2006/content-types": "-", _OPEN + "package/2006/relationships": "-",
 }
 # Microsoft's extensions: the formats that know them, and the few elements that count. The others are
-# told without a name, since some are called like one of the format's own (x15:workbookPr).
+# told without a name, since some are called like one of the format's own (x15:workbookPr). One whose
+# elements show text that is told nowhere stays out, so that the fallback is read, which has it: Word's
+# symex, an emoji (w16se:symEx) with the character itself in the fallback.
 _EXTENSIONS = {
     **{_MS + x: ("w", "") for x in ("word/2010/wordprocessingDrawing", "word/2012/wordprocessingDrawing", "word/2012/wordml",
-                                    "word/2015/wordml/symex", "word/2018/wordml")},
+                                    "word/2018/wordml")},
     **{_MS + x: ("w", "contentPart") for x in ("word/2010/wordml", "word/2010/wordprocessingInk")},
     **{_MS + f"word/2010/wordprocessing{x}": ("w", "wsp grpSp graphicFrame cNvPr contentPart")
        for x in ("Shape", "Group", "Canvas")},
@@ -79,6 +83,9 @@ class Xml:
 
     def text(self, data: str) -> None: ...
 
+    def unknown(self) -> None:
+        """An element that was passed over held text."""
+
 
 class Each(Xml):
     """Calls back at each element's start: enough for the parts that only list things."""
@@ -88,6 +95,12 @@ class Each(Xml):
 
     def start(self, tag: str, attrs: Attrs) -> None:
         self._see(tag, attrs)
+
+
+@dataclass
+class _Alternatives:
+    told: bool = False  # one of them was
+    unread: bool = False  # one that was not held text
 
 
 class _Rules(NamedTuple):
@@ -119,11 +132,13 @@ class _Reader:
     def __init__(self, to: Xml) -> None:
         self._to = to
         self._depth = 0
-        self._passed = 0  # how deep in an element that is passed over
+        self._passed = 0  # how deep in an element that is passed over,
+        self._held = False  # whether it holds text,
+        self._choice = False  # and whether it is an alternative not chosen
         self._rules: _Rules | None = None
         self._names: dict[str, str | None] = {}
         self._prefixes: dict[str | None, list[str]] = {}
-        self._chosen: list[bool] = []  # the alternatives around: whether one was told
+        self._around: list[_Alternatives] = []
 
     def start(self, tag: str, raw: Attrs) -> None:
         self._depth += 1
@@ -131,22 +146,44 @@ class _Reader:
             raise Refused("its XML is nested too deep")
         name = None if self._passed else self._name(tag, raw)
         if name is None:
-            self._passed += 1
+            self._pass(tag)
         else:
             self._to.start(name, self._attrs(tag, raw))
+
+    def _pass(self, tag: str) -> None:
+        if not self._passed:
+            self._held, self._choice = False, bool(self._around) and tag in _CHOICES
+        self._passed += 1
 
     def end(self, tag: str) -> None:
         self._depth -= 1
         if self._passed:
             self._passed -= 1
+            self._over()
             return
-        if tag == _ALTERNATIVES + "}AlternateContent":
-            self._chosen.pop()
+        if tag == _EITHER:
+            self._unread(self._around.pop())
         self._to.end(self._names.get(tag) or "")
+
+    def _over(self) -> None:
+        """What was passed over may end here: one that is not a mere alternative and held text is told of."""
+        if self._passed or not self._held:
+            return
+        if self._choice:
+            self._around[-1].unread = True
+        else:
+            self._to.unknown()
+
+    def _unread(self, ended: _Alternatives) -> None:
+        """Alternatives none of which was told: their text stands nowhere else."""
+        if ended.unread and not ended.told:
+            self._to.unknown()
 
     def text(self, data: str) -> None:
         if not self._passed:
             self._to.text(data)
+        elif not self._held:
+            self._held = bool(data.strip())
 
     def declare(self, prefix: str | None, space: str | None) -> None:
         self._prefixes.setdefault(prefix, []).append(space or "")
@@ -172,14 +209,18 @@ class _Reader:
 
     def _alternative(self, local: str, raw: Attrs) -> str | None:
         """The first choice whose needs the format knows is told, else the fallback."""
+        if self._rules is None:
+            raise ValueError("a part that begins with alternatives")
         if local == "AlternateContent":
-            self._chosen.append(False)
+            self._around.append(_Alternatives())
             return ""
-        open_still = self._chosen[-1:] == [False]  # among alternatives, and none of them told yet
-        if not open_still or not self._fits(local, raw):
+        if not self._undecided() or not self._fits(local, raw):
             return None
-        self._chosen[-1] = True
+        self._around[-1].told = True
         return ""
+
+    def _undecided(self) -> bool:
+        return bool(self._around) and not self._around[-1].told
 
     def _fits(self, local: str, raw: Attrs) -> bool:
         needs = raw.get("Requires", "").split()

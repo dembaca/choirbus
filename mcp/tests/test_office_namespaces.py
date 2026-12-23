@@ -119,6 +119,31 @@ def test_alternatives_inside_a_choice_leave_the_ones_around_it_alone():
     assert _read(docx(around)).text == "new"
 
 
+def test_an_emoji_as_word_writes_it_is_in_the_text():
+    """The choice names the character by number; the character itself stands in the fallback."""
+    emoji = ('<w:r><w:rPr><mc:AlternateContent><mc:Choice Requires="w16se"/><mc:Fallback>'
+             '<w:rFonts w:ascii="Segoe UI Emoji"/></mc:Fallback></mc:AlternateContent></w:rPr><mc:AlternateContent>'
+             '<mc:Choice Requires="w16se"><w16se:symEx w16se:font="Segoe UI Emoji" w16se:char="1F60A"/></mc:Choice>'
+             "<mc:Fallback><w:t>\U0001f60a</w:t></mc:Fallback></mc:AlternateContent></w:r>")
+    body = f'<w:p xmlns:w16se="w16se"><w:r><w:t>Status: </w:t></w:r>{emoji}<w:r><w:t> done</w:t></w:r></w:p>'
+    got = _read(docx(body))
+    assert (got.text, got.summary) == ("Status: \U0001f60a done", "")
+
+
+def test_a_namespace_that_begins_like_the_one_of_alternatives_is_unknown():
+    like = SPACES["mc"] + "x"
+    parts = _in(docx(_either("q", Q) + p("after")), "word/document.xml", ('xmlns:mc="mc"', f'xmlns:mc="{like}"'))
+    assert _read(parts).text == "after"
+
+
+def test_a_slide_inside_alternatives_is_not_read_and_counted():
+    """Nobody could tell whether it is hidden: a part's first element says that."""
+    hidden = slide(line("a"), 'show="0"').replace("<p:sld", "<mc:AlternateContent><mc:Fallback><p:sld", 1)
+    parts = pptx(slide(line("b")), hidden.replace("Content>", 'Content xmlns:mc="mc">', 1) + "</mc:Fallback></mc:AlternateContent>")
+    got = _read(parts)
+    assert got.text.endswith("--- slide 2") and got.summary == "1 of 2 slides could not be read in full"
+
+
 def _with_first_rel(kind: str):
     parts = docx(p("seen"))
     first = f'<Relationship Id="x" Type="{kind}" Target="other.xml"/>'

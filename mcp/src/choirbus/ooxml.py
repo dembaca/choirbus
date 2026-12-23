@@ -234,6 +234,10 @@ class Flow(Xml):
         if self._on and not self._skip:
             self._add(one_line(data) if self._in_hidden_run() else data)
 
+    def unknown(self) -> None:
+        if not self._skip:
+            self.out.unknown()
+
     def _add(self, text: str) -> None:
         if text and self._paragraphs:
             self._paragraphs[-1].append(text)

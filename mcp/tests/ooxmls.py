@@ -19,7 +19,8 @@ SPACES = {"w": OPEN + "wordprocessingml/2006/main", "x": OPEN + "spreadsheetml/2
           "p": OPEN + "presentationml/2006/main", "a": OPEN + "drawingml/2006/main",
           "c": OPEN + "drawingml/2006/chart", "xdr": OPEN + "drawingml/2006/spreadsheetDrawing", "mc": OPEN + "markup-compatibility/2006",
           "wp": OPEN + "drawingml/2006/wordprocessingDrawing", "wps": MS + "word/2010/wordprocessingShape",
-          "a14": MS + "drawing/2010/main", "x15": MS + "spreadsheetml/2010/11/main", "q": "urn:nobody-s"}
+          "a14": MS + "drawing/2010/main", "x15": MS + "spreadsheetml/2010/11/main", "w16se": MS + "word/2015/wordml/symex",
+          "q": "urn:nobody-s"}
 _FIRST = {"Types": OPEN + "package/2006/content-types", "Relationships": OPEN + "package/2006/relationships",
           "ThreadedComments": MS + "spreadsheetml/2018/threadedcomments", "wsDr": SPACES["xdr"],
           **dict.fromkeys(("workbook", "worksheet", "sst", "styleSheet", "comments", "pivotTableDefinition",

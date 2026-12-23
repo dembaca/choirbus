@@ -32,7 +32,8 @@ UNITS = "numbers stand as stored, without the percent sign, currency or unit of 
 class _Strings(Xml):
     """The strings the cells share, without their phonetic readings."""
 
-    def __init__(self) -> None:
+    def __init__(self, out: Out) -> None:
+        self._out = out
         self.all: list[str] = []
         self._now: list[str] = []
         self._on = self._phonetic = False
@@ -52,6 +53,9 @@ class _Strings(Xml):
     def text(self, data: str) -> None:
         if self._on and not self._phonetic:
             self._now.append(data)
+
+    def unknown(self) -> None:
+        self._out.unknown()
 
 
 class _Styles(Xml):
@@ -84,7 +88,7 @@ class _Book:
     """What every sheet needs: the shared strings, the styles' formats, the first day."""
 
     def __init__(self, package: Package, main: str, out: Out) -> None:
-        strings, styles = _Strings(), _Styles()
+        strings, styles = _Strings(out), _Styles()
         readers = {"sharedStrings": strings, "styles": styles}
         for kind, part in package.named(main, *readers):
             if not tried(partial(_tell, package, part, readers[kind])):
@@ -200,6 +204,9 @@ class _Sheet(Xml):
             self._add(self._value())
         elif tag == "row" and self._row:
             self._write()
+
+    def unknown(self) -> None:
+        self._out.unknown()
 
     def _format(self, attrs: Attrs) -> None:
         self._columns.default(attrs)
