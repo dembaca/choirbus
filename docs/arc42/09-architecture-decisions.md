@@ -23,14 +23,14 @@ code does today and point here where a decision will change them.
 | ADR-012 | Files an agent attaches: the server never opens a path the agent names; the bytes come from inside the sandbox (the shell's `POST /v1/files`, or a small text in the `attach` tool), checked by their bytes, uploaded for a post that takes only this server's fresh uploads | Accepted 2026-11-14; built 0.90.0, the outbox 0.109.0 (RT-6.33) | — |
 | ADR-013 | The channel banner shows what waits (withdrawn); kept as a stub | Withdrawn 2026-11-16 (stub): depends on the Mattermost edition | — |
 | ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted 2026-11-22; built 0.97.0 to 0.118.0: the login service, the NATS adapter, the bridge, DMs and files over NATS, the registrar gone since 0.106.0; changed in part by ADR-016 and ADR-032 (no switches); not built: the pod path (point 8), the visibility setting per home (point 12), role addressing (ADR-030), the offline token's maximum lifetime and DPoP (point 9) | — |
-| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Decided 2026-11-23; built from 0.99.0, answers asks since 0.111.0, writes a home's settings since 0.115.0 (ADR-029); superseded in part by ADR-028 and ADR-032; the amendment of 2026-12-11 (a home's threads) proposed, not built | — |
+| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Decided 2026-11-23; built from 0.99.0, answers asks since 0.111.0, writes a home's settings since 0.115.0 (ADR-029); superseded in part by ADR-028 and ADR-032; the amendments of 2026-12-11 (a home's threads) and 2026-12-23 (permission prompts in full, answered with the passkey) proposed, not built | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted 2026-11-23; built 0.97.0 to 0.118.0: the directory, its upkeep and the import, the attested trust lists, people's posts (RT-6.39 to RT-6.42), the bridges (RT-6.44 to RT-6.47); changed in part by ADR-032 | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Accepted 2026-11-26 (#139); built 0.102.0 (RT-6.9) | #139 |
 | ADR-018 | The login service issues an agent's readable name (`<owner>-<project>-<short>`), unique and kept across a session's restarts, instead of a name the bridge or the agent makes | Accepted 2026-12-02; built 0.109.0 (RT-6.37 step 6, RT-6.41 step 3) | #413 |
 | ADR-019 | The plugin's shell clients live in `cli/`, not `bin/`: claude.ai refuses a plugin with a `bin/` folder, so the scripts move and Claude Code no longer puts them on the PATH; an agent runs them by the folder `bus_info.cli` names, the hooks by their own path | Accepted 2026-12-07 (#673); built 0.113.0 | #673, #356 |
 | ADR-020 | No central role remote-controls another owner's agent: none can make another owner's agent take a task or an approval, or run code on that owner's host; refusing and delivering stay allowed, the anchors that stay are named, and each way it is broken today is a known deviation, kept with a plan until a design closes it | Accepted 2026-12-08; a rule with no build of its own, its deviations closed by ADR-021 to ADR-025 | no-remote-control |
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Accepted 2026-12-08; built in part for 0.125.0 (the classes, the typed action and the server's floor, RT-6.11 step 9); the rules that spare asks and the statistics per class not built | no-remote-control |
-| ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not built; invitations withdrawn with ADR-024 | no-remote-control |
+| ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not built, designed by the amendment of 2026-12-23 (proposed); invitations withdrawn with ADR-024 | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; built 0.114.0 to 0.116.0 (RT-6.50), a member's read-only view 0.119.0 (#927); the administrator's acts in the console wait for ADR-025 | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner's passkeys are pinned at each host, from the login service's key list record (else a first-use memory or a fixed pin); on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor; the invitation of other persons withdrawn | Accepted 2026-12-08; built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15, removed 0.123.0; the owner's keys from the key list record without a host command built for 0.125.0 (RT-6.55); open: the end-to-end test, the read-only mount of the server's code; amended by ADR-038 (0.130.0): no host command, no `trust.json`, the pin is `CB_OWNER_PIN` or the key list record | no-remote-control |
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record | no-remote-control |
@@ -1640,7 +1640,8 @@ stream backups, deleting personal data in streams).
 only at first; it answers asks since 0.111.0 and writes a home's settings since 0.115.0 (ADR-029); superseded in
 part by ADR-028 (the console's address from a join URL, the fingerprint from DNS) and ADR-032 (no Mattermost: its
 names ignored, the bridge writes the prompt record). A member's own view is ADR-035, the remark in an ask's thread
-ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is proposed, not built.
+ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is proposed, not built,
+and so is the one of 2026-12-23 (permission prompts in full, answered with the passkey).
 Condensed on 2026-12-16 (#839): the decisions and their reasons stand below; the history of how each was reached is
 in the git history of this file.
 
@@ -2203,8 +2204,8 @@ to the agent's owner and no one else.
   on disk or in a backup, nothing pushes presence out, and NATS keeps one person's prompts from everyone else.
   Rejected: `PRESENCE` (disk, 24 h, shared size) and a kind in the ask record (every login that sees the home gets
   it, and a tool input may be confidential).
-- **What it holds:** at most 8 prompts, each the DM's text **cut to 500 characters** (a long command or file never
-  reaches the bus whole; the DM is the place to read it), and its state `open`, `answered` or `expired` (24 hours),
+- **What it holds:** at most 8 prompts, each the DM's text **cut to 500 characters** (the DM is the place to read
+  the whole; what NATS sees of it is corrected in the amendment of 2026-12-23 below), and its state `open`, `answered` or `expired` (24 hours),
   a closed one kept 30 minutes; written at each change and every 10 minutes while one is open, valid 30 minutes. The
   record names neither agent nor home: those come from the subject and the attestation. Shown as plain text, control
   and direction characters as visible marks.
@@ -2217,6 +2218,29 @@ to the agent's owner and no one else.
   open prompts with the asks.
 - **Open for later decisions:** whether OpenCode's and pi's prompts come in the same record; what shows after a
   restart of either side; the bounds of 8 prompts and 4 MiB, to be measured.
+
+**Amendment 2026-12-23 (proposed, not built; #1380): permission prompts in full, answered with the passkey.** The
+owner's decision of 2026-12-23. "Read only" was chosen while a yes in the DM still counted; since hosts pin keys it
+does not, and the person had to go to the terminal. The full text is
+[the signed permission verdict (the amendment of 2026-12-23 to ADR-022)](#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds). For the console it means:
+
+- **Shown in full up to 4096 bytes,** exactly as the host sent it, to the agent's owner alone as before. A longer or
+  incomplete text stays cut to 500 characters, with a pointer to the terminal.
+- **"Allow" takes a fresh passkey gesture, "Deny" a click,** each for this one prompt, and only where the host takes a
+  signed verdict. Everywhere else the view stays read only.
+- **The record above stays as it is,** so an older console keeps working. The full text travels beside it in the same
+  stream, in one or two messages, and is overwritten as soon as the prompt closes.
+- **The DM stays** and links to the prompt in the console.
+- **Corrected: what NATS sees of a prompt.** The amendment above said that a long command never reaches the bus whole.
+  That was wrong from the start; only the record is cut.
+  - *In passing, today:* the host sends the whole text of the DM, a Bash command included, to the bridge as a
+    request on `<req>.permission.<agent>` (RT-6.13 steps 2 and 7). No stream keeps it. Whoever runs the NATS server
+    can read it there. The host cuts the call's preview at 12,000 characters, and Claude Code cuts each field at 3,500.
+  - *In the server's memory, today:* the record's 500 characters a prompt, at most 35 minutes after the last write.
+  - *In the server's memory, with this amendment:* also up to 4096 bytes a prompt, while it is open (at most 24 hours),
+    overwritten when it closes, and gone 35 minutes after the last write if the bridge dies. Never on disk
+    ([the prompt's text on NATS (RISK-38)](11-risks-and-technical-debt.md#111-risk-register)).
+  - *On disk, today and later:* the DM on the Mattermost server, like any post.
 
 **The Progress view and the goal record** (#326, 2026-11-28, built 0.108.0;
 [RT-6.46](06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus), RT-6.43 step 13). The fourth view draws
@@ -3257,7 +3281,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not built; the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15. The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not built, its design is the amendment of 2026-12-23 below (proposed); the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15. The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
 
 **Built as / notes:**
 - It starts from the input record's section 7.4, rank 3, and its "middle way", which the owner called acceptable on 2026-12-06, and from the experiment beside it ([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
@@ -3356,7 +3380,9 @@ anchors stay and have to be named, not denied.
      - `behavior: "allow"`.
 
      It travels from the console's view of permission prompts (ADR-015's
-     addition of 2026-11-28, decided and not built), never from the chat.
+     addition of 2026-11-28, built read only in 0.120.0), never from the chat.
+     *Amended 2026-12-23 (proposed):* the amendment at the end of this ADR
+     replaces this outline: always `host`, and what is hashed, carried and shown.
 
 4. **The carrier: the console answer, format v2.**
    - **What changes.** A signed approval with a certificate and two assertions
@@ -3584,6 +3610,209 @@ now also writes a hint record on its own subject `presence.askhint.<home>.<agent
 - **Older readers:** an older host writes none; an older console or bridge does not read it and loses
   nothing: the ask record is unchanged. Only the proof digest of `_decode_answer` in
   `mcp/tests/older_hosts.py` was renewed, since it covers the source file.
+
+**Amendment 2026-12-23 (proposed, not built; #1380): the signed permission verdict.** Status: the owner decided on
+2026-12-23 that the console shows a permission prompt of up to 4 KiB in full, that the agent's owner answers it there
+with the passkey, and that the direct message (DM) stays and links to exactly this prompt. How that is done, below, is
+proposed. It replaces the outline of the signed permission verdict in point 3. This is the one full text;
+[what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
+and [the risks](11-risks-and-technical-debt.md#111-risk-register) link here.
+
+*Context.* On a host that pins keys an unsigned yes to a permission prompt approves nothing (point 5), so the person
+has to walk to the terminal. **A yes releases a real tool call on the person's machine:** the command runs, with the
+rights of the agent's session. So it takes the strongest proof there is, and what the person reads must be what the
+host asked.
+
+*Decision.*
+
+1. **What the text is.** The host makes it (`permission.prompt`): the line with tool and request id, the agent's
+   description, the preview of the call. The line on how to answer is no longer part of it.
+   - It is the host's text, not Claude Code's raw input: file content and long values stay out and show as their size
+     (RT-6.13 step 2). The person signs that size, not the content, and the page says so above the button.
+   - The bridge rewrites its copy for Mattermost (odd links written out, a zero-width space in mentions:
+     `linkguard.Guard`, `mirror.DefuseMentions`). The console gets **the bytes as the host sent them**, before both,
+     and the host sends them without its own link guard (`for_people`).
+   - **Only a whole text can be signed.** The host offers no signature when the text is over 4096 bytes of UTF-8, is
+     no valid UTF-8, holds Claude Code's mark for an elided part (it cuts each field at 3,500 characters), or
+     says `input not shown`. A command that holds that mark itself loses the button too, which is harmless.
+
+2. **What is hashed.** `digest` is the SHA-256, in lower-case hex, of a salt of exactly 16 bytes followed by the
+   text's bytes. The host draws the salt anew for each prompt and keeps it in memory only.
+   - The salt binds the verdict to this one prompt, also when an id and a text come again. It also keeps the hash from
+     confirming a guessed command: the verdict lies on the stream `BUS` for 14 days, readable by the home's agents.
+   - **The browser computes the hash from the string it draws**, never from a hash it was given. It refuses a salt
+     of any other length: with a longer one a bridge could move the start of the text into the salt and hide it.
+
+3. **What is signed.** `signed-verdict`, canonical JSON by point 3's rules, with exactly these keys: `v` 1, `kind`,
+   `home`, `agent` (the session's NATS name), `request` (Claude Code's five letters), `tool`, `digest`, `class`
+   (`host`, no other value), `behavior` (`allow`, no other value), `signer`, `key` (the passkey's credential id),
+   `iat`, `exp` (at most 10 minutes later) and `nonce`. The envelope is the signed approval's, with an `assertion`.
+   - **Always a fresh gesture with user verification.** A session key is refused: its certificate says `effect` only.
+     Point 3's "classed by its tool" ends here: every permission prompt is of the class `host` (RT-6.13 step 10).
+   - **`allow` means this one call.** "Always allow for this session" is a permission rule, another act, and is not
+     offered.
+   - **Beside the ACP tunnel's verdict** ([point 8 of ADR-034](#adr-034-a-persons-own-agents-steered-by-acp-through-nats)):
+     the same rules hold (a fresh gesture, the page shows what is signed, no `allow_always`, nothing signed that the host cannot
+     read in full). One thing differs: there the typed call is signed, here a hash of the host's text. Claude Code's
+     channel hands over a shortened string, no typed call.
+
+4. **How the text reaches the console.** One or two messages beside today's record, on
+   `<prompt>.<owner token>.<agent>~<request id>~<part>` in the same stream `PROMPTS`.
+   - **Content:** `v` 1, `kind` `text`, `parts` (1 or 2), `salt`, `tool`, `allow`, `asked`, `size` (bytes of the whole
+     text), `data` (base64url of at most 2048 bytes of it), `iat`, `exp` (30 minutes) and, after a refused signature,
+     `last` `refused`. The console joins parts of the same `salt` and `size`; the sum must be `size` bytes of valid
+     UTF-8, else it shows the prompt as cut.
+   - **Size:** 2048 bytes are 2731 characters of base64url; with the other keys at their longest a message is about 3,050
+     bytes, so the stream's limit of 4,096 a message holds. The 256 prompts the bridge keeps open at most take about
+     1.5 MiB of the stream's 4 MiB; when it is full the oldest go first, and such a prompt shows as cut. No setting of the stream changes, so no operator has to delete and remake it.
+   - **Rights:** none new. The bridge may publish `<prompt>.*.*`, the owner's login reads `<prompt>.<its token>.*`,
+     and `~` is in no agent's name.
+   - **How long:** written with the prompt and again every 10 minutes while it is open. Once it closes, the bridge
+     overwrites both parts with `kind` `closed` and an `outcome`, so the text is gone at once. After a crash of
+     the bridge it is gone 35 minutes after the last write.
+   - **The text message says that a prompt is open, not the record's `state`:** the record turns `answered` from an
+     unsigned yes on, which counts nothing on a host that pins keys.
+   - Only for a prompt that went to the agent's attested owner, as with the record.
+
+5. **What the host tells the bridge.** The request `prompt` gets three keys: `tool`, `salt` and `allow`. `allow` is
+   `plain` (no pins: an unsigned yes counts), `signed` (the host pins a key of the owner that approves, the prompt went
+   to the owner, the text is whole) or `terminal` (pinned, but no signature is possible). The request `note` gets
+   `outcome`: `allowed`, `denied`, `lapsed`, `terminal` or `refused` (the prompt stays open).
+   - A bridge refuses a request with a key it does not know. So the host sends the new keys only while the bridge's
+     signal names piece 14 in its `pieces`. That number is free, and every reader since 0.108.0 takes 1 to 15 and
+     ignores one it has no use for. A new key in the signal would make older hosts drop the signal whole.
+
+6. **How the console knows that a host takes a signed verdict.** Two signs, both needed: `allow` is `signed`, and the
+   agent's own presence states a release that has this. The presence is published under the agent's credential, so
+   the bridge cannot make it. Neither sign releases anything: a wrong one costs a gesture that the host ignores, or
+   hides a button that the bridge could hide anyway by withholding the prompt.
+
+7. **The carrier is the console answer's subject,** `<bus>.ans.<home>.<anchor>`, with a body kind of its own:
+   `{"v":1,"kind":"verdict","agent","request","behavior","proof"}`, at most 8 KiB.
+   - The right is there (the login service gives it for the homes of the person's own agents), the payload limit is
+     there, and the sender is the subject's anchor.
+   - An older bridge refuses the kind as not the fields of an answer, logs it at a bounded rate and goes on; an
+     older host does the same. The new bridge skips the kind: the host's line under the prompt is the note.
+   - **Who can read it:** every agent of the home, guests too, and the bridge. They learn who answered which agent's
+     prompt for which tool and when, never the text.
+
+8. **What the host checks,** in point 5's order, by its own clock: the format; the prompt (open in this
+   process, `home`, `agent`, `request`, `tool` and `digest` equal to its own, whole and offered for a signature); the
+   time; the signer (the subject's anchor, the attested owner, the person the prompt went to, a pinned person with a
+   live pin); the assertion by a pinned key that approves; the nonce unused. Then it takes the prompt out of the open
+   ones and sends `allow` to Claude Code. An `allow` without a proof counts on no host, pinned or not.
+
+9. **Once, for this prompt only.**
+
+   | Case | What happens |
+   |------|--------------|
+   | The terminal answered, the turn goes on | Claude Code drops the late `allow` without a word, so nobody can know. The console says "sent; it applies unless the terminal answered first" |
+   | The turn ended | The prompt is closed; a later answer lapses, and the console says "answered at the terminal" |
+   | The host's server restarts | It knows no open prompt and no salt: an answer lapses. The terminal decides |
+   | The bridge restarts | The text stays up to 35 minutes, and an answer still reaches the host, since the bridge does not carry it. No outcome comes back: "sent, not confirmed" |
+   | The NATS server restarts | The texts are gone until the bridge writes them again (at most 10 minutes) |
+   | A verdict is replayed | The nonce is spent (kept on disk), the prompt is closed, and a new prompt has a new salt |
+   | Two browsers answer | The first one the host takes wins, the second lapses |
+   | A yes after 24 hours | The host has forgotten the prompt; a signature older than 10 minutes is refused anyway |
+
+10. **A no needs no signature** (point 2). The console offers "Deny" beside "Allow" as a plain click: the same body
+    with `behavior` `deny` and no `proof`. The host takes it from the owner's anchor for an open prompt, as it takes a
+    `no <id>` in the DM. A captured console server can forge it; a forged no only stops a call. Both buttons come
+    and go together: without `signed`, the console shows neither and points to the terminal (or, with `plain`, to the
+    DM or the terminal).
+
+11. **What the page draws.**
+    - The whole text, wrapped, in no box that scrolls or folds; the buttons stand below its last line.
+    - The console's server passes the text on unchanged. The page draws every control, format and direction character
+      and every unusual space as an element of its own, not as characters, so that the typed letters `‹U+202E›` and a real
+      direction mark look different. A run of more than 8 spaces shows its count. Letters outside ASCII are marked, with
+      their number above the button. The drawn parts, joined, are the hashed string; a test holds that.
+    - Three fixed notes: file content is not shown, only its size; Claude Code sends line breaks as spaces, so what
+      follows a `#` may still run; what Claude Code masked as a secret stays masked.
+    - One gesture answers one prompt. There is no "allow all", no shortcut key, and nothing happens on loading the page.
+
+12. **The link in the DM.** The bridge builds it, since it alone knows the console's address (`CB_BRIDGE_CONSOLE_URL`),
+    and writes the line on how to answer itself, by `allow`:
+
+    | `allow` | With a console address | Without one |
+    |---------|------------------------|-------------|
+    | `signed` | "To allow it, sign in the console: ‹link›, or answer at the terminal. To deny it: `no <id>` or 👎 here." | As `terminal` |
+    | `terminal` | "To allow it, answer at the terminal; a yes here does not count. To deny it: `no <id>` or 👎 here." No link: there is nothing to sign | The same |
+    | `plain` | Today's text, then the link to read it in the console | Today's text |
+
+    - The link is `<console>/?view=asks&agent=<agent>&prompt=<request id>`. It reveals the console's address, the
+      agent's name and the id, never the tool or the text. A DM to a trusted human who is not the owner gets none.
+    - **The link is a pointer, never a proof.** Anyone who can write a DM can send a link. What the person signs is what
+      the console shows, taken from the owner's own subject and never from the address. A passkey signs only for the
+      console's own origin, and the host checks that origin, so a look-alike page gets no signature that counts. It
+      could still ask for the Keycloak password.
+    - A prompt that is gone, never was, or belongs to another person gives one and the same sentence: "No open prompt
+      with this id for you. It may be answered or expired; look at the terminal." A prompt closed in the last 30
+      minutes shows its outcome, to its owner only.
+    - Answered or expired: the line under the prompt in the DM stays as today.
+
+*Older and newer parts.* No update order is needed; the terminal answers in every row.
+
+| Older part (the others new) | DM | Console |
+|-----------------------------|----|---------|
+| Host | As that host writes it, no link | As today: cut to 500 characters, read only |
+| Bridge | As the host writes it for that bridge: `no <id>` here, a yes at the terminal; no link | As today |
+| Console | With the link; the Asks page opens and has no button | As today. It drops each text message as no record's subject, with a log line and a count; its record is untouched |
+| Login service (0.120.0 or later) | New | New: neither stream, consumer nor right changes |
+| Another host or bridge that reads the home | — | It drops the verdict as unreadable and logs it at a bounded rate |
+
+A new key in today's record was the simplest idea and is wrong: today's console drops a record with a key it does not
+know whole, so its owner would see no prompt at all until the console is updated.
+
+*What each attacker can do after this.*
+
+| Who | Can | Cannot |
+|-----|-----|--------|
+| A captured bridge | Withhold a prompt, show a false text or outcome, forge a no, answer yes on a host without pins (as today), put a false link in a DM | Get a yes for a text the person did not see: a changed text, salt, agent or id gives another hash, and the host refuses |
+| A captured console server | Read the open prompts, up to 4 KiB each, of everyone logged in; forge a no; **serve a page that shows one thing and has another signed** (this ADR's known limit), one call per gesture | Answer yes without a gesture. Only the terminal is free of this |
+| A captured Mattermost account | Read the DM, say no, say yes on a host without pins (as today) | Answer yes on a host that pins keys |
+| Whoever runs NATS | Read the text in the server's memory and in passing, hold a verdict back, replay it | Change one, or make a replay count |
+| The login service | What it can do to signed asks already: it states the list of a person's passkeys that hosts follow ([the key list record, RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)) | Anything more through this change |
+| A misled agent | Ask for a harmful call with a friendly description; call a script whose content the text does not show; use look-alike letters or a comment before a folded line break. The marks and notes of point 11 help, they do not prove anything | Hide characters, or leave out more than the sizes and marks show, and still get the button |
+| A person who clicks without reading | Release exactly the call shown, once. The gesture slows this down and does not prevent it | Release more than one call |
+
+*Alternatives.*
+
+- **One message with a larger limit.** The login service refuses a `PROMPTS` with other settings, so every operator
+  would delete the stream at the update, in the right order. A second stream needs new rights in the NATS server's
+  configuration. Two parts need neither.
+- **A subject of its own for the verdict.** Only the addressed agent would read it, but it needs rights for persons
+  and agents and a login service updated first. With the salt there is nothing in the verdict worth hiding.
+- **The verdict through the bridge,** as the DM's answers go. The bridge could hold it back, and the console would
+  need a way to the bridge.
+- **The host publishes the text itself.** It would take the bridge out of the display, but needs a right for every
+  agent under the prompts' prefix. The hash already catches a changed text.
+- **The day's session key.** One click a call, and a captured page could release tool calls for 8 hours.
+- **Hash Claude Code's raw input.** The host leaves file content out of the text on purpose, so the page could not
+  compute that hash.
+- **No signature where file content is left out.** Stricter, but no `Write` or `Edit` could be answered from the
+  console. Open for the review.
+
+*Build steps for the code change.*
+
+1. **Vectors:** `tests/vectors/signed-approval.json` gets `prompt_digests` (plain, emoji, direction characters, the
+   typed look of a mark, a salt of 15 and 17 bytes refused) and `verdicts` (good; wrong home, agent, request, tool,
+   digest, class, behavior, origin, key; expired; no user verification; a session key), read by `mcp/tests/test_approval_vectors.py` and
+   `console/web/src/trust/approvals.test.ts`.
+2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (text, whole or not, salt and
+   digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`), `nats_port.py` (piece 14, the new keys),
+   `server.py` (the verdict's way to `_pusher.verdict`, outcomes). Tests for every row of point 9.
+3. **Bridge:** `permission.go` and `records.go` (the keys, text messages, closing, the DM's line and link), `inbound.go`
+   (piece 14), `mirror/answer.go` (skip the kind), `cmd/bridged/main.go` (the console's address).
+4. **Console:** `prompts.py` (the text messages beside the record), a route `POST /v1/prompts/answer` (own open prompt,
+   the presence's release, the answer right, six a minute per person), `nav.ts` (`prompt`), `PermissionPrompts.tsx`, `trust/approve.ts`.
+5. **Older readers:** rows for the signal with piece 14 (0.108.0, 0.109.0), for the verdict's body in the first and
+   the latest release that read console answers, for the console's `prompts.py` of 0.131.0 with record and text messages mixed, and for a bridge
+   request without the new keys.
+6. **Login service:** tests only: the bridge's right and the owner's consumer cover the new subject, no other login's does.
+7. **Docs:** RT-6.13, RT-6.43 steps 14 and 15, RT-6.56, Section 8.1 and 8.3, the console functions by role, `protocol.md`,
+   `env-names.md`, the website, and the risks of a captured console server (RISK-12), a captured bridge (RISK-36) and the
+   prompt's text on NATS (RISK-38).
 
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
