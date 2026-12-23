@@ -140,6 +140,7 @@ from . import (
     askhint,
     askstate,
     files,
+    foreign_answers,
     hostsettings,
     identity,
     lease,
@@ -843,6 +844,7 @@ class NatsPort:
         # CHAT) and whether it was signed (#1168), by (ask id, its time) -> anchor; at most
         # MAX_ANSWERED_ASKS asks, held in memory for the session's life. The ask's time keeps a new ask under a reused number apart.
         self._answered: OrderedDict[tuple[str, int], dict[str, tuple[str, str, bool]]] = OrderedDict()
+        self._foreign = foreign_answers.ForeignAnswers()  # other sessions' asks, for reads only
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
         self._echoes: dict[str, tuple[str, asyncio.Future[Post]]] = {}  # nonce -> (channel, future)
@@ -3545,6 +3547,7 @@ class NatsPort:
         except Exception as exc:  # noqa: BLE001 — unknown: no answer
             return f"the open asks were not read ({type(exc).__name__})"
         if ask is None:
+            self._keep_foreign(ev)
             return NOT_OWN_ASK
         if ch != self._s.home:
             return "the ask is not in this session's home"  # the record lists the home's asks alone
@@ -3575,6 +3578,28 @@ class NatsPort:
                                         cid, via=CONSOLE, answer_seq=ev.stream_seq,
                                         signed=signed))
         return ""
+
+    def _keep_foreign(self, ev: natsbus.AnswerEvent) -> None:
+        """RT-6.11 step 8, #1405: a console answer to another session's ask, kept for the reads
+        alone: the ask is a post in the memory and the answer is not older than it."""
+        post = self._posts.get(ev.where, OrderedDict()).get(ev.answer.ask)
+        ms = int(ev.time * 1000)
+        if post is None or not self._others_ask(post) or ms < post.create_at:
+            return
+        choice = foreign_answers.choice_text(ev.answer.choice, a2a.ask_answer_list(post))
+        got = foreign_answers.ForeignAnswer(person_id(ev.anchor), choice, ms, bool(ev.answer.proof))
+        self._foreign.keep(post.id, got)
+
+    def _others_ask(self, post: Post) -> bool:
+        """An ask of another agent: not a person's post, and not this session's own, which it can
+        only tell with a name."""
+        me = identity.key_now(self)
+        return post.kind == a2a.ASK and not is_person(post.user_id) and bool(me) and post.user_id != me
+
+    def foreign_console_answers(self, post: Post) -> list[foreign_answers.ForeignAnswer]:
+        """The console answers kept for another session's ask `post`; none older than it (a number
+        a stream reset used again)."""
+        return [a for a in self._foreign.of(post.id) if a.at >= post.create_at]
 
     def _card_mismatch(self, ask: natsbus.OpenAsk, got: str, cut: bool, v1: str, full: str) -> str:
         """Why the card hash of a console answer does not count for `ask`, "" when it does. #667 part 2:

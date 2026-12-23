@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from . import files, asks, a2a
 
 if TYPE_CHECKING:
+    from .foreign_answers import ForeignAnswer
     from .port import ChatPort
     from .model import Post
 
@@ -146,7 +147,8 @@ def _cut_bytes(text: str, budget: int, post_id: str, where: str,
 # (`answer`, `expired` and `card_edited_after` are a few bytes each.) Only
 # `message` can push a post over, and only it is cut here. Asserted by
 # test_a_card_cannot_reach_the_bound_by_itself so a later field cannot quietly
-# break the arithmetic (issue #42).
+# break the arithmetic (issue #42). The console answers on another session's ask (#1405,
+# FOREIGN_MAX rows of a cut choice each, under 2 000 bytes) fit beside them.
 CARD_MAX_FIELDS = 7  # need, decision, four answers, chosen
 assert CARD_MAX_FIELDS * BODY_MAX < POST_MAX
 
@@ -180,6 +182,45 @@ async def _names(client: ChatPort, posts: Sequence[Post]) -> tuple[dict[str, str
         except Exception:  # noqa: BLE001
             channels[cid] = cid
     return users, channels
+
+
+# Another session's ask: the console answers shown, trusted first (#1405); a choice is cut so
+# the rows stay small beside the card's fields.
+FOREIGN_MAX = 4
+FOREIGN_CHOICE_MAX = 200
+
+
+async def _add_foreign(client: ChatPort, posts: Sequence[Post], facts: dict[str, Any]) -> None:
+    """RT-6.11 step 8, #1405: `ask_card.foreign_console_answers` on another session's ask. A
+    field of its own, never `answer` or `chosen`: a hint, which approves nothing."""
+    found = {p.id: (p, got) for p in posts if p.kind == a2a.ASK
+             if (got := client.foreign_console_answers(p))}
+    if not found:
+        return
+    try:
+        trusted = await client.trusted_humans()
+    except Exception:  # noqa: BLE001 — unknown: nobody marked trusted
+        trusted = {}
+    names: dict[str, str] = {}
+    try:
+        names = await client.usernames({a.user_id for _, got in found.values() for a in got})
+    except Exception:  # noqa: BLE001 — names are a convenience; ids still identify
+        pass
+    for pid, (p, got) in found.items():
+        shown = sorted(got, key=lambda a: (a.user_id not in trusted, -a.at))[:FOREIGN_MAX]
+        facts.setdefault(pid, {})["foreign_console_answers"] = [
+            _foreign_row(p, a, names, a.user_id in trusted) for a in shown]
+
+
+def _foreign_row(p: Post, a: ForeignAnswer, names: Mapping[str, str], trusted: bool) -> dict[str, Any]:
+    row: dict[str, Any] = {"by": names.get(a.user_id) or a.user_id}
+    edited_after = bool(p.edit_at) and a.at < p.edit_at  # what was answered is not what is shown
+    if a.choice and not edited_after:
+        row["choice"] = _cut_bytes(a.choice, FOREIGN_CHOICE_MAX, p.id, "get_thread with raw=true")
+    row |= {"at": _when(a.at), "trusted_human": trusted, "checked": "sender"}
+    if a.signed:
+        row["signature"] = "present, not checked here"
+    return row
 
 
 async def _facts(client: ChatPort, posts: Sequence[Post],
@@ -341,6 +382,7 @@ async def posts(client: ChatPort, items: Sequence[Post],
         items = [p for p in items if not p.type]
     users, channels = await _names(client, items)
     facts = await _facts(client, items, users)
+    await _add_foreign(client, items, facts)
     from . import lease  # lease imports this module's neighbours; late, as elsewhere
 
     shown = await lease.shown_as(client, {p.user_id for p in items}
