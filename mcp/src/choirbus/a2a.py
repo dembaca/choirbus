@@ -80,7 +80,7 @@ CROWN_TAKEN = "crown_taken"
 # handover (ADR-007 amendment 2 point 2, RT-6.6 step 11): fyi, for people; props.a2a.from,
 # to and why. Told, never believed: no server acts on one (crownmove.py).
 CROWN_MOVED = "crown_moved"
-HOME_ACCESS = "home_access"  # the server's own event, never a post's: the own home came or went (RT-6.10 step 8)
+HOME_ACCESS = "home_access"  # the server's own event, never a post's: the own home, a guest or the lobby came or went (RT-6.10 step 8)
 # The server's line in a guest channel when the session's bus comes up (`joined as guest`) and
 # when it leaves (`left`), RT-6.22 step 9: fyi and quiet, it wakes nobody (arrival.py).
 GUEST_LINE = "guest_line"

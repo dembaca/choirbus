@@ -132,10 +132,12 @@ PROVEN = {
         # changed, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1345 (0.132.0): `request` takes `most`, the bytes a document's answer may have, which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
+        # #1423 (0.132.0): NatsBus judges the guests and the lobby with the home and forgets the cursors of
+        # one not granted, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1447 (0.132.0): natsbus names a CONNECT over max_control_line and waits long after it
         # (`control_line_exceeded`, `_reconnect_failed`, `too_large`) and imports secret_scan, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "80d5c22c90f16d44d0df98cf126d77092e67f14cc6911a8e87060aa1dd414f79",
+        "0c6e4b4e10ae29900ac4829ec8b630e28db4296305e4d70dbba977337118c675",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
