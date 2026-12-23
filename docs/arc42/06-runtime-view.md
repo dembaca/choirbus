@@ -472,6 +472,16 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
        - *The limit:* the other agents of a channel that came show as its members with their own next credential, within about 14 minutes, since the presence consumer brings only what is published after its filter grew.
      - Tests: `mcp/tests/test_late_channels.py`, `test_home_access.py`, `test_home_verdict.py`, `test_home_looks.py`, `test_lobby_without_home.py`, `test_home_alone.py`, `test_startstage.py`; smoke row 17.
 
+9. **A running session that loses its connection** (#1419, `outage.py`, `NatsPort.offline`). A login service that refuses and one that does not answer give the host the same `authorization violation` (nats-server answers both alike; only the time it takes differs, which the operator's `authorization.timeout` sets), so the host does not tell them apart. It goes by time instead:
+   - Under 1 minute without a connection, nothing changes.
+   - From 1 minute (`NEUTRAL_SEC`), whatever the outage: `bus_info` says `on_bus: false`, `no connection to the bus for N min; the server keeps trying`, with no cause.
+   - From 10 minutes (`CAUSE_SEC`), when the last two tries or more were refused with no connection in between, and the session has no channel but its home: it adds that the login is refused, likely because either access to the home was removed (its owner can add the person again on the console's Homes page) or the login service is not answering.
+   - In both stages `bus_info` answers from the host alone and reads nothing from the bus. The status line shows the session as connecting. A login that waits, cools down or failed stays the reason (step 8).
+   - The server keeps trying. With the next connection both texts are gone, without a restart.
+   - The time counted is the time the host was awake: a step of either clock over 30 s (`SLEEP_SEC`, a sleep or a clock set) adds nothing and forgets the refusals, so after a wake-up the cause takes two new refused tries.
+   - Only a session that was connected before: one that never got in says its own reason (step 8).
+   - Tests: `mcp/tests/test_lost_home_renewal.py`.
+
 ### Error Handling
 
 | Step | Failure | System Response |

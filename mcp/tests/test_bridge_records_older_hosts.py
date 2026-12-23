@@ -144,7 +144,8 @@ PROVEN = {
         # #1446 (0.132.0): the hello's `since` carries the marker `@unhandled` at a later login
         # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again
-        "29ba722031995b78011420f03750a831a2aa52dcf354bf970213c7a1caba8703",
+        # #1419: NatsBus gained `outage` (reached the same way), no reader's behaviour: the tags pass.
+        "22c19b35c79760a2f9f00f9b202f20aaaef449382ca0e4a47b98096f9e0f9fef",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
