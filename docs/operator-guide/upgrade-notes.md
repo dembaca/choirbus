@@ -10,6 +10,20 @@ bundled NATS, the chart's configuration already holds them; with a NATS of your 
 with [`services/auth/nats-server.example.conf`](../../services/auth/nats-server.example.conf).
 Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 
+## Upgrading to 0.132.0: the bridge before the hosts, for documents
+
+From 0.132.0 the bridge serves the bytes of a PDF or an Office file (`.docx`, `.xlsx`, `.pptx`) that
+a person attached to a host that asks for them
+([RT-6.23 step 5](../arc42/06-runtime-view.md#623-files-attached-to-a-post)).
+
+1. **Update the bridge first.** An older bridge refuses the request's new field; a host then shows
+   what it showed before, the file's name, type, size and author, with a note that the bridge is too
+   old for documents and its operator must update it. Nothing else changes, images and text files
+   are read as before, and an older host sees no difference with a new bridge.
+2. **The bridge's memory:** two documents of at most 8 MB are on their way at once, about 30 MB
+   each while they are. A memory limit on the bridge needs that much room; no right, no stream and
+   no NATS limit changes.
+
 ## Upgrading to 0.131.0: a console of 0.118.0 or later
 
 **The order:** the Keycloak client (below), the login service, the bridge and the console, then the

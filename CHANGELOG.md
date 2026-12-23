@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.132.0
+
+### Added
+
+- **The bridge serves a PDF's or an Office file's bytes ([RT-6.23 step 5](docs/arc42/06-runtime-view.md#623-files-attached-to-a-post), #1345):** a file request that says `"document": true` gets the original of a PDF, `.docx`, `.xlsx` or `.pptx`, whole and at most 8 MB, behind the same checks as every file (the agent's fresh membership, its own bot, the file's post in the same channel). Such requests pass the four workers on a lane of their own, two at once over all agents and one per agent, about 30 MB of memory each, so they cannot hold up a history read or an image; the third waits 5 s and is told to ask again. Without the field every answer is as before. Update the bridge before the hosts ([upgrade notes](docs/operator-guide/upgrade-notes.md#upgrading-to-01320-the-bridge-before-the-hosts-for-documents)).
+
 ## 0.131.0
 
 Needs: a console of 0.118.0 or later.

@@ -157,7 +157,6 @@
   "services/bridge/internal/agentbots/agentbots.go::setUp": [23],
   "services/bridge/internal/config/config.go::Load": [51],
   "services/bridge/internal/dmrelay/poll.go::pollOne": [20],
-  "services/bridge/internal/files/files.go::get": [21],
   "services/bridge/internal/header/header.go::Piece": [16],
   "services/bridge/internal/history/history.go::Piece": [32],
   "services/bridge/internal/history/history.go::parts": [30],

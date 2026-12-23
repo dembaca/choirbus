@@ -155,6 +155,9 @@ type Handler struct {
 	Prefix   string
 	Handlers map[string]Piece
 	Rate     int
+	// Lane takes the requests that would hold a worker and much memory for long;
+	// nil: every request runs on the pool.
+	Lane *Lane
 
 	// failure is why the handler is not answering, nil while it is: a refused
 	// subscribe and a refused answer subject set it, a (re)subscribe the
@@ -203,6 +206,7 @@ type runner struct {
 	rate   int
 	jobs   chan job
 	busyCh chan struct{} // bounds the busy answers in flight, off the receive loop
+	lane   *lane         // the documents' own way past the pool, nil without one
 
 	mu     sync.Mutex
 	tokens map[string]*bucket
@@ -239,6 +243,7 @@ func (h *Handler) Run(ctx context.Context, nc *nats.Conn) error {
 		h: h, log: log, nc: nc, rate: rate,
 		jobs:   make(chan job, queueLen),
 		busyCh: make(chan struct{}, busyWorkers),
+		lane:   newLane(h.Lane),
 		tokens: map[string]*bucket{},
 		warned: map[string]time.Time{},
 	}
@@ -257,6 +262,7 @@ func (h *Handler) Run(ctx context.Context, nc *nats.Conn) error {
 		stop()
 		close(r.jobs)
 		wg.Wait()
+		r.lane.wait()
 	}()
 	for {
 		select {
@@ -266,7 +272,7 @@ func (h *Handler) Run(ctx context.Context, nc *nats.Conn) error {
 			if m == nil { // a closed channel is no message
 				continue
 			}
-			r.accept(m)
+			r.accept(wctx, m)
 		}
 	}
 }
@@ -328,7 +334,8 @@ func attempt(nc *nats.Conn, subject string, ch chan *nats.Msg) (*nats.Subscripti
 // queue run on the receive loop; a handler and its publish run on a worker.
 // The rate is checked on the subject alone, before the body is decoded, so a
 // flooding agent costs no decode; the refusal it gets still names its request.
-func (r *runner) accept(m *nats.Msg) {
+// A request of the Lane passes the queue and the workers.
+func (r *runner) accept(ctx context.Context, m *nats.Msg) {
 	agent, kind, err := r.h.subject(m.Subject)
 	if err != nil {
 		if r.throttle("refused:" + lastToken(m.Subject)) {
@@ -351,14 +358,22 @@ func (r *runner) accept(m *nats.Msg) {
 		}
 		return
 	}
+	r.enqueue(ctx, job{agent: agent, req: req})
+}
+
+// enqueue hands a validated request to the lane it belongs to, or to the workers.
+func (r *runner) enqueue(ctx context.Context, j job) {
+	if r.lane.takes(j.req) {
+		r.detour(ctx, j)
+		return
+	}
 	select {
-	case r.jobs <- job{agent: agent, req: req}:
+	case r.jobs <- j:
 	default:
-		if r.throttle("queue:" + agent) {
-			r.log.Warn("requests: busy, the workers' queue is full", "agent", clip(agent))
+		if r.throttle("queue:" + j.agent) {
+			r.log.Warn("requests: busy, the workers' queue is full", "agent", clip(j.agent))
 		}
-		r.busyJob(agent, Answer{V: 1, Request: req.Request, Kind: kind, Part: 1, Last: true,
-			Error: "busy: the bridge's queue is full, ask again"})
+		r.busyJob(j.agent, busyTo(j.req, "busy: the bridge's queue is full, ask again"))
 	}
 }
 
