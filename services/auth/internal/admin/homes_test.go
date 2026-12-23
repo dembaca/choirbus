@@ -898,13 +898,14 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	}
 	states := map[string]string{}
 	for _, m := range got.Member {
-		// name, owner, the owner's anchor and state: nothing else. The anchor is the identity
+		// name, owner, the owner's anchor, state and that she is a direct member (no group gives
+		// it here, so no groups, ADR-043): nothing else. The anchor is the identity
 		// record's (here the one the setup wrote), what a follow record names (RT-6.54 step 1)
 		want, _, ok, err := e.store.Identity(ctx(t), "sub-carol")
 		if err != nil || !ok || want.Anchor == "" {
 			t.Fatalf("carol's identity: %+v %v %v", want, ok, err)
 		}
-		if len(m) != 4 || m["owner"] != "sub-carol" || m["owner_anchor"] != want.Anchor {
+		if len(m) != 5 || m["direct"] != true || m["owner"] != "sub-carol" || m["owner_anchor"] != want.Anchor {
 			t.Fatalf("a member row carries more, another owner or another anchor: %v", m)
 		}
 		states[m["name"].(string)], _ = m["state"].(string)
