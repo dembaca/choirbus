@@ -2518,6 +2518,13 @@ by two limits (the trigger's and the safety net's, each 5 at once, then one ever
 sessions some wait minutes; an answer meanwhile is "try again", and the scheduled renewal brings the right
 regardless.
 
+**Addition (2026-12-23): the open home on the Manage page, and members removed by id (0.132.0).** The
+owner approved a new layout of an own home's forms (RT-6.50 step 10): members as chips with a × each, and
+the home opening and closing by pointer and Escape. A chip's × removes by id, so the console server's
+`members` act also passes `remove` on to the login service's members route (RT-6.40 step 5), which already
+takes it and keeps members the owner's alone; a member without a resolved name has no username to remove
+by. Unsaved input keeps the home open with no confirmation dialog.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points

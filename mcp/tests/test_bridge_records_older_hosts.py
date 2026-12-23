@@ -141,6 +141,9 @@ PROVEN = {
         # record changed: the tags pass again
         # #1379 (0.132.0): signedobj gained the kind `chat-approvals`, its levels and one table of the kinds' own
         # rules, pinning its proofs, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1446 (0.132.0): the hello's `since` carries the marker `@unhandled` at a later login
+        # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
+        # changed: the tags pass again
         # #1379 (0.132.0): NatsBus hands a `chat-approvals` to approvallevel, names the attested home to it and
         # asks it at the heartbeat, which this walk reaches; no reader of a bridge record changed: the tags pass again
         "5ff722a457996df6f5c57c083932da1e05582cd963da048eece1b22c8f162144",

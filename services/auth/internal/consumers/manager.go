@@ -106,6 +106,13 @@ const SinceHu = "@hu."
 // credential renewal of a running session leaves it out and keeps the position.
 const SincePresence = "@presence"
 
+// SinceUnhandled is the key of the hello's since (value 1) with which a later login of a running
+// host session says that every lane of its credential the since map names no position for has
+// handled nothing in this session (#1446): such a channel's, people's or direct-message consumer is
+// made anew at its own start (restartOf). A new session's hello ("@presence") overrides it; an
+// older service ignores and logs it as no channel of the credential.
+const SinceUnhandled = "@unhandled"
+
 var (
 	agentRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 	channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -723,34 +730,6 @@ func channelSet(channels []string) ([]string, map[string]bool, error) {
 	return chans, seen, nil
 }
 
-// startsOf keeps the positions of since that count: a channel of the credential, the
-// direct messages and presence; the others are logged (a few) and ignored.
-func (m *Manager) startsOf(agent string, since map[string]uint64, seen map[string]bool) map[string]uint64 {
-	starts := map[string]uint64{}
-	ignored := 0
-	for ch, seq := range since {
-		switch {
-		case seq == 0:
-		case ch == SinceDM || ch == SincePresence || seen[ch] || seen[huChannel(ch)]:
-			starts[ch] = seq
-		default:
-			if ignored++; ignored <= maxIgnoredLogged {
-				m.log.Info("consumers", "event", "since ignored", "agent", agent, "channel", fmt.Sprintf("%.64q", ch),
-					"reason", "not a channel of the credential")
-			}
-		}
-	}
-	return starts
-}
-
-// huChannel is the channel of a SinceHu key, "" for any other key.
-func huChannel(key string) string {
-	if ch, ok := strings.CutPrefix(key, SinceHu); ok {
-		return ch
-	}
-	return ""
-}
-
 // reconcile is one login's plan of an agent's consumers (ReconcileGoals): what the
 // credential wants, what the agent had before and the channels of both.
 type reconcile struct {
@@ -1081,8 +1060,6 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	}
 	cfg := m.config(w, agent, owner, chans)
 	key := w.sinceKey()
-	seq, restart := starts[key]
-	restart = restart && key != ""
 	// A new session of the same name starts the presence replay over; every login the home's
 	// goal record, its trust objects and the key lists (startsOver).
 	fresh := w.startsOver(freshSession)
@@ -1090,6 +1067,7 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	if err != nil {
 		return err
 	}
+	seq, restart := restartOf(key, starts, ci, freshSession)
 	if ci != nil {
 		if ci.Config.Metadata[metaAgent] != agent {
 			return fmt.Errorf("consumer %s %w", w.name, errOtherAgent)
@@ -1121,27 +1099,13 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	if fresh && stamp != "" {
 		cfg.Metadata[metaLogin] = stamp // the login's time, as an update would keep it
 	}
-	if restart {
-		if err := m.start(ctx, cfg, seq); err != nil {
-			return err
-		}
+	if err := m.startOf(ctx, cfg, startAt{key: key, seq: seq, restart: restart}); err != nil {
+		return err
 	}
 	if err := m.add(ctx, w, cfg); err != nil {
 		return fmt.Errorf("consumer %s: %w", w.name, err)
 	}
 	return nil
-}
-
-// sinceKey is the key of the since map that restarts w: the channel for its agents'
-// consumer, SinceHu + channel for its people's, SinceDM for the direct messages; "" for none.
-func (w spec) sinceKey() string {
-	switch {
-	case w.dm:
-		return SinceDM
-	case w.hu:
-		return SinceHu + w.channel
-	}
-	return w.channel
 }
 
 // agentStreams are the streams that hold agents' consumers: GOALS only while
@@ -1173,43 +1137,6 @@ func parallel(jobs []func() error) error {
 		if err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// start makes cfg start after the stream sequence last (the last one the
-// agent has seen), at last+1, but not further back than MaxHistory. Only the
-// stream's info is read, not a message (the service's JetStream user has no
-// right on MSG.GET): when the stream's first message is younger than now
-// minus MaxHistory, every message is, and the start is by sequence; when it
-// is older (BUS keeps at most MaxHistory, checked at start, so only while
-// the server has not yet expired it), the start is by time at now minus
-// MaxHistory, which may replay a little more than asked but never older.
-func (m *Manager) start(ctx context.Context, cfg *nats.ConsumerConfig, last uint64) error {
-	si, err := m.js.StreamInfo(BusStream, nats.Context(ctx))
-	if err != nil {
-		return fmt.Errorf("stream %s: %w", BusStream, err)
-	}
-	if last > si.State.LastSeq {
-		return nil // another stream's sequence (BUS made anew): from the next message on
-	}
-	seq := last + 1
-	if last == si.State.LastSeq {
-		// Nothing after it yet. Not "new messages": a post stored between this
-		// read and the consumer's creation would be before its start and never
-		// delivered (#1351). The server takes a sequence that is still to come.
-		cfg.DeliverPolicy, cfg.OptStartSeq = nats.DeliverByStartSequencePolicy, seq
-		return nil
-	}
-	if seq < si.State.FirstSeq {
-		seq = si.State.FirstSeq
-	}
-	cfg.DeliverPolicy, cfg.OptStartSeq = nats.DeliverByStartSequencePolicy, seq
-	// The server expires old messages only every few hundred ms, and the two
-	// clocks may differ a little: only a first message clearly older than the
-	// limit makes the start by time (which replays more than asked).
-	if cutoff := m.cfg.Now().Add(-MaxHistory); si.State.FirstTime.Before(cutoff.Add(-ExpiryTolerance)) {
-		cfg.DeliverPolicy, cfg.OptStartSeq, cfg.OptStartTime = nats.DeliverByStartTimePolicy, 0, &cutoff
 	}
 	return nil
 }
