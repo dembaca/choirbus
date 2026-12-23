@@ -264,6 +264,9 @@ def test_credentials_leave_only_the_paths_and_sizes():
     assert permission.credential_call("mcp__x__y", args)
     assert _shown("mcp__x__y", {"path": ["/My Docs/.env"], "v": "x"}) == {
         "path": ["/My Docs/.env"], "v": "‹1 chars›"}
+    # also where the path sits in an array's objects
+    assert _shown("mcp__x__y", {"files": [{"uri": "file:///r/.env", "v": "x"}]}) == {
+        "files": [{"uri": "file:///r/.env", "v": "‹1 chars›"}]}
     # a path under the wider keys that itself looks like a credential
     assert _shown("mcp__x__y", {"source": "https://u:hunter2@x.example/a"})["source"] == "‹29 chars›"
 

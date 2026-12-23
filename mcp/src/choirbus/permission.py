@@ -234,17 +234,30 @@ def _path_list(node: _Node) -> bool:
                and (c.key in PATH_KEYS or PATH_LIKE.match(c.value)) for c in node.children())
 
 
+def _content_text(node: _Node) -> bool:
+    if _names_path(node.key):
+        return node.key not in PATH_KEYS and _long(node.value)
+    return node.content or _long(node.value)
+
+
+def _content_array(node: _Node) -> bool:
+    if not node.value or _path_list(node):
+        return False
+    return node.content or _weight(node.value) > SHORT_CHARS
+
+
 def _is_content(node: _Node) -> bool:
     """A long value, or any under a key that names content; an array's strings are added up, and
     a long key counts as a long value."""
     if isinstance(node.value, str):
-        if _names_path(node.key):
-            return node.key not in PATH_KEYS and _long(node.value)
-        return node.content or _long(node.value)
+        return _content_text(node)
     if isinstance(node.value, list):
-        heavy = bool(node.value) and (node.content or _weight(node.value) > SHORT_CHARS)
-        return heavy and not _path_list(node)
-    return isinstance(node.value, dict) and any(_long(k) for k in node.value)
+        return _content_array(node)
+    return isinstance(node.value, dict) and any(map(_long, node.value))
+
+
+def _is_patch(node: _Node) -> bool:
+    return _snake(node.key) in PATCH_KEYS and bool(node.value) and isinstance(node.value, (str, list, dict))
 
 
 def file_content(tool: str, args: dict[str, Any]) -> bool:
@@ -254,9 +267,9 @@ def file_content(tool: str, args: dict[str, Any]) -> bool:
 
 
 def _file_content(tool: str, nodes: list[_Node]) -> bool:
-    if tool == "Bash" or tool in CONTENT_TOOLS:
-        return tool != "Bash"
-    if any(_snake(n.key) in PATCH_KEYS and n.value and isinstance(n.value, (str, list, dict)) for n in nodes):
+    if tool == "Bash":
+        return False
+    if tool in CONTENT_TOOLS or any(map(_is_patch, nodes)):
         return True
     return any(map(_is_path, nodes)) and any(map(_is_content, nodes))
 
@@ -264,6 +277,13 @@ def _file_content(tool: str, nodes: list[_Node]) -> bool:
 def _plain(path: str) -> str:
     """A path as written, a `file:` URL as the path it names."""
     return unquote(urlsplit(path).path) if path.lower().startswith("file:") else path
+
+
+def _listed(path: str) -> bool:
+    """Whether a path's last part or one of its folders is on the lists above, in any case."""
+    parts = [p for p in re.split(r"[\\/]+", path.casefold()) if p not in ("", ".")]
+    inside = f"/{'/'.join(parts)}/"
+    return bool(parts and _CREDENTIAL_NAME.match(parts[-1])) or any(f"/{f}/" in inside for f in CREDENTIAL_FOLDERS)
 
 
 def _credential_file(path: str) -> bool:
@@ -274,12 +294,8 @@ def _credential_file(path: str) -> bool:
         resolved = os.path.realpath(os.path.join(session_file.project_dir(), os.path.expanduser(plain)))
     except (OSError, ValueError):
         return True
-    for text in (plain, resolved):
-        parts = [p for p in re.split(r"[\\/]+", text.casefold()) if p not in ("", ".")]
-        inside = f"/{'/'.join(parts)}/"
-        if parts and _CREDENTIAL_NAME.match(parts[-1]) or any(f"/{f}/" in inside for f in CREDENTIAL_FOLDERS):
-            return True
-    return any(f"{resolved}/".casefold().startswith(f"{d}/".casefold()) for d in attach.own_dirs())
+    return _listed(plain) or _listed(resolved) or any(
+        f"{resolved}/".casefold().startswith(f"{d}/".casefold()) for d in attach.own_dirs())
 
 
 def credential_path(path: object) -> bool:
@@ -298,10 +314,15 @@ def credential_call(tool: str, args: dict[str, Any]) -> bool:
 
 def _credential_call(tool: str, nodes: list[_Node]) -> bool:
     paths = [n for n in nodes if _is_path(n)]
-    if (tool in CONTENT_TOOLS and not paths) or any(map(_credential_node, paths)):
+    if not paths and tool in CONTENT_TOOLS:
         return True
+    return any(map(_credential_node, paths)) or _credential_value(nodes, doubt=bool(paths))
+
+
+def _credential_value(nodes: list[_Node], *, doubt: bool) -> bool:
+    """Whether a string looks like a credential; `doubt`: one with a line too long to judge does."""
     found = [secret_scan.findings(n.value, file=True) for n in nodes if isinstance(n.value, str)]
-    return any(found) or (bool(paths) and None in found)
+    return any(found) or (doubt and None in found)
 
 
 def _credential_node(node: _Node) -> bool:
@@ -327,13 +348,15 @@ class _View:
         if isinstance(node.value, list):
             return self._array(node)
         if isinstance(node.value, str):
-            return _size(node.value) if self._hides(node) else node.value
-        if self.credential and node.value is not None and not isinstance(node.value, bool):
+            return _size(node.value) if self.hides(node) else node.value
+        if self.credential and type(node.value) in (int, float):  # true, false and null stay
             return _size(json.dumps(node.value))
         return node.value
 
-    def _hides(self, node: _Node) -> bool:
-        if node.key in PATH_KEYS or (self.tool == "Bash" and node.key == "command"):
+    def hides(self, node: _Node) -> bool:
+        """Whether a string shows as its size."""
+        whole = PATH_KEYS | {"command"} if self.tool == "Bash" else PATH_KEYS
+        if node.key in whole:
             return False
         if _long(node.value):
             return True
@@ -351,12 +374,18 @@ class _View:
         return out
 
     def _array(self, node: _Node) -> Any:
+        """An array as one size where it is content as a whole; one that holds objects or
+        arrays keeps its shape, with their values as sizes."""
         whole = (self.content or self.credential) and _is_content(node)
         items = node.children()
-        flat = not any(isinstance(c.value, (dict, list)) for c in items)
-        if items and flat and (whole or (self.credential and not any(map(_is_path, items)))):
+        if self._one_size(items, whole):
             return f"‹{len(items)} items, {_weight(node.value)} chars›"
         return [self.shown(c._replace(content=node.content or whole)) for c in items]
+
+    def _one_size(self, items: list[_Node], whole: bool) -> bool:
+        if not items or any(isinstance(c.value, (dict, list)) for c in items):
+            return False
+        return whole or (self.credential and not any(map(_is_path, items)))
 
 
 def preview(tool: str, text: str) -> str:
@@ -380,13 +409,13 @@ def preview(tool: str, text: str) -> str:
 def _cut_preview(tool: str, text: str) -> str:
     """A preview that is no JSON object, judged by the keys and values found in it."""
     top = _Node("", text)
-    pairs = [(top.child(k, v), closed) for k, v, closed in PAIR.findall(text)]
-    nodes = [top, *(n for n, _ in pairs)]
+    pairs = PAIR.findall(text)
+    nodes = [top, *(top.child(k, v) for k, v, _ in pairs)]
     view = _View(tool, _file_content(tool, nodes), _credential_call(tool, nodes))
-    if not (view.content or view.credential) and _chars(text) <= SHORT_CHARS:
+    if not any((view.content, view.credential, _chars(text) > SHORT_CHARS)):
         return text
-    paths = [f"{n.key}: {n.value}" for n, closed in pairs
-             if closed and _names_path(n.key) and view.shown(n) == n.value]
+    named = [_Node(k, v) for k, v, closed in pairs if closed and _names_path(k)]
+    paths = [f"{n.key}: {n.value}" for n in named if not view.hides(n)]
     return " ".join([*paths, f"‹input not shown: {_chars(text)} chars›"])
 
 
