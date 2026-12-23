@@ -144,7 +144,9 @@ PROVEN = {
         # #1446 (0.132.0): the hello's `since` carries the marker `@unhandled` at a later login
         # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again
-        "29ba722031995b78011420f03750a831a2aa52dcf354bf970213c7a1caba8703",
+        # #1379 (0.132.0): NatsBus hands a `chat-approvals` to approvallevel, names the attested home to it and
+        # asks it at the heartbeat, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "68850e2a3cccfdb948714a32f1b10faa1ac0c0be2cfdc3fda74606640aea1f7d",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
