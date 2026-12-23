@@ -1,5 +1,5 @@
 {
- "about": "The owner's fixed pin line (RT-6.55 step 8, ownerpin.py) the console's page \"Your signing keys\" shows: the Python encoder and the TypeScript one (console/web/src/trust/pinline.ts) make the same line from the same key list. Generated once.",
+ "about": "The owner's fixed pin line (RT-6.55 step 8, ownerpin.py) the console's page \"Your Passkeys\" shows: the Python encoder and the TypeScript one (console/web/src/trust/pinline.ts) make the same line from the same key list. Generated once.",
  "anchor": "dion",
  "view": {
   "rp_id": "console.example",
