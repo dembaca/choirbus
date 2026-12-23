@@ -356,8 +356,12 @@ func TestAPostThatIsNotHereGetsOneReason(t *testing.T) {
 		tg.posts = map[string]Target{personPost: tc.target}
 		tg.err = tc.err
 		got, ok, err := m.target(ctx, "chan", "agent-a", "", personPost)
-		if err != nil || ok || got.Why != whyNoTarget || got.Code != CodeTargetUnreadable {
-			t.Errorf("%s: %+v %v %v", name, got, ok, err)
+		if err != nil || ok {
+			t.Errorf("%s: not refused: %v %v", name, ok, err)
+		}
+		want := [2]string{whyNoTarget, CodeTargetUnreadable}
+		if told := [2]string{got.Why, got.Code}; told != want {
+			t.Errorf("%s: the agent is told %q", name, told)
 		}
 		if !strings.Contains(logs.String(), tc.logged) {
 			t.Errorf("%s: log %q", name, logs.String())
