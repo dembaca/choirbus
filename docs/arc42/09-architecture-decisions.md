@@ -5363,17 +5363,39 @@ paper differs from this record.
      the signer is this host's pinned owner with a live pin, the credential is one
      of that owner's keys, the assertion verifies, `iat` is not in the future, and
      the newest `iat` is kept (in memory; a replayed older record changes nothing).
-     Then, at each use: the signer is the home's owner, as the login service
-     attests it for the session's home (`CrownView.home_owner`), the record's home
-     is the session's home, `until` has not passed. So it counts **only on the home
+     Then, at each use: the record's home is the session's home, `until` has not
+     passed, and the signer is the home's owner **as the session's own login record
+     states it**: the login service's attestation of this agent
+     (`<presence>.attest.<agent>.v1`, `natsbus.Attestation`) names the home it granted
+     (`home`) and that home's owner (`home_owner`). The record counts only where that
+     `home` is the session's home, and `home_owner` is set and equals both the signer
+     and this host's pinned owner (the attestation's `owner`). Not
+     `CrownView.home_owner`: that comes from the holder's login record
+     (`nats_port._holder_owner`) and is empty while nobody holds, so in `ad-hoc` the
+     record would stop counting as soon as the claims were withdrawn, every host
+     would claim again, and the switch would repeat. So it counts **only on the home
      owner's own hosts**. A host of another owner drops a `pattern` record signed by
      someone else without a log line and without suspending anything.
    - **The safe default is `coordinator`, today's behaviour,** for every case that is
      not a counting `ad-hoc`: no record, one that does not verify, one whose signer
      is no longer the home's owner (a handover, ADR-023), an unknown `pattern`, a
      term run out, pins that cannot be read, a home suspended as follow's step 3
-     suspends it, and the carrier not yet read to its end. So that a start does not
-     flap, a host does not claim the crown before its trust consumer has caught up.
+     suspends it, and the carrier not yet read to its end. An own login record with
+     no `home_owner` (an older login service, an ownerless home) is `coordinator` too.
+   - **A bounded wait at the start.** So that a start does not flap, a host does not
+     claim the crown before its trust consumer has caught up. That is known only from
+     a delivery: `follow.delivered` reads JetStream's pending count off a message.
+     A carrier with nothing on it (a home where nobody ever signed a record), a
+     consumer the login service refuses, or an older login service that makes none
+     sends no message at all, and an agent's credential holds no JetStream API
+     right, so it cannot ask the stream or the consumer how much is there. Hence the
+     wait is bounded: the claim waits for a delivery with pending 0, or at most 30
+     seconds from the moment the connection opened the trust consumer; a refused
+     carrier (`follow.carrier`, not readable) ends the wait at once. After it
+     `coordinator` holds; a record that arrives later counts at the next tick, and
+     the claim made meanwhile is withdrawn. A home that never had a record gets its
+     crown at most 30 seconds after a start, so the default changes nothing that
+     lasts.
    - **Withdrawn claims.** On a switch to `ad-hoc` each of the owner's hosts
      publishes `{"v":1,"withdrawn":true}` on its own claim subject
      (`<presence>.crown.<home>.<agent>`, its existing right). The stream keeps the
@@ -5550,7 +5572,13 @@ paper differs from this record.
        a plain post can today. The risk is nobody taking it: the woken agent may
        judge it not its own and not pass it on. The others see it in their next
        digest (`CB_LISTEN_DIGEST_SEC`), where any of them may `ACK`, and the
-       watch reminds after RT-6.19's period. #807 proposes *one*.
+       watch reminds after RT-6.19's period. #807 proposes *one*. *Under both:*
+       a person of another circle whom the owner's agents also trust wakes two
+       agents, the open call on the owner's hosts and that person's own agent as
+       its circle's claimant (RT-6.53 step 6), where today the holder alone wakes.
+       The first counted `ACK` takes a task, the other gets `taken_by`; a question
+       that needs no `ACK` may get two answers. That double turn is a cost of
+       `ad-hoc` in homes of many owners.
      - **Who keeps the goals and greets new agents in `ad-hoc`?** Proposed:
        nobody at first.
      - **A reminder before the 90 days end?** Proposed: yes.
@@ -5603,6 +5631,9 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
   bus is for.
 - **`ad-hoc` as a 👑 that does nothing.** Rejected: the crown would still be
   claimed, leased and shown, and a mandate or ask mode would still route to it.
+- **A JetStream info right for the trust consumer**, so that a host can see an
+  empty carrier at once. Not proposed: it would be a new right for every agent's
+  credential, for a wait of at most 30 seconds (point 3).
 - **Only stop claiming, without withdrawing.** Rejected: a plain post would wake
   nobody, and the old holder would show as coordinator for up to a day (Context).
 - **A model wakes for stalls in `ad-hoc`.** Not proposed: the reminder that
@@ -5635,10 +5666,13 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
 - **Cost:**
   - one model turn per open call, or one per listening agent (point 8);
   - a passkey gesture per pattern change, and one at least every 90 days;
+  - a person of another circle whom the owner's agents trust wakes two agents,
+    the open call and their own (point 8);
   - a home with older hosts of its owner may answer a plain post twice until
     they update.
-- **The default changes nothing.** A home without a counting record stays
-  `coordinator`, as today, and a host of another owner never reads one.
+- **The default changes nothing that lasts.** A home without a counting record
+  stays `coordinator`, as today, its crown claimed at most 30 seconds later after a
+  start (point 3's wait), and a host of another owner never reads one.
 - **The skill splits** into core and patterns, which keeps each agent's
   context to its own pattern.
 
