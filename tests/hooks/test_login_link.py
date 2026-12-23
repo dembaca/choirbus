@@ -102,7 +102,7 @@ def test_the_line_is_printed_and_the_grant_marked(tmp_path):
 
 
 def test_the_settings_notes_are_shown_without_a_login(tmp_path):
-    """RT-6.34 step 4, #261: unknown CB_ names and a home outside CB_NATS_HOMES reach the
+    """RT-6.34 step 4, #261: unknown CB_ names and a second settings note reach the
     TUI once at start although no approval waits, and nothing is marked shown."""
     import os
     import subprocess
@@ -111,8 +111,7 @@ def test_the_settings_notes_are_shown_without_a_login(tmp_path):
 
     seen: list[str] = []
     notes = ["unknown setting CB_PROJECT_CHANNEL (did you mean CB_AGENT_HOMES?)",
-             "home ~agents is not in CB_NATS_HOMES (team-a, team-b): this session is off "
-             "the bus and starts no NATS login"]
+             "Choirbus start: settings: the console did not answer. Next: restart the session."]
 
     class Stub(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 - http.server's name
@@ -146,7 +145,7 @@ def test_the_settings_notes_are_shown_without_a_login(tmp_path):
         srv.shutdown()
     out = json.loads(p.stdout)
     assert "did you mean CB_AGENT_HOMES?" in out["systemMessage"]
-    assert "starts no NATS login" in out["systemMessage"]
+    assert "Next: restart the session" in out["systemMessage"]
     assert "/v1/login/shown" not in seen
 
 

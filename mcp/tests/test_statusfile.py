@@ -163,10 +163,9 @@ async def test_a_session_without_a_client_is_off_and_says_why(monkeypatch):
 @pytest.mark.parametrize(("state", "conn", "why"), [
     ("waiting", "connecting", "login"), ("error", "off", "login"), ("starting", "connecting", None)])
 def test_the_connection_by_the_login(monkeypatch, state, conn, why):
-    from choirbus import lease, server
+    from choirbus import server
 
     monkeypatch.setattr(server, "_on_the_bus", lambda _c: False)
-    monkeypatch.setattr(lease, "left_out_note", lambda: "")
     monkeypatch.setattr(server, "login_info", lambda *a, **k: {"state": state})
     assert server._status_conn(object()) == (conn, why)  # type: ignore[arg-type]
     monkeypatch.setattr(server, "_on_the_bus", lambda _c: True)
