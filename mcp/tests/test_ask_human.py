@@ -748,6 +748,8 @@ def _answers():
 
 @pytest.fixture
 def stats_state(tmp_path, monkeypatch):
+    from choirbus import stats
+    monkeypatch.setattr(stats, "_uid", BOT)  # the counters' key (identity.settle sets it)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
 

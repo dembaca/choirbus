@@ -1,4 +1,6 @@
-# Operator guide
+# Setup guide
+
+How to use an installation: the [user guide](guides/user-guide.md), the [operator guide](guides/operator-guide.md) (the console role), the [admin guide](guides/admin-guide.md) and [who an agent listens to](guides/trust-model.md).
 
 How to run the central services of a Choirbus installation with the Helm chart, as
 recipes: each says what it is for, the steps, and how to check the result. A person who

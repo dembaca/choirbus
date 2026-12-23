@@ -5,7 +5,7 @@ The [Helm chart](../operator-guide.md#install-with-the-chart) is the supported w
 This appendix is for a NATS server of your own beside the chart, and for an installation that
 runs the services without it. It also describes what the chart renders. Keycloak, Mattermost,
 the keys, the directory and a person's access are the same either way: the
-[operator guide](../operator-guide.md) has them.
+[setup guide](../operator-guide.md) has them.
 
 Start the parts in this order: NATS, Keycloak, the login service, the bridge, the console. Each
 service runs as exactly one instance, reads only its environment, and takes every secret as a

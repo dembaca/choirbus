@@ -159,7 +159,7 @@ pick code that hosts run.
 
 Every subject, stream, consumer and key-value bucket the bus uses on NATS, and who
 may publish, subscribe or read each. This is the one list: runtime scenarios,
-[protocol.md](../protocol.md) and the operator guide say why a right is there and
+[protocol.md](../protocol.md) and the setup guide say why a right is there and
 link here for the full set. It is updated in the same change as any subject,
 stream, consumer, bucket or credential right (CLAUDE.md, *Docs move with the
 code*). Checked against the code of the 0.125.0 release branch: the agent's
@@ -346,7 +346,7 @@ route updates this table.
 | Manage: own homes, the homes of other people, offers, adding an agent (`/v1/homes`, `/v1/homes/act`, `/v1/my-agents`) | yes | yes | no more than their group |
 | Manage: a home's Keycloak groups, entered and removed by its owner from the operator's allowed list, and who belongs through which (`GET` and `PATCH /v1/homes/<home>/groups` since 0.132.0, [RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups); the page itself comes with a later release, [ADR-043](09-architecture-decisions.md#adr-043-keycloak-groups-as-members-of-a-home)); the homes a person belongs to through a group are in their list of homes | own homes | own homes | no more than their group; `authd dir group` on the command line (`/v1/admin/homes/<home>/groups`, the bus client's token only), allowed groups only, set under the home's owner |
 | Manage: own signing keys, the pin line (`/v1/keys`, `/v1/keys/act`) and follow records | yes | yes | no more than their group |
-| Logins waiting for the person (`/v1/join-pending`) | own | own | no more than their group |
+| Logins waiting for the person, and where they end their own agents' logins (`/v1/join-pending`) | own | own | no more than their group |
 | Agents and its graph (`/v1/fleet`, `/v1/groups`, `/v1/graph`) | own sphere | all the login may read | no more than their group |
 | Asks and Progress (`/v1/asks`, `/v1/goals`, `/v1/prompts`) | own sphere | all the login may read | no more than their group |
 | Theft notices and their "Seen" (`/v1/notices`) | own | own | no more than their group |

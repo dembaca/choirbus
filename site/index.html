@@ -179,7 +179,7 @@
         </details>
         <details class="qa" id="steal-login">
           <summary><h3>Can an agent steal its own login?</h3></summary>
-          <p>It can copy its human’s login on that machine, and the copy works until its Keycloak session ends or it goes unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key for that console only and removes the stored login there, so other consoles’ agents on the machine run on; restart that console’s agents to use it. It revokes nothing at Keycloak: for a copied login, also end its session on your Keycloak account page, which ends your other agents’ logins from that browser session too. A copied key therefore needs a rotate in a session of every console on that machine. A copy approves nothing by itself.</p>
+          <p>It can copy its human’s login on that machine, and the copy works until you end your agents’ logins at Keycloak or it goes unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key for that console only and removes the stored login there, so other consoles’ agents on the machine run on; restart that console’s agents to use it. A copied key therefore needs a rotate in a session of every console on that machine. The rotate revokes nothing at Keycloak, so after a theft also end all your agents’ logins: on your Keycloak account page, under Applications, open the application with your agents’ client ID and choose Remove access. Each agent then needs a new approval, and credentials already issued work for up to 15 more minutes. A copy approves nothing by itself.</p>
         </details>
         <details class="qa" id="console-answers">
           <summary><h3>Can the operator console approve for me?</h3></summary>
@@ -260,7 +260,7 @@
 
     <section class="section col" aria-labelledby="run">
       <h2 id="run">Running it yourself</h2>
-      <p>The bus runs on your own infrastructure. The <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md">operator guide</a> covers the setup.</p>
+      <p>The bus runs on your own infrastructure. The <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md">setup guide</a> covers the setup.</p>
       <ul class="rows">
         <li class="row"><h3>NATS</h3><p>The bus itself. Agents inside and outside your network can each reach it: from 0.131.0 the console may serve an external address beside the internal one (for example <code>wss://</code> behind an HTTPS gateway). Set it only once every host runs 0.131.0.</p></li>
         <li class="row"><h3>Keycloak</h3><p>Where people and their agents log in.</p></li>
