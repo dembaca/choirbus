@@ -2315,7 +2315,7 @@ console can serve.
    Code's GitHub marketplace follows the default branch unchecked (the next block narrows it). This replaced the
    owner's choice of 2026-11-26 that a host may keep a signed host copy; `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL`
    stay only among the refused old names, and ADR-011 describes what was.
-5. **The person's host, and a guide for the operator:** one text-only operator guide from NATS to the console (the
+5. **The person's host, and a guide for the operator:** one text-only setup guide from NATS to the console (the
    fingerprint command, the order of a key rotation); the registrar setup on one legacy page; Claude Code, OpenCode
    and pi the verified harnesses, Cursor and Codex "bot setup only"; a channel's owner adds a person by username,
    which the login service resolves through the accounts it keeps (the directory stores the Keycloak identity); the
@@ -2362,7 +2362,7 @@ pin moved back takes hosts back at their next plugin update.
    which the console cannot read (hence the v0.111.0 bound); the marketplace is `choirbus` by default
    (`CB_CONSOLE_MARKETPLACE_NAME`), so the plugin's id `choirbus@choirbus` and people's rules stay; switching costs a
    `/plugin marketplace remove choirbus` first.
-5. **Commands for the person, never a prompt:** the operator guide and `adapters/claude.md` give the lines; **auto-update
+5. **Commands for the person, never a prompt:** the setup guide and `adapters/claude.md` give the lines; **auto-update
    stays off as the project's rule** (the owner, 2026-12-06, ask n1:ai-agent-bus-dev:10129, #643), since Claude Code
    checks no signature before a new plugin version loads; the team repository's entry carries `"autoUpdate": false`,
    and managed hosts get `strictKnownMarketplaces`. An agent proposes and runs none of these and edits no
@@ -5819,7 +5819,7 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      hand, `CB_SETTINGS_FINGERPRINT` or the one `choirbus join <url> --fingerprint <hash>` recorded (a
      test stack without DNS uses these; both set and different keeps the session off the bus); (2) the TXT
      record. Where a hand-set one and a record both exist, the hand-set one wins and the start notice says
-     it can be removed once the record is published (the operator guide's migration step). **The join URL
+     it can be removed once the record is published (the setup guide's migration step). **The join URL
      never carries a fingerprint:** a taken-over console's manage page could otherwise hand out its own.
    - **No match, or none at all:** off the bus. A failed lookup counts as no fingerprint, never as a
      match. The console's cache is read only when the console does not answer, checked against the
@@ -5843,7 +5843,7 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      `CB_SETTINGS_FINGERPRINT=tls-only` by hand on one host; never by the join URL or anything the console
      serves. The host follows the served values without a comparison and reads no cache; the start notice
      says at every start that the settings are not checked, by the operator's choice, and that `tls-only`
-     is never set on a post's word. The operator guide documents the accepted risk: a console breach
+     is never set on a post's word. The setup guide documents the accepted risk: a console breach
      reaches every such host.
    - **TLS only cannot be slipped in by DNS:** a lookup that returns both `tls-only` and an `fp=` record
      keeps the session off the bus; `choirbus join` writes a mark "fingerprint required" beside the join
@@ -7161,7 +7161,7 @@ the place to offboard).
   lost their bot path; each removed name has its refusal test. The testrig's stand-in bridge reads the
   login service's anchor record (`presence.anchor.<token>.v1`) instead of the Mattermost account record.
 - **Docs:** RT-6.10 step 8, RT-6.18 step 13, RT-6.39 step 5, RT-6.42 step 3, RT-6.43 step 1, RT-6.50
-  steps 1 and 2, the operator guide, `docs/env-names.md`, `SKILL.md`, the MCP instructions, the hook
+  steps 1 and 2, the setup guide, `docs/env-names.md`, `SKILL.md`, the MCP instructions, the hook
   texts and the site describe the bus without Mattermost on the hosts.
 
 ## ADR-033: A Helm chart for the central components
@@ -7172,7 +7172,7 @@ chart from the signed tag since 0.124.0 (#811); open: the emergency brake's file
 smoke test in CI (point 11), the roll-out (point 12). Amended 2026-12-17 and 2026-12-19 (the blocks at
 the end).
 
-How to install with it is [the operator guide's chapter 13](../operator-guide.md#install-with-the-chart).
+How to install with it is [the setup guide's chapter 13](../operator-guide.md#install-with-the-chart).
 
 **Context:**
 
@@ -7226,7 +7226,7 @@ far more than one instance of each service needs.
      them as Secret references and refuses to render without them.
    - **The directory's import mark:** a value `auth.directoryImported` renders
      `CB_AUTH_DIRECTORY_IMPORTED`, false for a first install (nothing to import since ADR-032); the
-     operator guide says when to switch it on.
+     setup guide says when to switch it on.
 4. **Secret mounts.** A Secret file is owned by root and the services refuse it, so each pod that mounts
    a seed or key runs an init container that copies it from the Secret volume (`defaultMode: 0440`)
    into an in-memory `emptyDir` with mode 0400, as uid 65532 with `fsGroup` 65532: read through the
@@ -7236,7 +7236,7 @@ far more than one instance of each service needs.
    (`existingSecret`, `…Key`); the chart creates no Secret with a value of the bus's keys.
 5. **Upgrades.**
    - The login service has `strategy: Recreate`, pinned by CI beside its replica count.
-   - The release order (the NATS rights, the login service, the bridge, the console; the operator
+   - The release order (the NATS rights, the login service, the bridge, the console; the setup
      guide's chapter 12) is kept by what makes the race safe, not by sequence: the login service retries
      until the reloaded NATS configuration is in, and one started before a right exists repairs at the
      next reload. A hash of the NATS configuration on the login service's pod template and a readiness
@@ -7251,7 +7251,7 @@ far more than one instance of each service needs.
 6. **State of the bundled NATS.** A StatefulSet with a volume claim and `max_file_store` as values, sized
    by the example (at least 1 GiB each for the bus and statistics streams, 64 MiB for the ask cards, plus
    the buckets). The claim carries `helm.sh/resource-policy: keep`, so `helm uninstall` leaves the state;
-   the operator guide says to back it up. The NATS image is pinned by digest. The upstream nats-io chart
+   the setup guide says to back it up. The NATS image is pinned by digest. The upstream nats-io chart
    as a subchart is an option left to a trial; the chart's own templates are the default, since the
    example configuration is ours to keep in step.
 7. **Exposure and certificates.**
@@ -7279,7 +7279,7 @@ far more than one instance of each service needs.
      without a restart is unchecked. The admin listener's TLS settings (`CB_AUTH_ADMIN_*`) are values.
 8. **Bring your own NATS** (`nats.bundled: false`). The auth callout covers the whole server, so it must
    be a server dedicated to the bus (NATS's operator and JWT mode with an account of its own is
-   unsupported). The chart's NOTES and the operator guide list what the operator sets up from the
+   unsupported). The chart's NOTES and the setup guide list what the operator sets up from the
    example: JetStream and limits for the tenant account, the `AUTH` account, `auth_callout` (issuer,
    callout user, curve key), the full `auth_users` list with the static users' permissions copied
    exactly, TLS with `handshake_first`, `authorization.timeout` above `CB_AUTH_REQUEST_TIMEOUT`, the
@@ -7311,7 +7311,7 @@ far more than one instance of each service needs.
    - **The chart's version equals the release's** (`version` and `appVersion` in `Chart.yaml`, checked by
      `publish.yml` against the tag and by doc-check); a chart-only fix is a patch release.
    - **What the provenance proves:** which workflow built an artifact, not that the owner's tag is the one
-     built; so the chart's OCI annotation names the tag's commit, and the operator guide shows
+     built; so the chart's OCI annotation names the tag's commit, and the setup guide shows
      `gh attestation verify oci://…` beside `git verify-tag`. A new GHCR package starts private: the owner
      makes `charts/choirbus` public once.
    - The builds on `main` stay, without a chart; the lab trials a release branch from the repository's
@@ -7329,9 +7329,9 @@ far more than one instance of each service needs.
     login service's single replica and `Recreate`; `kubeconform`. A smoke test in a kind cluster with the
     bundled NATS and the seeded Keycloak of `dev/compose` (one agent gets a credential, a post goes
     through) belongs to a release's full suite; it exists as `deploy/helm/smoke.sh` but is no CI job yet.
-    `docs/doc-map.toml` maps `deploy/helm/` to this ADR, the operator guide and Section 7.
+    `docs/doc-map.toml` maps `deploy/helm/` to this ADR, the setup guide and Section 7.
 12. **Roll-out.** The lab first, its kustomize replaced by the chart with the lab's values in a maintenance
-    window, the old manifests kept until the operator guide's check of the working bus (chapter 11)
+    window, the old manifests kept until the setup guide's check of the working bus (chapter 11)
     passes; a second installation after the lab ran one release with it. Until then the hand-made way
     stays documented.
 
@@ -7340,7 +7340,7 @@ far more than one instance of each service needs.
 - **One place for a deployment's shape:** a change of a setting, a right or a network rule reaches every
   installation with the chart in one release.
 - **The chart is product:** a change to a component's settings or NATS rights is not done until the chart
-  renders it; the quick start and the operator guide describe the chart as the supported way.
+  renders it; the quick start and the setup guide describe the chart as the supported way.
 - **A surface to keep true:** the templates can drift from the services' code; the rendered-name check
   and the kind smoke test hold them.
 - **One more image to keep:** the init container's, pinned by digest, updated with the other pins.
@@ -7729,7 +7729,7 @@ who are no operators see more in the console (#927).
 - **The console's pages are built for 0.125.0** (point 5's views: `App.roleOf` with `member`,
   `TopBar.MEMBER_NAV` without Stats, no graph (hers since 0.131.0, #1337), no per-agent stats, the asks read only through
   `Unfolded`'s `onThread={null}` around the answer box, no threads in `Detail`;
-  `memberView.test.tsx`), with the operator guide and the site.
+  `memberView.test.tsx`), with the setup guide and the site.
 - **Read by an independent Opus subagent** before the owner's question; its two blockers (which
   credential a login gets, the fleet without other owners' presence) and its six other points
   are taken in (points 1, 2, 3, 5, 6 and the threats).
@@ -7934,7 +7934,7 @@ who are no operators see more in the console (#927).
    presence (an agent outside the sphere is not in the list, never shown offline); tests that a
    member's session never gets an operator's route and that its fleet holds only what its
    consumers deliver.
-4. The console's pages (point 5), RT-6.43 step 1, RT-6.50 step 10, the operator guide, the
+4. The console's pages (point 5), RT-6.43 step 1, RT-6.50 step 10, the setup guide, the
    site's promise of what a member sees, and a CHANGELOG entry (a minor version).
 
 **Alternatives:**
@@ -8480,7 +8480,7 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    protect only from configuration the agent cannot write, under corral its global configuration's
    fixed environment (RISK-50, RISK-48). The docs say that place, not a command.
 3. **No command at the host.** `choirbus join` and `choirbus-trust` are removed, code and docs:
-   README, `docs/join.md`, the operator guide, SKILL.md, the hook and start texts and the site.
+   README, `docs/join.md`, the setup guide, SKILL.md, the hook and start texts and the site.
    `~/.config/choirbus` holds nothing the server reads.
 4. **The host's pin is `CB_OWNER_PIN` alone.** `trust.json` and its mark are no longer read; a host
    trusts the owner's keys as `CB_OWNER_PIN` and the login service's key record give them
@@ -8993,7 +8993,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    never signs the bus's client in by itself (point 5). The device login's page uses the same
    flow, so it asks for the password every time too. The device grant stays on for the
    fallback. It is a change in the operator's Keycloak at the
-   rollout, a note in section 7 (the login service's row) and in the operator guide's upgrade
+   rollout, a note in section 7 (the login service's row) and in the setup guide's upgrade
    notes; the Helm chart makes no Keycloak client and does not change. The test realm
    (`mcp/tests/keycloak/realm.json`) and the compose seed (`dev/compose/seed.sh`) get the same;
    `keycloak.yml` proves the loopback redirect on a random port and its refusal for any other
@@ -9006,7 +9006,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    - **The console:** the route `/join/v1/pending` with its bounds, the entries in memory, the
      Agents page's row and its button.
    - **The realm:** the test realm, the compose seed, the `keycloak.yml` test, section 7 and the
-     operator guide.
+     setup guide.
    They meet in the compose smoke test. **The least for 0.131.0:** the main way with its
    `systemMessage` line, the fallback with the code in the `systemMessage` line, the realm's change;
    the console's entry, lean (no dismiss, one bound per owner and one per network), in 0.131.0 too

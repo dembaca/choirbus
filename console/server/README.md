@@ -281,7 +281,7 @@ never reads the file.
 `console-settings-fingerprint <console address>` (a console script of this package)
 fetches `/settings/v1` as a host will and prints the six fingerprinted values and their
 fingerprint for the operator's hand-out; the values prove nothing alone until compared
-with the services' own configuration ([the operator guide](../../docs/operator-guide.md#served-settings-and-the-fingerprint-hand-out)).
+with the services' own configuration ([the setup guide](../../docs/operator-guide.md#served-settings-and-the-fingerprint-hand-out)).
 
 `GET /marketplace.json`, beside `/settings/v1` and under the same rate bound (one
 bucket for both), is Claude Code's marketplace built once at the start from the same
@@ -289,7 +289,7 @@ verified pin: one plugin `choirbus`, source `github` with the pin's tag as `ref`
 commit as `sha`, no `version`. A pin not verified, or one before v0.111.0, answers 503
 with a fixed text, never an older pin; without `CB_CONSOLE_MARKETPLACE_REPO` the path
 answers 404 ([RT-6.48](../../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)
-steps 15 to 17; [the operator guide](../../docs/operator-guide.md#serving-claude-codes-marketplace)).
+steps 15 to 17; [the setup guide](../../docs/operator-guide.md#serving-claude-codes-marketplace)).
 
 ## The Keycloak client of the console's own (the lab's part)
 
