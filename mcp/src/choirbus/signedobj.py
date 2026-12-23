@@ -12,7 +12,10 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
 - the **kinds** of ADR-024 a host takes (`owner-key`, `key-added`, `key-removed`): their keys
   and types. What a host does with them (who may sign which, the pins) is `pinning.py`'s. The
   kinds for inviting other persons (`invitation`, `acceptance`, `renewal`, `removal`,
-  `withdrawal`) left with 0.123.0: an object of one of them is of an unknown kind and refused;
+  `withdrawal`) left with 0.123.0: an object of one of them is of an unknown kind and refused.
+  Beside them the person's own settings: `follow` (ADR-030, RT-6.54) and `chat-approvals`, which
+  approvals need a signature (ADR-025's amendment of 2026-12-23, #1379). The second is a format
+  only: no host acts on it yet, every reader drops it;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
   EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
   the host's own clock.
@@ -45,7 +48,7 @@ MAX_OBJECT_BYTES = 8 * 1024  # ADR-022 point 4's limit of a signed answer, an ob
 
 ALGS = ("ES256", "EdDSA", "RS256")
 CLASSES = ("approach", "effect", "host")  # ADR-021
-KINDS = ("owner-key", "key-added", "key-removed", "follow")
+KINDS = ("owner-key", "key-added", "key-removed", "follow", "chat-approvals")
 
 # Longest lives, in seconds (ADR-024 points 3, 5 and 6).
 OWNER_KEY_LIFE = 10 * 60
@@ -267,6 +270,22 @@ def _HOME(v: Any) -> None:  # noqa: N802 — a check like _ANCHOR and _NAME
     """A home's name by the directory's channel rule (RT-6.39 step 1)."""
     if not isinstance(v, str) or not _HOME_RE.fullmatch(v):
         raise _bad("a home's name is needed")
+
+
+# Which approvals need a signature (ADR-025's amendment of 2026-12-23, points 1 and 2; #1379): all,
+# all but routine, those for the host only, none. The strictest comes first and is the default.
+APPROVAL_LEVELS = ("all", "most", "host", "none")
+APPROVAL_HOMES_MAX = 16  # homes with a level of their own in one record
+_LEVEL_RE = re.compile(r"[a-z]{1,16}")
+
+
+def _LEVEL(v: Any) -> None:  # noqa: N802 — a check like _HOME
+    """A level by its shape only: a later release may add one, and a host that does not know it reads
+    `all` (`chat_approval_level`) instead of refusing the whole record."""
+    if not isinstance(v, str) or not _LEVEL_RE.fullmatch(v):
+        raise _bad("a level is needed: one word of 1 to 16 lower case letters")
+
+
 # A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI (what
 # `getPublicKey()` gives, so the host parses no CBOR), the algorithm and the device label.
 KEY = _obj({"cred": _bytes(maxlen=1024), "pub": _bytes(maxlen=1024), "alg": _enum(*ALGS),
@@ -291,8 +310,14 @@ SCHEMAS: dict[str, dict[str, Check]] = {
                "persons": _list(_ANCHOR, 0, FOLLOW_MAX), "owner": _enum("named", "any"),
                "sandboxed": _enum("yes", "no"), "repo": _REPO,
                "hosts": _list(_NAME, 0, FOLLOW_MAX), "until": _int(), **_TIMES},
+    # ADR-025's amendment of 2026-12-23, point 2 (#1379): which approvals of the person's agents need a
+    # signature. `default`: the level of every home `homes` does not name. A newer record replaces the
+    # whole one before. No host acts on it yet.
+    "chat-approvals": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "default": _LEVEL,
+                       "homes": _list(_obj({"home": _HOME, "level": _LEVEL}), 0, APPROVAL_HOMES_MAX),
+                       "until": _int(), **_TIMES},
 }
-# Exactly these kinds are ADR-024's: a test holds the two lists together.
+# Exactly these kinds `parse` takes: a test holds the two lists together.
 assert set(SCHEMAS) == set(KINDS)
 
 # ADR-022 point 3 (#1047): what a person signs to approve an ask, and the certificate by which a passkey
@@ -346,12 +371,12 @@ def parse_approval(raw: bytes) -> tuple[str, dict[str, Any]]:
 # The longest life of each kind's `exp` after its `iat` (points 3 and 5).
 LIFE: dict[str, int] = {
     "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
-    "follow": KEY_ADDED_LIFE,
+    "follow": KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE,
 }
 
 
 def check_object(obj: Any) -> str:
-    """The kind of an object that has the shape of one of ADR-024's: `v` 1, a known `kind` and
+    """The kind of an object that has the shape of one of `KINDS`: `v` 1, a known `kind` and
     exactly its keys with their types. Fails closed on anything else."""
     if not isinstance(obj, dict):
         raise _bad("an object is needed")
@@ -365,19 +390,44 @@ def check_object(obj: Any) -> str:
     # longest (ADR-024 points 3 and 5).
     if obj["exp"] <= obj["iat"] or obj["exp"] - obj["iat"] > LIFE[kind]:
         raise SignedObjectError("life", "exp must be after iat and within the kind's longest life")
-    if kind == "follow":
-        _check_follow(obj)
+    if kind in _KIND_RULES:
+        _KIND_RULES[kind](obj)
     return kind
+
+
+def _check_term(obj: Mapping[str, Any]) -> None:
+    if not obj["iat"] < obj["until"] <= obj["iat"] + TERM_MAX:
+        raise SignedObjectError("term", "until must be after iat and at most 90 days after it")
 
 
 def _check_follow(obj: Mapping[str, Any]) -> None:
     """What a follow record holds whatever the clock says: a term of at most 90 days, "the home's
     owner, whoever it is" only for sandboxed agents and with no person named beside it. The
     rules are the same for the host and the browser."""
-    if not obj["iat"] < obj["until"] <= obj["iat"] + TERM_MAX:
-        raise SignedObjectError("term", "until must be after iat and at most 90 days after it")
+    _check_term(obj)
     if obj["owner"] == "any" and (obj["sandboxed"] != "yes" or obj["persons"]):
         raise _bad("the home's owner, whoever it is, is followed by sandboxed agents only, and names no person")
+
+
+def _check_chat_approvals(obj: Mapping[str, Any]) -> None:
+    """What a `chat-approvals` record holds whatever the clock says: a term of at most 90 days and no
+    home twice, with whatever level."""
+    _check_term(obj)
+    homes = [e["home"] for e in obj["homes"]]
+    if len(set(homes)) != len(homes):
+        raise _bad("a home twice")
+
+
+# What a kind holds beyond its keys, their types and its life.
+_KIND_RULES: dict[str, Check] = {"follow": _check_follow, "chat-approvals": _check_chat_approvals}
+
+
+def chat_approval_level(record: Mapping[str, Any], home: str) -> str:
+    """The level a parsed `chat-approvals` record gives `home`: the home's own entry, else `default`;
+    `all`, the strictest, for a value that is none of APPROVAL_LEVELS (never the default instead). It
+    judges neither the time, nor who signed, nor whether a newer record exists: the caller must."""
+    level = next((e["level"] for e in record["homes"] if e["home"] == home), record["default"])
+    return level if level in APPROVAL_LEVELS else "all"
 
 
 def encode(obj: Mapping[str, Any]) -> bytes:
