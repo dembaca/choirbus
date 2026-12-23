@@ -63,4 +63,4 @@ def test_a_503_names_the_servers_reason(tmp_path):
     env["CB_BUS_BODY"] = json.dumps({"error": "no bus session"})
     r = subprocess.run(["bash", "-c", 'source "$1"; cb_bus_explain', "_", str(lib)], env=env,
                        capture_output=True, text=True, timeout=30)
-    assert r.stderr == "choirbus: no bot yet: register with the MCP tool session_start first\n"
+    assert r.stderr == "choirbus: no bus session: the tool bus_info says why\n"
