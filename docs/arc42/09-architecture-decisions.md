@@ -6348,7 +6348,8 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
   every person logged in there (RISK-12, the console's row in
   [Section 8.2](08-crosscutting-concepts.md#82-central-rights)).
 - **Approvals signed by a key the person holds** (ADR-022) will sign a person's answer
-  with a session key a passkey certifies; not built. Its class `approach` (approach and
+  with a session key a passkey certifies; not built when this was decided, built in 0.125.0
+  (RT-6.56). Its class `approach` (approach and
   order, ADR-021) is signed with nothing even there: a reply or a reaction, as today
   (ADR-022 point 2).
 
@@ -6517,7 +6518,8 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
    Mattermost.
 9. **Signed later, not now.**
    - The remark is not signed with the person's passkey or session key now: signed
-     approvals (ADR-022) are not built, and a remark approves nothing.
+     approvals (ADR-022) are not built (they are since 0.125.0, RT-6.56; the remark is still
+     unsigned), and a remark approves nothing.
    - Once ADR-022's session key exists, the console signs each remark with it, without a
      gesture, and a host that pins the person's key (ADR-024) marks a signed remark as
      such. Only then may a later decision let a signed remark carry a task as a chat reply
@@ -6653,7 +6655,8 @@ fails):
 - **Through the bridge into Mattermost, as the person.** Refused: it makes the bridge a
   writer in a person's name, needs Mattermost, and the console stands alone on the bus
   (ADR-015).
-- **Signed with ADR-022's keys now.** Refused: not built; it would hold the issue (#770)
+- **Signed with ADR-022's keys now.** Refused: not built then (since 0.125.0 they are, RT-6.56);
+  it would hold the issue (#770)
   behind signed approvals (ADR-022) and pinned trust (ADR-024), for a word that approves
   nothing.
 
@@ -7093,7 +7096,8 @@ experiment in the owner's lab
   announces it as available in preview; those pages were not read.
 - **Checked against ADR-020 to ADR-025** and
   [Section 8.2](08-crosscutting-concepts.md#82-central-rights). Three things this decision
-  needs do not exist yet: the session key and the signed approval of ADR-022 (not built), a
+  needs did not exist when it was written: the session key and the signed approval of ADR-022
+  (built since, in 0.125.0 with its list of spent nonces, RT-6.56), a
   signed object for a person's task to their own agent (no ADR has one), and the list of
   spent nonces at the host (ADR-022 point 5 designs it for approvals; the built signed objects
   of ADR-024 carry a nonce and are told apart by their time, no list is kept).
@@ -7309,8 +7313,8 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 
 **Consequences and open points:**
 
-- **It depends on designs that are not built.** The session key and the signed verdict of
-  ADR-022 come first; a signed object for a person's task and for a start is new and needs
+- **It depends on designs that are not built.** The session key (built since, in 0.125.0,
+  RT-6.56) and the signed verdict of ADR-022 (not built, #1380) come first; a signed object for a person's task and for a start is new and needs
   its own format beside ADR-022's (a kind, exactly its keys, canonical bytes). Without the
   session key every prompt would cost a passkey gesture, which the owner's limit on constant
   approvals rules out.
