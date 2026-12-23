@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from fakes import FakeBus, FakeRegistrar
 from test_natsbus import _login_service
 from test_planb_piece12 import rig  # noqa: F401 — the real nats-server's fixture
 
-from choirbus import compose, identity, lease, sandbox, server, stats
+from choirbus import compose, hookapi, identity, lease, sandbox, server, stats
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import NatsSettings
 
@@ -303,3 +304,41 @@ async def test_session_end_without_a_bot_says_why(mcp: Any, monkeypatch: pytest.
     chat = FakeBus(FakeRegistrar())
     monkeypatch.setattr(server, "_get_client", lambda: chat)
     assert json.loads(await server.session_end()) == {"ok": True, "ended": ""}
+
+
+async def test_on_the_bus_another_installations_server_is_still_warned_of(
+        mcp: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.17, #1454: bus_info and session_start of a server on the bus carry the warning about
+    another installation's server that holds the folder's endpoint file."""
+    for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", "CURSOR_PROJECT_DIR", "OPENCODE_SESSION_ID",
+                 "PI_SESSION_ID"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("CB_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("CB_JOIN_URL", "https://console-b.example.org/join")
+    theirs = hookapi.file_path()
+    theirs.parent.mkdir(parents=True)
+    theirs.write_text(f"CB_BUS_KEY={'k' * 32}\nCB_BUS_PID={os.getpid()}\n"
+                      "CB_BUS_CONSOLE=https://console-a.example.org:443\n")
+    monkeypatch.setattr(hookapi, "_runs", lambda *_: True)  # the first server answers
+
+    async def no_client() -> None:
+        return None
+
+    api = hookapi.HookAPI(no_client)
+    await api.start()
+    try:
+        monkeypatch.setattr(server, "_hook_api", api)
+        port, _, bus = _port()
+        mcp(port)
+        bus.name = "a" * 25  # type: ignore[attr-defined]
+        bus.channel_ids = lambda: {"home": "h" * 26}  # type: ignore[attr-defined]
+        port._up = True
+        info = json.loads(await server.bus_info())
+        assert info["on_bus"] is True
+        started = json.loads(await server.session_start("x"))
+        for warning in (info["warning"], started["warning"]):
+            assert "console-a.example.org:443" in warning and "console-b.example.org:443" in warning
+            assert "CB_JOIN_URL" in warning
+    finally:
+        await api.close()
