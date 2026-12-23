@@ -4668,6 +4668,10 @@ this block says what the code does today against point 2's "On a pinned host onl
 It uses the signed records of ADR-025, the pins of ADR-024 and the homes of
 ADR-023. No code is designed here; the build tasks are named.
 
+An earlier concept paper on the same subject is filed as input, not a decision:
+[the input record](../proposals/organisation-patterns/README.md) lists where the
+paper differs from this record.
+
 **Context:**
 
 - **Today every home has one pattern, built in.** The bus assumes a

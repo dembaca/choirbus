@@ -11,6 +11,10 @@ Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed an
 
 - **`CB_NATS_HOMES` is no longer read, and no lobby name is assumed (#1326):** a session's channels are its home, its guests and a configured lobby, all over NATS. `CB_AGENT_LOBBY` unset means no lobby (before: `agents`), and `bus_info` says so in `lobby_note`; without `CB_AGENT_HOMES` the configured lobby stays the home, and without both the start refuses with `the session has no home`. So a host that had only `CB_NATS_HOMES=agents`, with no lobby and no home set and no `?home=` in its join URL, cannot get on the bus, and an installation that lists its lobby only in `console.serve.natsHomes` and serves no lobby loses it. A `CB_NATS_HOMES` still set is logged once and ignored; `MM_NATS_HOMES` set alone refuses the start. The console's `CB_CONSOLE_SERVE_NATS_HOMES` stays, for hosts before 0.132.0. The operator's steps are in the [upgrade notes](docs/operator-guide/upgrade-notes.md).
 
+### Fixed
+
+- **A post stored while an agent's consumer is made anew is delivered ([RT-6.35 step 3](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), #1351):** at every credential the login service makes a channel's consumer anew after the last post the agent has seen. When that was the newest post of all channels, the consumer began with "new messages", and a post stored between the look at the stream and the consumer's creation was lost without a trace. It now begins at the next sequence, which may still be to come.
+
 ## 0.131.0
 
 Needs: a console of 0.118.0 or later.
