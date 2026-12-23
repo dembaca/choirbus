@@ -1815,9 +1815,9 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
 
 async def login_rotate(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """`/choirbus:join rotate` (RT-6.34 step 10): the host key's seed and the stored refresh token
-    leave this session's store (`Login.rotate`, its store calls off the event loop) and the stored
-    token is revoked, best effort, in the background after the answer, so every agent on that store
-    starts with a new key and a new approval; `rotated` says what was done (or why not: at most
+    leave this session's store (`Login.rotate`, its store calls off the event loop); nothing is
+    revoked at Keycloak (#1315), so every agent of that console on the store starts with a new key
+    and a new approval while the old token stays valid until it runs out; `rotated` says what was done (or why not: at most
     `login.ROTATE_MAX` an hour, or another process holding the store's lock past
     `login.ROTATE_LOCK_WAIT_SEC`, or a store slower than `login.ROTATE_ANSWER_SEC` in all, which fits the
     prompt hook's 3 s for the call), for the person's

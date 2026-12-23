@@ -64,6 +64,11 @@ NKEY_SEED = "nkey_seed"
 # read-only look of the store's choice (`_seeded`), since an installation's own entry has a name of
 # its issuer's and the choice knows none.
 NKEY_SEEDS = "nkey_seeds"
+# Who took the shared NKEY_SEED over (#1334): the own entry's name of the one installation that
+# did, or NKEY_ROTATED once a rotate at any installation retired it. Written once, under its own
+# lock, so the shared seed goes to one installation at most and never after a rotate; another
+# installation makes its own key (one login approval more). NKEY_SEED itself stays unwritten.
+NKEY_SEED_TAKEN = "nkey_seed_taken"
 # What a rotate leaves in an installation's own seed entry (#1266, RT-6.34 step 10): the next
 # start makes a new key and never takes the shared one over again.
 NKEY_ROTATED = "rotated"
@@ -105,6 +110,15 @@ def nkey_seed_entry(issuer: str, client_id: str) -> str:
     return "nkey_seed_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
 
 
+def owner_keys_entry(issuer: str, client_id: str) -> str:
+    """The entry of one installation's memory of the owner's keys (#1330, RT-6.55 step 6): its name
+    carries a hash of the issuer and the client, as nkey_seed_entry's does, so two installations on
+    one store keep two memories, and a key registered at one never closes the other."""
+    raw = "\0".join((issuer.rstrip("/"), client_id))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+    return "owner_keys_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
 def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make: Callable[[], str]) -> str:
     """The installation's seed from its own entry (#1266, RT-6.34 step 4), under that entry's lock.
     An entry never written takes the shared `NKEY_SEED` over once, so an installation keeps the
@@ -123,19 +137,50 @@ def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make:
         own = store.load(entry)
         if _usable_seed(own, valid):
             return own
-        return _store_seed(store, entry, own, _first_seed(store, own, valid, make), valid, make)
+        return _store_seed(store, entry, own, _first_seed(store, entry, own, valid, make), valid, make)
     finally:
         if handle is not None:
             store.unlock(handle)
 
 
-def _first_seed(store: KeyStore, own: str | None, valid: Callable[[str], bool], make: Callable[[], str]) -> str:
-    """The seed for an entry without one to use: the shared seed for an entry never written, else new."""
+def _first_seed(store: KeyStore, entry: str, own: str | None, valid: Callable[[str], bool],
+                make: Callable[[], str]) -> str:
+    """The seed for an entry without one to use: the shared seed for an entry never written, if no
+    other installation took it and no rotate retired it (`_claim_shared`, #1334); else new."""
     if own is None:
         shared = store.load(NKEY_SEED)
-        if shared and valid(shared):
+        if _usable_seed(shared, valid) and _claim_shared(store, entry):
             return shared
     return make()
+
+
+def _claim_shared(store: KeyStore, entry: str) -> bool:
+    """Whether this installation (`entry`) may take the shared seed over: NKEY_SEED_TAKEN, read and
+    written under its own lock, names it, or names nobody and is written with it now (#1334). A busy
+    lock (#1271) or a failed write takes nothing: the installation makes its own key, so two first
+    starts at once never both take it. Neither does a store with `NKEY_SEEDS` and no mark: a host of
+    0.131.0's code from before the mark (a `dev` host) gave an installation its own entry there,
+    which may hold the shared seed already; 0.130.0 never writes NKEY_SEEDS."""
+    try:
+        handle = _seed_lock(store, NKEY_SEED_TAKEN)
+    except SeedLockBusy as exc:
+        log.warning("nkey seed: %s; a key of its own instead of the shared one", exc)
+        return False
+    try:
+        taken = store.load(NKEY_SEED_TAKEN)
+        if taken is not None:
+            return taken == entry
+        if store.load(NKEY_SEEDS) is not None:
+            return False
+        store.save(NKEY_SEED_TAKEN, entry)
+        return True
+    except (KeyStoreError, OSError) as exc:
+        log.warning("nkey seed: who took the shared one is not known (%s); a key of its own instead",
+                    type(exc).__name__ if isinstance(exc, OSError) else exc)
+        return False
+    finally:
+        if handle is not None:
+            store.unlock(handle)
 
 
 def _store_seed(store: KeyStore, entry: str, own: str | None, seed: str, valid: Callable[[str], bool],
@@ -170,11 +215,19 @@ def rotate_device_seed(store: KeyStore, entry: str) -> None:
     and the next start makes a new key instead of taking the shared one over again. Under the
     entry's lock, as device_seed takes it, so a start that takes the shared seed over at the same
     time cannot write it over the mark. The shared `NKEY_SEED` stays: another installation, or a
-    host before 0.131.0, may run on it. A lock another process holds past SEED_LOCK_WAIT_SEC raises
-    SeedLockBusy and writes nothing (#1271): the rotate is said to have failed, never made unlocked."""
+    host before 0.131.0, may run on it; but NKEY_SEED_TAKEN gets the mark too, first, so no
+    installation takes it over after a rotate anywhere (#1334). A lock another process holds past
+    SEED_LOCK_WAIT_SEC, of either entry, raises SeedLockBusy and writes nothing (#1271): the rotate is
+    said to have failed, never made unlocked."""
     handle = _seed_lock(store, entry)
     try:
-        store.save(entry, NKEY_ROTATED)
+        taken = _seed_lock(store, NKEY_SEED_TAKEN)
+        try:
+            store.save(NKEY_SEED_TAKEN, NKEY_ROTATED)
+            store.save(entry, NKEY_ROTATED)
+        finally:
+            if taken is not None:
+                store.unlock(taken)
     finally:
         if handle is not None:
             store.unlock(handle)

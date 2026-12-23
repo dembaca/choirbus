@@ -12,7 +12,11 @@ Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-n
 
 ## Upgrading to 0.131.0: a console of 0.118.0 or later
 
-**The console first.** A host of 0.131.0 takes its lobby and its homes from a console's answer only
+**The order:** the Keycloak client (below), the login service, the bridge and the console, then the
+hosts, Claude Code before the plugin. From a release before 0.123.0, the bridge goes first, as the
+0.123.0 notes below say.
+
+**A console before 0.118.0 is updated before the hosts.** A host of 0.131.0 takes its lobby and its homes from a console's answer only
 under `CB_AGENT_LOBBY` and `CB_AGENT_HOMES`; the old labels `CB_MM_CHANNEL` and
 `CB_MM_PROJECT_CHANNEL`, which consoles of 0.118.0 to 0.121.x served beside them, are left out
 (#1127). Every console of 0.118.0 or later serves the new names, so with such a console there is
@@ -28,7 +32,9 @@ Until now it silently won over the console's. From 0.131.0, once the console ser
 address, it is dropped unless it names exactly the served internal or external one. A host that
 used it on purpose to reach another NATS connects to the console's after the upgrade. `bus_info`
 shows the dropped value (scheme, host and port) with the reason in `settings.nats`. Before the
-upgrade, look for `CB_NATS_URL` in launchers and `.envrc` files.
+upgrade, look for `CB_NATS_URL` in launchers and `.envrc` files. Set
+`CB_CONSOLE_SERVE_NATS_EXTERNAL_URL` only after every host runs 0.131.0: an older host fails the
+fingerprint check with it and drops off the bus.
 
 **The bus's client takes the standard flow, with the password every time** (ADR-040,
 [the client's settings](../operator-guide.md#prepare-keycloak)). In Keycloak's admin console, realm
@@ -55,17 +61,19 @@ password every time.
 
 **One device key per installation** (#1266,
 [RT-6.34 steps 7 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): a host
-keeps its NATS user key per console (issuer and client) instead of one per store. Nothing to do: at
-its first start each installation takes the store's shared key over, so no agent asks for a new
-approval. From then on `/choirbus:join rotate` gives only its own installation a new key; the
+keeps its NATS user key per console (issuer and client) instead of one per store. The first
+installation that starts takes the store's shared key over and asks for no new approval; **every
+further console on the same store makes a key of its own, and its first agent asks for one login
+approval** (#1334: two consoles with one key gave an agent one name, so one set of state files).
+An agent whose NATS name changes with the new key starts once with fresh state: asks, read marks,
+threads and counters (#1333).
+After a rotate at any console no console takes the shared key over. From then on `/choirbus:join rotate` gives only its own installation a new key; the
 others run on. The shared entry `nkey_seed` stays in the store, only read, so a host before 0.131.0
-on the same laptop keeps its key; a later release that serves no such host removes it. Until an
-installation's first rotate, installations that took the shared key over still share one public key.
+on the same laptop keeps its key; a later release that serves no such host removes it. No two installations of 0.131.0 or later share one public key.
 **A copied host key needs a rotate in every console's session on that machine,** one per console:
 a rotate leaves the shared `nkey_seed` in the store, so a host before 0.131.0 runs on with the old
-key, and a console that has no key of its own yet takes it over at its first start. A host of
-0.131.0 or later reads the shared entry only for a console without an entry of its own; once every
-console on the store has rotated, no such host needs it. Removing it is not automated.
+key; no console of 0.131.0 or later takes it over after that rotate. A host of 0.131.0 or later
+reads the shared entry only for the first console without an entry of its own. Removing it is not automated.
 
 **A note on an unsigned yes: the login service and the bridge before the hosts** (#1265,
 [RT-6.11 step 11](../arc42/06-runtime-view.md#611-asking-a-human)): a host that pins keys now writes

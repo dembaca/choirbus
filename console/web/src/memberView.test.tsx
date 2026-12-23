@@ -7,7 +7,7 @@ import { Asks, readOnlyOf, Unfolded } from "./ui/Asks"
 import { MEMBER_NAV, NAV, TopBar } from "./ui/TopBar"
 
 // ADR-035 point 5: a member who is no operator reads her own sphere: Agents, Asks, Progress and
-// Manage, never Stats; her asks read only (no answer, no thread), with no graph.
+// Manage, never Stats; her asks read only (no answer, no thread), with the graph.
 
 const who = (o: Partial<Operator>): Operator => ({ username: "pat", displayName: "Pat", groups: [], ...o } as Operator)
 
@@ -51,11 +51,40 @@ describe("a member's own view (ADR-035)", () => {
   })
 })
 
+describe("a member answers her own asks (#1341)", () => {
+  const read = (over: Partial<typeof ask>, memberAnswers?: "yes" | "none") =>
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, ...over }} fresh={0} onThread={null}
+      memberAnswers={memberAnswers} />)
+
+  it("shows the answer box for an ask she may answer, without a thread", () => {
+    for (const over of [{ forMe: true }, { forMe: false, mayAnswer: true }]) {
+      const html = read({ ...over, end: "open" as const }, "yes")
+      expect(html).toContain('aria-label="Answer"')
+      expect(html).not.toContain("Chat with agent")
+      expect(html).not.toContain("read its thread")
+    }
+  })
+
+  it("says whose ask it is where it is not hers", () => {
+    const html = read({ forMe: false, mayAnswer: false, human: "ann" }, "yes")
+    expect(html).not.toContain('aria-label="Answer"')
+    expect(html).toContain("This ask is ann&#x27;s to answer")
+  })
+
+  it("sends her to the chat or the terminal without the right", () => {
+    const html = read({ forMe: true }, "none")
+    expect(html).not.toContain('aria-label="Answer"')
+    expect(html).toContain("answer it in the chat or in the agent&#x27;s terminal")
+    // another person's ask says whose it is, without the right too
+    expect(read({ forMe: false, mayAnswer: false, human: "ann" }, "none")).toContain("This ask is ann&#x27;s to answer")
+  })
+})
+
 describe("a member's shell (ADR-035)", () => {
-  it("draws no graph and polls no per-agent stats; an operator's shell keeps both", () => {
+  it("draws the graph (#1337) and polls no per-agent stats; an operator's shell keeps both", () => {
     const member = who({ operator: false, memberView: true })
     const html = renderToStaticMarkup(<App api={mockApi()} initialMe={member} />)
-    expect(html).not.toContain('aria-label="Graph, folded"')
+    expect(html).toContain('aria-label="Graph, folded"')
     expect(html).not.toContain(">Stats<")
     expect(html).toContain(">Asks<")
     expect(operatorReads(true, true)).toBe(false)

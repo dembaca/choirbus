@@ -415,22 +415,37 @@ def test_presence_fresh_sec_is_read_from_the_bus():
 # --- the login service's parts, against their originals -------------------------------
 
 
+# perms.go's names for the rig's subjects (natsrig's defaults), to read its grants as subjects.
+_GO_NAMES = {"s.Prefix": "bus", "s.Presence": "presence", "s.AskCards": "askcards",
+             "s.Stats": "stats", "s.Req": "req", "DeliverPrefix": "deliver",
+             "ch": "agents", "agent": "agent-x", "ownerToken(owner)": natsrig.OWNER}
+
+
+def _go_subject(expr: str) -> str:
+    """One `p.Pub.Allow.Add(...)` argument of perms.go as a subject: its terms joined, the
+    names read as the rig's, the string literals as written."""
+    return "".join(term[1:-1] if term.startswith('"') else _GO_NAMES[term]
+                   for term in (t.strip() for t in expr.split(" + ")))
+
+
+def _grants(body: str, kind: str) -> set[str]:
+    return {_go_subject(m) for m in re.findall(rf"p\.{kind}\.Allow\.Add\((.+)\)\s*$", body, re.M)}
+
+
 def test_user_entry_grants_what_perms_go_grants():
     """perms.go is the original: a right added there and not here makes the rig's
-    sessions fail on a refused publish. Count its publish rights, and check the
-    entry carries the same subjects for the home channel."""
+    sessions fail on a refused publish. Every subject it grants for the home channel
+    is the entry's, and the entry grants nothing more (0.131.0 added the ask hint and
+    the ask state, #1293, and the rig lacked them)."""
     perms = (REPO / "services" / "auth" / "internal" / "callout" / "perms.go").read_text()
     body = perms[perms.index("func (s Subjects) permissions("):]
     body = body[:body.index("\n}\n")]
-    assert len(re.findall(r"p\.Pub\.Allow\.Add\(", body)) == 9
-    assert len(re.findall(r"p\.Sub\.Allow\.Add\(", body)) == 1
     entry = natsrig.user_entry("UKEY", "agent-x")
-    for subject in ("bus.ch.agents.agent-x", "presence.crown.agents.agent-x",
-                    "presence.ask.agents.agent-x", "askcards.agents.agent-x.*",
-                    "presence.member.agents.agent-x",
-                    "bus.dm.*.agent-x", "presence.testrig.agent-x", "stats.agent-x",
-                    "req.*.agent-x", "deliver.agent-x.>"):
-        assert f'"{subject}"' in entry
+    pub = re.search(r"publish: \{allow: \[(.*?)\]\}", entry).group(1)
+    sub = re.search(r"subscribe: \{allow: \[(.*?)\]\}", entry).group(1)
+    assert set(re.findall(r'"([^"]+)"', pub)) == _grants(body, "Pub")
+    assert set(re.findall(r'"([^"]+)"', sub)) == _grants(body, "Sub") == {"deliver.agent-x.>"}
+    assert len(_grants(body, "Pub")) == 11
 
 
 def test_consumer_specs_follow_since():

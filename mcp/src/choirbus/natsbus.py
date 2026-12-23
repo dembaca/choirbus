@@ -199,14 +199,20 @@ def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
 _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
 
+# The deliver subjects a login service denies to the agent's own name, and what the session lacks then.
+_HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
-def goals_refused(text: str, name: str) -> bool:
-    """Whether a server error is the refused subscription on `deliver.<name>.goals`
-    alone: the login service denies it when that login did not make or check the
-    agent's goals consumer for its home (RT-6.46 step 4). The session then reads no
-    goal record; any other refused deliver subject still means a name mismatch."""
+
+def feed_refused(text: str, name: str) -> str:
+    """"goals" or "trust" when a server error is the refused subscription on exactly
+    `deliver.<name>.goals` or `deliver.<name>.trust`, else "": the login service denies
+    each when that login did not make or check the agent's consumer of it for its home,
+    so also when its home is not granted (a halted one; RT-6.46 step 4, RT-6.52 step
+    10a). The session then reads none of it on that connection; any other
+    refused deliver subject still means a name mismatch."""
     m = _SUBSCRIBE_DENIED_RE.search(text)
-    return m is not None and m.group(1) == f"{DELIVER}.{name}.goals"
+    return next((f for f in _HOME_FEEDS if m and m.group(1) == f"{DELIVER}.{name}.{f}"), "")
+
 
 _KINDS = ("post", "reaction", "unreaction")
 # Plan B piece 8 (RT-6.33 step 5, #411): a post names at most this many Mattermost files, the
@@ -2561,6 +2567,7 @@ class NatsBus:
         self._flush_task: asyncio.Task[None] | None = None
         self._last_echo_reconnect = -1e18
         self._echo_backoff = 0.0  # the wait after an echo reconnect that brought no echo back; 0: none yet
+        self._feeds_denied: set[str] = set()  # of _HOME_FEEDS, what this connection's credential denies
         self._stale: set[str] = set()  # channels with a gap, dropped until the reconnect
         # channel (or "@dm") -> last stream sequence handed to the agent: the host's read mark
         # at the start (#213), and this process's own hand-overs since (a reconnect)
@@ -2837,6 +2844,7 @@ class NatsBus:
                             project=project_word())
         del token
         refused: list[str] = []
+        self._feeds_denied.clear()
         hooks = _DialHooks(hello, key, refused)
         nc = await connect_in_order(self._s, lambda servers, window: self._dial(servers, window, hooks))
         del hello
@@ -2870,6 +2878,8 @@ class NatsBus:
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if refused:
                 raise NameMismatch("the credential's agent name is not the computed one; nothing sent")
+            # Before the presence, which states whether this host follows (RT-6.54 step 8)
+            self._tell_carrier()
             # #699: this presence states the status now, so an early one still kept from the
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
@@ -2915,12 +2925,16 @@ class NatsBus:
 
         async def error(exc: Exception) -> None:
             text = str(exc)
-            if goals_refused(text, self.name):
-                # RT-6.46 step 4: this login did not make or check the agent's goals
-                # consumer for its home, so the credential denies its subject. No goal
-                # record on this connection; not a name mismatch.
-                log.info("nats bus: no goal record on this connection (the login service "
-                         "denies deliver.<name>.goals until it has made the goals consumer)")
+            if feed := feed_refused(text, self.name):
+                # RT-6.46 step 4, RT-6.52 step 10a: this login did not make or check the
+                # agent's consumer for its home, so the credential denies its subject. None
+                # of it on this connection; not a name mismatch.
+                self._feeds_denied.add(feed)
+                if feed == "trust":
+                    self._tell_carrier()
+                log.info("nats bus: no %s on this connection (the login service denies "
+                         "deliver.<name>.%s until it has made the %s consumer for a home)",
+                         _HOME_FEEDS[feed], feed, feed)
                 return
             if "permissions violation" in text.lower():
                 refused.append("permissions violation")
@@ -3781,6 +3795,13 @@ class NatsBus:
         if att is None or not anchor or att.owner_anchor != anchor:
             return None
         return att.home
+
+    def _tell_carrier(self) -> None:
+        """Whether this connection gets the trust objects: without them the end of a follow would
+        not arrive, so no kept record counts meanwhile (follow.carrier, RT-6.54 step 3)."""
+        from . import follow  # as in _on_trust_msg
+
+        follow.carrier("trust" not in self._feeds_denied)
 
     async def _on_trust_msg(self, msg: Any) -> None:
         """A person's signed object from the carrier (`<trust>.<home>.<anchor>`). A follow record
