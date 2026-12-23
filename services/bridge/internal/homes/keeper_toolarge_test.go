@@ -50,8 +50,12 @@ func TestKeeperComparesNoChannelWithAGroupTooLarge(t *testing.T) {
 			f.members = []MemberFacts{oidc("u9")}
 			k := f.keeper(caught(bound("a", Active, "")), nil)
 			rep, err := k.reportOf(t, a)
-			if err != nil || rep.MembersRead || rep.NotOfHome != nil || f.membersAsk != 0 {
-				t.Fatalf("%+v %v, members asked %d", rep, err, f.membersAsk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := compared{read: rep.MembersRead, notOfHome: rep.NotOfHome, asks: f.membersAsk, unbound: rep.Unbound}
+			if !reflect.DeepEqual(got, compared{}) {
+				t.Fatalf("compared: %+v", got)
 			}
 		})
 	}
