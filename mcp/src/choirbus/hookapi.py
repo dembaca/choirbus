@@ -275,9 +275,10 @@ def _other_installation(path: Path, other: Mapping[str, Any] | None) -> bool:
     return bool(theirs and mine) and theirs != mine
 
 
-def _names_living(path: Path) -> bool:
-    """Whether the endpoint file `path` names a process that may still run."""
-    return _pid_alive(config.value(session_file.parse(path), "CB_BUS_PID"))
+def _silent_owner(path: Path, found: Mapping[str, Any] | None) -> bool:
+    """Whether the owner of the endpoint file `path` did not answer (`found` is None) although
+    the file names a process that may still run."""
+    return found is None and _pid_alive(config.value(session_file.parse(path), "CB_BUS_PID"))
 
 
 def _private_tmp(path: Path, values: Mapping[str, str]) -> Path:
@@ -467,8 +468,7 @@ class HookAPI:
         found = await asyncio.to_thread(self._foreign, path)
         if self._clash is None or found == conflict:
             return 0
-        unanswered = found is None and _names_living(path)
-        if unanswered and misses + 1 < CLASH_MISSES:
+        if _silent_owner(path, found) and misses + 1 < CLASH_MISSES:
             return misses + 1
         try:
             self._write_file()
