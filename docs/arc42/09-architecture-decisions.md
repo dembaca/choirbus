@@ -8695,7 +8695,7 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
 
    *Amendment 2026-12-23 (decided; built for 0.132.0, #1422): after `/resume` the first prompt moves
    the server, and `/branch` moves it too.* Status: decided by the coordinator on 2026-12-23, the
-   owner is informed. It changes three points of the amendment of 2026-12-21: point 2 (the arming's
+   owner is informed (n1:ai-agent-bus-dev:34345). It changes three points of the amendment of 2026-12-21: point 2 (the arming's
    30 s and the call at `SessionStart`), point 6 (the event the hand-over comes with) and **point 8,
    which excluded `fork`**. The rest stands, the security rule word for word: only the Claude Code
    process that started the server, over its own stdio connection, only after the `SessionEnd`
@@ -9218,8 +9218,8 @@ it. What the old rule was for is kept by refusals: everything meant for the home
 reason and goes nowhere else, nothing queued goes out by itself later, no crown is held, and a post in
 the lobby counts for no more than before. A home without a Mattermost channel yet is treated alike.
 A session with no other channel either (none granted; no lobby is assumed since #1326) is off the bus with the
-reason, and still takes the home by itself: there is nothing it could run in. A guest channel or lobby granted
-to it later comes only with the home or a restart (#1423).
+reason, and still takes the home by itself: there is nothing it could run in. A guest channel or lobby of its
+settings granted to it later comes by itself as well, with the home there or not (#1423).
 
 **Alternatives:**
 

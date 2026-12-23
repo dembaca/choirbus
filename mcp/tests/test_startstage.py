@@ -245,6 +245,22 @@ def test_nats_a_refused_login_is_named_as_the_cause_until_a_connect_succeeds() -
     assert "has not come" in _rows()[0]["why"]
 
 
+def test_nats_a_connect_over_the_control_line_is_named_and_waits_long() -> None:
+    """#1447, RT-6.48 step 20, RT-6.36 step 2: a CONNECT the server refused as longer than its
+    max_control_line is the cause the person reads (bus_info's for_person, the start line,
+    /choirbus:join), with what helps; the start then waits about five minutes, not 30 s."""
+    from choirbus import natsbus, nats_port
+
+    late = nats_port._RecordLate("the channel record has not come")
+    nats_port._tell_retry(late, refused=False, too_large=True)
+    row = _rows()[0]
+    assert row["why"] == f"the bus did not start: {natsbus.CONTROL_LINE_WHY}"
+    assert "max_control_line" in row["step"] and "upgrading-guide" in row["step"]
+    assert "every 5 minutes" in row["step"] and len(row["step"]) < startstage.MAX_TEXT
+    assert nats_port._start_wait(4.0, True) == natsbus.CONTROL_LINE_RETRY_SEC
+    assert nats_port._start_wait(4.0, False) == 4.0
+
+
 def test_the_served_settings_are_in_the_process_before_the_login_reads_them(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.48 step 8, #825 (the suspicion: the login read its settings before the console's served

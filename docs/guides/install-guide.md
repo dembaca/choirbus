@@ -61,7 +61,10 @@ since the auth callout covers all of it. NATS's operator and JWT mode is not sup
 Every connect becomes a request to the one login service.
 
 - Limit connections per source address in front of NATS. On the listener that faces the internet set
-  `max_connections`, a small `max_control_line` and `authorization.timeout`.
+  `max_connections`, `max_control_line` and `authorization.timeout`.
+- Set `max_control_line` to 16384, the chart's value. The CONNECT carries the person's access token, and the
+  server default of 4096 keeps a person with about 45 full-path groups off the bus (#1447,
+  [RISK-53](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
 - Keep the static users on an inner listener, so that the callout is the only way in from outside.
 - The login service limits each IPv4 address or IPv6 /64 to 1 connect a second with a burst of 30
   (`CB_AUTH_CALLOUT_RATE`, `CB_AUTH_CALLOUT_BURST`). Name every address that carries many clients in

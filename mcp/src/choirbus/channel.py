@@ -410,7 +410,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "mandated_by", "followed", "followed_by", "follow_pending", "not_followed",  # RT-6.54 step 4a
                 "choice", "chosen", "via", "to_me", "from", "why",  # to_me, from, why: crown_moved
                 "ctx", "candidate",  # crown_ctx (RT-6.6 step 16)
-                "home", "granted",  # home_access (RT-6.10 step 8)
+                "home", "channels", "granted",  # home_access (RT-6.10 step 8)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):
