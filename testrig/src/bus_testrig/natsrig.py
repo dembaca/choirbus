@@ -2,7 +2,7 @@
 
 `bus-run` (over NATS, its only transport since 0.118.0, ADR-032) measures one path — one
 real MCP server posts with `post_message`, another receives with
-`wait_for_events` — for sessions whose home runs over NATS (`CB_NATS_HOMES`,
+`wait_for_events` — for sessions whose home runs over NATS (`CB_NATS_URL`,
 RT-6.36). What stands in for what:
 
 * **nats-server** is the real binary (`CB_NATS_SERVER`, else
@@ -59,7 +59,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import proc
+from . import natsproc, proc
 from .bus import MCP, REPO, BusProcess, McpError, _arrivals, _open_inbox
 from .proxy import BYTE_KINDS, NATS_FAULTS, ByteProxy, ReconcileFailure
 from .runner import Run
@@ -223,7 +223,6 @@ def session_env(who: Identity, nats_url: str, extra: dict[str, str] | None = Non
     env = {
         "TESTRIG_NKEY_SEED": who.seed,
         "TESTRIG_OWNER": OWNER,
-        "CB_NATS_HOMES": HOME,
         "CB_NATS_URL": nats_url,
         "CB_LOGIN_ISSUER": "http://127.0.0.1:9/realms/testrig",
         "CB_LOGIN_CLIENT_ID": "testrig",
@@ -355,8 +354,8 @@ class NatsServer:
 
     async def start(self) -> None:
         for attempt in (0, 1):
-            self.proc = subprocess.Popen([self.binary, "-c", str(self.conf)],
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.proc = natsproc.popen([self.binary, "-c", str(self.conf)],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             deadline = time.monotonic() + SERVER_START_SEC
             while time.monotonic() < deadline:
                 if self.proc.poll() is not None:

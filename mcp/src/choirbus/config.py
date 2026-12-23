@@ -314,9 +314,9 @@ HOOK_WRITTEN = frozenset({
 # token file descriptor went with ADR-032 (0.118.0), and nothing reads either name.
 # CB_MM_CHANNEL_ID and CB_MM_PROJECT_CHANNEL_ID joined them in 0.131.0 (#1130): the host knows
 # its home, the lobby and the guests by name and the login service's channel record, never by a
-# Mattermost id.
+# Mattermost id. CB_NATS_HOMES joined them in 0.132.0 (#1326): every channel runs over NATS.
 UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD",
-                    "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID"})
+                    "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID", "CB_NATS_HOMES"})
 
 
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:

@@ -8,7 +8,7 @@ import (
 
 // Mark is the token of the bridge's own marker among an ask's answers (mirror.Answers): one
 // entry per ask. It is no person's answer.
-const Mark = "askhint"
+const Mark = mirror.HintMark
 
 // Backing makes the bridge's store, answers bucket and Mattermost sink the three things the
 // Poster asks for.

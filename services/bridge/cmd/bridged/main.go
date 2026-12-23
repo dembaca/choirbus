@@ -175,7 +175,7 @@ func run(log *slog.Logger) error {
 		cid := func(ctx context.Context) (string, error) { return set.ChannelID(ctx, home) }
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
-		mr := &mirror.Mirror{Home: home, Prefix: cfg.Prefix, Log: log, Sink: client, Store: kv, Links: lk,
+		mr := withSettings(cfg, &mirror.Mirror{Home: home, Log: log, Sink: client, Store: kv, Links: lk,
 			People: client, Directory: accounts, Targets: client, Copies: copies,
 			PostLinks: postLinks,
 			// RT-6.42 step 14: a console answer noted in the ask's thread, naming
@@ -370,6 +370,13 @@ func run(log *slog.Logger) error {
 		return errors.New("a part of the bridge stopped; it exits so the supervisor restarts it")
 	}
 	return nil
+}
+
+// withSettings gives a home's mirror what it takes from the bridge's settings: the props prefix
+// and the console's address for the line of an ask that needs a signature (#1312).
+func withSettings(cfg config.Config, mr *mirror.Mirror) *mirror.Mirror {
+	mr.Prefix, mr.Console = cfg.Prefix, cfg.ConsoleURL
+	return mr
 }
 
 // agentBots is the agents' own bots (RT-6.44) when CB_BRIDGE_MM_ADMIN_TOKEN_FILE

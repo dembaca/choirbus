@@ -232,7 +232,9 @@ async def test_an_ask_never_mentions_another_person(monkeypatch):
     assert post["message"] == "\U0001F64B @dembaca"
     assert title_of(post) == "Merge #61 as kollegin said?"
     fields = _fields(post)
-    assert fields["Context"] == "Dembaca wrote it, @agent-mac-1 reviewed"
+    assert fields["Context"] == (  # the server's own line first (RT-6.11 step 9)
+        'Class and action set by the server: effect, merge (from "Merge" in the ask; the agent said approach, no action).'
+        "\n\nDembaca wrote it, @agent-mac-1 reviewed")
     assert fields["Decision"] == "Merge it, tell kollegin"
     assert fields["Where"] == "PR of kollegin"
     assert "no, ask dembaca" in fields["Answer"]
@@ -748,6 +750,8 @@ def _answers():
 
 @pytest.fixture
 def stats_state(tmp_path, monkeypatch):
+    from choirbus import stats
+    monkeypatch.setattr(stats, "_uid", BOT)  # the counters' key (identity.settle sets it)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
 

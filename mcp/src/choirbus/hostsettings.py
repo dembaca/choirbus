@@ -614,9 +614,6 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     global _state
     env = os.environ if environ is None else environ
     _state = _start(env, store, transport, resolve)
-    # with a join, the session's homes (home and guests, from any source) run over NATS too, once the
-    # served CB_NATS_HOMES is in; the list is a pre-filter, the login grants members only (RT-6.51 step 6)
-    hostjoin.nats_home(env)
     if _state.reason:
         log.warning("served settings: %s", _state.reason)
         failed = bool((_state.dns or {}).get("failed")) and _state.fingerprint_source == "none"

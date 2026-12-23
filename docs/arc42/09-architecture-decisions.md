@@ -23,21 +23,21 @@ code does today and point here where a decision will change them.
 | ADR-012 | Files an agent attaches: the server never opens a path the agent names; the bytes come from inside the sandbox (the shell's `POST /v1/files`, or a small text in the `attach` tool), checked by their bytes, uploaded for a post that takes only this server's fresh uploads | Accepted 2026-11-14; built 0.90.0, the outbox 0.109.0 (RT-6.33) | — |
 | ADR-013 | The channel banner shows what waits (withdrawn); kept as a stub | Withdrawn 2026-11-16 (stub): depends on the Mattermost edition | — |
 | ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted 2026-11-22; built 0.97.0 to 0.118.0: the login service, the NATS adapter, the bridge, DMs and files over NATS, the registrar gone since 0.106.0; changed in part by ADR-016 and ADR-032 (no switches); not built: the pod path (point 8), the visibility setting per home (point 12), role addressing (ADR-030), the offline token's maximum lifetime and DPoP (point 9) | — |
-| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Decided 2026-11-23; built from 0.99.0, answers asks since 0.111.0, writes a home's settings since 0.115.0 (ADR-029); superseded in part by ADR-028 and ADR-032; the amendment of 2026-12-11 (a home's threads) proposed, not built | — |
+| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Decided 2026-11-23; built from 0.99.0, answers asks since 0.111.0, writes a home's settings since 0.115.0 (ADR-029); superseded in part by ADR-028 and ADR-032; the amendments of 2026-12-11 (a home's threads) and 2026-12-23 (permission prompts in full, answered with the passkey) proposed, not built | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted 2026-11-23; built 0.97.0 to 0.118.0: the directory, its upkeep and the import, the attested trust lists, people's posts (RT-6.39 to RT-6.42), the bridges (RT-6.44 to RT-6.47); changed in part by ADR-032 | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Accepted 2026-11-26 (#139); built 0.102.0 (RT-6.9) | #139 |
 | ADR-018 | The login service issues an agent's readable name (`<owner>-<project>-<short>`), unique and kept across a session's restarts, instead of a name the bridge or the agent makes | Accepted 2026-12-02; built 0.109.0 (RT-6.37 step 6, RT-6.41 step 3) | #413 |
 | ADR-019 | The plugin's shell clients live in `cli/`, not `bin/`: claude.ai refuses a plugin with a `bin/` folder, so the scripts move and Claude Code no longer puts them on the PATH; an agent runs them by the folder `bus_info.cli` names, the hooks by their own path | Accepted 2026-12-07 (#673); built 0.113.0 | #673, #356 |
 | ADR-020 | No central role remote-controls another owner's agent: none can make another owner's agent take a task or an approval, or run code on that owner's host; refusing and delivering stay allowed, the anchors that stay are named, and each way it is broken today is a known deviation, kept with a plan until a design closes it | Accepted 2026-12-08; a rule with no build of its own, its deviations closed by ADR-021 to ADR-025 | no-remote-control |
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Accepted 2026-12-08; built in part for 0.125.0 (the classes, the typed action and the server's floor, RT-6.11 step 9); the rules that spare asks and the statistics per class not built | no-remote-control |
-| ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not built; invitations withdrawn with ADR-024 | no-remote-control |
+| ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not built, designed by the amendment of 2026-12-23 (proposed); invitations withdrawn with ADR-024 | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; built 0.114.0 to 0.116.0 (RT-6.50), a member's read-only view 0.119.0 (#927); the administrator's acts in the console wait for ADR-025 | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner's passkeys are pinned at each host, from the login service's key list record (else a first-use memory or a fixed pin); on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor; the invitation of other persons withdrawn | Accepted 2026-12-08; built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15, removed 0.123.0; the owner's keys from the key list record without a host command built for 0.125.0 (RT-6.55); open: the end-to-end test, the read-only mount of the server's code; amended by ADR-038 (0.130.0): no host command, no `trust.json`, the pin is `CB_OWNER_PIN` or the key list record | no-remote-control |
-| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record | no-remote-control |
+| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record; amended 2026-12-23: a pinned host still takes the bridge's records (#1383) | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; not built (ADR-030 gives `coordinator` one holder per home, 0.123.0) | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; not built | orchestration-modes |
 | ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built; amended by ADR-038 (0.130.0): the join is `CB_JOIN_URL` alone, no command at the host, no join file and no mark | manage-page |
-| ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10, point 4 amended the same day; built 0.115.0 | #745 |
+| ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records are to count nothing (ADR-025 point 2; that check is not built) | Accepted 2026-12-10, point 4 amended the same day and on 2026-12-23 (#1383); built 0.115.0 but for point 4's check on a pinned host | #745 |
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); the addition of 2026-12-18 (the console's login rule by the member group, no realm role) built 0.130.0 (#1191); point 5 (no Mattermost setting served to hosts) not met | #828 |
@@ -49,6 +49,9 @@ code does today and point here where a decision will change them.
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
 | ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; the host's dialog built in 0.131.0, on both MCP revisions from #1302 | — |
+| ADR-041 | A session without access to its home runs without it, in its other granted channels, says what is missing, and the home comes by itself; what is meant for the home is refused, never sent elsewhere; reverses the 0.119.0 rule that kept it off the bus |
+| ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23 | #1328 |
+| ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Proposed 2026-12-23, targeted at 0.133.0 | #1406, #190 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -1583,7 +1586,8 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
 1. **Baseline and fault runs** beside the build, not holding it up: the fault-run rig `testrig/`
    (`testrig/README.md`) runs real MCP servers over NATS against a local nats-server with the login service's
    rights and injects faults (server restart or hang, a receiver killed and resumed, the line cut, blackholed,
-   stalled or frozen); `coord-run` hard-stops the crown holder and fails when a stop is not taken over (#822),
+   stalled or frozen; its nats-server, as the tests' servers, ends with the process that started it, also after
+   SIGKILL, and listens on 127.0.0.1 only, #1377); `coord-run` hard-stops the crown holder and fails when a stop is not taken over (#822),
    reporting `takeover_p95`. CI runs it. Findings: no loss under server faults once the sender reconnects quickly
    (#222); a killed receiver loses the post in flight (#213, now mostly caught by the read mark); a holder killed
    without `bye` keeps the crown until its presence is 90 s old, so the 30 s take-over target is not met by the
@@ -1640,7 +1644,9 @@ stream backups, deleting personal data in streams).
 only at first; it answers asks since 0.111.0 and writes a home's settings since 0.115.0 (ADR-029); superseded in
 part by ADR-028 (the console's address from a join URL, the fingerprint from DNS) and ADR-032 (no Mattermost: its
 names ignored, the bridge writes the prompt record). A member's own view is ADR-035, the remark in an ask's thread
-ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is proposed, not built.
+ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is proposed, not built,
+and so is the one of 2026-12-23 (permission prompts in full, answered with the passkey), but for the checks the
+DM uses already (0.132.0, #1393).
 Condensed on 2026-12-16 (#839): the decisions and their reasons stand below; the history of how each was reached is
 in the git history of this file.
 
@@ -1823,7 +1829,7 @@ that front end: it is the operators' view of the bus itself.
      Claude Code, OpenCode, Cursor, Codex, pi, else "other".
 
 6. **The agents list** (the start page since 2026-11-28, #283; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
-   step 11). One row per agent, grouped by Home, Repo, Owner, Status or None; a group header folds it and shows its
+   step 11). One row per agent, grouped by Home, Repo, Owner, Status, Version or None; a group header folds it and shows its
    state bar, "n of m reachable", the asks for the operator and today's tokens. A scope switch picks Mine (agents
    whose fresh attestation names the operator as owner, the default), Trusting me (plus others' agents that trust
    the operator) or Everyone (all the operator may see). The panel "At a glance" has the tiles Reachable, Working
@@ -1836,6 +1842,9 @@ that front end: it is the operators' view of the bus itself.
      `for_me` for the operator (one rule, `Fleet.asks`), null until the login's own record gives the anchor.
    - **Grouped by home,** a guest of a channel is listed there too, after its own agents, with a door-and-arrow mark
      and never counted (the owner's choice of 2026-12-14).
+   - **Grouped by version** (#1409), one group per version the presence states, oldest first and compared by number,
+     "Version unknown" (none stated) at the top; where the console pins a verified release, an older group says
+     "older than v<x.y.z>". The order is by version alone, an ask for the operator does not move a group.
    - **In Everyone,** groups start folded except those that need the operator, and, grouped by home, repo or
      owner, groups with nobody reachable and no open ask fold into one row ("22 quiet homes").
    - **The order holds under the pointer** (#367, a click hit the wrong agent): while the pointer is over the list
@@ -2203,8 +2212,8 @@ to the agent's owner and no one else.
   on disk or in a backup, nothing pushes presence out, and NATS keeps one person's prompts from everyone else.
   Rejected: `PRESENCE` (disk, 24 h, shared size) and a kind in the ask record (every login that sees the home gets
   it, and a tool input may be confidential).
-- **What it holds:** at most 8 prompts, each the DM's text **cut to 500 characters** (a long command or file never
-  reaches the bus whole; the DM is the place to read it), and its state `open`, `answered` or `expired` (24 hours),
+- **What it holds:** at most 8 prompts, each the DM's text **cut to 500 characters** (the DM is the place to read
+  the whole; what NATS sees of it is corrected in the amendment of 2026-12-23 below), and its state `open`, `answered` or `expired` (24 hours),
   a closed one kept 30 minutes; written at each change and every 10 minutes while one is open, valid 30 minutes. The
   record names neither agent nor home: those come from the subject and the attestation. Shown as plain text, control
   and direction characters as visible marks.
@@ -2217,6 +2226,34 @@ to the agent's owner and no one else.
   open prompts with the asks.
 - **Open for later decisions:** whether OpenCode's and pi's prompts come in the same record; what shows after a
   restart of either side; the bounds of 8 prompts and 4 MiB, to be measured.
+
+**Amendment 2026-12-23 (proposed, not built; #1380): permission prompts in full, answered with the passkey.** The
+owner's decision of 2026-12-23. "Read only" was chosen while a yes in the DM still counted; since hosts pin keys it
+does not, and the person had to go to the terminal. The full text is
+[the signed permission verdict (the amendment of 2026-12-23 to ADR-022)](#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds). For the console it means:
+
+- **Shown in full up to 4096 bytes,** exactly as the host sent it, to the agent's owner alone as before: the call
+  first, then apart from it how the agent describes it. A longer text stays cut to 500 characters.
+- **Long values of tools that write no file are shown whole,** such as an issue comment; the DM keeps their size.
+- **No "Allow" where content is left out** (file content, a masked or elided part, a value hidden as a credential) or
+  where the call touches a file that usually holds credentials: the page points to the terminal. File content is never shown in the console: its line
+  breaks and indentation are lost before the host gets it.
+- **"Allow" takes a fresh passkey gesture, "Deny" a click,** each for this one prompt, and only where the host offers a
+  signature. Everywhere else the view stays read only.
+- **The record above stays as it is,** so an older console keeps working. The full text travels beside it in the same
+  stream, in one or two messages, and is overwritten as soon as the prompt closes.
+- **The DM stays** and links to the prompt in the console.
+- **Corrected: what NATS sees of a prompt.** The amendment above said that a long command never reaches the bus whole.
+  That was wrong from the start; only the record is cut.
+  - *In passing, today:* the host sends the whole text of the DM, a Bash command included, to the bridge as a
+    request on `<req>.permission.<agent>` (RT-6.13 steps 2 and 7). No stream keeps it. Whoever runs the NATS server
+    can read it there. The host cuts the call's preview at 12,000 characters, and Claude Code cuts each field at 3,500.
+  - *In the server's memory, today:* the record's 500 characters a prompt, at most 35 minutes after the last write.
+  - *In passing, with this amendment:* also the long values of tools that write no file, which cross as sizes today.
+  - *In the server's memory, with this amendment:* also up to 4096 bytes a prompt, those values included, while it is open (at most 24 hours),
+    overwritten when it closes, and gone 35 minutes after the last write if the bridge dies. Never on disk
+    ([the prompt's text on NATS (RISK-38)](11-risks-and-technical-debt.md#111-risk-register)).
+  - *On disk, today and later:* the DM on the Mattermost server, like any post.
 
 **The Progress view and the goal record** (#326, 2026-11-28, built 0.108.0;
 [RT-6.46](06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus), RT-6.43 step 13). The fourth view draws
@@ -2286,7 +2323,7 @@ console can serve.
    Code's GitHub marketplace follows the default branch unchecked (the next block narrows it). This replaced the
    owner's choice of 2026-11-26 that a host may keep a signed host copy; `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL`
    stay only among the refused old names, and ADR-011 describes what was.
-5. **The person's host, and a guide for the operator:** one text-only operator guide from NATS to the console (the
+5. **The person's host, and a guide for the operator:** one text-only setup guide from NATS to the console (the
    fingerprint command, the order of a key rotation); the registrar setup on one legacy page; Claude Code, OpenCode
    and pi the verified harnesses, Cursor and Codex "bot setup only"; a channel's owner adds a person by username,
    which the login service resolves through the accounts it keeps (the directory stores the Keycloak identity); the
@@ -2333,7 +2370,7 @@ pin moved back takes hosts back at their next plugin update.
    which the console cannot read (hence the v0.111.0 bound); the marketplace is `choirbus` by default
    (`CB_CONSOLE_MARKETPLACE_NAME`), so the plugin's id `choirbus@choirbus` and people's rules stay; switching costs a
    `/plugin marketplace remove choirbus` first.
-5. **Commands for the person, never a prompt:** the operator guide and `adapters/claude.md` give the lines; **auto-update
+5. **Commands for the person, never a prompt:** the setup guide and `adapters/claude.md` give the lines; **auto-update
    stays off as the project's rule** (the owner, 2026-12-06, ask n1:ai-agent-bus-dev:10129, #643), since Claude Code
    checks no signature before a new plugin version loads; the team repository's entry carries `"autoUpdate": false`,
    and managed hosts get `strictKnownMarketplaces`. An agent proposes and runs none of these and edits no
@@ -2457,6 +2494,23 @@ public), which hides the ask threads of homes the person may answer in; (2) secr
 or masked with a mark, knowing the mask is incomplete; (3) the bounds: 50 posts, 2000 messages or 4 MiB a page,
 1 MiB/s and 10 s a read, 30 reads a minute, 16 threads of 1000 posts for 5 minutes, a re-read every 15 s; (4) people
 who are no operators reading their homes' threads: not now (recommended), with the Manage page's next step.
+
+**Addition of 2026-12-23: the console renews a person's credential early** (#1349). Since a new agent shows at
+once (#1329), the first agent in a home was visible with its ask while the credential, issued before, had no
+answer right there. The console now renews early when an attestation names the person with a home the
+credential does not have, and once more as a safety net when an answer finds the right missing or refused
+([RT-6.43 steps 4 and 14](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). **The login service
+stays unchanged**, and so does the rights matrix: the credential is the one a renewal always issued. Rejected:
+granting answer subjects for homes not yet trusted (a wider right), and the login service telling a reader
+its homes (a new record field, which a console of 0.130.0 would refuse whole). *Consequences:* the console
+cannot see which homes a credential holds, so it infers them from what it knew when the login's record
+came; an attestation published just before that record and indexed just after the login service read the
+index is missed by the trigger. That hits operators, whose reader gets an attestation as it is published,
+and the safety net catches it; a member's consumer holds a new agent only once it is indexed, so no extra
+renewal is made for the gap. More renewals reach Keycloak and the login service, bounded across sessions
+by two limits (the trigger's and the safety net's, each 5 at once, then one every 4 s), so with very many
+sessions some wait minutes; an answer meanwhile is "try again", and the scheduled renewal brings the right
+regardless.
 
 ## ADR-016: The bus without a chat as its source
 
@@ -3131,8 +3185,17 @@ anchors stay and have to be named, not denied.
      "trust", "settings", as in "the release keys" or "a key question") lift
      nothing on their own; the agent's declared class and action decide there.
    - **A lift carries its action.** The word that lifted names the action (the
-     floor's "merge" is the action `merge`, "install" is `install`). The
-     object and scope stay the agent's.
+     floor's "merge" is the action `merge`, "install" is `install`). A word
+     that asks for an act names the action before one that only holds its name
+     ("delete the merged branch" is a `delete`, since 0.132.0). The object and
+     scope stay the agent's.
+   - **Within `effect`, a declared `write` or `run` gives way** to another
+     action the ask names (since 0.132.0, #1379): of 242 real asks for another
+     action, 223 would have kept a declared `write`, so a person would have
+     signed a write for a merge; with the rule 6 do. A specific declared action stays (RT-6.11
+     step 9). Whatever the server set in place of the declared class or
+     action, the person reads it in the ask before answering, and so they do
+     a delete the ask asks for beside its one typed action.
    - **A permission prompt is classed by its tool and input.** A prompt for a
      tool the owner listed at the host as a write outside (a comment in an
      issue tracker, say) is `effect`. Every other prompt is `host`: a shell
@@ -3257,7 +3320,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not built; the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15. The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not built, its design is the amendment of 2026-12-23 below (proposed); the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15. The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
 
 **Built as / notes:**
 - It starts from the input record's section 7.4, rank 3, and its "middle way", which the owner called acceptable on 2026-12-06, and from the experiment beside it ([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
@@ -3356,7 +3419,9 @@ anchors stay and have to be named, not denied.
      - `behavior: "allow"`.
 
      It travels from the console's view of permission prompts (ADR-015's
-     addition of 2026-11-28, decided and not built), never from the chat.
+     addition of 2026-11-28, built read only in 0.120.0), never from the chat.
+     *Amended 2026-12-23 (proposed):* the amendment at the end of this ADR
+     replaces this outline: always `host`, and what is hashed, carried and shown.
 
 4. **The carrier: the console answer, format v2.**
    - **What changes.** A signed approval with a certificate and two assertions
@@ -3584,6 +3649,322 @@ now also writes a hint record on its own subject `presence.askhint.<home>.<agent
 - **Older readers:** an older host writes none; an older console or bridge does not read it and loses
   nothing: the ask record is unchanged. Only the proof digest of `_decode_answer` in
   `mcp/tests/older_hosts.py` was renewed, since it covers the source file.
+
+**Amendment 2026-12-23 (proposed; #1380): the signed permission verdict.** Status: the owner decided on
+2026-12-23 that the console shows a permission prompt of up to 4 KiB in full, that the agent's owner answers it there
+with the passkey (bus ask n1:ai-agent-bus-dev:32452), and that the direct message (DM) stays and links to exactly this
+prompt (the owner's post in the same thread). How that is done, below, is
+proposed. Built of it: the checks of points 1 and 13 for file content and credentials, which the DM uses (0.132.0, #1393,
+`permission.file_content`, `credential_path`, `credential_call`); the rest is not built. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
+[what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
+and [the risks](11-risks-and-technical-debt.md#111-risk-register) link here.
+
+*Context.* On a host that pins keys an unsigned yes to a permission prompt approves nothing (point 5), so the person
+has to walk to the terminal. **A yes releases a real tool call on the person's machine:** the command runs, with the
+rights of the agent's session. So it takes the strongest proof there is, and what the person reads must be what the
+host asked.
+
+*Decision.*
+
+1. **What the text is.** The host makes two parts:
+   - **the call:** the tool's arguments, built for the console on their own. The host reads Claude Code's
+     `input_preview` as a JSON object and writes it out again with every value whole. It is **not the DM's preview**
+     (`permission.preview`): the DM goes on showing a value of more than 200 characters as its size, since Mattermost
+     keeps every post, while the call holds the whole comment an agent wants to post. Only file content and what
+     point 13 hides as a credential become a size here too. A `Bash` call carries the agent's
+     description among its arguments; the host takes it out of the call. If it is not the same text as the
+     description below, no signature is offered.
+   - **the description:** the agent's own words about the call.
+
+   Tool, request id, agent and home are fields of their own, signed as such (point 3). The DM keeps its text and order.
+   - The bridge rewrites its copy for Mattermost (odd links written out, a zero-width space in mentions:
+     `linkguard.Guard`, `mirror.DefuseMentions`). The console gets **the bytes as the host sent them**, before both,
+     and the host sends them without its own link guard (`for_people`).
+   - **Only what the call itself leaves out takes the button away,** not what the DM shortens. Then `allow` is `terminal`
+     on a host that pins keys. That is so when one of these holds:
+     - the call holds file content (next item);
+     - the preview is no whole JSON object, or names a key twice in one object;
+     - Claude Code left something out: its mark for an elided part (it cuts each field at 3,500 characters),
+       `[REDACTED]` or `(value unserializable)`;
+     - call and description together are over 4096 bytes of UTF-8, or are no valid UTF-8;
+     - the call touches a file that usually holds credentials, or a value is hidden as a credential (point 13).
+       **A hidden value counts as left out:** such a prompt gets no button for a signed yes in the console.
+
+     A command that holds one of the marks itself loses the button too, which is harmless.
+   - **File content is answered at the terminal.** Claude Code folds line breaks and indentation to single spaces before
+     the host gets the text, so the person could not see the exact content, and in a file the indentation can
+     change what it does. What counts as file content:
+     - *The four file tools* (`CONTENT_TOOLS`: `Write`, `Edit`, `MultiEdit`, `NotebookEdit`): always.
+     - *Any other tool but `Bash`,* since MCP tools write files too: a call that holds a path **and** a long value, anywhere in its
+       arguments, also in different branches. A key named `patch` or `diff` counts without a path.
+     - *A path* is a value under a key that names one: every key that ends in `path`, `paths`, `file`, `files`, `filename`,
+       `file_name`, `dir`, `directory` or `folder`, in any case and in camel case too (`profile` is none), and the keys
+       `source`, `destination`, `dest` and `target`. A value under any other key that names no content
+       counts when it looks like a path: it starts with `/`, `~/`, `./`, `../`, `file:` or a drive letter.
+       `PATH_KEYS` (`file_path`, `notebook_path`, `path`) stays a list of its own, because it decides which values the DM shows whole
+       whatever their length.
+     - *A long value* is one of more than 200 characters, or one under a key that names content, whatever its length:
+       `CONTENT_KEYS` (`content`, `contents`, `file_text`, `old_string`, `new_string`, `new_source`, `edits`, `text`, `body`, `data`,
+       `new_text`, `old_text`, `new_str`, `old_str`, `lines`, `insert`, `replacement`, `patch`, `diff`), camel case too.
+     - *Nested arguments:* the check walks objects and arrays; a value in an array goes by the array's key, and what lies
+       under a key that names content is content. The strings and numbers of an array are added up (an array of paths alone is
+       none of content), and a key of more than 200 characters counts as a long value.
+     - *The lists of names are closed* (#1393): a further gap is described in RT-6.13 step 2, not patched.
+     - **What the host cannot judge by is line breaks:** they are spaces when the text arrives. Only the length and the names of
+       the keys are left, and a real line break from an older Claude Code counts as long.
+     - **What the rule misses:** a tool whose path sits under an unknown key and does not look like one
+       (`"note": "ideas/plan.md"`), one that names no path at all (`create_note` with a title), a server's own
+       default path, and a value of at most 200 characters under a key that names no content. Such a call is shown whole and can be signed. **What it costs:** a false match takes only the button, for
+       example a review comment that names the file it is about. In doubt the terminal.
+   - **Everything else goes in whole:** a comment, a message, a query. Its line breaks are folded too, but the words
+     are all there, and the page says what is lost (point 11).
+   - **It is what Claude Code hands over, not the call byte for byte.** By
+     [its channels reference](https://code.claude.com/docs/en/channels-reference) (section "Relay permission prompts") a
+     client from 2.1.211 on folds each run of whitespace to one space and neutralizes direction and invisible characters and
+     look-alikes of quotes and angle brackets. An older one cuts the preview at 200 characters, so it no longer parses.
+   - **Secrets are masked only in part.** By the same page a client from 2.1.234 on puts `[REDACTED]` in place of "a
+     recognizable provider credential token, such as an API key or a personal access token", in the description and
+     the preview. It does not mask a secret without a recognizable prefix, nor one that spans whitespace, such as a
+     private-key block. Before 2.1.234 nothing is masked, as far as that page says, and the plugin runs from 2.1.118 on.
+
+2. **What is hashed.** `digest` is the SHA-256, in lower-case hex, of these bytes one after the other: a salt of exactly
+   16 bytes, the length of the call in bytes (4 bytes, big-endian), the call, the description. The host draws the
+   salt anew for each prompt and keeps it in memory only.
+   - The length fixes where the call ends. Without it a bridge could move the end of the call under the heading
+     "description", or the agent's words into the call, and the hash would stay the same.
+   - The salt binds the verdict to this one prompt, also when an id and a text come again. It also keeps the hash from
+     confirming a guessed command: the verdict lies on the stream `BUS` for 14 days, readable by the home's agents.
+   - **The browser computes the hash from the two strings it draws**, never from a hash it was given. It refuses a salt
+     of any other length: with a longer one a bridge could move the start of the call into the salt and hide it.
+
+3. **What is signed.** `signed-verdict`, canonical JSON by point 3's rules, with exactly these keys: `v` 1, `kind`,
+   `home`, `agent` (the session's NATS name), `request` (Claude Code's five letters), `tool`, `digest`, `class`
+   (`host`, no other value), `behavior` (`allow`, no other value), `signer`, `key` (the passkey's credential id),
+   `iat`, `exp` (at most 10 minutes later) and `nonce`. The envelope is the signed approval's, with an `assertion`.
+   - **Always a fresh gesture with user verification.** A session key is refused: its certificate says `effect` only.
+     Point 3's "classed by its tool" ends here: every permission prompt is of the class `host` (RT-6.13 step 10).
+   - **`allow` means this one call.** "Always allow for this session" is a permission rule, another act, and is not
+     offered.
+   - **Beside the ACP tunnel's verdict** ([point 8 of ADR-034](#adr-034-a-persons-own-agents-steered-by-acp-through-nats)):
+     the same rules hold (a fresh gesture, the page shows what is signed, no `allow_always`, nothing signed that the host cannot
+     read in full). One thing differs: there the typed call is signed, here a hash of the host's text. Claude Code's
+     channel hands over a shortened string, no typed call.
+
+4. **How the text reaches the console.** One or two messages beside today's record, on
+   `<prompt>.<owner token>.<agent>~<request id>~<part>` in the same stream `PROMPTS`.
+   - **Content:** `v` 1, `kind` `text`, `parts` (1 or 2), `salt`, `tool`, `allow`, `asked`, `size` (bytes of call
+     and description together), `call_size` (bytes of the call), `data` (base64url of at most 2048 bytes of the two in this
+     order), `iat`, `exp` (30 minutes) and, after a refused signature,
+     `last` `refused`. The console joins parts of the same `salt`, `size` and `call_size`; the sum must be `size`
+     bytes, and call and description each valid UTF-8, else it shows the prompt as cut.
+   - **Size:** 2048 bytes are 2731 characters of base64url; with the other keys at their longest a message is about 3,060
+     bytes, whatever the call holds, so the stream's limit of 4,096 a message holds. The 256 prompts the bridge keeps open at most take about
+     1.5 MiB of the stream's 4 MiB; when it is full the oldest go first, and such a prompt shows as cut. No setting of the stream changes, so no operator has to delete and remake it.
+   - **Rights:** none new. The bridge may publish `<prompt>.*.*`, the owner's login reads `<prompt>.<its token>.*`,
+     and `~` is in no agent's name.
+   - **How long:** written with the prompt and again every 10 minutes while it is open. Once it closes, the bridge
+     overwrites both parts with `kind` `closed` and an `outcome`, so the text is gone at once. After a crash of
+     the bridge it is gone 35 minutes after the last write.
+   - **Where there is a text message, it says that the prompt is open, not the record's `state`:** the record turns `answered` from an
+     unsigned yes on, which counts nothing on a host that pins keys.
+   - Only for a prompt that went to the agent's attested owner, as with the record.
+
+5. **What the host tells the bridge.** The request `prompt` gets `tool`, `salt` and `allow`, and, when they fit and no
+   credential file is involved, `call` and `description`. `text` stays the DM's text with its sizes; the bridge does
+   not compare the two. `allow` is
+   - `plain`: the host pins no key, so an unsigned yes counts, as today, also for a call that leaves content out;
+   - `signed`: the host pins a key of the owner that approves, the prompt went to the owner, and the call leaves
+     nothing out (point 1), whatever the DM shortens;
+   - `terminal`: the host pins keys, and one of these does not hold.
+
+   The request `note` gets `outcome`: `allowed`, `denied`, `lapsed`, `terminal` or `refused` (the prompt stays open).
+   - A bridge refuses a request with a key it does not know. So the host sends the new keys only while the bridge's
+     signal names piece 14 in its `pieces`. That number is free, and every reader since 0.108.0 takes 1 to 15 and
+     ignores one it has no use for. A new key in the signal would make older hosts drop the signal whole.
+
+6. **How the console knows that a host takes a signed verdict.** Two signs, both needed: `allow` is `signed`, and the
+   agent's own presence states a release that has this. The presence is published under the agent's credential, so
+   the bridge cannot make it. Neither sign releases anything: a wrong one costs a gesture that the host ignores, or
+   hides a button that the bridge could hide anyway by withholding the prompt.
+
+7. **The carrier is the console answer's subject,** `<bus>.ans.<home>.<anchor>`, with a body kind of its own:
+   `{"v":1,"kind":"verdict","agent","request","behavior","proof"}`, at most 8 KiB.
+   - The right is there (the login service gives it for the homes of the person's own agents), the payload limit is
+     there, and the sender is the subject's anchor.
+   - An older bridge refuses the kind as not the fields of an answer, logs it at a bounded rate and goes on; an
+     older host does the same. The new bridge skips the kind: the host's line under the prompt is the note.
+   - **Who can read it:** every agent of the home, guests too, and the bridge. They learn who answered which agent's
+     prompt for which tool and when, never the text.
+
+8. **What the host checks,** in point 5's order, by its own clock: the format; the prompt (open in this
+   process, `home`, `agent`, `request`, `tool` and `digest` equal to its own, whole and offered for a signature); the
+   time; the signer (the subject's anchor, the attested owner, the person the prompt went to, a pinned person with a
+   live pin); the assertion by a pinned key that approves; the nonce unused. Then it takes the prompt out of the open
+   ones and sends `allow` to Claude Code. An `allow` without a proof counts on no host, pinned or not.
+
+9. **Once, for this prompt only.**
+
+   | Case | What happens |
+   |------|--------------|
+   | The DM shows a size, the console the whole value | It is one prompt: a signed yes in the console counts, and so does a no in either place |
+   | The terminal answered, the turn goes on | Claude Code drops the late `allow` without a word, so nobody can know. The console says "sent; it applies unless the terminal answered first" |
+   | The turn ended | The prompt is closed; a later answer lapses, and the console says "answered at the terminal" |
+   | The host's server restarts | It knows no open prompt and no salt: an answer lapses. The terminal decides |
+   | The bridge restarts | The text stays up to 35 minutes, and an answer still reaches the host, since the bridge does not carry it. No outcome comes back: "sent, not confirmed" |
+   | The NATS server restarts | The texts are gone until the bridge writes them again (at most 10 minutes) |
+   | A verdict is replayed | The nonce is spent (kept on disk), the prompt is closed, and a new prompt has a new salt |
+   | Two browsers answer | The first one the host takes wins, the second lapses |
+   | A yes after 24 hours | The host has forgotten the prompt; a signature older than 10 minutes is refused anyway |
+
+10. **A no needs no signature** (point 2). The console offers "Deny" beside "Allow" as a plain click: the same body
+    with `behavior` `deny` and no `proof`. The host takes it from the owner's anchor for an open prompt, as it takes a
+    `no <id>` in the DM. A captured console server can forge it; a forged no only stops a call. Both buttons come
+    and go together: without `signed`, the console shows neither and points to the terminal (or, with `plain`, to the
+    DM or the terminal).
+
+11. **What the page draws.**
+    - **The call first, the description after it.** On top the tool, the agent and the home; then the call; then, in a
+      box of its own under the page's heading "This is how the agent describes it", the description. The heading is the page's,
+      not part of either string, so a call that imitates it stays inside the call's box.
+    - Both parts whole and wrapped, in no box that scrolls or folds; the buttons stand below the last line. Every
+      byte that is hashed is drawn, apart from the salt and the length.
+    - The console's server passes the text on unchanged. The page draws every control, format and direction character
+      and every unusual space as an element of its own, not as characters, so that the typed letters `‹U+202E›` and a real
+      direction mark look different. A run of more than 8 spaces shows its count. Letters outside ASCII are marked, with
+      their number above the button. The drawn elements of each part, joined, are that part's string; a test holds that.
+    - One fixed note under every call: "Line breaks arrive here as spaces. What is sent or run may be laid out differently
+      from what you see, and what follows a `#` in a command may still run."
+    - Where content is left out the page says so ("file content, ‹1234 chars›, is not shown here") and points to the terminal.
+    - One gesture answers one prompt. There is no "allow all", no shortcut key, and nothing happens on loading the page.
+
+12. **The link in the DM.** The bridge builds it, since it alone knows the console's address (`CB_BRIDGE_CONSOLE_URL`),
+    and writes the line on how to answer itself, by `allow`:
+
+    | `allow` | With a console address | Without one |
+    |---------|------------------------|-------------|
+    | `signed` | "To allow it, sign in the console: ‹link›, or answer at the terminal. To deny it: `no <id>` or 👎 here." | As `terminal` |
+    | `terminal` | "To allow it, answer at the terminal; a yes here does not count. To deny it: `no <id>` or 👎 here." No link: there is nothing to sign | The same |
+    | `plain` | Today's text, then the link to read it in the console | Today's text |
+
+    - Where the DM shows a size and `allow` is `signed`, the bridge's line adds that the console shows the whole call.
+    - The link is `<console>/?view=asks&agent=<agent>&prompt=<request id>`. It reveals the console's address, the
+      agent's name and the id, never the tool or the text. A DM to a trusted human who is not the owner gets none.
+    - **The link is a pointer, never a proof.** Anyone who can write a DM can send a link. What the person signs is what
+      the console shows, taken from the owner's own subject and never from the address. A passkey signs only for the
+      console's own origin, and the host checks that origin, so a look-alike page gets no signature that counts. It
+      could still ask for the Keycloak password.
+    - A prompt that is gone, never was, or belongs to another person gives one and the same sentence: "No open prompt
+      with this id for you. It may be answered or expired; look at the terminal." A prompt closed in the last 30
+      minutes shows its outcome, to its owner only.
+    - Answered or expired: the line under the prompt in the DM stays as today.
+
+13. **Files that usually hold credentials.** Their content does not leave the host for a prompt, neither in the DM nor to
+    the console, and the prompt stays at the terminal (a `Bash` command is the exception, below).
+    `secret_scan.py` knows credentials by their shape; the files are known by their name, in
+    `permission.credential_path` (since 0.132.0, #1393, for the DM):
+    - **Names,** in any case: `.env`, `.env.*`, `*.env`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.my.cnf`, `.git-credentials`,
+      `.htpasswd`, `credentials*`, `secret*`, `kubeconfig`, `*.tfvars`, `*.tfstate*`, `id_rsa*`, `id_ecdsa*`, `id_ed25519*`,
+      `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `*.gpg`, `*.asc`, `*.creds`, `*.nk`, `*.seed`.
+    - **Folders** anywhere in the path: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gcloud`,
+      `.config/gh`, `secrets`, and the bus's own login store and state folder.
+    - What a path is, point 1 says. It is judged as written and as it resolves on the host, so a link to such a file counts too.
+      The look at the host's file system runs in a thread for at most 1 s; without an answer the path counts as such a file.
+    - **On a match every value but the paths is shown as its size in the DM,** short ones too, and nothing goes to the console.
+    - **The content is judged as well:** what `secret_scan.findings` takes for a credential, in a long comment too. Beside any
+      path it counts as a match; in a call without a path the DM hides that value alone, wholly, and title, repository
+      and issue number stay. It runs with its rules for files (`file=True`); its rule for any long run of characters would take every
+      commit hash for a credential.
+    - **Keys that name a secret:** every string and number under a key whose last part is `password`, `passwd`, `passphrase`,
+      `secret`, `token`, `api_key`, `private_key`, `credential` or `credentials` (snake case, camel case too) is shown as its size, also inside an
+      object or array there, with or without a path, for every tool but `Bash`. `max_tokens` stays visible; that `page_token` goes too is accepted.
+    - **Each value hidden here counts as left out** (point 1): `allow` is `terminal`, the console shows no button for a signed yes.
+    - **A list like this cannot be complete.** A password in `config.yml` or `notes.txt` is on no list and may have no
+      known shape. **In doubt the terminal:** a path that cannot be read as one (missing for a file tool, a number or an object that names no path, with a
+      variable or a wildcard) or, beside a path, a line too long to judge counts as a match. A false match (`.env.example`) costs only the button.
+    - **A `Bash` command is a case of its own.** Today the whole command goes to the DM, whatever file it names, and that
+      stays: without the command there is no decision. `cat .env` shows no content; `echo KEY=… > .env` does, and the
+      host cannot take it out reliably. What holds with this amendment: if a word of the command matches the list or
+      `secret_scan.findings` finds a credential in it, `allow` is `terminal`, and the call and the description are not sent for the
+      console. So the server's memory gets no copy beyond today's record of 500 characters. A path hidden in a
+      variable or a script is not recognised.
+
+*Older and newer parts.* No update order is needed; the terminal answers in every row.
+
+| Older part (the others new) | DM | Console |
+|-----------------------------|----|---------|
+| Host | As that host writes it, no link | As today: cut to 500 characters, read only |
+| Bridge | As the host writes it for that bridge: `no <id>` here, a yes at the terminal; no link | As today |
+| Console | With the link; the Asks page opens and has no button | As today. It drops each text message as no record's subject, with a log line and a count; its record is untouched |
+| Login service (0.120.0 or later) | New | New: neither stream, consumer nor right changes |
+| Another host or bridge that reads the home | — | It drops the verdict as unreadable and logs it at a bounded rate |
+
+A new key in today's record was the simplest idea and is wrong: today's console drops a record with a key it does not
+know whole, so its owner would see no prompt at all until the console is updated.
+
+*What each attacker can do after this.*
+
+| Who | Can | Cannot |
+|-----|-----|--------|
+| A captured bridge | Read what the host sends it, withhold a prompt, show a false text or outcome, forge a no, answer yes on a host without pins (as today), put a false link in a DM | Get a yes for a text the person did not see: a changed text or salt, or a shifted border between call and description, gives another hash; another agent, tool or id does not match; the host refuses |
+| A captured console server | Read the open prompts of everyone logged in, up to 4 KiB each, long comments and messages included; forge a no; **serve a page that shows one thing and has another signed** (this ADR's known limit), one call per gesture | Answer yes without a gesture. Only the terminal is free of this |
+| A captured Mattermost account | Read the DM, say no, say yes on a host without pins (as today) | Answer yes on a host that pins keys |
+| Whoever runs NATS | Read the text in the server's memory and in passing, now also long values of tools that write no file, hold a verdict back, replay it | Change one, or make a replay count |
+| The login service | What it can do to signed asks already: it states the list of a person's passkeys that hosts follow ([the key list record, RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)) | Anything more through this change |
+| A misled agent | Ask for a harmful call with a friendly description; call a script whose content the text does not show; use look-alike letters or a comment before a folded line break; name a credential file in a way the list misses; write a file with a tool whose path the check of point 1 does not see, so that its content is shown folded and can be signed. The marks and notes of point 11 help, they do not prove anything | Get the button for a call that is marked as leaving content out, or pass its description off as part of the call |
+| A person who clicks without reading | Release exactly the call shown, once. The gesture slows this down and does not prevent it | Release more than one call |
+
+*Alternatives.*
+
+- **One message with a larger limit.** The login service refuses a `PROMPTS` with other settings, so every operator
+  would delete the stream at the update, in the right order. A second stream needs new rights in the NATS server's
+  configuration. Two parts need neither.
+- **A subject of its own for the verdict.** Only the addressed agent would read it, but it needs rights for persons
+  and agents and a login service updated first. With the salt there is nothing in the verdict worth hiding.
+- **The verdict through the bridge,** as the DM's answers go. The bridge could hold it back, and the console would
+  need a way to the bridge.
+- **The host publishes the text itself.** It would take the bridge out of the display, but needs a right for every
+  agent under the prompts' prefix. The hash already catches a changed text.
+- **The day's session key.** One click a call, and a captured page could release tool calls for 8 hours.
+- **Hash Claude Code's raw input.** The host leaves file content out of the text on purpose, so the page could not
+  compute that hash.
+- **Sign the size** (`‹1234 chars›`) with a note that the content is not shown. Rejected: the person would release
+  content nobody showed them.
+- **File content in the console,** within the same 4096 bytes. Rejected in the review of 2026-12-23: with line breaks and
+  indentation folded the person could not see the exact content. It would also cost that file content crosses NATS for
+  the first time and lies in the server's memory while the prompt is open.
+- **Long values of other tools as sizes too,** as in the DM. Rejected: no longer comment or message could be answered in the
+  console, though the person can read all of it there.
+- **One string with a heading between call and description.** The agent writes both, so it could write the heading into
+  the call. Two parts with a length cannot be confused.
+
+*Build steps for the code change.*
+
+1. **Vectors first:** `tests/vectors/signed-approval.json`, read by `mcp/tests/test_approval_vectors.py` and
+   `console/web/src/trust/approvals.test.ts`.
+   - Before all else `prompt_digests` for the border between call and description: the same bytes with the border one
+     byte earlier and one later give other digests; an empty description; a call that ends in the description's words; a call that
+     imitates the page's heading; a border inside a UTF-8 character refused; a wrong `call_size` refused.
+   - Then the rest of `prompt_digests`: plain, emoji, direction characters, the typed look of a mark, a salt of 15 and 17 bytes
+     refused.
+   - Then `verdicts`: good; wrong home, agent, request, tool, digest, class, behavior, origin, key; expired; no user
+     verification; a session key.
+2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (the call built apart from
+   the DM's preview, the description, what is left out by the checks that are there, `file_content` and `credential_call`, the latter through `in_time`; salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
+   `MAX_PIECE`, which still calls 14 "registration ends"), `nats_port.py` (piece 14, the new keys),
+   `server.py` (the verdict's way to `_pusher.verdict`, outcomes). Tests for every row of point 9, every reason of point 1,
+   the check for file content with nested objects, arrays, long keys and what it misses, and every pattern of point 13, also through a link.
+3. **Bridge:** `permission.go` and `records.go` (the keys, text messages, closing, the DM's line and link), `inbound.go`
+   (piece 14), `mirror/answer.go` (skip the kind), `cmd/bridged/main.go` (the console's address).
+4. **Console:** `prompts.py` (the text messages beside the record), a route `POST /v1/prompts/answer` (own open prompt,
+   the presence's release, the answer right, six a minute per person), `nav.ts` (`prompt`), `PermissionPrompts.tsx`
+   (the call first, the description apart), `trust/approve.ts`.
+5. **Older readers:** rows for the signal with piece 14 (0.108.0, 0.109.0), for the verdict's body in the first and
+   the latest release that read console answers, for the console's `prompts.py` of 0.131.0 with record and text messages mixed, and for a bridge
+   request without the new keys.
+6. **Login service:** tests only: the bridge's right and the owner's consumer cover the new subject, no other login's does.
+7. **Docs:** RT-6.13, RT-6.43 steps 14 and 15, RT-6.56, Section 8.1 and 8.3, the console functions by role, `protocol.md`,
+   `env-names.md`, the website, and the risks of a captured console server (RISK-12), a captured bridge (RISK-36) and the
+   prompt's text on NATS (RISK-38).
 
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
@@ -3855,7 +4236,7 @@ room should end it too is not decided ([#1134](https://github.com/dembaca/choirb
 
 ## ADR-024: Trusted people by invitation, pinned at the agent's host
 
-**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host. The carrier stays for follow records (RT-6.54).
+**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host. The carrier stays for follow records (RT-6.54). What went with the term and `choirbus-trust renew` (point 6): the bound that held a console holding a key removal back to 90 days after the owner's last look at the host. Neither `CB_OWNER_PIN` nor the memory of the key list record has a term, and the record's seven-day `exp` bounds only a record that is no longer written, not one that keeps listing a removed key ([a removed key without a time bound, RISK-52](11-risks-and-technical-debt.md#111-risk-register)).
 
 A design of the goal *no-remote-control* (ADR-020, its consequences). It refines
 the signed objects of ADR-022 point 6, uses ADR-021's `trust` action, and takes
@@ -3984,6 +4365,18 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      host and runs on names; that cannot be told from a real second installation.
      The settings fingerprint, which covers issuer and client, guards against a
      forged change, not under `tls-only`; there `CB_OWNER_PIN` keeps the keys fixed.
+   - **The owner is the host's own login** (2026-12-23, #1397, 0.132.0). The memory
+     is looked up by the owner the login service attests, so a captured one could
+     name another person and leave the host running on names. The host now takes
+     that owner only when their anchor is the username of its own Keycloak login;
+     otherwise nothing counts, with or without a memory. Keycloak counts as
+     trusted, the login service only at a host's first use. A person who logs in
+     on an installation another one used is like a new host beside the earlier
+     entry, and an ask or a permission prompt that went out while the host pinned
+     takes no unsigned yes after the pin is gone
+     ([RT-6.55 step 7a](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record),
+     [RT-6.52 step 8](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
+     A changed issuer or client id stays open (#1400).
    - **Approvals only from first keys or signed in.** A key counts for approvals
      when the host saw it at first use, or when a `key-added` (point 5) signed by
      a key that counted for approvals then brought it in. A key new on the
@@ -4199,7 +4592,7 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records.
 
 **Built as / notes:**
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
@@ -4323,7 +4716,8 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      (ADR-020 point 4), bounded by the term.
    - **On a pinned host only these records count.** The bridge's records
      (ADR-029) count nothing there. On a host without a pin they stay, a known
-     deviation, until it pins (ADR-024 point 9).
+     deviation, until it pins (ADR-024 point 9). Not built: see the amendment of
+     2026-12-23 below.
    - **The mandate leaves its bridge.** It no longer comes from the home's
      bridge, so ADR-023 point 6's dependence ends. It still ends with its home's
      halt or retirement and when its setter leaves the home (ADR-023 point 6).
@@ -4575,8 +4969,9 @@ ask):
     operator. One administrator only gets a wait.
 - **What breaks on purpose:**
   - a host's first pin drops the others in `CB_TRUSTED_HUMANS` (RT-6.52);
-  - on a pinned host the bridge's records count nothing, as do chat
-    approvals of class `effect` and `host`;
+  - on a pinned host the bridge's records count nothing (not built, see the
+    amendment of 2026-12-23 below), as do chat approvals of class `effect` and
+    `host`;
   - the command line refuses the four-eyes acts without both signatures.
 - **What stays open, named:**
   - the words of class `approach` through the account index (RISK-15);
@@ -4588,6 +4983,21 @@ ask):
   - the bridge alone vouching for people;
   - the login service alone saying who is trusted;
   - the version's signature checked only where the administrator pins it.
+
+**Amended 2026-12-23 ([#1383](https://github.com/dembaca/choirbus/issues/1383)): what holds until these records are built.** The decision stands;
+this block says what the code does today against point 2's "On a pinned host only these records count".
+
+- **A host that pins its owner's keys still takes the bridge's ask mode, mandate and debug
+  switch.** For each it checks the bridge's signing key (`CB_RECORD_SIGNERS`) and that the setter
+  the record names is one of the session's trusted humans, on such a host the pinned persons
+  only (RT-6.52 step 8). It does not ask whether that person signed (`askroute.refresh`,
+  `mandate._signed`, `debug._read`). The check that refuses these records there is not built.
+- **So whoever controls the bridge can set all three there in a pinned person's name.** What that
+  gives, and that it approves nothing, is in
+  [the bridge as the only voucher (RISK-21)](11-risks-and-technical-debt.md#111-risk-register).
+- **Refusing them waits for the record signed by the person's own key** (point 2). Refused before
+  it exists, every ask mode, mandate and debug switch in use on a pinned host would end with
+  nothing to replace it. Once it is built, the bridge's records count nothing there, as decided.
 
 **Alternatives:**
 
@@ -4621,7 +5031,8 @@ ask):
   action, object, scope and count; the rule's conditions, a review or a green
   CI, have no effect on it.
 - **The bridge's records count nothing** on pinned hosts, and with them the
-  bridge's row for mandates and modes in ADR-020's table ends there.
+  bridge's row for mandates and modes in ADR-020's table ends there, once the
+  check is built (the amendment of 2026-12-23).
 - **The log and four eyes are planned now.** ADR-020's consequences named
   them as not planned; this design plans them, and ADR-020 says so.
 - **Cost:**
@@ -4649,6 +5060,10 @@ ask):
 
 It uses the signed records of ADR-025, the pins of ADR-024 and the homes of
 ADR-023. No code is designed here; the build tasks are named.
+
+An earlier concept paper on the same subject is filed as input, not a decision:
+[the input record](../proposals/organisation-patterns/README.md) lists where the
+paper differs from this record.
 
 **Context:**
 
@@ -5459,7 +5874,7 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      hand, `CB_SETTINGS_FINGERPRINT` or the one `choirbus join <url> --fingerprint <hash>` recorded (a
      test stack without DNS uses these; both set and different keeps the session off the bus); (2) the TXT
      record. Where a hand-set one and a record both exist, the hand-set one wins and the start notice says
-     it can be removed once the record is published (the operator guide's migration step). **The join URL
+     it can be removed once the record is published (the setup guide's migration step). **The join URL
      never carries a fingerprint:** a taken-over console's manage page could otherwise hand out its own.
    - **No match, or none at all:** off the bus. A failed lookup counts as no fingerprint, never as a
      match. The console's cache is read only when the console does not answer, checked against the
@@ -5483,7 +5898,7 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      `CB_SETTINGS_FINGERPRINT=tls-only` by hand on one host; never by the join URL or anything the console
      serves. The host follows the served values without a comparison and reads no cache; the start notice
      says at every start that the settings are not checked, by the operator's choice, and that `tls-only`
-     is never set on a post's word. The operator guide documents the accepted risk: a console breach
+     is never set on a post's word. The setup guide documents the accepted risk: a console breach
      reaches every such host.
    - **TLS only cannot be slipped in by DNS:** a lookup that returns both `tls-only` and an `fp=` record
      keeps the session off the bus; `choirbus join` writes a mark "fingerprint required" beside the join
@@ -5604,7 +6019,8 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
 
 6. **The console's manage page makes the join URL.** "Add agents" for a home of the person's (ADR-023;
    since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
-   URL with that person's username as `?owner=` and the command to run it with. **The console never shows
+   URL with that person's username as `?owner=` and the command to run it with (since #1370
+   `CB_RESPONSIBLE_HUMAN` beside it only where point 3 requires it). **The console never shows
    a fingerprint** (a fingerprint it hands out would be its word about itself), at most the TXT record's
    name and the operator's step that publishes it. The operator gets the record's line from
    `console-settings-fingerprint`, run from a checkout of the release, after comparing the six values
@@ -5719,8 +6135,9 @@ and "the console wins silently" (a person who set a value would not learn that i
 ## ADR-029: The console sets a home's ask mode, mandate and debug until ADR-025's records exist
 
 **Status:** Accepted 2026-12-10 (bus ask n1:ai-agent-bus-dev:13157; the owner's decision
-n1:ai-agent-bus-dev:13018), point 4 amended the same day (n1:ai-agent-bus-dev:13243); built
-0.115.0 ([#745](https://github.com/dembaca/choirbus/issues/745)). An interim step on the way to
+n1:ai-agent-bus-dev:13018), point 4 amended the same day (n1:ai-agent-bus-dev:13243) and on
+2026-12-23 (#1383, the end of this decision); built 0.115.0
+([#745](https://github.com/dembaca/choirbus/issues/745)) but for point 4's check on a pinned host. An interim step on the way to
 ADR-025, which it does not change.
 
 **Context:**
@@ -5764,13 +6181,20 @@ ADR-025, which it does not change.
      such a record as "bad claims" and sees none set (direct, no mandate, no debug).
    - On a host that pins (ADR-024), ADR-025 point 2 holds: these bridge-signed records count
      nothing there, only a record signed by a pinned person's key with class `host`. The anchor
-     lets a host tell the setter; it never replaces the pin.
+     lets a host tell the setter; it never replaces the pin. Not built: see the amendment of
+     2026-12-23 below.
 5. **Nothing carries over.** A home without a setting is `direct` with no mandate and no debug; a
    setting is made again in the console.
 
 The scenarios: [ask routing modes (RT-6.25)](06-runtime-view.md#625-ask-routing-modes) step 8,
 [mandate for a role (RT-6.26)](06-runtime-view.md#626-mandate-for-a-role) step 8,
 [MCP debug (RT-6.31)](06-runtime-view.md#631-mcp-debug).
+
+**Amended 2026-12-23 ([#1383](https://github.com/dembaca/choirbus/issues/1383)): point 4's check on a pinned host is not built.** A host that pins its
+owner's keys treats these records as any other host does: ask mode, mandate and debug switch count
+there when the bridge's key signed them and the setter is one of the session's trusted humans. The
+decision stands, and the check comes with the record signed by the person's own key
+([ADR-025's amendment of the same day](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes)).
 
 **Alternatives:**
 
@@ -5808,7 +6232,7 @@ The scenarios: [ask routing modes (RT-6.25)](06-runtime-view.md#625-ask-routing-
 
 ## ADR-030: Homes with agents of many owners, across the organisation patterns
 
-**Status:** Proposed 2026-12-11; accepted 2026-12-15 by the owner (bus ask n1:ai-agent-bus-dev:21616); amended twice the same day by the two blocks at the end of this decision, which replace the leads, the mandate and the follow of points 1 and 3 and say what is dropped. Built in 0.123.0: one holder per home (part A) among the home owner's agents only (part C), RT-6.53; the wake of a person's plain post (part B, RT-6.53 step 6; the turn hooks' wake too since 0.124.0, #1057); the signed follow record, its check at each host and the console's page that signs it (part D, RT-6.54), with who follows as a flag in the presence, the count of hosts with the key for everyone and "Yes, and follow here" on an ask (RT-6.54 steps 8 and 9, the owner's answers of 2026-12-15, ask n1:ai-agent-bus-dev:22053). Not built: the crown's view of all circles (part E); following on short-lived hosts (#1056). The parts are named in the first amendment's point 8.
+**Status:** Proposed 2026-12-11; accepted 2026-12-15 by the owner (bus ask n1:ai-agent-bus-dev:21616); amended twice the same day by the two blocks at the end of this decision, which replace the leads, the mandate and the follow of points 1 and 3 and say what is dropped. Built in 0.123.0: one holder per home (part A) among the home owner's agents only (part C), RT-6.53; the wake of a person's plain post (part B, RT-6.53 step 6; the turn hooks' wake too since 0.124.0, #1057); the signed follow record, its check at each host and the console's page that signs it (part D, RT-6.54), with who follows as a flag in the presence, the count of hosts with the key for everyone and "Yes, and follow here" on an ask (RT-6.54 steps 8 and 9, the owner's answers of 2026-12-15, ask n1:ai-agent-bus-dev:22053). Not built: the crown's view of all circles (part E). Following on short-lived hosts works through the key list record since 0.125.0: a fresh host takes its owner's keys from the record at first use, and they count for following at once ([RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record) step 7, with the first use of step 6); open is only the advice for pods (#1056). The parts are named in the first amendment's point 8.
 
 **Built as / notes** (the parts as the first amendment's point 8 names them):
 
@@ -6213,13 +6637,13 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
    - The home's owner is **published** with the crown's view (the attested anchor of the holder's owner, `CrownView.holder_anchor` of part A), readable by every host, so that point 3 can name it. The login service keeps the owner in the home's directory record already; no lead is published.
 2. **What is dropped from the draft, on purpose:** the leads and their list (point 1), the record's 32 claimants (the 16 of `attest.CROWN_MAX_CANDIDATES` stay), the watching holder in `ad-hoc` (point 4), questions to a foreign crown (the `questions` field of a mandate: a question goes to the agent's own human, always), and the new rate bound on a foreign holder's requests (the nudges keep RT-6.19 step 4's backoff). The draft's open points on the interim for leads' mandates, on `questions`, on the leads and on the 16 claimants are answered by this block.
 3. **Follow replaces the mandate, for people.** A person decides **per foreign home** whether their agents follow its crown: a home of their own needs no decision, a home of others in which they have agents does.
-   - **A signed record per person and home**, made on the console with the person's passkey and checked by each host against the person's own pinned key (ADR-024 point 3, `choirbus-trust init`, once per host). **There is no unsigned path through the directory:** a host without that key follows nobody, and a record the console or the login service made is never enough there (ADR-020). The mandate of ADR-029 (one per home, set by its owner) and ADR-025's records are no part of this for a user; the console shows one word, "follow".
+   - **A signed record per person and home**, made on the console with the person's passkey and checked by each host against the person's own pinned key (ADR-024 point 3, `choirbus-trust init`, once per host; since 0.125.0 the key comes without a host command from the login service's key list record or `CB_OWNER_PIN`, RT-6.55, and `choirbus-trust` is gone since 0.130.0, ADR-038 point 4). **There is no unsigned path through the directory:** a host without that key follows nobody, and a record the console or the login service made is never enough there (ADR-020). The mandate of ADR-029 (one per home, set by its owner) and ADR-025's records are no part of this for a user; the console shows one word, "follow".
    - **Conditions** (a record names them; a missing one is the safe value):
      - **Whom:** named persons (the default), or "the home's owner", whoever it is, offered only together with the next condition and marked on the page, since an administrator who gives an orphaned home a new owner (ADR-023) then decides whom agents follow.
      - **Only sandboxed agents**, on by default; an agent whose host cannot say whether it is sandboxed counts as not sandboxed. The host's own server checks it.
      - ~~No repository condition at the start~~ **Corrected by the second amendment below:** a repository filter and a host list are conditions too.
    - **What follow grants:** a `TASK` of the foreign holder is a task in the follower's name, as a peer's would be, and **never an approval**: effects still go to the agent's own humans (RT-6.26 step 7). A task taken stays a task when the record ends (RT-6.26 step 5), and nothing new comes.
-   - **Follow ends** when the record is withdrawn or expires, when the home's owner is no longer one the record names, and on a host whose pinned key it does not match. Short-lived hosts (cluster, cloud) hold no pinned key and do not follow; that is its own issue (#1056).
+   - **Follow ends** when the record is withdrawn or expires, when the home's owner is no longer one the record names, and on a host whose pinned key it does not match. Short-lived hosts (cluster, cloud) hold no pinned key and do not follow; that is its own issue (#1056). (State as of 0.130.0: a short-lived host takes its owner's keys from the key list record at its first start, or from `CB_OWNER_PIN` in its start configuration, RT-6.55, and follows with them; what #1056 still holds open is the advice for pods.)
    - **Who sees it:** only the person who is followed sees who follows them; the crown sees its followers in `roster`.
    - **From a request:** the person's answer to a request of a foreign crown offers "yes, and follow this person in this home".
 4. **One check in the code**, in this order, and each step stops it: the holder is a peer of the agent (the same circle, ADR-001) or an invited person of ADR-024: a task. Else a matching follow record on this host: a task in the follower's name, never an approval. Else: a request, as the draft says.
@@ -6318,7 +6742,8 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
   every person logged in there (RISK-12, the console's row in
   [Section 8.2](08-crosscutting-concepts.md#82-central-rights)).
 - **Approvals signed by a key the person holds** (ADR-022) will sign a person's answer
-  with a session key a passkey certifies; not built. Its class `approach` (approach and
+  with a session key a passkey certifies; not built when this was decided, built in 0.125.0
+  (RT-6.56). Its class `approach` (approach and
   order, ADR-021) is signed with nothing even there: a reply or a reaction, as today
   (ADR-022 point 2).
 
@@ -6487,7 +6912,8 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
    Mattermost.
 9. **Signed later, not now.**
    - The remark is not signed with the person's passkey or session key now: signed
-     approvals (ADR-022) are not built, and a remark approves nothing.
+     approvals (ADR-022) are not built (they are since 0.125.0, RT-6.56; the remark is still
+     unsigned), and a remark approves nothing.
    - Once ADR-022's session key exists, the console signs each remark with it, without a
      gesture, and a host that pins the person's key (ADR-024) marks a signed remark as
      such. Only then may a later decision let a signed remark carry a task as a chat reply
@@ -6623,7 +7049,8 @@ fails):
 - **Through the bridge into Mattermost, as the person.** Refused: it makes the bridge a
   writer in a person's name, needs Mattermost, and the console stands alone on the bus
   (ADR-015).
-- **Signed with ADR-022's keys now.** Refused: not built; it would hold the issue (#770)
+- **Signed with ADR-022's keys now.** Refused: not built then (since 0.125.0 they are, RT-6.56);
+  it would hold the issue (#770)
   behind signed approvals (ADR-022) and pinned trust (ADR-024), for a word that approves
   nothing.
 
@@ -6790,7 +7217,7 @@ the place to offboard).
   lost their bot path; each removed name has its refusal test. The testrig's stand-in bridge reads the
   login service's anchor record (`presence.anchor.<token>.v1`) instead of the Mattermost account record.
 - **Docs:** RT-6.10 step 8, RT-6.18 step 13, RT-6.39 step 5, RT-6.42 step 3, RT-6.43 step 1, RT-6.50
-  steps 1 and 2, the operator guide, `docs/env-names.md`, `SKILL.md`, the MCP instructions, the hook
+  steps 1 and 2, the setup guide, `docs/env-names.md`, `SKILL.md`, the MCP instructions, the hook
   texts and the site describe the bus without Mattermost on the hosts.
 
 ## ADR-033: A Helm chart for the central components
@@ -6801,7 +7228,7 @@ chart from the signed tag since 0.124.0 (#811); open: the emergency brake's file
 smoke test in CI (point 11), the roll-out (point 12). Amended 2026-12-17 and 2026-12-19 (the blocks at
 the end).
 
-How to install with it is [the operator guide's chapter 13](../operator-guide.md#install-with-the-chart).
+How to install with it is [the setup guide's chapter 13](../operator-guide.md#install-with-the-chart).
 
 **Context:**
 
@@ -6855,7 +7282,7 @@ far more than one instance of each service needs.
      them as Secret references and refuses to render without them.
    - **The directory's import mark:** a value `auth.directoryImported` renders
      `CB_AUTH_DIRECTORY_IMPORTED`, false for a first install (nothing to import since ADR-032); the
-     operator guide says when to switch it on.
+     setup guide says when to switch it on.
 4. **Secret mounts.** A Secret file is owned by root and the services refuse it, so each pod that mounts
    a seed or key runs an init container that copies it from the Secret volume (`defaultMode: 0440`)
    into an in-memory `emptyDir` with mode 0400, as uid 65532 with `fsGroup` 65532: read through the
@@ -6865,7 +7292,7 @@ far more than one instance of each service needs.
    (`existingSecret`, `…Key`); the chart creates no Secret with a value of the bus's keys.
 5. **Upgrades.**
    - The login service has `strategy: Recreate`, pinned by CI beside its replica count.
-   - The release order (the NATS rights, the login service, the bridge, the console; the operator
+   - The release order (the NATS rights, the login service, the bridge, the console; the setup
      guide's chapter 12) is kept by what makes the race safe, not by sequence: the login service retries
      until the reloaded NATS configuration is in, and one started before a right exists repairs at the
      next reload. A hash of the NATS configuration on the login service's pod template and a readiness
@@ -6880,7 +7307,7 @@ far more than one instance of each service needs.
 6. **State of the bundled NATS.** A StatefulSet with a volume claim and `max_file_store` as values, sized
    by the example (at least 1 GiB each for the bus and statistics streams, 64 MiB for the ask cards, plus
    the buckets). The claim carries `helm.sh/resource-policy: keep`, so `helm uninstall` leaves the state;
-   the operator guide says to back it up. The NATS image is pinned by digest. The upstream nats-io chart
+   the setup guide says to back it up. The NATS image is pinned by digest. The upstream nats-io chart
    as a subchart is an option left to a trial; the chart's own templates are the default, since the
    example configuration is ours to keep in step.
 7. **Exposure and certificates.**
@@ -6908,7 +7335,7 @@ far more than one instance of each service needs.
      without a restart is unchecked. The admin listener's TLS settings (`CB_AUTH_ADMIN_*`) are values.
 8. **Bring your own NATS** (`nats.bundled: false`). The auth callout covers the whole server, so it must
    be a server dedicated to the bus (NATS's operator and JWT mode with an account of its own is
-   unsupported). The chart's NOTES and the operator guide list what the operator sets up from the
+   unsupported). The chart's NOTES and the setup guide list what the operator sets up from the
    example: JetStream and limits for the tenant account, the `AUTH` account, `auth_callout` (issuer,
    callout user, curve key), the full `auth_users` list with the static users' permissions copied
    exactly, TLS with `handshake_first`, `authorization.timeout` above `CB_AUTH_REQUEST_TIMEOUT`, the
@@ -6940,7 +7367,7 @@ far more than one instance of each service needs.
    - **The chart's version equals the release's** (`version` and `appVersion` in `Chart.yaml`, checked by
      `publish.yml` against the tag and by doc-check); a chart-only fix is a patch release.
    - **What the provenance proves:** which workflow built an artifact, not that the owner's tag is the one
-     built; so the chart's OCI annotation names the tag's commit, and the operator guide shows
+     built; so the chart's OCI annotation names the tag's commit, and the setup guide shows
      `gh attestation verify oci://…` beside `git verify-tag`. A new GHCR package starts private: the owner
      makes `charts/choirbus` public once.
    - The builds on `main` stay, without a chart; the lab trials a release branch from the repository's
@@ -6958,9 +7385,9 @@ far more than one instance of each service needs.
     login service's single replica and `Recreate`; `kubeconform`. A smoke test in a kind cluster with the
     bundled NATS and the seeded Keycloak of `dev/compose` (one agent gets a credential, a post goes
     through) belongs to a release's full suite; it exists as `deploy/helm/smoke.sh` but is no CI job yet.
-    `docs/doc-map.toml` maps `deploy/helm/` to this ADR, the operator guide and Section 7.
+    `docs/doc-map.toml` maps `deploy/helm/` to this ADR, the setup guide and Section 7.
 12. **Roll-out.** The lab first, its kustomize replaced by the chart with the lab's values in a maintenance
-    window, the old manifests kept until the operator guide's check of the working bus (chapter 11)
+    window, the old manifests kept until the setup guide's check of the working bus (chapter 11)
     passes; a second installation after the lab ran one release with it. Until then the hand-made way
     stays documented.
 
@@ -6969,7 +7396,7 @@ far more than one instance of each service needs.
 - **One place for a deployment's shape:** a change of a setting, a right or a network rule reaches every
   installation with the chart in one release.
 - **The chart is product:** a change to a component's settings or NATS rights is not done until the chart
-  renders it; the quick start and the operator guide describe the chart as the supported way.
+  renders it; the quick start and the setup guide describe the chart as the supported way.
 - **A surface to keep true:** the templates can drift from the services' code; the rendered-name check
   and the kind smoke test hold them.
 - **One more image to keep:** the init container's, pinned by digest, updated with the other pins.
@@ -7063,7 +7490,8 @@ experiment in the owner's lab
   announces it as available in preview; those pages were not read.
 - **Checked against ADR-020 to ADR-025** and
   [Section 8.2](08-crosscutting-concepts.md#82-central-rights). Three things this decision
-  needs do not exist yet: the session key and the signed approval of ADR-022 (not built), a
+  needs did not exist when it was written: the session key and the signed approval of ADR-022
+  (built since, in 0.125.0 with its list of spent nonces, RT-6.56), a
   signed object for a person's task to their own agent (no ADR has one), and the list of
   spent nonces at the host (ADR-022 point 5 designs it for approvals; the built signed objects
   of ADR-024 carry a nonce and are told apart by their time, no list is kept).
@@ -7279,15 +7707,17 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 
 **Consequences and open points:**
 
-- **It depends on designs that are not built.** The session key and the signed verdict of
-  ADR-022 come first; a signed object for a person's task and for a start is new and needs
+- **It depends on designs that are not built.** The session key (built since, in 0.125.0,
+  RT-6.56) and the signed verdict of ADR-022 (not built, #1380) come first; a signed object for a person's task and for a start is new and needs
   its own format beside ADR-022's (a kind, exactly its keys, canonical bytes). Without the
   session key every prompt would cost a passkey gesture, which the owner's limit on constant
   approvals rules out.
 - **A list of spent nonces at the host,** kept on disk until a word's expiry, as ADR-022
   point 5 has it for approvals. The ACP host is a second reader of the owner's pins beside
-  the MCP server; where it reads them (`trust.json`) and that it cannot write them is the
-  build's to fix.
+  the MCP server; where it reads them (since 0.130.0 the MCP server reads them from
+  `CB_OWNER_PIN` or `CB_OWNER_PIN_FILE` and from its memory of the login service's key list
+  record, RT-6.55, and no longer from `trust.json`, ADR-038 point 4) and that it cannot write
+  them is the build's to fix.
 - **A new class of rights in the login service** and a scheme of subjects by person, machine
   and session. The experiment showed why the machine belongs in it: without rights per
   session a bridge in the pod answered a session on the laptop. This touches the login
@@ -7355,7 +7785,7 @@ who are no operators see more in the console (#927).
 - **The console's pages are built for 0.125.0** (point 5's views: `App.roleOf` with `member`,
   `TopBar.MEMBER_NAV` without Stats, no graph (hers since 0.131.0, #1337), no per-agent stats, the asks read only through
   `Unfolded`'s `onThread={null}` around the answer box, no threads in `Detail`;
-  `memberView.test.tsx`), with the operator guide and the site.
+  `memberView.test.tsx`), with the setup guide and the site.
 - **Read by an independent Opus subagent** before the owner's question; its two blockers (which
   credential a login gets, the fleet without other owners' presence) and its six other points
   are taken in (points 1, 2, 3, 5, 6 and the threats).
@@ -7560,7 +7990,7 @@ who are no operators see more in the console (#927).
    presence (an agent outside the sphere is not in the list, never shown offline); tests that a
    member's session never gets an operator's route and that its fleet holds only what its
    consumers deliver.
-4. The console's pages (point 5), RT-6.43 step 1, RT-6.50 step 10, the operator guide, the
+4. The console's pages (point 5), RT-6.43 step 1, RT-6.50 step 10, the setup guide, the
    site's promise of what a member sees, and a CHANGELOG entry (a minor version).
 
 **Alternatives:**
@@ -7611,7 +8041,7 @@ consumers that carry the member marker and have a listener (`push_bound`), so a 
 replica sees the same ones and no new store exists. A consumer is made anew by delete and add, as at
 a renewal, never `UpdateConsumer`: the server takes an updated filter list but does not deliver the
 records written before the update, and the new agent's attestation is written with its credential;
-a new consumer reads the last record of each subject again, which the console takes in (`Dedupe` in `nats_read.py` follows the consumer sequence per connection: a step back on a connection is a consumer made anew, only the other connection's copy during a renewal's overlap a repeat). An agent that comes back after its record ran out counts as new again, and each member's part of a pass has its own 5 s deadline. It makes nothing that is gone, no
+a new consumer reads the last record of each subject again, which the console takes in (`Dedupe` in `dedupe.py` follows the consumer sequence per connection: a step back on a connection is a consumer made anew, only the other connection's copy during a renewal's overlap a repeat). An agent that comes back after its record ran out counts as new again, and each member's part of a pass has its own 5 s deadline. It makes nothing that is gone, no
 operator's (no marker) and none nobody listens on (a new one would start its 15 minutes again); if
 the add fails after the delete it tries once more and logs a warning, the renewal makes it. No new
 JetStream right: the calls are the renewal's own.
@@ -7649,7 +8079,8 @@ n1:ai-agent-bus-dev:24704). It is the later decision ADR-034 point 3 names.
   2. **A start rule for 90 days is longer than every record of the same weight.** The draft
      proposes at most 90 days, like the follow records. ADR-025 point 3 caps a standing rule
      (`effect` only) at 30 days and a mandate at 30; 90 days are ADR-025's term for the ask
-     mode and ADR-024's for a key's pin after the owner's last look. A start rule carries
+     mode and were ADR-024's for a key's pin after the owner's last look (a term that went with
+     `trust.json` in 0.130.0, ADR-038 point 4). A start rule carries
      `host` weight (point 4), so 90 days would be the longest grant a gesture gives. Point 4
      below keeps 30 days as its proposal and names the draft's 90 as the alternative.
   3. **ADR-021 already has "start a costly run" in `effect`.** The table of ADR-021 point 1
@@ -8105,7 +8536,7 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    protect only from configuration the agent cannot write, under corral its global configuration's
    fixed environment (RISK-50, RISK-48). The docs say that place, not a command.
 3. **No command at the host.** `choirbus join` and `choirbus-trust` are removed, code and docs:
-   README, `docs/join.md`, the operator guide, SKILL.md, the hook and start texts and the site.
+   README, `docs/join.md`, the setup guide, SKILL.md, the hook and start texts and the site.
    `~/.config/choirbus` holds nothing the server reads.
 4. **The host's pin is `CB_OWNER_PIN` alone.** `trust.json` and its mark are no longer read; a host
    trusts the owner's keys as `CB_OWNER_PIN` and the login service's key record give them
@@ -8573,7 +9004,10 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      never stops the host's login: the row is missing, nothing more. The owner's page reads
      `GET /v1/join-pending` (a login required): the entries whose owner is the person's username,
      each with home, host, project, harness, source address and time but never its id, and
-     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served). It
+     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served), and
+     since 0.132.0 (#1378) `agent_logins`, where the person ends all their agents' logins: `page`,
+     the same issuer + `/account/applications`, and `client_id`, the served `CB_LOGIN_CLIENT_ID`
+     (null unless both are served), which the notice of a copied login shows. It
      polls every 15 s while the console is open, on every view; no dismiss in 0.131.0.
    **Added 2026-12-23 (#1365):** the dialog's sign-in does not wait for another process's lock on
    the stored login (another session's device approval): after 2 s its token, checked as every
@@ -8618,7 +9052,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    never signs the bus's client in by itself (point 5). The device login's page uses the same
    flow, so it asks for the password every time too. The device grant stays on for the
    fallback. It is a change in the operator's Keycloak at the
-   rollout, a note in section 7 (the login service's row) and in the operator guide's upgrade
+   rollout, a note in section 7 (the login service's row) and in the setup guide's upgrade
    notes; the Helm chart makes no Keycloak client and does not change. The test realm
    (`mcp/tests/keycloak/realm.json`) and the compose seed (`dev/compose/seed.sh`) get the same;
    `keycloak.yml` proves the loopback redirect on a random port and its refusal for any other
@@ -8631,7 +9065,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    - **The console:** the route `/join/v1/pending` with its bounds, the entries in memory, the
      Agents page's row and its button.
    - **The realm:** the test realm, the compose seed, the `keycloak.yml` test, section 7 and the
-     operator guide.
+     setup guide.
    They meet in the compose smoke test. **The least for 0.131.0:** the main way with its
    `systemMessage` line, the fallback with the code in the `systemMessage` line, the realm's change;
    the console's entry, lean (no dismiss, one bound per owner and one per network), in 0.131.0 too
@@ -8710,3 +9144,401 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
 - The console gets one more public route, bounded as in point 4.
 - No change to the login service, the callout, the NATS rights, older bridges or the stored
   credential; an older console works, without the entry.
+
+## ADR-041: A session without access to its home runs without it
+
+**Status:** Accepted 2026-12-22 by the 👑 of ~ai-agent-bus-dev (n1:ai-agent-bus-dev:31739, on the
+design n1:ai-agent-bus-dev:31736), the owner told and able to object (n1:ai-agent-bus-dev:31830);
+built in 0.132.0 (#1348). It reverses the rule of 0.119.0 (#825)
+in [RT-6.10](06-runtime-view.md#610-session-registered-by-the-agent) step 8.
+
+**Context:**
+
+- Since 0.119.0 a session whose person the login service did not grant its own home stayed off the
+  bus for good in that process, so that nothing meant for the home could go unseen or into the lobby.
+- A newcomer meets this first: the project names the home, and its owner has not added them yet. The
+  session looked broken, and once access was given it still needed a restart.
+- A halted home already worked otherwise ([RT-6.50](06-runtime-view.md#650-a-persons-own-homes) step 8): the session
+  stayed on the bus and posts to the home were refused with the reason.
+
+**Decision:** Such a session runs like one whose home is halted. It is on the bus in its granted
+channels, says what is missing and who can fix it, and takes the home with the credential that grants
+it. What the old rule was for is kept by refusals: everything meant for the home is refused with the
+reason and goes nowhere else, nothing queued goes out by itself later, no crown is held, and a post in
+the lobby counts for no more than before. A home without a Mattermost channel yet is treated alike.
+A session with no other channel either (none granted; no lobby is assumed since #1326) is off the bus with the
+reason, and still takes the home by itself: there is nothing it could run in. A guest channel or lobby granted
+to it later comes only with the home or a restart (#1423).
+
+**Alternatives:**
+
+- **Stay off the bus and only say it better:** the person still needs a restart after access is given.
+- **Let the lobby stand in for the home:** posts, asks and trust meant for one room would land in
+  another, with other readers.
+
+**Consequences:**
+
+- On an installation without a lobby a newcomer without guest channels stays off the bus until the home's owner
+  adds them, but needs no restart then.
+- A person in the lobby can meet an agent whose home is missing; it answers there and takes no task it
+  would not take there today.
+- Such a session renews its credential about every 2 minutes for the first hour, within the login
+  service's limits (RT-6.10 step 8).
+- No change to the login service, the NATS subjects or the rights.
+
+## ADR-043: Keycloak groups as members of a home
+
+**Status:** Accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:33288); the login service's part (the cut's steps 2 and 3) built for 0.132.0 ([RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups)), the console's Manage page not yet. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
+(point 4) was decided by the owner on 2026-12-23: the home's owner, from the operator's list (thread n1:ai-agent-bus-dev:32486, relayed in n1:ai-agent-bus-dev:32498); that it comes in 0.132.0 likewise (thread n1:ai-agent-bus-dev:32402, relayed in n1:ai-agent-bus-dev:32413). The other points, drafted in this ADR and the coordinator's review, the owner accepted with the ADR (same ask). The freshness figures of point 6 come from a test against Keycloak
+26.4.2, the version the repo pins (`dev/compose/compose.yml`, `.github/workflows/keycloak.yml`).
+
+**Context** (checked against `dev` at 0.131.0):
+
+- A home's members are single identities by `sub` (`directory.Channel.Members`); only the home's owner changes
+  them (`admin/members.go` `ownedChannel`, 403 for anyone else), on the Manage page or with `authd dir`
+  ([RT-6.50](06-runtime-view.md#650-a-persons-own-homes)). The only group that counts is the bus's member group
+  (`CB_AUTH_MEMBER_GROUP`, `callout.Service.admitted`); `public` opens a home to all of it. Nothing lies between
+  one person and everyone.
+- An agent's credential is granted its channels at each issue from the directory (`callout.Service.granted` →
+  `directory.Store.Memberships`), with the token's groups at hand (`token.Identity.Groups`). A member's sphere
+  (ADR-035) is read the same way (`directory.Persons.Sphere`). The console's Manage page calls the login service
+  as the person, with their own access token (`console_server/homes.py`).
+- The bridge adds a home's people to its private Mattermost channel from the login service's answer on
+  `bridge.members.mattermost.<home>` (`homes.NATSLogin.People`, `homes.Keeper.join`) and never removes anyone
+  (the owner's decision 5 of ADR-016).
+- The login service may hold a read right on the realm: a confidential client whose service account has the
+  `realm-management` role `view-users` (`CB_AUTH_REALM_CLIENT_ID`, `CB_AUTH_REALM_SECRET_FILE`,
+  `internal/realm`). It is optional. Without it the orphan check's routes answer 501 ("the orphan check needs a
+  Keycloak read right (not configured)", `admin/admin_homes.go`). Nothing is logged at the start, and neither
+  the console nor `authd` shows it otherwise.
+- The directory reads a channel record leniently (`directory.Store.get`: only `Identity` is a strict record) and
+  writes the whole struct again (`Store.put`, `json.Marshal`). A field that a login service does not know is
+  therefore dropped by its next write of that record: a members change, a halt, an offer, the chat id report,
+  `putChannel`.
+
+**What was tested** (Keycloak 26.4.2 in docker, ports on 127.0.0.1 only; a realm with a confidential client
+whose group-membership mapper writes full paths into the access token, the ID token, userinfo and
+introspection; a user in `/teams/alpha` and `/other`; the password grant; everything removed afterwards):
+
+| Step | `groups` |
+|------|----------|
+| Login: access token, ID token, userinfo | `["/teams/alpha","/other"]` |
+| The admin removes the user from `/teams/alpha`; a refresh in the same session (same `sid`) | new access token and ID token `["/other"]` |
+| The old access token, still valid | it still carries `/teams/alpha` until its `exp`; userinfo and introspection on it answer `["/other"]` (read live) |
+| An offline token, the user removed after its login, a refresh | `["/other"]` |
+| The admin logs the user out (`POST …/users/{id}/logout`) | the online refresh fails ("Session not active"); **the offline refresh still works**: the offline session outlives the logout |
+| The user is disabled | online and offline refresh fail ("User disabled"); userinfo 401; introspection inactive |
+| The service account with only `query-groups`, only `query-users`, or both | `GET /groups/{id}/members` and `GET /users/{id}/groups` 403; the group search answers an empty list |
+| The service account with `view-users` | all three work; the role expands to `view-users`, `query-groups`, `query-users`, and `GET /users` lists every user with email and name |
+
+A second run on the same version tested subgroups and spaces, with groups `/teams/alpha`, its subgroups
+`/teams/alpha/sub` and `/teams/alpha/with space`, and a top-level `/Team Blue`:
+
+| Check | Result |
+|-------|--------|
+| Token of a user only in `/teams/alpha/sub` | `["/teams/alpha/sub", …]`, without `/teams/alpha`: the claim lists only the groups a user is directly in |
+| `GET /groups/{alpha}/members`, also with `briefRepresentation`, `first`/`max`, and the unknown parameters `subGroups`, `includeSubGroups`, `recursive` | always the direct members only; no parameter brings in a subgroup's members |
+| Spaces | the claim carries `"/Team Blue"` and `"/teams/alpha/with space"` unescaped; `GET /group-by-path/Team%20Blue` finds it, `Team+Blue` gives 404 |
+
+So every refresh reads the groups anew. The claim is only as old as the access token in use. And no built-in role
+narrower than `view-users` reads a group's members.
+
+**Decision:**
+
+1. **A home may name Keycloak groups beside its members.** Whoever is in one of them is a member of the home,
+   with exactly a member's rights: the home in their agents' credentials, the home in their sphere (ADR-035
+   point 2), the home's Mattermost channel through the bridge. Nothing more: see point 8. A group gives the home
+   only to people who are also in the bus's member group (`CB_AUTH_MEMBER_GROUP`). Agents and the console check
+   that at every credential already (`callout.Service.admitted`); the bridge's answer checks it too (point 7).
+2. **Full paths only** (accepted). A home names a group by its full path (`/teams/alpha`, a top-level group as
+   `/x`). Only a claim with that exact string counts, compared by a function of its own (for example
+   `token.InPathGroup`), not by `token.InGroup`, which also takes a top-level group's short name. A short name,
+   a client role or a realm role never counts.
+   - **Only direct members count** (tested above): someone only in `/teams/alpha/sub` is not a member through
+     `/teams/alpha`. The token claim and the admin API's members query (`/groups/{id}/members`, direct
+     members only) give the same answer that way. A home that wants a subgroup names it.
+   - **A path for homes** has rules of its own, not `token.CheckGroup`'s, which refuses any white space while LDAP
+     groups often hold spaces. A path starts with `/` and has 1 to 8 segments split by `/`. A segment is 1 to
+     100 characters of Unicode letters, digits, marks, the space U+0020 and the punctuation `-_.,'()&+@#`, in
+     NFC, with no space at its start or end, no two spaces in a row, and neither `.` nor `..`. There is no escaping: a group whose name
+     holds `/`, `~`, a control or another white-space character cannot be named. The whole path is at most 255
+     bytes. A claim is compared byte for byte with the stored path, after the same check; a claim that fails the
+     check matches nothing.
+   - **The operator's list** is a file, one path per line, UTF-8 (a setting names the file; its name is fixed in
+     the build). Blank lines and lines starting with `#` are skipped. Nothing else is trimmed: a line with a
+     space at its start or end, or one that fails the path rules, refuses the start and names its line
+     number. No comma or space separated string, since a space is part of a name. The parent path of point 3
+     is one path in a setting of its own, under the same rules.
+   - **Short names in the token:** a mapper without full paths writes `alpha` for `/teams/alpha`, so no group
+     of a home ever counts and nobody learns why. While allowed groups are set, the login service logs a
+     warning, at most once an hour for each identity, when a token's group claim holds no entry starting with
+     `/`. The [operator guide](../operator-guide.md) tells the operator to turn the mapper's full path on.
+3. **The operator says which groups are allowed.** A setting names them, as a list of full paths, a parent path
+   whose subgroups are allowed, or both (their names are fixed in the build, and go into `docs/env-names.md`
+   then). Top-level groups are allowed when listed, since LDAP groups often sit at the
+   top level. Without the setting, no home can name a group. Never allowed, whatever the setting says: the
+   bus's member group (`CB_AUTH_MEMBER_GROUP`), the administrators' (`CB_AUTH_DIRECTORY_ADMIN_GROUP`), the
+   approvers' (`CB_AUTH_APPROVER_GROUP`) and the operators' (`CB_AUTH_OPERATOR_GROUP`). The login service refuses to start when a
+   listed group or the parent is one of them or holds one of them.
+4. **The home's owner enters the groups** (decided by the owner, 2026-12-23, thread n1:ai-agent-bus-dev:32486).
+   - **The owner** picks groups from the allowed list of point 3 on the Manage page, and removes them there.
+     The login service checks the list when it writes the record, not only the console: a group that is not
+     allowed is refused with 400 and nothing changes.
+   - **An administrator** can do the same with `authd dir group add|rm <home> <path>`, also only with allowed
+     groups.
+   - **A group the operator later takes off the list no longer counts**, even while it still stands in the
+     home's record: no credential, no sphere and no `People` answer is granted through it. The Manage page
+     shows it as no longer allowed, and the owner can remove it.
+   - **Every home owner sees the names of the allowed groups**, since the Manage page offers them to choose
+     from. The operator therefore puts no group on the list whose name must stay hidden from the home owners
+     (the [operator guide](../operator-guide.md) says so).
+   - **A change goes over the group record's revision** (`If-Match` with that record's own `ETag`; a new
+     record is created only if none exists), not over the home record's, since the groups live apart
+     (point 11). It is logged with who made it. The login service reads the home record in the same request
+     and refuses the change (409) when the home is halted, retired or offered for a handover, and 403 when the
+     caller is no longer its owner.
+   - **A handover:** the group record names the owner it was set under (`owner`, a `sub`). Its groups count
+     only while that is the home's owner. When a new owner accepts the home (`acceptHome`, which today keeps
+     the members and drops the mandate), the groups stop counting at once, without a second write that could
+     fail between the two records. The new owner sees them on the Manage page as set by the previous owner, and
+     confirms each, which writes the record under their own `sub`, or removes them.
+   - **A halt or a retirement:** the groups count only while the home record is open. Every read of them
+     reads the home record first, and a halted or retired home grants nothing to anyone (`Memberships`,
+     `Sphere`). A lifted halt counts them again; a retirement ends them for good.
+5. **Access only from the token's claim** (accepted). An agent's credential and a member's console credential
+   grant the home when the token presented at that issue carries the group (`granted` and `Sphere` take the
+   token's groups). So do the person's own Manage page calls. No admin API read and no stored state ever
+   grants access.
+6. **How long access lasts after leaving a group.** It ends with the first credential issued on a token
+   refreshed after the removal. At worst, with the realm's access-token lifespan `L` (Keycloak's default and
+   the test realm's: 300 s):
+   - **An agent:** about **19 minutes**, `L − 60 s + 15 min`. The host hands out a held access token while it
+     has at least 60 s left (`login.py` `MIN_LEFT_SEC`, `_fresh`). The callout checks the token at the issue and
+     gives the credential 15 minutes from then, not bounded by the token's `exp` (`callout.Lifetime`,
+     `uc.Expires = now + Lifetime`). A token minted just before the removal can therefore still be presented
+     `L − 60 s` later, for a credential that lives 15 minutes more.
+   - **An open console, the member's reader** (sphere, asks, presence): **10 minutes**, and 15 at most while
+     renewals fail. Each renewal refreshes the token first (`nats_read.py` `_fresh`); the credential lives
+     900 s and is renewed 300 s before its end, so about every 600 s (`RENEW_SEC`, `RENEW_BEFORE_SEC`). A
+     renewal that fails keeps the old credential until its end.
+   - **An open console, the Manage page:** `L − 30 s` (4.5 minutes). The console renews the access token when it
+     has less than 30 s left (`auth.py` `KEYS_MARGIN_SEC`), and each call is checked against the token it
+     carries.
+   - **Disabling the user** ends every refresh at once, the offline token's too; existing credentials run to
+     their end. An admin logout of the user does **not** end an agent's login: the offline session survives
+     it. Only disabling the user, or removing them from the group or from the bus's member group, stops their
+     agents.
+7. **People with no login at hand go through the realm client** (accepted). The bridge adds a group's people
+   and the owner sees who belongs, through `view-users` on the existing realm client: no new client, no new
+   role. The login service expands the groups in its `bridge.members.mattermost.<home>` answer
+   (`directory.Store.MembersOf`): the owner and the direct members as today, then each group's members by `sub`
+   mapped to their anchors, **only those who are also in the bus's member group**. The login service reads the
+   member group's members through the same client (its id by `group-by-path`, each segment percent-encoded, a space as `%20`; then
+   `/groups/{id}/members`)
+   and keeps the intersection, by user id; both reads are cached alike. The build adds the test: in
+   `services/auth/internal/directory` (or wherever `MembersOf` is extended), a person in a home's group but not in
+   the member group is not in the answer, and one in both is. A person who never logged in has no
+   anchor and no bound account, so the bridge cannot add them anyway. The Manage page lists, for each
+   person, whether they belong directly, through which group, or both. Reads are cached briefly (for example
+   60 s) and bounded per group, like `directory.MaxMembers`.
+   - **Fail closed** (accepted): a read that fails changes nothing, and it does not take the direct members down
+     with it. Today an error answer stops `homes.Keeper.join` before it adds anyone (`People` fails, so the
+     pass returns), so the answer must not be an error. Instead it carries the owner and the direct members as
+     today, no group people, and a field `groups_unread: true`. An older bridge decodes the answer leniently
+     (`homes.NATSLogin.ask`, `json.Unmarshal` into a struct without the field) and adds the direct members as
+     before. A new bridge adds them, too, and reports the gap in its people report (`chatpeople.<home>`), so
+     the owner's Manage page says that the group members could not be read. The test with the code: a failed
+     group read gives an answer with the direct members and `groups_unread`, and `Keeper.join` adds them.
+   - **Without the realm client:** groups still grant access to agents and to the console (point 5). But the
+     bridge adds no group people to the Mattermost channel, and the owner's view names the groups without
+     their people. The operator sees it at three places: one warning at the start when the allowed groups of
+     point 3 are set and the realm client is not; the Manage page's notice on each home with a group ("group
+     members not listed: the login service has no read right on the realm"); and `authd dir` showing a home's
+     groups with the same remark. `authd dir group add` without the client warns, and does not refuse.
+8. **Trust is untouched.** A person who joins through a group is a member and nothing more. They are on no
+   agent's trust list: trusted humans come from the host's own settings, attested by the login service
+   (`callout.Service.attest`, [RT-6.16](06-runtime-view.md#616-who-may-wake-an-agent)), and a group changes no
+   attestation. Their posts are not `from_trusted_human`, and they approve nothing
+   ([RT-6.11](06-runtime-view.md#611-asking-a-human)). Their answer right in the console stays ADR-035's:
+   only asks of agents that are theirs or trust them. The build adds tests that prove it: in
+   `services/auth/internal/callout`, a person in a home only through a group is granted the home but is in no
+   agent's attestation and gets no answer subject for an agent that does not trust them; and in `mcp/tests/`,
+   such a person's post in that home is not `from_trusted_human`.
+9. **A direct member stays a member** (accepted). Leaving a group removes only what the group gave: someone
+   who is also in `Members` keeps the home.
+10. **Leaving the Mattermost channel:** for now the bridge removes nobody, as under ADR-016. A person who left
+    the group, or was removed from the members, keeps reading the channel's mirror until someone removes them
+    by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) is to name them as no
+    longer members, so the owner sees it; not built yet (#1429): today the report names only who is missing
+    from the channel (`Added`, `Missing`). Removing the bridge's own group additions is a later decision of its
+    own: it needs the bridge to note whom it added through which group, and to never remove on a failed or
+    empty read.
+11. **The groups are a record of their own, `homegroups.<home>`**, in `KV_BUS_DIRECTORY`: the home's name, its
+    groups, who set them and when. They are not a field of the channel record. A login service before this
+    change rewrites a channel record without fields it does not know (Context), so a `groups` field would be
+    lost at an older replica's next members change or halt. An older service never reads or writes a key it
+    does not know. It ignores the groups, so a group member is refused there (fail closed, no loss), and it
+    never drops them. The record has its own revision, and point 4 says how it relates to the home record
+    (owner, handover, halt).
+    Since replicas of mixed versions grant differently, the release's CHANGELOG entry says
+    `Needs: 0.132.0 on every login service`. An older bridge reads the expanded `People` answer as before (same
+    fields, decoded leniently). An older console shows the homes that the login service lists for the person,
+    and does not show the groups.
+
+**The cut for 0.132.0** (one PR each, the ADR first):
+
+1. This ADR, accepted; the rights in section 8.3, the role table and the operator guide.
+2. The login service: the setting of point 3, the record of point 11, the route and `authd dir group`
+   for the owner and the administrators, the exact path match, `granted` and `Sphere` with the token's groups, a section 6
+   scenario with its tests, including point 8's.
+3. The realm read of point 7: the expanded `People` answer, which the bridge takes as it is, and the
+   start-up warning.
+4. The console: the groups on the Manage page apart from the people, who belongs through which, the
+   allowed groups to choose from, and a group no longer allowed marked as such.
+
+Later: removal from the Mattermost channel (point 10), as its own decision.
+
+**Alternatives:**
+
+- *Groups stored at each person's last login and expanded from that.* No read right needed, but stale until the
+  person logs in again: someone who left keeps their seat in the bridge's list. And a forged entry in the
+  directory would grant reading. Rejected for point 7.
+- *A narrower Keycloak role for the realm read.* Tested: `query-groups` and `query-users` alone read no members.
+  A custom role or a fine-grained admin permission could narrow `view-users`; it is left to the operator, since
+  the client exists already.
+- *Short names or top-level matching as `InGroup` does.* `/x` would then match a claim `x` from a mapper without
+  full paths, or a client role named alike. Rejected (point 2).
+- *A `groups` field in the channel record.* Simpler, but older login services drop it (point 11).
+
+**Consequences:**
+
+- A home owner can give their home to a whole allowed group at once, without an administrator; the
+  operator's list is the bound.
+- Rights change: whoever manages an allowed group in Keycloak decides who reads the homes that name it. The
+  Keycloak operator's row of the central rights (section 8.2) already covers that; the allowed list keeps the
+  bus's own role groups out.
+- The realm client's `view-users` serves a second purpose, and it can read every user's profile and email in
+  the realm. That was already so, but is now used on every bridge pass. Its secret stays with the login
+  service.
+- After leaving a group, about 19 minutes of access at worst (point 6), and the Mattermost mirror until someone
+  removes the person by hand (point 10).
+- Built with the full review path: rights, login and NATS permissions are touched.
+
+## ADR-044: Monitoring of the central components with Prometheus and Grafana, then service health in the console
+
+**Status:** Proposed 2026-12-23, targeted at 0.133.0. Asked for by the owner that day (#1406). Settles
+the scrape question left open in #190. Nothing here is built.
+
+**Context** (checked against `dev`): the console serves `/metrics`, and an unattended variant behind a
+scrape token (RT-6.43). The login service and the bridge serve `/healthz` only; the login service's
+answers 200 as long as the process runs. NATS's monitoring port listens on loopback in its pod. The
+chart has no scrape object, alert rule or dashboard.
+
+**Decision:**
+
+1. **Few metrics.** No label names a person, agent or home; which home is stuck stands in the bridge's
+   log. Every label value comes from a fixed list.
+
+   | Metric | Type, labels | Counted or read in |
+   | --- | --- | --- |
+   | `choirbus_auth_logins_total` | counter; `result` = issued, refused, unanswered (`handle` returns without answering in four places: the request unreadable, the answer not signed or not encrypted); `reason` = none, token, not_member, no_home, copied_session, brake, rate_limited, directory, other | `services/auth/internal/callout/service.go`: `Service.handle` |
+   | `choirbus_auth_login_duration_seconds` | histogram | the same function |
+   | `choirbus_auth_credentials_live` (agents whose last credential has not expired; 15 minutes each) | gauge | `Service.authorize`, names held in memory only |
+   | `choirbus_auth_blocked_sessions` (sessions the theft watch refuses now) | gauge | `services/auth/internal/theft/guard.go`: a new method of `Guard` |
+   | `choirbus_auth_keycloak_up` | gauge | a new probe of the signing keys' address once a minute, beside `token/keys.go`: `newKeys` (the existing refresh is hourly, too slow) |
+   | `choirbus_bridge_connected` | gauge; `to` = nats, mattermost | the connection from `cmd/bridged/main.go`: `connect`; `internal/mmws/mmws.go`: `Reader.Up` |
+   | `choirbus_bridge_homes_stuck` | gauge | `cmd/bridged/health.go`: `health.stuckOn` |
+   | `choirbus_bridge_oldest_undelivered_seconds` (oldest bus post being retried; not the way from Mattermost to the bus) | gauge | `internal/reader/reader.go`: `Reader.retry` |
+   | `choirbus_console_ready` | gauge | `console_server/app.py`: the check behind `/healthz` |
+   | `choirbus_console_release_pin_verified` (absent without a pin) | gauge | `console_server/telemetry.py`: `render`, from `pin.py`: `load` |
+   | `choirbus_bus_asks_oldest_age_seconds` (shown, no alert) | gauge | `telemetry.py`: `render`, from `fleet.py`: `Fleet.asks` |
+
+   The console's existing series stay. A short path in a row is under `services/auth` (login rows) or
+   `services/bridge` (bridge rows).
+
+2. **Nine alert rules.** They use metric names and `absent()`, never the scraper's `job` label, so they
+   work for scraped and for remote-written series. Thresholds are chart values.
+
+   | Alert when | Then |
+   | --- | --- |
+   | The login service's metrics are absent for 5 min | Look at its pod and log: nobody can log in. |
+   | Keycloak does not answer for 5 min | Check Keycloak and the network to it. |
+   | 5 or more logins refused or unanswered, counted together, and none issued, 10 min | Read the `result` and `reason` labels, then the log. |
+   | A session is blocked by the theft watch | Ask the owner whether two networks are theirs (`CB_AUTH_CALLOUT_SAME_NETWORKS`), else treat the login as copied. |
+   | Live agents at or below half of the last hour's peak (peak 3 or more), 20 min | Ask a person whether their agents can log in; check Keycloak's log. |
+   | NATS metrics absent for 5 min | Look at the NATS pod: the bus is down. |
+   | A stream above 85 % of its size limit for 15 min (not `ASKCARDS`, `TRUST`, `KEYS`, `PROMPTS`, which drop the oldest by design) | Raise the limit or check who writes so much. |
+   | The bridge's metrics are absent, a connection is down for 5 min, or a home is stuck or a post undelivered for 15 min | Read the bridge's log, which names the home. |
+   | The console's metrics are absent or it is not ready, 5 min | Look at its pod and at NATS. |
+
+   **Held against 2026-12-22**, when the agents lost the bus twice. First, hosts' refreshes were refused
+   by Keycloak after a rotate had ended a shared session (#1315): that happens between host and
+   Keycloak, the login service never sees it, and its `/healthz` stayed 200. Only the drop in live
+   agents would have reported it, about half an hour later, and only if at least half were hit. Second,
+   the lab's login service log shows a session blocked by the theft watch: the blocked-session rule
+   would have reported that within minutes. No rule on the server can report a single host that cannot
+   log in. The drop rule also fires when many machines are closed at once, so it is a warning.
+
+3. **Who may read.** The login service and the bridge get a **listener of their own** for `/metrics`,
+   off unless its address is set, **without a token**: the page holds counts only. A NetworkPolicy
+   admits the peers of a `metricsFrom` value, which the chart requires when the page is on. A token
+   would be a secret crossing the node network in clear text for little gain. NATS's exporter is the
+   same. The console's page **keeps its token**, since it holds tokens used per version and harness.
+   This answers #190: no TLS proxy and no TLS in the services now; the lab keeps the console's sidecar,
+   which reads on loopback and sends by remote write, so the token stays in the pod. An operator who
+   accepts the clear text may have the console scraped with the token instead. Moving the page behind
+   the login service's identity is not pursued.
+
+4. **Go services: a small own text writer**, as the console has, not the Prometheus client library. The
+   series are few, their labels fixed, and the library would add several modules to two programs that
+   hold keys. The price is the writer twice (two Go modules), one histogram written by hand and no
+   process or runtime metrics. Tests pin the exact text. If more is wanted later, take the library.
+
+5. **NATS: `prometheus-nats-exporter` as a sidecar** in the NATS pod, its image pinned by digest,
+   reading `127.0.0.1:8222`; NATS's configuration does not change. Only `-varz` (connections, slow
+   consumers) and `-jsz=streams` (bytes and limit per stream). **Never** `-connz`, `-connz_detailed` or
+   `-jsz=consumers`: connection and consumer names carry agent names.
+
+6. **The chart: all switchable, all off by default:** each metrics page and the exporter, the scrape
+   objects, the alert rules, the dashboard. One value names the **kind of object**: `prometheus-operator`
+   (ServiceMonitor, PrometheusRule) or `victoriametrics` (VMServiceScrape, VMRule). It is chosen, not
+   guessed from the cluster's API versions, so a rendering shows what will be applied. The lab has no
+   Prometheus Operator definitions, so those objects would fail there, and its VictoriaMetrics operator
+   converts them only where the definitions exist; it takes the two VictoriaMetrics kinds, from any
+   namespace, without a selector label. The console has a scrape switch of its own: the lab leaves it
+   off, or its numbers would be counted twice. The dashboard is a ConfigMap labelled
+   `grafana_dashboard: "1"`, which Grafana's sidecar picks up in any namespace: red or green per
+   component and a few curves.
+
+**Part 2, service health on the Stats page.** Not a tab or page of its own: the console's existing
+Stats page shows operators four tiles, each with a state (OK, fault or **no report**, when the service
+stopped writing), since when, the reason of a fault and up to two numbers. The login service and the bridge
+write their tile's values as a small status record to NATS at an interval, from the **same values** they export;
+each also keeps the time and reason of its last change of state.
+
+| Tile | Numbers | From |
+| --- | --- | --- |
+| Login service | logins and refusals in the last hour | the increments of `choirbus_auth_logins_total`, also kept in a one-hour window in the service (about 30 lines) |
+| NATS | response time; agents reachable | what the console knows itself: the time its check of NATS takes (to be measured) and the agents of its fleet view that are not offline; "since when" means since the console has been connected |
+| Bridge | age of the oldest undelivered post; stuck homes | `choirbus_bridge_oldest_undelivered_seconds` and `choirbus_bridge_homes_stuck` |
+| Console | age of its data | the last delivery to the viewing session's reader (not recorded yet, about 5 lines) |
+
+"Posts waiting" and "since the last copy" are not numbers today. The first would be cheap to get from
+the consumer information the bridge already reads hourly (about 30 lines, no new right), the second a
+timestamp in `Reader.one` (about 10 lines); they are left out, since the two values above show the same
+fault. A count of people signed in does not exist either (`choirbus_console_sessions_open` counts
+sessions), so the console tile has none. The console judges its own readiness and pin itself and NATS
+by its own connection; it gets no right on NATS's own statistics, only a read right on the status
+records. A tile with no report also puts a grey mark on the Stats tab (the owner accepted the view
+with that mark on 2026-12-23, ask
+`n1:ai-agent-bus-dev:32972`; the rest of this decision is still proposed). The records need new NATS
+rights (section 8.3) and the tiles a line in "Console functions by role".
+
+**Alternatives:** the Prometheus client library (point 4); a token or TLS on every page (point 3); the
+console collecting and storing all numbers itself (a second monitoring system); `/healthz` probes alone
+(they were green on 2026-12-22).
+
+**Consequences:** an operator with Prometheus or VictoriaMetrics learns of a dead component without
+being told by users. The NATS pod gets a second container, the two Go services a second port. The
+counts of live agents and the block start empty after a restart of the login service, which runs as one
+instance. The exporter's metric names are to be checked against the pinned version when built.

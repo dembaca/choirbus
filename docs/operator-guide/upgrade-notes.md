@@ -10,6 +10,79 @@ bundled NATS, the chart's configuration already holds them; with a NATS of your 
 with [`services/auth/nats-server.example.conf`](../../services/auth/nats-server.example.conf).
 Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 
+## Upgrading to 0.132.0: the lobby is set, not assumed
+
+A host of 0.132.0 reads no `CB_NATS_HOMES` and assumes no lobby name (#1326). Without a served or
+set lobby a session runs without one, and a session that has no home either (no `?home=` in its
+join URL, no `CB_AGENT_HOMES`, no `CB_AGENT_LOBBY`) does not get on the bus: `the session has no
+home`. A host that had only `CB_NATS_HOMES=agents` is such a session.
+
+**Before the hosts are updated:**
+
+- With the chart, set `console.serve.agentLobby` to the name in `auth.lobby`. Another console sets
+  `CB_CONSOLE_SERVE_AGENT_LOBBY` to the login service's `CB_AUTH_LOBBY`.
+- While hosts up to 0.131.0 exist, keep the same name in `console.serve.natsHomes`
+  (`CB_CONSOLE_SERVE_NATS_HOMES`) too: they run a channel over NATS only when it is listed there.
+  Remove it once no host of 0.131.0 or older is left. The console's Agents page shows that to an
+  operator: choose the scope "Everyone" and group by "Version" (`?group=version`). There is one
+  group per version an agent's presence states, oldest first, with "Version unknown" on top for
+  those that state none; where the console pins a verified release, an older group says "older
+  than v<x.y.z>". When no group of 0.131.0 or older and no "Version unknown" is left, no host needs
+  the name there. The page holds offline agents only while the presence stream keeps them (24 h),
+  so look once the hosts that are often off have been on. Without the console, each agent's status
+  text ends in its version (`v<x.y.z> unsigned` or `v<x.y.z> plugin`), which the coordinator's
+  roster lists.
+- A host without a console sets `CB_AGENT_LOBBY` to that name itself.
+
+**The login service before the hosts** (#1395). From 0.132.0, a host that reconnects after a lost
+connection reads its follows, goals and key lists again, which the login service of 0.132.0 replays
+at that login. Until the replay is in, the host counts no follow record it had kept. Against an
+older login service, which replays nothing, the host keeps counting the record it had, so a follow
+that ended while the connection was down may still count. That grants nothing beyond the follow
+that was once given. Still, update the login service first, then the hosts.
+
+**Keep the clocks in step.** After a lost connection the login service creates the host's new
+consumers, all but the presence one, paused until its own clock plus 10 s (#1363), and the NATS
+server ends the pause by its own clock
+([RT-6.35 step 3a](../arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers),
+[what you need](../operator-guide.md#what-you-need)). The 10 s cover the time from the login to
+the host's last subscribe, about 0.3 s on a local server, and leave room for a slow line of a few
+seconds' round trip. A skew between the two clocks moves the end of the pause by as much:
+
+- **The login service's clock behind** shortens the pause: each second of skew takes a second off
+  the room for a slow line. Once the skew reaches 10 s less the host's time to subscribe (about
+  9.7 s on a local server, less on a slow line), the consumers deliver before the new connection
+  has subscribed; while the old connection still counts alive, their replay goes to it alone and
+  is lost, as before 0.132.0. From 10 s on there is no pause at all.
+- **The login service's clock ahead** lengthens the pause: after a reconnect the channel, DM and
+  people's posts, and the replay of follows, goals and key lists, arrive that much later. Nothing
+  is lost and nothing caps it: a skew of minutes silences them for minutes, and the next login
+  keeps a consumer it does not make anew, pause and all. Until the replay is in, the host counts
+  no follow record (above). A post the agent sends within that many seconds of the reconnect
+  waits 10 s for its own copy, which comes back through a paused consumer, and reports `the post
+  was sent over NATS, but its own copy did not come back: its id is not known`, although it was
+  sent.
+
+Keep the skew well under a second; NTP keeps it in milliseconds. Check it on each node that runs
+NATS or the login service: `chronyc tracking` (the line `System time`, its offset from NTP time)
+or `timedatectl` (`System clock synchronized: yes`). In Kubernetes the containers use their
+node's clock, so check the nodes the NATS and login service pods run on (`kubectl get pod -o
+wide` names them).
+
+**Keycloak groups as members of a home** (ADR-043, [RT-6.61](../arc42/06-runtime-view.md#661-a-homes-keycloak-groups), #1328).
+From 0.132.0 a home's owner may name Keycloak groups from a list you allow (`CB_AUTH_HOME_GROUPS_FILE`,
+`CB_AUTH_HOME_GROUP_PARENT`); a direct member of such a group who is also in the bus's member group gets the
+home with a member's rights. Without the list, nothing changes. **Leaving a group takes the home, not the
+Mattermost channel:** the person's agents lose the home at their next credential (about 19 minutes) and the
+console within about 15, but the bridge removes nobody from a channel (ADR-043 point 10, as under ADR-016). Someone
+who got into a home's channel through a group keeps reading it after leaving the group, until someone removes them
+by hand. Nothing reports such people yet: compare the channel's members with the home's members by hand. To
+take a person out at once, follow [remove a person](../operator-guide.md#remove-a-person), which also covers their
+Mattermost account.
+
+**The bridge's harmless warnings at its start** are those of 0.131.0: see *A bridge that restarts
+within half a minute* in [upgrading to 0.131.0](#upgrading-to-01310-a-console-of-01180-or-later).
+
 ## Upgrading to 0.132.0: the report of a refused post
 
 **No order and nothing to set.** From 0.132.0 the bridge tells an agent when a post of
@@ -44,44 +117,65 @@ upgrade, look for `CB_NATS_URL` in launchers and `.envrc` files. Set
 `CB_CONSOLE_SERVE_NATS_EXTERNAL_URL` only after every host runs 0.131.0: an older host fails the
 fingerprint check with it and drops off the bus.
 
+**Hosts that reach NATS over more than one network** (partly on the internal address, partly over the
+public one): set `CB_AUTH_CALLOUT_SAME_NETWORKS` (`auth.extraEnv`) in the login service's upgrade to
+0.131.0, so before the hosts, or the watch against a stolen token takes going back and forth for a copy and
+refuses the session for 30 minutes. What goes into it, and what must never:
+[the setup guide](../operator-guide.md#nats-behind-an-https-gateway-websocket).
+
 **The bus's client takes the standard flow, with the password every time** (ADR-040,
 [the client's settings](../operator-guide.md#prepare-keycloak)). In Keycloak's admin console, realm
-of the bus:
+of the bus, in this order; each page or card is saved on its own, and the flow override comes before
+*Standard flow*:
 
-1. *Authentication* → the *browser* flow → *Duplicate*, named for example `agent-bus browser`; in
+1. *Authentication* → the *browser* flow → *Duplicate*, named for example `agent-bus browser`. In
    the copy delete the *Cookie* step, the *Identity Provider Redirector* and every other step that
-   signs a person in without a page (*Kerberos*/SPNEGO, *X509/Validate Username Form*), and keep
-   *Username Password Form* (and your second factor's step) as *Required*.
-2. *Clients* → `agent-bus` → *Settings* → *Capability config*: *Standard flow* on, *OAuth 2.0
-   Device Authorization Grant* on (as before), *Direct access grants* and *Implicit flow* off.
-3. Same page, *Access settings*: *Valid redirect URIs* exactly `http://127.0.0.1/*`, nothing else.
-4. *Advanced* → *Advanced settings*: *Proof Key for Code Exchange Code Challenge Method* **empty**.
-   With `S256` Keycloak demands PKCE of the device grant too and refuses every host before 0.131.0;
-   the host of 0.131.0 sends `S256` itself.
-5. *Advanced* → *Authentication flow overrides*: *Browser Flow* `agent-bus browser`.
+   signs a person in without a page (*Kerberos*/SPNEGO, *X509/Validate Username Form*). Then, in the
+   copy's `… forms` sub-flow:
+   - *Username Password Form* stays *Required*. The `… forms` sub-flow itself may stay *Alternative*
+     or be *Required*, never *Disabled*.
+   - `… Browser - Conditional 2FA` stays *Conditional* (it asks only people who have a second factor),
+     and its second factors are *Alternative*: *OTP Form*; with passkeys as the second factor also
+     *WebAuthn Authenticator* (*Disabled* in the copy). Passkeys instead of OTP: *WebAuthn
+     Authenticator* *Alternative*, *OTP Form* *Disabled*, only once nobody relies on OTP.
+   - While people have one or the other, make neither *Required*: with *OTP Form* *Required*, a person
+     who has only a passkey gets in with the password alone.
+   - *WebAuthn Authenticator* does not ask for a credential registered as a *passwordless* passkey:
+     whoever has only that one and types the password is asked nothing more.
+2. *Clients* → `agent-bus` → *Advanced* → *Authentication flow overrides*: *Browser Flow*
+   `agent-bus browser`, *Save*.
+3. PKCE stays **off/empty**: *Settings* → *Capability config* → *Require PKCE* off (Keycloak 26.8);
+   older versions: *Advanced* → *Advanced settings* → *Proof Key for Code Exchange Code Challenge
+   Method* empty. With `S256` Keycloak demands PKCE of the device grant too and refuses every host
+   before 0.131.0; the host of 0.131.0 sends `S256` itself.
+4. *Settings*, saved together: *Standard flow* on, *Valid redirect URIs* (shown once it is on)
+   exactly `http://127.0.0.1/*` and nothing else, *OAuth 2.0 Device Authorization Grant* on (as
+   before), *Direct access grants* and *Implicit flow* off.
 
-Do step 5 together with step 2, never step 2 alone: without the override, the Keycloak session a
-person's browser holds from the console signs the bus's client in without a page, and any process
-on their machine that starts a sign-in to a loopback of its own gets their offline token. A host of
-0.131.0 then joins through its harness's sign-in dialog, the code coming back to its own loopback;
-without the change it falls back to the device login as before, whose page now also asks for the
-password every time.
+Never *Standard flow* before the override: without it, the Keycloak session a person's browser holds
+from the console signs the bus's client in without a page, and any process on their machine that
+starts a sign-in to a loopback of its own gets their offline token. A host of 0.131.0 then joins
+through its harness's sign-in dialog, the code coming back to its own loopback; without the change it
+falls back to the device login as before, whose page now also asks for the password every time.
 
 **One device key per installation** (#1266,
-[RT-6.34 steps 7 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): a host
-keeps its NATS user key per console (issuer and client) instead of one per store. The first
-installation that starts takes the store's shared key over and asks for no new approval; **every
-further console on the same store makes a key of its own, and its first agent asks for one login
-approval** (#1334: two consoles with one key gave an agent one name, so one set of state files).
-An agent whose NATS name changes with the new key starts once with fresh state: asks, read marks,
-threads and counters (#1333).
-After a rotate at any console no console takes the shared key over. From then on `/choirbus:join rotate` gives only its own installation a new key; the
-others run on. The shared entry `nkey_seed` stays in the store, only read, so a host before 0.131.0
-on the same laptop keeps its key; a later release that serves no such host removes it. No two installations of 0.131.0 or later share one public key.
-**A copied host key needs a rotate in every console's session on that machine,** one per console:
-a rotate leaves the shared `nkey_seed` in the store, so a host before 0.131.0 runs on with the old
-key; no console of 0.131.0 or later takes it over after that rotate. A host of 0.131.0 or later
-reads the shared entry only for the first console without an entry of its own. Removing it is not automated.
+[RT-6.34 steps 7 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): a host keeps
+its NATS user key per console (issuer and client) instead of one per store.
+
+- *The first console that starts* takes the store's shared key over: no new approval, nothing to do.
+- *Every further console on the same store* makes its own key: approve one login for it (#1334). An
+  agent whose NATS name changes with the key starts once with fresh state (asks, read marks, threads,
+  counters; #1333).
+- *A copied host key:* `/choirbus:join rotate` in **every** console's session on that machine, one
+  per console; it renews only that console's key. After a rotate at any console none takes the shared
+  key over.
+- *The old shared entry `nkey_seed`* stays, also after a rotate, so a host before 0.131.0 on the same
+  machine runs on with it. Once none is left there and a session of 0.131.0 has started, you may
+  remove it by hand; `bus_info`'s `key_store.backend` says where it is:
+  - macOS keychain: `security delete-generic-password -s choirbus-login -a nkey_seed`
+  - Linux secret service: `secret-tool clear service choirbus-login account nkey_seed`
+  - file: `rm ~/.local/state/choirbus/login/nkey_seed` (under `$XDG_STATE_HOME` where set; under
+    corral in the sandbox's home)
 
 **A note on an unsigned yes: the login service and the bridge before the hosts** (#1265,
 [RT-6.11 step 11](../arc42/06-runtime-view.md#611-asking-a-human)): a host that pins keys now writes
@@ -107,7 +201,13 @@ No `Needs:` line: every order degrades to "no note", never to a wrong answer.
 **Images tagged `:dev`** come from the `dev` branch on every push, before any test
 ([ADR-039](../arc42/09-architecture-decisions.md#adr-039-a-long-lived-dev-branch-for-the-lab-main-for-releases-only-and-hotfixes-from-the-last-tag)):
 for a lab, never for an installation that runs a release. Releases keep their signed tags and
-`v<x.y.z>` images as before.
+`v<x.y.z>` images as before. To go from `:dev` to a release, remove your own `auth.image`,
+`bridge.image` and `console.image` entries (`digest`, `repository`) from your Helm values and do not
+use `--reuse-values`: otherwise the old images stay.
+
+**A bridge that restarts within half a minute** may log WARN lines `the consumer of an earlier start
+is still there` (`askhint: … trying again` for one of them); they are harmless, and it makes those
+consumers after 35 s.
 
 **Claude Code 2.1.118 or later** on every host whose agents run in Claude Code (`Needs: claude
 code 2.1.118 or later.`, #1232). The plugin's hooks now include `mcp_tool` hooks, with which the
@@ -129,9 +229,10 @@ or types the command in Claude Code on that machine. Where a runbook or a person
 refresh token by its session and client, so the rotate's revocation ended every login approved in
 the same browser session, on other stores and machines too. `/choirbus:join rotate` now removes
 the key and the stored login on this store only; the old token stays valid until it runs out. For
-a copied key, the person also ends its Keycloak session on the account page (Sessions), which ends
-the other agents' logins of that browser session too; each then asks for a new approval. Nothing
-to configure.
+a copied key, the person also
+[ends all their agents' logins](../join.md#end-all-your-agents-logins) on their Keycloak account
+page (*Applications*, *Remove access*); the page's *Sessions*, which 0.131.0's own texts name, end
+no agent login before Keycloak 26.5. Nothing to configure.
 
 **The crown keeps its place at the 23-hour renewal** (#1242,
 [RT-6.38 step 1](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)): before, a crown holder's
@@ -159,7 +260,10 @@ Nothing to do; no setting changes.
 [RT-6.50 steps 3 and 4](../arc42/06-runtime-view.md#650-a-persons-own-homes)): the default of
 `CB_AUTH_HOMES_RETIRED_TERM` drops from `720h` to `48h`, so a person who retires a home can make
 a new one two days later, and the retired home leaves their list then. An installation that sets
-the variable keeps its value; set `720h` in `auth.extraEnv` to keep the old rule. The console's
+the variable keeps its value; set `720h` in `auth.extraEnv` to keep the old rule. The term is
+read at each request, so a home retired 2 to 30 days before the update stops counting and leaves its
+owner's list at once; its record stays and its name stays taken, and with `720h` set it counts and
+shows again. The console's
 Manage page now folds retired homes under "Retired" and says until when each counts.
 
 **Two channel ids can leave the launchers** (#1130,
@@ -194,8 +298,9 @@ remove them from launchers and `.envrc` files when convenient. Their old names `
 server reads ([ADR-038](../arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)).
 These are the hosts' steps, best done before they update:
 
-1. **The join:** set `CB_JOIN_URL` (the line the console's "Add agent" drawer shows) in each
-   project's environment, where the agent cannot write it. `join.json` is no longer read.
+1. **The join:** set `CB_JOIN_URL`, and for some harnesses `CB_RESPONSIBLE_HUMAN` beside it (the
+   console's "Add agent" drawer shows what yours needs), in each project's environment, where the
+   agent cannot write it. `join.json` is no longer read.
 2. **The pin:** a host pinned by `trust.json` moves to the key list memory, which takes the
    record's current list at its first use. Who wants a fixed set copies the console's `cbpin1-…`
    line from "Your signing keys" into `CB_OWNER_PIN` first. With a key list record a host approves

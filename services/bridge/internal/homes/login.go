@@ -31,6 +31,8 @@ type answer struct {
 	Channel string   `json:"channel"`
 	Owner   string   `json:"owner"`
 	Members []string `json:"members"`
+	// GroupsUnread: the home's Keycloak groups were not read in time (RT-6.61 step 7).
+	GroupsUnread bool `json:"groups_unread"`
 }
 
 func (l NATSLogin) ask(ctx context.Context, subject string, body any) (answer, error) {
@@ -81,13 +83,13 @@ func (l NATSLogin) report(ctx context.Context, home string, body map[string]any)
 }
 
 // People are the home's owner and members as anchors, each once.
-func (l NATSLogin) People(ctx context.Context, home string) ([]string, error) {
+func (l NATSLogin) People(ctx context.Context, home string) (PeopleAnswer, error) {
 	a, err := l.ask(ctx, membersSubject+home, map[string]any{})
 	if err != nil {
-		return nil, err
+		return PeopleAnswer{}, err
 	}
 	if a.Channel != home {
-		return nil, fmt.Errorf("%s: the answer is of another home", membersSubject+home)
+		return PeopleAnswer{}, fmt.Errorf("%s: the answer is of another home", membersSubject+home)
 	}
 	out := make([]string, 0, len(a.Members)+1)
 	seen := map[string]bool{}
@@ -97,5 +99,5 @@ func (l NATSLogin) People(ctx context.Context, home string) ([]string, error) {
 			out = append(out, anchor)
 		}
 	}
-	return out, nil
+	return PeopleAnswer{Anchors: out, GroupsUnread: a.GroupsUnread}, nil
 }

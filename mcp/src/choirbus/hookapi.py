@@ -111,7 +111,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, ctxhandover, denials, files, gate, hellocard, identity, joined, lease, life, model, owners, ownpost,
+    a2a, asks, attach, channel, ctxhandover, denials, files, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost,
     rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -782,6 +782,11 @@ async def me(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]
                  **({"state_key": key} if (key := session_file.state_key(uid)) != uid else {})}
 
 
+def _home_waits() -> int:
+    """1 while the event that the own home came or went waits in the inbox (RT-6.10 step 8)."""
+    return 1 if homeaccess.waiting() else 0
+
+
 async def pending(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """Unread mentions, DMs and posts for all agents (RT-6.2 step 1, unread.py),
     plus a stall event still to collect (RT-6.19); with detail=1 per channel,
@@ -790,7 +795,7 @@ async def pending(client: ChatPort, query: Mapping[str, str], body: Mapping[str,
     # A stall the server noticed waits in the inbox like a message (RT-6.19).
     waits = 1 if stall.waiting() else 0
     ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
-    result: dict[str, Any] = {"count": sum(r.waiting for r in rows) + waits + ctx_waits}
+    result: dict[str, Any] = {"count": sum(r.waiting for r in rows) + waits + ctx_waits + _home_waits()}
     if waits:
         result["stall"] = waits
     if ctx_waits:
@@ -820,7 +825,10 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
 
 def card_due(uid: str) -> str:
     """The reminder to announce while this session's card states no task (RT-6.14 step 1): the
-    card of this process's announce, else the one the session kept; '' once given."""
+    card of this process's announce, else the one the session kept; '' once given, and while the
+    home is away, where no HELLO can go (RT-6.10 step 8)."""
+    if lease.home_away():
+        return ""
     return hellocard.card_reminder(hellocard.CARD or ownpost.hello_card(uid))
 
 
@@ -863,8 +871,11 @@ async def _last(client: ChatPort, query: Mapping[str, str],
     server sent on its own is no post of the agent's (RT-6.19)."""
     uid = await _uid(client)
     rec = ownpost.read(uid)
+    away = bool(lease.home_away())  # no sign-off is due where none can be posted (RT-6.10 step 8)
     if rec.get("AT", "").isdigit() and rec.get("MSG"):
-        return int(rec["AT"]), rec["MSG"], ownpost.signed_off(rec["MSG"], rec)
+        return int(rec["AT"]), rec["MSG"], away or ownpost.signed_off(rec["MSG"], rec)
+    if away:
+        return 0, "", True
     for post in await client.channel_posts(await client.work_channel_id(), per_page=100):
         if post.user_id == uid and post.kind not in a2a.SERVER_OWN:
             message = a2a.strip_crown(post.message).replace("\n", " ").strip()
@@ -1036,11 +1047,10 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
     if not (since or limit).isdigit():
         raise BadRequest("since: epoch ms, limit: a count")
     uid = await _uid(client)
+    if not query.get("channel") and (away := lease.home_away()):  # RT-6.10 step 8: none to read
+        return 200, {"channel": client.work_channel_name, "posts": [], "why": away}
     cid = await _channel(client, query.get("channel", ""))
-    if since:
-        raw = await client.channel_posts(cid, since_ms=int(since))
-    else:
-        raw = await client.channel_posts(cid, per_page=max(1, min(int(limit), MAX_POSTS)))
+    raw = await _raw_posts(client, cid, since, limit)
     authors = {p.user_id for p in raw if p.user_id and p.intent == a2a.FYI}
     try:
         agents = await client.agents(authors) if authors else set()
@@ -1061,6 +1071,12 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
     # Which channel this is, for choirbus-poll.sh to say: as asked, else the work channel's name.
     return 200, {"channel": query.get("channel", "") or client.work_channel_name,
                  "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened) for p in raw]}
+
+
+async def _raw_posts(client: ChatPort, cid: str, since: str, limit: str) -> list[Post]:
+    if since:
+        return await client.channel_posts(cid, since_ms=int(since))
+    return await client.channel_posts(cid, per_page=max(1, min(int(limit), MAX_POSTS)))
 
 
 async def _joined_open(client: ChatPort, raw: Sequence[Post], agents: set[str]) -> set[str]:
@@ -1487,7 +1503,7 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
     asked, by_bus, push, ask_answer = (_flag(query, n) for n in ("signoff_asked", "by_bus", "push", "unanswered"))
     if int(drains) < turnend.MAX_DRAIN:
         rows = await counted(client)
-        count = sum(r.waiting for r in rows) + (1 if stall.waiting() else 0)  # as /v1/pending
+        count = sum(r.waiting for r in rows) + (1 if stall.waiting() else 0) + _home_waits()  # as /v1/pending
         if count > 0:
             return 200, turnend.drain(count, await unread.detail(client, rows) if rows else [])
     at, message, signed_off = await _last(client, query, body)
@@ -1510,6 +1526,7 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
 # with the own latest post they were read at: an idle session's wake checks
 # read them again only once the agent posted or OWN_TTL_SEC passed.
 OWN_TTL_SEC = 300
+REASON_MAX = 600  # of a reason shown to the person: two long home names fit (natsbus.home_no_chat_text)
 _own_cache: dict[tuple[int, str], tuple[str, float, list[dict[str, Any]]]] = {}
 
 
@@ -1557,7 +1574,7 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     _, message, _ = await _last(client, query, body)
     if (until is not None and until <= time.time()) or not turnend.listens(message, project=_project(client)):
         return 200, turnend.no_wake()
-    count = sum(r.waiting for r in await counted(client))
+    count = sum(r.waiting for r in await counted(client)) + _home_waits()
     waits = 1 if stall.waiting() else 0  # a stall event for the coordinator (RT-6.19)
     ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
     if count > 0:
@@ -1610,11 +1627,11 @@ async def instructions(client: ChatPort, query: Mapping[str, str], body: Mapping
 
 def start_notes() -> list[str]:
     """What a session's start line says besides the login (#261): every unknown `CB_` name
-    and why no NATS login starts; that the served settings keep the bus off (RT-6.48).
+    and that the served settings keep the bus off (RT-6.48).
     Names, never values."""
-    from . import config, hostsettings, lease, trust
+    from . import config, hostsettings, trust
 
-    return [*config.unknown_names(), *([n] if (n := lease.left_out_note()) else []),
+    return [*config.unknown_names(),
             *([n] if (n := hostsettings.note()) else []), *hostsettings.notices(),
             *([n] if (n := trust.note()) else []),
             *([n] if (n := startstage.note()) else [])]
@@ -1746,7 +1763,7 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
 async def _bus_line(server: Any, *, joining: bool = False) -> dict[str, Any]:
     """Whether the session is on the bus, for the line `/choirbus:join` starts with (the login's
     `reason` says only what the token is, not whether the session is connected): `on_bus`, the
-    home and the NATS name, else `reason`, and `joining` when this join brought back a session
+    home and the NATS name, else `reason` (on the bus too while its home is not granted), and `joining` when this join brought back a session
     that had left (RT-6.59 step 4: its bus starts in the background, so it is not on yet). Read
     from `bus_info`'s own answer; never fails."""
     try:
@@ -1756,7 +1773,8 @@ async def _bus_line(server: Any, *, joining: bool = False) -> dict[str, Any]:
     on = bool(got.get("on_bus"))
     return {"on_bus": on, **({"home": got["home"]} if on and got.get("home") else {}),
             **({"name": got["nats_name"]} if on and got.get("nats_name") else {}),
-            **({"reason": str(got.get("reason", ""))[:300]} if not on else {}),
+            # on the bus with a reason: only without its home (RT-6.10 step 8)
+            **({"reason": str(got.get("reason", ""))[:REASON_MAX]} if not on or got.get("reason") else {}),
             **({"joining": True} if joining and not on else {})}
 
 

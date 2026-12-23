@@ -60,11 +60,12 @@ from nats.aio.client import Client as NatsClient
 import hmac
 
 from choirbus import natsbus
-from choirbus.natsbus import NO_OWNER, parse_ack
+from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, goals, groups, notices, prompts, trustsend
+from . import answers, askcards, config, early, goals, groups, notices, prompts, trustsend
 from .auth import Refused, Tokens
+from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet
 from .stats_view import StatsBook
 
@@ -109,7 +110,6 @@ CREDENTIAL_SEC = 900.0     # a person's credential, when no record told its exp
 MEMBER_FIRST_SEC = 120.0   # a member's reader refused before its first record: retried this long
 RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
-SEEN_MAX = 512             # deliveries remembered to drop a renewal's repeats
 SEEN_ALL_BURST = 10        # "Seen all": the login service takes 10 of an owner's confirmations at once,
 SEEN_ALL_GAP_SEC = 1.1     # then 1 a second (RT-6.34); the rest of the list goes at this gap
 CONFIRM_WAIT_SEC = 5.0     # "Seen": how long the route waits for the confirmed record
@@ -184,14 +184,6 @@ def login_of(public_key: str) -> str:
     return public_key.lower()
 
 
-def consumer_of(reply: str | None) -> str:
-    """The consumer named in a JetStream delivery's reply subject, or ''."""
-    t = (reply or "").split(".")
-    if t[:2] != ["$JS", "ACK"] or len(t) not in (9, 11, 12):
-        return ""
-    return t[3 if len(t) == 9 else 5]
-
-
 def _int(value: object) -> bool:
     return type(value) is int          # not a bool, not a float
 
@@ -248,75 +240,6 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
             and iat < exp <= iat + RECORD_SPAN_MAX_SEC and _until_ok(doc, iat, exp)):
         return None
     return OwnRecord(name, anchor, exp, until, iat)
-
-
-class Dedupe:
-    """One consumer's deliveries across a renewal's overlap: its name pinned
-    at the first delivery (others are dropped), and a delivery already read
-    on the other connection dropped the second time. A consumer made anew
-    (the login service does that for a new agent, #1329) counts from 1 again,
-    often over the same stream sequences: on one connection the consumer
-    sequence only rises, so a step back there is the new consumer's start. A
-    run counts the consumers seen; the memory of what was read is the
-    current run's, and what a connection still gets from an older run (its
-    old consumer's tail) is dropped."""
-
-    def __init__(self) -> None:
-        self.consumer = ""
-        self._seen: deque[tuple[int, int]] = deque(maxlen=SEEN_MAX)
-        self._seen_set: set[tuple[int, int]] = set()
-        self._last_cseq = 0
-        self._run = 0
-        self._on: dict[int, tuple[int, int]] = {}   # per connection: its run and last consumer sequence
-
-    def join(self, conn: int) -> None:
-        """A connection is about to subscribe: what it gets follows what was read."""
-        self._on.pop(conn, None)
-        self._on[conn] = (self._run, self._last_cseq)
-        if len(self._on) > 8:                       # the oldest connections are long closed
-            del self._on[next(iter(self._on))]
-
-    def _run_of(self, conn: int, cseq: int) -> int:
-        """The run a delivery on `conn` belongs to: a step back there starts the next."""
-        run, last = self._on.get(conn, (self._run, 0))
-        if cseq <= last:
-            run += 1
-        self._on[conn] = (run, cseq)
-        return run
-
-    def take(self, reply: str | None, conn: int = 0) -> str:
-        """The consumer's name for a delivery to read, '' to drop it. `conn`
-        names the connection it came on (any int that differs per connection)."""
-        consumer = consumer_of(reply)
-        ack = parse_ack(reply)
-        if not consumer or ack is None:
-            return ""
-        self.consumer = self.consumer or consumer
-        if consumer != self.consumer:
-            return ""
-        run = self._run_of(conn, ack.consumer_seq)
-        if run < self._run:
-            return ""                               # the tail of an older consumer
-        if run > self._run:
-            self._start(run)
-        key = (ack.consumer_seq, ack.stream_seq)
-        if key in self._seen_set:
-            return ""                               # the other connection's copy
-        self._remember(key)
-        return consumer
-
-    def _start(self, run: int) -> None:
-        """A consumer made anew: what was read is forgotten."""
-        self._run = run
-        self._seen.clear()
-        self._seen_set.clear()
-
-    def _remember(self, key: tuple[int, int]) -> None:
-        if len(self._seen) == self._seen.maxlen:
-            self._seen_set.discard(self._seen[0])
-        self._seen.append(key)
-        self._seen_set.add(key)
-        self._last_cseq = key[0]
 
 
 class View:
@@ -753,8 +676,8 @@ class _Publisher:
         self._key: Any = nkeys.from_seed(
             nkeys.encode_seed(os.urandom(32), nkeys.PREFIX_BYTE_USER))
         self.public_key: str = self._key.public_key.decode()
-        # publishes NATS refused, as (sequence, subject): an answer's own is told by them
-        self._denials: deque[tuple[int, str]] = deque(maxlen=DENIALS_MAX)
+        # publishes NATS refused, as (sequence, connection, subject): an answer's own is told by them
+        self._denials: deque[tuple[int, int | None, str]] = deque(maxlen=DENIALS_MAX)
         self._optional_said: set[str] = set()
         self._denial_seq = 0
         # one answer at a time: no other answer's refusal is read as this one's
@@ -773,7 +696,7 @@ class _Publisher:
             return base64.b64encode(key.sign(nonce.encode()))
 
         async def error(exc: Exception) -> None:
-            self._note_error(str(exc))
+            self._note_error(str(exc), nc)
             if not self._optional_denied(str(exc)):
                 log.warning("console: NATS %s", connect_reason(exc))
 
@@ -811,27 +734,48 @@ class _Publisher:
                      m.group(1))
         return True
 
-    def _note_error(self, text: str) -> None:
+    def _note_error(self, text: str, conn: object = None) -> None:
         """A publish NATS refused (its -ERR, which nats-py hands to the error callback
         before the flush's PONG, #628): kept with a sequence number, the subject "" when
-        the text names none it can be read from."""
+        the text names none it can be read from; `conn` the connection it came on, since during
+        a renewal's overlap a late refusal of the old one must not be read as the new one's."""
         low = text.lower()
         if "permissions violation" not in low or "publish" not in low:
             return
         m = _PUB_DENIED.search(low)
         self._denial_seq += 1
-        self._denials.append((self._denial_seq, m.group(1) if m else ""))
+        self._denials.append((self._denial_seq, None if conn is None else id(conn),
+                              m.group(1) if m else ""))
 
-    def _refusal(self, mark: int, subject: str) -> str:
-        """What NATS said of the publishes since `mark`: "refused" (this subject),
+    def _refusal(self, mark: int, subject: str, conn: object) -> str:
+        """What NATS said of the publishes on `conn` since `mark`: "refused" (this subject),
         "unclear" (a refusal whose subject cannot be read, or more than were kept), or ""."""
         if self._denial_seq - mark > DENIALS_MAX:
             return "unclear"
-        seen = [s for n, s in self._denials if n > mark]
+        seen = [s for n, c, s in self._denials if n > mark and c in (None, id(conn))]
         # nats-py lower-cases the server's -ERR text, so the subject is compared lower-cased
         if subject.lower() in seen:
             return "refused"
         return "unclear" if "" in seen else ""
+
+    async def _publish(self, nc: Conn, subject: str, body: Callable[[], bytes],
+                       who: str, what: str) -> str:
+        """Publish `what` on `nc` and hear what NATS says of it (there is no ack): ``sent``;
+        ``refused`` when NATS refused that subject; ``unavailable`` when the publish or a flush
+        failed, data was still pending, or a refusal cannot be told apart. The caller holds
+        ``_answering``."""
+        mark = self._denial_seq
+        try:
+            await nc.publish(subject, body())
+            left = await self._flush_out(nc)
+        except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
+            log.warning("console: %s: %s was not sent (%s)", who, what, connect_reason(exc))
+            return "unavailable"
+        said = "unclear" if left else self._refusal(mark, subject, nc)
+        if said:
+            log.warning("console: %s: NATS refused %s on %s (%s)", who, what, subject, said)
+            return "refused" if said == "refused" else "unavailable"
+        return "sent"
 
     @staticmethod
     async def _flush_out(nc: Conn) -> bool:
@@ -873,28 +817,18 @@ class SendOnly(_Publisher):
             return None
 
         async with self._answering:
-            mark = self._denial_seq
             try:
                 nc = await self.dial(access, lost)
             except Exception as exc:  # noqa: BLE001 - told apart below
                 log.warning("console: trust send: no connection (%s)", connect_reason(exc))
                 return "refused" if "authorization" in str(exc).lower() else "unavailable"
             try:
-                await nc.publish(subject, req.envelope)
-                left = await self._flush_out(nc)
-            except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
-                log.warning("console: trust send: the object was not sent (%s)", connect_reason(exc))
-                return "unavailable"
+                return await self._publish(nc, subject, lambda: req.envelope, "trust send", "the object")
             finally:
                 try:
                     await asyncio.wait_for(asyncio.shield(nc.close()), 2)
                 except BaseException:  # noqa: BLE001 - closing is best effort
                     pass
-            said = "unclear" if left else self._refusal(mark, subject)
-        if said:
-            log.warning("console: NATS refused the trust object on %s (%s)", subject, said)
-            return "refused" if said == "refused" else "unavailable"
-        return "sent"
 
 
 class PersonReader(_Publisher):
@@ -905,7 +839,8 @@ class PersonReader(_Publisher):
 
     def __init__(self, settings: config.Settings, tokens: Tokens, renew: Renew,
                  view: View, until: float, on_end: Callable[[], None],
-                 renew_sec: float = RENEW_SEC, member: bool = False) -> None:
+                 renew_sec: float = RENEW_SEC, member: bool = False,
+                 early_limits: early.Limits | None = None) -> None:
         super().__init__(settings)
         self.member = member
         self.connect_name = MEMBER_READ_KIND if member else None
@@ -936,6 +871,10 @@ class PersonReader(_Publisher):
         self.credential_iat: int | None = None   # the record's iat: a credential shorter than a full life is capped
         self._record = asyncio.Event()
         self._issued = asyncio.Event()          # the current connection's own record came
+        # renewals before their time, for a home the credential misses (#1349); the limits are
+        # the process's, shared by all sessions
+        self.early = early.Trigger(early_limits or early.Limits(),
+                                   lambda: view.fleet.answer_homes(self.anchor))
         self.state = "connecting"
         self.connects = 0
         self._nc: Conn | None = None
@@ -961,6 +900,7 @@ class PersonReader(_Publisher):
     def stop(self) -> None:
         """Logout or the session's end: close and drop key and tokens."""
         self._stopped = True
+        self.early.stop()
         self._wipe()
         if self._task is not None and not self._task.done():
             self._task.cancel()
@@ -998,6 +938,7 @@ class PersonReader(_Publisher):
             log.info("console: login %.10s… reading ends: %s", self.login, exc)
         finally:
             # the wipe first: a cancel during the close cannot skip it
+            self.early.stop()
             self._wipe()
             if not ended:
                 self.state = "ended"
@@ -1031,6 +972,7 @@ class PersonReader(_Publisher):
                     closed.set_result(None)
 
             self._issued.clear()
+            dial = self.early.dialing()
             dialed = time.time()
             try:
                 nc = await self.dial(access, lost)
@@ -1063,6 +1005,7 @@ class PersonReader(_Publisher):
                 # connection closes; repeats are dropped in _presence
                 await self._subscribe(nc)
             except asyncio.CancelledError:
+                await early.close(old)
                 raise
             except Exception as exc:  # noqa: BLE001
                 log.warning("console: login %.10s…: subscribe failed (%s)",
@@ -1072,8 +1015,7 @@ class PersonReader(_Publisher):
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, BACKOFF_MAX_SEC)
                 continue
-            if old is not None and not old.is_closed:
-                await old.close()
+            await early.retire(old, self._answering)
             backoff = 1.0
             self.connects += 1
             self.view.count("bus_connect")
@@ -1081,10 +1023,10 @@ class PersonReader(_Publisher):
                 self.state = "reading"
             else:
                 self.state = "waiting: for the login's own record"
-            await self._hold(closed, dialed)
+            await self._hold(closed, dialed, dial)
 
-    async def _hold(self, closed: "asyncio.Future[None]", dialed: float) -> None:
-        """Hold one connection until its renewal or its end. When it renews comes from
+    async def _hold(self, closed: "asyncio.Future[None]", dialed: float, dial: int) -> None:
+        """Hold one connection until its renewal, early or in its time, or its end. When it renews comes from
         this connection's own record (``_renew_after``), awaited up to RECORD_WAIT_SEC;
         without it, every ``renew_sec``."""
         wait = max(0.0, min(self.renew_sec, self.until - dialed))
@@ -1108,14 +1050,12 @@ class PersonReader(_Publisher):
                               f" after {RECORD_WAIT_SEC:.0f} s")
         if self._issued.is_set():
             wait = min(wait, self._renew_after(dialed))
+            self.early.ready(dial)
         # from the connect, as _renew_after counts: a capped credential renews at its exp
         rest = max(0.0, wait - (time.time() - dialed))
-        try:
-            await asyncio.wait_for(asyncio.shield(closed), rest)
+        if await self.early.hold(closed, rest):
             self.state = "waiting: reconnecting"
             log.info("console: login %.10s…: connection ended; again", self.login)
-        except asyncio.TimeoutError:
-            pass   # the renewal: a fresh token, the same key
 
     def _capped(self) -> bool:
         """The last record's credential ends with its answer right and was cut short of a
@@ -1194,6 +1134,7 @@ class PersonReader(_Publisher):
                     log.warning("console: login %.10s…: an unreadable own record", login)
                 else:
                     self.name, self.anchor, self.credential_exp, self.answer_until, self.credential_iat = record
+                    self.early.issued(record.iat, record.exp)
                     self._record.set()
                     self._issued.set()
                     if self.state.startswith("waiting: no record") or \
@@ -1203,6 +1144,7 @@ class PersonReader(_Publisher):
             if view.fleet.on_delivery(msg.subject, msg.data, msg.reply,
                                       settings.presence_stream, consumer):
                 view.fire()
+            self.early.delivered(view.fleet.delivered_home(msg.subject, self.anchor))
 
         async def stats(msg: Any) -> None:
             consumer = self._stats.take(msg.reply, conn)
@@ -1284,27 +1226,19 @@ class PersonReader(_Publisher):
         home, or the 10 minutes after the login are over); ``unavailable`` with no live
         connection or no record, a failed publish or flush, or a refusal that cannot be told
         apart. There is no ack: whether the host takes the object is its own word."""
-        nc = self._nc
         anchor = self.anchor or ""
-        if (nc is None or nc.is_closed or anchor == NO_OWNER
-                or not notices.TOKEN_RE.fullmatch(anchor)):
+        if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
             return "unavailable"
         subject = trustsend.subject(self.settings.trust_subject, req, anchor)
+        return await self._send(subject, lambda: req.envelope, "the trust object")
+
+    async def _send(self, subject: str, body: Callable[[], bytes], what: str) -> str:
+        """``_publish`` on the connection in use, one send at a time per login."""
         async with self._answering:
-            mark = self._denial_seq
-            try:
-                await nc.publish(subject, req.envelope)
-                left = await self._flush_out(nc)
-            except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
-                log.warning("console: login %.10s…: the trust object was not sent (%s)",
-                            self.login, connect_reason(exc))
+            nc = self._nc   # read here: a renewal may have replaced it while this one waited
+            if nc is None or nc.is_closed:
                 return "unavailable"
-            said = "unclear" if left else self._refusal(mark, subject)
-        if said:
-            log.warning("console: login %.10s…: NATS refused the trust object on %s (%s)",
-                        self.login, subject, said)
-            return "refused" if said == "refused" else "unavailable"
-        return "sent"
+            return await self._publish(nc, subject, body, f"login {self.login[:10]}…", what)
 
     async def answer(self, req: answers.Request, name: str) -> str:
         """Publish the operator's answer (RT-6.43 step 14, RT-6.11 step 8) on
@@ -1315,25 +1249,21 @@ class PersonReader(_Publisher):
         refusal NATS reports before the flush returns; ``unavailable`` with no live
         connection or no record yet, when the publish or flush fails, when the answer is
         still pending after the flushes, or when a refusal came that cannot be told apart.
-        One answer at a time per login. Only ``sent`` may have reached an agent."""
-        nc = self._nc
+        One answer at a time per login. Only ``sent`` may have reached an agent.
+
+        A refused answer goes out once more when an early renewal brings a newer credential
+        (#1349, ``early.Trigger.renew_for``): only then, since NATS delivered nothing of a publish it
+        refused; after any other outcome the first may have arrived."""
         anchor = self.anchor or ""
-        if (nc is None or nc.is_closed or anchor == NO_OWNER
-                or not notices.TOKEN_RE.fullmatch(anchor)):
+        if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
             return "unavailable"
         subject = f"{self.settings.bus_subject}.ans.{req.home}.{anchor}"
-        async with self._answering:
-            mark = self._denial_seq
-            try:
-                await nc.publish(subject, answers.body(req, name))
-                left = await self._flush_out(nc)
-            except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
-                log.warning("console: login %.10s…: the answer was not sent (%s)",
-                            self.login, connect_reason(exc))
-                return "unavailable"
-            said = "unclear" if left else self._refusal(mark, subject)
-        if said:
-            log.warning("console: login %.10s…: NATS refused the answer on %s (%s)",
-                        self.login, subject, said)
-            return "refused" if said == "refused" else "unavailable"
-        return "sent"
+
+        def body() -> bytes:
+            return answers.body(req, name)
+
+        since = self.early.standing
+        out = await self._send(subject, body, "the answer")
+        if out == "refused" and await self.early.renew_for(req.home, since):
+            out = await self._send(subject, body, "the answer")
+        return out
