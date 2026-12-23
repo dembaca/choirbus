@@ -407,7 +407,8 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
     meta["from_agent"] = "true" if item.get("from_agent") else "false"
     for key in ("trusted_human", "ask", "emoji", "answer", "to", "intent", "departed",
                 "not_here", "owner", "root_from_trusted_human", "advice", "mandated",
-                "mandated_by", "followed", "followed_by", "choice", "chosen", "via", "to_me", "from", "why",  # to_me, from, why: crown_moved
+                "mandated_by", "followed", "followed_by", "follow_pending", "not_followed",  # RT-6.54 step 4a
+                "choice", "chosen", "via", "to_me", "from", "why",  # to_me, from, why: crown_moved
                 "ctx", "candidate",  # crown_ctx (RT-6.6 step 16)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
