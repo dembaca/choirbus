@@ -99,8 +99,8 @@ not hold for someone who can change the host's files (see [the end of this guide
   ([the owner's key at the host](../arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
 - **When a user has signed a setting that says for which approvals their chat 👍 is enough, then** the agent's choirbus
   server lets it count for these, in the homes and until the day the setting names, and for nobody else's 👍. The ask itself
-  says so. The hosts can do this from 0.132.0; the console has no page to sign the setting yet, so until then every approval
-  needs the signature ([an ask whose unsigned approval is enough](../arc42/06-runtime-view.md#611-asking-a-human)).
+  says so. From 0.132.0 the user signs the setting on the console's Manage page; until they do, every approval needs the
+  signature ([an ask whose unsigned approval is enough](../arc42/06-runtime-view.md#611-asking-a-human)).
 - A *host* ask needs a fresh passkey tap each time. An *effect* ask needs one tap every 8 hours, then a click.
   Questions and a plain no still need no signature.
 - On a pinned host, a yes in the chat no longer allows your coding tool's permission prompt: you allow it at the

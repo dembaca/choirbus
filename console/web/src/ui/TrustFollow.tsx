@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
+import type { MemberParts } from "./ApprovalsHome"
 import type { ConsoleApi, KeysView, MemberHome, MyAgent, Operator } from "../api/types"
 import { followEnvelope } from "../trust/build"
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
@@ -226,7 +227,7 @@ export function agentsText(agents: readonly MyAgent[] | null | undefined, home: 
     + `${of(known.filter((a) => a.follows).length)} following the crown.`
 }
 
-export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent }: {
+export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent, approvals }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
   /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
   agents?: readonly MyAgent[] | null
@@ -234,10 +235,12 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
   open?: string
   /** Opens the "Add an agent" drawer with this home (RT-6.50 step 11). */
   onAddAgent?: (home: string) => void
+  /** A live row's signed approvals. */
+  approvals?: (home: string) => MemberParts
 }) {
   // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
   // before it would show "requests only" with the switch off, one click from signing an end by mistake
-  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} />
+  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} approvals={approvals} />
 }
 
 /** The row's "Add agent": none for a retired home or where the page cannot open the drawer. */
@@ -246,9 +249,58 @@ function AddHere({ home, onAddAgent }: { home: MemberHome; onAddAgent?: (home: s
   return <button type="button" aria-label={`Add agent to ${home.name}`} onClick={() => { onAddAgent(home.name) }}>Add agent</button>
 }
 
-function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent }: {
+/** What the page puts below a row's line: nothing for a retired home, where no agent runs any more. */
+const NO_PARTS: MemberParts = { cell: null, edit: null, section: null }
+
+function liveParts(home: MemberHome, approvals?: (home: string) => MemberParts): MemberParts {
+  return (home.state === "retired" ? undefined : approvals?.(home.name)) ?? NO_PARTS
+}
+
+/** The row's first column: the home, its owner and, where this page can sign, what it follows. */
+function MemberName({ m, owner, follow }: { m: MemberHome; owner: string; follow: string | null }) {
+  return (
+    <div className="home-row__id">
+      <span className="home__name">{m.name}</span>
+      <span className="home-row__sub">
+        <span>Owner {owner}</span>
+        {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
+        {follow && <span>{follow}</span>}
+      </span>
+    </div>
+  )
+}
+
+/** A home of another person, laid out like an own one: the cell of its signed approvals in the row, its
+ * settings under it. `signer` is null where nothing can be signed: no follow line, no "Crown". */
+function MemberRow({ m, owner, now, signer, stated, parts, saved, open, onToggle, onAddAgent, onSaved }: {
+  m: MemberHome; owner: string; now: number; signer: { api: ConsoleApi; anchor: string } | null
+  stated: string | null; parts: MemberParts; saved?: SavedFollow; open: boolean
+  onToggle: () => void; onAddAgent?: (home: string) => void; onSaved: (s: SavedFollow) => void
+}) {
+  return (
+    <li className={`home-row${open ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
+      <div className="home-row__main">
+        <MemberName m={m} owner={owner} follow={signer && followText(saved, m.owner_anchor, now)} />
+        {parts.cell}
+        <div className="home-row__acts">
+          <AddHere home={m} onAddAgent={onAddAgent} />
+          {signer && <button type="button" aria-expanded={open} aria-label={`Follow settings of ${m.name}`} onClick={onToggle}>Crown</button>}
+          {parts.edit}
+        </div>
+      </div>
+      {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
+      {parts.section}
+      {signer && open && (
+        <FollowForm api={signer.api} anchor={signer.anchor} home={m} ownerName={owner} saved={saved} onSaved={onSaved} />
+      )}
+    </li>
+  )
+}
+
+function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, approvals }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
+  approvals?: (home: string) => MemberParts
 }) {
   const anchor = me?.anchor ?? ""
   const [open, setOpen] = useState<string | null>(first ?? null)
@@ -281,30 +333,12 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent }
       })}
       {can && <p className="homes-note homes-card__note">{FOLLOW_NOTE}</p>}
       <ul className="homes-list">
-        {member.map((m) => {
-          const owner = names[m.owner] ?? "unknown"
-          const stated = can ? agentsText(agents, m.name) : null
-          return (
-            <li key={m.name} className={`home-row${open === m.name ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
-              <div className="home-row__main">
-                <span className="homes-row__name">{m.name}</span>
-                <span className="homes-row__meta">
-                  <span className="homes-note">Owner {owner}</span>
-                  {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
-                  {can && <span className="homes-note">{followText(saved[m.name], m.owner_anchor, sec)}</span>}
-                  <AddHere home={m} onAddAgent={onAddAgent} />
-                  {can && <button type="button" aria-expanded={open === m.name} aria-label={`Follow settings of ${m.name}`}
-                    onClick={() => { setOpen(open === m.name ? null : m.name) }}>Crown</button>}
-                </span>
-              </div>
-              {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
-              {can && open === m.name && (
-                <FollowForm api={api} anchor={anchor} home={m} ownerName={owner} saved={saved[m.name]}
-                  onSaved={(s) => { setSaved((was) => ({ ...was, [m.name]: s })) }} />
-              )}
-            </li>
-          )
-        })}
+        {member.map((m) => (
+          <MemberRow key={m.name} m={m} owner={names[m.owner] ?? "unknown"} now={sec} signer={can ? { api, anchor } : null}
+            stated={can ? agentsText(agents, m.name) : null} parts={liveParts(m, approvals)} saved={saved[m.name]}
+            open={open === m.name} onToggle={() => { setOpen(open === m.name ? null : m.name) }} onAddAgent={onAddAgent}
+            onSaved={(s) => { setSaved((was) => ({ ...was, [m.name]: s })) }} />
+        ))}
       </ul>
     </section>
   )
