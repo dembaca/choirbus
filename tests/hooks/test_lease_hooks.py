@@ -9,7 +9,7 @@ import os
 import time
 
 import pytest
-from conftest import ME, TEAM, hook_api, presence_of
+from hook_rig import ME, TEAM, hook_api, presence_of
 from choirbus import lease
 
 STATUS = "cli/choirbus-status.sh"

@@ -252,7 +252,8 @@ login's error. The bridge's two buckets have their own configuration
 `<prompt>.<owner>.<agent>~<request id>~<part>` (the whole text of an open permission prompt, from the bridge to the
 owner's console logins), and a second body kind, `verdict`, on `<bus>.ans.<home>.<anchor>`. The bridge writes the
 first and skips the second ([RT-6.13 step 10](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
-dormant until it announces piece 14; its existing `pub <prompt>.*.*` covers the subject. Neither needs a new right,
+dormant until it announces piece 14; since 0.132.0 the console's server reads the first and publishes the second
+([RT-6.43 step 15](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)), no host takes it yet; its existing `pub <prompt>.*.*` covers the subject. Neither needs a new right,
 stream or limit: [the signed permission verdict (the amendment of 2026-12-23 to
 ADR-022)](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds).
 
@@ -352,7 +353,9 @@ route updates this table.
 | Logins waiting for the person, and where they end their own agents' logins (`/v1/join-pending`) | own | own | no more than their group |
 | Agents and its graph (`/v1/fleet`, `/v1/groups`, `/v1/graph`) | own sphere | all the login may read | no more than their group |
 | Asks and Progress (`/v1/asks`, `/v1/goals`, `/v1/prompts`) | own sphere | all the login may read | no more than their group |
+| Answer a permission prompt: a yes signed with a passkey, or a no (`/v1/prompts/answer`, since 0.132.0) | prompts of their own agents, where their login has the right | prompts of their own agents, where their login has the right | no more than their group |
 | Theft notices and their "Seen" (`/v1/notices`) | own | own | no more than their group |
+| Allow (with a passkey) or deny a permission prompt on the Asks page (`/v1/prompts/answer`, 0.132.0) | own agents' prompts | own agents' prompts | no more than their group |
 | Answer an ask, signed with a passkey where one is registered (`/v1/asks/answer`) | asks they may answer, in homes of their sphere where their login has the right | asks they may answer | no more than their group |
 | Threads and "Chat with agent" (`/v1/threads/…`) | no | yes | no more than their group |
 | Stats (`/v1/stats`, `/v1/agent-stats`) | no | yes | no more than their group |
