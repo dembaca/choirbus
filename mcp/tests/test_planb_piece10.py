@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from typing import Any
 
@@ -120,6 +121,22 @@ async def test_on_the_prompt_goes_to_the_bridge_and_mattermost_is_not_called(wor
     assert pending is not None and pending.post_id == PROMPT and pending.to == "dembaca"
     assert world.inner.mm_calls == []
     assert ("dm posted", "abcde", "over the bridge") in world.notes
+
+
+async def test_a_path_on_a_dead_mount_delays_the_prompt_by_the_deadline_alone(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 2: the look at the path hangs; the DM goes out, every value but the path as its size."""
+    release = threading.Event()
+    monkeypatch.setattr(permission, "_checks", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(permission, "_resolved", lambda path: str(release.wait(30)))
+    monkeypatch.setattr(permission, "CHECK_SEC", 0.1)
+    try:
+        await asyncio.wait_for(server._permission_request(REQUEST | {
+            "tool_name": "mcp__fs__write", "input_preview": '{"path": "/mnt/dead/a", "mode": "add"}'}), 5)
+    finally:
+        release.set()
+    (req,) = world.ops("prompt")
+    assert '{"path": "/mnt/dead/a", "mode": "‹3 chars›"}' in req["text"]
 
 
 async def test_on_without_the_bridges_signal_for_piece_10_the_prompt_stays_in_the_terminal(

@@ -4873,7 +4873,8 @@ async def _permission_over_nats(port: Any, params: dict[str, Any], rid: str, too
         permission.note("not relayed", rid, tool, "responsible human not attested")
         return
     anchor, name = target
-    text = permission.prompt(params, pinned=trust.pinned())
+    credential = await permission.credential_prompt(params)
+    text = permission.prompt(params, pinned=trust.pinned(), credential=credential)
     stats.record("post", chars=len(text), w="other")
     post_id = await port.permission_prompt(rid, anchor, name, text)
     _relay.add(rid, post_id, tool, to=anchor, name=name)

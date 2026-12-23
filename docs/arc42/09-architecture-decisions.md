@@ -1641,7 +1641,8 @@ only at first; it answers asks since 0.111.0 and writes a home's settings since 
 part by ADR-028 (the console's address from a join URL, the fingerprint from DNS) and ADR-032 (no Mattermost: its
 names ignored, the bridge writes the prompt record). A member's own view is ADR-035, the remark in an ask's thread
 ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is proposed, not built,
-and so is the one of 2026-12-23 (permission prompts in full, answered with the passkey).
+and so is the one of 2026-12-23 (permission prompts in full, answered with the passkey), but for the checks the
+DM uses already (0.132.0, #1393).
 Condensed on 2026-12-16 (#839): the decisions and their reasons stand below; the history of how each was reached is
 in the git history of this file.
 
@@ -2227,8 +2228,8 @@ does not, and the person had to go to the terminal. The full text is
 - **Shown in full up to 4096 bytes,** exactly as the host sent it, to the agent's owner alone as before: the call
   first, then apart from it how the agent describes it. A longer text stays cut to 500 characters.
 - **Long values of tools that write no file are shown whole,** such as an issue comment; the DM keeps their size.
-- **No "Allow" where content is left out** (file content, a masked or elided part) or where the call touches a file
-  that usually holds credentials: the page points to the terminal. File content is never shown in the console: its line
+- **No "Allow" where content is left out** (file content, a masked or elided part, a value hidden as a credential) or
+  where the call touches a file that usually holds credentials: the page points to the terminal. File content is never shown in the console: its line
   breaks and indentation are lost before the host gets it.
 - **"Allow" takes a fresh passkey gesture, "Deny" a click,** each for this one prompt, and only where the host offers a
   signature. Everywhere else the view stays read only.
@@ -3616,10 +3617,12 @@ now also writes a hint record on its own subject `presence.askhint.<home>.<agent
   nothing: the ask record is unchanged. Only the proof digest of `_decode_answer` in
   `mcp/tests/older_hosts.py` was renewed, since it covers the source file.
 
-**Amendment 2026-12-23 (proposed, not built; #1380): the signed permission verdict.** Status: the owner decided on
+**Amendment 2026-12-23 (proposed; #1380): the signed permission verdict.** Status: the owner decided on
 2026-12-23 that the console shows a permission prompt of up to 4 KiB in full, that the agent's owner answers it there
-with the passkey, and that the direct message (DM) stays and links to exactly this prompt. How that is done, below, is
-proposed. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
+with the passkey (bus ask n1:ai-agent-bus-dev:32452), and that the direct message (DM) stays and links to exactly this
+prompt (the owner's post in the same thread). How that is done, below, is
+proposed. Built of it: the checks of points 1 and 13 for file content and credentials, which the DM uses (0.132.0, #1393,
+`permission.file_content`, `credential_path`, `credential_call`); the rest is not built. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
 and [the risks](11-risks-and-technical-debt.md#111-risk-register) link here.
 
@@ -3635,7 +3638,7 @@ host asked.
      `input_preview` as a JSON object and writes it out again with every value whole. It is **not the DM's preview**
      (`permission.preview`): the DM goes on showing a value of more than 200 characters as its size, since Mattermost
      keeps every post, while the call holds the whole comment an agent wants to post. Only file content and what
-     belongs to a credential file (point 13) become a size here too. A `Bash` call carries the agent's
+     point 13 hides as a credential become a size here too. A `Bash` call carries the agent's
      description among its arguments; the host takes it out of the call. If it is not the same text as the
      description below, no signature is offered.
    - **the description:** the agent's own words about the call.
@@ -3651,7 +3654,8 @@ host asked.
      - Claude Code left something out: its mark for an elided part (it cuts each field at 3,500 characters),
        `[REDACTED]` or `(value unserializable)`;
      - call and description together are over 4096 bytes of UTF-8, or are no valid UTF-8;
-     - the call touches a file that usually holds credentials (point 13).
+     - the call touches a file that usually holds credentials, or a value is hidden as a credential (point 13).
+       **A hidden value counts as left out:** such a prompt gets no button for a signed yes in the console.
 
      A command that holds one of the marks itself loses the button too, which is harmless.
    - **File content is answered at the terminal.** Claude Code folds line breaks and indentation to single spaces before
@@ -3660,18 +3664,19 @@ host asked.
      - *The four file tools* (`CONTENT_TOOLS`: `Write`, `Edit`, `MultiEdit`, `NotebookEdit`): always.
      - *Any other tool but `Bash`,* since MCP tools write files too: a call that holds a path **and** a long value, anywhere in its
        arguments, also in different branches. A key named `patch` or `diff` counts without a path.
-     - *A path* is a value under a key that names one. Today's `PATH_KEYS` are `file_path`, `notebook_path` and `path`. Proposed for this
-       check alone: every key that ends in `path`, `file`, `filename`, `file_name`, `dir`, `directory` or `folder`, in any
-       case and in camel case too, and the keys `source`, `destination`, `dest` and `target`. A value under any other
-       key counts when it looks like a path: it starts with `/`, `~/`, `./`, `../`, `file:` or a drive letter.
-       The DM's list stays, because it decides which values the DM shows whole.
+     - *A path* is a value under a key that names one: every key that ends in `path`, `paths`, `file`, `files`, `filename`,
+       `file_name`, `dir`, `directory` or `folder`, in any case and in camel case too (`profile` is none), and the keys
+       `source`, `destination`, `dest` and `target`. A value under any other key that names no content
+       counts when it looks like a path: it starts with `/`, `~/`, `./`, `../`, `file:` or a drive letter.
+       `PATH_KEYS` (`file_path`, `notebook_path`, `path`) stays a list of its own, because it decides which values the DM shows whole
+       whatever their length.
      - *A long value* is one of more than 200 characters, or one under a key that names content, whatever its length:
-       `CONTENT_KEYS` today (`content`, `old_string`, `new_string`, `new_source`, `edits`), proposed also `text`, `body`, `data`,
-       `new_text`, `old_text`, `new_str`, `old_str`, `lines`, `insert`, `replacement`.
-     - *Nested arguments:* today `_shown` walks objects and arrays and judges each string alone; a string in an array
-       goes by the array's key. So twenty lines of 50 characters each in an array pass whole, also into today's DM, and a
-       long key does too. The check here walks the same way, but adds up the strings of an array and takes a key of
-       more than 200 characters for a long value.
+       `CONTENT_KEYS` (`content`, `contents`, `file_text`, `old_string`, `new_string`, `new_source`, `edits`, `text`, `body`, `data`,
+       `new_text`, `old_text`, `new_str`, `old_str`, `lines`, `insert`, `replacement`, `patch`, `diff`), camel case too.
+     - *Nested arguments:* the check walks objects and arrays; a value in an array goes by the array's key, and what lies
+       under a key that names content is content. The strings and numbers of an array are added up (an array of paths alone is
+       none of content), and a key of more than 200 characters counts as a long value.
+     - *The lists of names are closed* (#1393): a further gap is described in RT-6.13 step 2, not patched.
      - **What the host cannot judge by is line breaks:** they are spaces when the text arrives. Only the length and the names of
        the keys are left, and a real line break from an older Claude Code counts as long.
      - **What the rule misses:** a tool whose path sits under an unknown key and does not look like one
@@ -3821,23 +3826,28 @@ host asked.
     - Answered or expired: the line under the prompt in the DM stays as today.
 
 13. **Files that usually hold credentials.** Their content does not leave the host for a prompt, neither in the DM nor to
-    the console, and the prompt stays at the terminal (a `Bash` command is the exception, below). The repository has no list of such paths today:
-    `secret_scan.py` knows credentials by their shape, not files by their name. Proposed is a new
-    `permission.credential_path`:
+    the console, and the prompt stays at the terminal (a `Bash` command is the exception, below).
+    `secret_scan.py` knows credentials by their shape; the files are known by their name, in
+    `permission.credential_path` (since 0.132.0, #1393, for the DM):
     - **Names,** in any case: `.env`, `.env.*`, `*.env`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.my.cnf`, `.git-credentials`,
       `.htpasswd`, `credentials*`, `secret*`, `kubeconfig`, `*.tfvars`, `*.tfstate*`, `id_rsa*`, `id_ecdsa*`, `id_ed25519*`,
       `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `*.gpg`, `*.asc`, `*.creds`, `*.nk`, `*.seed`.
     - **Folders** anywhere in the path: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gcloud`,
       `.config/gh`, `secrets`, and the bus's own login store and state folder.
     - What a path is, point 1 says. It is judged as written and as it resolves on the host, so a link to such a file counts too.
-    - **On a match every value but the paths is shown as its size in the DM,** short ones too, and nothing goes to the console: today a tool other than the four
-      file tools shows a value of up to 200 characters, also when it goes into an `.env`.
-    - **The content is judged as well:** what `secret_scan.findings` takes for a credential in any value counts as a match, a long
-      comment included. It runs with its rules for files (`file=True`); its rule for any long run of characters would take every
+      The look at the host's file system runs in a thread for at most 1 s; without an answer the path counts as such a file.
+    - **On a match every value but the paths is shown as its size in the DM,** short ones too, and nothing goes to the console.
+    - **The content is judged as well:** what `secret_scan.findings` takes for a credential, in a long comment too. Beside any
+      path it counts as a match; in a call without a path the DM hides that value alone, wholly, and title, repository
+      and issue number stay. It runs with its rules for files (`file=True`); its rule for any long run of characters would take every
       commit hash for a credential.
+    - **Keys that name a secret:** every string and number under a key whose last part is `password`, `passwd`, `passphrase`,
+      `secret`, `token`, `api_key`, `private_key`, `credential` or `credentials` (snake case, camel case too) is shown as its size, also inside an
+      object or array there, with or without a path, for every tool but `Bash`. `max_tokens` stays visible; that `page_token` goes too is accepted.
+    - **Each value hidden here counts as left out** (point 1): `allow` is `terminal`, the console shows no button for a signed yes.
     - **A list like this cannot be complete.** A password in `config.yml` or `notes.txt` is on no list and may have no
-      known shape. **In doubt the terminal:** a path that cannot be read as one (missing for a file tool, no string, with a
-      variable or a wildcard) or a line too long to judge counts as a match. A false match (`.env.example`) costs only the button.
+      known shape. **In doubt the terminal:** a path that cannot be read as one (missing for a file tool, a number or an object that names no path, with a
+      variable or a wildcard) or, beside a path, a line too long to judge counts as a match. A false match (`.env.example`) costs only the button.
     - **A `Bash` command is a case of its own.** Today the whole command goes to the DM, whatever file it names, and that
       stays: without the command there is no decision. `cat .env` shows no content; `echo KEY=… > .env` does, and the
       host cannot take it out reliably. What holds with this amendment: if a word of the command matches the list or
@@ -3906,7 +3916,7 @@ know whole, so its owner would see no prompt at all until the console is updated
    - Then `verdicts`: good; wrong home, agent, request, tool, digest, class, behavior, origin, key; expired; no user
      verification; a session key.
 2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (the call built apart from
-   the DM's preview, the description, what is left out, the check for file content, `credential_path`, salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
+   the DM's preview, the description, what is left out by the checks that are there, `file_content` and `credential_call`, the latter through `in_time`; salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
    `MAX_PIECE`, which still calls 14 "registration ends"), `nats_port.py` (piece 14, the new keys),
    `server.py` (the verdict's way to `_pusher.verdict`, outcomes). Tests for every row of point 9, every reason of point 1,
    the check for file content with nested objects, arrays, long keys and what it misses, and every pattern of point 13, also through a link.
