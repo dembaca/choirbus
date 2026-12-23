@@ -98,9 +98,34 @@ type LoginService interface {
 // PeopleAnswer is the login service's members answer for a home: the owner and the members as
 // anchors, each once, and whether the people of the home's Keycloak groups could not be read in
 // time (groups_unread, RT-6.61 step 7): then the anchors are the owner and the direct members only.
+// TooLarge are the groups past the login service's bound per group (too_large, #1432): they
+// dropped out alone, and the anchors hold the other groups' people unless UnreadOther
+// (groups_unread_other) says a group was unread for another reason too. A login service before
+// 0.132.0 sends neither.
 type PeopleAnswer struct {
 	Anchors      []string
 	GroupsUnread bool
+	TooLarge     []string
+	UnreadOther  bool
+}
+
+// fullRead says the answer holds every person of the home: no group unread, none too large. Only
+// then is the channel compared (notOfHome), or people of a group too large would be named not of
+// the home (#1432).
+func (p PeopleAnswer) fullRead() bool {
+	return !p.GroupsUnread && len(p.TooLarge) == 0
+}
+
+// retryHelps says a retry soon may read what this answer lacks (RT-6.61 step 7). With too_large,
+// the login service's groups_unread is set for older bridges as well, so groups_unread_other says
+// whether a group was unread for another reason: a group too large stays too large on every read,
+// so too_large alone keeps the home on PeopleEvery. Without too_large (a login service before
+// 0.132.0 among them), groups_unread as before.
+func (p PeopleAnswer) retryHelps() bool {
+	if len(p.TooLarge) == 0 {
+		return p.GroupsUnread
+	}
+	return p.UnreadOther
 }
 
 // Why a person is not in the home's channel, as the login service words it (directory.ChatGap).
@@ -138,7 +163,7 @@ type PeopleReport struct {
 	Unbound     int      `json:"unbound,omitempty"`
 	MembersRead bool     `json:"members_read,omitempty"`
 
-	groupsUnread bool // the answer said groups_unread; not reported
+	groupsUnread bool // the answer said groups_unread and a retry may read more (retryHelps); not reported
 }
 
 // same says the two reports name the same people: a report that is the same is not sent again.
@@ -651,7 +676,7 @@ func (k *Keeper) join(ctx context.Context, home, channelID string) (PeopleReport
 	if err != nil {
 		return PeopleReport{}, fmt.Errorf("the home's people are not read: %w", err)
 	}
-	rep := PeopleReport{Missing: []Gap{}, groupsUnread: people.GroupsUnread}
+	rep := PeopleReport{Missing: []Gap{}, groupsUnread: people.retryHelps()}
 	for _, anchor := range people.Anchors {
 		uid, why := k.person(ctx, anchor)
 		if uid == "" {
@@ -673,12 +698,12 @@ func (k *Keeper) join(ctx context.Context, home, channelID string) (PeopleReport
 }
 
 // notOfHome compares the channel's members with the home's people (#1429, RT-6.61 step 7):
-// only with a full read of the home's people (no groups_unread, not empty) and a full read of
-// the channel's members, else it is not read. It names the people not of the home and counts
+// only with a full read of the home's people (no groups_unread, no group too_large, not empty;
+// fullRead) and a full read of the channel's members, else it is not read. It names the people not of the home and counts
 // the accounts bound to no person; bots and the bridge's bot are left out. Nobody is removed
 // (ADR-016 decision 5).
 func (k *Keeper) notOfHome(ctx context.Context, home, channelID string, people PeopleAnswer) channelCount {
-	if people.GroupsUnread || len(people.Anchors) == 0 {
+	if !people.fullRead() || len(people.Anchors) == 0 {
 		return channelCount{}
 	}
 	members, err := k.Admin.ChannelMembers(ctx, channelID)

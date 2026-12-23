@@ -128,9 +128,11 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1354: natsbus reads the bridge's refusal report beside the relayed DM, which this walk
         # reaches through NatsBus; `decode_relay` and every older reader are unchanged: the tags pass
+        # #1310 (0.132.0): login's `LoginState` gained `note` and the `Running` protocol's methods
+        # changed, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1423 (0.132.0): NatsBus judges the guests and the lobby with the home and forgets the cursors of
         # one not granted, which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "56f80d72b3888d29c1eecaac8d5ae8fc514069f86f9cf9b07df51d4d06119e3e",
+        "6320240a38106688b378502e04a8a452e17d6b614546a4dd5058d2f492881b87",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

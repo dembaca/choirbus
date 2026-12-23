@@ -35,12 +35,22 @@ const (
 // of an older release, which decodes the answer leniently, adds them alike.
 // GroupsUnread says that the home's groups count but their people could not be
 // read: Members then holds the direct members only, never fewer.
+//
+// TooLarge names, sorted, the counting groups past homegroups.MaxGroupMembers (#1432): each
+// drops out alone, and the people of the other groups are in Members. Whenever it names one,
+// GroupsUnread is set too, so a bridge before 0.132.0 or one that knows no too_large never takes
+// the answer for a full read of the home's people (it compares no channel). GroupsUnreadOther
+// rides only beside TooLarge and says whether a group was also unread for another reason (the
+// realm slow or down): the bridge's rule is that with TooLarge only GroupsUnreadOther asks for its
+// retries, which cannot mend a group too large; without TooLarge, GroupsUnread as before.
 type Members struct {
-	V            int      `json:"v"`
-	Channel      string   `json:"channel"`
-	Owner        string   `json:"owner"`
-	Members      []string `json:"members"`
-	GroupsUnread bool     `json:"groups_unread,omitempty"`
+	V                 int      `json:"v"`
+	Channel           string   `json:"channel"`
+	Owner             string   `json:"owner"`
+	Members           []string `json:"members"`
+	GroupsUnread      bool     `json:"groups_unread,omitempty"`
+	TooLarge          []string `json:"too_large,omitempty"`
+	GroupsUnreadOther bool     `json:"groups_unread_other,omitempty"`
 }
 
 // ChatIDRequest is the body of a chat id request. People is the bridge's report on who it added
@@ -142,7 +152,17 @@ func (s *Server) members(ctx context.Context, home string, _ []byte) any {
 		s.Log.Info("homes", "event", "members refused", "channel", home, "reason", err.Error())
 		return Answer{V: 1, Error: public(err)}
 	}
-	return Members{V: 1, Channel: home, Owner: got.Owner, Members: got.Members, GroupsUnread: got.GroupsUnread}
+	return membersOf(home, got)
+}
+
+// membersOf is the members answer for got: a group too large also sets groups_unread, for the
+// bridges that know no too_large, and groups_unread_other says whether another group was unread
+// (Members, #1432).
+func membersOf(home string, got directory.HomeMembers) Members {
+	tooLarge := len(got.TooLarge) > 0
+	return Members{V: 1, Channel: home, Owner: got.Owner, Members: got.Members,
+		GroupsUnread: got.GroupsUnread || tooLarge, TooLarge: got.TooLarge,
+		GroupsUnreadOther: got.GroupsUnread && tooLarge}
 }
 
 func (s *Server) chatID(ctx context.Context, home string, data []byte) any {
