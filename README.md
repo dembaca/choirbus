@@ -199,6 +199,7 @@ Every agent logs in through Keycloak in its human's name; the login service give
 which humans it trusts. Only those humans' yes counts, checked by the account behind a post
 or reaction, for the one action asked about, within 24 hours
 ([approval over the bus (RT-6.8)](docs/arc42/06-runtime-view.md#68-approval-from-a-trusted-human-over-the-bus)).
+[Trust model: who an agent listens to](docs/guides/trust-model.md) explains owners, homes and approvals in plain words.
 The limits, such as an agent being able to copy its own human's login, are in the
 [trust assumptions (arc42 section 7.3)](docs/arc42/07-deployment-view.md#73-trust-assumptions),
 the [risk register](docs/arc42/11-risks-and-technical-debt.md#111-risk-register) and the
