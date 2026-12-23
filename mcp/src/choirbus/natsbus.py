@@ -106,6 +106,9 @@ MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presenc
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
 PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has not read the presence stream
+# key of the hello's `since` (value 1): every lane of the credential it names no start for has handed
+# nothing in this session (#1446, consumers.SinceUnhandled); sent only at a later login of a process
+UNHANDLED_KEY = "@unhandled"
 RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew a minute before
 # #1363 (RT-6.35 step 3a): at a scheduled renewal the old connection must answer a round trip
 # within this, else it was already dead (a WLAN change not noticed yet) and the hello says lost
@@ -2228,12 +2231,12 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
 
 
 def _since_known(since: Mapping[str, int | tuple[int, int]], fresh_presence: bool) -> dict[str, int]:
-    """The hello's `since`: the positive sequences of `since`, its 0s but for a new session
-    (nothing handed there in this session, #1446) and, for a new session, PRESENCE_FRESH_KEY."""
+    """The hello's `since`: the positive sequences of `since` and, for a new session,
+    PRESENCE_FRESH_KEY."""
     known = {}
     for ch, value in since.items():
         seq = value[0] if isinstance(value, tuple) else value
-        if seq > 0 or (seq == 0 and not fresh_presence):
+        if seq > 0:
             known[ch] = seq
     if fresh_presence:
         known[PRESENCE_FRESH_KEY] = 1  # the login service reads the presence stream afresh (RT-6.35)
@@ -2924,12 +2927,14 @@ class NatsBus:
         the dead socket alone. Nothing is filled before the first hand-over, nor for a guest or the
         lobby the last credential did not grant: what stood there before it comes is not new (#1423).
 
-        Every other such key of a granted lane, in a session that has read its presence (a later
-        login of this process, never a new session's first), says 0 (#1446, RT-6.36 step 2):
-        nothing handed there in this session, so the login service makes the consumer anew at the
-        start of its own configuration, and a post it pushed to a connection that dropped it at a
-        renewal's unsubscribe comes again. A lane not granted says nothing: its consumer is made at
-        the grant, at the stream's next message. An older login service ignores a 0."""
+        When a granted lane is still without a start after that, in a session that has read its
+        presence (a later login of this process, never a new session's first), the hello carries
+        UNHANDLED_KEY (#1446, RT-6.36 step 2): every lane of the credential it names no start for
+        has handed nothing in this session, so the login service makes each such consumer anew at
+        the start of its own configuration, and a post it pushed to a connection that dropped it at
+        a renewal's unsubscribe comes again. One marker, not a key per lane: the hello stays small
+        (#1447). A lane granted only now has no consumer yet and starts at the stream's next
+        message. An older login service ignores the key."""
         out = self.since()
         people = {HU_SINCE + ch: f"hu.{ch}" for ch in self.channels}
         for key, mark in people.items():
@@ -2940,9 +2945,8 @@ class NatsBus:
         if self._lost and self._bus_handed:
             for key in lanes:
                 out.setdefault(key, (self._bus_handed, 0))
-        if self._presence_read:
-            for key in lanes:
-                out.setdefault(key, (0, 0))
+        if self._presence_read and any(key not in out for key in lanes):
+            out[UNHANDLED_KEY] = (1, 0)
         return out
 
     def _handed(self, where: str, stream_seq: int, at: int) -> None:

@@ -106,6 +106,13 @@ const SinceHu = "@hu."
 // credential renewal of a running session leaves it out and keeps the position.
 const SincePresence = "@presence"
 
+// SinceUnhandled is the key of the hello's since (value 1) with which a later login of a running
+// host session says that every lane of its credential the since map names no position for has
+// handled nothing in this session (#1446): such a channel's, people's or direct-message consumer is
+// made anew at its own start (restartOf). A new session's hello ("@presence") overrides it; an
+// older service ignores and logs it as no channel of the credential.
+const SinceUnhandled = "@unhandled"
+
 var (
 	agentRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 	channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -724,17 +731,15 @@ func channelSet(channels []string) ([]string, map[string]bool, error) {
 }
 
 // startsOf keeps the positions of since that count: a channel of the credential, the
-// direct messages and presence; the others are logged (a few) and ignored. A 0 counts for a
-// channel's, its people's or the direct messages' consumer only: the host has handled nothing
-// there in this session (#1446, restartOf); a 0 for any other key is dropped unlogged, as before.
+// direct messages, presence and the marker SinceUnhandled (#1446, restartOf); the others are
+// logged (a few) and ignored.
 func (m *Manager) startsOf(agent string, since map[string]uint64, seen map[string]bool) map[string]uint64 {
 	starts := map[string]uint64{}
 	ignored := 0
 	for ch, seq := range since {
-		lane := ch == SinceDM || seen[ch] || seen[huChannel(ch)]
 		switch {
-		case seq == 0 && !lane:
-		case lane || ch == SincePresence:
+		case seq == 0:
+		case ch == SinceDM || ch == SincePresence || ch == SinceUnhandled || seen[ch] || seen[huChannel(ch)]:
 			starts[ch] = seq
 		default:
 			if ignored++; ignored <= maxIgnoredLogged {
@@ -1133,22 +1138,24 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 }
 
 // restartOf is where the consumer of since key starts at this login, and whether it is made anew
-// there: one message after the host's cursor; or, for a 0 (the host has handled nothing there in
-// this session, #1446), at the start of the kept consumer's own configuration, made when this
-// session first logged in or the channel was granted. Its pushes since went to connections that
-// may have dropped them at a renewal's unsubscribe, and none was handed, so none repeats. A new
-// session's 0 (the hello's "@presence") keeps the consumer and its position, as an older host's
-// missing key does, and so does a consumer without a start by sequence (made before 0.132.0).
+// there: one message after the host's cursor; or, for a lane the hello names no cursor for while
+// it carries SinceUnhandled (the host has handled nothing there in this session, #1446), at the
+// start of the kept consumer's own configuration, made when this session first logged in or the
+// channel was granted. Its pushes since went to connections that may have dropped them at a
+// renewal's unsubscribe, and none was handed, so none repeats. The lanes are the credential's (a
+// key only a channel's, its people's and the direct messages' consumer has), never the hello's. A
+// new session (the hello's "@presence") keeps the consumer and its position, marker or not, as an
+// older host's hello without it does, and so does a consumer without a start by sequence (made
+// before 0.132.0); one not made yet starts at the stream's next message (startOf).
 func restartOf(key string, starts map[string]uint64, ci *consumerInfo, freshSession bool) (uint64, bool) {
-	seq, named := starts[key]
-	if !named || key == "" {
+	if key == "" {
 		return 0, false
 	}
-	if seq > 0 {
+	if seq := starts[key]; seq > 0 {
 		return seq, true
 	}
-	if freshSession || ci == nil || ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy ||
-		ci.Config.OptStartSeq == 0 {
+	if starts[SinceUnhandled] == 0 || freshSession || ci == nil ||
+		ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy || ci.Config.OptStartSeq == 0 {
 		return 0, false
 	}
 	return ci.Config.OptStartSeq - 1, true
@@ -1156,9 +1163,9 @@ func restartOf(key string, starts map[string]uint64, ci *consumerInfo, freshSess
 
 // startOf sets cfg's start before the consumer is made: after seq on a restart (start); else a
 // channel's, its people's or the direct messages' consumer starts at the stream's next message by
-// sequence, not as "new messages", so its start stays in its configuration for a later 0
-// (restartOf, #1446), and a post stored between the stream's read and the making is not lost
-// (#1351). The other consumers keep the policy config gave them.
+// sequence, not as "new messages", so its start stays in its configuration for a later login
+// with the marker SinceUnhandled (restartOf, #1446), and a post stored between the stream's read
+// and the making is not lost (#1351). The other consumers keep the policy config gave them.
 func (m *Manager) startOf(ctx context.Context, cfg *nats.ConsumerConfig, key string, seq uint64, restart bool) error {
 	if restart {
 		return m.start(ctx, cfg, seq)

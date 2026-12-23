@@ -3,8 +3,8 @@ handed post (RT-6.36 step 2, #1446).
 
 The consumers push without acks: one the server sent the moment the old connection unsubscribed
 counts as delivered and reaches nobody. With a cursor the login service restarts after it; a lane
-the host has handled nothing in has none, so the host says 0 and the login service makes that
-consumer anew at its own start (consumers/manager.go restartOf). The drop is made exactly: between
+the host has handled nothing in has none, so the hello carries the marker `@unhandled` and the login
+service makes that consumer anew at its own start (consumers/manager.go restartOf). The drop is made exactly: between
 the old connection's close and the new login, the admin takes the consumer's push itself."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
-from test_natsbus import Rig, _api, _login_service, rig, until  # noqa: F401 — the live fixture
+from test_natsbus import FakeLogin, Rig, _api, _login_service, rig, until  # noqa: F401 — the live fixture
 
 from choirbus import natsbus
 from choirbus.natsbus import Event, NatsBus, NatsSettings, PersonEvent
@@ -62,13 +62,14 @@ async def _first_login(r: Rig, name: str) -> None:
 
 
 async def _later_login(r: Rig, name: str, since: dict[str, tuple[int, int]]) -> None:
-    """A later login of the same session (restartOf): a cursor restarts one after it, a 0 at the
-    consumer's own start, no key keeps the consumer."""
+    """A later login of the same session (restartOf): a cursor restarts one after it; a lane
+    without one, with the marker, at the consumer's own start; else the consumer is kept."""
+    marker = since.get(natsbus.UNHANDLED_KEY, (0, 0))[0] > 0
     for key, (consumer, _) in _lanes(name).items():
-        if key not in since:
+        if key not in since and not marker:
             continue
         cfg = await _config(r, consumer)
-        if since[key][0] > 0:
+        if key in since:
             cfg["deliver_policy"], cfg["opt_start_seq"] = "by_start_sequence", since[key][0] + 1
         elif cfg.get("deliver_policy") != "by_start_sequence":
             continue
@@ -173,3 +174,23 @@ async def test_a_post_dropped_at_a_renewal_before_the_first_handed_one_comes_aga
     await until(lambda: "after" in got, timeout=10, what=f"the next post on {lane}: {got}")
     await asyncio.sleep(0.3)
     assert got == ["dropped", "after"]
+
+
+def test_the_marker_comes_only_at_a_later_login_and_costs_only_its_bytes() -> None:
+    """#1446: a new session's first hello carries no marker; a later one, with home and ten guest
+    channels none of which has handed anything, grows by the marker's bytes alone, not by a key per
+    lane (#1447: the CONNECT has a size limit)."""
+    guests = tuple(f"guest-channel-{i:02d}" for i in range(10))
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home", guests=guests), FakeLogin(), "bob",
+                  lambda ev: None)
+    first = bus._hello_since()
+    assert natsbus.UNHANDLED_KEY not in first
+    bus._presence_read = True
+    later = bus._hello_since()
+    assert later == {natsbus.UNHANDLED_KEY: (1, 0)}
+    without = natsbus.build_hello("T", "home", guests, False, first)
+    marked = natsbus.build_hello("T", "home", guests, False, later)
+    assert len(marked) - len(without) == len(',"since":{"@unhandled":1}')
+    # a lane with a cursor stays as it was; the marker covers only what is still missing
+    bus._last_seq["home"], bus._last_time["home"] = 7, 1
+    assert bus._hello_since() == {"home": (7, 1), natsbus.UNHANDLED_KEY: (1, 0)}

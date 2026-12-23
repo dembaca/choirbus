@@ -203,8 +203,8 @@ async def test_after_a_lost_connection_a_channel_without_a_cursor_starts_after_t
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """#1363, a channel where the host has seen nothing (no cursor): after a lost connection its
     consumer, the DMs' and the people's start after the newest post this process handed over,
-    so a post of the outage on it comes; at the renewal no stand-in is filled in, and a lane
-    without a cursor says 0 (#1446)."""
+    so a post of the outage on it comes; at the renewal no stand-in is filled in, and the
+    marker names the lanes without a cursor (#1446)."""
     hellos = _spy_hellos(monkeypatch)
     ref: list[NatsBus] = []
     login = rig.logins["alice"]
@@ -229,9 +229,9 @@ async def test_after_a_lost_connection_a_channel_without_a_cursor_starts_after_t
     await until(lambda: len(got) == 2, timeout=5, what="the quiet channel's post of the outage")
     assert (got[1].where, got[1].message.text) == ("side", "on the quiet channel")
     await until(lambda: login.calls == 3 and alice._connected, timeout=10, what="the renewal")
-    # the lanes with nothing handed say 0 (#1446): the login service starts them at their own start
+    # the lanes with nothing handed are named by the marker (#1446): restarted at their own start
     assert "lost" not in hellos[-1] and hellos[-1]["since"] == {"home": newest, "side": got[1].stream_seq,
-                                                                "@dm": 0, "@hu.home": 0, "@hu.side": 0}
+                                                                natsbus.UNHANDLED_KEY: 1}
 
 
 async def test_the_subscribes_follow_the_login_well_within_the_pause(
