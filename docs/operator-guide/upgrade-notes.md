@@ -10,6 +10,21 @@ bundled NATS, the chart's configuration already holds them; with a NATS of your 
 with [`services/auth/nats-server.example.conf`](../../services/auth/nats-server.example.conf).
 Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 
+## Upgrading to 0.132.0: the lobby is set, not assumed
+
+A host of 0.132.0 reads no `CB_NATS_HOMES` and assumes no lobby name (#1326). Without a served or
+set lobby a session runs without one, and a session that has no home either (no `?home=` in its
+join URL, no `CB_AGENT_HOMES`, no `CB_AGENT_LOBBY`) does not get on the bus: `the session has no
+home`. A host that had only `CB_NATS_HOMES=agents` is such a session.
+
+**Before the hosts are updated:**
+
+- With the chart, set `console.serve.agentLobby` to the name in `auth.lobby`. Another console sets
+  `CB_CONSOLE_SERVE_AGENT_LOBBY` to the login service's `CB_AUTH_LOBBY`.
+- While hosts up to 0.131.0 exist, keep the same name in `console.serve.natsHomes`
+  (`CB_CONSOLE_SERVE_NATS_HOMES`) too: they run a channel over NATS only when it is listed there.
+- A host without a console sets `CB_AGENT_LOBBY` to that name itself.
+
 ## Upgrading to 0.131.0: a console of 0.118.0 or later
 
 **The order:** the Keycloak client (below), the login service, the bridge and the console, then the

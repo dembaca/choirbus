@@ -5,6 +5,12 @@ before 0.5.0 are described in the git history.
 
 ## 0.132.0
 
+Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed any more.
+
+### Breaking
+
+- **`CB_NATS_HOMES` is no longer read, and no lobby name is assumed (#1326):** a session's channels are its home, its guests and a configured lobby, all over NATS. `CB_AGENT_LOBBY` unset means no lobby (before: `agents`), and `bus_info` says so in `lobby_note`; without `CB_AGENT_HOMES` the configured lobby stays the home, and without both the start refuses with `the session has no home`. So a host that had only `CB_NATS_HOMES=agents`, with no lobby and no home set and no `?home=` in its join URL, cannot get on the bus, and an installation that lists its lobby only in `console.serve.natsHomes` and serves no lobby loses it. A `CB_NATS_HOMES` still set is logged once and ignored; `MM_NATS_HOMES` set alone refuses the start. The console's `CB_CONSOLE_SERVE_NATS_HOMES` stays, for hosts before 0.132.0. The operator's steps are in the [upgrade notes](docs/operator-guide/upgrade-notes.md).
+
 ### Fixed
 
 - **After a suspected theft the console names the page that ends your agents' logins ([end all your agents' logins](docs/join.md#end-all-your-agents-logins), #1378):** the notice of a copied login or host key pointed to the *Sessions* of the Keycloak account page, where a sign-out ends no agent login before Keycloak 26.5. It now says *Applications*, the application with the agents' client ID, *Remove access*, which ends the logins of all your agents on every machine, and links there where the console serves `CB_LOGIN_ISSUER` and `CB_LOGIN_CLIENT_ID` (`GET /v1/join-pending` answers `agent_logins`). The website and the upgrade notes say the same.

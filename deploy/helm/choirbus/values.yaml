@@ -360,7 +360,11 @@ console:
     natsExternalUrl: ""
     recordsUrl: ""
     recordSigners: ""
+    # Only for hosts before 0.132.0 (CB_NATS_HOMES), which run a channel over NATS only when it is
+    # listed, the lobby included; a host from 0.132.0 ignores it (#1326). Drop it once none is left.
     natsHomes: ""
+    # The lobby (CB_AGENT_LOBBY), the same name as auth.lobby. Unset, a host from 0.132.0 runs
+    # without a lobby and assumes no name.
     agentLobby: ""
     agentHomes: ""
     mmChatUrl: ""
