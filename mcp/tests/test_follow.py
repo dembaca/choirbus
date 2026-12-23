@@ -480,7 +480,7 @@ _REPLY = "$JS.ACK.TRUST.agent-a_trust.1.{seq}.{seq}." + str(NOW * 10**9) + ".{pe
 
 
 def _deliver(raw: bytes, seq: int, pending: int = 0, subject: str = "trust.projekt-x.hu~x") -> None:
-    bus = SimpleNamespace(name="agent-a")
+    bus = SimpleNamespace(name="agent-a", _later_login=False)
     asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
         bus, SimpleNamespace(reply=_REPLY.format(seq=seq, pending=pending), data=raw, subject=subject)))
 
@@ -658,3 +658,77 @@ def test_only_the_crowns_holder_reads_who_follows(world: SimpleNamespace, monkey
     world.view = None
     assert lease.followers(["f1"]) == set()
 
+
+
+# --- #1350: the carrier made anew at every login ---------------------------------------------------
+
+def test_a_lost_connection_sets_the_carrier_back_only_once_a_replay_proved_the_login_service() -> None:
+    """#1350 (RT-6.54 step 3): after a lost connection no kept record counts until the replay at the
+    next login is through, but only once this process saw the login service replay the carrier at
+    a later login; an older login service replays nothing, so without that proof all stays."""
+    _keep(_obj())
+    follow.lost()                                            # no proof: an older login service
+    assert _now()[0] is not None
+    follow.replayed()
+    follow.lost()
+    rec, why = _now()
+    assert rec is None and "not been read to its end" in why
+    follow.delivered(2)                                      # the replay under way
+    assert _now()[0] is None
+    follow.delivered(0)
+    assert _now()[0] is not None
+    follow.reset()
+    assert not follow._replays
+
+
+def test_only_sequence_one_at_a_later_login_proves_a_replay() -> None:
+    """#1350: the trust consumer's first delivery proves a replaying login service only at a login
+    after the first of the process that was no new session (NatsBus._later_login): an older one
+    makes the consumer anew only for a new session."""
+    raw = _raw(_obj())
+
+    def at(later: bool, seq: int) -> None:
+        bus = SimpleNamespace(name="agent-a", _later_login=later)
+        asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
+            bus, SimpleNamespace(reply=_REPLY.format(seq=seq, pending=0), data=raw, subject="trust.projekt-x.hu~x")))
+
+    at(False, 1)
+    at(True, 2)
+    assert not follow._replays
+    at(True, 1)
+    assert follow._replays
+
+
+def test_a_task_that_cannot_be_judged_yet_is_reported_pending_and_judged_again(
+        world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1350 (RT-6.54 step 4): while the carrier's replay is not through, the crown holder's TASK
+    stays a request, and its event says so (`follow_pending` with why); once the replay is through,
+    tasks judges it again and shows it followed. A stranger's post and a host without a pin get no
+    such mark."""
+    from choirbus import mandate, server
+
+    follow.offer(_raw(_obj()), NOW + 60)
+    follow.delivered(3)                                      # the replay under way: not caught up
+    task, stranger = _post(1), _post(2, "b" * 25)
+    monkeypatch.setattr(gate, "author_class", lambda post, *_a: gate.FOREIGN)
+
+    async def no_mandate(_client: Any, _posts: list[Post]) -> dict[str, tuple[str, str]]:
+        return {}
+
+    monkeypatch.setattr(mandate, "judge", no_mandate)
+    monkeypatch.setattr(follow.time, "time", lambda: NOW + 400)
+    events = [SimpleNamespace(kind="post", guest=False, lobby=False, post=p) for p in (task, stranger)]
+    client = _Client([task, stranger])
+
+    def marks() -> dict[str, dict[str, str]]:
+        return asyncio.run(server._task_marks(client, events, {"x": "y"}, {}, lambda _e: {}))  # type: ignore[arg-type]
+
+    got = marks()
+    assert set(got) == {task.id} and set(got[task.id]) == {"follow_pending"}
+    assert "not been read to its end" in got[task.id]["follow_pending"] and "tasks" in got[task.id]["follow_pending"]
+    assert task.id not in follow._judged
+    follow.delivered(0)
+    assert set(asyncio.run(follow.task_marks(client, [task], NOW + 400))) == {task.id}  # type: ignore[arg-type]
+    follow.reset()
+    world.state = trust.UNPINNED
+    assert marks() == {}

@@ -10,8 +10,8 @@ What it grants: a `TASK` of the home's crown holder, another person's agent, is 
 follower's name, as a peer's would be. Never an approval: effects still go to the agent's own
 humans (RT-6.26 step 7).
 
-Nothing is written: the server reads the carrier from its start at every start (RT-6.52 step
-10a) and keeps, per home, the newest record by `iat` that verifies; an older one never replaces
+Nothing is written: the server reads the carrier from its start at every start and every login,
+the login service making the consumer anew each time (RT-6.52 step 10a, RT-6.54 step 3), and keeps, per home, the newest record by `iat` that verifies; an older one never replaces
 it, and nothing counts before the carrier has caught up, so an old wide record is never in force
 for the moment before the narrower one that followed it arrives. One that names nobody ends the
 follow. Each use judges the kept record again against the pins as they are then: a key removed
@@ -84,6 +84,9 @@ _suspended: dict[str, tuple[int, str]] = {}  # home -> (iat, why) of a newer rec
 _caught_up = False
 _delivered = False  # the carrier delivered anything at all since this server's start
 _denied = False     # the login service denies this connection the carrier (carrier())
+# The login service made the trust consumer anew at a later login of this process (replayed()):
+# only then does a lost connection set the carrier back to "not read to its end" (lost())
+_replays = False
 # The refusals that say something about this host, not about the record: its pins are missing or
 # unusable, or the signing credential is not (yet) one of the owner's pinned keys.
 HOST_SIDE = frozenset({"not-pinned", "signer-key"})
@@ -94,12 +97,12 @@ _noted: dict[tuple[str, ...], None] = {}  # insertion order = age
 
 def reset() -> None:
     """Forget everything (tests, and a server that starts anew reads the carrier again)."""
-    global _caught_up, _delivered, _denied
+    global _caught_up, _delivered, _denied, _replays
     _kept.clear()
     _suspended.clear()
     _judged.clear()
     _noted.clear()
-    _caught_up = _delivered = _denied = False
+    _caught_up = _delivered = _denied = _replays = False
 
 
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
@@ -126,6 +129,26 @@ def delivered(pending: int) -> None:
     _delivered = True
     if pending == 0:
         _caught_up = True
+
+
+def replayed() -> None:
+    """The trust consumer delivered its consumer sequence 1 on a login of this process after the
+    first that was no new session (NatsBus._on_trust_msg): the login service makes it anew at
+    every login and replays the carrier (#1350). An older one keeps it, and nothing comes."""
+    global _replays
+    _replays = True
+
+
+def lost() -> None:
+    """The bus's connection was lost (NatsBus, RT-6.35 step 3a): a record sent meanwhile may have
+    gone to the dead socket, an end of a follow among them. Once this process has seen the login
+    service replay the carrier at a later login (replayed), nothing kept counts until the replay
+    at the next login is through (pending 0). Without that proof all stays as it is: an older
+    login service replays nothing, and the follow would stay off until a restart. A scheduled
+    renewal is no loss: there the kept record counts on."""
+    global _caught_up
+    if _replays:
+        _caught_up = False
 
 
 def carrier(readable: bool) -> None:
@@ -414,17 +437,34 @@ def _holders_post(p: Post, holder: str, home_id: str, rec: Record) -> bool:
                 and rec.iat * 1000 <= p.create_at < rec.until * 1000)
 
 
-async def judge(client: ChatPort, posts: Sequence[Post], now: float | None = None) -> dict[str, tuple[str, str]]:
+def _pending(posts: Sequence[Post], why: str, unsure: dict[str, str] | None) -> None:
+    """Into `unsure`: the posts that may be a followed task but could not be judged now, each with
+    why (step 4): a host with a pin, a TASK root or a reply, by the crown's holder when it is
+    known. The agent learns that the post is a request only for now."""
+    if unsure is None or not trust.load().pinned:
+        return
+    holder = _holder()[0]
+    for p in posts:
+        if (not holder or p.user_id == holder) and (p.kind == TASK or p.root_id):
+            unsure[p.id] = (f"a request for now: this host's follow could not be judged yet ({why}); it is judged "
+                            "again later, and tasks shows it as followed once the follow counts")
+
+
+async def judge(client: ChatPort, posts: Sequence[Post], now: float | None = None,
+                unsure: dict[str, str] | None = None) -> dict[str, tuple[str, str]]:
     """Step 4, when the events arrive: of these posts, the ones by the home's crown holder,
     another person's agent, that this host's follow record covers now, each with (record id, the
     follower's name). A TASK root is judged once and kept so (step 5), but only by a verdict: while
     nothing can be said (the carrier not read, the crown not known, the pins unusable) it is
-    judged again at its next sight. Never raises: unsure, no marker, and the post stays a request."""
+    judged again at its next sight and in tasks (task_marks), and `unsure`, when given, gets the
+    posts that may be one with why (_pending). Never raises: unsure, no marker, and the post
+    stays a request."""
     if not posts:
         return {}
     try:
         out = await _judge(client, posts, time.time() if now is None else now)
-    except _Unsure:
+    except _Unsure as exc:
+        _pending(posts, str(exc), unsure)
         return {}
     except Exception as exc:  # noqa: BLE001 — unsure: no marker
         log.info("follow: events not judged: %s", exc)
