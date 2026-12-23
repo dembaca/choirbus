@@ -42,7 +42,10 @@ async def watched_channel_ids(client: ChatPort) -> set[str]:
 async def lobby_ids(client: ChatPort) -> set[str]:
     """The lobby (ADR-002, RT-6.22 step 3): CB_AGENT_LOBBY's id while it is not the
     home. None when it is the home (no project channel) or cannot be resolved:
-    then its posts follow the home's rules, as before 0.63.0."""
+    then its posts follow the home's rules, as before 0.63.0. None without a configured
+    lobby (#1326), and nothing is logged: that is no failure."""
+    if not client.channel_name:
+        return set()
     try:
         cid, home = await client.lobby_channel_id(), await client.work_channel_id()
     except Exception as exc:  # noqa: BLE001

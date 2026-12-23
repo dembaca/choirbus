@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
@@ -39,7 +40,13 @@ type cl struct {
 
 func newConsumerLab(t *testing.T, edit func(*consumers.Config)) *cl {
 	t.Helper()
-	l := newLabCfg(t, nil, 2800*time.Millisecond, nil) // the disk makes JetStream calls slow under -race
+	return newConsumerLabServer(t, edit, nil)
+}
+
+// newConsumerLabServer is newConsumerLab with a last word on the server's options.
+func newConsumerLabServer(t *testing.T, edit func(*consumers.Config), serverEdit func(*server.Options)) *cl {
+	t.Helper()
+	l := newLabServer(t, nil, 2800*time.Millisecond, nil, serverEdit) // the disk makes JetStream calls slow under -race
 	c := &cl{lab: l}
 	c.nc, c.js = l.admin()
 	cfg := consumers.Config{Bus: "bus", Presence: "presence", Log: slogTo(l.logs)}
@@ -533,9 +540,10 @@ func TestSinceNeverReachesBackFurtherThan14Days(t *testing.T) {
 	if ci.Config.DeliverPolicy != nats.DeliverNewPolicy {
 		t.Errorf("since 2^64-1: %+v", ci.Config)
 	}
-	// The last seen being the last one: nothing to replay, from new messages.
+	// The last seen being the last one: nothing to replay, from the sequence still
+	// to come, never "new messages", which lose a post stored meanwhile (#1351).
 	ci = reconcile("agent-caught-up", first+1)
-	if ci.Config.DeliverPolicy != nats.DeliverNewPolicy {
+	if ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy || ci.Config.OptStartSeq != first+2 {
 		t.Errorf("last seen is the last: %+v", ci.Config)
 	}
 	// A sequence beyond the stream's last is no error.
