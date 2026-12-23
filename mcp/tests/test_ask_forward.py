@@ -58,3 +58,15 @@ async def test_carried_texts_that_do_not_fit_the_card_are_left_out(monkeypatch, 
     fields = _fields(c.posted[0])
     assert fields["Context"].startswith("Asked the") and "xxx" not in fields["Context"]
     assert fields.get("Recommendation", "") == kept
+
+
+@pytest.mark.asyncio
+async def test_mentions_in_the_carried_texts_are_turned_plain(monkeypatch):
+    """RT-6.25 step 6, #1357, RT-6.11: a person named with @ in a carried text is not pinged twice."""
+    c = _Client(people={"h" * 26: "dembaca", "o" * 26: "visitor"})
+    await _forward(monkeypatch, c, context="@dembaca and @visitor asked.",
+                   recommendation="Let @visitor pick.", decision="@visitor picks.")
+    fields = _fields(c.posted[0])
+    assert fields["Context"].endswith("dembaca and visitor asked.") and "@" not in fields["Context"]
+    assert fields["Recommendation"] == "Let visitor pick."
+    assert fields["Decision"] == "visitor picks."
