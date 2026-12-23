@@ -8676,7 +8676,8 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
       answer. Claude Code before 2.1.118 drops every hook of the plugin, so 0.131.0 needs 2.1.118
       or later (its `Needs:` line). The hook API keeps its key across a move, so a client that read the old endpoint
       file during the move still reaches it.
-   8. **Out of scope.** `fork` is a new session and never rebinds. OpenCode and pi pass their own
+   8. **Out of scope.** `fork` is a new session and never rebinds (for `/branch` in a running session
+      changed by the amendment of 2026-12-23 below). OpenCode and pi pass their own
       session ids through their adapters (`OPENCODE_SESSION_ID`, `PI_SESSION_ID`) and are not
       affected: the tool moves nothing for a session other than Claude Code's.
 
@@ -8690,6 +8691,46 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    Claude Code server (indistinguishable from another session in the same checkout, which would
    then speak as this agent); the name following the conversation (variant b: crown, TASKs and
    the HELLO thread would end at every `/clear`).
+
+   *Amendment 2026-12-23 (decided; built for 0.132.0, #1422): after `/resume` the first prompt moves
+   the server, and `/branch` moves it too.* Status: decided by the coordinator on 2026-12-23, the
+   owner is informed. It changes three points of the amendment of 2026-12-21: point 2 (the arming's
+   30 s and the call at `SessionStart`), point 6 (the event the hand-over comes with) and **point 8,
+   which excluded `fork`**. The rest stands, the security rule word for word: only the Claude Code
+   process that started the server, over its own stdio connection, only after the `SessionEnd`
+   hook's arming (or while the server is not bound), once, never onto another live server's session.
+
+   *Context:* a launch with `--resume` or `--continue` runs `SessionStart` with `source` `resume`, as
+   an in-session `/resume` does, but before the plugin's server is connected. Claude Code 2.1.345
+   does not skip the `mcp_tool` hook there, as its hooks reference says, but shows
+   `SessionStart:resume hook failed`; a person took it for a failed start and reconnected.
+   Tried with a dummy plugin: no matcher value tells the two apart, `if` keeps the hook from running
+   at all on that event, and `async`, `once`, `onFailure` and `suppressOutput` leave the message.
+
+   *Decision:*
+   1. **The `SessionStart` `mcp_tool` hook runs for `clear` only.** After an in-session `/resume` the
+      next prompt's call, which exists already, hands over the new id.
+   2. **An arming for `resume` holds until the next prompt**, not 30 s, since a person may type it
+      much later; the `SessionEnd` hook names its reason for it. An arming for `clear`, or one
+      without a reason (a hook of 0.131.0), keeps 30 s. In exchange every arming ends with the first
+      call of Claude Code's hooks, also one that moves nothing (the own id, no id, another live
+      server's session), so none outlives the next prompt. A `/clear` after a `/resume` without a
+      prompt in between uses the resume's arming.
+   3. **`/branch` moves the server (changes point 8).** It ends the old conversation in this process
+      with the reason `resume`, and at the prompt nothing tells it from `/resume`. Moving fits the
+      owner's decision that the name follows the process, and without it the hooks lose the server
+      after `/branch` until `/mcp`, reconnect. A launch with `--fork-session` is a new process with a
+      server and a name of its own, as before.
+   4. **The hand-over at the prompt** names the event `UserPromptSubmit` and has 3 s, below the
+      hook's 5 s.
+
+   *Accepted cost:* between `/resume` and the first prompt the hooks and the status line do not find
+   the server, and the HELLO line comes with the prompt
+   ([RT-6.60](06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume)).
+
+   *Rejected:* a command hook that hands over the new id through the hook API (no longer the server's
+   own connection, the proof of point 1); keeping the hook and explaining the message in the docs
+   (every resumed start keeps looking like a failed one).
 
 **Alternatives:**
 

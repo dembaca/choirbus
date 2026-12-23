@@ -28,8 +28,9 @@ instead, served next to the WebSocket inbox in the server's event loop:
     POST /v1/presence       {state: working|idle|listening|bus, label?, until?} → {ok}
                             (idle, listening: the turn ended, open permission
                             prompts close, RT-6.13)
-    POST /v1/rebind/arm     {} → {armed}: /clear or /resume under this server's id; the hidden
-                            tool `rebind` may take the new id once (RT-6.60)
+    POST /v1/rebind/arm     {reason?: clear|resume} → {armed}: /clear, /resume or /branch under
+                            this server's id; the hidden tool `rebind_session` may take the new id
+                            once, within `armed` seconds or (resume, null) at the next prompt (RT-6.60)
     POST /v1/denied         {tool, preview, reason} → {}: auto mode refused a tool call
                             (PermissionDenied hook, bounded again, RT-6.13 step 8)
     GET  /v1/denied         {denied: [{tool, preview, reason, at_ms}], asked_after} (RT-6.13 step 8)
@@ -664,7 +665,7 @@ class HookAPI:
             log.warning("hook API %s %s refused: %s", method, url.path, why)
             return 403, {"error": why, "client_session": "refused"}
         # A hook or script found this server under its session id (RT-6.60 step 4): the first
-        # prompt's rebind call then moves nothing, only `--continue`'s server stays unbound.
+        # prompt's rebind call then moves nothing, unless it is armed (step 2).
         # Another server's start check (PROBE_HEADER) found it through the workspace: no binding.
         rebind.note_bound(probe=bool(headers.get(PROBE_HEADER)))
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
@@ -1976,10 +1977,10 @@ async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping
 
 
 async def rebind_arm(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
-    """The SessionEnd hook saw `/clear` or `/resume` under this server's session id (RT-6.60): the
-    hidden tool `rebind` may take the conversation's new id once, within rebind.ARM_SEC."""
-    rebind.arm()
-    return 200, {"armed": rebind.ARM_SEC}
+    """The SessionEnd hook saw `/clear`, `/resume` or `/branch` under this server's session id
+    (RT-6.60): the hidden tool `rebind_session` may take the conversation's new id once, for the
+    `reason` `resume` at the next prompt, else (none too, a hook before 0.132.0) within 30 s."""
+    return 200, {"armed": rebind.arm(str(body.get("reason") or ""))}
 
 
 async def denied_post(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
