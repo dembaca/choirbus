@@ -278,6 +278,11 @@ def _control_line_wait() -> float:
     return CONTROL_LINE_RETRY_SEC * random.uniform(0.9, 1.1)
 
 
+def _news(failures: int) -> bool:
+    """Whether a reconnect failure is logged at warning: the first three, then every tenth."""
+    return failures <= 3 or failures % 10 == 0
+
+
 def nats_refused(exc: Exception) -> bool:
     """Whether NATS itself refused the CONNECT's credential (#1316), not one of the host's own
     login errors, which say their reason themselves. NATS gives no further reason."""
@@ -3322,7 +3327,7 @@ class NatsBus:
         login_failed = login_failure(exc)
         wait = next(login_waits if login_failed else server_waits)
         # The first tries are news; a long outage is not a warning a turn; a changed reason is.
-        if failures <= 3 or failures % 10 == 0 or was_large:
+        if was_large or _news(failures):
             log.warning("nats bus: reconnect failed (%s), next in %.1f s: %s",
                         "login" if login_failed else "server", wait, connect_reason(exc))
         else:

@@ -3597,11 +3597,15 @@ async def test_a_connect_over_the_control_line_is_tried_again_rarely_and_logged_
     lines = [r for r in caplog.records if "reconnect failed" in r.getMessage()]
     assert len(lines) == 4 and all(r.levelno == logging.DEBUG for r in lines)  # start() said it
 
-    # A reason that changes is said once at warning: from away to too large, and back.
-    caplog.clear()
-    bus.too_large = False
+
+def test_a_changed_connect_reason_is_said_once_at_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """#1447, RT-6.36 step 2: from a server away to a CONNECT too large, and back, each change is
+    logged at warning once; the same reason again is the debug log's."""
+    bus, _ = _unit_bus()
+    caplog.set_level(logging.DEBUG, logger=natsbus.log.name)
     waits = iter([0.0] * 10)
-    assert bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 7, waits, waits) == 0.0
+    wait = bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 7, waits, waits)
+    assert 0.9 * natsbus.CONTROL_LINE_RETRY_SEC <= wait <= 1.1 * natsbus.CONTROL_LINE_RETRY_SEC
     assert bus.too_large
     bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 8, waits, waits)
     bus._reconnect_failed(ConnectionRefusedError("no"), 9, waits, waits)
