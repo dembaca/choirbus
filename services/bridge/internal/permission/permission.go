@@ -481,7 +481,7 @@ func (h *Handler) note(ctx context.Context, agent string, r request) ([]requests
 	h.expireLocked()
 	pr := h.open[k]
 	closes := p.Close != nil && *p.Close
-	if pr == nil || pr.home != p.Channel || pr.pending && !closes {
+	if !takesNote(pr, p.Channel, closes) {
 		h.mu.Unlock()
 		return nil, errors.New("no open prompt")
 	}
@@ -505,6 +505,15 @@ func (h *Handler) note(ctx context.Context, agent string, r request) ([]requests
 		return nil, fmt.Errorf("the note: %w", err)
 	}
 	return posted(true)
+}
+
+// takesNote says whether a prompt is open in channel for a note: a pending one, whose DM is still
+// being sent, only for a closing one.
+func takesNote(pr *prompt, channel string, closes bool) bool {
+	if pr == nil || pr.home != channel {
+		return false
+	}
+	return !pr.pending || closes
 }
 
 func posted(yes bool) ([]requests.Reply, error) {

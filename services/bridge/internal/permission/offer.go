@@ -114,7 +114,7 @@ func wellFormed(raw []byte) bool {
 func (f rawFields) take(dec *json.Decoder) bool {
 	k, err := dec.Token()
 	key, _ := k.(string)
-	if err != nil || f.has(key) || !slices.Contains(requestKeys, key) {
+	if err != nil || !f.newKey(key) {
 		return false
 	}
 	var v json.RawMessage
@@ -124,6 +124,9 @@ func (f rawFields) take(dec *json.Decoder) bool {
 	f[key] = v
 	return true
 }
+
+// newKey says whether key is one a request may have, in this spelling, and not there yet.
+func (f rawFields) newKey(key string) bool { return !f.has(key) && slices.Contains(requestKeys, key) }
 
 // maxDepth is how deep objects and arrays may nest in a request, the request's own object counted.
 const maxDepth = 32

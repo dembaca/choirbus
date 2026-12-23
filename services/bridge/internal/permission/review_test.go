@@ -9,11 +9,10 @@ import (
 	"time"
 )
 
-// hookPoster runs before on DirectChannel, and onCreate on Create, both outside the handler's lock.
+// hookPoster runs before on DirectChannel, outside the handler's lock.
 type hookPoster struct {
 	*fakePoster
-	before   func()
-	onCreate func(text string)
+	before func()
 }
 
 func (p *hookPoster) DirectChannel(ctx context.Context, user string) (string, error) {
@@ -21,13 +20,6 @@ func (p *hookPoster) DirectChannel(ctx context.Context, user string) (string, er
 		p.before()
 	}
 	return p.fakePoster.DirectChannel(ctx, user)
-}
-
-func (p *hookPoster) Create(ctx context.Context, dm, text, root string, props map[string]any) (string, error) {
-	if p.onCreate != nil {
-		p.onCreate(text)
-	}
-	return p.fakePoster.Create(ctx, dm, text, root, props)
 }
 
 // hookPub runs on before each publish on a text subject.
@@ -91,14 +83,19 @@ func TestRT613AClosingNoteWhileTheDMIsSentClosesIt(t *testing.T) {
 		t.Fatal("the prompt stays open")
 	}
 	c := r.bridge.created
-	if len(c) != 2 || c[1].text != "allowed early" || c[1].root != c[0].id {
+	if len(c) != 2 {
 		t.Fatalf("%+v", c)
 	}
+	same(t, "the note", []string{c[1].text, c[1].root}, []string{"allowed early", c[0].id})
 	r.h.Publish(context.Background())
 	if n := len(r.texts(t)); n != 0 {
 		t.Fatalf("%d text messages", n)
 	}
-	// a line that does not close still waits for the DM, as before
+}
+
+// Finding 2, the other side: a line that does not close still waits for the DM, as before.
+func TestRT613ALineWhileTheDMIsSentIsRefused(t *testing.T) {
+	var noteErr error
 	r2 := vectorRig(t)
 	p2 := &hookPoster{fakePoster: r2.bridge}
 	p2.before = func() {
@@ -158,12 +155,10 @@ func TestRT613ARefusedDuringPublishIsWrittenAtOnce(t *testing.T) {
 // Mattermost keeps no text open.
 func TestRT613ClosingTakesTheTextBeforeTheNoteIsPosted(t *testing.T) {
 	r := vectorRig(t)
-	p := &hookPoster{fakePoster: r.bridge}
-	r.h.Bridge = p
 	r.must(t, signedReq(`{"command":"ls"}`, "list"))
 	r.h.Publish(context.Background())
 	closed := false
-	p.onCreate = func(string) {
+	r.bridge.onCreate = func() {
 		r.h.mu.Lock()
 		closed = len(r.h.open) == 0 && r.h.closing[key{vAgent, rid}] != nil
 		r.h.mu.Unlock()
