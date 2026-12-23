@@ -149,6 +149,7 @@ from . import (
     natsfiles,
     owners,
     records,
+    refusals,
     release,
     approvals,
     session_file,
@@ -1121,6 +1122,8 @@ class NatsPort:
                 bus.on_person_gap = self._person_gap
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
+                refusals.reports.keyed(key)
+                bus.on_mirror_refused = refusals.reports.report  # RT-6.47 step 13
                 bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
                 bus.card_source = self._card
                 bus.dm_source = self._dm_on  # plan B piece 3: stated in every presence
@@ -2626,16 +2629,21 @@ class NatsPort:
                 "copy_error": str(exc)[:200], "copy_note": "sent, its id is not known: do not post again"}}))
         got = parse_post_id(post.id)
         copy_bus: Any = bus
+        result: dict[str, Any] = {}
+        refusals.reports.hold(post.id)
         try:
             if got is None:
                 raise bridge_requests.RequestError("the post's own copy has no stream sequence")
-            result = await natsfiles.copy(copy_bus, name, got[1], file_ids)
+            result = await (natsfiles.copy_reply if mm_root else natsfiles.copy)(
+                copy_bus, name, got[1], file_ids)
         except bridge_requests.RequestError as exc:
             # The post is on the bus: sending it again would post it twice.
             result = {"copy_error": str(exc)[:200],
                       "copy_note": natsfiles.NOT_KEPT_NOTE if str(exc) == natsfiles.NOT_KEPT else
                       "the post is on the bus; whether the bridge attached its files "
                       "in Mattermost is not known: do not post again"}
+        finally:
+            refusals.reports.release(post.id, natsfiles.says_unwritten(result))
         return dataclasses.replace(post, raw=MappingProxyType({**post.raw, "file_copy": result}))
 
     async def _reply_mm(self, name: str, message: str, root_id: str, kind: str | None,
@@ -2656,7 +2664,30 @@ class NatsPort:
             wire |= ask_wire(props, message, self._s.props_prefix)
         else:
             wire |= debug_wire(props, self._s.props_prefix)
-        return await self._send(bus, name, message, wire, mm_root=root_id)
+        return await self._with_mirror_note(
+            bus, name, await self._send(bus, name, message, wire, mm_root=root_id))
+
+    async def _with_mirror_note(self, bus: BusLike, name: str, post: Post) -> Post:
+        """#1304: ask the bridge whether it wrote the reply to Mattermost, and say so when it
+        refused (`mirror_refused`, shown beside the post by the tool): the post is on the bus
+        either way, so nobody posts it again. Only to a bridge whose fresh signal names piece 8
+        (it answers the ``copy`` op); a bridge that is away, older or silent changes nothing."""
+        got = parse_post_id(post.id)
+        if got is None or FILES_PIECE not in bus.bridge_pieces(name):
+            return post
+        note: dict[str, str] = {}
+        refusals.reports.hold(post.id)  # the bridge's report waits for what the result says
+        try:
+            asked: Any = bus  # the real bus; the port's BusLike is its narrower view
+            note = await natsfiles.mirror_refusal(asked, name, got[1])
+        except Exception as exc:  # noqa: BLE001 - an advisory note: the reply is sent, whatever fails here
+            log.debug("nats: the bridge's word on the reply %s was not read: %s", post.id, exc)
+            return post
+        finally:
+            refusals.reports.release(post.id, bool(note))
+        if not note:
+            return post
+        return dataclasses.replace(post, raw=MappingProxyType({**post.raw, "file_copy": note}))
 
     def _carries_replies(self, bus: BusLike, name: str) -> None:
         if REPLY_PIECE not in bus.bridge_pieces(name):

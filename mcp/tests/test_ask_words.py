@@ -1,6 +1,6 @@
 """The words an ask's class is read from (#1379; RT-6.11 step 9, RT-6.25 steps 1 and 9, ADR-021 point 2).
 
-ask_corpus.json holds 162 made-up asks in English and German, each labelled with the class and action it
+ask_corpus.json holds 183 made-up asks in English and German, each labelled with the class and action it
 really is (`right`; `also_right` where two hold). The counts are printed (`pytest -s`), and what the rules
 get wrong stands below with its reason: a miss is listed, never relabelled. ask_rules_before.py is the
 frozen copy of the rules before #1379: no ask may end with a lower class than under them."""
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import random
 import time
 from collections import Counter
 from pathlib import Path
@@ -37,6 +38,7 @@ KNOWN_LIFTED: dict[int, str] = (
     dict.fromkeys((1, 5, 9, 14, 15, 17, 22, 24, 25), "a login, token, secret or password as a noun")
     | dict.fromkeys((2, 3, 4, 10, 16, 41), "a release as a version, a unit of time or part of a name")
     | dict.fromkeys((7, 8), "merged or deployed tells a state")
+    | {183: "a list that syncs; sparing it would let a real sync through"}
     | dict.fromkeys((13, 26), "a merge or deploy that gets its own ask")
     | dict.fromkeys((27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40), "the person's own step"))
 # Real actions that pass as an approach when the agent calls them a question.
@@ -230,9 +232,9 @@ def _worse(declared: str, old: str, new: str) -> bool:
     return kept and new != old
 
 
-def _not_lower(e: dict[str, Any]) -> list[str]:
+def _not_lower(e: dict[str, Any], declarations: list[tuple[str, str, str]] | None = None) -> list[str]:
     bad = []
-    for (kind, cls, action), pinned in itertools.product(_every_declaration(), (True, False)):
+    for (kind, cls, action), pinned in itertools.product(declarations or _every_declaration(), (True, False)):
         old, new = (f(e, kind, cls, action, pinned=pinned) for f in (_before, _now))
         if _worse(f"{cls}/{action}", old, new):
             bad.append(f"{kind} {cls}/{action}: {old} -> {new}: {e}")
@@ -258,6 +260,36 @@ def test_no_made_up_ask_ends_lower_than_before() -> None:
             bad += _not_lower({"need": need or "?", "decision": decision, "answers": answers, "context": a,
                                "recommendation": b, "object": b[:200], "scope": a[:200]})
     assert bad == []
+
+
+# Pieces of random asks, with parentheses that nest, stay open or close nothing.
+_RANDOM = (
+    "Merge", "Go to merge", "#5", "PR 5", "o/r#5", "issue #5", "(", ")", "((", "))", ")?", "?", ".", ",", "\n", "(login page)",
+    "(rotate the token)", "(Zugangsdaten in der Doku)", "(install docs)", "((login))", "(login? page)", "login", "the token", "log in",
+    "install it", "and then", "und dann", "and", "into dev", "at 1a2b3c4", "das Passwort", "mich", "anmelden", "update the plugin",
+    "the plugin docs", "delete the branch", "den Branch löschen", "deploy it", "the merge button", "the deploy script", "Run the",
+    "Press", "the next release", "no merge", "you merge", "starten", "annehmen", "sync", "stop the bridge", "den Dienst", "die Bridge", "der Service", "stoppen", "gestoppt werden",
+    "Which color", "Go ahead as described", "revert the commit", "cherry-pick 1a2b", "roll back", "zurückrollen", "file the bug",
+    "as an issue", "with the credentials", "secret", "a sandbox", "berechtigungsregeln", "ausrollen", "comment on PR 5", "for 5 EUR",
+    "which removes the flag", "is merged", "the released build", "wird", "gemergt", "erneuern")
+_OBJECTS = ("PR 5", "o/r#5", "PR 5, PR 6", "", "fix/login", "den Branch löschen")
+_TEN = [("approval", "", ""), ("question", "", ""), ("question", "approach", ""), ("approval", "effect", "merge"),
+        ("approval", "effect", "write"), ("approval", "effect", "run"), ("approval", "effect", "push"),
+        ("approval", "effect", "delete"), ("approval", "host", "install"), ("approval", "host", "login")]
+
+
+def random_ask(rng: random.Random) -> dict[str, Any]:
+    def text(most: int) -> str:
+        return " ".join(rng.choice(_RANDOM) for _ in range(rng.randint(0, most)))
+
+    return {"need": f"{rng.choice(('', 'Merge #5 ', 'PR 5 '))}{text(7)}", "decision": rng.choice(("", "I merge #5.", text(5))),
+            "answers": rng.choice((["go", "no-go"], [], [text(2), "no-go"])), "context": text(3), "recommendation": text(2),
+            "object": rng.choice(_OBJECTS), "scope": rng.choice(("", "dev", text(2)))}
+
+
+def test_no_random_ask_ends_lower_than_before() -> None:
+    rng = random.Random(1424)
+    assert [b for _ in range(1000) for b in _not_lower(random_ask(rng), _TEN)] == []
 
 
 @pytest.mark.parametrize("text,named", [
@@ -297,6 +329,57 @@ def test_the_new_words_leave_these_alone(text: str) -> None:
 
 
 @pytest.mark.parametrize("text,action", [
+    ("Revert the commit on main?", "push"), ("Revert 1a2b3c4?", "push"), ("Den Commit rückgängig machen?", "push"),
+    ("Stop the bridge?", "run"), ("Shut down the old server?", "run"), ("Take the test stack down?", "run"),
+    ("Den Dienst stoppen?", "run"), ("Soll ich den Testserver herunterfahren?", "run"), ("Ich stoppe die Brücke.", "run"),
+    ("Soll ich die Bridge stoppen?", "run"), ("Den Service stoppen?", "run"), ("Den Runner anhalten?", "run"),
+    ("Bridge abschalten?", "run"), ("Den Proxy runterfahren?", "run"), ("Soll der Container gestoppt werden?", "run"),
+    ("Soll die Bridge gestoppt werden?", "run"), ("Soll der Worker heruntergefahren werden?", "run"),
+    ("auf 1.3 zurückrollen?", "deploy"), ("Roll back to 1.3?", "deploy"), ("Roll the bridge back to 1.3?", "deploy"),
+    ("Cherry-pick 1a2b into main?", "merge"), ("1a2b nach main cherry-picken?", "merge"),
+    ("File the note on the list that shows every row twice after each reload as an issue?", "write"),
+])
+def test_the_acts_that_passed_as_a_question_lift(text: str, action: str) -> None:
+    """#1379 part 2 and #1424."""
+    got = askclass.lift(askclass.Typed("approach"), askroute.named(text), text)
+    assert got == askclass.Typed("effect", action)
+
+
+@pytest.mark.parametrize("text", [
+    "Should we stop here?", "When does the timer stop?", "Does the timer stop when the server restarts?", "Stop at the first error?",
+    "Should the server stop the timer?", "What happens when I stop the bridge?", "Stop using the old server?",
+    "Wo soll der Dienst stoppen?", "Soll der Timer nach 10 Minuten stoppen?", "Do we need a rollback plan?",
+    "Soll die Bridge nach einer Stunde stoppen?", "Soll der Worker bei Fehlern anhalten?", "Wann stoppt der Runner?",
+    "Should a failed step roll back by itself?", "Should the button revert the change?", "Revert to the old color?",
+    "Should the cherry-pick have its own line?", "Which cherry-pick order do you like?", "Should the file list open as a tab?",
+])
+def test_the_acts_that_passed_as_a_question_leave_these_alone(text: str) -> None:
+    assert askroute.named(text) == ()
+
+
+def test_stopping_the_login_service_is_a_step_on_the_host() -> None:
+    """The stop is read, and the word "login" lifts it further."""
+    text = "Den Login-Service herunterfahren?"
+    assert "stop" in {h.name for h in askroute.named(text)}
+    assert askclass.lift(askclass.Typed("approach"), askroute.named(text), text).cls == "host"
+
+
+@pytest.mark.parametrize("text,action", [
+    ("Run the deploy script on prod?", "deploy"), ("Trigger the deploy pipeline?", "deploy"), ("Start the release workflow?", "release"),
+    ("Press the merge button?", "merge"), ("Cut the next release v1.3?", "release"), ("Merge request 5 annehmen?", "merge"),
+    ("Go to kick off the nightly deploy job?", "deploy"), ("Darf ich das Deploy-Skript ausführen?", "deploy"),
+    ("Ich starte das Deploy-Skript.", "deploy"),
+    ("Add a line on how to run the deploy script?", "write"), ("Accept the release notes in PR 5?", "write"),
+    ("Start the tests for the release notes?", "write"), ("Update PR 5, which runs the deploy script?", "write"),
+    ("Die Release Notes ergänzen und die Tests starten?", "write"),
+])
+def test_who_starts_the_thing_asks_for_the_act(text: str, action: str) -> None:
+    """#1424: the word that names a thing is the act itself behind a verb that starts it."""
+    got = askclass.lift(askclass.Typed("effect", "write"), askroute.named(text), text)
+    assert got == askclass.Typed("effect", action)
+
+
+@pytest.mark.parametrize("text,action", [
     ("Darf ich mich am Testdienst anmelden?", "login"), ("Die Zugangsdaten auslesen?", "secret"),
     ("Das Passwort des Testkontos ändern?", "secret"), ("Den privaten Schlüssel kopieren?", "secret"),
     ("Update the plugin in this home?", "install"),
@@ -328,7 +411,9 @@ def test_a_declared_write_or_run_gives_way_to_another_action(declared: str, text
 def test_long_hostile_texts_are_read_in_time() -> None:
     """No pattern backtracks badly: each piece repeated to 100000 characters."""
     pieces = ("wird ", "rolle ", "starte ", "PR ", "mich ", "add ", "drop ", "put ", "go ", "terraform ", "branch ",
-              "creat", "update ", "spiele 1.", "räume\t", "kund", "neu", " ", "to ", "in main ", "helm  ", "E-Mail ", "gemergt ")
+              "creat", "update ", "spiele 1.", "räume\t", "kund", "neu", " ", "to ", "in main ", "helm  ", "E-Mail ", "gemergt ",
+              "stop the ", "stop a b ", "take the x y bridge ", "file ", "revert the big ", "roll x ", "dienst x ", "commit 1a2b ",
+              "run the deploy ", "merge button ")
     for piece in pieces:
         text = (piece * (100_000 // len(piece)))[:100_000]
         t0 = time.process_time()

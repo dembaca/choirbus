@@ -184,6 +184,8 @@ type Handler struct {
 	Positions Positions
 	Homes     *homes.Set
 	CopyWait  time.Duration
+	// BriefWait overrides copyBriefWait in tests.
+	BriefWait time.Duration
 
 	mu    sync.Mutex
 	open  map[string]*transfer // the open uploads, by agent
@@ -191,6 +193,8 @@ type Handler struct {
 	// the copy ops waiting (copy.go), by agent and in all
 	waiting    map[string]int
 	waitingAll int
+	// the brief copy ops waiting, counted apart
+	briefWaiting int
 }
 
 // requestDeadline is the checks' and the kept parts' own short deadline.
@@ -692,7 +696,8 @@ type payload struct {
 	Last    bool   `json:"last"`
 	Data    string `json:"data"`
 	ID      string `json:"id"`
-	Seq     int64  `json:"seq"` // copy: the agent's post on the BUS stream
+	Seq     int64  `json:"seq"`   // copy: the agent's post on the BUS stream
+	Brief   bool   `json:"brief"` // copy: a post without files, so wait briefly (#1304)
 }
 
 // decode reads the payload strictly, as the history read does: one object,
@@ -719,24 +724,32 @@ func decode(raw json.RawMessage) (payload, error) {
 	if !channelRE.MatchString(p.Channel) {
 		return p, fmt.Errorf("channel %q is no channel token", p.Channel)
 	}
+	return p, checkOp(p)
+}
+
+// checkOp checks the keys that belong to one op.
+func checkOp(p payload) error {
 	if p.Op == "put" {
 		if p.Part < 1 {
-			return p, errors.New("the upload's parts start at 1")
+			return errors.New("the upload's parts start at 1")
 		}
 		if !sumRE.MatchString(p.SHA256) {
-			return p, errors.New("the upload names no sha256 of the whole file")
+			return errors.New("the upload names no sha256 of the whole file")
 		}
 	}
 	if p.Op == "copy" && p.Seq < 1 {
-		return p, errors.New("the copy names no sequence of the agent's post")
+		return errors.New("the copy names no sequence of the agent's post")
 	}
 	if p.Op != "copy" && p.Seq != 0 {
-		return p, errors.New("a sequence goes with the copy op only")
+		return errors.New("a sequence goes with the copy op only")
+	}
+	if p.Op != "copy" && p.Brief {
+		return errors.New("brief goes with the copy op only")
 	}
 	if p.Op == "get" && !fileIDRE.MatchString(p.ID) {
-		return p, fmt.Errorf("the file id %q is no file id", p.ID)
+		return fmt.Errorf("the file id %q is no file id", p.ID)
 	}
-	return p, nil
+	return nil
 }
 
 // metadata is the download's first part: what Mattermost keeps about the

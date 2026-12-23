@@ -146,7 +146,7 @@ func (r *Reader) retry(ctx context.Context, m *nats.Msg,
 		if errors.As(err, &refused) {
 			r.Log.Warn("bridge: refused, skipped", "home", r.Home,
 				"subject", m.Subject, "error", err)
-			return r.save(ctx, mustSeq(m), mirror.Post{})
+			return r.skipRefused(ctx, m, refused.Status)
 		}
 		if ctx.Err() != nil {
 			return nil
@@ -169,6 +169,23 @@ func (r *Reader) retry(ctx context.Context, m *nats.Msg,
 			wait *= 2
 		}
 	}
+}
+
+// skipRefused moves past a message Mattermost refused for good and then reports it to
+// its agent (RT-6.47 step 13): a post of an agent only.
+func (r *Reader) skipRefused(ctx context.Context, m *nats.Msg, status int) error {
+	seq := mustSeq(m)
+	if err := r.save(ctx, seq, mirror.Post{}); err != nil {
+		return err
+	}
+	parts := strings.Split(m.Subject, ".")
+	if seq == 0 || r.kind(parts) != KindChat {
+		return nil
+	}
+	if msg, err := message.Decode(m.Data, r.PropsPrefix); err == nil {
+		r.Mirror.ReportRefused(parts[3], seq, msg, status)
+	}
+	return nil
 }
 
 // pause is ADR-016 decision 4: the home is paused, not broken. What it carries waits, unacked, until

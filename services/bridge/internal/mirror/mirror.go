@@ -155,6 +155,8 @@ type Mirror struct {
 	Copies *Copies
 	// PostLinks links the post ids in a mirrored text; nil leaves them text.
 	PostLinks PostLinks
+	// Reports (report.go) tells the agent of a final refusal; nil tells nobody.
+	Reports *Reports
 	// A person's answers from the console (answer.go, RT-6.42 step 14): the
 	// account records, the usernames and the last answers; without all three
 	// no note is posted, logged. Notes finds a note posted before a crash;
@@ -203,28 +205,9 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 	}
 	// Replies (target.go): a Mattermost post named by its id is checked
 	// before anything is looked up or written; one that fails is skipped.
-	var mmTarget Target
-	if named := msg.MMRoot + msg.MMRef; named != "" {
-		t, ok, err := m.target(ctx, cid, sender, linked, named)
-		if err != nil {
-			return err
-		}
-		if ok && msg.MMRoot != "" && t.RootID != "" {
-			// A reply to a reply joins its thread: the thread's root passes the
-			// same check, so no reply lands in another agent's thread.
-			_, ok, err = m.target(ctx, cid, sender, linked, t.RootID)
-			if err != nil {
-				return err
-			}
-		}
-		if !ok {
-			if msg.Kind == message.Post {
-				m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
-					Refused: refuseAll(msg.Files, WhyNotMirrored)})
-			}
-			return m.save(ctx, seq, Post{})
-		}
-		mmTarget = t
+	mmTarget, skipped, err := m.replyTarget(ctx, cid, sender, linked, seq, msg)
+	if err != nil || skipped {
+		return err
 	}
 	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
 	link, done := m.linker(ctx, cid)
@@ -306,9 +289,10 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		}
 		if err != nil {
 			if errors.As(err, &refused) {
-				// skipped by the reader for good: the copy op reports it
+				// skipped by the reader for good: the copy op reports it, and of a
+				// reply naming a Mattermost post also why (#1304)
 				m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
-					Refused: refuseAll(msg.Files, WhyRefused)})
+					Refused: refuseAll(msg.Files, WhyRefused), Why: replyWhy(msg, WhyRefused)})
 			}
 			return err
 		}
@@ -690,4 +674,56 @@ func Cut(text string) string {
 	}
 	runes := []rune(text)
 	return string(runes[:MaxPost]) + " …"
+}
+
+// replyWhy is the reason a copy's record keeps for a post that was not written: only a
+// reply naming a Mattermost post has one (#1304).
+func replyWhy(msg message.Msg, why string) string {
+	if msg.MMRoot == "" {
+		return ""
+	}
+	return why
+}
+
+// replyTarget checks the Mattermost post a reply or reaction names (target.go), and the
+// thread's root a reply joins. skipped says the message was recorded and moved past: it
+// failed the check, and a reply's copy record keeps the reason (#1304).
+func (m *Mirror) replyTarget(ctx context.Context, cid, sender, linked string, seq uint64,
+	msg message.Msg) (Target, bool, error) {
+	named := msg.MMRoot + msg.MMRef
+	if named == "" {
+		return Target{}, false, nil
+	}
+	t, ok, err := m.target(ctx, cid, sender, linked, named)
+	if err != nil {
+		return Target{}, false, err
+	}
+	why, code := t.Why, t.Code
+	if ok && msg.MMRoot != "" && t.RootID != "" {
+		// A reply to a reply joins its thread: the thread's root passes the
+		// same check, so no reply lands in another agent's thread.
+		var rt Target
+		rt, ok, err = m.target(ctx, cid, sender, linked, t.RootID)
+		if err != nil {
+			return Target{}, false, err
+		}
+		why, code = rt.Why, rt.Code
+	}
+	if ok {
+		return t, false, nil
+	}
+	if msg.Kind == message.Post {
+		m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
+			Refused: refuseAll(msg.Files, WhyNotMirrored), Why: why})
+	}
+	return Target{}, true, m.skipRefused(ctx, sender, seq, msg, code)
+}
+
+// skipRefused moves past a refused message and then reports it (report.go).
+func (m *Mirror) skipRefused(ctx context.Context, sender string, seq uint64, msg message.Msg, code string) error {
+	if err := m.save(ctx, seq, Post{}); err != nil {
+		return err
+	}
+	m.report(sender, seq, msg, code)
+	return nil
 }

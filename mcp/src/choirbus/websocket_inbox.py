@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import re
 import time
@@ -18,7 +19,7 @@ from types import MappingProxyType
 from typing import Any
 
 from . import (a2a, askroute, asks, compose, ctxhandover, departed, gate, identity, lease, mandate, ownpost, receipt,
-               stats, unread, watermark)
+               stats, unread, watermark, refusals)
 from .channel import broadcast
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
@@ -33,9 +34,10 @@ log = logging.getLogger(__name__)
 # crown moved to or from this agent by its server's own view (ADR-007 amendment 2 point 2,
 # crownmove.py; never a post's: a crown_moved post is QUIET).
 OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhandover.KIND,
+              refusals.KIND,
               a2a.HOME_ACCESS)  # ... the own home came or went (RT-6.10 step 8)
 # Of these, the ones that only inform (RT-6.14 step 8): a stall wakes the 👑, they do not.
-FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND)
+FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND)
 
 
 @dataclass
@@ -66,6 +68,8 @@ class ClassifiedEvent:
     # RT-6.42 step 12: a person's post or reaction read back through the bridge's history
     # after an outage, late: the agent reads its thread before acting on it.
     replayed: bool = False
+    # RT-6.47 step 13: the lines of a mirror_refused event, by post id.
+    lines: dict[str, str] = field(default_factory=dict)
 
 
 # RT-6.12 step 3: an edited post (PostEvent.edited) wakes the bot only when
@@ -79,6 +83,11 @@ CONNECT_JOIN_MIN_SEC = 5.0
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
 # reads it from a post without props (RT-6.11 step 1).
 _BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
+
+
+def _reword(event: ClassifiedEvent) -> None:
+    """The mirror_refused event's text from its lines (RT-6.47 step 13)."""
+    event.post = dataclasses.replace(event.post, message=refusals.render(event.lines.values()))
 
 
 def _made_up(raw: dict[str, Any], *, id: str, message: str, create_at: int, root_id: str = "",
@@ -896,6 +905,27 @@ class WebSocketInbox:
             raw=dict(fields) if fields else None))
         self._queued()
 
+    def refused(self, post_id: str, text: str) -> None:
+        """A refused post's line (RT-6.47 step 13) joins the report that still waits, or
+        starts one."""
+        queue = self._queue._queue  # type: ignore[attr-defined]  # see waits()
+        event = next((e for e in queue if e.kind == refusals.KIND), None)
+        if event is None:
+            self.notify(refusals.KIND, "")
+            event = queue[-1]
+        event.lines[post_id] = text
+        _reword(event)
+        self._queued()
+
+    def drop_refused(self, post_id: str) -> None:
+        """A tool result said it: the line leaves the waiting report, an empty one the queue."""
+        queue = self._queue._queue  # type: ignore[attr-defined]  # see waits()
+        for event in [e for e in queue if post_id in e.lines]:
+            del event.lines[post_id]
+            _reword(event)
+            if not event.lines:
+                queue.remove(event)
+
     def _queued(self) -> None:
         """An event was queued: tell whoever waits for one without taking it
         (the hook API's long poll, ADR-009 phase 1). The queue is left alone."""
@@ -1189,6 +1219,8 @@ class WebSocketInbox:
         for e in events:
             if e.kind == "reaction":
                 asks.mark_seen(self._bot_user_id, e.post.id)
+            if e.lines:
+                refusals.reports.handed(e.lines)
         await self._hand_over(events)
         # Posts from watched channels often need no answer, so only a mention or
         # DM, which does, promises one; a gated one promises nothing (RT-6.16).

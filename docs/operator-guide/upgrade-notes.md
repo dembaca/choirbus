@@ -76,12 +76,23 @@ home with a member's rights. Without the list, nothing changes. **Leaving a grou
 Mattermost channel:** the person's agents lose the home at their next credential (about 19 minutes) and the
 console within about 15, but the bridge removes nobody from a channel (ADR-043 point 10, as under ADR-016). Someone
 who got into a home's channel through a group keeps reading it after leaving the group, until someone removes them
-by hand. Nothing reports such people yet: compare the channel's members with the home's members by hand. To
+by hand. The bridge's report names them as not of the home (`not_of_home` in `chatpeople.<home>`, #1429; at most
+100, exactly 100 meaning 100 or more) and counts the accounts in the channel with no bus identity (`unbound`), such
+as someone whose identity was removed; the Manage page will show them with the Keycloak groups card, until then compare the channel's members with the home's
+members by hand. To
 take a person out at once, follow [remove a person](../operator-guide.md#remove-a-person), which also covers their
 Mattermost account.
 
 **The bridge's harmless warnings at its start** are those of 0.131.0: see *A bridge that restarts
 within half a minute* in [upgrading to 0.131.0](#upgrading-to-01310-a-console-of-01180-or-later).
+
+## Upgrading to 0.132.0: the report of a refused post
+
+**No order and nothing to set.** From 0.132.0 the bridge tells an agent when a post of
+its own is not written to Mattermost for good (#1354,
+[RT-6.47 step 13](../arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)).
+Bridge and hosts go in any order, and only both together report anything: an older host drops the
+report and reads on, an older bridge sends none. No new subject and no new right.
 
 ## Upgrading to 0.131.0: a console of 0.118.0 or later
 

@@ -57,6 +57,10 @@ services:
       # Its calls to the issuer go through the loopback proxy's TLS: the stack's CA.
       SSL_CERT_FILE: /run/secrets/ca.pem
 
+  bridge:
+    environment:
+      CB_BRIDGE_CONSOLE_URL: "https://localhost:${DEV_PORT_QS_CONSOLE:-9747}"
+
   console:
     environment:
       CB_CONSOLE_PUBLIC_URL: "https://localhost:${DEV_PORT_QS_CONSOLE:-9747}"

@@ -50,7 +50,7 @@ from typing import AbstractSet, Any, NamedTuple, Protocol, cast
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 
-from . import a2a, askhint, askstate, ids
+from . import a2a, askhint, askstate, ids, refusals
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -904,6 +904,34 @@ def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float
         raise MessageError("description is too long")
     return RelayEvent(where, bot, name, description, mm, text, files, at,
                       obj.get("cut") is True, stream_seq, time, owner, anchor)
+
+
+def decode_relay_or_refusal(data: bytes, bot: str, where: str, stream_seq: int,
+                            time: float) -> RelayEvent | refusals.Refusal:
+    """What the relay subject carries: a forwarded DM (`decode_relay`, `v` 1), or the bridge's
+    report of a refused post (`v` 2, RT-6.47 step 13). A DM's words are only ever its `text`, so
+    a DM that spells out a report stays a DM. Anything else raises as `decode_relay` does."""
+    try:
+        return decode_relay(data, bot, where, stream_seq, time)
+    except MessageError:
+        report = _report(data)
+        if report is None:
+            raise
+    try:
+        return refusals.parse(report)
+    except ValueError as exc:
+        raise MessageError(str(exc)) from None
+
+
+def _report(data: bytes) -> dict[str, Any] | None:
+    """The body as a `v` 2 object, None for anything else (`_obj` reads `v` 1 only)."""
+    if len(data) > MAX_BODY:
+        return None
+    try:
+        obj = json.loads(data.decode("utf-8"), object_pairs_hook=_pairs)
+    except (MessageError, ValueError, RecursionError):
+        return None
+    return obj if isinstance(obj, dict) and type(obj.get("v")) is int and obj["v"] == 2 else None
 
 
 def project_word() -> str:
@@ -2612,6 +2640,8 @@ class NatsBus:
         # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
         # `where` is DM_SINCE and the sender is that bot, not a NATS name.
         self.on_relay_dm: RelayCallback | None = None
+        # RT-6.47 step 13: the bridge says it did not write a post of this agent to Mattermost.
+        self.on_mirror_refused: Callable[[refusals.Refusal], None] | None = None
         # A person's answer from the console on the people consumer (RT-6.11 step 8).
         self.on_answer: AnswerCallback | None = None
         self._drops = DropLog(log)  # console answers' drops: once a minute per reason and home
@@ -4648,13 +4678,14 @@ class NatsBus:
         if ack.stream_seq <= self._last_seq.get(DM_SINCE, 0):
             return  # a repeat after a restart from `since`
         try:
-            event = decode_relay(data, bot, DM_SINCE, ack.stream_seq, ack.time)
+            event = decode_relay_or_refusal(data, bot, DM_SINCE, ack.stream_seq, ack.time)
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed relayed direct message (seq %d): %s",
                         ack.stream_seq, exc)
             self._handed(DM_SINCE, ack.stream_seq, at)
             return
-        callback = self.on_relay_dm
+        callback: Callable[[Any], Any] | None = (
+            self.on_mirror_refused if isinstance(event, refusals.Refusal) else self.on_relay_dm)
         if callback is not None:
             try:
                 res = callback(event)

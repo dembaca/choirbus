@@ -104,6 +104,17 @@ _OUTSIDE = (r"(?:slack|teams|e-?mails?|mails?|customers?|upstream|external\w*"
 _GAP = r"(?:[^.?!\n]|\.(?=\d))"  # within a sentence; the dot of a version ends none
 _END = r"(?=\s*(?:[.,;:!?)\n]|(?:und|and|oder)\b|$))"  # a split verb's second part ends its clause ("rolle … aus")
 _TRUNK = r"(?:main|master|dev)"
+_HASH = r"(?=[a-f]*\d)[0-9a-f]{4,40}"
+# What is stopped; "stop here" and "when does the timer stop" name none.
+_SERVICE = (r"(?:services?|bridges?|servers?|containers?|pods?|deployments?|stacks?|clusters?|databases?|daemons?"
+            r"|process(?:es)?|instances?|workers?|runners?|brokers?|prox(?:y|ies)|consoles?)\b")
+_SERVICE_DE = (r"\b\w*(?:dienste?s?|brücken?|datenbank(?:en)?|prozess(?:es?)?|instanz(?:en)?|konsolen?"
+               r"|services?|bridges?|servers?|containers?|pods?|deployments?|stacks?|clusters?|daemons?|workers?|runners?|brokers?"
+               r"|prox(?:y|ies|ys))\b")
+# "Soll der Dienst nach einer Stunde stoppen?" asks what it does by itself, not for the act.
+_ITSELF_DE = r"(?<!\bder )(?<!\bsoll die )(?<!\bsollte die )"
+_MODIFIERS = (r"(?:(?:the|this|that|our|all|both)\s+)?(?:(?!(?:when|if|at|after|before|as|once|until|for|on|in|with|and|or|to|by"
+              r"|from|here|now|\w+ing)\b)[\w./-]+\s+){0,2}?")
 
 
 def _passive(participles: str) -> str:
@@ -166,6 +177,28 @@ FLOOR: tuple[tuple[str, re.Pattern[str]], ...] = (
                            r"|\b(?:be|is|are|gets?) restarted\b|\brestarts (?:the|it|all)\b|\bneu\s?(?:zu)?starten\b"
                            rf"|\bstarte\b{_GAP}{{0,60}}\bneu\b{_END}" + _passive("neu ?gestartet")
                            + r"|\bgo\b[^.?!\n]{0,20}\b(?:restart|neustart)\b", re.I)),
+    # A revert is a new commit on the branch, a cherry-pick brings one into it, a rollback deploys the older version.
+    ("push", re.compile(
+        rf"\brevert(?:ing)?\s+{_MODIFIERS}(?:commits?\b(?!\s+messages?)|PRs?\b|pull[ -]requests?\b|#\d+|{_HASH}\b)"
+        rf"|\b(?:commits?|PRs?|{_HASH})\b[^.?!\n]{{0,40}}?\b(?:zurück(?:zu)?nehmen|revertieren|reverten|rückgängig (?:zu )?machen)\b", re.I)),
+    ("merge", re.compile(r"(?<!\bthe )(?<!\ba )(?<!\bthis )(?<!\bder )(?<!\bein )\bcherry[ -]?pick(?:ing|en?)?"
+                         rf"(?=\s+`?(?:the|this|that|these|those|both|it|den|die|das|diesen?|#\d|PRs?\b|commits?\b|{_HASH})\b)"
+                         r"|\bcherry[ -]?picken\b", re.I)),
+    ("deploy", re.compile(
+        r"\broll(?:ing)?\s+back\b(?!\s+(?:by itself|automatically|on (?:error|failure)|when|if)\b)|\brollback\s+(?:to|the|auf)\b"
+        rf"|\broll\b{_GAP}{{0,40}}\bback\s+to\b|\bzurück(?:zu)?rollen\b|\brolle\b{_GAP}{{0,60}}\bzurück\b{_END}"
+        + _passive("zurückgerollt"), re.I)),
+    ("stop", re.compile(
+        r"(?<!how to )(?<!when I )(?<!when we )(?<!when you )(?<!if I )(?<!if we )(?<!if you )"
+        rf"\b(?:stop(?:ping)?|shut(?:ting)?\s+down|tak(?:e|ing)\s+down|kill(?:ing)?)\s+{_MODIFIERS}{_SERVICE}"
+        rf"|\b(?:take|shut|bring)\s+{_MODIFIERS}{_SERVICE}\s+down\b"
+        rf"|\b(?:docker(?:\s+compose)?|systemctl)\s+(?:stop|down|kill)\b"
+        rf"|{_ITSELF_DE}{_SERVICE_DE}[^.?!\n]{{0,40}}?\b(?:stoppen|an(?:zu)?halten|(?:he)?runter(?:zu)?fahren|ab(?:zu)?schalten)\b"
+        rf"|{_SERVICE_DE}[^.?!\n]{{0,40}}?\b(?:gestoppt|angehalten|(?:he)?runtergefahren|abgeschaltet)\s+w(?:ird|erden)\b"
+        rf"|\bstoppe\b[^.?!\n]{{0,40}}?{_SERVICE_DE}", re.I)),
+    # "file <a long description> as an issue": the words stand far apart
+    ("external write", re.compile(r"(?<!\bthe )(?<!\ba )(?<!\bthis )\bfile\s[^.?!\n]{0,200}?\bas\s+(?:an?\s+)?(?:\w+\s+)?"
+                                  rf"{_FORGE}\b", re.I)),
 )
 
 
