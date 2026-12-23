@@ -3218,21 +3218,31 @@ class NatsBus:
         not cut off (the old connection closes when it is done). The old connection must answer a
         round trip within RENEW_CHECK_SEC first: a dead one the host has not noticed yet (a WLAN
         change) makes this a lost connection (#1363), so the hello says `lost`, and it closes at
-        once. From a living one what came already is handed over before the close (#1348)."""
+        once. From a living one what came already is handed over before the close (#1348), and it is
+        asked again then: one that died meanwhile is lost too. A wake that came until the close (that
+        loss, a gap) is answered by the connection the supervisor makes next."""
         self._planned = False
         self._ready.clear()  # a send now waits for the new connection
         async with self._send_lock:  # queued before any send that comes after the renewal began
-            if not await self._answers(self._nc):
-                log.info("nats bus: the connection did not answer before its renewal: taken as lost")
-                self._lost = True
+            await self._judge_old()
             if self._lost or not self._feeds():
                 await self._close_old()
+                self._wake.clear()
                 return
         left = await self._drain_feeds()  # without the lock: a handler may send
         async with self._send_lock:
+            await self._judge_old()
             await self._close_old()
+            self._wake.clear()
         for t in left:
             t.cancel()
+
+    async def _judge_old(self) -> None:
+        """A connection that does not answer before its renewal's close is a lost one; a handler still
+        busy with what came says nothing about the connection."""
+        if not await self._answers(self._nc):
+            log.info("nats bus: the connection did not answer before its renewal: taken as lost")
+            self._lost = True
 
     @staticmethod
     async def _answers(nc: NatsClient | None) -> bool:
