@@ -17,10 +17,10 @@ const parts = (b64: string) => {
   return { obj: loads(unb64u(env.object)) as Record<string, Json>, proofs: Object.keys(env.proofs).sort() }
 }
 
-describe("RT-6.55 Your signing keys", () => {
+describe("RT-6.55 Your Passkeys", () => {
   it("renders the page with only the way to add a first key, and says what a key changes", () => {
     const html = renderToStaticMarkup(<YourKeys api={mockApi()} anchor="ann" />)
-    expect(html).toContain("Your signing keys")
+    expect(html).toContain("Your Passkeys")
     expect(html).toContain("Add your first key")
     // dembaca's text of 2026-12-21: no paragraph about who can read the list
     expect(html).not.toContain("Every agent of the bus can read the list")

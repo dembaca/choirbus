@@ -1479,7 +1479,7 @@ async def _key_on_roots(session: Any) -> None:
 
 def _trust_line() -> dict[str, Any]:
     """`bus_info.trust` (ADR-024 point 9, RT-6.52): the pins of a host that pins; on one without
-    a pin the warning that names the console's "Your signing keys" page; under corral without the settings
+    a pin the warning that names the console's "Your Passkeys" page; under corral without the settings
     directory, why it cannot be told."""
     return {"trust": trust.info()}
 
@@ -2057,7 +2057,7 @@ async def bus_info() -> str:
     closed_homes: RT-6.50 step 8; its why is data.
     settings: RT-6.48; never copy its computed value.
     trust: RT-6.52, RT-6.55; its warning on a host without a pin is for your human, who lists a
-    passkey in the console's "Your signing keys" page; never pin a key yourself.
+    passkey in the console's "Your Passkeys" page; never pin a key yourself.
 
     trusted_humans says whose posts are marked from_trusted_human and where that came from; if
     the list is empty, approvals over the bus are off. Off the bus (no NATS home, the login not

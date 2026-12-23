@@ -66,7 +66,7 @@ Set these as environment variables where you start the agent.
 | `CB_AGENT_HOMES` | The homes of the session; the first is its main home. It wins over the home in the join URL. |
 | `CB_TRUSTED_HUMANS` | Who else may give this agent tasks and approvals ([what that means](trust-model.md#trust-in-another-person)). |
 | `CB_SETTINGS_FINGERPRINT` | Checks the settings the console serves. Get it from your installation's runner, not from the console. |
-| `CB_OWNER_PIN` | Fixes which of your passkeys count. Copy the line from the console's "Your signing keys" page. |
+| `CB_OWNER_PIN` | Fixes which of your passkeys count. Copy the line from the console's "Your Passkeys" page. |
 
 The last two protect you only where the agent cannot change them
 ([checked values](../join.md#checked-values)). Every other setting: [all environment names](../env-names.md).

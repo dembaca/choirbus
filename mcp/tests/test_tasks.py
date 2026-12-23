@@ -889,7 +889,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1200 (0.130.0, RT-6.57): SKILL.md's off-the-bus cause names CB_JOIN_URL, no join file; the OpenCode and
 # pi plugins print `Set CB_JOIN_URL` instead of the host's join line.
 # 0.130.0 (ADR-038, #1193): the instructions and SKILL.md name no join file; the human sets CB_JOIN_URL.
-# #1190 (0.130.0, RT-6.55): the console's key page is called "Your signing keys" in the instructions,
+# #1190 (0.130.0, RT-6.55): the console's key page is called "Your Passkeys" in the instructions,
 # follow.py's reason and trust.py's warning.
 # 0.130.0 (RT-6.58): `user-invocable: false` in SKILL.md and the info commands' files and script.
 # RT-6.6 step 5 (0.130.0): a post naming an agent (any of its names) is that agent's; a sleeping agent's thread the crown's.
@@ -932,8 +932,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1422 (0.132.0): hooks.json: /resume and /branch hand over the new id with the first prompt (RT-6.60).
 # #1345 (0.132.0): get_file's docstring names the PDF, whole or as text, and the Office files; merged with dev after #1354 and #1422: both texts.
 # #1423 (0.132.0): SKILL.md and wait_for_events: `home_access` names guest channels or the lobby in `channels` (RT-6.10 step 8).
+# The console's Manage page (0.132.0): instructions and docstrings name its key list "Your Passkeys".
 # #1379 (0.132.0): SKILL.md and a pushed tag: `signature_waived`, an approval that counts without a signature (RT-6.11 step 12).
-_MODEL_TEXT_SHA256 = "60cd2e31d81fd251a2feb624c0cd5cff6c839f7e07b9ac27096436b1b7b34fd8"
+_MODEL_TEXT_SHA256 = "7c146fd6fec8780e9ec7dbc7cf6175e503774c0dec27f5873e6fb5dfde77abbd"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

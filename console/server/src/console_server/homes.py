@@ -41,6 +41,8 @@ HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # compared after lowercasing by the login service)
 USER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 PRODUCT_RE = re.compile(r"[a-z]{1,16}")
+# a member's id (Keycloak's `sub`): printable ASCII without spaces
+SUB_RE = re.compile(r"[!-~]{1,255}")
 
 
 @dataclass(frozen=True)
@@ -64,7 +66,7 @@ ACTS: dict[str, Act] = {
     "agents": Act("PUT", "/v1/homes/{home}/agents", frozenset({"ask_mode", "mandate", "debug"})),
     "purpose": Act("PUT", "/v1/homes/{home}/purpose", frozenset({"purpose"}), frozenset({"purpose"})),
     "members": Act("PATCH", "/v1/directory/channels/{home}/members",
-                   frozenset({"add_names", "remove_names"})),
+                   frozenset({"add_names", "remove_names", "remove"})),
 }
 
 
@@ -96,8 +98,8 @@ def decode(raw: bytes) -> Request:
     for key, value in doc.items():
         if not FIELDS[key](value):
             raise BadAct(WHY[key])
-    if act_name == "members" and not (doc.get("add_names") or doc.get("remove_names")):
-        raise BadAct("members: add_names or remove_names")
+    if act_name == "members" and not any(doc.values()):
+        raise BadAct("members: add_names, remove_names or remove")
     if act_name == "agents" and not doc:
         raise BadAct("agents: ask_mode, mandate or debug")
     return Request(act_name, home, doc if act.fields else None)
@@ -197,6 +199,8 @@ FIELDS: dict[str, Callable[[Any], bool]] = {
     "bridges": lambda v: _strings(v, 8, PRODUCT_RE),
     "add_names": lambda v: _strings(v, NAMES_MAX, USER_RE),
     "remove_names": lambda v: _strings(v, NAMES_MAX, USER_RE),
+    # members by id: one whose name does not resolve has no username
+    "remove": lambda v: _strings(v, NAMES_MAX, SUB_RE),
     "ask_mode": lambda v: v in ("direct", "coordinator", ""),
     "mandate": _mandate,
     "debug": _debug,
@@ -210,7 +214,8 @@ WHY = {"name": "", "why": "why: at most 200 printable characters", "to": "to: a 
        "debug": "debug: null, or categories (distinct, of wake, identity, sig, asks, calls, props,"
                 " crown) and an optional for_sec of 60 to 86400",
        "add_names": f"add_names: a list of chat usernames, at most {NAMES_MAX}",
-       "remove_names": f"remove_names: a list of chat usernames, at most {NAMES_MAX}"}
+       "remove_names": f"remove_names: a list of chat usernames, at most {NAMES_MAX}",
+       "remove": f"remove: a list of member ids, at most {NAMES_MAX}"}
 
 
 @dataclass(frozen=True)

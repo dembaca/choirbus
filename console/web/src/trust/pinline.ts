@@ -1,5 +1,5 @@
 // The owner's fixed pin line (RT-6.55 step 8, ADR-024's amendment of 2026-12-15): what the page
-// "Your signing keys" shows for a person who wants the server side to have no say. `cbpin1-` and the
+// "Your Passkeys" shows for a person who wants the server side to have no say. `cbpin1-` and the
 // base64url of the canonical bytes of {"v":1,"anchor","rp_id","origin","keys":[{"alg","pk"}]},
 // each key in its shortest form (ES256: the 33-byte compressed point, EdDSA: 32 bytes, RS256: the
 // modulus, exponent 65537 only). The host reads it from CB_OWNER_PIN (`ownerpin.py`); the line
