@@ -3,16 +3,30 @@ package callout
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
 // PresenceFresh is how young an agent's presence must be to count as its word now: the
 // hosts' own bound (natsbus.PRESENCE_FRESH_SEC), three heartbeats.
 const PresenceFresh = 90 * time.Second
 
-// PresenceFlags reads the two follow flags of agents' presences (RT-6.54 step 8) for the admin
-// API's `GET /v1/my-agents`: one stored message by subject, `<presence>.<owner's token>.<agent>`, the
+// approvalsMax bounds a presence's `approvals`, room for a list beside the level (RT-6.52 step 13);
+// maxSafeInt is the largest number a signed object may hold (signedobj.INT_MAX).
+const (
+	approvalsMax = 2048
+	maxSafeInt   = 1<<53 - 1
+)
+
+// approvalLevels are the levels of signed approvals (signedobj.APPROVAL_LEVELS), the strictest first.
+var approvalLevels = []string{"all", "most", "host", "none"}
+
+// PresenceFlags reads the two follow flags of agents' presences (RT-6.54 step 8) and their level of
+// signed approvals (RT-6.52 step 13) for the admin API's `GET /v1/my-agents`: one stored message by subject, `<presence>.<owner's token>.<agent>`, the
 // subject only that agent's credential may publish on. It reads nothing else of the body.
 type PresenceFlags struct {
 	Reads    NATSAttester
@@ -30,38 +44,68 @@ func oneToken(s string) bool {
 // does not decode. The two clocks are the NATS server's and the login service's: a skew
 // between them moves the bound by as much, which costs or keeps a label for that long; a flag is
 // true only for a literal true, so an older host's presence says no to both.
-func (p PresenceFlags) TrustFlags(ctx context.Context, anchor, agent string) (follows, pinned, ok bool, err error) {
+func (p PresenceFlags) TrustFlags(ctx context.Context, anchor, agent string) (said directory.AgentPresence, ok bool, err error) {
 	// the owner's token as the callout pins it in an agent's presence subject (perms.go); an
 	// anchor of another form has "-", which names nobody's presence and is never read
 	owner := ownerToken(anchor)
 	if owner == "-" || !oneToken(owner) || !oneToken(agent) {
-		return false, false, false, nil
+		return said, false, nil
 	}
 	msgs, err := p.Reads.directGet(ctx, map[string]any{"last_by_subj": p.Presence + "." + owner + "." + agent})
 	if err != nil || len(msgs) == 0 {
-		return false, false, false, err
+		return said, false, err
 	}
 	now := time.Now
 	if p.Now != nil {
 		now = p.Now
 	}
-	follows, pinned, ok = presenceFlags(msgs[0], now())
-	return follows, pinned, ok, nil
+	said, ok = presenceFlags(msgs[0], now())
+	return said, ok, nil
 }
 
 // presenceFlags is the reading of one stored presence at `now`.
-func presenceFlags(m directMsg, now time.Time) (follows, pinned, ok bool) {
+func presenceFlags(m directMsg, now time.Time) (said directory.AgentPresence, ok bool) {
 	at, err := time.Parse(time.RFC3339Nano, m.Time)
 	if err != nil || now.Sub(at) >= PresenceFresh {
-		return false, false, false
+		return said, false
 	}
 	var body struct {
-		Status  string          `json:"status"`
-		Follows json.RawMessage `json:"follows"`
-		Pinned  json.RawMessage `json:"pinned"`
+		Status    string          `json:"status"`
+		Follows   json.RawMessage `json:"follows"`
+		Pinned    json.RawMessage `json:"pinned"`
+		Approvals json.RawMessage `json:"approvals"`
 	}
 	if json.Unmarshal(m.Data, &body) != nil || (body.Status != "online" && body.Status != "away") {
-		return false, false, false
+		return said, false
 	}
-	return string(body.Follows) == "true", string(body.Pinned) == "true", true
+	return directory.AgentPresence{Follows: string(body.Follows) == "true", Pinned: string(body.Pinned) == "true",
+		Approvals: presenceApprovals(body.Approvals)}, true
+}
+
+// presenceApprovals reads a presence's `approvals`, nil unless every part is of its form: a level
+// this service knows, `until` only with `iat`, and any level but `all` only with `until`, since
+// without a record in force it is `all`. A key it does not know is left out, so a later host may
+// state more.
+func presenceApprovals(raw json.RawMessage) *directory.AgentApprovals {
+	var parts map[string]json.RawMessage
+	if len(raw) == 0 || len(raw) > approvalsMax || json.Unmarshal(raw, &parts) != nil {
+		return nil
+	}
+	at := slices.IndexFunc(approvalLevels, func(l string) bool { return string(parts["level"]) == strconv.Quote(l) })
+	until, untilOK := presenceNumber(parts["until"])
+	iat, iatOK := presenceNumber(parts["iat"])
+	if at < 0 || !untilOK || !iatOK || (until > 0 && iat == 0) || (at > 0 && until == 0) {
+		return nil
+	}
+	return &directory.AgentApprovals{Level: approvalLevels[at], Until: until, Iat: iat}
+}
+
+// presenceNumber is a whole number of at least 1 in plain digits, 0 for none; ok is false for
+// anything else.
+func presenceNumber(raw json.RawMessage) (n int64, ok bool) {
+	if raw == nil {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(string(raw), 10, 64)
+	return n, err == nil && n >= 1 && n <= maxSafeInt
 }

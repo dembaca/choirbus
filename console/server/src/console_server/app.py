@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, urlsplit
 
+from choirbus import signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
@@ -135,6 +136,23 @@ def _follow_fields(row: Mapping[str, object]) -> dict[str, bool]:
     if isinstance(follows, bool) and isinstance(pinned, bool):
         return {"follows": follows, "pinned": pinned}
     return {}
+
+
+def _approvals_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    """A `my-agents` row's `approvals` (RT-6.52 step 13), the level of signed approvals the agent's
+    presence states: whole and of the login service's form, else nothing. A key it does not know
+    is left out. The agent's own word, for display only."""
+    said = row.get("approvals")
+    if not isinstance(said, dict):
+        return {}
+    level = said.get("level")
+    numbers = {key: said[key] for key in ("until", "iat") if key in said}
+    if level not in signedobj.APPROVAL_LEVELS or not all(
+            type(n) is int and 1 <= n <= signedobj.INT_MAX for n in numbers.values()):
+        return {}
+    if ("until" in numbers and "iat" not in numbers) or (level != "all" and "until" not in numbers):
+        return {}  # without a record in force it is `all`
+    return {"approvals": {"level": level, **numbers}}
 
 
 def _anchor_field(view: View) -> dict[str, str]:
@@ -849,8 +867,8 @@ class Console:
         """`GET /v1/my-agents` (RT-6.50 step 10, #927): the person's own agents that hold a
         credential now, as the login service lists them for her token: only name, readable name
         (`alias`, from 0.121.0, left out when it has none or is not of an alias's form), home,
-        last credential and the two follow flags of its presence (RT-6.54 step 8) of each,
-        whatever else the answer holds. The page is open to a person
+        last credential and, from its presence, the two follow flags (RT-6.54 step 8) and the
+        level of signed approvals (RT-6.52 step 13) of each, whatever else the answer holds. The page is open to a person
         outside the operators group; the filter is the login service's, never a parameter."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
@@ -868,7 +886,7 @@ class Console:
             rows = doc.get("agents") if isinstance(doc, dict) else None
             doc = {"agents": [
                 {"name": r["name"], "home": r.get("home", ""), "last_login": r.get("last_login", 0),
-                 **_alias_field(r.get("alias")), **_follow_fields(r)}
+                 **_alias_field(r.get("alias")), **_follow_fields(r), **_approvals_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
                 if isinstance(r, dict) and isinstance(r.get("name"), str)]}
         return httpd.Response.json(doc, answer.status, API_HEADERS)

@@ -9,6 +9,8 @@
 // `display_name`); `http.ts` maps the wire to the app's camelCase types —
 // the mock speaks the app's shapes directly.
 
+import type { ApprovalLevel } from "../trust/signedobj"
+
 /** An agent's state as the console server reads it (ADR-015 point 5,
  * `Fleet.state_of`), the first that holds: `offline` at a bye or no fresh
  * presence; `waiting` while one of its asks waits on a human; the state word
@@ -194,6 +196,20 @@ export interface MyAgent {
    * is not known (not fresh, an older login service): "not known", never "no". */
   follows?: boolean
   pinned?: boolean
+  /** The level of signed approvals that same presence states for its home (RT-6.52 step 13, 0.132.0).
+   * Absent while the presence is not known, on a host without pins and from an older host or login service. */
+  approvals?: AgentApprovals
+}
+
+/** What an agent says about signed approvals in its home: to show, never to sign from (a steered agent can
+ * state anything about itself). */
+export interface AgentApprovals {
+  level: ApprovalLevel
+  /** The end of the record in force (Unix seconds); absent without one, and the level is then "all". Not
+   * compared with the clock on the way here. */
+  until?: number
+  /** The highest number (`iat`) the agent's host knows the person signed, in force or not; absent for none. */
+  iat?: number
 }
 
 /** Why a person is not in a home's Mattermost channel, as the bridge words it (#1192). */

@@ -5052,10 +5052,11 @@ this block says what the code does today against point 2's "On a pinned host onl
   build tasks the six ADRs name.
 
 **Amendment 2026-12-23 (accepted, partly built, nothing loosened yet; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
-Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format, and the
-host's check, memory and line in `bus_info` (points 1, 2, 3 and 10;
-[RT-6.52 steps 1a and 12](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)). **Nothing is loosened yet:** no ask,
-approval or presence reads it, and no page signs it. Decided by the owner on the way there:
+Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format, the
+host's check, memory and line in `bus_info` (points 1, 2, 3 and 10), and the level, `until` and number in each agent's presence
+and in the person's list of their agents, without the open asks and shown by no page yet (point 11;
+[RT-6.52 steps 1a, 12 and 13](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)). **Nothing is loosened yet:** no ask
+and no approval reads it, and no page signs it. Decided by the owner on the way there:
 that there is a setting per home with a default for all homes, on the console's Manage page (thread n1:ai-agent-bus-dev:33626),
 that it has four levels, "Off" among them (ask n1:ai-agent-bus-dev:33834), and how the page looks and names them (ask
 n1:ai-agent-bus-dev:34844). It stands here as one more record set by a person's key (point 2 of this decision) and loosens
