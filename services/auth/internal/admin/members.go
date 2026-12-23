@@ -16,6 +16,10 @@ import (
 // walk the account index (RT-6.40 step 5).
 const maxNamesPerCall = 100
 
+// ownerStays refuses a members change that takes the owner out: every grant
+// reads the members, never the owner, so a private home would be lost to them.
+const ownerStays = "the home's owner stays a member; hand the home over first; nothing changed"
+
 // membersBody is a members change: Keycloak ids (add, remove) and usernames
 // of the chat (add_names, remove_names), which the service resolves; all
 // optional, at least one entry in all.
@@ -79,6 +83,10 @@ func (h *handler) patchMembers(w http.ResponseWriter, r *http.Request, id token.
 		return
 	}
 	set := memberSet(cur.Members, b, added, removed)
+	if slices.Contains(cur.Members, cur.Owner) && !slices.Contains(set, cur.Owner) {
+		fail(w, http.StatusConflict, ownerStays)
+		return
+	}
 	if len(set) > directory.MaxMembers {
 		fail(w, http.StatusBadRequest, "too many members")
 		return
