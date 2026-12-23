@@ -69,12 +69,20 @@ def _named_so(node: permission._Node) -> bool:
 
 
 def _paired(value: Any) -> bool:
-    if isinstance(value, dict):  # {"name": "DB_PASSWORD", "value": …}
-        return any(permission._snake(k) in _VALUES for k in value) and any(_names(value.values()))
-    if not isinstance(value, list):
-        return False
-    words = [v for v in value if isinstance(v, str)]  # ["--password", …], ["Authorization", …]
-    return in_text(" ".join(words)) or (len(value) == 2 and any(_names(value[:1])))
+    if isinstance(value, dict):
+        return _object_of_two(value)
+    return isinstance(value, list) and _array_of_two(value)
+
+
+def _object_of_two(value: dict[str, Any]) -> bool:
+    """`{"name": "DB_PASSWORD", "value": …}`"""
+    return not _VALUES.isdisjoint(map(permission._snake, value)) and any(_names(value.values()))
+
+
+def _array_of_two(value: list[Any]) -> bool:
+    """`["--password", …]`, also among more, and `["Authorization", …]`"""
+    words = " ".join(v for v in value if isinstance(v, str))
+    return in_text(words) or (len(value) == 2 and any(_names(value[:1])))
 
 
 def _names(values: Any) -> Iterator[bool]:

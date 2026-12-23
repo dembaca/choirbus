@@ -53,14 +53,24 @@ _SAMPLES = sorted({name.replace("*", stem) for name in permission.CREDENTIAL_NAM
 def names_credentials(command: str) -> bool:
     """Whether a word of the command names a file of permission.py's lists, or may. ValueError when it cannot
     be judged."""
-    words: set[tuple[str, bool]] = set()
-    for text in _readings(command):
-        words.update(_words(text), _bare_words(text))
-    if any(len(word) > WILD_MAX and _WILD.search(word) for word, _ in words):
-        raise ValueError("a wildcard too long to look for")
+    words = _all_words(command)
     paths = _parts(word for word, _ in words)
     return (any(map(_wildcard_names, paths)) or _any_file(paths)
             or any(map(_wildcard_finds, _parts(word for word, finds in words if finds))))
+
+
+def _all_words(command: str) -> set[tuple[str, bool]]:
+    """The words of every reading, each with whether a wildcard in it finds files."""
+    words: set[tuple[str, bool]] = set()
+    for text in _readings(command):
+        words.update(_words(text), _bare_words(text))
+    if any(map(_endless, words)):
+        raise ValueError("a wildcard too long to look for")
+    return words
+
+
+def _endless(word: tuple[str, bool]) -> bool:
+    return len(word[0]) > WILD_MAX and bool(_WILD.search(word[0]))
 
 
 def _readings(command: str) -> set[str]:
@@ -139,7 +149,7 @@ def _wildcard_finds(word: str) -> bool:
     """Whether a wildcard finds such a file on this host now. In more than one folder it is not looked for: yes."""
     if not _WILD.search(word):
         return False
-    if "**" in word or len([p for p in word.split("/") if _WILD.search(p)]) > 1:
+    if "**" in word or len(list(filter(_WILD.search, word.split("/")))) > 1:
         return True
     found = glob.glob(_from_here(word.replace("[^", "[!")))
     return len(found) > FILES_MAX or _any_file(found)
