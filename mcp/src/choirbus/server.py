@@ -3609,6 +3609,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                                                    where=where, answers=answers))
     # Always top-level, its thread its own: only a reply there answers it, not
     # a later post in a shared thread; too late after 24 h (RT-6.11).
+    pinned = trust.pinned()  # as the ask goes out (#1397)
     post = await client.post(text, props=shown)
     asks.add(me.id, post.id, to, post.id, title=head, question=human, blocking=blocking,
              answers=answers or None, kind=kind, at=post.create_at / 1000 if post.create_at else 0,
@@ -3616,7 +3617,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
              # shows it only to the asked human and those the asking agent trusts)
              card={"context": context, "recommendation": recommendation, "decision": decision,
                    "where": where},
-             typed=_typed_dict(typed))
+             typed=_typed_dict(typed), pinned=pinned)
     # RT-6.9: coord marks a question to the 👑 (RT-6.25), else it reached a human.
     # forwarded: the server's ask for a question the 👑 left open, which counts already.
     stats.record("ask", id=post.id, **({"coord": 1} if human else {}), **({"forwarded": 1} if forwarded else {}))
@@ -3659,7 +3660,10 @@ async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> st
                  f"{wait} min. The question has it in full."),
         recommendation="", decision="", where=f"ask {question}",
         blocking=asks.questions(me.id).get(question, "").endswith(" 1"),
-        answers=[], root_id=question, forwarded=True)
+        # #1352: only a question goes to a 👑, so it stays one for the human: class approach,
+        # which takes no signature, with its alternatives.
+        answers=asks.answers_of(me.id, question), root_id=question, forwarded=True,
+        kind=askroute.QUESTION, typed=askclass.Typed("approach"))
     asks.resolve(me.id, question)
     stats.record("forwarded", id=question)  # RT-6.9: the question closes; the new ask reached a human
     try:
@@ -4156,21 +4160,24 @@ def _note_heard(events: list[Any], items: list[dict[str, Any]], *, pushed: bool 
 
 def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> bool:
     """Whether a trusted human's unsigned answer, a reply or a reaction (a console answer v1 is
-    one too), is one that approves nothing: the host pins (ADR-024, RT-6.52) and the thread
-    holds an open ask for an approval. A plain refusal (👎 on an ask with no answers of its own)
-    and a remark need no signature, and a question (RT-6.25) is of the class `approach`, which
+    one too), is one that approves nothing: the host pins (ADR-024, RT-6.52), or it did when an ask
+    of the thread went out (#1397), and the thread holds an open ask for an approval. A plain
+    refusal (👎 on an ask with no answers of its own) and a remark need no signature, and a question (RT-6.25) is of the class `approach`, which
     words still answer. On an ask with answers 👎 picks the second one, which the ask records as
     what it approved: it is signed like any answer, but the second answer of an ask whose answers
     are exactly go / no-go is its no-go: a refusal, no signature (ADR-021 point 4). It is judged by
     the stored answers, not the class: an ask made before a host pinned, or by an older host, may
     carry free alternatives."""
-    if not trust.pinned() or item.get("signed") is True:  # RT-6.56: signed, and checked at this host
+    thread = kind != "reaction"
+    if item.get("signed") is True:  # RT-6.56: signed, and checked at this host
+        return False
+    if not asks.wants_signature(uid, root, thread=thread):  # no pin, neither now nor when the ask went out
         return False
     if kind == "reaction" and (not (item.get("answer") or item.get("choice"))
                                or (item.get("answer") == "no" and (not item.get("chosen")
                                                                    or asks.go_no_go(uid, root)))):
         return False  # a remark, or a plain 👎 (on a two-answer ask 👎 picks the second answer: signed)
-    return asks.approval_open(uid, root, thread=kind != "reaction")
+    return asks.approval_open(uid, root, thread=thread)
 
 
 # RT-6.52 (#1153): what an agent does with an unsigned answer; `unsigned` alone read as "no right".
@@ -4179,14 +4186,24 @@ UNSIGNED_HINT = ("this host pins keys, so an approval counts only signed (RT-6.5
                  "or to give the go at your terminal; if the bridge's link to the console is already in the "
                  "ask's thread (RT-6.11 step 11), do not repeat it, otherwise say it as before")
 
+# #1397: the pin is gone, so no signature can be checked here either: the way out is a new ask.
+WAS_PINNED_HINT = ("this host pinned keys when this ask went out and pins none now, so an unsigned yes does not "
+                   "approve it and a signed one cannot be checked here (RT-6.52); a no counts: close this ask "
+                   "with resolve_ask and ask anew, or let the person give the go at your terminal")
+
 
 def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any]) -> None:
     """RT-6.52: on a pinned host a trusted human's answer that is not signed approves nothing
     (ADR-022 point 5): marked `not_approver` and `unsigned`, with `unsigned_hint` saying where a
-    signed answer comes from (#1153); the ask stays waiting as for any not_approver (RT-6.42 step 9)."""
+    signed answer comes from (#1153); the ask stays waiting as for any not_approver (RT-6.42 step 9).
+    With the pin gone since the ask went out (#1397) it is no `unsigned`, which tells the agent to keep the
+    ask open for a signature: nothing here could check one, so the hint says to ask anew."""
     if uid and root and cls == gate.TRUSTED and not item.get("not_approver") \
             and _unsigned_approval(uid, root, kind, item):
         item["not_approver"] = True
+        if not trust.pinned():
+            item["unsigned_hint"] = WAS_PINNED_HINT
+            return
         item["unsigned"] = True
         item["unsigned_hint"] = UNSIGNED_HINT
         askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
@@ -4398,15 +4415,27 @@ async def _task_marks(client: ChatPort, events: list[Any], trusted: Any, agents:
     """Per post id, the keys that make an agent's post in the home a task without a confirmation
     ask, never approval: `mandated` and `mandated_by` for one the home's mandate covers (RT-6.26
     step 4), `followed` and `followed_by` for one of the home's crown holder, another person's
-    agent, that this host's follow record covers (RT-6.54 step 4)."""
+    agent, that this host's follow record covers (RT-6.54 step 4); `follow_pending` with why for
+    one that may be followed but could not be judged yet (the trust carrier not read to its end
+    after a lost connection, the crown not known): a request for now, judged again later, and
+    `not_followed` once that lasted past follow.PENDING_SEC: an ordinary request (step 4a)."""
     classed = [(e.post, gate.author_class(e.post, trusted, agents, foreign_of(e))) for e in events
                if e.kind not in (*OWN_EVENTS, "reaction", "dm") and not e.guest and not e.lobby]
     out: dict[str, dict[str, str]] = {}
     for pid, (post_id, by) in (await mandate.judge(client, [p for p, cls in classed if cls in gate.AGENTS])).items():
         out[pid] = {"mandated": post_id, "mandated_by": by}
-    for pid, (record, by) in (await follow.judge(client, [p for p, cls in classed if cls == gate.FOREIGN])).items():
-        out.setdefault(pid, {}).update(followed=record, followed_by=by)
+    await _follow_marks(client, [p for p, cls in classed if cls == gate.FOREIGN], out)
     return out
+
+
+async def _follow_marks(client: ChatPort, foreign: list[Post], out: dict[str, dict[str, str]]) -> None:
+    """Into `out` (_task_marks): `followed` and `followed_by` (RT-6.54 step 4), or `follow_pending`
+    or `not_followed` with why for a post that could not be judged yet (step 4a, #1350)."""
+    unsure: dict[str, dict[str, str]] = {}
+    for pid, (record, by) in (await follow.judge(client, foreign, unsure=unsure)).items():
+        out.setdefault(pid, {}).update(followed=record, followed_by=by)
+    for pid, mark in unsure.items():
+        out.setdefault(pid, {}).update(mark)
 
 
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
@@ -4873,10 +4902,13 @@ async def _permission_over_nats(port: Any, params: dict[str, Any], rid: str, too
         permission.note("not relayed", rid, tool, "responsible human not attested")
         return
     anchor, name = target
-    text = permission.prompt(params, pinned=trust.pinned())
+    credential = await permission.credential_prompt(params)
+    pinned = trust.pinned()
+    text = permission.prompt(params, pinned=pinned, credential=credential)
     stats.record("post", chars=len(text), w="other")
     post_id = await port.permission_prompt(rid, anchor, name, text)
-    _relay.add(rid, post_id, tool, to=anchor, name=name)
+    # #1397: kept with the prompt, so a pin that goes away never makes an unsigned yes to it count
+    _relay.add(rid, post_id, tool, to=anchor, name=name, pinned=pinned or trust.pinned())
     permission.note("dm posted", rid, tool, "over the bridge")
 
 
@@ -4899,7 +4931,8 @@ async def _tell_unsigned_yes(port: Any, rid: str, pending: permission.Pending) -
     if pending.told:
         return
     pending.told = True
-    pending.told = await _permission_line(port, rid, permission.unsigned_yes(rid), close=False)
+    pending.told = await _permission_line(port, rid, permission.unsigned_yes(rid, pinned=trust.pinned()),
+                                          close=False)
 
 
 UNSIGNED_VERDICT = "an unsigned verdict approves nothing on a host that pins keys (RT-6.52)"
@@ -4926,7 +4959,8 @@ def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
 def _verdict_refused(port: Any, anchor: str, message: natsbus.PersonMessage, behavior: str,
                      pending: permission.Pending) -> str:
     """Why this verdict on an open prompt does not count, "" when it does (RT-6.13 steps 7 and 10).
-    Only a deny goes without `permission_approves`: a refusal needs no signature (ADR-022 point 2)."""
+    Only a deny goes without `permission_approves`: a refusal needs no signature (ADR-022 point 2). A
+    prompt that went out while the host pinned takes no unsigned yes after the pin is gone either (#1397)."""
     if anchor != pending.to:
         return "not the responsible human"
     if (message.kind == "post" and message.mm_root is not None and message.mm_root != pending.post_id) \
@@ -4937,9 +4971,14 @@ def _verdict_refused(port: Any, anchor: str, message: natsbus.PersonMessage, beh
         return "not under the prompt"
     if not port.permission_refuses(anchor):
         return "not a trusted approver"
-    if behavior != "deny" and not port.permission_approves(anchor):
-        return UNSIGNED_VERDICT
-    return ""
+    if behavior == "deny":
+        return ""
+    return "" if _unsigned_yes_counts(port, anchor, pending) else UNSIGNED_VERDICT
+
+
+def _unsigned_yes_counts(port: Any, anchor: str, pending: permission.Pending) -> bool:
+    """Whether the host pins no key now and pinned none when the prompt went out (#1397)."""
+    return not pending.pinned and bool(port.permission_approves(anchor))
 
 
 async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> None:

@@ -922,14 +922,18 @@ class Console:
                                  headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for the person
         in the session, and where "Sign in" goes: the console's own ``CB_LOGIN_ISSUER`` +
-        ``/device``, never anything a host sent; null when none is served."""
+        ``/device``, never anything a host sent; null when none is served. ``agent_logins``:
+        where the person ends all their agents' logins (#1378, ``joinpending.agent_logins``)."""
         person = self._operator(headers)
         if person is None:
             return _unauthorized()
-        issuer = dict(self.settings.served).get("CB_LOGIN_ISSUER", "").rstrip("/")
+        served_now = dict(self.settings.served)
+        issuer = served_now.get("CB_LOGIN_ISSUER", "").rstrip("/")
         return httpd.Response.json(
             {"entries": self.join_pending.of(person.username),
-             "sign_in": issuer + "/device" if issuer else None}, 200, API_HEADERS)
+             "sign_in": issuer + "/device" if issuer else None,
+             "agent_logins": joinpending.agent_logins(
+                 issuer, served_now.get("CB_LOGIN_CLIENT_ID", ""))}, 200, API_HEADERS)
 
     async def _keys_list(self, query: dict[str, str],
                          headers: dict[str, str]) -> httpd.Response:

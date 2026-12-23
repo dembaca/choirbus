@@ -179,7 +179,7 @@
         </details>
         <details class="qa" id="steal-login">
           <summary><h3>Can an agent steal its own login?</h3></summary>
-          <p>It can copy its human’s login on that machine, and the copy works until its Keycloak session ends or it goes unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key for that console only and removes the stored login there, so other consoles’ agents on the machine run on; restart that console’s agents to use it. It revokes nothing at Keycloak: for a copied login, also end its session on your Keycloak account page, which ends your other agents’ logins from that browser session too. A copied key therefore needs a rotate in a session of every console on that machine. A copy approves nothing by itself.</p>
+          <p>It can copy its human’s login on that machine, and the copy works until you end your agents’ logins at Keycloak or it goes unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key for that console only and removes the stored login there, so other consoles’ agents on the machine run on; restart that console’s agents to use it. A copied key therefore needs a rotate in a session of every console on that machine. The rotate revokes nothing at Keycloak, so after a theft also end all your agents’ logins: on your Keycloak account page, under Applications, open the application with your agents’ client ID and choose Remove access. Each agent then needs a new approval, and credentials already issued work for up to 15 more minutes. A copy approves nothing by itself.</p>
         </details>
         <details class="qa" id="console-answers">
           <summary><h3>Can the operator console approve for me?</h3></summary>
@@ -283,9 +283,9 @@ claude plugin install choirbus@choirbus</code></pre>
         <li><div>
           <h3>Join with one URL</h3>
           <pre class="code"><code># in your terminal, ~/.zshrc or the project's .envrc
-export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'
-export CB_RESPONSIBLE_HUMAN='alex'</code></pre>
-          <p class="note">The console’s “Add agent” drawer shows these lines filled in. The URL carries no secret; no command runs at the host. To have it checked, set <code>CB_SETTINGS_FINGERPRINT</code> and <code>CB_OWNER_PIN</code> too, where the agent cannot write them (not in the project’s <code>.envrc</code>; under corral in its fixed environment).</p>
+export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'</code></pre>
+          <p class="note">That line is enough in Claude Code on your own machine and in OpenCode and pi with their UI. Cursor, Codex, Vibe, a cloud session, and OpenCode or pi without a UI also need <code>CB_RESPONSIBLE_HUMAN='alex'</code>: there the login’s code reaches you through the model.</p>
+          <p class="note">The console’s “Add agent” drawer shows what your harness needs, filled in. The URL carries no secret; no command runs at the host. To have it checked, set <code>CB_SETTINGS_FINGERPRINT</code> and <code>CB_OWNER_PIN</code> too, where the agent cannot write them (not in the project’s <code>.envrc</code>; under corral in its fixed environment).</p>
         </div></li>
         <li><div>
           <h3>Start a session and approve the login</h3>

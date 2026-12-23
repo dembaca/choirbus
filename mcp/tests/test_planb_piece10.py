@@ -13,7 +13,9 @@ terminal. Against a real nats-server
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
+import threading
 import time
 from typing import Any
 
@@ -120,6 +122,22 @@ async def test_on_the_prompt_goes_to_the_bridge_and_mattermost_is_not_called(wor
     assert pending is not None and pending.post_id == PROMPT and pending.to == "dembaca"
     assert world.inner.mm_calls == []
     assert ("dm posted", "abcde", "over the bridge") in world.notes
+
+
+async def test_a_path_on_a_dead_mount_delays_the_prompt_by_the_deadline_alone(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 2: the look at the path hangs; the DM goes out, every value but the path as its size."""
+    release = threading.Event()
+    monkeypatch.setattr(permission, "_checks", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(permission, "_resolved", lambda path: str(release.wait(30)))
+    monkeypatch.setattr(permission, "CHECK_SEC", 0.1)
+    try:
+        await asyncio.wait_for(server._permission_request(REQUEST | {
+            "tool_name": "mcp__fs__write", "input_preview": '{"path": "/mnt/dead/a", "mode": "add"}'}), 5)
+    finally:
+        release.set()
+    (req,) = world.ops("prompt")
+    assert '{"path": "/mnt/dead/a", "mode": "‹3 chars›"}' in req["text"]
 
 
 async def test_on_without_the_bridges_signal_for_piece_10_the_prompt_stays_in_the_terminal(
@@ -320,6 +338,57 @@ async def test_on_a_pinned_host_the_prompt_goes_out_and_invites_no_yes(
     assert req["text"] == permission.prompt(REQUEST, pinned=True)
 
 
+@pytest.mark.parametrize("answer", [YES, UP])
+async def test_a_prompt_sent_while_the_host_pinned_takes_no_unsigned_yes_after_the_pin_is_gone(
+        world: World, monkeypatch: pytest.MonkeyPatch, answer: PersonMessage) -> None:
+    """RT-6.13 step 10 (#1397): the person's names count again, the prompt keeps what the host pinned
+    when it went out; the line says so, and a no still denies it."""
+    with monkeypatch.context() as pinned:
+        _pin(pinned)
+        await _prompted(world)
+    assert not trust.pinned() and world.port.permission_approves("dembaca")
+    await server._permission_answer("dembaca", answer)
+    assert _verdicts(world) == [] and server._relay.get("abcde") is not None
+    (note,) = world.ops("note")
+    assert note["close"] is False and "pinned keys when it sent this prompt" in note["text"]
+    assert ("verdict refused", "abcde", UNSIGNED) in world.notes
+    await server._permission_answer("dembaca", NO)
+    assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
+
+
+async def test_a_pin_that_goes_while_the_prompt_is_on_its_way_still_counts_for_it(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1397: judged before the request to the bridge, not after its answer."""
+    state = [trust.State(True, (trust.Pin("dembaca", "", (), 4_000_000_000, 1),))]
+    monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: state[0])
+    real = world.port.permission_prompt
+
+    async def unpins(*a: Any) -> str:
+        post = await real(*a)
+        state[0] = trust.UNPINNED
+        return post
+
+    monkeypatch.setattr(world.port, "permission_prompt", unpins)
+    await _prompted(world)
+    await server._permission_answer("dembaca", YES)
+    assert _verdicts(world) == []
+
+
+async def test_the_pin_is_read_after_the_look_at_the_file_system(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1397, #1393: the credential check may take a second; a host that pins meanwhile invites no yes."""
+    state = [trust.UNPINNED]
+    monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: state[0])
+
+    async def pins(params: Any) -> bool:
+        state[0] = trust.State(True, (trust.Pin("dembaca", "", (), 4_000_000_000, 1),))
+        return False
+
+    monkeypatch.setattr(permission, "credential_prompt", pins)
+    await _prompted(world)
+    assert world.ops("prompt")[0]["text"] == permission.prompt(REQUEST, pinned=True)
+
+
 # --- the verdict --------------------------------------------------------------------------------
 
 async def test_on_a_yes_from_the_responsible_human_is_the_verdict(world: World) -> None:
@@ -497,7 +566,9 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
     try:
         bus = port._bus
         assert bus is not None
-        monkeypatch.setattr(bus, "attestation_of", lambda agent: _att())
+        # the owner is the login's own person (#1397: another one would close the host)
+        att = dataclasses.replace(_att(), owner_anchor="alice", owner_name="alice")
+        monkeypatch.setattr(bus, "attestation_of", lambda agent: att)
         await server._permission_request(REQUEST)  # no bridge signal yet: the terminal stays
         assert asked == [] and server._relay.get("abcde") is None
         now = int(time.time())

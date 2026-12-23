@@ -235,6 +235,11 @@
       "realmRoles": [
         "offline_access"
       ],
+      "clientRoles": {
+        "account": [
+          "manage-account"
+        ]
+      },
       "groups": [
         "approvers",
         "members"

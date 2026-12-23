@@ -55,7 +55,7 @@ def make_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("CB_OWNER_PIN", raising=False)
     monkeypatch.delenv("CB_OWNER_PIN_FILE", raising=False)
     monkeypatch.delenv("CORRAL_SANDBOX", raising=False)
-    ownerkeys.bind(lambda: OWNER)
+    ownerkeys.bind(lambda: OWNER, lambda: OWNER)
     monkeypatch.setattr(ownerpin, "_cache", None)
     return tmp_path / "login"
 
@@ -251,7 +251,7 @@ def test_a_memory_that_is_refused_or_does_not_decode_is_no_first_use(host: Path)
 def test_a_second_owner_gets_an_entry_beside_the_first_and_a_ninth_finds_no_room(host: Path) -> None:
     _see(_rec(_entry(OWN)))
     assert _state_now().pinned
-    ownerkeys.bind(lambda: ANN)
+    ownerkeys.bind(lambda: ANN, lambda: ANN)
     _see(_rec(_entry(ANN_PC), anchor=ANN), anchor=ANN)
     assert _creds(_state_now()) == {ANN_PC.cred}
     owners = json.loads((host / MEM).read_text())["owners"]
@@ -592,7 +592,7 @@ def test_a_key_added_older_than_the_removal_does_not_bring_the_key_back_for_appr
 def test_a_memory_with_an_owner_not_known_now_counts_nothing_and_is_not_names(host: Path) -> None:
     _see(_rec(_entry(OWN)))
     assert _state_now().trusted(NOW + 120) == {OWNER: ""}
-    ownerkeys.bind(lambda: "")                                               # the attestation is missing or ran out
+    ownerkeys.bind(lambda: "", lambda: OWNER)                                # the attestation is missing or ran out
     st = _state_now()
     assert st.pinned and "owner is not known" in st.problem and st.trusted(NOW + 120) == {}
 
