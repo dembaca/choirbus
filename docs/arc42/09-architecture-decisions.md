@@ -5041,7 +5041,7 @@ person's key (point 2) and loosens ADR-021 point 4 and ADR-022 point 5.
    | All (the start, and what every doubt falls back to) | `all` | every `effect` and `host` approval, as today |
    | All but routine (working title) | `most` | all but the two acts of point 4 |
    | Host only (working title) | `host` | what touches the host or may touch it (point 5): merges, releases and deployments do not |
-   | Off | `none` | nothing: asks of `effect` and `host` are judged as on a host that pins no keys |
+   | Off | `none` | nothing of the owner's: their yes to an ask of `effect` or `host` counts as on a host that pins no keys |
 
 2. **One small record per person,** kind `chat-approvals`: `default`, one value; `homes`, up to 16 homes with a value of their
    own; `until` (30 days offered, at most 90) and `iat`, its running number. No record, one that ran out or cannot be read, a value
@@ -5051,7 +5051,8 @@ person's key (point 2) and loosens ADR-021 point 4 and ADR-022 point 5.
    add up and approve with nobody asked, so a host that misread the level would approve alone.
    **An older record never comes back.** The host keeps the highest number and that record's digest in its login store, per
    installation and owner. The newest record the carrier delivers counts only if it is that one. **No entry** (a new host, a
-   lost file): the host writes one with the present time, so the person saves once more. **Unreadable or locked:** `all`.
+   lost file): the host writes one with the present time, so the person saves once more; the page asks for it
+   (point 11). **Unreadable or locked:** `all`.
    **To withdraw,** the person saves `all`, a newer record. It counts on arrival; after a start or a lost connection nothing is
    relaxed until the carrier was read to its end. Held back, it is bounded by `until`.
 3. **The home is the one the login service attests for the session;** the ask must stand in it, and its words never name it.
@@ -5101,10 +5102,11 @@ person's key (point 2) and loosens ADR-021 point 4 and ADR-022 point 5.
    |-|-------------------|--------|
    | The host's line at the ask | "Your approval here is enough. It approves only: comment on issue …" | "Your approval here is enough, without a signature." |
    | What counts | the yes reaction on the ask itself, through the bridge, or a console answer without a `proof` | what counts without pins (RT-6.8, RT-6.11): these two and a reply in the ask's thread |
-   | Whose | the pinned owner's | everyone the host trusts to approve: the owner and the others on its trusted list, pinned or not |
 
-   A reply in words counts only at `none`: it can say more than the ask. An answer that carries a `proof` is checked at every
-   level, and one that fails is dropped as today. Ask mode `coordinator` changes nothing: it routes only questions.
+   **Only the pinned owner's yes, at every level:** a level changes which proof is enough, not who may approve. For everybody else
+   the host trusts, all stays as on a host with pins, "Off" included. A reply in words counts only at `none`: it can say more than
+   the ask. An answer that carries a `proof` is checked at every level, and one that fails is dropped as today. Ask mode
+   `coordinator` changes nothing: it routes only questions.
 7. **What stays at every level, "Off" too:** an ask names its class, action and go / no-go as on any pinned host; an answer binds
    this one ask and counts for 24 h; `not_approver` approves nothing; an agent's yes never counts. The person's other signed
    records (mandate, follow, standing rule, this one) and the pins need their signature. A **permission prompt** of the harness is
@@ -5129,8 +5131,11 @@ person's key (point 2) and loosens ADR-021 point 4 and ADR-022 point 5.
    **What holds is shown in every browser, as the agents' word.** Each agent's presence states the level in its home, `until`, the
    record's number and its open asks for which an unsigned approval is enough, which the Asks page then says. The login service
    hands this out with the person's own agents, like the follow flags (RT-6.54 step 8): "7 of 8 of your agents say: All but routine,
-   until 22 Jan; 1 not known". An older agent, or one silent for 90 seconds, is "not known", never "All" and never relaxed; one
-   signed out is not counted. **It is no proof:** a steered agent can state anything about itself, so the page says whose word it
+   until 22 Jan; 1 not known". **A new host** (under corral each project has one of its own) holds a good record from before its
+   first entry and stays at `all` (point 2). By level and number alone that looks like "All" as set, so the presence carries a mark
+   of its own, `again`, stated only while the host has taken no record yet and holds such a one: "1 new agent still at All: sign
+   again to include it". A record older than one the host already took gets no mark: that one was replaced.
+   An older agent, or one silent for 90 seconds, is "not known", never "All" and never relaxed; one signed out is not counted. **It is no proof:** a steered agent can state anything about itself, so the page says whose word it
    is and **never fills the form from it.** The form starts from what this browser saved, else at "All" for every home, and shows
    all that will be signed, since a save replaces everything set before. Every agent on the bus can read a presence, so where an
    unsigned approval is enough and until when (not the other homes listed): a hint which chat account is worth taking, as a missing
