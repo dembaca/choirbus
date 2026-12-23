@@ -51,8 +51,11 @@ def make(tool: Any, preview: Any, description: Any = "d", asked: Asked = PINNED)
                                          "description": description}, asked))
     payload, sent = promptoffer.request(BASE, got)
     body = json.loads(requests._body("0" * 16, "permission", payload))["payload"]
-    taken, dropped = read_prompt(json.dumps(body, ensure_ascii=False).encode())
     bad_tool = promptoffer.TOOL in got.reasons
+    if bad_tool and sent.allow == "plain":
+        assert body == BASE  # today's request
+        return sent
+    taken, dropped = read_prompt(json.dumps(body, ensure_ascii=False).encode())
     assert dropped == ("tool" if bad_tool else None)
     assert taken["allow"] == ("terminal" if bad_tool else sent.allow) and sent.tool == body["tool"]
     assert (taken["call"], taken["description"]) == (sent.call, sent.description)
@@ -168,6 +171,13 @@ def test_bashs_description_in_the_call() -> None:
 def test_file_content_anywhere_in_the_call(args: Obj) -> None:
     got = make("mcp__x__y", args)
     assert got.reasons == ("file content",) and "chars›" in (got.call or "")
+
+
+def test_a_tools_name_outside_the_form_leaves_an_unpinned_host_todays_request() -> None:
+    """There a yes in the DM counts; with the new keys the bridge would write that it does not."""
+    made = make("My Tool", {"q": 1}, asked=UNPINNED)
+    assert (made.allow, made.keys()) == ("plain", {})
+    assert promptoffer.request(BASE, made)[0] == BASE
 
 
 def test_every_file_tool_whatever_it_carries() -> None:

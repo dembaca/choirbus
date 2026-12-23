@@ -192,7 +192,10 @@ class Offer:
         return signedobj.prompt_ref(self.salt)
 
     def keys(self) -> dict[str, str]:
-        """The keys a `prompt` request gets beside today's."""
+        """The keys a `prompt` request gets beside today's. None for a `plain` prompt of a tool whose name has not
+        the form: the bridge would take it as `terminal` and tell the person that the yes that counts does not."""
+        if self.allow == PLAIN and not signedobj.tool_ok(self.tool):
+            return {}
         out = {"tool": self.tool, "salt": signedobj.b64u(self.salt), "allow": self.allow}
         if self.call is not None and self.description is not None:
             out |= {"call": self.call, "description": self.description}
