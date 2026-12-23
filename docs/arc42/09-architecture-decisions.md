@@ -33,7 +33,7 @@ code does today and point here where a decision will change them.
 | ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not built, designed by the amendment of 2026-12-23 (proposed); invitations withdrawn with ADR-024 | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; built 0.114.0 to 0.116.0 (RT-6.50), a member's read-only view 0.119.0 (#927); the administrator's acts in the console wait for ADR-025 | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner's passkeys are pinned at each host, from the login service's key list record (else a first-use memory or a fixed pin); on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor; the invitation of other persons withdrawn | Accepted 2026-12-08; built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15, removed 0.123.0; the owner's keys from the key list record without a host command built for 0.125.0 (RT-6.55); open: the end-to-end test, the read-only mount of the server's code; amended by ADR-038 (0.130.0): no host command, no `trust.json`, the pin is `CB_OWNER_PIN` or the key list record | no-remote-control |
-| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record; amended 2026-12-23: a pinned host still takes the bridge's records (#1383); amendment of 2026-12-23 proposed, not built: two `effect` acts a person may approve in the chat without a signature, per home (#1379) | no-remote-control |
+| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record; amended 2026-12-23: a pinned host still takes the bridge's records (#1383); amendment of 2026-12-23 proposed, not built: which approvals need a signature, four levels per home, "Off" among them (#1379) | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; not built (ADR-030 gives `coordinator` one holder per home, 0.123.0) | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; not built | orchestration-modes |
 | ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built; amended by ADR-038 (0.130.0): the join is `CB_JOIN_URL` alone, no command at the host, no join file and no mark | manage-page |
@@ -3113,7 +3113,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-021: The classes of what an agent asks a human for
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1108): the three classes, the typed action and the server's floor, in `ask_human`, the v3 ask card and the host's check (RT-6.11 step 9, RT-6.25 step 9, RT-6.56); the owner's rules that spare asks (point 6) and the statistics per class (point 5) are not built ([proposed, not built](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person take a chat 👍 for two `effect` acts, #1379). The classes of actions of the goal *no-remote-control* (ADR-020, its consequences).
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1108): the three classes, the typed action and the server's floor, in `ask_human`, the v3 ask card and the host's check (RT-6.11 step 9, RT-6.25 step 9, RT-6.56); the owner's rules that spare asks (point 6) and the statistics per class (point 5) are not built ([proposed, not built](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The classes of actions of the goal *no-remote-control* (ADR-020, its consequences).
 
 **Built as / notes:**
 - The owner confirmed the cut into three classes on 2026-12-08 (bus ask n1:ai-agent-bus-dev:12141); the order of the designs was confirmed in bus ask n1:ai-agent-bus-dev:12105. The cut was first the input record's own proposal.
@@ -3303,7 +3303,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not built, its design is the amendment of 2026-12-23 below (proposed); the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15 ([proposed, not built](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person take a chat 👍 for two `effect` acts, #1379). The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not built, its design is the amendment of 2026-12-23 below (proposed); the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15 ([proposed, not built](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
 
 **Built as / notes:**
 - It starts from the input record's section 7.4, rank 3, and its "middle way", which the owner called acceptable on 2026-12-06, and from the experiment beside it ([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
@@ -4575,7 +4575,7 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, approvals in the chat without a signature, per home) is proposed, not built.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is proposed, not built.
 
 **Built as / notes:**
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
@@ -5028,63 +5028,113 @@ this block says what the code does today against point 2's "On a pinned host onl
 - **The goal's designs are complete** with this one. What comes next is the
   build tasks the six ADRs name.
 
-**Amendment 2026-12-23 (proposed, not built; [#1379](https://github.com/dembaca/choirbus/issues/1379)): approvals a person may give in the chat without a signature, per home.**
-Status: the owner decided on 2026-12-23 that there is a setting per home, with a default for all homes if that stays simple,
-on the console's Manage page, for 0.132.0, and wants example screens before it is built. The rest is proposed. It stands here
-as one more record set by a person's key (point 2); for two acts it loosens ADR-021 point 4 and ADR-022 point 5.
+**Amendment 2026-12-23 (proposed, not built; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
+Status: the owner decided on 2026-12-23 that there is a setting per home with a default for all homes, on the console's Manage
+page, for 0.132.0 (thread n1:ai-agent-bus-dev:33626), and that it has four levels, "Off" among them (ask n1:ai-agent-bus-dev:33834).
+The rest is proposed; the owner accepts the finished text before anything is built. It stands here as one more record set by a
+person's key (point 2) and loosens ADR-021 point 4 and ADR-022 point 5.
 
-1. **One small record per person,** kind `chat-approvals`: a `default` list of the acts of point 4, up to 16 homes whose own
-   list replaces it, `until` (at most 90 days) and `iat`, its running number. An empty list, or no record, means "always sign".
-   Form, carrier and fresh passkey gesture are the follow record's (RT-6.54), but only a key that counts for **approvals** signs
-   it: one the login service merely lists counts for following (RT-6.55 step 7). *Not a standing rule with one more proof level:*
-   rules add up and approve with nobody asked, so a host that misread the level would approve alone.
-2. **An older record never comes back.** The host keeps the highest number and that record's digest in its login store, per
+1. **Four levels,** the strictest first. The record carries fixed values, so a label on the page can change without a new record:
+
+   | Label | Value | What needs a signature |
+   |-------|-------|------------------------|
+   | All (the start, and what every doubt falls back to) | `all` | every `effect` and `host` approval, as today |
+   | All but routine (working title) | `most` | all but the two acts of point 4 |
+   | Host only (working title) | `host` | what touches the host or may touch it (point 5): merges, releases and deployments do not |
+   | Off | `none` | nothing: asks of `effect` and `host` are judged as on a host that pins no keys |
+
+2. **One small record per person,** kind `chat-approvals`: `default`, one value; `homes`, up to 16 homes with a value of their
+   own; `until` (30 days offered, at most 90) and `iat`, its running number. No record, one that ran out or cannot be read, a value
+   the host does not know: `all`. Form, carrier and fresh passkey gesture are the follow record's (RT-6.54), but only a key that
+   counts for **approvals** signs it: one the login service merely lists counts for following (RT-6.55 step 7). So nobody turns the
+   protection off with a chat account or a console login alone, at no level. *Not a standing rule with one more proof level:* rules
+   add up and approve with nobody asked, so a host that misread the level would approve alone.
+   **An older record never comes back.** The host keeps the highest number and that record's digest in its login store, per
    installation and owner. The newest record the carrier delivers counts only if it is that one. **No entry** (a new host, a
-   lost file): the host writes one with the present time, so the person saves once more. **Unreadable or locked:** always sign.
-   **To withdraw,** the person saves "always sign", a newer record with empty lists. It counts on arrival; after a start or a
-   lost connection nothing is relaxed until the carrier was read to its end. Held back, it is bounded by `until`.
+   lost file): the host writes one with the present time, so the person saves once more. **Unreadable or locked:** `all`.
+   **To withdraw,** the person saves `all`, a newer record. It counts on arrival; after a start or a lost connection nothing is
+   relaxed until the carrier was read to its end. Held back, it is bounded by `until`.
 3. **The home is the one the login service attests for the session;** the ask must stand in it, and its words never name it.
    The signer must be the host's pinned owner, so in a shared home each person sets it for their own agents only. **In a guest
-   channel always sign:** its bridge would vouch for the 👍, and the setting is about the agents' home. An agent that can write
-   its project's settings can move to a looser home at its next start, and gains only point 4's acts.
-4. **A closed list of action and object together,** the object matched as a whole, `scope` empty:
+   channel always sign, at every level:** its bridge would vouch for the yes, and the setting is about the agents' home. An agent
+   that can write its project's settings can move to a looser home of its person at its next start, and is then under that
+   home's level, "Off" included.
+4. **`most` ("All but routine"): a closed list of action and object together,** the object matched as a whole, `scope` empty:
 
    | Act | `action` | `object`, exactly one of |
    |-----|----------|--------------------------|
-   | `issue`: file or comment on an issue | `write` | `new issue in <repo>`; `comment on issue <repo>#<number>` |
-   | `ci-run`: start a CI run | `run` | `CI run <workflow> in <repo> at <branch or commit>` |
+   | File or comment on an issue | `write` | `new issue in <repo>`; `comment on issue <repo>#<number>` |
+   | Start a CI run | `run` | `CI run <workflow> in <repo> at <branch or commit>` |
 
-   These forms are all that is new to declare: no new field, and an older reader shows them as text. **Anything beside them is
-   signed:** another form, a second object, a `host` word, another action found in the texts the server reads (RT-6.25 step 1),
-   also by a word that only holds its name ("run the deploy script"), a class or action the server set over the declared one, an
-   act the host does not know. **That no word was found proves
-   nothing:** an agent can call a merge a comment. The yes then approves the comment only, as the host's line says; the bus
-   stops no merge. The person reading the text, the 24 h and what the agent's sandbox and tokens allow limit the damage.
-5. **The asking host decides twice, and the stricter counts.** As it posts the ask it keeps the result and writes the line from
-   the checked pair: "A 👍 here is enough. It approves only: comment on issue …". When the answer comes it checks the record
-   again: withdrawn or run out since, the ask needs a signature; loosened since, it still does. **What counts** is the owner's
-   yes reaction on the ask itself, through the bridge. A reply in words does not (it can say more than the ask), nor an
-   unsigned console answer: the console goes on signing. Ask mode `coordinator` changes nothing: it routes only questions.
-6. **What such a 👍 proves:** only that the bridge says it came from the owner's chat account. Whoever controls that account, the
-   chat server, the bridge, the login service (it binds accounts to people) or the bus server could give it, and nothing shows
-   afterwards who did. A captured console cannot, but it could have a looser record signed while showing another (ADR-022's limits).
-7. **No third, looser level for test homes,** with merges into `dev` for example. The host cannot check the target branch in an
-   agent's text, and a home says where an agent talks, not what its tokens reach. Such merges are the standing rule's work.
-8. **Rights and older parties.** No new subject or right: the person's own console login writes `<trust>.<home>.<anchor>`, once
+   Both go together: the owner found single ticks for so few acts of no use. These forms are all that is new to declare: no new
+   field, and an older reader shows them as text. **Anything beside them is signed:** another form, a second object, a `host`
+   word, another action found in the texts the server reads (RT-6.25 step 1), also by a word that only holds its name ("run the
+   deploy script"), a class or action the server set over the declared one. **That no word was found proves nothing:** an agent can
+   call a merge a comment. The yes then approves the comment only, as the host's line says; the bus stops no merge. The person
+   reading the text, the 24 h and what the agent's sandbox and tokens allow limit the damage.
+   **No merge at this level,** into `dev` for example: the host cannot check the target branch in an agent's text, and a home says
+   where an agent talks, not what its tokens reach. Such merges are the standing rule's work, or "Host only".
+5. **`host` ("Host only"): in doubt it is the host.** So far a wrong class cost nothing, since `effect` and `host` were both signed;
+   here it decides. The server's words for `host` are few on purpose (ADR-021 point 2): of 28 made-up acts on a machine declared
+   as `effect`, `run` ("turn off the hook", "edit the crontab", "sudo …") they lift 4. So this level does not trust the class alone.
+   **Without a signature** go the acts of point 4, and an `effect` ask for which all of this holds:
+   - its action is `merge`, `tag`, `release`, `publish`, `deploy`, `push` or `spend`. **`run`, `write` and `delete` are signed,** also
+     where the server turned a declared `run` into another action: a command, a file or a deletion may be on the person's machine,
+     and the ask does not tell;
+   - no word for the host stands in the need, the decision, the answers, the object or the scope: the words that lift to `host`,
+     whether they ask for an act or only hold its name, and a wider list that counts for this level only (machine, sudo, hook,
+     setting, trust, pin, permission, a path in the home, a `CB_` name, and the German ones). A first draft of both lists misses 3
+     of those 28 when they are declared a merge, "rotate the key" among them. A wider lift for every level would cost a gesture on
+     ordinary asks; here a hit costs one signature.
+
+   Counted on 254 real asks for an act: 236 are merges, pushes and deployments, and 29 of these hold such a word (12 of 202
+   merges by today's words alone), so about four of five asks need no signature. The context is not read, unless the ask is a bare
+   go-ahead (RT-6.11 step 9): more than half of the merges name a host word there. **What stays open:** an agent that calls an
+   installation a merge, in harmless words, gets a yes to a merge; what it then does only its sandbox and permission prompts limit.
+   **To build with it:** the wider list, with a test on made-up host acts under each action; the words must go on counting here if a
+   later change stops them from lifting a merge whose title names a login (#1379, the looser part).
+6. **The asking host decides twice, and the stricter level counts.** As it posts the ask it keeps the level and writes the line
+   from it. When the answer comes it checks the record again: withdrawn, tightened or run out since, the ask needs a signature;
+   loosened since, it still does.
+
+   | | `most` and `host` | `none` |
+   |-|-------------------|--------|
+   | The host's line at the ask | "Your approval here is enough. It approves only: comment on issue …" | "Your approval here is enough, without a signature." |
+   | What counts | the yes reaction on the ask itself, through the bridge, or a console answer without a `proof` | what counts without pins (RT-6.8, RT-6.11): these two and a reply in the ask's thread |
+   | Whose | the pinned owner's | everyone the host trusts to approve: the owner and the others on its trusted list, pinned or not |
+
+   A reply in words counts only at `none`: it can say more than the ask. An answer that carries a `proof` is checked at every
+   level, and one that fails is dropped as today. Ask mode `coordinator` changes nothing: it routes only questions.
+7. **What stays at every level, "Off" too:** an ask names its class, action and go / no-go as on any pinned host; an answer binds
+   this one ask and counts for 24 h; `not_approver` approves nothing; an agent's yes never counts. The person's other signed
+   records (mandate, follow, standing rule, this one) and the pins need their signature. A **permission prompt** of the harness is
+   no ask: its signed verdict is ADR-022's amendment, and this setting never relaxes it.
+8. **Why there is an "Off".** The owner's decision of 2026-12-23, in their words translated: "Off" would be as before, the login
+   to Mattermost and to the console is proof enough of who it is. The coordinator had advised against it. For a home at "Off" the
+   goal *no-remote-control* (ADR-020) is given up until the record ends: point 9 says what that means, RISK-53 carries it, and
+   the page says it in one sentence before the passkey is asked for.
+9. **What an unsigned yes proves:** only that the bridge or the console says it came from that person's account. Whoever controls
+   the account, the chat server, the bridge, the console, the login service (it binds accounts to people) or the bus server could
+   give it, and nothing shows afterwards who did. At `most` that is worth an issue or a CI run; at `host` also a merge, a release
+   or a deployment; **at "Off" every approval, a secret or a change at the person's own machine too.** At any level a captured
+   console could also have a looser record signed while showing another (ADR-022's limits).
+10. **Rights and older parties.** No new subject or right: the person's own console login writes `<trust>.<home>.<anchor>`, once
    per home of their agents (one joined later signs until the record is sent there too). That home's agents, other members'
-   too, read it and so the names of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32 messages). An
-   older host drops the unknown kind and asks for a signature, without that line; an older bridge carries the line as text.
-9. **What holds is shown in every browser, as the agents' word.** Each agent's presence states the acts relaxed in its home (an
-   empty list: "always sign"), `until`, the record's number and its open asks for which a 👍 is enough, which the Asks page then
-   says. The login service hands this out with the person's own agents, like the follow flags (RT-6.54 step 8): "7 of 8 of your
-   agents say: a 👍 is enough for issues, until 22 Jan; 1 not known". An older agent, or one silent for 90 seconds, is "not
-   known", never "always sign" and never relaxed; one signed out is not counted. **It is no proof:** a steered agent can state
-   anything about itself, so the page says whose word it is and **never fills the form from it.** The form starts from what
-   this browser saved, else empty, and shows all that will be signed. Every agent on the bus can read a presence, so where a 👍
-   is enough and until when (not the other homes listed): a hint which chat account is worth taking, as a missing `pinned` flag
-   is today, but no approval.
-
----
+   too, read it and so the names and levels of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32
+   messages). **An older host** drops the unknown kind and asks for a signature at every level, "Off" too, without the line of
+   point 6; an older bridge carries the line as text.
+11. **On the page** each home's row has a field "Signed approvals" beside "Chat mirror", "Ask mode" and "Mandate", with the level
+   and whether it is the default; "Edit" changes it. One box "Signed Approvals" holds the default and the person's signing keys.
+   Several changes are signed with one gesture. In another person's home it is the setting for one's own agents.
+   **What holds is shown in every browser, as the agents' word.** Each agent's presence states the level in its home, `until`, the
+   record's number and its open asks for which an unsigned approval is enough, which the Asks page then says. The login service
+   hands this out with the person's own agents, like the follow flags (RT-6.54 step 8): "7 of 8 of your agents say: All but routine,
+   until 22 Jan; 1 not known". An older agent, or one silent for 90 seconds, is "not known", never "All" and never relaxed; one
+   signed out is not counted. **It is no proof:** a steered agent can state anything about itself, so the page says whose word it
+   is and **never fills the form from it.** The form starts from what this browser saved, else at "All" for every home, and shows
+   all that will be signed, since a save replaces everything set before. Every agent on the bus can read a presence, so where an
+   unsigned approval is enough and until when (not the other homes listed): a hint which chat account is worth taking, as a missing
+   `pinned` flag is today, at "Off" a strong one, but no approval.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
