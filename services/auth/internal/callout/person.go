@@ -476,11 +476,11 @@ func personPrompts(ctx context.Context, c Consumers, person string, id consumers
 
 // visibleAndReadable reads the channels the person may see and, of them, those whose goal
 // records it may read (memberships and public channels).
-func visibleAndReadable(ctx context.Context, dir Persons, sub string) (channels, readable []string, err error) {
-	if channels, err = dir.Visible(ctx, sub); err != nil {
+func visibleAndReadable(ctx context.Context, dir Persons, who directory.Who) (channels, readable []string, err error) {
+	if channels, err = visibleOf(ctx, dir, who); err != nil {
 		return nil, nil, fmt.Errorf("%w: channels: %v", token.ErrDirectory, err)
 	}
-	if readable, err = dir.Readable(ctx, sub); err != nil {
+	if readable, err = readableOf(ctx, dir, who); err != nil {
 		return nil, nil, fmt.Errorf("%w: readable channels: %v", token.ErrDirectory, err)
 	}
 	return channels, readable, nil
@@ -631,6 +631,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		return "", who, err
 	}
 	who = append(who, "sub", id.Subject, "jti", id.ID)
+	s.hintShortNames(id)
 	if err := s.personAllowed(id); err != nil {
 		return s.otherThanOperator(ctx, req, key, id, now, who, h.dir, err)
 	}
@@ -640,7 +641,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
 	who = append(who, "person", person, "login", login)
-	channels, readable, err := visibleAndReadable(ctx, h.dir, id.Subject)
+	channels, readable, err := visibleAndReadable(ctx, h.dir, whoOf(id))
 	if err != nil {
 		return "", who, err
 	}
@@ -882,10 +883,11 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 		return "", append(who, "anchor", anchor), chargedToPerson{err}
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
-	sp, ans, err := memberScope(ctx, memberDir{sd, dir}, id.Subject, now)
+	sp, ans, err := memberScope(ctx, memberDir{sd, dir}, whoOf(id), now)
 	if err != nil {
 		return "", who, chargedToPerson{err}
 	}
+	s.noteClaim(login, id, ans.exp) // the member refresh's claim (RT-6.61)
 	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
 		"agents", len(sp.Agents), "cut", sp.Cut, "answer_homes", ans.homes, "answer_until", ans.until)
 	uc := jwt.NewUserClaims(req.UserNkey)

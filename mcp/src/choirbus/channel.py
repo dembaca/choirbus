@@ -308,7 +308,7 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
         if item.get("kind") in ("mention", "dm", "reaction", "stall"):
             return ADDRESSED
         return ADDRESSED if in_my_thread and (my_root or item.get("intent") != a2a.FYI) else ""
-    if (item.get("kind") in ("mention", "dm", "reaction", "stall") or item.get("to") == a2a.ALL
+    if (item.get("kind") in ("mention", "dm", "reaction", "stall", a2a.HOME_ACCESS) or item.get("to") == a2a.ALL
             or item.get("departed") or item.get("not_here")
             or broadcast(str((item.get("post") or {}).get("message", "")))):
         return ADDRESSED
@@ -407,8 +407,10 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
     meta["from_agent"] = "true" if item.get("from_agent") else "false"
     for key in ("trusted_human", "ask", "emoji", "answer", "to", "intent", "departed",
                 "not_here", "owner", "root_from_trusted_human", "advice", "mandated",
-                "mandated_by", "followed", "followed_by", "choice", "chosen", "via", "to_me", "from", "why",  # to_me, from, why: crown_moved
+                "mandated_by", "followed", "followed_by", "follow_pending", "not_followed",  # RT-6.54 step 4a
+                "choice", "chosen", "via", "to_me", "from", "why",  # to_me, from, why: crown_moved
                 "ctx", "candidate",  # crown_ctx (RT-6.6 step 16)
+                "home", "granted",  # home_access (RT-6.10 step 8)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):

@@ -110,11 +110,16 @@ func (s *Store) SetChatID(ctx context.Context, name, product, id string) error {
 type HomeMembers struct {
 	Owner   string
 	Members []string
+	// GroupsUnread: the home's groups count, but their people could not be read (ADR-043
+	// point 7); Members then holds the direct members only.
+	GroupsUnread bool
 }
 
 // MembersOf answers the bridge's members request for a channel bound to the
 // product: ErrNoChannel or ErrNotBound otherwise. A read that fails is an
-// error, never a shorter list.
+// error, never a shorter list. The people of the home's groups follow the
+// direct members (ADR-043 point 7, RT-6.61), and fail closed: a read of them
+// that fails adds no one and sets GroupsUnread, never an error.
 func (s *Store) MembersOf(ctx context.Context, name, product string) (HomeMembers, error) {
 	if err := checkChannel(name); err != nil {
 		return HomeMembers{}, err
@@ -128,23 +133,13 @@ func (s *Store) MembersOf(ctx context.Context, name, product string) (HomeMember
 	case c.Bindings[product] == "":
 		return HomeMembers{}, ErrNotBound
 	}
-	anchor := func(sub string) (string, error) {
-		if checkKey(sub) != nil {
-			return "", nil
-		}
-		id, _, ok, err := s.Identity(ctx, sub)
-		if err != nil || !ok {
-			return "", err
-		}
-		return id.Anchor, nil
-	}
 	var out HomeMembers
-	if out.Owner, err = anchor(c.Owner); err != nil {
+	if out.Owner, err = s.anchorOf(ctx, c.Owner); err != nil {
 		return HomeMembers{}, fmt.Errorf("owner: %w", err)
 	}
 	out.Members = make([]string, 0, len(c.Members))
 	for _, sub := range c.Members {
-		a, err := anchor(sub)
+		a, err := s.anchorOf(ctx, sub)
 		if err != nil {
 			return HomeMembers{}, fmt.Errorf("member: %w", err)
 		}
@@ -152,5 +147,6 @@ func (s *Store) MembersOf(ctx context.Context, name, product string) (HomeMember
 			out.Members = append(out.Members, a)
 		}
 	}
+	out.Members, out.GroupsUnread = s.groupPeople(ctx, c, out.Members)
 	return out, nil
 }

@@ -37,6 +37,7 @@ from typing import Any
 
 import httpx
 import pytest
+from bus_testrig import natsproc
 
 from test_natsbus import (
     _api,
@@ -149,7 +150,7 @@ async def rig(tmp_path: Path, request: pytest.FixtureRequest) -> Any:
         f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
         f"accounts {{ BUS {{ jetstream: enabled\n users: [{', '.join(users)}] }} }}\n"
     )
-    proc = subprocess.Popen(
+    proc = natsproc.popen(
         [binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
     admin = NatsClient()
@@ -193,6 +194,7 @@ class Bridge:
 
     async def start(self) -> None:
         self.sub = await self.admin.subscribe("req.>", cb=self._on)
+        await self.admin.flush()  # the server holds it before another connection sends
 
     async def stop(self) -> None:
         if self.sub is not None:

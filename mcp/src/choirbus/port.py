@@ -18,6 +18,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
+from .foreign_answers import ForeignAnswer
+
 if TYPE_CHECKING:
     from .model import Channel, ChannelUser, FileInfo, Me, Post, Reaction, Thread, UnreadChannel
 
@@ -193,6 +195,12 @@ class ChatPort(Protocol):
         without a fresh approver record (RT-6.42 step 9), as `("post", id)` and
         `("reaction", post id, emoji, user id)`: a read marks them not_approver as the
         event did. Empty where nothing comes over NATS (the Mattermost adapter always)."""
+        ...
+
+    def foreign_console_answers(self, post: Post) -> Sequence[ForeignAnswer]:
+        """RT-6.11 step 8, #1405: people's console answers to `post`, another session's ask, as
+        this session saw them come; for reads alone, they approve nothing. Empty where nothing
+        comes over NATS (the Mattermost adapter always)."""
         ...
 
     async def held_by_askers(self, posts: Sequence[Post]) -> dict[str, bool]:

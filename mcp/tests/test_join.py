@@ -157,7 +157,7 @@ def test_the_urls_home_is_only_a_default_a_project_names_its_own(tmp_path):
     env = {"CB_JOIN_URL": URL, "CB_AGENT_HOMES": "proj", "CB_NATS_HOMES": "lobby"}
     assert boot(env, tmp_path).reason == "" and env["CB_AGENT_HOMES"] == "proj"
     assert hostjoin.info()["home_used"] is False and hostjoin.state().owner == "alice"
-    assert "payments-dev" not in env["CB_NATS_HOMES"] and "proj" in env["CB_NATS_HOMES"]
+    assert env["CB_NATS_HOMES"] == "lobby"  # #1326: the join adds no home to it
     assert hostjoin.info()["home"] == "payments-dev"   # recorded as the default only
 
 
@@ -178,48 +178,15 @@ def serving(**extra: str) -> httpx.MockTransport:
     return httpx.MockTransport(handle)
 
 
-@pytest.mark.parametrize("served_homes,want", [
-    ("web-app,agents", "web-app,agents,payments-dev"),   # a home made on the Homes page
-    ("", "payments-dev"),                                 # none served
-    ("agents,~Payments-Dev", "agents,~Payments-Dev"),     # already listed, as compose reads it
-])
-def test_the_joins_home_runs_over_nats(tmp_path, served_homes, want):
-    """#318's walk: the console serves a fixed CB_NATS_HOMES, which a home made on the Homes
-    page is not in; the join's home is added after the served values (RT-6.51 step 6)."""
-    env = {"CB_JOIN_URL": URL}
+@pytest.mark.parametrize("served_homes", ["web-app,agents", ""])
+def test_the_join_leaves_the_nats_homes_alone(tmp_path, served_homes):
+    """#1326: every home runs over NATS, so the join adds no home to CB_NATS_HOMES; a value a
+    console before 0.132.0 still serves stays as served and is read by nothing."""
+    env = {"CB_JOIN_URL": URL, "CB_AGENT_HOMES": "proj,~guest"}
     extra = {"CB_NATS_HOMES": served_homes} if served_homes else {}
     assert boot(env, tmp_path, transport=serving(**extra)).reason == ""
-    assert env["CB_NATS_HOMES"] == want
-    assert hostjoin.info()["home_added_to_nats"] is (want != served_homes)
-
-
-def test_the_environment_paths_home_runs_over_nats_too(tmp_path):
-    env = {"CB_JOIN_URL": URL, "CB_RESPONSIBLE_HUMAN": "alice"}
-    boot(env, tmp_path, transport=serving(CB_NATS_HOMES="agents"))
-    assert env["CB_NATS_HOMES"] == "agents,payments-dev"
-
-
-def test_a_session_with_a_join_runs_its_home_and_guests_over_nats(tmp_path):
-    """RT-6.51 step 6 (#814): with a join, a hand-set or project CB_AGENT_HOMES (the home
-    and the guests) joins CB_NATS_HOMES; the lobby does not."""
-    env = {"CB_JOIN_URL": URL, "CB_AGENT_HOMES": "proj,~guest", "CB_NATS_HOMES": "lobby",
-           "CB_AGENT_LOBBY": "other"}
-    assert boot(env, tmp_path).reason == ""
-    assert env["CB_NATS_HOMES"] == "lobby,proj,guest" and hostjoin.state().nats_home is True
-
-
-def test_a_home_already_listed_is_not_added_again(tmp_path):
-    """RT-6.51 step 6: listed in another case or with a ~, nothing changes."""
-    env = {"CB_JOIN_URL": URL, "CB_AGENT_HOMES": "~Proj,guest", "CB_NATS_HOMES": "PROJ, ~Guest"}
-    boot(env, tmp_path)
-    assert env["CB_NATS_HOMES"] == "PROJ, ~Guest" and hostjoin.state().nats_home is False
-
-
-def test_a_repeated_or_no_channel_name_is_added_once_or_never(tmp_path):
-    """RT-6.51 step 6: a name twice (case, ~) is added once; one that is no channel name never."""
-    env = {"CB_JOIN_URL": URL, "CB_AGENT_HOMES": "a,~A, my home ,b", "CB_NATS_HOMES": "lobby"}
-    boot(env, tmp_path)
-    assert env["CB_NATS_HOMES"] == "lobby,a,b"
+    assert env.get("CB_NATS_HOMES") == (served_homes or None)
+    assert "home_added_to_nats" not in hostjoin.info()
 
 
 def test_a_closed_join_adds_no_project_home(tmp_path):
@@ -228,32 +195,6 @@ def test_a_closed_join_adds_no_project_home(tmp_path):
            "CB_AGENT_HOMES": "proj"}
     boot(env, tmp_path)
     assert hostjoin.state().reason and "CB_NATS_HOMES" not in env
-
-
-@pytest.mark.parametrize("hand", [{"CB_AGENT_HOMES": "mine"},
-                                  {"CB_AGENT_HOMES": "mine", "CB_NATS_HOMES": "agents"}])
-def test_without_a_join_no_home_is_added(tmp_path, hand):
-    """RT-6.51 step 6: no CB_JOIN_URL, nothing is added."""
-    env = {**hand, "CB_NATS_URL": "tls://nats.example.org:4222"}
-    boot(env, tmp_path)
-    hostjoin.nats_home(env)
-    assert env.get("CB_NATS_HOMES") == hand.get("CB_NATS_HOMES") and hostjoin.state().nats_home is False
-
-
-def test_a_join_without_a_nats_address_adds_nothing(tmp_path):
-    """RT-6.51 step 6: a join but no CB_NATS_URL."""
-    env = {"CB_JOIN_URL": URL, "CB_AGENT_HOMES": "mine"}
-    hostjoin.start(env)
-    hostjoin.nats_home(env)
-    assert "CB_NATS_HOMES" not in env and hostjoin.state().nats_home is False
-
-
-def test_without_a_nats_address_no_home_is_added(tmp_path):
-    env = {"CB_JOIN_URL": URL, "CB_NATS_URL": " "}
-    hostjoin.start(env)
-    env.pop("CB_NATS_URL")
-    hostjoin.nats_home(env)  # no served settings read: no NATS address at all
-    assert "CB_NATS_HOMES" not in env and hostjoin.state().nats_home is False
 
 
 def test_a_closed_join_adds_no_home(tmp_path):

@@ -145,13 +145,13 @@ async def test_another_persons_sign_in_is_refused_and_revoked():
     assert script.revoked == ["code-refresh-1"] and stored(store) is None
 
 
-async def test_a_code_while_a_token_is_held_is_revoked_not_kept():
+async def test_a_code_while_a_token_is_held_is_dropped_not_kept_and_not_revoked():
     script, store = CodeScript(pending=0), keystore.Ephemeral()
     lg = mk(script, store)
     await lg.access_token()
     with pytest.raises(login.LoginError, match="already signed in"):
         await lg.take_code("c", "http://127.0.0.1:5/callback", "v")
-    assert "code-refresh-2" in script.revoked and stored(store) == "refresh-secret-1"
+    assert script.revoked == [] and stored(store) == "refresh-secret-1"  # their own token (#1315, #1365)
 
 
 # --- the tool's two rounds ------------------------------------------------------------------

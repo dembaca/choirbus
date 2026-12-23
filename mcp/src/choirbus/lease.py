@@ -441,17 +441,16 @@ class NatsState:
 _nats_home = ""
 _nats_source: NatsSource | None = None
 _nats_why = ""
-_left_out = ""
 _nats_warned: set[str] = set()
 
 
 def use_nats(home: str, source: NatsSource | None, why: str = "") -> None:
-    """Register this session's NATS home (a channel named in CB_NATS_HOMES) and its NATS
+    """Register this session's NATS home and its NATS
     side; `source` None where none was built (no login, no URL): the home then has no crown
     and no Mattermost election, logged once. use_nats("", None) clears it."""
-    global _nats_home, _nats_source, _nats_why, _left_out
+    global _nats_home, _nats_source, _nats_why
     _nats_home = home.lstrip("~").lower()
-    _nats_source, _nats_why, _left_out = source, why, ""
+    _nats_source, _nats_why = source, why
     if _nats_home and source is None:
         _warn_down(why or "no NATS side was built")
 
@@ -471,18 +470,6 @@ def followers(names: Iterable[str]) -> set[str]:
         return set()
 
 
-def left_out(home: str, homes: Iterable[str]) -> None:
-    """CB_NATS_HOMES is set but names not this session's home (#261): the session is off the
-    bus and starts no NATS login. bus_info and the start line say so."""
-    global _left_out
-    _left_out = (f"home ~{home} is not in CB_NATS_HOMES ({', '.join(sorted(homes))}): this session "
-                 "is off the bus and starts no NATS login")
-
-
-def left_out_note() -> str:
-    return _left_out
-
-
 def is_nats_home(name: str) -> bool:
     """The channel `name` is this session's home and it runs over NATS."""
     return bool(_nats_home) and name.lower() == _nats_home
@@ -491,7 +478,7 @@ def is_nats_home(name: str) -> bool:
 def _warn_down(why: str) -> None:
     if why not in _nats_warned:
         _nats_warned.add(why)
-        log.warning("the home ~%s runs its crown over NATS (CB_NATS_HOMES), but the NATS side is not "
+        log.warning("the home ~%s runs its crown over NATS, but the NATS side is not "
                     "reachable (%s): no crown and no Mattermost election there (RT-6.38)", _nats_home, why)
 
 
@@ -505,10 +492,36 @@ def nats_state() -> NatsState:
         _warn_down(why)
         return NatsState("down", why=why)
     assert source is not None
-    view = source.crown_view(_nats_home)
+    view = _crown_away(source) or source.crown_view(_nats_home)
     if view is not None:
         return NatsState("ok", view)
     return NatsState("unknown")
+
+
+def _crown_away(source: NatsSource) -> CrownView | None:
+    """Nobody's crown, with the reason, while the login service grants this session no access to
+    its home (RT-6.10 step 8) or the home is closed; None while it does."""
+    away = getattr(source, "crown_away", None)  # a stand-in of a test has none
+    return away() if away is not None else None
+
+
+def home_away() -> str:
+    """Why nothing goes to this session's home now (NatsPort.home_away): not granted (RT-6.10
+    step 8), halted or retired (RT-6.50 step 8); '' while it is there, and never raises."""
+    away = getattr(_nats_source, "home_away", None)
+    try:
+        return str(away() or "") if away is not None else ""
+    except Exception as exc:  # noqa: BLE001 — a reason to show, never a failure
+        log.info("the home's state is unreadable: %s", type(exc).__name__)
+        return ""
+
+
+async def home_lost(client: ChatPort) -> None:
+    """The home went away under a running session (RT-6.10 step 8): what this server remembers of a
+    crown there ends with it (no move is told, no hand-back waits), and a tick drops the 👑."""
+    crownmove.reset()
+    _forget_handover()
+    await command(client, "tick")
 
 
 def crown_view_line(view: CrownView) -> str:
@@ -652,6 +665,13 @@ def closed_homes() -> list[dict[str, Any]]:
         return []
 
 
+def missing_home_note() -> str:
+    """bus_info's note while the login service does not grant this session's own home (RT-6.10
+    step 8), else ''."""
+    missing = getattr(_nats_source, "home_missing", None)
+    return str(missing() or "") if missing is not None else ""
+
+
 def closed_home_note() -> str:
     """bus_info's note when this session's own home is halted or retired (RT-6.50 step 8), else ''."""
     mine = next((h for h in closed_homes() if h.get("channel") == f"~{_nats_home}"), None) if _nats_home else None
@@ -671,7 +691,7 @@ def nats_notes() -> list[str]:
     """What bus_info says about the crown over NATS (RT-6.38 steps 7 and 8): the home that
     has no NATS side, a link tag that fits more than one fresh name; and the channels whose
     people are not heard (plan B piece 11, RT-6.42 step 12)."""
-    out: list[str] = [_left_out] if _left_out else []
+    out: list[str] = []
     if refused := session_file.latch_refused():
         out.append(f"the kept state stays keyed by the bot id, not by the NATS name: {refused} "
                    "(plan B piece 2, RT-6.2 step 9)")
@@ -696,8 +716,7 @@ def nats_notes() -> list[str]:
             out.append(f"plan B piece 10 is on in ~{_nats_home}, but no fresh signal of the bridge says it relays "
                        "tool permission prompts there (the bridge is down, older, or its switch is not read yet): "
                        "your permission prompts stay in your terminal, none goes to Mattermost (RT-6.13)")
-    if note := closed_home_note():
-        out.append(note)
+    out.extend(note for note in (closed_home_note(), missing_home_note()) if note)
     return out
 
 
@@ -1781,6 +1800,8 @@ async def _command(client: ChatPort, action: str, passed: list[bool] | None = No
         return ""
     if not is_nats_home(client.work_channel_name):
         return ""  # every home runs over NATS since 0.118.0; the Mattermost election is gone (#902)
+    if action in ("take", "release") and (why := home_away()):
+        return f"no crown: {why}"
     return await _command_nats(client, action, passed, uid, await _home_id_or_empty(client), to)
 
 

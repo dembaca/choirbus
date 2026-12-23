@@ -37,7 +37,7 @@ CB_ENV_HOOK_WRITTEN=" MM_CHAT_URL MATTERMOST_URL MM_BOT_USERNAME MM_BOT_USER_ID 
 CB_ENV_HOOK_WRITTEN="${CB_ENV_HOOK_WRITTEN//$'\n'/ }"
 # New names nothing on a host reads any more (config.UNREAD, the same set; a test holds both
 # to it): an old name of one set alone refuses with "remove it", not "set <NEW> instead".
-CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL CB_MM_TEAM_ID CB_MM_BOT_TOKEN_FD CB_MM_CHANNEL_ID CB_MM_PROJECT_CHANNEL_ID "
+CB_ENV_UNREAD=" CB_RELEASE_SIGNERS CB_RELEASE_URL CB_MM_TEAM_ID CB_MM_BOT_TOKEN_FD CB_MM_CHANNEL_ID CB_MM_PROJECT_CHANNEL_ID CB_NATS_HOMES "
 # Settings renamed after 0.106.0 whose old name is still read until CB_ENV_GRACE_UNTIL, with a
 # notice (config.GRACE and GRACE_UNTIL, the same; a test holds both to it). Empty since 0.122.0:
 # the grace of the home list and the lobby (#815) is over.
