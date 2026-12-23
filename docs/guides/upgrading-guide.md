@@ -70,6 +70,16 @@ home, not the Mattermost channel**:
 written to Mattermost for good, only when both bridge and host run 0.132.0
 ([RT-6.47 step 13](../arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)).
 
+**Documents: the bridge before the hosts** (#1345). From 0.132.0 the bridge serves the bytes of an attached PDF or
+Office file (`.docx`, `.xlsx`, `.pptx`) to a host that asks
+([RT-6.23 step 5](../arc42/06-runtime-view.md#623-files-attached-to-a-post)).
+
+- Update the bridge first. With an older one a host shows the file's name, type, size and author as before, with a
+  note that the bridge is too old for documents and its operator must update it. Images and text files are read as
+  before, and an older host sees no difference with a new bridge.
+- Give a memory limit on the bridge room for two documents of at most 8 MB on their way at once, about 30 MB each.
+  No right, stream or NATS limit changes.
+
 **At its start the bridge may log harmless warnings**, as in
 [0.131.0](#upgrading-to-01310-a-console-of-01180-or-later) (*Harmless at the bridge's start*).
 

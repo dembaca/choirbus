@@ -130,7 +130,9 @@ PROVEN = {
         # reaches through NatsBus; `decode_relay` and every older reader are unchanged: the tags pass
         # #1310 (0.132.0): login's `LoginState` gained `note` and the `Running` protocol's methods
         # changed, which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "7bf4d93dc5c8a1a83791d3898329184ce87c5a1db08bc84158bf3229de124914",
+        # #1345 (0.132.0): `request` takes `most`, the bytes a document's answer may have, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        "3437e8479e983e1bc702396bf4ca78dc95fe5fe4b24c1514fa6bcaa7170c2090",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
