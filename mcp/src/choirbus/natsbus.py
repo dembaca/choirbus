@@ -260,8 +260,8 @@ _CONTROL_LINE = re.compile(r"maximum control line exceeded", re.I)
 CONTROL_LINE_RETRY_SEC = 300.0
 CONTROL_LINE_WHY = ("the login is too large for the bus server (its CONNECT is longer than the "
                     "server's max_control_line)")
-CONTROL_LINE_STEP = ("ask the operator to raise max_control_line, or to switch off Full scope allowed "
-                     "on the bus client in Keycloak; the session tries again every 5 minutes")
+CONTROL_LINE_STEP = ("ask the operator to raise max_control_line (docs/guides/upgrading-guide.md, 0.132.0, "
+                     "says what else helps and what to do first); the session tries again every 5 minutes")
 
 
 def control_line_exceeded(exc: BaseException) -> bool:

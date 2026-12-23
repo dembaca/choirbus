@@ -3534,7 +3534,7 @@ def test_connect_reason_names_a_connect_over_the_control_line_and_keeps_a_nats_e
     exc = nats.errors.Error(_CONTROL_LINE_ERR)
     why = natsbus.connect_reason(exc)
     assert why == f"{natsbus.CONTROL_LINE_WHY}: {natsbus.CONTROL_LINE_STEP}"
-    assert "max_control_line" in why and "Full scope allowed" in why
+    assert "max_control_line" in why and "upgrading-guide" in why and "Full scope" not in why
     assert natsbus.control_line_exceeded(exc) and not natsbus.login_failure(exc)
     assert not natsbus.nats_refused(exc)
     both = natsbus.ConnectBoth("x", ConnectionRefusedError("no"), exc)
