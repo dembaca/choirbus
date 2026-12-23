@@ -104,7 +104,7 @@ def test_a_sheet_that_is_no_table_of_cells(kind, note):
     parts["xl/_rels/workbook.xml.rels"] = rels((kind, "sheet1.xml"))
     parts["xl/sheet1.xml"] = '<chartsheet><headerFooter><oddHeader>Top</oddHeader></headerFooter></chartsheet>'
     parts["xl/_rels/sheet1.xml.rels"] = rels(("drawing", "d.xml"))
-    parts["xl/d.xml"] = f'<wsDr xmlns:r="{REL}"><chart r:id="r1"/></wsDr>'
+    parts["xl/d.xml"] = f'<wsDr xmlns:r="{REL}" xmlns:c="c"><c:chart r:id="r1"/></wsDr>'
     got = _read(parts)
     assert got.summary == f"not shown: {note}"
     assert got.text == "--- sheet 1: S1" + ("\nheader: Top" if kind == "chartsheet" else "")
@@ -113,5 +113,5 @@ def test_a_sheet_that_is_no_table_of_cells(kind, note):
 def test_a_drawing_without_text_leaves_no_heading_for_the_next_sheet():
     parts = xlsx(ONE, ONE)
     parts["xl/_rels/sheet1.xml.rels"] = rels(("drawing", "d.xml"))
-    parts["xl/d.xml"] = "<wsDr><blip/></wsDr>"
+    parts["xl/d.xml"] = '<wsDr xmlns:a="a"><a:blip/></wsDr>'
     assert _read(parts).text == "--- sheet 1: S1\n1: A=1\n--- sheet 2: S2\n1: A=1"

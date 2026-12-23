@@ -10,7 +10,8 @@ from functools import partial
 
 from . import numfmt
 from .docout import Out, one_line
-from .ooxml import BESIDE, ON, Attrs, Each, Flow, Package, Xml, add_part, parse, real, tried, whole
+from .officexml import ON, Attrs, Each, Xml, parse, real, whole
+from .ooxml import BESIDE, Flow, Package, add_part, tried
 
 # A page header's codes: &L, &"Arial,Bold", &12, &KFF0000
 _HEADER_CODES = re.compile(r'&"[^"]*"|&K[0-9A-Fa-f]{6}|&\d+|&[A-Za-z]')
@@ -136,7 +137,7 @@ class _Columns:
         self._others_hidden = False
 
     def default(self, attrs: Attrs) -> None:
-        self._others_hidden = real(attrs.get("defaultColWidth"), 1) == 0
+        self._others_hidden |= real(attrs.get("defaultColWidth"), 1) == 0
 
     def add(self, attrs: Attrs) -> None:
         ranges = self._hidden if _hidden(attrs, "width") else self._seen
@@ -208,6 +209,7 @@ class _Sheet(Xml):
 
     def _rows(self, _: Attrs) -> None:
         if line := self._columns.line():
+            self._out.marked("sheets with hidden columns")
             self._out.line(line)
 
     def _row_start(self, attrs: Attrs) -> None:
@@ -243,6 +245,8 @@ class _Sheet(Xml):
         return f"{self._number}{self._mark}: " + " | ".join((*self._row, *more))
 
     def _write(self) -> None:
+        if self._mark:
+            self._out.marked("hidden rows")
         if self._unit_at < self._out.left:  # else the text is cut before it
             self._out.note(UNITS)
         self._out.line(self._line())
@@ -350,6 +354,7 @@ def _controls(package: Package, drawing: str) -> bool:
 
 def _refreshed(package: Package, pivot: str) -> bool:
     """Whether Excel fills this pivot table anew on opening; the cells may be old then, or empty."""
+    package.root(pivot)  # one that is missing names no cache, and is told by this
     return any(package.root(cache).get("refreshOnLoad") in ON
                for _, cache in package.named(pivot, "pivotCacheDefinition"))
 

@@ -8,7 +8,8 @@ from functools import partial
 
 from . import sheets
 from .docout import MACROS, OLD_BINARY, XLSB, Out, Refused
-from .ooxml import OFF, Attrs, Each, Flow, Package, add_part, parse, tried
+from .officexml import OFF, Attrs, Each, parse
+from .ooxml import Flow, Package, add_part, tried
 
 OLE = bytes.fromhex("d0cf11e0a1b11ae1")
 

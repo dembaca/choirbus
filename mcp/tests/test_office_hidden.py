@@ -10,10 +10,14 @@ from ooxmls import docx, line, pack, pptx, slide, xlsx
 ROW = '<row r="{}" {}><c r="A{}"><v>1</v></c></row>'
 
 
-def _text(parts) -> str:
+def _read(parts) -> Out:
     out = Out()
     office.read(pack(parts), out)
-    return out.text
+    return out
+
+
+def _text(parts) -> str:
+    return _read(parts).text
 
 
 def _columns(cols: str, before: str = "") -> str:
@@ -93,7 +97,46 @@ def test_a_group_hides_its_shapes():
     assert _text(pptx(slide(f"{group}{_shape('a')}</p:grpSp>{_shape('b')}"))) == "--- slide 1\n(hidden) a\nb"
 
 
-def test_a_form_control_s_copy_is_not_called_hidden():
-    """Excel hides the copy it keeps in the newer format; the control itself is seen."""
-    copy = _shape("Agree", 'hidden="1"', '<a:extLst><a:ext><a14:compatExt xmlns:a14="a14" spid="1"/></a:ext></a:extLst>')
-    assert _text(pptx(slide(copy))) == "--- slide 1\nAgree"
+CONTROL = '<a:extLst><a:ext><a14:compatExt xmlns:a14="a14" spid="1"/></a:ext></a:extLst>'
+
+
+def test_a_form_control_s_copy_is_marked_as_one():
+    """Excel hides the copy it keeps in the newer format, while the control itself is seen. Only the
+    file says it is such a copy, so its text never goes without a mark."""
+    got = _read(pptx(slide(_shape("Agree", 'hidden="1"', CONTROL) + _shape("b", "", CONTROL))))
+    assert got.text == "--- slide 1\n(form control) Agree\nb"
+    assert got.summary == "marked in the text: paragraphs of form controls (1)"
+
+
+BREAK = "a</a:t></a:r><a:br/><a:r><a:t>b&#10;c&#8232;d"
+
+
+def test_every_line_of_a_hidden_shape_is_marked():
+    got = _read(pptx(slide(_shape(BREAK, 'hidden="1"') + _shape("seen"))))
+    assert got.text == "--- slide 1\n(hidden) a\n(hidden) b\n(hidden) c\n(hidden) d\nseen"
+    assert got.summary == "marked in the text: paragraphs of hidden shapes (1)"
+
+
+def test_every_cell_of_a_hidden_table_is_marked():
+    cells = "".join(f"<a:tc><a:txBody>{line(x)}</a:txBody></a:tc>" for x in ("x", BREAK))
+    table = ('<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="1" name="t" hidden="1"/></p:nvGraphicFramePr>'
+             f"<a:tbl><a:tr>{cells}</a:tr></a:tbl></p:graphicFrame>")
+    assert _text(pptx(slide(table))) == "--- slide 1\n| (hidden) x | (hidden) a (hidden) b (hidden) c (hidden) d |"
+
+
+def test_word_s_hidden_text_is_marked_on_every_line():
+    got = _read(docx("<w:p>" + _run("<w:vanish/>", "a</w:t><w:br/><w:t>b&#10;c&#8232;d") + _run("", "e") + "</w:p>"))
+    assert got.text == "[hidden: a]\n[hidden: b c d]e"
+    assert got.summary == "marked in the text: hidden runs of text (2)"
+
+
+def test_a_text_box_in_hidden_text_is_hidden_and_ends_no_mark():
+    box = f"</w:t><w:pict><w:txbxContent><w:p>{_run('', 'box')}</w:p></w:txbxContent></w:pict><w:t>after"
+    assert _text(docx(f"<w:p>{_run('<w:vanish/>', f'a{box}')}</w:p>")) == "[hidden: box]\n[hidden: a][hidden: after]"
+
+
+def test_the_note_counts_hidden_rows_and_the_sheets_with_hidden_columns():
+    sheet = '<worksheet><cols><col min="3" max="3" hidden="1"/></cols><sheetData>{}</sheetData></worksheet>'
+    rows = ROW.format(1, 'hidden="1"', 1) + ROW.format(2, 'hidden="1"', 2)
+    got = _read(xlsx("", "") | {"xl/sheet1.xml": sheet.format(rows), "xl/sheet2.xml": sheet.format("")})
+    assert got.summary == "marked in the text: sheets with hidden columns (2), hidden rows (2)"

@@ -93,6 +93,21 @@ def test_the_end_record_s_number_of_entries_is_not_believed():
     assert _refused(_say(many, 3, _list_size(many))) == "a zip with too many entries"
 
 
+@pytest.mark.parametrize("again", ["word/document.xml", "WORD/Document.xml", "word\\document.xml"])
+def test_a_part_that_is_there_twice_is_refused(again):
+    """Which of the two a person sees is for their program to choose."""
+    data = pack(docx(p("x")) | {"word/documenT.xm_": document(p("other"))})
+    assert _refused(data.replace(b"word/documenT.xm_", again.encode())) == "a zip that holds a part twice"
+
+
+def test_a_look_at_a_part_s_beginning_counts_as_unpacked(monkeypatch):
+    package = ooxml.Package(pack(docx("") | {"x.xml": SHOW.format("x" * 20_000)}))
+    monkeypatch.setattr(ooxml, "TOTAL_MAX", 2 * ooxml.ROOT_MAX)
+    package.root("x.xml"), package.root("x.xml")
+    with pytest.raises(Refused, match="unpacks to too much"):
+        package.root("x.xml")
+
+
 @pytest.mark.parametrize("says", [0, 46, ooxml.DIRECTORY_MAX])
 def test_of_a_longer_list_no_more_is_read_than_the_end_record_says(monkeypatch, says):
     """So the record's size, checked before, bounds what `ZipFile` reads."""

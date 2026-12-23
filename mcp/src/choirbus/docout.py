@@ -52,6 +52,7 @@ class Out:
         self._head = ""
         self._missing: list[str] = []
         self._hidden = ""
+        self._marked: dict[str, int] = {}
         self._lost: dict[str, tuple[int, int]] = {}
 
     def line(self, text: str) -> None:
@@ -86,6 +87,10 @@ class Out:
             more = " and more" if len(numbers) > NUMBERS_MAX else ""
             self._hidden = f"hidden: {what} {', '.join(map(str, numbers[:NUMBERS_MAX]))}{more}"
 
+    def marked(self, what: str) -> None:
+        """Count a mark in the text: the document can write one of its own there, not here."""
+        self._marked[what] = self._marked.get(what, 0) + 1
+
     def lost(self, what: str, of: int = 0) -> None:
         """Count something broken: one of the file's sheets, say."""
         self.broken = True
@@ -95,10 +100,12 @@ class Out:
     def summary(self) -> str:
         """The notes as one line."""
         hidden = [self._hidden] if self._hidden else []
+        counts = ", ".join(f"{what} ({n})" for what, n in self._marked.items())
+        marked = [f"marked in the text: {counts}"] if counts else []
         lost = [f"{n}{f' of {of}' if of else ''} {what} could not be read in full"
                 for what, (n, of) in self._lost.items()]
         missing = [f"not shown: {', '.join(self._missing)}"] if self._missing else []
-        return "; ".join(hidden + self.notes + lost + missing)
+        return "; ".join(hidden + marked + self.notes + lost + missing)
 
     @property
     def text(self) -> str:

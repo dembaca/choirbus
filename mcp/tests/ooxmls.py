@@ -1,7 +1,9 @@
 """Small Office files made in the tests (RT-6.23 step 5), each part written by hand, so a test can
-break any of them."""
+break any of them. The tests write a namespace short, `xmlns:w="w"` or none on a part's first element;
+`pack` puts the real one in."""
 
 import io
+import re
 import zipfile
 
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -9,6 +11,28 @@ CONTENT = "application/vnd.openxmlformats-officedocument."
 WORD = CONTENT + "wordprocessingml.document.main+xml"
 EXCEL = CONTENT + "spreadsheetml.sheet.main+xml"
 POWERPOINT = CONTENT + "presentationml.presentation.main+xml"
+
+
+OPEN, STRICT = "http://schemas.openxmlformats.org/", "http://purl.oclc.org/ooxml/"
+MS = "http://schemas.microsoft.com/office/"
+SPACES = {"w": OPEN + "wordprocessingml/2006/main", "x": OPEN + "spreadsheetml/2006/main",
+          "p": OPEN + "presentationml/2006/main", "a": OPEN + "drawingml/2006/main",
+          "c": OPEN + "drawingml/2006/chart", "xdr": OPEN + "drawingml/2006/spreadsheetDrawing", "mc": OPEN + "markup-compatibility/2006",
+          "wp": OPEN + "drawingml/2006/wordprocessingDrawing", "wps": MS + "word/2010/wordprocessingShape",
+          "a14": MS + "drawing/2010/main", "x15": MS + "spreadsheetml/2010/11/main", "q": "urn:nobody-s"}
+_FIRST = {"Types": OPEN + "package/2006/content-types", "Relationships": OPEN + "package/2006/relationships",
+          "ThreadedComments": MS + "spreadsheetml/2018/threadedcomments", "wsDr": SPACES["xdr"],
+          **dict.fromkeys(("workbook", "worksheet", "sst", "styleSheet", "comments", "pivotTableDefinition",
+                           "pivotCacheDefinition", "chartsheet"), SPACES["x"])}
+
+
+def _spaced(xml: str) -> str:
+    """The part with its real namespaces."""
+    xml = re.sub(r'xmlns:(\w+)="(\w+)"', lambda m: f'xmlns:{m[1]}="{SPACES.get(m[2], m[2])}"', xml)
+    first = re.search(r"<(\w+)([^>]*)", xml)
+    if first and first[1] in _FIRST and "xmlns=" not in first[2]:
+        xml = f'{xml[:first.end(1)]} xmlns="{_FIRST[first[1]]}"{xml[first.end(1):]}'
+    return xml
 
 
 def rels(*targets: tuple[str, str]) -> str:
@@ -22,7 +46,7 @@ def pack(parts: dict[str, str | bytes], method: int = zipfile.ZIP_DEFLATED) -> b
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", method) as z:
         for name, body in parts.items():
-            z.writestr(name, body)
+            z.writestr(name, _spaced(body) if isinstance(body, str) else body)
     return out.getvalue()
 
 

@@ -13,121 +13,23 @@ import posixpath
 import struct
 import zipfile
 from collections.abc import Callable
-from xml.parsers import expat
 
 from .docout import Full, Missing, Out, Refused, one_line
+from .officexml import OFF, ON, Attrs, Each, Xml, parse, root
 
 ENTRIES_MAX = 5_000
 DIRECTORY_MAX = 2 * 1024 * 1024  # the bytes of the zip's own list
 PART_MAX = 64 * 1024 * 1024  # unpacked bytes really read: one part,
 TOTAL_MAX = 128 * 1024 * 1024  # and all parts together
-DEPTH_MAX = 256  # nested XML elements
 ROOT_MAX = 8 * 1024  # bytes in which a part's first element is looked for before all are read
 BESIDE = "of the headers, notes, comments and drawings"
 
 ENTRIES = "a zip with too many entries"
-Attrs = dict[str, str]
-ON, OFF = ("1", "true", "on"), ("0", "false", "off")
-
-
-# --- XML -------------------------------------------------------------------------------------
-
-
-class Xml:
-    """What a part's elements are told to, by their local names; this one ignores them."""
-
-    def start(self, tag: str, attrs: Attrs) -> None: ...
-
-    def end(self, tag: str) -> None: ...
-
-    def text(self, data: str) -> None: ...
-
-
-def _attrs(raw: Attrs) -> Attrs:
-    """Attributes by their local names, a relationship's as `r:<name>`."""
-    out = {}
-    for name, value in raw.items():
-        space, _, local = name.rpartition("}")
-        out[("r:" if "relationships" in space else "") + local] = value
-    return out
-
-
-def parse(data: bytes, to: Xml, final: bool = True) -> None:
-    """Tell one XML part to `to`, or its beginning when these are not its final bytes. A DTD is refused as it
-    begins, before any entity is declared."""
-    parser = expat.ParserCreate(namespace_separator="}")
-    parser.buffer_text = True
-    depth = 0
-
-    def dtd(*_: object) -> None:
-        raise Refused("its XML has a DTD")
-
-    def start(tag: str, raw: Attrs) -> None:
-        nonlocal depth
-        depth += 1
-        if depth > DEPTH_MAX:
-            raise Refused("its XML is nested too deep")
-        to.start(tag.rpartition("}")[2], _attrs(raw))
-
-    def end(tag: str) -> None:
-        nonlocal depth
-        depth -= 1
-        to.end(tag.rpartition("}")[2])
-
-    parser.StartDoctypeDeclHandler = dtd
-    parser.StartElementHandler, parser.EndElementHandler = start, end
-    parser.CharacterDataHandler = to.text
-    parser.Parse(data, final)
-
-
-class Each(Xml):
-    """Calls back at each element's start: enough for the parts that only list things."""
-
-    def __init__(self, see: Callable[[str, Attrs], None]) -> None:
-        self._see = see
-
-    def start(self, tag: str, attrs: Attrs) -> None:
-        self._see(tag, attrs)
-
-
-class _Found(Exception):
-    """The first element is there: no need to read on."""
-
-
-class _Root(Xml):
-    """The first element's attributes."""
-
-    def __init__(self) -> None:
-        self.attrs: Attrs | None = None
-
-    def start(self, tag: str, attrs: Attrs) -> None:
-        self.attrs = attrs
-        raise _Found
-
-
-def _root(data: bytes, final: bool) -> Attrs | None:
-    """The attributes of a part's first element, None when it does not come in these bytes."""
-    first = _Root()
-    try:
-        parse(data, first, final)
-    except _Found:
-        pass
-    return first.attrs
-
-
-def whole(text: str | None, other: int) -> int:
-    """A number the file states, `other` when it is none."""
-    try:
-        return int(text or "")
-    except ValueError:
-        return other
-
-
-def real(text: str | None, other: float) -> float:
-    try:
-        return float(text or "")
-    except ValueError:
-        return other
+# A relationship's type: the usual or strict base and a name, and the few of Microsoft's own that are read.
+_TYPES = ("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "http://purl.oclc.org/ooxml/officeDocument/relationships")
+_MS_TYPES = {f"http://schemas.microsoft.com/office/{x}" for x in (
+    "2017/10/relationships/threadedComment", "2018/10/relationships/comments",
+    "2006/relationships/xlMacrosheet", "2006/relationships/xlIntlMacrosheet")}
 
 
 def tried(read: Callable[[], None]) -> bool:
@@ -159,6 +61,12 @@ def _check_directory(data: bytes) -> None:
         raise Refused(ENTRIES)
 
 
+def _kind(link: str) -> str:
+    """What a relationship's type names, "" for a type no Office program knows."""
+    base, _, kind = link.rpartition("/")
+    return kind if base in _TYPES or link in _MS_TYPES else ""
+
+
 def _key(name: str) -> str:
     """A part's name as it is looked up: the case does not count, and some writers use `\\`."""
     return name.replace("\\", "/").lower()
@@ -174,6 +82,8 @@ class Package:
         if len(self._zip.infolist()) > ENTRIES_MAX:
             raise Refused(ENTRIES)
         self._parts = {_key(i.filename): i for i in self._zip.infolist()}
+        if len(self._parts) < len(self._zip.infolist()):  # which one a person sees is the program's choice
+            raise Refused("a zip that holds a part twice")
         self._unpacked = 0
 
     def __contains__(self, name: str) -> bool:
@@ -208,9 +118,9 @@ class Package:
         with self._zip.open(self._entry(name)) as f:
             data = f.read(ROOT_MAX)
         self._count(len(data), len(data))
-        found = _root(data, False)
+        found = root(data, False)
         if found is None:
-            found = _root(self.read(name), True)
+            found = root(self.read(name), True)
         return found or {}
 
     def rels(self, part: str) -> dict[str, tuple[str, str]]:
@@ -222,15 +132,15 @@ class Package:
         def see(tag: str, attrs: Attrs) -> None:
             if tag == "Relationship" and attrs.get("TargetMode") != "External":
                 target = posixpath.normpath(posixpath.join("/", folder, attrs.get("Target", "")))
-                out[attrs.get("Id", "")] = (attrs.get("Type", "").rsplit("/", 1)[-1], target.lstrip("/"))
+                out[attrs.get("Id", "")] = (_kind(attrs.get("Type", "")), target.lstrip("/"))
 
         if name in self:
             parse(self.read(name), Each(see))
         return out
 
     def named(self, part: str, *kinds: str) -> list[tuple[str, str]]:
-        """The parts of these types this one names and the zip has, each once."""
-        return [x for x in dict.fromkeys(self.rels(part).values()) if x[0] in kinds and x[1] in self]
+        """The parts of these types this one names, each once; the zip may lack one."""
+        return [x for x in dict.fromkeys(self.rels(part).values()) if x[0] in kinds]
 
     def beside(self, part: str, out: Out, *kinds: str) -> list[tuple[str, str]]:
         """The same, for parts the text can do without: a broken list is counted, no more."""
@@ -240,9 +150,12 @@ class Package:
         return found
 
     def main(self) -> str:
-        for _, target in self.named("", "officeDocument"):
-            return target
-        raise Refused("no Word, Excel or PowerPoint file")
+        found = self.named("", "officeDocument")
+        if len(found) > 1:
+            raise Refused("a file with two main parts")
+        if not found:
+            raise Refused("no Word, Excel or PowerPoint file")
+        return found[0][1]
 
     def main_type(self) -> str:
         """The main part's content type, lower case: what the file is."""
@@ -263,12 +176,16 @@ class Package:
 
 # --- running text: Word's and PowerPoint's share the elements' names -------------------------------
 
-_SKIP = {"Fallback", "del", "moveFrom", "pPr", "rPr"}  # a copy, what is deleted, formatting
+_SKIP = {"del", "moveFrom", "pPr", "rPr"}  # what is deleted, formatting
 _LEFT_OUT = {"blip": "images", "imagedata": "images", "chart": "charts", "relIds": "diagrams",
              "OLEObject": "embedded objects", "oleObj": "embedded objects",
              "slicer": "slicers", "timeslicer": "slicers", "contentPart": "ink"}
 _SHAPES = ("sp", "wsp", "grpSp", "graphicFrame", "cxnSp", "pic", "anchor", "inline")
 _SIGNS = {"tab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
+
+
+HIDDEN, CONTROL = "hidden", "form control"
+_COUNTED = {HIDDEN: "paragraphs of hidden shapes", CONTROL: "paragraphs of form controls"}
 
 
 def _note_mark(attrs: Attrs) -> str:
@@ -278,14 +195,15 @@ def _note_mark(attrs: Attrs) -> str:
 class Flow(Xml):
     """Writes paragraphs and tables as lines. Each paragraph has its own buffer, so one inside
     another (a text box anchored in it) becomes a line of its own. What a person does not see, a
-    hidden run or shape, is marked."""
+    hidden run or shape, is marked on each of its lines and counted for the note. What was found
+    hidden stays so: nothing later in the file takes a mark back."""
 
     def __init__(self, out: Out) -> None:
         self.out = out
         self._skip = 0
         self._on = False
-        self._vanish = False  # the run is hidden text
-        self._shapes: list[bool] = []  # the shapes around, hidden or not
+        self._runs: list[bool] = []  # the runs around, hidden text or not
+        self._shapes: list[str] = []  # the shapes around: the mark of each, "" for one that is seen
         self._mark = ""  # what the next paragraph begins with
         self._paragraphs: list[list[str]] = []
         self._cells: list[list[str]] = []
@@ -303,7 +221,7 @@ class Flow(Xml):
 
     def _skipped(self, tag: str, attrs: Attrs) -> None:
         if tag == "vanish" and self._skip == 1:  # the run's own formatting, not an older one kept in it
-            self._vanish = attrs.get("val") not in OFF
+            self._vanish(attrs)
         self._skip += 1
 
     def end(self, tag: str) -> None:
@@ -314,7 +232,7 @@ class Flow(Xml):
 
     def text(self, data: str) -> None:
         if self._on and not self._skip:
-            self._add(data)
+            self._add(one_line(data) if self._in_hidden_run() else data)
 
     def _add(self, text: str) -> None:
         if text and self._paragraphs:
@@ -332,38 +250,53 @@ class Flow(Xml):
 
     def _paragraph_end(self) -> None:
         text = "".join(self._paragraphs.pop())
-        if text.strip() and self._in_hidden():
-            text = f"(hidden) {text}"
-        self._emit(text)
+        mark = self._shape_mark()
+        self._emit(self._marked(mark, text) if mark and text.strip() else text)
+
+    def _marked(self, mark: str, text: str) -> str:
+        self.out.marked(_COUNTED[mark])
+        return "\n".join(f"({mark}) {x}" for x in text.splitlines() if x.strip())
 
     def _shape(self, _: Attrs) -> None:
-        self._shapes.append(self._in_hidden())  # a group's shapes are hidden with it
+        self._shapes.append(self._shape_mark())  # a group's shapes are hidden with it
 
     def _shape_end(self) -> None:
         self._shapes.pop()
 
     def _shape_named(self, attrs: Attrs) -> None:
         if self._shapes and attrs.get("hidden") in ON:
-            self._shapes[-1] = True
+            self._shapes[-1] = HIDDEN
 
     def _control(self, _: Attrs) -> None:
-        """The shape is a form control's copy: hidden itself, while the control is seen."""
-        if self._shapes:
-            self._shapes[-1] = False
+        """The shape is a form control's copy, by its own word: hidden itself, while the control is seen."""
+        if self._shape_mark():
+            self._shapes[-1] = CONTROL
 
-    def _in_hidden(self) -> bool:
-        return bool(self._shapes) and self._shapes[-1]
+    def _shape_mark(self) -> str:
+        return self._shapes[-1] if self._shapes else ""
 
     def _new_run(self, _: Attrs) -> None:
-        self._vanish = False
+        self._runs.append(self._in_hidden_run())  # a text box in a hidden run is hidden with it
+
+    def _run_over(self) -> None:
+        self._runs.pop()
+
+    def _vanish(self, attrs: Attrs) -> None:
+        if self._runs and attrs.get("val") not in OFF:
+            self._runs[-1] = True
+
+    def _in_hidden_run(self) -> bool:
+        return bool(self._runs) and self._runs[-1]
 
     def _run(self, _: Attrs) -> None:
         self._on = True
-        self._add("[hidden: " if self._vanish else "")
+        if self._in_hidden_run():
+            self.out.marked("hidden runs of text")
+            self._add("[hidden: ")
 
     def _run_end(self) -> None:
         self._on = False
-        self._add("]" if self._vanish else "")
+        self._add("]" if self._in_hidden_run() else "")
 
     def _comment(self, attrs: Attrs) -> None:  # PowerPoint's <text>: a paragraph and its run in one
         self._paragraph(attrs)
@@ -403,7 +336,7 @@ class Flow(Xml):
                "footnoteReference": _reference, "endnoteReference": _reference,
                "footnote": _note, "endnote": _note, "comment": _author}
     _ENDS = {**dict.fromkeys(_SHAPES, _shape_end),
-             "p": _paragraph_end, "t": _run_end, "text": _comment_end, "tr": _row_end, "tc": _cell_end}
+             "p": _paragraph_end, "r": _run_over, "t": _run_end, "text": _comment_end, "tr": _row_end, "tc": _cell_end}
 
 
 def add_part(package: Package, part: str, heading: str, to: Flow) -> None:

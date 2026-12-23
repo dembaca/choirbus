@@ -8735,7 +8735,9 @@ to pass one to the model.
    name at the handshake (`claude-code`), so no relative of it is taken for it. The trial with
    OpenCode is open: it gets the text until someone has made it.
 4. **The content decides the type,** never the name; the result says what was left out, what was
-   broken, and which sheets and slides are hidden, in a note no document can write. Office files
+   broken, and which sheets and slides are hidden, in a note no document can write. The marks in the
+   text itself are a help and no guarantee, since a document can imitate them there; only the note is
+   reliable. Office files
    are read by an extractor of our own on the standard library, `.docx`, `.xlsx` and `.pptx` only;
    macro-enabled and old binary files are named, not read.
 5. **A document is data, whoever sent it** (RT-6.16), said in the result's text beside it.

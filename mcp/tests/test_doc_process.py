@@ -137,7 +137,7 @@ def test_the_server_never_loads_a_parser():
     """A start is no slower for it: pypdf and the readers load in the reader's process only."""
     probe = ("import sys, choirbus.server\n"
              "print([m for m in ('pypdf', 'choirbus.doctext', 'choirbus.pdftext', 'choirbus.office',"
-             " 'choirbus.ooxml', 'choirbus.sheets')"
+             " 'choirbus.officexml', 'choirbus.ooxml', 'choirbus.sheets')"
              " if m in sys.modules])")
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True, cwd="/")
     assert out.stdout.strip() == "[]", out.stdout

@@ -26,7 +26,8 @@ def test_paragraphs_tables_and_signs():
 def test_a_text_box_does_not_run_into_the_paragraph_around_it():
     box = f"<w:txbxContent>{p('in the box')}</w:txbxContent>"
     got = _read(docx("<w:p><w:r><w:t>before </w:t></w:r><w:r><mc:AlternateContent>"
-                     f"<mc:Choice>{box}</mc:Choice><mc:Fallback>{box}</mc:Fallback></mc:AlternateContent></w:r>"
+                     f'<mc:Choice xmlns:wps="wps" Requires="wps">{box}</mc:Choice><mc:Fallback>{box}</mc:Fallback>'
+                     "</mc:AlternateContent></w:r>"
                      "<w:r><w:t>after</w:t></w:r></w:p>"))
     assert got.text == "in the box\nbefore after"
 
@@ -46,14 +47,16 @@ def test_headers_footers_notes_and_comments_follow_the_text():
 
 
 def test_what_the_text_cannot_hold_is_said_once():
-    got = _read(docx(p("x") + "<w:p><w:drawing><blip/></w:drawing><w:drawing><blip/><chart/></w:drawing></w:p>"))
+    draw = '<w:drawing xmlns:a="a" xmlns:c="c">{}</w:drawing>'
+    drawings = draw.format("<a:blip/>") + draw.format("<a:blip/><c:chart/>")
+    got = _read(docx(p("x") + f"<w:p>{drawings}</w:p>"))
     assert got.text == "x" and got.summary == "not shown: images, charts"
 
 
 def test_slides_in_the_order_shown_with_notes_comments_and_hidden_ones_marked():
     got = _read(pptx(slide(line("first")), slide(line("nobody sees this"), 'show="0"'), slide(line("last")),
                      notesSlide=slide(line("say hello")),
-                     comments="<cmLst><cm><text>nice</text></cm></cmLst>"))
+                     comments='<p:cmLst xmlns:p="p"><p:cm><p:text>nice</p:text></p:cm></p:cmLst>'))
     assert got.text == ("--- slide 1\nfirst\nnotes:\nsay hello\ncomments:\nnice\n"
                         "--- slide 2 (hidden)\nnobody sees this\n--- slide 3\nlast")
 
