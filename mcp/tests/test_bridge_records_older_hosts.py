@@ -146,6 +146,8 @@ PROVEN = {
         # changed: the tags pass again
         # #1379 (0.132.0): NatsBus hands a `chat-approvals` to approvallevel, names the attested home to it and
         # asks it at the heartbeat, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1379 (0.132.0): the presence states what approvallevel says (`encode_presence`, `_watch_level`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1379 (0.132.0, RT-6.11 step 12): follow counts the lost readings (`reading`), which the trust handler takes
         # at its start, and approvallevel's note names what holds; no reader of a bridge record changed: the tags pass again
         "fa7fc3375b9ffef613c80d87c225ecc3e6dc6911c84fab3ac1a9c4bed4f5f5f5",

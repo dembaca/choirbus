@@ -5062,8 +5062,10 @@ this block says what the code does today against point 2's "On a pinned host onl
 Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format, and the
 host's check, memory and line in `bus_info` (points 1, 2, 3 and 10;
 [RT-6.52 steps 1a and 12](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)), and the asking host's
-part (points 4 to 7; [RT-6.11 step 12](06-runtime-view.md#611-asking-a-human)): a signed setting loosens what it says. Not built: the
-presence's statement and the page (point 11), so nobody can sign a setting yet. Decided by the owner on the way there:
+part (points 4 to 7; [RT-6.11 step 12](06-runtime-view.md#611-asking-a-human)): a signed setting loosens what it says. In each agent's
+presence and in the person's list of their agents: the level, `until`, the number and the open asks for which an unsigned approval
+is enough (point 11; [RT-6.52 step 13](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)). Not built: the page
+(point 11), so nobody can sign a setting yet. Decided by the owner on the way there:
 that there is a setting per home with a default for all homes, on the console's Manage page (thread n1:ai-agent-bus-dev:33626),
 that it has four levels, "Off" among them (ask n1:ai-agent-bus-dev:33834), and how the page looks and names them (ask
 n1:ai-agent-bus-dev:34844). It stands here as one more record set by a person's key (point 2 of this decision) and loosens

@@ -74,7 +74,7 @@ def host(world: SimpleNamespace) -> SimpleNamespace:  # noqa: F811
 
 def test_the_signed_setting_gives_this_home_its_level() -> None:
     _offer(_record("host"))
-    assert _now() == Level("host", "", False, HOME, NOW + 30 * DAY, NOW)
+    assert _now() == Level("host", "", False, HOME, NOW + 30 * DAY, NOW, NOW)
     assert _entry() == (NOW, _digest(_record("host")))
     _offer(_record(homes=[{"home": "elsewhere", "level": "none"}], default="most", at=1))
     assert _now().level == "most"                               # the home the record does not name
