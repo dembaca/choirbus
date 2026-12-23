@@ -2950,6 +2950,7 @@ async def test_a_request_goes_to_the_bridge_and_its_answer_comes_back(rig: Rig) 
                         "result": {"ok": True}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         out = await requests.request(bus, "history", {"channel": "home"}, timeout=5)
     finally:
@@ -2977,6 +2978,7 @@ async def test_a_not_built_answer_is_an_error_not_a_success(rig: Rig) -> None:
                         "error": "not built"}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="not built"):
             await requests.request(bus, "file", timeout=5)
@@ -3040,6 +3042,7 @@ async def test_request_itself_takes_the_kinds_default_timeout(
                         "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         await requests.request(bus, "history")
         await requests.request(bus, "file", timeout=5)
@@ -3065,6 +3068,7 @@ async def test_a_multi_part_answer_is_collected_until_its_last_part(rig: Rig) ->
                             "part": part, "last": last, "result": {"part": part}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         out = await requests.request(bus, "file", timeout=5)
     finally:
@@ -3085,6 +3089,7 @@ async def test_a_part_gap_or_a_missing_last_is_an_error(rig: Rig) -> None:
                         "part": 2, "last": True, "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=gap)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="expected 1"):
             await requests.request(bus, "history", timeout=5)
@@ -3099,6 +3104,7 @@ async def test_a_part_gap_or_a_missing_last_is_an_error(rig: Rig) -> None:
                         "part": 1, "last": False, "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=never_last)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="stopped after part 1"):
             await requests.request(bus, "history", timeout=1)
@@ -3125,6 +3131,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 
     monkeypatch.setattr(requests, "MAX_PARTS", 3)
     sub = await rig.admin.subscribe("req.>", cb=too_many)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="more than 3 parts"):
             await requests.request(bus, "file", timeout=5)
@@ -3144,6 +3151,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
                             "result": "x" * 30}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=too_big)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="file answer is larger than its kind may be"):
             await requests.request(bus, "file", timeout=5)
