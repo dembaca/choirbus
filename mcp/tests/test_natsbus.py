@@ -125,6 +125,7 @@ def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch
         bus._wake = asyncio.Event()
         bus._planned = False
         bus._lost = False
+        bus._looks_until = 0.0
         bus._ready = asyncio.Event()
         bus._send_lock = asyncio.Lock()
         calls = []

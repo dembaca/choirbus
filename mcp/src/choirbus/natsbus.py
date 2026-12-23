@@ -60,6 +60,10 @@ log = logging.getLogger(__name__)
 # How long closing a superseded connection may take: it runs under the send
 # lock, and a close that never answers must not block the next post.
 CLOSE_SEC = 5.0
+# A planned renewal first stops the delivery and lets the handlers of what already came finish, at
+# most this long: the consumers ask for no ack, so a message pushed to a connection that closes
+# with its handler still queued is gone (RT-6.36 step 2, #1348).
+DRAIN_SEC = 5.0
 
 MAX_BODY = 65536  # the BUS stream's max_msg_size
 HEARTBEAT_SEC = 30.0
@@ -109,6 +113,11 @@ RENEW_CHECK_SEC = 2.0
 # connection's setup (by the wall clock, which runs on through a sleep) is a late one: marked
 # `replayed`, as the bridge's replay of the outage marked it; a short drop marks nothing
 PEOPLE_LATE_SEC = 60.0
+# While the own home is not granted (HOME_MISSING), a session renews sooner for a while, to see that
+# the person was let in (RT-6.10 step 8): spread, so sessions started together do not log in together.
+HOME_LOOK_SEC = 120.0
+HOME_LOOK_JITTER = 0.25  # of HOME_LOOK_SEC, to either side
+HOME_LOOK_WINDOW_SEC = 3600.0  # so long after the home was found missing; then RENEW_SEC again
 SEND_WAIT_SEC = 10.0  # a send waits this long for a planned reconnect
 KEYS_STREAM = "KEYS"  # the owner's key list record's own stream (RT-6.55), consumer `<name>_keys`
 TRUST_STREAM = "TRUST"  # consumers.TrustStream: the carrier of the follow records (RT-6.54)
@@ -1889,6 +1898,49 @@ def closed_text(h: ClosedHome) -> str:
     return f"~{h.channel} is {h.state} by {by}{since}" + (f": {why}" if why else "")
 
 
+# What the newest credential says of this session's own home (NatsBus.home_grant, RT-6.10 step 8):
+# granted; closed (halted or retired, RT-6.50 step 8); or missing: not granted, for a home that
+# does not exist as for one the person is no member of. '' until the first verdict.
+# Missing too: granted, but with no chat id yet, since nothing can be sent there before it has one.
+HOME_GRANTED, HOME_CLOSED, HOME_MISSING = "granted", "closed", "missing"
+
+
+# A session whose home is away and that has no other channel (RT-6.10 step 8): no lobby is assumed (#1326).
+# "None granted", not "no lobby": one may be configured. The ids of a guest channel or the lobby are read
+# at the start and when the home comes or goes (NatsPort.resolve), so one granted alone later is not seen.
+NONE_GRANTED = "guest channel or lobby: none granted that it can use"
+ALONE = (f"until then this session is off the bus, since it has no other channel ({NONE_GRANTED}); the home comes "
+         "by itself, without a restart; a guest channel or lobby granted later comes with it or with a restart")
+
+
+def _meanwhile(home: str, alone: bool) -> str:
+    return ALONE if alone else ("until then you run only in your granted channels, and nothing meant for "
+                                f"~{home} is sent elsewhere")
+
+
+def home_missing_text(home: str, alone: bool = False) -> str:
+    """Why nothing goes to or comes from the own home while the login service does not grant it
+    (RT-6.10 step 8). The same words for a home that does not exist: never whether it does, nor
+    who its owner is. `alone`: the session has no other channel."""
+    return (f"access to your home ~{home} is missing: its owner can add your person on the console's Homes "
+            f"page; {_meanwhile(home, alone)}")
+
+
+def home_no_chat_text(home: str, alone: bool = False) -> str:
+    """The same while the login service grants the own home, but its directory holds no Mattermost id
+    for it (RT-6.10 step 8): only a person with access is told so."""
+    return (f"your home ~{home} has no Mattermost channel yet, so nothing can be sent there: the bridge makes "
+            "it once Mattermost is on for the home (its owner sets that on the console's Homes page); "
+            f"{_meanwhile(home, alone)}")
+
+
+def other_channels(s: NatsSettings, ids: Mapping[str, str]) -> list[str]:
+    """The guests and the lobby the session asks for that the channel record `ids` names with a chat id:
+    what is left to it while its own home is away."""
+    asked = [*s.guests, *([s.lobby_channel] if s.lobby else [])]
+    return [ch for ch in dict.fromkeys(asked) if ch != s.home and ids.get(ch)]
+
+
 _BOT_RECORD_KEYS = {"v", "agent", "bot", "username", "owner_account", "iat", "exp"}
 BOT_RECORD_MAX_SEC = 180.0  # a bot record counts at most this long after it was published
 # How many attestations of one agent the session keeps, and how far back, so a post read from
@@ -2724,6 +2776,15 @@ class NatsBus:
         # RT-6.50 step 8: (stream seq, server time, closed homes, exp) of the newest home state record
         self._home_state: tuple[int, float, tuple[ClosedHome, ...], float] | None = None
         self._chan_event = asyncio.Event()
+        # RT-6.10 step 8: the verdict on the own home (HOME_*), kept over a reconnect until the next
+        # credential's records are read, and the records (stream sequences) it was made from.
+        self._home_grant = ""
+        self._home_judged: tuple[int, int] | None = None
+        self._home_known = asyncio.Event()
+        self._opened_at = 0.0  # when the connection was made (monotonic): its credential's age
+        self._looks_until = 0.0  # till when a missing home is looked for sooner; 0: not (any more)
+        self._client_ip = ""  # this host as the server's INFO last named it; never logged
+        self.on_home_grant: Callable[[str], None] | None = None  # the verdict changed (the port)
         self._last_anchor: dict[str, str] = {}  # account -> the anchor of its last record that decoded
 
     def __repr__(self) -> str:
@@ -2854,7 +2915,7 @@ class NatsBus:
         self._tasks = []
         nc = self._nc
         if nc is not None and self._connected:
-            if self.ask_source is not None:
+            if self.ask_source is not None and not self._home_away():
                 try:  # at the bye an empty list once: the console drops the asks at once (RT-6.43 step 5)
                     await nc.publish(self._ask_subject, encode_ask_record((), self._iat()))
                 except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
@@ -2905,7 +2966,9 @@ class NatsBus:
         nc = await connect_in_order(self._s, lambda servers, window: self._dial(servers, window, hooks))
         del hello
         self._nc = nc
+        self._opened_at = time.monotonic()  # not before: the login may have waited for its approval
         self._watch_read_loop(nc)
+        self._note_address(nc.client_ip)
         self._gaps.reset()
         self._stale.clear()
         self._cancel_gap_timer()  # this connection starts from `since`: the held-back gap is covered
@@ -2919,7 +2982,7 @@ class NatsBus:
                 # login service makes the consumer, and the subscription is the agent's own.
                 await nc.subscribe(f"{DELIVER}.{name}.hu.{ch}", cb=self._person_handler(ch))
             await nc.subscribe(f"{DELIVER}.{name}.dm", cb=self._handler(DM_SINCE))
-            await nc.subscribe(f"{DELIVER}.{name}.presence", cb=self._on_presence_msg)
+            await nc.subscribe(f"{DELIVER}.{name}.presence", cb=self._on_presence)
             await nc.subscribe(f"{DELIVER}.{name}.goals", cb=self._on_goal_msg)
             # The trust objects of this home (ADR-024, RT-6.52 step 10b): the login service makes the
             # consumer only for an agent with a home; an older one makes none and this stays quiet.
@@ -3084,10 +3147,36 @@ class NatsBus:
             self._renew_task.cancel()
         self._renew_task = asyncio.create_task(self._renew_after())
 
+    def _renew_wait(self) -> float:
+        """How old this connection's credential gets: RENEW_SEC, or less while the own home is
+        missing and looked for (RT-6.10 step 8)."""
+        if time.monotonic() >= self._looks_until:
+            return self._renew_sec
+        spread = random.uniform(1 - HOME_LOOK_JITTER, 1 + HOME_LOOK_JITTER)
+        return min(self._renew_sec, HOME_LOOK_SEC * spread)
+
+    def _end_looks(self, why: str) -> None:
+        """RENEW_SEC again, for as long as the home stays missing."""
+        if self._looks_until:
+            log.info("nats bus: the missing home is not looked for sooner any more: %s", why)
+        self._looks_until = 0.0
+
+    def _note_address(self, ip: str | None) -> None:
+        """This host's address as the server sees it. Another one than before ends the looks: a host
+        that changes networks would else log in from both within minutes, which the login service's
+        theft watch may take for a copied login (RT-6.34). One the server does not name is no change."""
+        if not ip:
+            return
+        if self._client_ip and ip != self._client_ip:
+            self._end_looks("this host's network changed")
+        self._client_ip = ip
+
     async def _renew_after(self) -> None:
-        await asyncio.sleep(self._renew_sec)
+        wait = self._renew_wait()
+        await asyncio.sleep(max(0.0, self._opened_at + wait - time.monotonic()))
         if not self._stopping:
-            log.info("nats bus: renewing the connection before its credential expires")
+            log.info("nats bus: renewing the connection %s", "to see whether the home is granted"
+                     if wait < self._renew_sec else "before its credential expires")
             self._planned = True
             self._wake.set()
 
@@ -3140,6 +3229,7 @@ class NatsBus:
                     except Exception as exc:
                         failures += 1
                         self.login_refused = nats_refused(exc)
+                        self._end_looks("a login or a connection failed")
                         login_failed = login_failure(exc)
                         wait = next(login_waits if login_failed else server_waits)
                         # The first tries are news; a long outage is not a warning a turn.
@@ -3158,14 +3248,38 @@ class NatsBus:
         """The scheduled renewal's close: sends wait for the new connection, and a send under way is
         not cut off (the old connection closes when it is done). The old connection must answer a
         round trip within RENEW_CHECK_SEC first: a dead one the host has not noticed yet (a WLAN
-        change) makes this a lost connection (#1363), so the hello says `lost`."""
+        change) makes this a lost connection (#1363), so the hello says `lost`, and it closes at
+        once. From a living one what came already is handed over before the close (#1348), and it is
+        asked again then: one that died meanwhile is lost too."""
         self._planned = False
         self._ready.clear()  # a send now waits for the new connection
         async with self._send_lock:  # queued before any send that comes after the renewal began
-            if not await self._answers(self._nc):
-                log.info("nats bus: the connection did not answer before its renewal: taken as lost")
-                self._lost = True
-            await self._close_old()
+            await self._judge_old()
+            if self._lost or not self._feeds():
+                await self._close_renewed()
+                return
+        left = await self._drain_feeds()  # without the lock: a handler may send
+        async with self._send_lock:
+            await self._judge_old()
+            await self._close_renewed()
+        for t in left:
+            t.cancel()
+
+    async def _close_renewed(self) -> None:
+        """The close, then the wakes that came since the renewal began: each is a loss (a gap, a missing
+        echo, a failed flush, a drop), answered by the connection the supervisor makes next, so its hello
+        says `lost`. None is a renewal's: the timer of this one has ended (_renew_after), and the next is
+        only started by _open. A stop's wake is no loss."""
+        await self._close_old()
+        self._lost |= self._wake.is_set() and not self._stopping
+        self._wake.clear()
+
+    async def _judge_old(self) -> None:
+        """A connection that does not answer before its renewal's close is a lost one; a handler still
+        busy with what came says nothing about the connection."""
+        if not await self._answers(self._nc):
+            log.info("nats bus: the connection did not answer before its renewal: taken as lost")
+            self._lost = True
 
     @staticmethod
     async def _answers(nc: NatsClient | None) -> bool:
@@ -3177,6 +3291,37 @@ class NatsBus:
         except Exception:  # noqa: BLE001 — a timeout, a closed or broken connection: no answer
             return False
         return True
+
+    def _feeds(self) -> list[Any]:
+        """The subscriptions of the open connection but those of a request's answer."""
+        subs = getattr(self._nc, "_subs", None) if self._connected else None
+        answers = f"{DELIVER}.{self.name}.req."
+        return [s for s in list(subs.values()) if not str(getattr(s, "subject", "")).startswith(answers)] \
+            if isinstance(subs, dict) else []
+
+    async def _drain_feeds(self) -> list[asyncio.Task[None]]:
+        """Before a planned renewal closes the connection (#1348): end the delivery (the server
+        keeps what comes from here on for the next connection, the durable consumers keep their
+        position while nobody listens) and let the handlers of what came already finish, at most
+        DRAIN_SEC. Without the send lock, since a handler may send. The drains still under way are
+        returned: they are cancelled only once the connection is closed, as a cancelled flush
+        ends its read loop. The answer to a request still under way (requests.request) is no feed:
+        nobody keeps it for the next connection."""
+        feeds = self._feeds()
+        if not feeds:
+            return []
+
+        async def drain(sub: Any) -> None:
+            try:
+                await sub.drain()
+            except Exception as exc:  # noqa: BLE001 — the connection closes anyway
+                log.debug("nats bus: a feed was not drained: %s", type(exc).__name__)
+
+        _done, left = await asyncio.wait([asyncio.create_task(drain(s)) for s in feeds], timeout=DRAIN_SEC)
+        if left:
+            log.warning("nats bus: %d feeds still busy after %.0f s: the renewal goes on without them",
+                        len(left), DRAIN_SEC)
+        return list(left)
 
     async def _close_old(self) -> None:
         old, self._nc, self._connected = self._nc, None, False
@@ -3345,11 +3490,12 @@ class NatsBus:
         return ch
 
     def _sendable(self, ch: str) -> str:
-        """`_asked`, and not a home the login service closed (RT-6.50 step 8): a send there is
-        refused with the reason before it goes out, instead of the server's bare permission
-        refusal. Only the sends: the membership and the crown claim go on as before, so one
-        closed home stops no other channel's."""
+        """`_asked`, and not a home the login service closed (RT-6.50 step 8) or does not grant
+        (RT-6.10 step 8): a send or a crown claim there is refused with the reason before it goes
+        out, instead of the server's bare permission refusal; it never goes to another channel."""
         self._asked(ch)
+        if ch == self._s.home and self._home_grant == HOME_MISSING:
+            raise NatsBusError(self.home_missing_why())
         for h in self.closed_homes():
             if h.channel == ch:
                 raise NatsBusError(f"{closed_text(h)}; the login service grants it to no one, "
@@ -3373,8 +3519,16 @@ class NatsBus:
             if exp <= max(self._server_now, ack.time):  # past its time: as if it never came
                 log.warning("nats bus: ignored an expired channel record (seq %d)", ack.stream_seq)
             else:
+                self._keep_home_id(chans)
                 self._chan_record = (ack.stream_seq, ack.time, chans)
                 self._chan_event.set()
+
+    def _keep_home_id(self, chans: dict[str, str]) -> None:
+        """A home in use stays when its chat id goes (its owner turned Mattermost off for it): still
+        granted, it keeps the id of the record before, by which the session knows it (RT-6.10 step 8)."""
+        home = self._s.home
+        if chans.get(home) == "" and self._chan_record is not None:
+            chans[home] = self._chan_record[2].get(home, "")
 
     def closed_homes(self) -> tuple[ClosedHome, ...]:
         """The homes of this agent the login service closed (RT-6.50 step 8), from its newest
@@ -3440,7 +3594,7 @@ class NatsBus:
         since (a renewal, step 1) is the server time of the claim whose place it keeps."""
         if to and not self.agent_ok(to):
             raise ValueError("invalid agent name")
-        await self._publish(f"{self._s.presence}.crown.{self._asked(channel)}.{self.name}",
+        await self._publish(f"{self._s.presence}.crown.{self._sendable(channel)}.{self.name}",
                             encode_claim(take, to, since))
 
     async def member(self, channel: str) -> None:
@@ -3480,6 +3634,8 @@ class NatsBus:
         """Announce each membership on its own: a channel the login service did not grant
         (a guest the human is not in) is refused, and the others go out all the same."""
         for ch in list(self._memberships):
+            if ch == self._s.home and self._home_away():
+                continue  # announced again once the home is granted (_set_home_grant)
             try:
                 await self._publish(f"{self._s.presence}.member.{ch}.{self.name}", encode_claim())
                 # Recorded here as well: the echo of the presence consumer comes later, and
@@ -3592,6 +3748,8 @@ class NatsBus:
             self._ask_now.clear()
             if self._stopping or not self.connected or self.ask_source is None:
                 continue
+            if self._home_away():
+                continue  # the asks are the home's: no record of them while it is not granted
             try:
                 await self.publish_asks()
             except asyncio.CancelledError:
@@ -3890,7 +4048,8 @@ class NatsBus:
         not arrive, so no kept record counts meanwhile (follow.carrier, RT-6.54 step 3)."""
         from . import follow  # as in _on_trust_msg
 
-        follow.carrier("trust" not in self._feeds_denied)
+        # both feeds denied: the home is not granted, not only a consumer that was not made
+        follow.carrier("trust" not in self._feeds_denied, home=not self._feeds_denied >= set(_HOME_FEEDS))
 
     async def _on_trust_msg(self, msg: Any) -> None:
         """A person's signed object from the carrier (`<trust>.<home>.<anchor>`). A follow record
@@ -4665,6 +4824,78 @@ class NatsBus:
         if not self._stopping:
             self._last_gap_reconnect = time.monotonic()
             self._wake.set()
+
+    async def _on_presence(self, msg: Any) -> None:
+        """A presence delivery, then the verdict on the own home (RT-6.10 step 8): here, since
+        _on_presence_msg returns early for an older presence, which may be the last one stored."""
+        await self._on_presence_msg(msg)
+        self._judge_home()
+
+    def _judge_home(self) -> None:
+        """RT-6.10 step 8: what this credential says of the own home, once per pair of its records
+        and only when everything stored was read: the login service writes the channel record, then,
+        for a halted or retired home, the home state record, both before it answers the login. So
+        a home in neither is not granted. An expired home state record changes no verdict: the
+        next credential's records do."""
+        home, record = self._s.home, self._chan_record
+        if not home or not self._synced:
+            return
+        if record is None:
+            return
+        judged = (record[0], self._home_state[0] if self._home_state else 0)
+        if judged == self._home_judged:
+            return
+        self._home_judged = judged
+        if record[2].get(home):  # granted without a chat id: not there yet (_keep_home_id)
+            verdict = HOME_GRANTED
+        else:
+            closed = any(h.channel == home for h in self.closed_homes())
+            verdict = HOME_CLOSED if closed else HOME_MISSING
+        self._home_known.set()
+        if verdict != self._home_grant:
+            self._set_home_grant(verdict)
+
+    def _set_home_grant(self, verdict: str) -> None:
+        """The verdict changed: the home's goal record and what was said of its asks count no more,
+        and a home that is granted (again) gets the membership and the ask record at once."""
+        self._home_grant = verdict
+        self._ask_sent = self._ask_failed = self._hint_sent = None
+        self._looks_until = time.monotonic() + HOME_LOOK_WINDOW_SEC if verdict == HOME_MISSING else 0.0
+        if self._connected:  # else _open schedules it
+            self._schedule_renew()
+        if verdict == HOME_GRANTED:
+            self._member_now.set()
+            self._ask_now.set()
+        else:
+            self._goal.pop(self._s.home, None)
+        log.info("nats bus: the own home ~%s: %s", self._s.home, verdict)
+        if self.on_home_grant is not None:
+            try:
+                self.on_home_grant(verdict)
+            except Exception as exc:  # noqa: BLE001 — the presence stream is read on all the same
+                log.warning("nats bus: on_home_grant callback failed: %s", type(exc).__name__)
+
+    def home_missing_why(self) -> str:
+        """What HOME_MISSING means now, for the agent and the person (RT-6.10 step 8)."""
+        ids = self._chan_record[2] if self._chan_record is not None else {}
+        text = home_no_chat_text if self._s.home in ids else home_missing_text
+        return text(self._s.home, alone=not other_channels(self._s, ids))
+
+    @property
+    def home_grant(self) -> str:
+        """HOME_GRANTED, HOME_CLOSED or HOME_MISSING for the own home, '' before the first verdict."""
+        return self._home_grant
+
+    async def wait_home_grant(self, timeout: float) -> str:
+        """The verdict on the own home, waiting for the first one; '' when none came in time."""
+        try:
+            await asyncio.wait_for(self._home_known.wait(), timeout)
+        except TimeoutError:
+            pass
+        return self._home_grant
+
+    def _home_away(self) -> bool:
+        return self._home_grant in (HOME_CLOSED, HOME_MISSING)
 
     async def _on_presence_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, PRESENCE_STREAM, f"{self.name}_presence")
