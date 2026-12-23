@@ -1,6 +1,6 @@
 // The objects the Manage page signs: the person's keys on the login service's key list (RT-6.55: the
 // first one, another device's) and the follow record (ADR-030 point 3, RT-6.54); and the `chat-approvals`
-// record (#1379), which no page sends and no host acts on yet. Built here, checked by
+// record (#1379), which the Manage page sends. Built here, checked by
 // `checkObject` before anyone is asked for a gesture, signed by the person's own passkey and sent as an
 // envelope its reader judges again from its bytes. From 0.130.0 the page builds no `owner-key` and no
 // `key-removed` (ADR-038): no host takes a key from its carrier, and a key leaves the list on "Your Passkeys".
