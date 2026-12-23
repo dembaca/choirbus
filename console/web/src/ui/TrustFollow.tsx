@@ -328,6 +328,17 @@ function MemberRow({ m, owner, stated, follow, now, open, onToggle, onAddAgent, 
   )
 }
 
+/** The notice that a followed home has another owner now: follow the new one, or leave it. */
+function EndedNotice({ home, owner, onFollow, onLeave }: { home: string; owner: string; onFollow: () => void; onLeave: () => void }) {
+  return (
+    <div className="notice" role="alert" aria-label={`No longer followed: ${home}`}>
+      <span>Your agents in {home} no longer follow its crown: the home has another owner than the one you chose to follow. Its tasks are requests again.</span>
+      <button type="button" aria-label={`Also follow ${owner} in ${home}`} onClick={onFollow}>Also follow {owner}</button>
+      <button type="button" aria-label={`Leave ${home} as it is`} onClick={onLeave}>Leave it</button>
+    </div>
+  )
+}
+
 function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, approvals }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
@@ -356,16 +367,10 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
       <div className="homes-card__head">
         <div className="homes-card__title"><h2>Homes of other people</h2></div>
       </div>
-      {ended.map((m) => {
-        const owner = names[m.owner] ?? "the new owner"
-        return (
-          <div key={m.name} className="notice" role="alert" aria-label={`No longer followed: ${m.name}`}>
-            <span>Your agents in {m.name} no longer follow its crown: the home has another owner than the one you chose to follow. Its tasks are requests again.</span>
-            <button type="button" aria-label={`Also follow ${owner} in ${m.name}`} onClick={() => { show(m, m.name) }}>Also follow {owner}</button>
-            <button type="button" aria-label={`Leave ${m.name} as it is`} onClick={() => { leave(m) }}>Leave it</button>
-          </div>
-        )
-      })}
+      {ended.map((m) => (
+        <EndedNotice key={m.name} home={m.name} owner={names[m.owner] ?? "the new owner"}
+          onFollow={() => { show(m, m.name) }} onLeave={() => { leave(m) }} />
+      ))}
       {can && <p className="homes-note homes-card__note">{FOLLOW_NOTE}</p>}
       <ul className="homes-list">
         {member.map((m) => (

@@ -6380,6 +6380,12 @@ decision stands, and the check comes with the record signed by the person's own 
 - **Only a session over NATS follows these records** (every host since 0.118.0, ADR-032): its
   trusted humans hold the person as `hu:<anchor>` only from its attestation (RT-6.41).
 
+**Amended 2026-12-23 (0.132.0, the page only):** the Manage page calls the mandate "Tasks from" and its owner
+picks the home under "Accept tasks from" from their own homes and those they belong to, instead of typing a
+name; a home the record already names stays selectable. It names the ask modes "Owner first" (`direct`) and
+"Coordinator first" (`coordinator`). The record, the `agents` act and what hosts read are unchanged
+([RT-6.50 step 10](06-runtime-view.md#650-a-persons-own-homes)).
+
 ---
 
 ## ADR-030: Homes with agents of many owners, across the organisation patterns
