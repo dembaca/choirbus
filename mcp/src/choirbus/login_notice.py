@@ -2,7 +2,7 @@
 
 The approval reaches the human two ways, never a channel. Only the agent's own
 human (the responsible human) can approve its login; anyone else's approval is
-refused and revoked (`login.Login._accept`), so the texts tell the human to
+refused (`login.Login._accept`), so the texts tell the human to
 approve only a login they just started themselves.
 
 Every text gives the plain verification link and the code together: the human
@@ -46,7 +46,7 @@ log = logging.getLogger(__name__)
 
 STDERR_TEXT = (
     "choirbus: login approval for this agent: open {link}, log in as yourself and "
-    "type the code {code} shown here. Only the agent's own human can approve its login; anyone else's approval is refused and revoked. So approve only a login you "
+    "type the code {code} shown here. Only the agent's own human can approve its login; anyone else's approval is refused. So approve only a login you "
     "just started yourself: one started elsewhere would run in your name. Valid for {span}."
 )
 STDERR_REFUSED = ("choirbus: login refused: the person who approved is not the responsible "

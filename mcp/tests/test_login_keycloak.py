@@ -262,6 +262,7 @@ class Recorder(httpx.AsyncHTTPTransport):
         super().__init__()
         self.sent: list[str] = []
         self.revoked: list[str] = []
+        self.issued: list[str] = []  # the refresh tokens Keycloak handed out
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         m = re.search(rb"(?:^|&)refresh_token=([^&]+)", request.content)
@@ -270,7 +271,12 @@ class Recorder(httpx.AsyncHTTPTransport):
         m = re.search(rb"(?:^|&)token=([^&]+)", request.content)
         if m and request.url.path.endswith("/revoke"):
             self.revoked.append(m.group(1).decode())
-        return await super().handle_async_request(request)
+        resp = await super().handle_async_request(request)
+        if request.url.path.endswith("/token") and resp.status_code == 200:
+            await resp.aread()
+            if token := resp.json().get("refresh_token"):
+                self.issued.append(token)
+        return resp
 
 
 async def test_refresh_rotates_and_the_old_token_is_never_used_again(issuer):
@@ -384,18 +390,15 @@ async def test_approval_by_another_user_is_refused_and_the_tokens_are_dropped(is
     assert re.search(r"eyJ", caplog.text) is None
 
 
-async def test_mallorys_refresh_token_is_revoked_in_keycloak(issuer):
+async def test_mallorys_refresh_token_is_dropped_not_revoked(issuer):
+    """#1317: the refused token is never stored and not revoked; it stays valid at Keycloak until its
+    offline session lapses (`test_the_lifetimes_a_dropped_refused_token_has`)."""
     store, who, rec = keystore.Ephemeral(), Human("mallory"), Recorder()
     lg = make(issuer, store, "alice", who, http=httpx.AsyncClient(transport=rec))
     with pytest.raises(login.WrongHuman):
         await lg.access_token()
-    assert len(rec.revoked) == 1
-    # a refresh with the token that was revoked now fails
-    async with httpx.AsyncClient() as client:
-        meta = (await client.get(f"{issuer}/.well-known/openid-configuration")).json()
-        resp = await client.post(meta["token_endpoint"], data={
-            "grant_type": "refresh_token", "refresh_token": rec.revoked[0], "client_id": CLIENT})
-    assert resp.status_code == 400 and resp.json()["error"] == "invalid_grant"
+    assert rec.revoked == [] and len(rec.issued) == 1 and stored(store, issuer) is None
+    assert (await _refresh(issuer, rec.issued[0], CLIENT)).status_code == 200
 
 
 # #1315: Keycloak revokes a refresh token by its session and client, not by the token, so a
@@ -418,6 +421,15 @@ async def _refresh(issuer: str, token: str, client_id: str = SSO) -> httpx.Respo
         meta = (await client.get(f"{issuer}/.well-known/openid-configuration")).json()
         return await client.post(meta["token_endpoint"], data={
             "grant_type": "refresh_token", "refresh_token": token, "client_id": client_id})
+
+
+async def _revoke_at_keycloak(issuer: str, token: str, client_id: str) -> None:
+    """What the host sent until 0.131.0 (rotate, #1315) and 0.132.0 (a refused token, #1317)."""
+    async with httpx.AsyncClient() as client:
+        meta = (await client.get(f"{issuer}/.well-known/openid-configuration")).json()
+        resp = await client.post(meta["revocation_endpoint"], data={
+            "token": token, "token_type_hint": "refresh_token", "client_id": client_id})
+    assert resp.status_code == 200, resp.text
 
 
 async def _two_stores_one_browser(issuer: str, tmp_path: Path, http: httpx.AsyncClient
@@ -457,8 +469,8 @@ async def test_the_old_revocation_ended_the_other_logins_of_the_browser_session(
     its stored token, ends the other store's login too, though that token was never revoked."""
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
-        first, mine, other = await _two_stores_one_browser(issuer, tmp_path, http)
-        await first._revoke(mine)
+        _, mine, other = await _two_stores_one_browser(issuer, tmp_path, http)
+        await _revoke_at_keycloak(issuer, mine, SSO)
     resp = await _refresh(issuer, other)
     assert resp.status_code == 400 and resp.json()["error"] == "invalid_grant", resp.text
 
@@ -717,9 +729,10 @@ async def test_the_device_login_stays_without_pkce(issuer):
     assert resp.status_code == 200 and resp.json()["device_code"], resp.text
 
 
-# #1317: what the revocation of a refused token ends. Each approver's browser is signed in to the
+# #1317: a refused token is dropped, no longer revoked. Each approver's browser is signed in to the
 # realm first (the console's sign-in, the standard flow's client): only then do the device approvals
-# in it join one Keycloak session. A second browser, signed in too, is the contrast.
+# in it join one Keycloak session, which the revocation used to end. A second browser, signed in too,
+# is the contrast.
 
 LOOPBACK = "http://127.0.0.1:49152/callback"
 
@@ -758,10 +771,11 @@ async def _codes(issuer: str, tokens: list[str], client: str) -> list[int]:
 
 
 @pytest.mark.parametrize("client", [CLIENT, SSO])
-async def test_a_wrong_human_revocation_ends_the_approvers_other_logins_of_the_browser_session(issuer, client):
+async def test_a_wrong_human_approval_leaves_the_approvers_other_logins_of_the_browser_session(issuer, client):
     """#1317 case a: alice approves, in her signed-in browser, a login that waits for mallory
-    (`WrongHuman`). Its revocation ends alice's own logins of that browser session; that of her
-    other browser keeps refreshing."""
+    (`WrongHuman`). Nothing is revoked, so alice's own logins of that browser session keep refreshing,
+    as does that of her other browser, and so does the dropped token. The revocation sent until
+    0.132.0 ends the logins of that browser session, not the other one's."""
     async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
         browser, _ = await _signed_in_browser(issuer, http, "alice")
         mine = await _own_logins(issuer, browser, "alice", client)
@@ -772,10 +786,12 @@ async def test_a_wrong_human_revocation_ends_the_approvers_other_logins_of_the_b
                   http=httpx.AsyncClient(transport=rec))
         with pytest.raises(login.WrongHuman):
             await lg.access_token()
-    assert len(rec.revoked) == 1
-    assert {_sid(t) for t in mine} == {_sid(rec.revoked[0])} != {_sid(elsewhere[0])}
-    assert await _codes(issuer, mine, client) == [400, 400]
-    assert await _codes(issuer, elsewhere, client) == [200]
+    assert rec.revoked == [] and len(rec.issued) == 1
+    refused = rec.issued[0]
+    assert {_sid(t) for t in mine} == {_sid(refused)} != {_sid(elsewhere[0])}
+    assert await _codes(issuer, mine + elsewhere + [refused], client) == [200, 200, 200, 200]
+    await _revoke_at_keycloak(issuer, refused, client)
+    assert await _codes(issuer, mine + elsewhere, client) == [400, 400, 200]
 
 
 async def test_an_approver_without_the_role_gets_no_token_so_nothing_is_revoked(issuer):
@@ -801,10 +817,11 @@ async def test_an_approver_without_the_role_gets_no_token_so_nothing_is_revoked(
 NOROLES = "agent-bus-noroles"
 
 
-async def test_a_no_role_revocation_leaves_the_approvers_logins_of_another_client_in_the_browser_session(issuer):
+async def test_a_no_role_approval_is_dropped_and_leaves_the_approvers_logins_of_the_browser_session(issuer):
     """#1317 case b, a token without the realm role: alice approves, in her signed-in browser, a login
-    of a client without the `roles` scope (`NoRole`). Its revocation is sent, in the same Keycloak
-    session as her own logins of `agent-bus-sso`, which keep refreshing, as does that of her other browser."""
+    of a client without the `roles` scope (`NoRole`). Nothing is revoked; her own logins of
+    `agent-bus-sso` in the same Keycloak session keep refreshing, as does that of her other browser.
+    The revocation sent until 0.132.0 ended only its own client there."""
     async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
         browser, _ = await _signed_in_browser(issuer, http, "alice")
         mine = await _own_logins(issuer, browser, "alice", SSO)
@@ -815,10 +832,14 @@ async def test_a_no_role_revocation_leaves_the_approvers_logins_of_another_clien
                   http=httpx.AsyncClient(transport=rec))
         with pytest.raises(login.NoRole):
             await lg.access_token()
-    assert len(rec.revoked) == 1
-    assert {_sid(t) for t in mine} == {_sid(rec.revoked[0])} != {_sid(elsewhere[0])}
+    assert rec.revoked == [] and len(rec.issued) == 1
+    refused = rec.issued[0]
+    assert {_sid(t) for t in mine} == {_sid(refused)} != {_sid(elsewhere[0])}
     assert await _codes(issuer, mine + elsewhere, SSO) == [200, 200, 200]
-    assert (await _refresh(issuer, rec.revoked[0], NOROLES)).status_code == 400
+    assert (await _refresh(issuer, refused, NOROLES)).status_code == 200
+    await _revoke_at_keycloak(issuer, refused, NOROLES)
+    assert await _codes(issuer, mine + elsewhere, SSO) == [200, 200, 200]
+    assert (await _refresh(issuer, refused, NOROLES)).status_code == 400
 
 
 @pytest.mark.parametrize("after", ["held", "rotated"])
@@ -852,7 +873,7 @@ async def test_a_dialog_code_while_a_login_is_held_is_refused_and_revokes_nothin
     assert await _codes(issuer, mine + elsewhere, SSO) == [200, 200, 200]
 
 
-async def test_the_lifetimes_a_refused_token_would_have_if_only_dropped(issuer):
+async def test_the_lifetimes_a_dropped_refused_token_has(issuer):
     """#1317: a refused refresh token is an offline one with no `exp`, so it lasts as long as its
     offline session: the realm's idle timeout (30 days here, no maximum); its access token 300 s."""
     async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
@@ -867,7 +888,8 @@ async def test_the_lifetimes_a_refused_token_would_have_if_only_dropped(issuer):
             "grant_type": "password", "client_id": "admin-cli", "username": "admin",
             "password": "admin-test-only"})).json()["access_token"]
         realm = (await http.get(f"{base}/admin/realms/bus", headers={"Authorization": f"Bearer {admin}"})).json()
-    claims = login.payload_of(rec.revoked[0])
+    assert rec.revoked == []
+    claims = login.payload_of(rec.issued[0])
     print(f"#1317 lifetimes: refresh typ={claims.get('typ')} exp={claims.get('exp')} "
           f"offlineSessionIdleTimeout={realm.get('offlineSessionIdleTimeout')} "
           f"offlineSessionMaxLifespanEnabled={realm.get('offlineSessionMaxLifespanEnabled')} "
