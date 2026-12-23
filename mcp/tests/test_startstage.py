@@ -434,6 +434,14 @@ def _refuse_three_times(monkeypatch: pytest.MonkeyPatch) -> None:
         startstage.report("settings", "the lookup failed", "ask your operator")
 
 
+def test_a_corrected_lobby_changes_the_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1326: a lobby put right lifts a stop, as a corrected home does."""
+    monkeypatch.setenv("CB_AGENT_LOBBY", "wrong")
+    before = startstage.inputs_key()
+    monkeypatch.setenv("CB_AGENT_LOBBY", "right")
+    assert startstage.inputs_key() != before
+
+
 async def test_a_stop_ends_when_a_setting_changes_and_is_told(monkeypatch: pytest.MonkeyPatch,
                                                                 caplog: pytest.LogCaptureFixture) -> None:
     """RT-6.34, #825: the real login.start stops after 3 refusals, tells it in this process,

@@ -37,7 +37,7 @@ from urllib.parse import quote, urlsplit
 from choirbus.natsbus import NO_OWNER
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, keys, prompts, build, config, fleet, homes, httpd, join, joinpending, marketplace, notices, pin,
+from . import (answers, askcards, auth, keys, prompts, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
                served, stats_view, telemetry, trustsend)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -226,6 +226,14 @@ class Console:
     def fire(self) -> None:
         """The stand-in fleet changed: wake its streams, none may steal it."""
         self.standin.fire()
+
+    def _listed(self, view: View, path: str, by: str, scope: str) -> dict[str, Any]:
+        """`/v1/goals`, or `/v1/groups` with the verified pin's note on older versions."""
+        if path == "/v1/goals":
+            return view.goals(by, scope)
+        answer = view.groups(by, scope)
+        groups.note_older(answer, self.pin.tag if self.pin.verified else None)
+        return answer
 
     def _view(self, token: str | None) -> View:
         view = self.sessions.view(token)
@@ -914,14 +922,18 @@ class Console:
                                  headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for the person
         in the session, and where "Sign in" goes: the console's own ``CB_LOGIN_ISSUER`` +
-        ``/device``, never anything a host sent; null when none is served."""
+        ``/device``, never anything a host sent; null when none is served. ``agent_logins``:
+        where the person ends all their agents' logins (#1378, ``joinpending.agent_logins``)."""
         person = self._operator(headers)
         if person is None:
             return _unauthorized()
-        issuer = dict(self.settings.served).get("CB_LOGIN_ISSUER", "").rstrip("/")
+        served_now = dict(self.settings.served)
+        issuer = served_now.get("CB_LOGIN_ISSUER", "").rstrip("/")
         return httpd.Response.json(
             {"entries": self.join_pending.of(person.username),
-             "sign_in": issuer + "/device" if issuer else None}, 200, API_HEADERS)
+             "sign_in": issuer + "/device" if issuer else None,
+             "agent_logins": joinpending.agent_logins(
+                 issuer, served_now.get("CB_LOGIN_CLIENT_ID", ""))}, 200, API_HEADERS)
 
     async def _keys_list(self, query: dict[str, str],
                          headers: dict[str, str]) -> httpd.Response:
@@ -1220,9 +1232,8 @@ class Console:
             # step 13: the goal records of the homes this login may see, as its own goals
             # consumer delivers them: read-only, nothing computed here
             view = self._view(self._session_token(headers))
-            read = {"/v1/groups": view.groups, "/v1/goals": view.goals}[path]
-            return httpd.Response.json(read(query.get("by", "home"), query.get("scope", "mine")),
-                                       headers=API_HEADERS)
+            listed = self._listed(view, path, query.get("by", "home"), query.get("scope", "mine"))
+            return httpd.Response.json(listed, headers=API_HEADERS)
         if path == "/v1/graph":
             # a reader's too (#1337): built from the session's own fleet, like the list beside it
             if refused := self._not_reader(headers):

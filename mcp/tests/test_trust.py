@@ -90,6 +90,19 @@ async def test_an_unsigned_permission_verdict_approves_nothing_on_a_pinned_host(
     port, _inner, _fake = _world()
     assert await port.may_approve(person_id("u1")) is True  # a pinned person's words still count...
     assert port.permission_approves("u1") is False  # ...but an unsigned verdict never (ADR-022 point 5)
+    assert port.permission_refuses("u1") is True  # a refusal needs no signature (point 2, #1382)
+    assert port.permission_refuses("u2") is False and port.permission_refuses("") is False
+
+
+async def test_a_pinned_anchor_without_a_name_never_takes_another_persons(pins: Pins) -> None:
+    """RT-6.13 step 7: the attestation's owner name stands in for its owner's anchor alone: a prompt
+    is never asked for another pinned anchor (u2) under the owner's name (alice, u1)."""
+    pins(_pin("u2", "", until=4_000_000_000))
+    port, _inner, _fake = _world()
+    att = port.own_attestation()
+    assert att is not None and (att.owner_anchor, att.owner_name) == ("u1", "alice")
+    assert port.permission_target("") == ("u2", "")  # the bridge refuses an empty name
+    assert port.permission_target("alice") is None
 
 
 # --- the unsigned approvals the server refuses -----------------------------------------------

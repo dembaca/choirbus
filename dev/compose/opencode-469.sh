@@ -124,7 +124,6 @@ OCENV=(
   "CB_AGENT_BUS_ROOT=$REPO"
   "CB_AGENT_LOBBY=agents" "CB_AGENT_HOMES=web-app,core-infra"
   "CB_NATS_URL=tls://localhost:$(port DEV_PORT_NATS 4222)" "CB_NATS_CA_FILE=$HERE/secrets/ca.pem"
-  "CB_NATS_HOMES=web-app,core-infra,agents"
   "CB_LOGIN_ISSUER=$ISSUER" "CB_LOGIN_CLIENT_ID=agent-bus" "CB_TRUSTED_HUMANS=alice"
 )
 for name in ${OC_PASS_ENV:-}; do

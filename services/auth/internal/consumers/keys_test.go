@@ -75,8 +75,8 @@ func TestAnAgentsKeysConsumerReadsAllRecords(t *testing.T) {
 		if c := m.config(*w, "agent-a", owned{"alice", Identity{}}, nil); c.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
 			t.Errorf("deliver policy %v, want last per subject", c.DeliverPolicy)
 		}
-		if !w.startsOver(true) || w.startsOver(false) {
-			t.Error("the consumer starts over with a new session only")
+		if !w.startsOver(true) || !w.startsOver(false) {
+			t.Error("the consumer starts over at every login (#1361)")
 		}
 	}
 	if match("presence_keys.*.v1", "presence.keys.x.v1") || match("presence_keys.*.v1", "presence_keys.a.b.v1") {

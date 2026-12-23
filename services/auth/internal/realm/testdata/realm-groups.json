@@ -1,0 +1,111 @@
+{
+  "realm": "groups",
+  "enabled": true,
+  "sslRequired": "none",
+  "groups": [
+    {
+      "name": "bus-members"
+    },
+    {
+      "name": "teams",
+      "subGroups": [
+        {
+          "name": "alpha",
+          "subGroups": [
+            {
+              "name": "sub"
+            },
+            {
+              "name": "with space"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Team Blue"
+    }
+  ],
+  "roles": {
+    "realm": [
+      {
+        "name": "bus-role"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "authd-realm",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "authd-realm-test-only",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-authd-realm",
+      "enabled": true,
+      "serviceAccountClientId": "authd-realm",
+      "clientRoles": {
+        "realm-management": [
+          "view-users"
+        ]
+      }
+    },
+    {
+      "id": "0a000000-0000-4000-8000-00000000000a",
+      "username": "ann",
+      "enabled": true,
+      "email": "ann@example.test",
+      "emailVerified": true,
+      "firstName": "Ann",
+      "lastName": "Example",
+      "groups": [
+        "/bus-members",
+        "/teams/alpha"
+      ]
+    },
+    {
+      "id": "0b000000-0000-4000-8000-00000000000b",
+      "username": "bob",
+      "enabled": true,
+      "email": "bob@example.test",
+      "emailVerified": true,
+      "firstName": "Bob",
+      "lastName": "Example",
+      "groups": [
+        "/teams/alpha"
+      ]
+    },
+    {
+      "id": "0c000000-0000-4000-8000-00000000000c",
+      "username": "cat",
+      "enabled": true,
+      "email": "cat@example.test",
+      "emailVerified": true,
+      "firstName": "Cat",
+      "lastName": "Example",
+      "groups": [
+        "/bus-members",
+        "/teams/alpha/sub"
+      ]
+    },
+    {
+      "id": "0d000000-0000-4000-8000-00000000000d",
+      "username": "dan",
+      "enabled": true,
+      "email": "dan@example.test",
+      "emailVerified": true,
+      "firstName": "Dan",
+      "lastName": "Example",
+      "groups": [
+        "/bus-members",
+        "/Team Blue",
+        "/teams/alpha/with space"
+      ]
+    }
+  ]
+}

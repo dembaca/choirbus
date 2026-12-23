@@ -138,7 +138,7 @@ _pending: dict[str, Upload] = {}
 # state directory (session files, endpoint keys, per-bot files), the login
 # store (the refresh token, the nkey seed, its locks) and the key store's
 # overflow. Resolved before it is compared, so an env override counts too.
-def _denied_dirs() -> list[Path]:
+def own_dirs() -> list[Path]:
     from . import session_file
     from . import keystore
 
@@ -228,7 +228,7 @@ async def read_file(session: str, name: str) -> tuple[str, bytes, str]:
         st = os.fstat(fd)
         # the identity backstop first, so a hardlink of the server's own
         # state is named as such and not only as a file with other names
-        for d in _denied_dirs():
+        for d in own_dirs():
             for est in _denied_identities(d):
                 if (est.st_dev, est.st_ino) == (st.st_dev, st.st_ino):
                     raise NotAllowed(f"{what} is the bus's own "

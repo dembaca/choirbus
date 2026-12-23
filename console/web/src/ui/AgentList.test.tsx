@@ -434,3 +434,24 @@ describe("the list under the pointer (#367)", () => {
     expect(src).toContain("useEffect(() => hold.stop, [hold])")
   })
 })
+
+describe("grouped by version (#1409)", () => {
+  const versions = ["0.131.0", "0.99.0", ""]
+
+  it("goes oldest first, the unknown ones on top", async () => {
+    const { cards } = await fleet()
+    const three = versions.map((version, i) => ({ ...cards[i], version }))
+    const html = await list({ cards: three, asks: [], by: "version", scope: "everyone" })
+    const at = ["Version unknown", "v0.99.0", "v0.131.0"].map((label) => html.indexOf(`title="${label}"`))
+    expect(at[0]).toBeGreaterThan(-1)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(html).not.toContain("older than")
+    expect(html).toContain(">Version</button>")
+  })
+
+  it("notes a group older than the pinned release, as the server says", async () => {
+    const html = await list({ by: "version", patch: (answer) => ({ ...answer,
+      groups: answer.groups.map((g) => ({ ...g, olderThan: "v0.131.0" })) }) })
+    expect(html).toContain("older than v0.131.0")
+  })
+})

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { App } from "./App"
+import { httpApi } from "./api/http"
 import { mockApi } from "./api/mock"
 import type { JoinPending, Operator } from "./api/types"
 
@@ -48,6 +49,15 @@ describe("a login that waits, in the app", () => {
   it("is polled on a view that shows none of it", () => {
     expect(app("?view=progress", one)).toContain("1 agent waits to join")  // the badge's title
     expect(polled.calls).toBe(1)
+  })
+
+  it("hands the login warning the address the console serves (#1378)", async () => {
+    const page = "https://kc.example/realms/ops/account/applications"
+    const answers = [{ entries: [], sign_in: null, agent_logins: { page, client_id: "agent-bus" } }, { entries: [], sign_in: null }]
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(answers.shift()), { status: 200 })))
+    const api = httpApi("https://console.example/")
+    expect((await api.joinPending())?.agent_logins).toEqual({ page, client_id: "agent-bus" })
+    expect((await api.joinPending())?.agent_logins).toBeNull()  // a console before 0.132.0
   })
 
   it("shows nothing anywhere when none waits", () => {

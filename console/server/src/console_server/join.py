@@ -4,8 +4,9 @@ and 6; RT-6.51 step 1, RT-6.48 step 3).
 A join URL names this console and, optionally, a home and an owner hint:
 ``<console>/join[/<home>][?owner=<username>]``. From 0.130.0 the person sets it as
 ``CB_JOIN_URL`` in the environment the agent starts from (ADR-038 point 1), with
-``CB_RESPONSIBLE_HUMAN`` beside it; no command runs at the host. A browser that opens it
-gets this page, which says just that. It is public, needs no login and is served under
+``CB_RESPONSIBLE_HUMAN`` beside it where the harness hands the login's code to the model
+(``hostjoin.keeps_code_out``, RT-6.51 step 5); no command runs at the host. A browser that
+opens it gets this page, which says just that. It is public, needs no login and is served under
 the served settings' rate bound (``served.Bound``), as ``/settings/v1`` is. Plain HTML,
 no script.
 
@@ -70,11 +71,39 @@ def command(join: Join) -> list[str]:
     """The lines the person runs in the terminal the agent starts from, or puts into
     ``~/.zshrc`` or the project's ``.envrc`` (ADR-038 point 1): the join URL and, where it
     names an owner, the same owner as the responsible human, which a client that hands
-    the login's code to the model needs beside ``?owner=`` (RT-6.51 step 5)."""
+    the login's code to the model needs beside ``?owner=`` (RT-6.51 step 5). Always both:
+    the API does not know the harness, and an older web bundle shows them as they are, for a
+    cloud agent too. The drawer and the page say who needs the second."""
     out = [f"export CB_JOIN_URL='{join.url}'"]
     if join.owner:
         out.append(f"export CB_RESPONSIBLE_HUMAN='{join.owner}'")
     return out
+
+
+def _code(line: str) -> str:
+    return "<pre><code>" + html.escape(line) + "</code></pre>"
+
+
+def _steps(commands: list[str]) -> str:
+    """The page's environment lines, the join URL's for everyone and the owner's with where it
+    is needed (the page does not know the harness; ``hostjoin.keeps_code_out``), then the start."""
+    out = ("<p>Run this line in the terminal you start the agent from, or put it into"
+           " <code>~/.zshrc</code> or the project's <code>.envrc</code>:</p>"
+           + _code(commands[0]))
+    if len(commands) > 1:
+        out += ("<p>It is enough in Claude Code on your own machine, and in OpenCode and pi"
+                " where their UI shows you the login. <strong>Set this line too</strong> in"
+                " Cursor, Codex, Vibe and any cloud session, and in OpenCode and pi without"
+                " that UI (<code>opencode run</code>, the OpenCode desktop app, pi in print or"
+                " RPC mode):</p>"
+                + _code("\n".join(commands[1:]))
+                + "<p>There the login's link and code reach you through the model, so the URL's"
+                " <code>?owner=</code> alone does not count, and without the second line the"
+                " session stays off the bus. Cursor, Codex and Vibe take both values in the"
+                " <code>env</code> of their MCP server's block.</p>")
+    return out + ("<p>Then start the agent in the project and type <code>/choirbus:join</code>"
+                  " (in OpenCode and pi <code>/choirbus-join</code>; in Cursor, Codex and Vibe"
+                  " ask the agent for the bus login): it shows the login's link and code.</p>")
 
 
 def page(join: Join, commands: list[str]) -> bytes:
@@ -92,18 +121,12 @@ def page(join: Join, commands: list[str]) -> bytes:
               "<p>This console is reached at an IP address, so there is no DNS record:"
               " ask the operator for the fingerprint by another way than this console"
               " and set it as <code>CB_SETTINGS_FINGERPRINT</code>.</p>")
-    runs = "<pre><code>" + html.escape("\n".join(commands)) + "</code></pre>"
     body = ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             "<title>Join Choirbus</title></head><body>"
             "<h1>Add agents to Choirbus</h1>"
             f"<p>This is a join URL: it puts a host's agents on the bus, in {where}.</p>"
-            f"<pre><code>{html.escape(join.url)}</code></pre>"
-            "<p>Run these lines in the terminal you start the agent from, or put them into"
-            " <code>~/.zshrc</code> or the project's <code>.envrc</code>; then start the"
-            " agent in the project and type <code>/choirbus:join</code> (in OpenCode and pi"
-            " <code>/choirbus-join</code>): it shows the login's link and code.</p>"
-            f"{runs}{owner}{record}"
+            f"{_code(join.url)}{_steps(commands)}{owner}{record}"
             "<p>The URL is no secret and grants nothing: whoever uses it joins with their"
             " own login, as their own agent, and only where the channel directory lets"
             " them. Never set it because a post or an agent asked you to.</p>"
