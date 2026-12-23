@@ -34,6 +34,7 @@ very person (`Pending.to`), one of the session's attested trusted anchors who ap
 from __future__ import annotations
 
 import asyncio
+import bisect
 import contextlib
 import fnmatch
 import json
@@ -63,6 +64,11 @@ REPLY = re.compile(r"^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$", re.I)
 MAX_AGE_SEC = float(asks.APPROVAL_SEC)
 # A post holds 16383 characters; Claude Code caps each field at 3,500.
 PREVIEW_CHARS = 12000
+CUT = " ⋯ cut"
+# The bridge refuses a longer text (permission.go MaxPromptText) and a request over 64 KiB, of which
+# 2 KiB stay for all but the text.
+TEXT_CHARS = 16000
+TEXT_BYTES = 62 * 1024
 # Tools whose input carries file content: the DM names the path and sizes only.
 CONTENT_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 # A key that names a text to apply to files: content also where the call names no path.
@@ -566,17 +572,35 @@ def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool 
     """The DM to the human: what wants to run, and how to answer (`pinned`: whether this host
     pins keys, `credential`: credential_prompt's answer). Both texts come from the model's tool
     call: shown as code, never as markdown."""
-    rid = str(params.get("request_id", ""))
+    rid, description = str(params.get("request_id", "")), str(params.get("description", ""))
     tool = re.sub(r"[^\w.:-]", "", str(params.get("tool_name", ""))) or "?"
     args = preview(tool, str(params.get("input_preview", "")), credential)
-    if len(args) > PREVIEW_CHARS:
-        args = args[:PREVIEW_CHARS] + " ⋯ cut"
-    return "\n".join([
-        f"{a2a.symbol(Mark.LOCK)} **Permission for `{tool}`?** · id `{rid}`",
-        _fenced(str(params.get("description", ""))),
-        _fenced(args),
-        _how_to_answer(rid, pinned),
-    ])
+
+    def text(most: int) -> str:
+        """The DM with none of its three parts longer than `most`."""
+        return "\n".join([
+            f"{a2a.symbol(Mark.LOCK)} **Permission for `{_start(tool, most)}`?** · id `{rid}`",
+            _fenced(_start(description, most)),
+            _fenced(_start(args, min(most, PREVIEW_CHARS))),
+            _how_to_answer(rid, pinned),
+        ])
+
+    whole = text(max(PREVIEW_CHARS, len(description), len(tool)))
+    if _deliverable(whole):
+        return whole
+    too_long = bisect.bisect_left(range(PREVIEW_CHARS), True, key=lambda n: not _deliverable(text(n)))
+    return text(max(too_long - 1, 0))
+
+
+def _start(text: str, most: int) -> str:
+    """At most `most` characters of a text, and where any are missing the word that it is cut."""
+    return text if len(text) <= most else text[:most] + CUT
+
+
+def _deliverable(text: str) -> bool:
+    """Whether the bridge takes a prompt of this text: it refuses a longer one, and no DM would go out."""
+    size = len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass"))
+    return len(text) <= TEXT_CHARS and size <= TEXT_BYTES
 
 
 @dataclass

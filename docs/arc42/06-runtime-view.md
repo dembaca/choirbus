@@ -663,6 +663,7 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 |------|---------|----------------|
 | 1 | Session not started as a channel | No relay (capability undeclared): the terminal answers, as before |
 | 2 | Posting fails (bus down) | Logged, also in the relay log (step 6); the terminal dialog is still open |
+| 2 | The prompt's text is longer than the bridge takes (16,000 characters, or 64 KiB for the request, which is UTF-8 since 0.132.0) | The description and the preview are cut until it fits, each shortened part ending in `⋯ cut`, so the DM goes out (`permission.prompt`); a preview over 12,000 characters is always cut so |
 | 2 | A prompt of a background subagent | Seen once (2026-11-15) with no DM; the relay log (step 6) shows whether Claude Code sent a request for it to this server. If it has no `request received` line, Claude Code relays only the parent session's prompts |
 | 3 | A `yes <id>` with an id that is not open (answered, closed at the turn's end, step 5, or never sent) | Nothing goes to Claude Code; the bridge writes a short reply in the DM ("No open permission prompt: answered in the terminal, or more than 24 h old") |
 | 3 | A verdict more than 24 h after the prompt | The id is no longer open, as a yes on an ask approves only within 24 h (RT-6.11): `yes <id>` gets the reply above; the bridge carries no answer to the prompt after 24 h |

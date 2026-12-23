@@ -148,10 +148,25 @@ async def _collect(answers: asyncio.Queue[Any], asked: _Asked) -> list[Any]:
             raise RequestError(f"the bridge's {asked.kind} answer has more than {MAX_PARTS} parts")
 
 
+def _utf8(text: str) -> bytes:
+    """`text` as UTF-8, which has no form for half of a surrogate pair: two halves side by side become
+    their character and a lone one U+FFFD, as the bridge read both while they went out as escapes."""
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace").encode("utf-8")
+
+
+def _encoded(request_id: str, kind: str, payload: Mapping[str, Any] | None) -> bytes:
+    """The request's bytes: JSON in UTF-8, characters outside ASCII as they are. As escapes they took up to
+    three times the room, and a long permission prompt passed the bridge's bound."""
+    return _utf8(json.dumps({"v": 1, "request": request_id, "kind": kind, "payload": dict(payload or {})},
+                            separators=(",", ":"), ensure_ascii=False))
+
+
 def _body(request_id: str, kind: str, payload: Mapping[str, Any] | None) -> bytes:
     """The request as it goes out; ``ValueError`` when it is larger than its kind may be."""
-    body = json.dumps({"v": 1, "request": request_id, "kind": kind,
-                       "payload": dict(payload or {})}, separators=(",", ":")).encode()
+    body = _encoded(request_id, kind, payload)
     if len(body) > _body_max(kind):
         raise ValueError(f"the {kind} request's body is larger than its kind may be")
     return body
