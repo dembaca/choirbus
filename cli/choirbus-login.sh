@@ -88,6 +88,15 @@ strict_mcp_config() {
   return 1
 }
 
+# Why this shell is refused the workspace's endpoint file for another installation's console
+# (cb_console_refusal, #1335), or fails.
+console_refused() {
+  local file
+  [[ -z "${CB_BUS_FROM:-}" && -z "${cb_bus_session_refused:-}" ]] || return 1
+  file="$(cb_bus_file --any-tie 2>/dev/null)" || return 1
+  cb_console_refusal "$file"
+}
+
 # The one cause found when no server answers, as one line with its one fix and the link to all
 # causes (docs/join.md, "When the session has no MCP server"; RT-6.57, ADR-038 point 8).
 no_server_cause() {
@@ -126,7 +135,12 @@ if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -
   # found, in one line with its one fix (RT-6.57, #881).
   cb_join_file_lines
   started="$(last_start)"
-  if [[ -n "$started" ]]; then
+  if refused="$(console_refused)"; then
+    # #1455: another installation's console, the one cause, in the words of post and poll; no
+    # /mcp advice, a reconnect changes neither console.
+    [[ -z "$started" ]] || printf '%s\n' "$started"
+    echo "Cause: refused: ${refused} (RT-6.17)"
+  elif [[ -n "$started" ]]; then
     printf '%s\n' "$started"
     echo "To start the server without a new session: fix that, then /mcp, choose the choirbus server, reconnect."
   else
