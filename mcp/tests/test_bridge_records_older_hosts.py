@@ -110,7 +110,12 @@ PROVEN = {
         # #1326 (0.132.0, review): config's `UNREAD` gained CB_NATS_HOMES and compose's lobby is checked as
         # a channel name (`lobby_problem`), as far as this walk reaches them; no reader of a bridge record
         # changed: the tags pass again
-        "1545a1c6195da5fe370871907478e79785c2e7ac2cf036127272ce909812eea0",
+        # #1363 (0.132.0, RT-6.35 step 3a): natsbus's hello says `lost` and sends the people's since
+        # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
+        # changed: the tags pass again; its review: the renewal's round trip (`_close_for_renewal`) and
+        # a late person's event marked `replayed` (PersonEvent's new last field, default False), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        "4b5aede8fde3dca3200fe4ab1ed3cede9fbe450bb81bec046564fa3f47de0d71",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
