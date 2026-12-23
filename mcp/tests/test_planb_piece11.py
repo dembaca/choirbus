@@ -219,7 +219,7 @@ class _Side:
 
 async def test_bus_info_says_people_are_not_heard(chat: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """RT-6.42 step 12: bus_info warns while a channel's people are not heard."""
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)  # on the bus (ADR-032)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)  # on the bus (ADR-032)
     lease.use_nats("home", _Side())  # type: ignore[arg-type]
     try:
         info = json.loads(await server.bus_info())

@@ -4650,6 +4650,10 @@ ask):
 It uses the signed records of ADR-025, the pins of ADR-024 and the homes of
 ADR-023. No code is designed here; the build tasks are named.
 
+An earlier concept paper on the same subject is filed as input, not a decision:
+[the input record](../proposals/organisation-patterns/README.md) lists where the
+paper differs from this record.
+
 **Context:**
 
 - **Today every home has one pattern, built in.** The bus assumes a
@@ -8575,6 +8579,10 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      each with home, host, project, harness, source address and time but never its id, and
      `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served). It
      polls every 15 s while the console is open, on every view; no dismiss in 0.131.0.
+   **Added 2026-12-23 (#1365):** the dialog's sign-in does not wait for another process's lock on
+   the stored login (another session's device approval): after 2 s its token, checked as every
+   token, is stored without it, and nothing is refreshed or approved without the lock
+   ([RT-6.34 step 3](06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
 5. **Security of the main way.**
    - **The code of the host's own sign-in is worth nothing alone:** the host asks with a challenge,
      and the token endpoint then wants the PKCE verifier, which never leaves the MCP server.

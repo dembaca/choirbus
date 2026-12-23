@@ -3,7 +3,7 @@
 import asyncio
 import json
 
-from choirbus import config, hookapi, lease, server
+from choirbus import config, server
 
 
 def test_a_wrong_prefix_gets_the_swap():
@@ -64,16 +64,3 @@ def test_bus_info_off_the_bus_carries_the_warning(monkeypatch):
     monkeypatch.setenv("CB_PROJECT_CHANNEL", "agents")
     out = json.loads(asyncio.run(server.bus_info()))
     assert "unknown setting CB_PROJECT_CHANNEL (did you mean CB_AGENT_HOMES?)" in out["warning"]
-
-
-def test_a_home_outside_the_nats_homes_says_why(monkeypatch):
-    lease.use_nats("", None)
-    lease.left_out("agents", ["team-b", "team-a"])
-    try:
-        want = ("home ~agents is not in CB_NATS_HOMES (team-a, team-b): this session is off "
-                "the bus and starts no NATS login")
-        assert want in lease.nats_notes()
-        assert want in hookapi.start_notes()
-    finally:
-        lease.use_nats("", None)
-    assert lease.left_out_note() == ""

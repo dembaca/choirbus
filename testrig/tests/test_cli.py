@@ -307,7 +307,7 @@ def test_the_missing_interpreter_is_a_start_failure(monkeypatch, capsys):
 @pytest.mark.parametrize("cmd", ("bus-run", "coord-run"))
 def test_the_mattermost_transport_is_gone(cmd, capsys):
     """Since 0.118.0 the server has no Mattermost path: a session without
-    `CB_NATS_HOMES` refuses every tool, so the rig offers NATS alone and refuses
+    a NATS side refuses every tool, so the rig offers NATS alone and refuses
     `--transport mattermost` before it starts anything (exit 2), saying why."""
     assert _main([cmd, "--transport", "mattermost"]) == 2
     assert "no Mattermost path since 0.118.0" in capsys.readouterr().err

@@ -38,7 +38,7 @@ WINDOW = 300          # seconds in which refused starts of the same kind count t
 STOP_AFTER = 3
 # The settings a start's stages read (served settings are in os.environ by the login's start).
 INPUTS = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_JOIN_URL", "CB_SETTINGS_URL",
-          "CB_SETTINGS_FINGERPRINT", "CB_AGENT_HOMES", "CB_NATS_HOMES")
+          "CB_SETTINGS_FINGERPRINT", "CB_AGENT_HOMES", "CB_AGENT_LOBBY")
 
 _entries: dict[str, dict[str, Any]] = {}
 _notes: list[dict[str, Any]] = []   # this process's stops: shown, never written to the file

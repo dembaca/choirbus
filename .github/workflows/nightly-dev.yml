@@ -1,0 +1,56 @@
+name: nightly dev
+
+# The whole suite on `dev` once a night when `dev` moved (ADR-039 point 5, the owner's
+# answer to its question 1, bus ask n1:ai-agent-bus-dev:27100). GitHub runs a schedule
+# only on the default branch, so this workflow lives on `main` and starts the five
+# workflows on `dev` by dispatch (`gh workflow run <file> --ref dev`): they run with
+# `dev`'s own workflow files and code. scripts/nightly-dev.sh does the work: what it
+# skips, how it waits, the step summary with testrig's numbers, and the issue labelled
+# `nightly-dev` a failure opens for the 👑.
+on:
+  schedule:
+    # 01:43 UTC, off the full hour
+    - cron: "43 1 * * *"
+  workflow_dispatch:
+    inputs:
+      stops:
+        description: "hard stops of testrig's full run (50 as every night, 5 as the run before a release)"
+        type: choice
+        options: ["5", "50"]
+        default: "50"
+      force:
+        description: "run all five even when dev has not moved since their last run"
+        type: boolean
+        default: false
+
+permissions: {}
+
+# One night at a time; a run by hand waits for the scheduled one instead of starting
+# the same five again.
+concurrency:
+  group: nightly-dev
+  cancel-in-progress: false
+
+jobs:
+  suite:
+    name: the whole suite on dev
+    runs-on: ubuntu-latest
+    # testrig's run with 50 stops takes about 90 min, the others less; the script
+    # gives up waiting after 150 min (NIGHTLY_WAIT_MIN) and reports what finished.
+    timeout-minutes: 170
+    permissions:
+      contents: read     # check out main for the script, read dev's head
+      actions: write     # gh workflow run on dev, read and download its runs
+      issues: write      # open, comment on and close the nightly-dev issue
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+      - name: run the five on dev and report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # the schedule has no inputs: 50 stops (ADR-014's statistic), no force
+          STOPS: ${{ inputs.stops || '50' }}
+          FORCE: ${{ inputs.force || false }}
+        run: scripts/nightly-dev.sh "$STOPS" "$FORCE"
