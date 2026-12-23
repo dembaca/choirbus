@@ -36,7 +36,7 @@ describe("the theft notice (RT-6.34)", () => {
     expect(html).toMatch(/<span class="chip chip--danger"[^>]*>unconfirmed<\/span>/)
     expect(html).not.toContain("chip--open")
     expect(noticeText({ ...base, kind: "host_key" })).toContain("Rotate the host key")
-    expect(noticeText({ ...base, kind: "host_key" })).toContain("the same corral sandbox, or outside corral")
+    expect(noticeText({ ...base, kind: "host_key" })).toContain("of the same console on that machine, in the same corral sandbox")
     expect(noticeText({ ...base, kind: "host_key" })).toContain("account page, Sessions")
     expect(noticeText({ ...base, verdict: "moved" })).toContain("Nothing is refused")
   })

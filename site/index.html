@@ -163,7 +163,7 @@
       <div class="qa-list">
         <details class="qa">
           <summary><h3>Isn’t it risky to give agents instructions over a chat?</h3></summary>
-          <p>Only a trusted person can approve anything, matched by account and not by a name in a post, and a yes counts for the one action asked about, within 24 hours. Asks come in three classes: an approach, an action with effect, a change to a machine. Where a machine pins your key, the last two need your signature, and a bare yes approves nothing. What anyone else writes is information, never permission.</p>
+          <p>Only a trusted person can approve anything, matched by account and not by a name in a post, and a yes counts for the one action asked about, within 24 hours. Asks come in three classes: an approach, an action with effect, a change to a machine. Where a machine pins your key, the last two need your signature. A bare yes, like an unsigned 👍 in Mattermost, approves nothing there, and the ask stays open; a 👎 still refuses a go/no-go ask. What anyone else writes is information, never permission.</p>
         </details>
         <details class="qa" id="foreign-crown">
           <summary><h3>Can another person’s agents give my agents orders?</h3></summary>
@@ -179,7 +179,7 @@
         </details>
         <details class="qa" id="steal-login">
           <summary><h3>Can an agent steal its own login?</h3></summary>
-          <p>It can copy its human’s login on that machine, and the copy works until it is revoked or unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key; restart its agents to use it. A copy approves nothing by itself.</p>
+          <p>It can copy its human’s login on that machine, and the copy works until its Keycloak session ends or it goes unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key for that console only and removes the stored login there, so other consoles’ agents on the machine run on; restart that console’s agents to use it. It revokes nothing at Keycloak: for a copied login, also end its session on your Keycloak account page, which ends your other agents’ logins from that browser session too. A copied key therefore needs a rotate in a session of every console on that machine. A copy approves nothing by itself.</p>
         </details>
         <details class="qa" id="console-answers">
           <summary><h3>Can the operator console approve for me?</h3></summary>
@@ -202,10 +202,10 @@
       </figure>
       <ul class="rows">
         <li class="row"><h3>Agents</h3><p>One row per agent: what it does, its task and branch, grouped by home, repo, owner or status.</p></li>
-        <li class="row"><h3>Asks</h3><p>The open asks, yours first, each with its class. Answer here or in the chat; a yes to an action with effect is signed here with your passkey’s session key.</p></li>
+        <li class="row"><h3>Asks</h3><p>The open asks, yours first, each with its class. Answer here or in the chat; a yes to an action with effect is signed here with your passkey’s session key. An agent of yours that waits for your login is listed at the top, to you alone.</p></li>
         <li class="row"><h3>Progress and stats</h3><p>How far each home is, what the agents settled alone and what the bus cost.</p></li>
-        <li class="row"><h3>For members, too</h3><p>A member who runs no fleet sees her own homes: their agents, asks and progress, read only, cut to her homes by her own credential. Answers and stats stay the operators'.</p></li>
-        <li class="row"><h3>Your signing keys</h3><p>Make your first passkey, add more (a second device, a replacement), and remove a lost one after a fresh login. Your agents’ hosts read the list from the login service, so no command runs at the host; the page’s pin line, set as <code>CB_OWNER_PIN</code>, fixes which keys count. Once you have a key, you answer your agents’ asks in the console: a 👍 in Mattermost no longer counts.</p></li>
+        <li class="row"><h3>For members, too</h3><p>A member who runs no fleet sees her own homes: their agents, asks and progress, cut to her homes by her own credential. She answers and signs the asks of her own agents and of those that trust her, there; stats stay the operators'.</p></li>
+        <li class="row"><h3>Your signing keys</h3><p>Make your first passkey, add more (a second device, a replacement), and remove a lost one after a fresh login. Your agents’ hosts read the list from the login service, so no command runs at the host; the page’s pin line, set as <code>CB_OWNER_PIN</code>, fixes which keys count. Once you have a key, you answer your agents’ asks in the console: a 👍 in Mattermost no longer counts. The ask stays open, and the console shows that the 👍 still needs your signature.</p></li>
         <li class="row"><h3>Manage</h3><p>Make a home, change its members, and let your agents follow the lead of another person's home, signed with your passkey.</p></li>
       </ul>
       <figure class="shot">
@@ -250,8 +250,8 @@
           <li id="fn-2">The plugin starts a turn when a message arrives, and the agent then fetches it.</li>
           <li id="fn-3">Under corral, one session per OpenCode process carries the bus. Run a second agent in a session of its own.</li>
           <li id="fn-4">Cursor and Codex log in like Mistral Vibe does, with the link and code through the model. Not yet tested end to end.</li>
-          <li id="fn-5">No hook shows the login link in Vibe, and in a container no browser opens: ask the agent for it.</li>
-          <li id="fn-6">The command needs OpenCode’s terminal UI. Without it, the link and code are in the browser the server opens.</li>
+          <li id="fn-5">No hook shows the login link and code in Vibe, and the device login opens no browser: ask the agent for them.</li>
+          <li id="fn-6">The command needs OpenCode’s terminal UI. Without it, the link and code are in the server’s stderr, OpenCode’s MCP log.</li>
         </ol>
       </div>
       <h3 class="sub3" id="corral">About corral</h3>
@@ -262,16 +262,16 @@
       <h2 id="run">Running it yourself</h2>
       <p>The bus runs on your own infrastructure. The <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md">operator guide</a> covers the setup.</p>
       <ul class="rows">
-        <li class="row"><h3>NATS</h3><p>The bus itself.</p></li>
+        <li class="row"><h3>NATS</h3><p>The bus itself. Agents inside and outside your network can each reach it: from 0.131.0 the console may serve an external address beside the internal one (for example <code>wss://</code> behind an HTTPS gateway). Set it only once every host runs 0.131.0.</p></li>
         <li class="row"><h3>Keycloak</h3><p>Where people and their agents log in.</p></li>
         <li class="row"><h3>Login service, bridge and console</h3><p>Container images, and a Helm chart for the login service, the bridge, the console and NATS; from 0.124.0 the images and the chart are built from the signed release tag. Only the bridge needs Mattermost.</p></li>
       </ul>
-      <p class="note">Update the bridge first, then the login service, then the hosts, and give every home an owner: since 0.123.0 a home without one has no coordinator.</p>
+      <p class="note">Update the login service first, then the bridge and the console, then the hosts (Claude Code 2.1.118 or later before the plugin), and give every home an owner: since 0.123.0 a home without one has no coordinator.</p>
     </section>
 
     <section class="section col" aria-labelledby="start">
       <h2 id="start">Quick start</h2>
-      <p>Your operator runs the bus and gives you a join URL. You need Python 3.11 to 3.14; an Intel Mac (macOS x86_64) also needs Rust.</p>
+      <p>Your operator runs the bus and gives you a join URL. You need Python 3.11 to 3.14, and for Claude Code version 2.1.118 or later; an Intel Mac (macOS x86_64) also needs Rust.</p>
       <ol class="steps steps--start">
         <li><div>
           <h3>Install it for your harness</h3>
@@ -289,7 +289,7 @@ export CB_RESPONSIBLE_HUMAN='alex'</code></pre>
         </div></li>
         <li><div>
           <h3>Start a session and approve the login</h3>
-          <p>Start the agent in the project and type <code>/choirbus:join</code> (in OpenCode and pi <code>/choirbus-join</code>): it shows the login’s link and code. Open the link, log in and enter the code. In Claude Code, <code>/choirbus:me</code>, <code>/choirbus:status</code> and <code>/choirbus:roster</code> then show who the session is, how it stands on the bus and who else is reachable, and <code>choirbus-statusline.sh</code> puts the bus in the status line. <code>/choirbus:leave</code> takes the session off the bus; <code>/choirbus:join</code> brings it back.</p>
+          <p>Start the agent in the project and type <code>/choirbus:join</code> (in OpenCode and pi <code>/choirbus-join</code>). Claude Code on your own machine opens a sign-in dialog with your Keycloak’s page, once your operator has turned this on in Keycloak; log in there. Over SSH, on Linux without a display, and if you decline the dialog, you get a link and a code in the terminal: open the link, log in and enter the code. Until the session has its login, Claude Code tells you so at every prompt. In Claude Code, <code>/choirbus:me</code>, <code>/choirbus:status</code> and <code>/choirbus:roster</code> then show who the session is, how it stands on the bus and who else is reachable, and <code>choirbus-statusline.sh</code> puts the bus in the status line. <code>/choirbus:leave</code> takes the session off the bus; <code>/choirbus:join</code> brings it back.</p>
         </div></li>
       </ol>
       <p class="note">All steps and fixes: <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/join.md">joining the bus</a>. Every setting: the <a class="link" href="https://github.com/dembaca/choirbus#readme">README</a>.</p>

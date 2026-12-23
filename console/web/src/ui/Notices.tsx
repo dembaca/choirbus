@@ -35,10 +35,14 @@ export function noticeText(n: TheftNotice): string {
   }
   return n.kind === "host_key"
     ? `The host key of ${agent} was used from two networks in turn, so a copy may be in use. ` +
-      "Rotate the host key: type /choirbus:join rotate in a session on that machine with the same " +
-      "store (the same corral sandbox, or outside corral), or run choirbus-login.sh rotate there; " +
-      "then restart its agents and end the Keycloak session (account page, Sessions): a copy of " +
-      "the token could otherwise keep refreshing."
+      "Rotate the host key: type /choirbus:join rotate in a session of the same console on that " +
+      "machine, in the same corral sandbox (or outside corral, as it ran); then restart that " +
+      "console's agents there and end the Keycloak session (account page, Sessions): a copy of " +
+      "the token could otherwise keep refreshing, since the rotate revokes nothing; that also ends the " +
+      "logins of your other agents approved in that browser session, and each asks for a new approval. " +
+      "Rotate every other console's key on that machine " +
+      "as well: the store keeps the old shared key for hosts before 0.131.0 and for a console that " +
+      "has no key of its own yet."
     : `The Keycloak session of ${agent} was used from two networks in turn, so the bus refuses it. ` +
       "If that was not you, end the session in Keycloak (account page, Sessions), then start a new login."
 }

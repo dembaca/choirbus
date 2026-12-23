@@ -453,10 +453,11 @@ def test_choose_writes_a_probe_of_its_own_name_only_when_there_is_nothing_to_rea
     s = keystore.choose({}, runner=cli, **MAC)
     assert isinstance(s, keystore.MacKeychain)
     assert cli.calls[1][0][1:] == ["find-generic-password", "-s", keystore.SERVICE, "-a", "nkey_seed"]
+    assert cli.calls[2][0][1:] == ["find-generic-password", "-s", keystore.SERVICE, "-a", "nkey_seeds"]
     assert cli.items == {}  # the probe entry is gone
     probes = {argv[argv.index("-a") + 1] for argv, _, _ in cli.calls if "-a" in argv}
     probes |= {stdin.decode().split()[5] for argv, stdin, _ in cli.calls if argv[-1] == "-i"}
-    probes.discard("nkey_seed")
+    probes -= {"nkey_seed", "nkey_seeds"}
     (probe,) = probes
     assert keystore._NAME_RE.fullmatch(probe) and probe.startswith("probe_") and len(probe) == 22
 
@@ -467,8 +468,8 @@ def test_two_first_starts_never_share_a_probe_name(state, tmp_path, monkeypatch)
     keystore.choose({}, runner=c1, **MAC)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "b"))
     keystore.choose({}, runner=c2, **MAC)
-    n1 = {a[a.index("-a") + 1] for a, _, _ in c1.calls if "-a" in a} - {"nkey_seed"}
-    n2 = {a[a.index("-a") + 1] for a, _, _ in c2.calls if "-a" in a} - {"nkey_seed"}
+    n1 = {a[a.index("-a") + 1] for a, _, _ in c1.calls if "-a" in a} - {"nkey_seed", "nkey_seeds"}
+    n2 = {a[a.index("-a") + 1] for a, _, _ in c2.calls if "-a" in a} - {"nkey_seed", "nkey_seeds"}
     assert n1 and n2 and not n1 & n2
 
 
@@ -659,11 +660,14 @@ def test_a_marker_the_store_refuses_to_write_means_the_file_and_no_probe(state, 
         s.load("refresh_a")
 
 
-def _answering(code, out=b"", err=b"", raises=None, seed=False):
-    """FakeCli, with `security default-keychain` answering as given."""
+def _answering(code, out=b"", err=b"", raises=None, seed=False, seeds=False):
+    """FakeCli, with `security default-keychain` answering as given; `seed`: the shared seed of a
+    release before 0.131.0 is there, `seeds`: the mark a later host writes beside its own (#1266)."""
     cli = FakeCli()
     if seed:
         cli.items[(keystore.SERVICE, keystore.NKEY_SEED)] = _encoded("SUAMKEYSEED").encode()
+    if seeds:
+        cli.items[(keystore.SERVICE, keystore.NKEY_SEEDS)] = _encoded("1").encode()
 
     def runner(argv, stdin, timeout):
         if list(argv)[1:] == ["default-keychain"]:
@@ -702,14 +706,17 @@ def test_an_unclear_default_keychain_answer_records_nothing_and_writes_no_probe(
     recorded from it, so the next start asks again."""
     runner = _answering(**answer)
     assert isinstance(keystore.choose({}, runner=runner, **MAC), keystore.HostFile)
-    assert [c[0][1] for c in runner.cli.calls] == ["default-keychain", "find-generic-password"]
+    assert [c[0][1] for c in runner.cli.calls] == ["default-keychain", "find-generic-password", "find-generic-password"]
     assert not state.joinpath(*MARKER).exists()
     again = _answering(0, b'    "/Users/u/Library/Keychains/login.keychain-db"\n')
     assert isinstance(keystore.choose({}, runner=again, **MAC), keystore.MacKeychain)
 
 
-def test_an_unclear_default_keychain_answer_still_takes_a_keychain_that_holds_the_seed(state):
-    runner = _answering(0, raises="security: timed out", seed=True)
+@pytest.mark.parametrize("held", [dict(seed=True), dict(seeds=True)])
+def test_an_unclear_default_keychain_answer_still_takes_a_keychain_that_holds_the_seed(state, held):
+    """Also a host from 0.131.0 on, which keeps its seed under its installation's own name and the
+    mark `nkey_seeds` beside it (#1266): it never wrote the shared entry."""
+    runner = _answering(0, raises="security: timed out", **held)
     assert isinstance(keystore.choose({}, runner=runner, **MAC), keystore.MacKeychain)
     assert state.joinpath(*MARKER).read_text() == "keychain"
     assert not any(c[0][1:] == ["-i"] for c in runner.cli.calls)
@@ -1011,3 +1018,174 @@ def test_the_keystore_suite_leaves_the_real_login_stores_alone():
     state base's login stores hold the same files as when the module was loaded. A test that
     reached the real home with a store's choice would leave a marker there."""
     assert _snapshot(_REAL_BASE) == _BEFORE
+
+
+def test_a_host_seed_marks_the_keychain_once(tmp_path):
+    """#1266: device_seed writes NKEY_SEEDS beside the installation's own seed, once."""
+    s = keystore.HostFile(tmp_path / "login")
+    n = iter(range(10))
+    seed = keystore.device_seed(s, "nkey_seed_abc", lambda v: v.startswith("S"), lambda: f"S{next(n)}")
+    assert s.load("nkey_seed_abc") == seed and s.load(keystore.NKEY_SEEDS) == "1"
+    keystore.device_seed(s, "nkey_seed_abd", lambda v: v.startswith("S"), lambda: f"S{next(n)}")
+    assert s.load(keystore.NKEY_SEEDS) == "1" and s.load(keystore.NKEY_SEED) is None
+
+
+def test_a_rotate_waits_for_a_start_that_takes_the_shared_seed_over(tmp_path):
+    """#1266: the rotate's mark goes in under the seed entry's lock, after a concurrent start's
+    takeover, never under it: the mark is what stays."""
+    import threading
+    s = keystore.HostFile(tmp_path / "login")
+    s.save(keystore.NKEY_SEED, "SHARED")
+    handle = s.try_lock("nkey_seed_abc")  # a first start, in the middle of its takeover
+
+    def finish() -> None:
+        s.save("nkey_seed_abc", "SHARED")
+        s.unlock(handle)
+    timer = threading.Timer(0.3, finish)
+    timer.start()
+    try:
+        keystore.rotate_device_seed(s, "nkey_seed_abc")
+    finally:
+        timer.join()
+    assert s.load("nkey_seed_abc") == keystore.NKEY_ROTATED
+
+
+# --- the seed's lock past its wait (#1271) -------------------------------------------------------
+
+class _Racing(keystore.HostFile):
+    """A store where another process writes `entry` right after its first read: the start that read
+    it went on without the lock."""
+
+    def __init__(self, directory, entry, value):
+        super().__init__(directory)
+        self._race = (entry, value)
+
+    def load(self, name):
+        got = super().load(name)
+        if self._race and name == self._race[0]:
+            entry, value = self._race
+            self._race = None
+            super().save(entry, value)
+        return got
+
+
+def test_a_rotate_waits_no_longer_than_the_lock_allows_and_writes_nothing(tmp_path, monkeypatch):
+    """#1271: another holder past SEED_LOCK_WAIT_SEC: SeedLockBusy, the entry unchanged."""
+    monkeypatch.setattr(keystore, "SEED_LOCK_WAIT_SEC", 0.1)
+    s = keystore.HostFile(tmp_path / "login")
+    s.save("nkey_seed_abc", "SOLD")
+    handle = s.try_lock("nkey_seed_abc")
+    try:
+        with pytest.raises(keystore.SeedLockBusy):
+            keystore.rotate_device_seed(s, "nkey_seed_abc")
+    finally:
+        s.unlock(handle)
+    assert s.load("nkey_seed_abc") == "SOLD"
+
+
+def test_a_start_never_writes_the_shared_seed_over_a_rotate_mark(tmp_path):
+    """#1271: the entry read empty, then a rotate marked it: the start makes a new key."""
+    s = _Racing(tmp_path / "login", "nkey_seed_abc", keystore.NKEY_ROTATED)
+    keystore.HostFile(tmp_path / "login").save(keystore.NKEY_SEED, "SSHARED")
+    seed = keystore.device_seed(s, "nkey_seed_abc", lambda v: v.startswith("S"), lambda: "SNEW")
+    assert seed == "SNEW" and keystore.HostFile(tmp_path / "login").load("nkey_seed_abc") == "SNEW"
+
+
+def test_a_start_takes_the_seed_another_start_stored_meanwhile(tmp_path):
+    """#1271: the entry read empty, then another start stored its seed: that one is taken."""
+    s = _Racing(tmp_path / "login", "nkey_seed_abc", "SOTHER")
+    seed = keystore.device_seed(s, "nkey_seed_abc", lambda v: v.startswith("S"), lambda: "SNEW")
+    assert seed == "SOTHER" and keystore.HostFile(tmp_path / "login").load("nkey_seed_abc") == "SOTHER"
+
+
+# --- the shared seed goes to one installation at most (#1334) ------------------------------------
+
+_MADE = iter(f"SOWN{i}" for i in range(100))  # one sequence of new seeds for the module
+
+
+def _start(s, entry, made=_MADE):
+    return keystore.device_seed(s, entry, lambda v: v.startswith("S"), lambda: next(made))
+
+
+def test_the_shared_seed_goes_to_the_first_installation_only(tmp_path):
+    """#1334: the first installation to start takes the shared seed over; every other one makes a
+    key of its own (one login approval more), also after the first started again. The shared entry
+    stays as it was, for a host before 0.131.0 on the same store."""
+    s = keystore.HostFile(tmp_path / "login")
+    s.save(keystore.NKEY_SEED, "SSHARED")
+    assert _start(s, "nkey_seed_a") == "SSHARED"
+    assert s.load(keystore.NKEY_SEED_TAKEN) == "nkey_seed_a"
+    b = _start(s, "nkey_seed_b")
+    assert b != "SSHARED" and _start(s, "nkey_seed_b") == b
+    assert _start(s, "nkey_seed_a") == "SSHARED"
+    assert s.load(keystore.NKEY_SEED) == "SSHARED"
+
+
+def test_after_a_rotate_anywhere_nobody_takes_the_shared_seed(tmp_path):
+    """#1334: a rotate at an installation that runs on a key of its own retires the shared seed for
+    all: an installation not started since then makes a new key."""
+    s = keystore.HostFile(tmp_path / "login")
+    s.save(keystore.NKEY_SEED, "SSHARED")
+    s.save("nkey_seed_b", "SOWNB")                                 # B runs on its own key
+    keystore.rotate_device_seed(s, "nkey_seed_b")
+    assert s.load(keystore.NKEY_SEED_TAKEN) == keystore.NKEY_ROTATED
+    assert _start(s, "nkey_seed_a") != "SSHARED"
+    assert s.load(keystore.NKEY_SEED) == "SSHARED"
+
+
+def test_a_rotate_at_the_installation_that_took_it_retires_it_too(tmp_path):
+    """#1334: A took the shared seed and rotates because it was copied: neither A nor a later
+    installation gets it again."""
+    s = keystore.HostFile(tmp_path / "login")
+    s.save(keystore.NKEY_SEED, "SSHARED")
+    assert _start(s, "nkey_seed_a") == "SSHARED"
+    keystore.rotate_device_seed(s, "nkey_seed_a")
+    assert _start(s, "nkey_seed_a") != "SSHARED" and _start(s, "nkey_seed_c") != "SSHARED"
+
+
+def test_a_busy_lock_of_the_marker_takes_nothing_and_a_rotate_writes_nothing(tmp_path, monkeypatch):
+    """#1334 with #1271: another process holds the marker's lock past the wait: a start makes a key
+    of its own (never the shared one unlocked), a rotate fails and writes neither entry."""
+    monkeypatch.setattr(keystore, "SEED_LOCK_WAIT_SEC", 0.1)
+    s = keystore.HostFile(tmp_path / "login")
+    s.save(keystore.NKEY_SEED, "SSHARED")
+    s.save("nkey_seed_b", "SOWNB")
+    handle = s.try_lock(keystore.NKEY_SEED_TAKEN)
+    try:
+        assert _start(s, "nkey_seed_a") != "SSHARED"
+        with pytest.raises(keystore.SeedLockBusy):
+            keystore.rotate_device_seed(s, "nkey_seed_b")
+    finally:
+        s.unlock(handle)
+    assert s.load("nkey_seed_b") == "SOWNB" and s.load(keystore.NKEY_SEED_TAKEN) is None
+
+
+def test_two_first_starts_at_once_take_the_shared_seed_once(tmp_path):
+    """#1334: two installations start for the first time at once, each in its own thread with its
+    own store object: exactly one gets the shared seed."""
+    import threading
+    keystore.HostFile(tmp_path / "login").save(keystore.NKEY_SEED, "SSHARED")
+    got: dict[str, str] = {}
+    go = threading.Barrier(2)
+
+    def start(entry: str) -> None:
+        go.wait()
+        got[entry] = _start(keystore.HostFile(tmp_path / "login"), entry, iter([f"SOWN-{entry}"]))
+    threads = [threading.Thread(target=start, args=(e,)) for e in ("nkey_seed_a", "nkey_seed_b")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(v == "SSHARED" for v in got.values()) == [False, True]
+
+
+def test_a_store_where_a_dev_host_gave_an_installation_its_own_key_gives_nobody_the_shared_one(tmp_path):
+    """#1334, the review: a host that ran 0.131.0's code before the mark took the shared seed into A's
+    own entry and wrote NKEY_SEEDS, with no mark: B makes a new key, A keeps its own."""
+    s = keystore.HostFile(tmp_path / "login")
+    s.save(keystore.NKEY_SEED, "SSHARED")
+    s.save("nkey_seed_a", "SSHARED")
+    s.save(keystore.NKEY_SEEDS, "1")
+    assert _start(s, "nkey_seed_b") != "SSHARED"
+    assert _start(s, "nkey_seed_a") == "SSHARED"
+    assert s.load(keystore.NKEY_SEED_TAKEN) is None

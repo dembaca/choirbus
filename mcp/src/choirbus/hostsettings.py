@@ -4,7 +4,7 @@ ADR-015, the addition of 2026-12-03, points 1, 2 and 4).
 With ``CB_SETTINGS_URL`` set, the MCP server fetches the console's settings
 once at its start (``entry.main``, before the server module is imported and
 reads any setting), never during a session. It computes the fingerprint over
-the six values as served, before a value set by hand replaces one, and compares
+the values under the fingerprint as served, before a value set by hand replaces one, and compares
 it with the one or two from the first source that gives one (ADR-028 point 2):
 set by hand (``CB_SETTINGS_FINGERPRINT``), else the TXT record at
 ``_choirbus.<the console's host>`` (``dnsfp``). On a match the served values fill
@@ -36,10 +36,12 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
+from urllib.parse import urlsplit
 
 from . import config, dnsfp, hostjoin, keystore, release, served, startstage
 
@@ -50,7 +52,9 @@ FINGERPRINT_ENV = "CB_SETTINGS_FINGERPRINT"
 ANSWER_ENTRY = "served_answer"
 CONFIRMED_ENTRY = "served_confirmed"
 # the five served values outside the fingerprint: followed at the next start, named in `changed`
-OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED and n not in served.OLD_LABELS)
+OTHERS = tuple(n for n in served.SERVED if n not in served.FINGERPRINTED)
+NATS_URL, NATS_EXTERNAL = "CB_NATS_URL", "CB_NATS_EXTERNAL_URL"
+DROPPED_SHOWN = 60  # characters of a dropped CB_NATS_URL that bus_info shows
 TLS_ONLY = dnsfp.TLS_ONLY
 LOOKUP_PAUSES = (1.0, 2.0)  # the TXT lookup is tried 3 times at a start: pauses between the tries
 LOOKUP_STEP = ("restart the session; the lookup is tried 3 times at each start; an operator can "
@@ -92,6 +96,8 @@ class State:
     tls_from: str = ""            # under tls-only: hand or dns
     dns: dict[str, Any] | None = None  # the lookup at _choirbus.<host>, when one was made
     notices: tuple[str, ...] = ()  # the start's notices (tls-only; a hand-set one beside a record)
+    nats: dict[str, str] | None = None  # which of the console's NATS addresses this host uses (#1280); None: none selected
+    external: str = ""            # the external NATS address to try after the internal one (selected: both)
 
 
 _state = State()
@@ -107,7 +113,7 @@ def gate() -> str:
 
 def _cacheable(corral: bool) -> tuple[str, ...]:
     """The served names the cache keeps and restores. Under corral option (a), the owner's
-    decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:7836): only the six under the fingerprint, since a steered agent can
+    decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:7836): only the values under the fingerprint, since a steered agent can
     rewrite the cache in the sandbox's home and the five others are under no fingerprint.
     Option (b), no cache under corral, is ``()``; option (c), the whole answer, is
     ``served.SERVED``."""
@@ -240,6 +246,16 @@ def _canon(name: str, value: str) -> str:
     return served.canonical_keys(value) if name == served.KEYS else value
 
 
+def _same(name: str, hand: str, console: str) -> bool:
+    """Whether a hand-set value names what the console serves. The NATS URLs compare as sets of
+    entries, the case and a closing `/` aside (#1280); the others as `_canon` reads them."""
+    if name == "CB_NATS_URL":
+        def key(v: str) -> frozenset[str]:
+            return frozenset(e.rstrip("/").lower() for e in re.split(r"[,\s]+", v) if e)
+        return key(hand) == key(console)
+    return _canon(name, hand) == _canon(name, console)
+
+
 def _moved(values: Mapping[str, str], confirmed: Mapping[str, Any]) -> tuple[str, ...] | None:
     """Which of the six differ from the last confirmed set; None without one. Only the text of a
     refusal names them (`_mismatch`): a console that moved one is not an override."""
@@ -257,6 +273,8 @@ def _overrides(values: Mapping[str, str], env: Mapping[str, str]) -> tuple[str, 
     setting that agrees. Read before `_apply`, which leaves such a value as it is."""
     out = []
     for name in served.FINGERPRINTED:
+        if name in (NATS_URL, NATS_EXTERNAL):
+            continue  # the host's value only selects among the console's two (`_select_nats`)
         host = served.HOST_NAME.get(name, name)
         try:
             hand = config.env(host, environ=env)
@@ -264,7 +282,7 @@ def _overrides(values: Mapping[str, str], env: Mapping[str, str]) -> tuple[str, 
             continue
         console = values.get(name, "")
         try:
-            moved = bool(hand and console and _canon(name, hand) != _canon(name, console))
+            moved = bool(hand and console and not _same(name, hand, console))
         except served.Refused:  # a control character in the hand-set keys: its use refuses it, not this look
             continue
         if moved:
@@ -311,10 +329,76 @@ def _mismatch(state: State, why_none: str = "") -> str:
     return f"{head}. {WHERE}"
 
 
-def _apply(values: Mapping[str, str], env: MutableMapping[str, str]) -> None:
+class _Nats(NamedTuple):
+    """What `_select_nats` decided: the info shown (None: the console serves no internal address,
+    nothing changes here), the value CB_NATS_URL then holds and the external address to try after it."""
+
+    info: dict[str, str] | None = None
+    value: str = ""
+    external: str = ""
+
+
+def _hand_nats(env: Mapping[str, str]) -> str:
+    """The CB_NATS_URL set in the environment; '' when none (or an old name set alone: the settings'
+    own start refuses it, not this look)."""
+    try:
+        return config.env(NATS_URL, environ=env)
+    except config.EnvConflict:
+        return ""
+
+
+def _select_nats(values: Mapping[str, str], env: Mapping[str, str]) -> _Nats:
+    """Which of the console's NATS addresses this host uses (#1280, RT-6.48 step 13): the internal
+    one (CB_NATS_URL) and the external one (CB_NATS_EXTERNAL_URL, optional). A CB_NATS_URL in the
+    environment only selects: naming the internal one, that alone; naming the external one, that
+    alone; any other value is dropped (the settings say so and why) and none is set, which leaves
+    the internal one first and, when served, the external one after it. Nothing changes (an empty
+    `_Nats`) when the console serves no internal address."""
+    internal, external = values.get(NATS_URL, ""), values.get(NATS_EXTERNAL, "")
+    if not internal:
+        return _Nats()
+    hand = _hand_nats(env)
+    if _names(hand, internal):
+        return _Nats({"selected": "internal"}, internal)
+    if _names(hand, external):
+        return _Nats({"selected": "external"}, external)
+    info = {"selected": "both" if external else "internal"}
+    if hand:
+        info |= {"dropped": _address_shown(hand), "reason": NATS_DROPPED}
+    return _Nats(info, internal, external)
+
+
+def _address_shown(value: str) -> str:
+    """A dropped value as bus_info shows it: the first entry's scheme, host and port only, never a user,
+    a password, a path or a query (a secret may sit there); '(unreadable)' when it has no host."""
+    entry = next((e for e in re.split(r"[,\s]+", value) if e), "")
+    try:
+        parts = urlsplit(entry)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return "(unreadable)"
+    if not host or not parts.scheme:
+        return "(unreadable)"
+    return served.shown(f"{parts.scheme.lower()}://{host}{f':{port}' if port else ''}")[:DROPPED_SHOWN]
+
+
+def _names(hand: str, served_value: str) -> bool:
+    """Whether a hand-set CB_NATS_URL names a served address (both given)."""
+    return bool(hand and served_value) and _same(NATS_URL, hand, served_value)
+
+
+def _apply(values: Mapping[str, str], env: MutableMapping[str, str], nats: _Nats | None = None) -> None:
     """The served values fill only the names not set by hand: a value set by hand wins. A
-    label is applied under its host setting's name (served.HOST_NAME, #671)."""
+    label is applied under its host setting's name (served.HOST_NAME, #671). The two NATS
+    addresses are the exception: `_select_nats` says what CB_NATS_URL holds, and the external one
+    is never put into the environment."""
+    nats = nats or _Nats()
+    if nats.info is not None:
+        config.put(NATS_URL, nats.value, env)
+    skipped = (NATS_EXTERNAL,) if nats.info is None else (NATS_URL, NATS_EXTERNAL)
     for name in served.SERVED:
+        if name in skipped:
+            continue
         value = values.get(name, "")
         host = served.HOST_NAME.get(name, name)
         if value and not config.env(host, environ=env):
@@ -332,9 +416,7 @@ def _changed(values: Mapping[str, str], before: Any, names: tuple[str, ...]) -> 
     """Which of the five others changed since the last start; none without a record."""
     if not isinstance(before, dict):
         return ()
-    # by the host's setting, whichever label carried it: a host before 0.118.0 stored the old labels
-    # of the two renamed in #815, and a console before it still serves only those
-    return tuple(n for n in names if served.value_of(values, n) != served.value_of(before, n))
+    return tuple(n for n in names if str(values.get(n) or "") != str(before.get(n) or ""))
 
 
 def _save(store: keystore.HostFile, state: State, got: _Got, others: dict[str, str],
@@ -353,7 +435,9 @@ def _save(store: keystore.HostFile, state: State, got: _Got, others: dict[str, s
                 store.save(name, cached)
         confirmed = json.dumps({
             "console": state.console, "fingerprint": state.computed,
-            "settings": {n: values.get(n, "") for n in served.FINGERPRINTED}, "others": others})
+            "settings": {n: values.get(n, "") for n in served.FINGERPRINTED
+                         if values.get(n) or n not in served.OPTIONAL_LINE},  # as before without an external NATS address
+            "others": others})
         for name in (confirmed_entry, CONFIRMED_ENTRY):
             store.save(name, confirmed)
     except (OSError, keystore.KeyStoreError) as exc:
@@ -379,14 +463,16 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     confirmed = _load_json(store, entries(state.console)[1]) or {}  # its own console's only (RT-6.57)
     state.moved = _moved(values, confirmed)
     state.differs = _overrides(values, env)
+    nats = _select_nats(values, env)
     if state.fingerprint_source != "tls-only" and state.computed not in state.given:
         raise served.Refused(_mismatch(state, why_none))
-    _apply(values, env)
+    _apply(values, env, nats)
+    state.nats, state.external = nats.info, nats.external
     names = _followed(got, corral)
     before = confirmed.get("others")
     state.changed = _changed(values, before, names)
     others = {str(k): str(v) for k, v in before.items()} if isinstance(before, dict) else {}
-    others.update({n: served.value_of(values, n) for n in names})
+    others.update({n: str(values.get(n) or "") for n in names})
     _save(store, state, got, others, corral)
 
 
@@ -542,8 +628,43 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     return _state
 
 
+# Why a CB_NATS_URL of the environment is not used (#1280): it names neither of the console's addresses
+NATS_DROPPED = ("CB_NATS_URL in the environment names neither of the console's NATS addresses; it is "
+                "ignored, the console's internal one is used")
+# What a failed start and the session start say when such a value was dropped: the session may have been
+# started with another NATS in mind, and the console's address is what is dialled
+NATS_HINT = ("CB_NATS_URL in the environment names neither of the console's NATS addresses and is ignored: the "
+             "console's internal one is used; if the start fails, take it out of the environment and restart")
+
+
+def nats_hint() -> str:
+    """NATS_HINT when this start's environment holds a CB_NATS_URL that names neither of the console's
+    NATS addresses (it is dropped, RT-6.48 step 13), else ''; never beside a refusal of the settings
+    (`reason`), which is the cause then. The failed stages `nats` and `home`, bus_info's `settings` and
+    the session start's notices carry it."""
+    return NATS_HINT if not _state.reason and "dropped" in (_state.nats or {}) else ""
+
+
+def external_servers() -> str:
+    """The external NATS address to try after the internal one, from this start's console ('' for none:
+    no console, none served, or a CB_NATS_URL of the environment that selected one address)."""
+    return "" if _state.reason else _state.external
+
+
+def with_nats_hint(step: str) -> str:
+    """A failed start's next step, led by the hint where one holds."""
+    return f"{hint}; then: {step}" if (hint := nats_hint()) else step
+
+
+def _beside_info(s: State) -> dict[str, Any]:
+    """The optional keys of `info`: `nats` (selected internal|external|both; dropped and reason for a
+    foreign value, #1280), `dns` when a lookup was made and the start's `notices`."""
+    return ({"nats": dict(s.nats)} if s.nats is not None else {}) | (
+        {"dns": s.dns} if s.dns is not None else {}) | ({"notices": list(s.notices)} if s.notices else {})
+
+
 def info() -> dict[str, Any]:
-    """bus_info's `settings` (RT-6.48 step 12): where the values came from, the console,
+    """bus_info's `settings` (RT-6.48 step 13): where the values came from, the console,
     the computed and given fingerprints, which of the six a value set in the environment overrides (each with where it is set),
     which of the five others changed since the last start, the pin, and the reason."""
     s = _state
@@ -557,15 +678,12 @@ def info() -> dict[str, Any]:
                            "changed": list(s.changed), "pin": s.pin or None}
     if s.fingerprint_source == "tls-only" and s.moved:  # names only; with a fingerprint a matching change is the operator's
         out["changed_since_confirmed"] = list(s.moved)
-    if s.dns is not None:
-        out["dns"] = s.dns
-    if s.notices:
-        out["notices"] = list(s.notices)
+    out |= _beside_info(s)
     if s.source == "cache":
         out |= {"cached_at": s.cached_at, "unanswered": s.unanswered}
     if s.reason:
         out["reason"] = s.reason
-    return out | join
+    return out | join | ({"hint": hint} if (hint := nats_hint()) else {})
 
 
 def console_address(environ: Mapping[str, str] | None = None) -> str:
@@ -592,7 +710,7 @@ def notices() -> list[str]:
     (RT-6.51): its own notices (a join file no longer read, RT-6.57), and, on a host that
     follows no console, that no join URL is set. Never a value an agent should copy."""
     joined = hostjoin.state()
-    lines = [*joined.notices, *_state.notices]
+    lines = [*joined.notices, *_state.notices, *([hint] if (hint := nats_hint()) else [])]
     if joined.source == "none" and _state.source == "hand" and not joined.reason:
         lines.append(f"no join URL is set: {hostjoin.WHERE}")
     return lines  # the hook puts "Bus settings: " in front (hooks/session-start-link.sh)

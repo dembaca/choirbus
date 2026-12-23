@@ -5,7 +5,7 @@ is open it names the login it waits for, and once the decision needs a bot it gi
 import asyncio
 import json
 
-from choirbus import compose, identity, server
+from choirbus import compose, identity, login, server
 
 
 class _NoBotClient:
@@ -36,6 +36,8 @@ def test_while_the_no_bot_decision_is_open_it_says_the_login_is_awaited(monkeypa
     identity.reset()
     monkeypatch.setattr(server, "_client", _NoBotClient())
     monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    running = login.Login(login.Settings("https://kc.example/realms/r", "agent-bus"), store=None)
+    monkeypatch.setattr(login, "current", lambda: running)  # a login runs (#1275: only then)
     try:
         out = json.loads(asyncio.run(server.bus_info()))
     finally:

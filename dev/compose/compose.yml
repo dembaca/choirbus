@@ -93,7 +93,8 @@ services:
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HTTP_ENABLED: "true"
     volumes:
-      # alice and mallory, the bus's clients (agent-bus, agent-bus-short) and the
+      # alice and mallory, the bus's clients (agent-bus, agent-bus-short; the tests' agent-bus-sso
+      # is left out) and the
       # approvers group: the realm the login service's tests use, with this stack's
       # own generated passwords (seed.sh renders it into secrets/).
       - ./secrets/realm.json:/opt/keycloak/data/import/realm.json:ro

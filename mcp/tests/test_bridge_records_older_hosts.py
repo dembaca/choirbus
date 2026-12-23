@@ -87,16 +87,34 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1190/#1193 (0.130.0, ADR-038; again for the closed state of an old trust.json): trust.py, ownerkeys, pinning, joinfile, config and natsbus's trust
         # handler lost the host's commands, trust.json and the mark, which this walk reaches; no reader of a
-        # bridge record changed: the tags pass again
-        "1a3ce790be0353f6d413756ba2a48844fd448bbe680b26bc7b858d1877b5fbaa",
+        # bridge record changed: the tags pass again; #1242 (0.131.0): natsbus's crown claim gained the
+        # renewal's `since` (`encode_claim`, `decode_claim_since`, `_on_claim`, `_on_renewal`; again after the review: one rule on both paths), which this walk reaches
+        # and no older reader needs (an older host reads any claim object and ignores the key): the tags pass again
+        # #1130 (0.131.0): config's `UNREAD` gained CB_MM_CHANNEL_ID and CB_MM_PROJECT_CHANNEL_ID, which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1265 (0.131.0, RT-6.11 step 11): natsbus gained the hint record's publisher (`publish_hints`,
+        # `_hint_subject`) and the walk reaches askhint.py; the bus writes it, no host reads it, and
+        # no reader of a bridge record changed: the tags pass again; #1295 (0.131.0, RT-6.52 step 8):
+        # natsbus publishes an ask state record beside the ask record (askstate.py) and reads other
+        # agents' (`_on_ask_state`, `ask_states`), an agent's record, no bridge's, and dispatches
+        # crown, member and ask state records by one table; PublishRefused names a refused publish: the tags pass again;
+        # #1280 (0.131.0): natsbus connects to the console's internal address, then its external one
+        # (`_dial` split out of `_open`, `connect_in_order`), which this walk reaches; no reader of a bridge record changed: the tags pass again;
+        # #1330 (0.131.0): ownerkeys keeps one memory per installation (`_start`, `ownertakeover`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again;
+        # 0.131.0 (RT-6.50 step 8): natsbus takes a denied trust subject as it takes a denied goals one
+        # (`feed_refused`, `_tell_carrier`) and follow.py knows the denial (`carrier`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        "6d1293da6ca7f448a7ded377941370fe0ca184dc05f144c31c41325982e57dba",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
         # a bridge record changed: the tags pass again; #828 (0.125.0): config's `UNREAD` and `INTERNAL`
         # changed (two dead names), no reader of a bridge record: the tags pass again; #1200 (0.130.0,
         # RT-6.57): config knows CB_HOOK_SESSION_ID and CB_WORKSPACE_KEY, no reader of a bridge record
-        # changed: the tags pass again
-        "e3b8800397bd5db0b9dec0fb67a828e4d70eeb7104c6b537342c1c75fdf13013",
+        # changed: the tags pass again; #1130 (0.131.0): config's `UNREAD` gained CB_MM_CHANNEL_ID and
+        # CB_MM_PROJECT_CHANNEL_ID, no reader of a bridge record changed: the tags pass again
+        "62114d0b8e62500217fa138013e0cc83744968f2b63ed4c9af35296423441c2e",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":
@@ -329,4 +347,18 @@ def test_the_signed_settings_are_read_since_0_115_and_the_crown_by_every_host(
     rec, why = at.verify_crown(_jws("bridge-crown.jws"), keys, channel_id=HOME, now=NOW)
     assert why == "" and rec is not None
     assert [c.name for c in rec.candidates][:2] == ["agent-x", "agent-a"] and rec.candidates[0].owner == "carol"
+    check_proven(from_tag, _digests, PROVEN)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_every_host_reads_a_renewal_claim_as_a_claim_that_moves_behind(
+        host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 1 (0.131.0): a renewal keeps its place only where it is read as one. A host
+    before 0.131.0 reads the same bytes as a plain claim (no take, no `to`; `since` ignored), which
+    moves behind in its own order, so a renewal goes out only when every claimant of the home runs
+    0.131.0 or newer (`NatsPort._renews_everywhere`): the two orders then never differ."""
+    mods, from_tag = _readers(host, monkeypatch)
+    nb = mods["natsbus"]
+    assert nb.decode_claim(natsbus.encode_claim(since=1_800_000_000.0)) == (False, "")
+    assert nb.decode_claim(natsbus.encode_claim(True, "agent-x", 1_800_000_000.0)) == (True, "agent-x")
     check_proven(from_tag, _digests, PROVEN)

@@ -20,13 +20,18 @@ cb_read_hook_input            # drains the payload: its session id, and whether 
 [[ -z "$CB_ENV_ERR" ]] || exit 0   # names that differ or an old one alone (#169): logged, the hook stays out
 # The hook has 5 s (hooks.json); every call to the server fits in 4.
 cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 4 ))"
+cb_wait_rebind || true        # the first prompt after --continue: the server's move to this id (RT-6.60)
 # /choirbus:join (#772), and /choirbus:me, :status and :roster (RT-6.58): a prompt that is exactly the command is answered here, to the person
 # alone, and blocked: no turn starts, so the status stays as it is.
 typed="$(jq -r '.prompt // "" | gsub("^[[:space:]]+|[[:space:]]+$"; "")' <<<"$CB_HOOK_INPUT" 2>/dev/null)" || typed=""
 case "$typed" in
   /choirbus:join | "/choirbus:join again" | "/choirbus:join rotate" | /choirbus:login | "/choirbus:login again")
-    out="$(bash "$(dirname "$0")/join-command.sh" "$typed")"
-    if [[ -n "$out" ]]; then
+    out="$(CB_HOOK_INPUT="$CB_HOOK_INPUT" bash "$(dirname "$0")/join-command.sh" "$typed")"
+    # ADR-040: the hand-over to the tool `join` blocks nothing, the turn starts as any other: its
+    # answer is printed at the end, after the turn's usual steps; a block ends here.
+    if [[ -n "$out" ]] && ! jq -e '.decision == "block"' <<<"$out" >/dev/null 2>&1; then
+      handover="$out"
+    elif [[ -n "$out" ]]; then
       printf '%s\n' "$out"
       exit 0
     fi
@@ -39,7 +44,22 @@ case "$typed" in
     fi
     ;;
 esac
-cb_state_key >/dev/null 2>&1 || cb_bus_me || exit 0   # the session's key keys the turn and listen state
+# The hook's one answer to the person, at the end: the join's hand-over (ADR-040), else, while the
+# session has no token, one line at every prompt as a systemMessage, which never reaches the model
+# (RT-6.34 step 3): type /choirbus:join where the harness's dialog is offered, else the waiting
+# device login's link and code. Read only; also before a bus session exists, which a session
+# without a token has not.
+person_line() {
+  local line
+  if [[ -n "${handover:-}" ]]; then
+    printf '%s\n' "$handover"
+    return 0
+  fi
+  cb_bus GET /v1/login/prompt 2>/dev/null || return 0
+  line="$(jq -r '.line // empty | strings' <<<"$CB_BUS_BODY" 2>/dev/null)" || line=""
+  [[ -z "$line" ]] || jq -nc --arg m "$line" '{systemMessage: $m, suppressOutput: true}'
+}
+cb_state_key >/dev/null 2>&1 || cb_bus_me || { person_line; exit 0; }   # the session's key keys the turn and listen state
 
 # The turn begins: tell the server first, before anything else may use up the
 # 5 s. Its sign-of-life rule (RT-6.6 step 1) counts a turn only from here; a
@@ -91,5 +111,6 @@ cb_stat turn by="$by"
 # bus's share from it at session end (RT-6.9).
 transcript="$(jq -r '.transcript_path // ""' <<<"${CB_HOOK_INPUT:-}" 2>/dev/null)" || transcript=""
 [[ -z "$transcript" ]] || cb_stat transcript "path=$transcript"
+person_line
 
 exit 0

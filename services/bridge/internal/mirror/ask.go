@@ -182,6 +182,14 @@ func (m *Mirror) askKind(msg message.Msg) string {
 	return ""
 }
 
+// askerOf names the sender of an ask (#1265, Post.Asker); none for any other post.
+func (m *Mirror) askerOf(msg message.Msg, sender string) string {
+	if m.askKind(msg) != "ask" {
+		return ""
+	}
+	return sender
+}
+
 // askAnswers are an ask's own alternatives (ask_answers, a JSON list of texts) for its
 // Store entry (#654): two to four, each neutralised for the bridge's own note before it
 // is kept (one line, links checked, no sender mark, no mention: a sender's text must not

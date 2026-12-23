@@ -132,9 +132,10 @@ async def test_session_start_registers_no_bot_when_all_is_on(
 
 
     # #527 row 9: on the bus as the hook API's gate reads it - without its NATS name the bus is
-    # not up, and the decision alone does not say otherwise.
+    # not up, and the decision alone does not say otherwise. #1275: no login runs here, so the
+    # reason says so instead of "waiting for the NATS login".
     info = json.loads(await server.bus_info())
-    assert info["on_bus"] is False and "waiting for the NATS login" in info["reason"]
+    assert info["on_bus"] is False and info["reason"] == "no NATS login runs in this session"
     assert info["login"] == {"state": "none", "reason": "no NATS login runs in this session"}
     bus.name = "a" * 25  # type: ignore[attr-defined]  # the NATS name the credential gave
     info = json.loads(await server.bus_info())

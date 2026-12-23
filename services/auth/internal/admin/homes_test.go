@@ -1194,6 +1194,7 @@ func TestHomeListLeavesARetiredHomeOutOfTheLists(t *testing.T) {
 			Owned  []struct{ Name string } `json:"owned"`
 			Member []struct{ Name string } `json:"member"`
 			Held   int                     `json:"held"`
+			Term   int64                   `json:"retired_term_sec"`
 		}
 		if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/homes", tok, "", 200)), &list); err != nil {
 			t.Fatal(err)
@@ -1203,6 +1204,9 @@ func TestHomeListLeavesARetiredHomeOutOfTheLists(t *testing.T) {
 		}
 		for _, h := range list.Member {
 			member = append(member, h.Name)
+		}
+		if list.Term != int64(24*time.Hour/time.Second) { // #1264: the term, for "counts until"
+			t.Fatalf("retired_term_sec %d, want the configured term", list.Term)
 		}
 		return owned, member, list.Held
 	}

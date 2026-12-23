@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { keepAnchor, useAnchorWait } from "./anchorWait"
+import { keepAnchor } from "./anchorWait"
+import { useLaterMe } from "./laterMe"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
 } from "./api/types"
@@ -8,6 +9,7 @@ import { SignedOutError, Unavailable, signedOutState, startLogin, watchSignedOut
 import { TopBar, type View } from "./ui/TopBar"
 import { Footer } from "./ui/Footer"
 import { AgentList } from "./ui/AgentList"
+import { JoinHint, JoinPendingView, useJoinPending } from "./ui/JoinPending"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
 import { PermissionPrompts, openPrompts } from "./ui/PermissionPrompts"
@@ -91,11 +93,6 @@ export function roleOf(me: Operator | null, asked: View): {
 /** The operators' own reads (the per-agent stats): on for an operator, never for a member. */
 export function operatorReads(readsOn: boolean, member: boolean): boolean { return readsOn && !member }
 
-/** Its children for an operator only (the graph, ADR-035 point 5). */
-function OperatorsOnly({ on, children }: { on: boolean; children: ReactNode }) {
-  return on ? <>{children}</> : null
-}
-
 // The owner's "Seen" and "Seen all" (RT-6.34): taken off the list at once, then read again; a
 // refusal is said and the next read shows the notices again. "Seen all": the server confirms its
 // own open list.
@@ -133,6 +130,17 @@ function usePolled(on: boolean, load: () => unknown, ms: number): void {
     const timer = setInterval(load, ms)
     return () => { clearInterval(timer) }
   }, [load, ms])
+}
+
+/** What went wrong with the last read, until it is dismissed. */
+function PageNotice({ notice, onDismiss }: { notice: string | null; onDismiss: () => void }) {
+  if (!notice) return null
+  return (
+    <div className="notice" role="alert">
+      <span>{notice}</span>
+      <button type="button" aria-label="dismiss" onClick={onDismiss}>×</button>
+    </div>
+  )
 }
 
 /** `initialMe`: null in the app; for tests, the person as if `/v1/me` had answered. */
@@ -225,8 +233,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // it does, /v1/me is asked again on the plan of anchorWait.ts (operators every 5 s for a
   // minute, others every 30 s for five minutes), so the pages that need the anchor (the Manage
   // page's key panes, "Your signing keys") appear without a reload (RT-6.43 step 2); afterwards
-  // today's "not known yet" line stays.
-  useAnchorWait(api, me, setMe)
+  // today's "not known yet" line stays. A member's right to answer is waited for too (#1341).
+  useLaterMe(api, me, setMe)
 
   // Asks change at turn ends; asking every 30 s is faster than that.
   const fail = useCallback((what: string, error: unknown) => {
@@ -263,6 +271,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     } catch { /* none shown until the next read; an older server has no /v1/prompts */ }
   }, [api])
   usePolled(readsOn, loadPrompts, 30_000)
+  // the logins that wait (ADR-040 point 3.3): one poll, on every view
+  const joins = useJoinPending(api, readsOn)
   const { seeNotice, seeAllNotices } = useNoticeSeen(api, fail, loadNotices, setNotices)
   // The per-agent numbers (#201, `GET /v1/agent-stats`): rows of own or
   // trusted agents only, read every 30 s like the asks; null until the first
@@ -456,18 +466,13 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     <div className="app">
       <TopBar
         view={view} setView={setView}
-        openAsks={open} forMe={forMe} warnings={warnings}
+        openAsks={open} forMe={forMe} warnings={warnings} joins={joins.count}
         conn={conn} operator={me?.username ?? "…"} homesOnly={homesOnly} member={member}
         theme={theme} onToggleTheme={toggle}
       />
       <main className="stage">
         <SignedOutNotice />
-        {notice && (
-          <div className="notice" role="alert">
-            <span>{notice}</span>
-            <button type="button" aria-label="dismiss" onClick={() => setNotice(null)}>×</button>
-          </div>
-        )}
+        <PageNotice notice={notice} onDismiss={() => setNotice(null)} />
         {/* RT-6.34: a warning about the operator's own login key on every page;
             the Asks page lists it under its heading, with "Seen" */}
         {view !== "asks" && <NoticeBanner notices={notices} onShow={() => setView("asks")} />}
@@ -477,8 +482,9 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               <div className={"agents-page" + (panelFolded ? " agents-page--rail" : "")}>
                 <Glance answer={answer} asks={asks} cards={cards} folded={panelFolded}
                   onFold={(folded) => setPrefs({ panel: folded ? "folded" : "open" })}
-                  onShowAsk={showAsk} />
+                  onShowAsk={showAsk} joins={joins.count} onShowJoins={() => setView("asks")} />
                 <div className="agents-page__list">
+                  <JoinHint count={joins.count} onShow={() => setView("asks")} />
                   <AgentList answer={answer} cards={cards} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
                     selected={agent?.name ?? null} panelFolded={panelFolded}
@@ -486,16 +492,15 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 </div>
                 {/* #353: the graph of the list's scope and search, folded at
                     start; its libraries load when it unfolds */}
-                {/* the graph is the operators' (GET /v1/graph, ADR-035 point 5) */}
-                <OperatorsOnly on={!member}><GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
+                <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
                   height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
-                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} /></OperatorsOnly>
+                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
-              notices={<><Notices notices={notices} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} /></>}
+              notices={<><JoinPendingView waiting={joins.waiting} now={joins.now} /><Notices notices={notices} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
               prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} />}

@@ -94,7 +94,7 @@ describe("Stats (#284)", () => {
       before={reports.find((x) => x.id === "asks-before")} />)
     for (const h of ["Window", "Asked", "Answered", "Mean wait", "Longest wait"]) expect(html).toContain(`scope="col">${h}<`)
     expect(html).toContain('scope="row">7 d<')
-    expect(html).toContain('scope="row">the 7 d before<')
+    expect(html).toContain('scope="row">The 7 d before<')
     expect(html).toContain("stats-asks__row--before")
     expect(html).toContain('<td data-label="Asked">19</td>')
     expect(html).toContain("11 min")
@@ -108,7 +108,7 @@ describe("Stats (#284)", () => {
     expect(before.window).toBe("the 12 mo before")
     expect(before.fields.every((f) => f.value === null)).toBe(true)
     const html = renderToStaticMarkup(<AsksCard now={reports.find((x) => x.id === "asks")!} before={before} />)
-    expect(html).toContain("the 12 mo before: n/a, the stream holds 12 months at most")
+    expect(html).toContain("The 12 mo before: n/a, the stream holds 12 months at most")
     expect(html.match(/<td data-label="[^"]+">n\/a<\/td>/g)).toHaveLength(5)
     expect(html).not.toMatch(/<td[^>]*>0/)
     const held = await mockApi().stats("7d")
@@ -120,11 +120,11 @@ describe("Stats (#284)", () => {
     const html = renderToStaticMarkup(<AsksCard now={reports.find((x) => x.id === "asks")!}
       before={reports.find((x) => x.id === "asks-before")} />)
     expect(html).toContain("How long people took to answer")
-    for (const b of ["under 1 min", "1-5 min", "5-15 min", "15-60 min", "1-4 h", "over 4 h", "still open at the part&#x27;s end"]) {
+    for (const b of ["Under 1 min", "1-5 min", "5-15 min", "15-60 min", "1-4 h", "Over 4 h", "Still open at the part&#x27;s end"]) {
       expect(html).toContain(`<span class="stats-bars__label">${b}</span>`)
     }
     expect(html).toContain('aria-label="1-5 min: 6, the range before: 5"')
-    expect(html).toContain('aria-label="over 4 h: 0, the range before: 0"')
+    expect(html).toContain('aria-label="Over 4 h: 0, the range before: 0"')
     expect(html).toContain("stats-bars__fill--before")
     expect(html).toContain("The muted bar is the range before.")
     expect(html).not.toContain("answered asks carry a wait time") // the mock's buckets cover every answer
@@ -166,12 +166,12 @@ describe("Stats (#284)", () => {
     const html = renderToStaticMarkup(<TrafficCard report={r} />)
     expect(html).toContain("96,400")
     expect(html).toContain("width:100%")
-    expect(html).toContain('aria-label="Items, bus overhead: 212"')
+    expect(html).toContain('aria-label="Items, Bus overhead: 212"')
     expect(html).toContain("Counted from the STATS lines every session publishes.")
     const na = { ...r, fields: r.fields.map((f) => ({ ...f, value: null })), unavailable: "no lines in this range" }
     const nahtml = renderToStaticMarkup(<TrafficCard report={na} />)
     expect(nahtml).toContain("n/a: no lines in this range")
-    expect(nahtml).toContain('aria-label="Items, bus overhead: n/a"')
+    expect(nahtml).toContain('aria-label="Items, Bus overhead: n/a"')
     expect(nahtml).not.toMatch(/>0</)
   })
 

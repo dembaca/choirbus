@@ -117,10 +117,10 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
               </div>
               <div className="detail__task-text">{card.task || "n/a"}</div>
               <div className="detail__task-meta">
-                <span>project <span className="ink">{card.project || "n/a"}</span></span>
-                <span>branch <span className="mono ink">{card.branch === null ? "n/a" : card.branch || "–"}</span></span>
+                <span>Project <span className="ink">{card.project || "n/a"}</span></span>
+                <span>Branch <span className="mono ink">{card.branch === null ? "n/a" : card.branch || "–"}</span></span>
                 {card.pr && <span>PR <span className="chip chip--pr">#{card.pr.number}</span></span>}
-                <span className="detail__ctx">context <Context ctx={card.ctx} /></span>
+                <span className="detail__ctx">Context <Context ctx={card.ctx} /></span>
               </div>
             </section>
           )}
@@ -131,7 +131,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
               <div className="detail__rows-wrap">
               <table className="detail__rows">
                 <thead>
-                  <tr><th>title</th><th>state</th><th>status</th><th>by</th><th className="num">at</th></tr>
+                  <tr><th>Title</th><th>State</th><th>Status</th><th>By</th><th className="num">At</th></tr>
                 </thead>
                 <tbody>
                   {card.tasks.map((row) => (
@@ -196,15 +196,15 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
   const day = rowTokensToday(row)
   const facts: Fact[] = row ? [
     equivalentsFact(day),
-    ["tokens (raw)", t(tok?.all)],
-    ["input", t(tok?.in)],
-    ["cache read", t(tok?.read)],
-    ["cache write 5 m", t(tok?.w5m)],
-    ["cache write 1 h", t(tok?.w1h)],
-    ["output", t(tok?.out)],
-    ["posts", n(row.posts24h)],
-    ["wakes", n(row.wakes24h)],
-    ["tool calls", n(row.tools24h)],
+    ["Tokens (raw)", t(tok?.all)],
+    ["Input", t(tok?.in)],
+    ["Cache read", t(tok?.read)],
+    ["Cache write 5 m", t(tok?.w5m)],
+    ["Cache write 1 h", t(tok?.w1h)],
+    ["Output", t(tok?.out)],
+    ["Posts", n(row.posts24h)],
+    ["Wakes", n(row.wakes24h)],
+    ["Tool calls", n(row.tools24h)],
   ] : []
   return (
     <section className="panel detail__facts" aria-label="Today">
@@ -231,21 +231,21 @@ function Today({ row }: { row: AgentStatsRow | null | undefined }) {
 /** The full card, as the detail alone shows it (ADR-015 point 6). */
 function Facts({ card }: { card: AgentCard }) {
   const facts: Array<[string, ReactNode, boolean?]> = [
-    ["id on the bus", card.name, true],
-    ["home", card.home, true],
-    ["guest in", card.guests.join(", ") || "–", true],
-    ["role", card.role],
-    ["for", `${card.for}${card.autonomous ? " · autonomous" : ""}`],
-    ["trusts", card.trusts.join(", ") || "–"],
-    ["capabilities", card.capabilities.join(", ") || "–"],
-    ["context", card.ctx === null ? "n/a" : `${card.ctx} %`],
-    ["limits / cost", card.limits ?? "n/a"],
-    ["version", card.version || "n/a"],
+    ["Id on the bus", card.name, true],
+    ["Home", card.home, true],
+    ["Guest in", card.guests.join(", ") || "–", true],
+    ["Role", card.role],
+    ["For", `${card.for}${card.autonomous ? " · autonomous" : ""}`],
+    ["Trusts", card.trusts.join(", ") || "–"],
+    ["Capabilities", card.capabilities.join(", ") || "–"],
+    ["Context", card.ctx === null ? "n/a" : `${card.ctx} %`],
+    ["Limits / cost", card.limits ?? "n/a"],
+    ["Version", card.version || "n/a"],
     ["On the bus since", helloFact(card.helloAt)],
-    ["last post", card.lastPostAt === null
+    ["Last post", card.lastPostAt === null
       ? <span className="muted small">{NO_LAST_POST}</span>
       : `${clock(card.lastPostAt)} · ${since(card.lastPostAt)} ago`],
-    ["open asks", card.openAsks === null
+    ["Open asks", card.openAsks === null
       ? "n/a"
       : `${card.openAsks}${(card.asksForOperator ?? 0) > 0 ? ` · ${card.asksForOperator} for you` : ""}`],
   ]

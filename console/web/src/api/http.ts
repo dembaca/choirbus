@@ -16,8 +16,8 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
-  AnswerChoice, AnswerSent, KeysView,
+  GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
+  AnswerChoice, AnswerSent, KeysView, Operator,
 } from "./types"
 import { AnswerRefused, KeysRefused, TrustRefused } from "./types"
 
@@ -45,6 +45,8 @@ export interface WireAsk {
   may_answer: boolean | null
   agent_gone: boolean
   thread_id: string
+  /** #1265: the emoji (shortcode, "" for a reply) and the time in ms of an unsigned answer. */
+  unsigned_reaction?: { emoji: string; at: number }
   /** Only for the asked human and those the asking agent trusts; absent for
    * everyone else (and from a server before the card). */
   card?: WireAskCard
@@ -96,8 +98,19 @@ export interface WireMe {
   operator?: boolean
   /** A member who is no operator, reading her own sphere (ADR-035); absent from an older server. */
   member_view?: boolean
+  member_answers?: string
   homes?: boolean
   join?: JoinInfo | null
+}
+
+/** What `/v1/me` says of a member's view (ADR-035, #1341), each field only as a value this page
+ * knows. */
+function memberFields(me: { member_view?: boolean; member_answers?: string }): Partial<Operator> {
+  const answers = me.member_answers
+  return {
+    ...(me.member_view === true ? { memberView: true } : {}),
+    ...(answers === "yes" || answers === "none" ? { memberAnswers: answers } : {}),
+  }
 }
 
 interface WireThread {
@@ -210,6 +223,11 @@ const json = async <T>(base: string, path: string): Promise<T> => {
 
 /** Wire → app: the ask rows and pages keep the shapes the server sends;
  * the marked fields get their app names here, so no cast goes unchecked. */
+/** The unsigned answer a pinned host dropped (#1265), only where the server names one. */
+function unsignedOf(row: WireAsk): Pick<Ask, "unsignedReaction"> {
+  return row.unsigned_reaction === undefined ? {} : { unsignedReaction: row.unsigned_reaction }
+}
+
 function askOf(row: WireAsk): Ask {
   return {
     id: row.id,
@@ -228,6 +246,7 @@ function askOf(row: WireAsk): Ask {
     mayAnswer: row.may_answer,
     agentGone: row.agent_gone,
     threadId: row.thread_id,
+    ...unsignedOf(row),
     ...(row.card === undefined ? {} : {
       context: row.card.context,
       recommendation: row.card.recommendation,
@@ -299,7 +318,7 @@ export function httpApi(base: string): ConsoleApi {
           ? { freshLogin: me.fresh_login } : {}),
         ...(typeof me.anchor === "string" && me.anchor !== "" ? { anchor: me.anchor } : {}),
         ...(typeof me.operator === "boolean" ? { operator: me.operator } : {}),
-        ...(me.member_view === true ? { memberView: true } : {}),
+        ...memberFields(me),
         ...(typeof me.homes === "boolean" ? { homes: me.homes } : {}),
         ...(me.join === undefined ? {} : { join: me.join }),
       }
@@ -415,6 +434,15 @@ export function httpApi(base: string): ConsoleApi {
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
       return ((await res.json()) as { agents?: MyAgent[] }).agents ?? []
+    },
+    async joinPending(): Promise<JoinPending | null> {
+      const path = "/v1/join-pending"
+      const res = await call(`${strip}${path}`, { credentials: "same-origin" })
+      if (res.status === 404) return null // a console before 0.131.0: no route, no row
+      if (res.status === 503) throw new Unavailable(path)
+      if (!res.ok) throw new Error(await errorText(res, path))
+      const body = await res.json() as Partial<JoinPending>
+      return { entries: body.entries ?? [], sign_in: body.sign_in ?? null }
     },
     async homesAct(body: HomeAct): Promise<void> {
       const path = "/v1/homes/act"

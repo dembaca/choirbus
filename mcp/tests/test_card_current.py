@@ -62,17 +62,37 @@ async def test_a_task_someone_else_took_or_a_result_leaves_the_card(bus, card): 
 
 
 @pytest.mark.asyncio
-async def test_a_later_announce_wins_over_the_task_of_an_ack(bus, card, monkeypatch):  # noqa: F811
-    """RT-6.14 step 1: announce after the ACK states its own task; an ACK after an announce
-    states the TASK's."""
+async def test_a_later_announce_wins_over_the_task_of_an_ack(bus, card, monkeypatch, tmp_path):  # noqa: F811
+    """RT-6.14 step 1: announce after the ACK states its own task, also when the server restarts
+    before the next PROGRESS there (the taken thread is kept in the own post's record,
+    ownpost.keep_took); an ACK to another TASK after the announce states that TASK's."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     fresh, _, _ = card
     bus([P(T26, LEIT, TASK_TEXT, at=0), P("m1", ME, "ACK", root=T26, at=10)])
     await server.reply_in_thread(root_id=T26, message="on it", kind="ACK")
+    assert ownpost.took(ME) == [T26]
     fresh["task"] = "my own words"  # what announce's _hello.update does
-    assert fresh["task"] == "my own words"
-    server._my_tasks.clear()
+    server._my_tasks.clear()  # a restarted server of the same session
     await server.reply_in_thread(root_id=T26, message="PROGRESS · half")
-    assert fresh["task"].startswith("Neue Reihenfolge")
+    assert fresh["task"] == "my own words"
+    other = "n1:dev:27000"
+    bus([P(other, LEIT, "👑 `TASK` @agent-me · **Zweite Aufgabe**", at=20), P("m2", ME, "ACK", root=other, at=30)])
+    await server.reply_in_thread(root_id=other, message="on it", kind="ACK")
+    assert fresh["task"] == "Zweite Aufgabe" and ownpost.took(ME) == [T26, other]
+
+
+def test_the_kept_task_threads_are_bounded_and_survive_an_own_post(monkeypatch, tmp_path):
+    """RT-6.14 step 3: the record keeps the latest TOOK_MAX taken threads, each once, the latest
+    last, and an own post written after them keeps them."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    for i in range(ownpost.TOOK_MAX + 3):
+        ownpost.keep_took(ME, f"t{i}")
+    ownpost.keep_took(ME, "t5")
+    ownpost.keep_took(ME, "bad id")  # no id with a space
+    kept = ownpost.took(ME)
+    assert len(kept) == ownpost.TOOK_MAX and kept[-1] == "t5" and kept.count("t5") == 1 and "t0" not in kept
+    ownpost.record(ME, "chan", P("x1", ME, "PROGRESS · more", root="t5", at=1))
+    assert ownpost.took(ME) == kept
 
 
 def test_the_card_task_of_a_head_line():

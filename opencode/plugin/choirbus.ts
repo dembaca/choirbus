@@ -298,21 +298,29 @@ function linkAndCode(r: any): string[] {
   return [`Link: ${link}`, `Code: ${code}`, "To approve: open the link, log in and type the code."]
 }
 
+// A waiting approval (#1260): where to approve, the link and the code, how long.
+function waitingLines(r: any): string[] {
+  const out: string[] = []
+  const by = loginField(r, "by")
+  if (by === "link") out.push("Approve at: this machine (the device login)")
+  if (by === "approval") out.push("Approve at: the responsible human's direct message")
+  if (by === "other") out.push("Approve at: another agent's session on this machine (its window shows the link and the code)")
+  out.push(...linkAndCode(r))
+  const expires = loginField(r, "expires_in")
+  if (/^[0-9]+$/.test(expires)) out.push(`Good for: ${expires} s`)
+  return out
+}
+
 // The lines for an answer of /v1/login/state or /v1/login/again; null without a known state.
 export function loginLines(r: any): string[] | null {
   const state = loginField(r, "state")
   if (!LOGIN_STATES.has(state)) return null
-  const out = [...joinLines(r), `Login state: ${state}`]
+  // #1260: a waiting approval comes first, before the join and the state
+  const out = [...(state === "waiting" ? waitingLines(r) : []), ...joinLines(r), `Login state: ${state}`]
   const who = typeof r?.logged_in_as === "string" ? loginField(r, "logged_in_as") : ""
   if (who) out.push(`Logged in as: ${who}`)
   const reason = loginField(r, "reason")
   if (reason) out.push(`Reason: ${reason}`)
-  const by = loginField(r, "by")
-  if (by === "link") out.push("Approve at: this machine (the device login)")
-  if (by === "approval") out.push("Approve at: the responsible human's direct message")
-  out.push(...linkAndCode(r))
-  const expires = loginField(r, "expires_in")
-  if (/^[0-9]+$/.test(expires)) out.push(`Good for: ${expires} s`)
   const again = loginField(r, "again_in")
   if (/^[0-9]+$/.test(again)) out.push(`New approval possible in: ${again} s`)
   return out

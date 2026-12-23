@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Collection, Iterable
 
-from choirbus import ids, natsbus, release, usage
+from choirbus import askhint, ids, natsbus, release, usage
 from choirbus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
     AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim,
@@ -112,6 +112,11 @@ def _limits_text(stated: dict[str, Any]) -> str | None:
     return " · ".join(parts) or None
 
 
+def _count_for(counts: dict[str, int] | None, agent: str) -> int | None:
+    """An agent's count, 0 when it has none; None while the counts are unknown (no anchor)."""
+    return None if counts is None else counts.get(agent, 0)
+
+
 @dataclass
 class Fleet:
     """The whole tenant as one read-only view over presence deliveries."""
@@ -142,6 +147,8 @@ class Fleet:
     _claim_at: dict[tuple[str, str], float] = field(default_factory=dict)
     # agent -> (stream sequence, server time, home, record) of its open asks (RT-6.43 step 6)
     _asks: dict[str, tuple[int, float, str, AskRecord]] = field(default_factory=dict)
+    # #1265: the hint records, by agent: (stream seq, server time, exp, hints); a note, no state of an ask
+    _hints: dict[str, tuple[int, float, float, list[askhint.AskHint]]] = field(default_factory=dict)
     # agent -> Attestation (the login service's record, RT-6.41)
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
     # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
@@ -201,6 +208,7 @@ class Fleet:
             self._claims.clear()
             self._claim_at.clear()
             self._asks.clear()
+            self._hints.clear()
             self.synced = False
         self._presence_cseq = ack.consumer_seq
         if ack.pending == 0:
@@ -253,23 +261,9 @@ class Fleet:
                     members[t[3]] = (ack.stream_seq, ack.time)
                     return True
                 return False
-            if (len(t) == 4 and t[0] == p and t[1] == "ask"
+            if (len(t) == 4 and t[0] == p and t[1] in ("ask", "askhint")
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                try:
-                    # an ask over NATS (plan B piece 6) by its NATS post id, which must
-                    # name a post of this record's own home (#380)
-                    record = decode_ask_record(data, home=t[2])
-                except Exception:
-                    # dropped whole (RT-6.43 step 6), the warning carries none of it
-                    if self.count is not None:
-                        self.count()
-                    log.warning("console: an ask record of %s dropped: not format v1 or past its bounds", t[3])
-                    return False
-                seq0, at0, _h, _r = self._asks.get(t[3], (0, 0.0, "", record))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    self._asks[t[3]] = (ack.stream_seq, ack.time, t[2], record)
-                    return True
-                return False
+                return self._on_ask_record(t[1], t[2], t[3], data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "attest"
                     and t[3] == "v1" and agent_ok(t[2])):
                 att = decode_attestation(data, t[2])
@@ -310,6 +304,7 @@ class Fleet:
         self._attests = {a: row for a, row in self._attests.items()
                          if row[1] >= edge}
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(row) > self.server_now}
+        self._prune_hints()
         self._notices = {k: row for k, row in self._notices.items()
                          if row[1].exp > self.server_now}
         for ch in list(self._members):
@@ -484,20 +479,34 @@ class Fleet:
         the operator's anchor in subject form (the login's own record); the
         last post's time goes only on the cards of own or trusted agents
         (``own_or_trusted``, the owner's decision of 2026-11-27, #201), null
-        on every other card and on all of them without the anchor."""
+        on every other card and on all of them without the anchor. `asksForOperator`: the
+        agent's open asks whose `for_me` is true on the Asks page (`asks`, the one rule; #201),
+        null without the anchor."""
         out = []
         mine = self.own_or_trusted(anchor)
+        for_operator = self._asks_for_operator(anchor)
         crowns: dict[str, str] = {}
         for channel in self._claims:
             holder = self.holder_of(channel)
             if holder:
                 crowns[holder] = channel
         for agent in self.agents():
-            out.append(self._card_row(agent, mine=mine, crowns=crowns))
+            out.append(self._card_row(agent, mine=mine, crowns=crowns, for_operator=for_operator))
         return out
 
-    def _card_row(self, agent: str, *, mine: set[str],
-                  crowns: dict[str, str]) -> dict[str, Any]:
+    def _asks_for_operator(self, anchor: str | None) -> dict[str, int] | None:
+        """Per agent, its open asks the Asks page marks `for_me` for this anchor: the same rows
+        and the same rule (`asks`), counted; None without the anchor (unknown, not 0)."""
+        if not anchor:
+            return None
+        counts: dict[str, int] = {}
+        for row in self.asks(anchor):
+            if row["for_me"] is True and row["end"] == "open":
+                counts[row["by"]] = counts.get(row["by"], 0) + 1
+        return counts
+
+    def _card_row(self, agent: str, *, mine: set[str], crowns: dict[str, str],
+                  for_operator: dict[str, int] | None = None) -> dict[str, Any]:
         """One agent's wire card (#473 split it out of `cards`, which the complexity
         ratchet keeps at 15): the card's data the presence states, unknown as null."""
         att = self._attests.get(agent)
@@ -545,7 +554,8 @@ class Fleet:
             "version": stated_release.get("version", ""),
             # unknown is null here, not 0: an older MCP server states no asks
             "openAsks": stated.asks,
-            "asksForOperator": None,
+            # the open asks the Asks page marks for_me (#201); null without the anchor
+            "asksForOperator": _count_for(for_operator, agent),
             # when the agent's bus started, as its presence states it (`since`, #367,
             # RT-6.37 step 6), bounded by that presence's time as `lastPostAt` is; null
             # from an older MCP server, never the presence's own time (the newest one)
@@ -570,6 +580,56 @@ class Fleet:
 
 
     # --- the asks (RT-6.43 step 6; ADR-015 addition of 2026-11-25, points 8 to 11) --------
+
+    def _on_ask_record(self, kind: str, home: str, agent: str, data: bytes, ack: Any) -> bool:
+        """The ask record of an agent (RT-6.43 step 6) or its ask hint record (RT-6.11 step 11)."""
+        if kind == "askhint":
+            return self._on_hint(agent, data, ack)
+        try:
+            # an ask over NATS (plan B piece 6) by its NATS post id, which must
+            # name a post of this record's own home (#380)
+            record = decode_ask_record(data, home=home)
+        except Exception:
+            # dropped whole (RT-6.43 step 6), the warning carries none of it
+            if self.count is not None:
+                self.count()
+            log.warning("console: an ask record of %s dropped: not format v1 or past its bounds", agent)
+            return False
+        seq0, at0, _h, _r = self._asks.get(agent, (0, 0.0, "", record))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            self._asks[agent] = (ack.stream_seq, ack.time, home, record)
+            return True
+        return False
+
+    def _on_hint(self, agent: str, data: bytes, ack: Any) -> bool:
+        """A hint record (#1265, RT-6.11 step 11): which asks of `agent` got an unsigned 👍/👎 its
+        host dropped. A note for people: it changes no ask and approves nothing. Dropped whole
+        when it is off the form, counted like any record outside the rules."""
+        try:
+            hints, _iat, exp = askhint.decode(data)
+        except askhint.HintError:
+            if self.count is not None:
+                self.count()
+            log.warning("console: an ask hint record of %s dropped: not format v1 or past its bounds", agent)
+            return False
+        seq0, at0, _exp0, _h = self._hints.get(agent, (0, 0.0, 0.0, []))
+        if (ack.time, ack.stream_seq) <= (at0, seq0):
+            return False
+        # as the ask record: never later than ASK_VALID_SEC after the server stored it
+        self._hints[agent] = (ack.stream_seq, ack.time, min(exp, ack.time + askhint.HINT_VALID_SEC), hints)
+        return True
+
+    def _prune_hints(self) -> None:
+        self._hints = {a: row for a, row in self._hints.items() if row[2] > self.server_now}
+
+    def _unsigned_reaction(self, agent: str, ask_id: str) -> dict[str, Any]:
+        """`{"unsigned_reaction": {emoji, at in ms}}` for the unsigned 👍/👎 the asking host dropped on
+        this ask, else `{}`: the key is only there where there is one."""
+        row = self._hints.get(agent)
+        if row is None or row[2] <= self.server_now:
+            return {}
+        return next(({"unsigned_reaction": {"emoji": h.emoji, "at": h.at * 1000}}
+                     for h in row[3] if h.ask == ask_id), {})
 
     @staticmethod
     def _ask_exp(row: tuple[int, float, str, AskRecord]) -> float:
@@ -802,6 +862,7 @@ class Fleet:
                     "may_answer": (me in names) if me else None,
                     "agent_gone": gone,
                     "thread_id": ask.mm,
+                    **self._unsigned_reaction(agent, ask.mm),  # #1265: only where there is one
                 })
                 # The card only for the asked human and those the asking agent trusts (the
                 # owner's decision of 2026-11-28, ADR-015): both need the operator's own

@@ -19,3 +19,4 @@ CB_MAIL=$'\342\234\211'  # envelope: what waits in the inbox
 CB_ASK_HAND=$'\360\237\231\213'  # person raising hand: own asks waiting on a human
 CB_LAST_POST=$'\342\206\223'  # down arrow: the age of the last post in the home
 CB_ARROW=$'\342\206\222'  # right arrow: what fixes it
+CB_KEY=$'\360\237\224\221'  # key: a login approval waits for the person (#1260)

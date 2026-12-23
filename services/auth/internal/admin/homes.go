@@ -62,6 +62,32 @@ func (h *handler) writeHome(w http.ResponseWriter, r *http.Request, id token.Ide
 // RT-6.50 step 8): a halt or a retirement must not wait for the consumers'
 // inactive threshold. Never set for a lifted halt.
 func (h *handler) writeHomeSweeping(w http.ResponseWriter, r *http.Request, id token.Identity, name, event string, change any, step homeStep, sweep bool) {
+	h.writeHomeThen(w, r, id, name, event, change, step, sweep, nil)
+}
+
+// afterPut is what follows a home's write: the sweep of its consumers and the
+// mandates naming it, then the caller's check; true when the check's deny has
+// answered.
+func (h *handler) afterPut(w http.ResponseWriter, r *http.Request, id token.Identity, name string, sweep bool, after func(context.Context) *deny) bool {
+	if sweep {
+		h.sweepHome(r, name)
+		h.dropMandatesNaming(context.WithoutCancel(r.Context()), name)
+	}
+	if after == nil {
+		return false
+	}
+	d := after(r.Context())
+	if d != nil {
+		h.denied(w, r, id, d)
+	}
+	return d != nil
+}
+
+// writeHomeThen is writeHomeSweeping with a check after the write went
+// through: a deny from it answers instead of the home (the write stays; the
+// check has undone what it must). The agents route uses it to look at the
+// home a mandate names once the mandate is written (#1134).
+func (h *handler) writeHomeThen(w http.ResponseWriter, r *http.Request, id token.Identity, name, event string, change any, step homeStep, sweep bool, after func(context.Context) *deny) {
 	ctx := r.Context()
 	for range writeRetries {
 		c, rev, found, err := h.store.Channel(ctx, name)
@@ -88,8 +114,8 @@ func (h *handler) writeHomeSweeping(w http.ResponseWriter, r *http.Request, id t
 			return
 		}
 		h.logWrite(id, event, name, change)
-		if sweep {
-			h.sweepHome(r, name)
+		if h.afterPut(w, r, id, name, sweep, after) {
+			return
 		}
 		w.Header().Set("ETag", etag(n))
 		code := http.StatusOK
@@ -301,9 +327,11 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		return
 	}
 	h.ownerAnchors(r.Context(), member)
-	// limit and held let a page say "3 of 5"; limit 0: creating homes is off
+	// limit and held let a page say "3 of 5"; limit 0: creating homes is off; retired_term_sec
+	// lets it say until when a retired home still counts (retired.at plus the term, #1264)
 	out := map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
-		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject)}
+		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject),
+		"retired_term_sec": int64(h.cfg.HomesRetiredTerm / time.Second)}
 	if err := h.addChatPeople(r.Context(), out, id.Subject, owned, memberChannels(chs, member)); err != nil {
 		h.storeError(w, err)
 		return

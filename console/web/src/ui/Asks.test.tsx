@@ -3,11 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
 import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks, inState,
-  canAnswer, choiceOf, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, whyNotHere } from "./Asks"
+  canAnswer, choiceOf, unsignedMark, UNSIGNED_NOTE, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, whyNotHere } from "./Asks"
 import { DEFAULT_PREFS } from "../prefs"
 import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
+import { AskSigns } from "./AskSign"
 import { PostRow } from "./Detail"
 import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
 
@@ -322,6 +323,19 @@ describe("answering from the console (RT-6.43 step 14)", () => {
     expect(whyNotHere({ ...here, consoleAnswer: false, cut: true, full: true })).not.toContain("whole wording")
   })
 
+  it("an expired approval says it approves nothing and never 'counts as your approval' (#311 point 8)", () => {
+    const expired = { ...here, end: "expired" as const }
+    const html = unfolded(expired)
+    expect(html).not.toContain("This counts as your approval of:")
+    expect(html).toContain("It asked for approval of:")
+    expect(html).toContain("an answer approves nothing")
+    expect(html).not.toMatch(/<button type="button">/)  // no answer button at all
+    // the logic is unchanged: an expired ask cannot be answered here, an open one still can
+    expect(canAnswer(expired)).toBe(false)
+    expect(canAnswer(here)).toBe(true)
+    expect(unfolded(here)).toContain("This counts as your approval of:")
+  })
+
   it("says where to answer instead, by the reason", () => {
     expect(whyNotHere({ ...here, id: "8xqk3b1zwtrd5mfy6nqpe4hc1o" })).toContain("answered in the chat")
     expect(whyNotHere({ ...here, consoleAnswer: undefined })).toBe(ANSWER_IN_MATTERMOST)
@@ -517,10 +531,13 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     expect(html).toContain(">Send<")
   })
 
-  it("the steps name the operator the answer goes out as; the outcome region is there from the start", () => {
+  it("the result names the operator the answer goes out as; the confirm step is only the question; the outcome region is there from the start", () => {
     const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} who="ann"
       state={answerStep(ANSWER_START, { type: "pick", at: 0 })} onPick={noop} onSend={noop} onCancel={noop} />)
-    expect(html).toContain("It goes out as ann")
+    expect(html).toContain("Send “go”?")
+    // dembaca, 2026-12-21: the sentence was wrong once a signing key is active
+    expect(html).not.toContain("It goes out as")
+    expect(html).not.toContain("counts like your reaction")
     const sent = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} who="ann"
       state={{ ...ANSWER_START, outcome: { kind: "sent" } }} onPick={noop} onSend={noop} onCancel={noop} />)
     expect(sent).toContain("Sent as ann.")
@@ -635,5 +652,43 @@ describe("the Asks page's filter (open / answered / all)", () => {
     expect(html).toMatch(/aria-pressed="true"[^>]*>Answered</)
     expect(inState(done, "open")).toBe(false)
     expect(inState(late, "open")).toBe(true)
+  })
+})
+
+describe("An unsigned answer in the chat (#1265, RT-6.11 step 11)", () => {
+  const hinted: Ask = { ...base, unsignedReaction: { emoji: "+1", at: Date.now() - 30_000 } }
+
+  it("says on the row and on the unfolded card that the 👍 counts only signed, and still offers the signed answer", () => {
+    const row = renderToStaticMarkup(<Asks api={mockApi()} asks={[hinted]} onThread={() => {}} />)
+    expect(row).toContain("👍 unsigned")
+    const card = renderToStaticMarkup(<Unfolded api={mockApi()} ask={hinted} fresh={0} onThread={() => {}} />)
+    expect(card).toContain("👍 in Mattermost, unsigned: sign here.")
+    expect(card).toContain(UNSIGNED_NOTE)
+  })
+
+  it("shows nothing for an ask without a hint, an answered one, or from a server before 0.131.0", () => {
+    expect(renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)).not.toContain("unsigned")
+    const done = { ...hinted, end: "answered" as const }
+    expect(renderToStaticMarkup(<Unfolded api={mockApi()} ask={done} fresh={0} onThread={() => {}} />)).not.toContain("unsigned: sign here")
+  })
+
+  it("is a note and never an answer: the hint changes what can be answered not at all", () => {
+    expect(canAnswer({ ...hinted, consoleAnswer: true, cardSha256: "a".repeat(64) })).toBe(canAnswer({ ...base, consoleAnswer: true, cardSha256: "a".repeat(64) }))
+    expect(unsignedMark("+1")).toBe("👍")
+    expect(unsignedMark("-1")).toBe("👎")
+    expect(unsignedMark("")).toBe("A reply")
+  })
+})
+
+describe("The details under an approval's signing hint (dembaca, 2026-12-21)", () => {
+  it("class, action, object, scope and agent sit under a closed Details; the hint stays in view", () => {
+    const typed = { ...base, typed: { class: "effect" as const, action: "merge", object: "o/r#1", scope: "PR 1", agent: "a" } }
+    const html = renderToStaticMarkup(<AskSigns ask={typed} pick={null} />)
+    expect(html).toContain("A yes here is signed by your session key")
+    expect(html.indexOf("A yes here")).toBeLessThan(html.indexOf("<details"))
+    expect(html).toMatch(/<details class="ask__details"><summary>Details<\/summary><dl class="ask__signed"/)
+    expect(html).not.toMatch(/<details[^>]*\sopen/)     // closed by default
+    for (const v of ["Action", "merge", "o/r#1", "PR 1"]) expect(html).toContain(v)
+    expect(renderToStaticMarkup(<AskSigns ask={base} pick={null} />)).not.toContain("<details")
   })
 })

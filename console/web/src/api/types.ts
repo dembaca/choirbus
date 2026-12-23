@@ -48,6 +48,10 @@ export const HARNESS_LABEL: Record<Harness, string> = {
  * the top bar; every view's failed load shows in the notice under it. */
 export type ConnState = "connecting" | "live" | "reconnecting" | "syncing" | "error"
 
+/** "none": her login holds no answer right, because no home of hers gives one or the login
+ * service is older than 0.131.0; the page does not tell the two apart. */
+export type MemberAnswers = "yes" | "none"
+
 /** The operator the console is logged in as (`GET /v1/me`; the server runs
  * the Keycloak authorization-code flow with PKCE, the browser holds a
  * same-origin session cookie). */
@@ -72,9 +76,12 @@ export interface Operator {
    * older server, an old test's shape) is true: today's behaviour. */
   operator?: boolean
   /** A member who is no operator, reading her own sphere with a reader of her own (ADR-035
-   * point 5): the Agents, Asks and Progress views, read only (no answers, no threads), no
-   * Stats and no graph. Absent: the Manage page alone, as before. */
+   * point 5): the Agents, Asks and Progress views, without threads and with no
+   * Stats; answers where `memberAnswers` says so. Absent: the Manage page alone, as before. */
   memberView?: boolean
+  /** Whether the person may answer asks here (#1341), as `/v1/me` says for the session; the
+   * page reads it for a member (`memberView`) alone. Absent from an older server. */
+  memberAnswers?: MemberAnswers
   /** Whether the Manage page is on (`GET /v1/homes` answers 501 when not). */
   homes?: boolean
   /** "Add agents" for the console's default home, or null/absent. */
@@ -141,6 +148,26 @@ export interface MemberHome {
   state: "active" | "halted" | "retired"
 }
 
+/** One login that waits for the person, `GET /v1/join-pending` (ADR-040 point 3.3, RT-6.51
+ * step 12): what its host announced, the address it came from and when (ms). It carries no link
+ * and no code; `key` only tells rows apart. */
+export interface JoinPendingEntry {
+  key: string
+  home: string
+  host: string
+  project: string
+  harness: string
+  source: string
+  at: number
+}
+
+/** The waiting logins of the person in the session, and where "Sign in" goes: the console's own
+ * login page for devices (`<CB_LOGIN_ISSUER>/device`), null when the console serves no issuer. */
+export interface JoinPending {
+  entries: JoinPendingEntry[]
+  sign_in: string | null
+}
+
 /** One of her own agents that holds a credential now, `GET /v1/my-agents` (#927): the name
  * of its credential, its readable name, its home and when that credential was issued (Unix seconds, 0 when
  * unknown): the last credential, not activity. */
@@ -185,6 +212,9 @@ export interface HomesAnswer {
   limit?: number
   /** The homes that count against it: owned and not retired, or retired within the term. */
   held?: number
+  /** How long a retired home still counts against the limit and stays listed, in seconds
+   * (`CB_AUTH_HOMES_RETIRED_TERM`, #1264); absent from a login service before 0.131.0. */
+  retired_term_sec?: number
   /** Per home bound to Mattermost and not retired: is the person in its channel (#1192); absent from a
    * login service before 0.130.0. */
   chat_people?: Record<string, ChatPeopleRow>
@@ -382,6 +412,10 @@ export interface Ask {
   mayAnswer: boolean | null
   /** The asking agent's presence is not fresh. */
   agentGone: boolean
+  /** An unsigned 👍/👎 in Mattermost that the asking host dropped because it pins keys (#1265,
+   * RT-6.11 step 11): a note for the person, never an answer; the signed answer is the buttons
+   * below. Absent for none, and from a server before 0.131.0. */
+  unsignedReaction?: { emoji: string; at: number }
   /** The thread the ask sits in, for the detail (GET /v1/threads/<id>). */
   threadId: string
   /** The ask's card, plain text; absent or "" when the ask has none of it or
@@ -790,6 +824,9 @@ export interface ConsoleApi {
   /** `GET /v1/my-agents` (#927): her own agents that hold a credential now; null when the login
    * service has no such route yet (an older one: the list is unavailable, no error). */
   myAgents(): Promise<MyAgent[] | null>
+  /** `GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for her; null from a
+   * console before 0.131.0 (no route: no row, no error). */
+  joinPending(): Promise<JoinPending | null>
   /** `POST /v1/homes/act`; throws an Error with the server's `error` text when refused. */
   homesAct(body: HomeAct): Promise<void>
   /** `POST /v1/trust/send` (RT-6.52 step 10c): one signed envelope to a home's trust subject,

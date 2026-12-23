@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import a2a, channel, crownlog, crownmove, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
+from . import a2a, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
 from .model import ChannelUser, Mark, Refused, RosterEntry, StatusMark
 
@@ -352,7 +352,7 @@ class NatsSource(Protocol):
         """Read what the view needs from Mattermost (the trusted humans)."""
         ...
 
-    async def claim(self, home: str, take: bool = False, to: str = "") -> None: ...
+    async def claim(self, home: str, take: bool = False, to: str = "", renew: bool = False) -> None: ...
 
     def own_echo_age(self) -> float:
         """Seconds since this agent's own presence last came back over NATS (#539)."""
@@ -2017,7 +2017,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
 
     # tick: claim, then arm or drop the mirror.
     if view.member and (view.claim_age is None or view.claim_age > CLAIM_RENEW_SEC):
-        await _claim_again(source, name)
+        await source.claim(name, renew=True)  # keeps its place (RT-6.38 step 1)
         state = nats_state()
         if state.kind != "ok" or state.view is None:
             return ""
@@ -2603,6 +2603,12 @@ async def model_line(client: ChatPort, line: str) -> None:
     """One fyi line in the agent's HELLO thread for a model switch its harness reported (#688,
     hellocard.reported decides when), as ctx_line posts its line. Not before the agent announced
     itself. Never raises."""
+    await hello_line(client, line)
+
+
+async def hello_line(client: ChatPort, line: str) -> None:
+    """One fyi line of the server's own in the agent's HELLO thread (a model switch, a rebind
+    after /clear, RT-6.60). Not before the agent announced itself. Never raises."""
     try:
         if not _beats(client):
             return
@@ -2617,7 +2623,7 @@ async def model_line(client: ChatPort, line: str) -> None:
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001
-        log.info("model line not posted: %s", exc)
+        log.info("HELLO thread line not posted: %s", exc)
 
 
 async def background_changed(client: ChatPort) -> None:
@@ -2740,6 +2746,30 @@ async def ctx_line(client: ChatPort) -> None:
     except Exception as exc:  # noqa: BLE001
         usage.ctx_line_failed()
         log.info("ctx line not posted: %s", exc)
+
+
+async def _reminder_wanted(client: ChatPort) -> bool:
+    """The agent holds the crown, and not since less than ctxhandover.PAUSE_SEC."""
+    return (_beats(client) and crown_held(await _user_id(client))
+            and crownmove.held_age() >= ctxhandover.PAUSE_SEC)
+
+
+async def ctx_handover(client: ChatPort) -> None:
+    """The crown holder's context reached ctxhandover.AT (#454, RT-6.6 step 16): one event of
+    its own per context window naming a candidate, or none when the roster holds none (also an
+    unreadable one: it is not read again at every report). Not a holder, or the crown came to
+    it within ctxhandover.PAUSE_SEC: nothing, and the reminder stays due. Never raises."""
+    try:
+        if not await _reminder_wanted(client):
+            return
+        ctx = usage.take_handover(ctxhandover.AT, ctxhandover.REARM_BELOW)
+        if ctx is not None:
+            ctxhandover.tell(ctx, await roster(client))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        usage.handover_failed()
+        log.info("crown context reminder not made: %s", exc)
 
 
 def _count_crown(uid: str, held: bool, counted: bool | None) -> bool:

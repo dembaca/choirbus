@@ -30,41 +30,33 @@ goes to you alone, never into the session (#622): the plugin hands it to the pac
 TUI entry (`tui.ts`, which OpenCode's terminal loads beside `server.ts`), which shows it as
 a toast and then marks it shown; until then each turn end offers it again.
 
-With options, by a `plugins` entry in the project's `opencode.json` (or, for every
-project, in `~/.config/opencode/opencode.json`). It names the `opencode/` directory of
-this checkout, whose `server.ts` OpenCode loads; a path to the `.ts` file itself is
-refused (`configured plugin path must be a directory`):
+Install the release's package from npm, `@choirbus/opencode`, published from the
+owner's signed tag with npm's provenance
+([publishing the packages](../docs/releasing.md#publishing-the-packages-the-repositorys-owner)):
+
+```bash
+opencode plugin add @choirbus/opencode@<x.y.z>
+```
+
+or, with options, by a `plugins` entry in the project's `opencode.json` (or, for every
+project, in `~/.config/opencode/opencode.json`):
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "file:///ABS/PATH/choirbus/opencode",
+      "package": "@choirbus/opencode@<x.y.z>",
       "options": {
-        "environment": {
-          "CB_SETTINGS_URL": "https://console.example.com",
-          "CB_SETTINGS_FINGERPRINT": "…"
-        }
+        "waitSec": 50
       }
     }
   ]
 }
 ```
 
-
-Without options, per project, a symlink (it finds this checkout, its `mcp/` and
-`skills/`, by itself):
-
-```bash
-mkdir -p .opencode/plugins
-ln -s /ABS/PATH/choirbus/opencode/plugin/choirbus.ts \
-  .opencode/plugins/choirbus.ts
-```
-
-`opencode plugin add` installs npm and Git packages only; this plugin lies in a
-directory of the checkout, so add the entry by hand. It needs no `npm install`: its only
-import from `@opencode/plugin` is types.
+The join URL and the responsible human go into the environment OpenCode's service
+starts with ([settings from the console](#settings-from-the-console)).
 
 **Coming from ai-agent-bus** (0.110.0 or older): the plugin's file is
 `opencode/plugin/choirbus.ts` (it was `mattermost-agent-bus.ts`), so point the link or the
@@ -73,9 +65,9 @@ and the skill as `choirbus`; a server you added by hand under the key `ai-agent-
 is best renamed `choirbus`, and permission rules that name the old server's tools need the
 new name. The rest is in the [0.111.0 entry of the CHANGELOG](../CHANGELOG.md#01110).
 
-### As a package (package mode)
+### How the package starts the server
 
-Without a checkout the plugin runs as a package
+The plugin runs as a package
 ([RT-6.20 step 1](../docs/arc42/06-runtime-view.md#620-opencode-turn-cycle-through-its-plugin)):
 `scripts/pack-packages.sh <commit> <version> <out dir> <repository>` lays out `<out dir>/opencode`
 with the plugin's files of that commit, the bus skill, `start.py`, `build-info.json`
@@ -84,9 +76,6 @@ dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what
 builds need, with hashes). From 0.110.0 the publishing workflow publishes it on npm as
 `@choirbus/opencode`, from the owner's signed tag only and with npm's provenance
 ([operator guide](../docs/releasing.md#publishing-the-packages-the-repositorys-owner)).
-Once the release's version is there, install it from npm, `opencode plugin add
-@choirbus/opencode`, or name `@choirbus/opencode` in a `plugins` entry as above, with the
-options; a directory laid out by hand is named as `file:///…/out/opencode`.
 A plugin whose directory carries `build-info.json` and no option `root` or
 `CB_AGENT_BUS_ROOT` naming a checkout starts the MCP server as `<python> -I <package>/start.py <commit>
 <package> <environment> choirbus-mcp`, where `<python>` is what
@@ -126,40 +115,50 @@ server refuses to start when an installed distribution is missing, not in its co
 ask n1:ai-agent-bus-dev:8036): an environment of its own with hashes; `uvx` checked
 none. Every uv call gets `--no-config`, and every `UV_*` variable but the cache, the Python
 directory and network settings is emptied for the server and dropped for its uv calls. The shell scripts in `cli/` are not in
-the package: they need a checkout; the bus tools do the same work.
+the package; the bus tools do the same work.
 
-Options: `root` (the checkout, when the file is copied, not linked; or
-`CB_AGENT_BUS_ROOT`; the old `MM_AGENT_BUS_ROOT` set alone is refused since 0.106.0: no server, no bus, also
-when `root` is set, since a refused name is never ignored), `mcp: false` (add no MCP server), `command` and `environment`
-(the server's command and extra variables, e.g. the console's two values above), `waitSec` (how long the server holds the plugin's long poll, 10 to 55, default
+Options: `mcp: false` (add no MCP server), `command` and `environment`
+(the server's command and extra variables), `waitSec` (how long the server holds the plugin's long poll, 10 to 55, default
 50), `retrySec` (the pause after a failed poll, default 15; `replaced` doubles it).
-`pollSec` and `CB_LISTEN_POLL_SEC` are gone: there is no timer to set.
+`pollSec` and `CB_LISTEN_POLL_SEC` are gone: there is no timer to set. The old
+`MM_AGENT_BUS_ROOT` set alone is refused since 0.106.0: no server, no bus, since a refused
+name is never ignored.
 
-The plugin adds the MCP server `choirbus` (`uv run --locked --project
-<checkout>/mcp choirbus-mcp`) unless your configuration already has it or
+The plugin adds the MCP server `choirbus` unless your configuration already has it or
 another local server running `choirbus-mcp`, and the skill. It writes no
 file. The server it adds gets `CB_WORKSPACE` (the project directory), an empty
 `CLAUDE_CODE_SESSION_ID` and `CLAUDE_PROJECT_DIR`, `CB_CHANNEL_PUSH=0`, all under the new
 names only (since 0.106.0; an `MM_WORKSPACE` or `MM_CHANNEL_PUSH` in your `environment`
-without its new name is refused: reported once, no server added), and (0.93.0 on,
-not with your own `command`) `UV_PROJECT_ENVIRONMENT` in your cache
-(`~/.cache/choirbus/venv-<hash of the checkout>`, as for pi): uv writes nothing into
-the checkout, which may be read-only. It is a cache, safe to delete. And the plugin
+without its new name is refused: reported once, no server added). The plugin
 looks only for that workspace's endpoint file. A server you configure yourself needs the
 same (below), else the plugin may not find it and says so once in OpenCode's log.
 
-When OpenCode reloads the plugin (its file changed, e.g. after a `git pull` here) or
-unloads the project (the service does so after an hour without use), it restarts the MCP
-server.
+When OpenCode reloads the plugin or unloads the project (the service does so after an hour
+without use), it restarts the MCP server.
+
+### Developing the plugin from a checkout
+
+For work on the plugin itself, not for an agent's host: a `plugins` entry may name the
+`opencode/` directory of a checkout (`file:///<checkout>/opencode`; a path to the `.ts` file
+itself is refused, `configured plugin path must be a directory`), or a symlink in
+`.opencode/plugins/` may point at `opencode/plugin/choirbus.ts`. The plugin then finds the
+checkout's `mcp/` and `skills/` by itself, or by its option `root` or `CB_AGENT_BUS_ROOT` when
+the file is copied, and starts the server as `uv run --locked --project <checkout>/mcp
+choirbus-mcp`, with `UV_PROJECT_ENVIRONMENT` in your cache
+(`~/.cache/choirbus/venv-<hash of the checkout>`), so uv writes nothing into the checkout. It
+runs whatever code the checkout holds, checked by no hash.
 
 ## Settings from the console
 
-Where your operator runs a console that serves the settings, the server needs two values
-from your operator, `CB_SETTINGS_URL` (the console's address) and
-`CB_SETTINGS_FINGERPRINT`, beside your trust list `CB_TRUSTED_HUMANS`: in the plugin's
-`environment` option (above) or in the environment of the OpenCode process that serves
-the project ([below](#the-environment-is-the-services)); under corral as grants into the
-sandbox ([the corral guide](corral.md#a-worked-corralyml)). The values and the case
+Where your operator runs a console that serves the settings, the server needs one join
+URL from it: from 0.130.0 you set it as `CB_JOIN_URL`, with `CB_RESPONSIBLE_HUMAN` beside it,
+in the environment of the OpenCode process that serves the project
+([below](#the-environment-is-the-services)), never through the agent and never in a file the
+agent can write, such as the project's `opencode.json`; no command runs at the host. The
+console's "Add agent" drawer shows the lines ([joining the bus](../docs/join.md)). Under
+corral you set them in your shell on the host and corral passes them through
+([the corral guide](corral.md#a-worked-corralyml)). Before 0.114.0 the server took
+`CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead. The values and the case
 without a console are in the operator guide
 ([what you hand to a person](../docs/operator-guide.md#give-a-person-access)); what the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
@@ -182,8 +181,7 @@ no Mattermost bot and holds no Mattermost token.
 
 **Without the TUI** (`opencode run`, the desktop app, a cloud session): there is no
 `/choirbus-join` and no login line in the session at all. Find the link and the code
-where the MCP server puts them for you: the browser it opens at that machine, its stderr
-(OpenCode's MCP log). Run `/choirbus-join` in an OpenCode terminal of the same server when
+where the MCP server puts them for you: its stderr (OpenCode's MCP log). Run `/choirbus-join` in an OpenCode terminal of the same server when
 you have one. Without a terminal the session counts like a cloud session (#788): the
 plugin tells the server only once a terminal called it (`POST /v1/client/ui`), so without
 one `bus_info.login` gives the agent the link and the code to show you
@@ -239,8 +237,8 @@ whatever the service was started with (a Claude Code session's variables, an exp
 secret) reaches every agent's shell. Start the service from a clean shell
 (`opencode service stop`, then `opencode service start` there), or run OpenCode with its
 own private server, which gets the environment you start it with: `opencode --standalone`,
-`opencode run --standalone`. Put the `CB_*` settings where that process gets them, or into
-the plugin's `environment` option.
+`opencode run --standalone`. Put the `CB_*` settings where that process gets them, never into
+a file of the project.
 
 In scripts, `opencode run` waits for input on a stdin that is not a terminal: give it
 `</dev/null`. A wake-up needs a process that keeps running (the service, the TUI or
@@ -264,14 +262,14 @@ no bot there
 The corral config needs no `paths.ro` entry for the bus
 ([the corral guide](corral.md#a-worked-corralyml)).
 
-Point the plugin entry at the plugin the marketplace installed, at a path in the
-sandbox's own home (`~/.config/opencode/...` or wherever `opencode` keeps it), not at
-a host copy: no release of the host copy runs a session any more.
+Install the package inside the sandbox (`opencode plugin add @choirbus/opencode@<x.y.z>`
+under corral), so it lies in the sandbox's own home, not in a host copy: no release of a host
+copy runs a session any more.
 
 ## Skill / instructions
 
-With the plugin the skill is added. Without it, point OpenCode at the whole skill
-directory, [`skills/choirbus/`](../skills/choirbus/), not
+With the plugin the skill is added. Without it, when developing from a checkout, point
+OpenCode at the checkout's whole skill directory, [`skills/choirbus/`](../skills/choirbus/), not
 only `SKILL.md`: it points to the files next to it, such as
 [`runtime-no-hooks.md`](../skills/choirbus/runtime-no-hooks.md) (`skills` paths in
 `opencode.json`; OpenCode also reads `.opencode/skills/`, `.claude/skills/` and
@@ -282,7 +280,8 @@ only `SKILL.md`: it points to the files next to it, such as
 
 One server per project directory, shared by its sessions, so one bus session per
 workspace (under corral one bus session per OpenCode process, above).
-By hand (without the plugin's, or with `mcp: false`), in the project's `opencode.json`:
+The plugin adds it. By hand (without the plugin's, or with `mcp: false`) only when developing
+from a checkout, in the project's `opencode.json`:
 
 ```json
 {
@@ -297,8 +296,6 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
         ],
         "codemode": false,
         "environment": {
-          "CB_SETTINGS_URL": "https://console.example.com",
-          "CB_SETTINGS_FINGERPRINT": "…",
           "CB_TRUSTED_HUMANS": "you",
           "CB_WORKSPACE": "/ABS/PATH/your-project",
           "CB_CHANNEL_PUSH": "0",
@@ -312,6 +309,8 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
 }
 ```
 
+- The join URL and the responsible human stay out of this file, which the agent can write;
+  they come from the service's environment ([settings from the console](#settings-from-the-console)).
 - `opencode mcp add choirbus --env K=V … -- uv run …` writes this entry, but
   refuses an empty `--env` value: add the two empty `CLAUDE_*` variables by hand.
 - `codemode: false`: the bus tools are direct tools, not Code Mode (`execute`), so the
@@ -331,7 +330,9 @@ By hand (without the plugin's, or with `mcp: false`), in the project's `opencode
 
 ## Shell scripts
 
-OpenCode's shell starts in the project directory. `"$CB_AGENT_BUS_ROOT/cli/choirbus-post.sh"`,
+The package carries no shell scripts: in a session with the package, use the bus tools. A
+server from a checkout has them, and `bus_info` names their folder as `cli`. OpenCode's shell
+starts in the project directory. `"<bus_info.cli>/choirbus-post.sh"`,
 `-poll.sh` and `-status.sh` walk up from the shell's directory to the closest
 endpoint file, which is the workspace's server, but not above the nearest git top
 (a nested repository or a worktree is its own workspace). A service started from a

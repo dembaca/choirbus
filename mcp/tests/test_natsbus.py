@@ -1260,6 +1260,12 @@ def live_nats() -> bool:
     return os.environ.get("CB_TEST_NATS") == "1"
 
 
+def _denied_feeds(who: str, name: str) -> str:
+    """The credential's deny list on its own deliver subjects, "" for none (callout/perms.go)."""
+    feeds = {"dave": ("goals",), "erin": ("goals", "trust"), "frank": ("trust",)}.get(who, ())
+    return ", deny: [" + ", ".join(f'"deliver.{name}.{feed}"' for feed in feeds) + "]" if feeds else ""
+
+
 @pytest.fixture
 async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     if not live_nats():
@@ -1269,14 +1275,17 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")
     # carol's credential is what an older login service granted: presence.<name> (RT-6.37)
     # dave's credential is one whose login did not make its goals consumer (RT-6.46 step 4)
-    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin(), "dave": FakeLogin()}
+    # erin's is one whose home is not granted, as a halted one (goals and trust denied);
+    # frank's one whose login did not make its trust consumer (RT-6.52 step 10a)
+    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin(), "dave": FakeLogin(),
+              "erin": FakeLogin(), "frank": FakeLogin()}
     names = {w: agent_name(w, lg.nkey().public_key) for w, lg in logins.items()}
     admin_pw = os.urandom(8).hex()
     users = [f'{{user: admin, password: "{admin_pw}"}}']
     for w, lg in logins.items():
         n = names[w]
         # exactly what callout/perms.go grants for the channel `home`
-        deny = f', deny: ["deliver.{n}.goals"]' if w == "dave" else ""
+        deny = _denied_feeds(w, n)
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '
@@ -1692,15 +1701,57 @@ async def test_the_trust_consumer_delivers_the_stream_subject_to_the_handler(
     assert seen == [(b"one", "ann.lee"), (b"two", "bob")]
 
 
-def test_only_the_goals_subject_counts_as_goals_refused() -> None:
-    """RT-6.46 step 4: only the refused subscription on the agent's own goals subject is
-    tolerated; another refused deliver subject is still a name mismatch."""
-    ok = 'nats: permissions violation for subscription to "deliver.agent-a.goals"'
-    assert natsbus.goals_refused(ok, "agent-a")
-    assert natsbus.goals_refused(ok.upper().replace("DELIVER.AGENT-A.GOALS", "deliver.agent-a.goals"), "agent-a")
-    assert not natsbus.goals_refused(ok, "agent-b")
-    assert not natsbus.goals_refused('nats: permissions violation for subscription to "deliver.agent-a.dm"', "agent-a")
-    assert not natsbus.goals_refused('nats: permissions violation for publish to "deliver.agent-a.goals"', "agent-a")
+@pytest.mark.parametrize("who", ["erin", "frank"])
+async def test_a_denied_trust_subject_is_no_name_mismatch(
+        rig: Rig, who: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.50 step 8, RT-6.52 step 10a: the login service denies `deliver.<name>.trust` when that
+    login made no trust consumer, with `.goals` when the home is not granted (a halted one).
+    The bus starts all the same, with one line, gets its other deliver subjects, and no
+    follow record counts on that connection."""
+    from choirbus import follow
+
+    monkeypatch.setattr(follow, "_denied", False)
+    caplog.set_level(logging.INFO, logger="choirbus.natsbus")
+    agent, events = await rig.agent(who)
+    assert agent._connected and agent.fatal is None
+    assert follow._denied
+    assert caplog.text.count("no trust object on this connection") == 1
+    alice, _ = await rig.agent("alice")
+    await alice.post("home", f"for {who}")
+    await until(lambda: any(e.message.text == f"for {who}" for e in events), what=f"{who} reads the channel")
+
+
+async def test_a_reconnect_that_may_read_the_carrier_lets_the_follows_count_again(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.54 step 3: the denial is the connection's; the next one that is granted the trust
+    subject takes it back."""
+    from choirbus import follow
+
+    monkeypatch.setattr(follow, "_denied", False)
+    alice, _ = await rig.agent("alice")
+    assert not follow._denied
+    alice._feeds_denied.add("trust")
+    alice._tell_carrier()
+    assert follow._denied
+    assert alice._nc is not None
+    alice._nc._transport.close()
+    await until(lambda: rig.logins["alice"].calls == 2 and alice._connected, timeout=10)
+    assert not follow._denied
+
+
+def test_only_the_goals_and_trust_subjects_are_tolerated() -> None:
+    """RT-6.46 step 4, RT-6.52 step 10a: only the refused subscriptions on the agent's own goals
+    and trust subjects are tolerated; another refused deliver subject is still a name mismatch."""
+    def denied(subject: str, act: str = "subscription") -> str:
+        return natsbus.feed_refused(f'nats: permissions violation for {act} to "{subject}"', "agent-a")
+
+    assert denied("deliver.agent-a.goals") == "goals"
+    assert denied("deliver.agent-a.trust") == "trust"
+    assert natsbus.feed_refused('NATS: PERMISSIONS VIOLATION FOR SUBSCRIPTION TO "deliver.agent-a.trust"', "agent-a") == "trust"
+    for other in ("deliver.agent-b.goals", "deliver.agent-b.trust", "deliver.agent-a.dm", "deliver.agent-a.keys",
+                  "deliver.agent-a.presence", "deliver.agent-a.ch.trust", "deliver.agent-a.trust.x"):
+        assert denied(other) == "", other
+    assert denied("deliver.agent-a.goals", "publish") == "" == denied("deliver.agent-a.trust", "publish")
 
 
 async def test_a_refused_publish_is_not_a_success(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
@@ -3101,7 +3152,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 
 # --- #274: names without a prefix, and the reserved tokens (RT-6.36 step 8) ----------------------
 
-RESERVED = ("account", "accounts", "anchor", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
+RESERVED = ("account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
             "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
             "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x")
 
@@ -3239,6 +3290,101 @@ async def test_an_invalid_take_or_to_still_counts_as_a_claim() -> None:
     await _crown_msg(bus, "crown", "agent-b", 1, T0, b'{"v":1,"take":"yes","to":"a.b"}')
     assert bus.claimed("home", "agent-b") and bus.claim_flags("home") == {"agent-b": (False, "")}
     assert bus.handover("home") is None
+
+
+def test_a_renewal_claim_carries_its_place_and_older_agents_read_it_as_a_claim() -> None:
+    """RT-6.38 step 1 (0.131.0): a renewal names the server time of the claim whose place it keeps
+    (`since`); a value that is no positive number reads as absent, and an older agent reads any
+    claim object and ignores the key."""
+    assert encode_claim(since=T0) == b'{"v":1,"since":1800000000.0}'
+    assert natsbus.decode_claim_since(encode_claim(since=T0)) == T0
+    assert natsbus.decode_claim_since(b'{"v":1}') == 0.0 and encode_claim() == b'{"v":1}'
+    assert natsbus.decode_claim(encode_claim(since=T0)) == (False, "")
+    for bad in (b'{"v":1,"since":"1"}', b'{"v":1,"since":true}', b'{"v":1,"since":-5}', b'{"v":1,"since":0}',
+                b'{"v":1,"since":1e300}', b'{"v":1,"since":null}', b'{"v":1,"since":[1]}'):
+        assert natsbus.decode_claim_since(bad) == 0.0
+
+
+async def test_a_renewal_keeps_the_place_of_its_claim_and_moves_only_the_time_it_was_seen() -> None:
+    """RT-6.38 step 1 (0.131.0): the holder's 23 h renewal stays in front of the claims behind it,
+    so the crown does not go on to the next at each renewal; the claim's age counts from the
+    renewal, its place from the claim; a take and a handover stay as they were."""
+    bus = await _handover_world()
+    before = bus.claim_info("home")
+    later = T0 + natsbus.MAX_AGE_SEC * 0.9
+    await _presence(bus, "agent-h", 90, later)
+    await _crown_msg(bus, "crown", "agent-h", 91, later, encode_claim(since=before["agent-h"][1]))
+    assert bus.claim_info("home") == before and bus.candidates("home")[0] == "agent-h"
+    assert bus.claim_seen("home")["agent-h"] == later and bus.claim_seen("home")["agent-a"] == before["agent-a"][1]
+    await _crown_msg(bus, "crown", "agent-x", 92, later, encode_claim(since=before["agent-x"][1]))
+    assert bus.claim_flags("home")["agent-x"] == (False, "")  # a renewal carries no flags: a take does not survive it
+    await _crown_msg(bus, "crown", "agent-h", 93, later + 1, encode_claim())  # a plain claim: behind
+    assert bus.candidates("home")[-1] == "agent-h"
+
+
+async def test_a_renewed_claim_outlives_the_streams_max_age_and_a_replay_reads_its_place() -> None:
+    """RT-6.38 step 1: the stream drops a claim after MAX_AGE_SEC, a renewal comes before; a host
+    that reads only the renewal (a start after the first claim aged out) gives it the place it
+    names, not the renewal's time, as long as `since` is no older than RENEW_SINCE_MAX_SEC and not
+    in the future; anything else is a plain claim at the renewal's time."""
+    bus, _ = _unit_bus()
+    now = T0 + 1000
+    for who, seq in (("agent-a", 1), ("agent-b", 3), ("agent-c", 5), ("agent-d", 7)):
+        await _presence(bus, who, seq, now)
+        await _crown_msg(bus, "member", who, seq + 1, now, encode_claim())
+    await _crown_msg(bus, "crown", "agent-a", 20, now - 60, encode_claim())  # a claim of a minute ago
+    await _crown_msg(bus, "crown", "agent-b", 21, now, encode_claim(since=now - 80_000))  # its first claim aged out
+    await _crown_msg(bus, "crown", "agent-c", 22, now, encode_claim(since=now + 5))  # from the future: plain
+    await _crown_msg(bus, "crown", "agent-d", 23, now, encode_claim(since=now - natsbus.RENEW_SINCE_MAX_SEC - 1))
+    await _presence(bus, "agent-e", 30, now)
+    await _crown_msg(bus, "member", "agent-e", 31, now, encode_claim())
+    await _crown_msg(bus, "crown", "agent-e", 32, now, encode_claim(since=now - 100))  # forged: not 23 h old
+    # The limit, said honestly: a new agent that no host saw claim can name any place up to 7 days
+    # back and every host gives it that place; who stands (RT-6.53 step 1) and that the crown
+    # authorises nothing (ADR-001) bound it, no further mechanism does.
+    await _presence(bus, "agent-f", 40, now)
+    await _crown_msg(bus, "member", "agent-f", 41, now, encode_claim())
+    await _crown_msg(bus, "crown", "agent-f", 42, now, encode_claim(since=now - natsbus.RENEW_SINCE_MAX_SEC + 1))
+    assert bus.claim_info("home")["agent-f"] == (42, now - natsbus.RENEW_SINCE_MAX_SEC + 1)
+    assert bus.claim_info("home")["agent-b"] == (21, now - 80_000)
+    assert bus.claim_info("home")["agent-c"] == (22, now) and bus.claim_info("home")["agent-d"] == (23, now)
+    assert bus.claim_info("home")["agent-e"] == (32, now)  # a plain claim: behind, no first place
+    assert bus.candidates("home") == ["agent-f", "agent-b", "agent-a", "agent-c", "agent-d", "agent-e"]
+    assert bus.claim_seen("home")["agent-b"] == now
+
+
+async def test_a_claim_past_a_week_rotates_the_same_on_a_host_in_view_and_one_that_reads_only_the_renewal() -> None:
+    """RT-6.38 step 1: one rotation a week, by one rule on both paths: a claim whose place is more
+    than RENEW_SINCE_MAX_SEC older than its renewal renews as a plain claim, whether the host has
+    the claim in view or reads only the renewal (the reviewer's day-8 case: both name one holder)."""
+    day8 = T0 + 8 * 86400
+    orders = []
+    for in_view in (True, False):
+        bus, _ = _unit_bus()
+        for who, seq in (("agent-a", 1), ("agent-b", 3)):
+            await _presence(bus, who, seq, day8)
+            await _crown_msg(bus, "member", who, seq + 1, day8, encode_claim())
+        await _crown_msg(bus, "crown", "agent-b", 20, day8 - 100_000, encode_claim())  # claimed on day 7
+        if in_view:
+            await _crown_msg(bus, "crown", "agent-a", 21, T0, encode_claim())  # day 0, the holder's claim
+        await _crown_msg(bus, "crown", "agent-a", 30, day8, encode_claim(since=T0))
+        orders.append(bus.candidates("home"))
+    assert orders[0] == orders[1] == ["agent-b", "agent-a"]
+
+
+async def test_a_handed_to_agent_that_renews_keeps_its_place_in_front() -> None:
+    """RT-6.38 steps 1 and 12 (0.131.0): once the claims ahead of the agent a release named have
+    stepped aside, its own 23 h renewal no longer sends it to the back: it stays in front."""
+    bus = await _handover_world()
+    await _crown_msg(bus, "crown", "agent-h", 30, T0 + 10, encode_claim(to="agent-x"))
+    await _crown_msg(bus, "crown", "agent-a", 31, T0 + 11, encode_claim())  # steps aside, as the taker's take is pending
+    await _crown_msg(bus, "crown", "agent-h", 32, T0 + 12, encode_claim())
+    assert bus.candidates("home")[0] == "agent-x"
+    x_at = bus.claim_info("home")["agent-x"][1]
+    for i, who in enumerate(("agent-h", "agent-a", "agent-x", "agent-m")):
+        await _presence(bus, who, 100 + i, T0 + 80_000)  # all still here
+    await _crown_msg(bus, "crown", "agent-x", 133, T0 + 80_000, encode_claim(since=x_at))
+    assert bus.candidates("home")[0] == "agent-x" and bus.claim_seen("home")["agent-x"] == T0 + 80_000
 
 
 async def _handover_world() -> NatsBus:

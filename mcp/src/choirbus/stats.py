@@ -787,10 +787,10 @@ LINE_KEYS: dict[str, str] = {
 # The bus's own MCP tools (the names server._out counts), and "?" for none.
 TOOL_NAMES = frozenset({
     "announce", "ask_human", "attach", "bus_info", "channel_ok", "coordinator", "get_file", "get_me",
-    "get_thread", "goal", "list_recent", "post_message", "reply_in_thread", "resolve_ask", "session_end",
-    "session_start", "wait_for_events", "?"})
+    "get_thread", "goal", "join", "list_recent", "post_message", "rebind_session", "reply_in_thread", "resolve_ask",
+    "session_end", "session_start", "wait_for_events", "?"})
 # The reasons and kinds the turn hooks, the listener and the plugins write.
-WAKE_REASONS = frozenset({"addressed", "digest", "dm", "reaction", "stall", "over", "replaced", "?"})
+WAKE_REASONS = frozenset({"addressed", "digest", "dm", "reaction", "stall", "crown_ctx", "over", "replaced", "?"})
 BLOCK_KINDS = frozenset({"drain", "signoff", "answer", "listen", "other", "?"})
 # The token split (RT-6.9 step 2, Claude Code): `ovh` and `coord` by token type, the
 # requests whose new input was the bus's only (`req_ovh`, `req_coord`), the method `m`.

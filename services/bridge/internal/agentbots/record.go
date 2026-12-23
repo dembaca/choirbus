@@ -45,11 +45,20 @@ type record struct {
 	Exp          int64   `json:"exp"`
 }
 
-func (b *Bots) body(name string, a *core.Agent, owner string) []byte {
+// botLink is the bot a record links to and the account that owns it; the zero
+// value (noLink) says there is none.
+type botLink struct {
+	agent *core.Agent
+	owner string
+}
+
+var noLink = botLink{}
+
+func (b *Bots) body(name string, l botLink) []byte {
 	now := b.now()
 	r := record{V: 1, Agent: name, Iat: now.Unix(), Exp: now.Add(RecordValid).Unix()}
-	if a != nil {
-		r.Bot, r.Username, r.OwnerAccount = &a.ID, &a.Username, &owner
+	if l.agent != nil {
+		r.Bot, r.Username, r.OwnerAccount = &l.agent.ID, &l.agent.Username, &l.owner
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -58,15 +67,15 @@ func (b *Bots) body(name string, a *core.Agent, owner string) []byte {
 	return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
-// announce publishes name's record: its bot a, owned by the account owner;
-// a nil a says there is none. A failure is logged and never stops a post.
-func (b *Bots) announce(name string, a *core.Agent, owner string) {
+// announce publishes name's record: its bot and owner in l;
+// noLink says there is none. A failure is logged and never stops a post.
+func (b *Bots) announce(name string, l botLink) {
 	if b.NATS == nil {
 		return
 	}
 	b.pub.Lock()
 	defer b.pub.Unlock()
-	if err := b.NATS.Publish(RecordPrefix+name+".v1", b.body(name, a, owner)); err != nil {
+	if err := b.NATS.Publish(RecordPrefix+name+".v1", b.body(name, l)); err != nil {
 		b.Log.Warn("agentbots: the bot record was not published", "agent", name, "error", err)
 	}
 }
@@ -90,10 +99,10 @@ func (b *Bots) Announce() {
 			if owner := b.owner(names[i]); owner != e.owner {
 				// the owner's account record changed since the bot was
 				// checked: no link until Bot checks it again
-				b.announce(names[i], nil, "")
+				b.announce(names[i], noLink)
 			} else {
 				a := e.agent
-				b.announce(names[i], &a, owner)
+				b.announce(names[i], botLink{&a, owner})
 			}
 		}
 		e.mu.Unlock()
@@ -128,8 +137,17 @@ func (b *Bots) AnnounceFound(ctx context.Context) {
 	}
 }
 
+// ownerToFind is the owner of a name the find pass may look up, "" for none: a name that can
+// have no bot is looked up nowhere, not even its owner (#390).
+func (b *Bots) ownerToFind(name string) string {
+	if !b.CanHave(name) {
+		return ""
+	}
+	return b.owner(name)
+}
+
 func (b *Bots) announceFound(ctx context.Context, name string) {
-	owner := b.owner(name)
+	owner := b.ownerToFind(name)
 	if owner == "" {
 		return
 	}
@@ -144,10 +162,10 @@ func (b *Bots) announceFound(ctx context.Context, name string) {
 		return
 	}
 	if bot.OwnerID != owner {
-		b.announce(name, nil, "")
+		b.announce(name, noLink)
 		return
 	}
-	b.announce(name, a, owner)
+	b.announce(name, botLink{a, owner})
 }
 
 // RunRecords announces at once and then every interval until ctx ends.

@@ -126,6 +126,75 @@ def test_a_done_closes_the_task_whatever_the_form_of_its_root(root):
         assert (row["task"], row["status"]) == (root, "done"), who
 
 
+BOT = "c" * 26  # the bridge's bot of agent-leit: its copies' author in Mattermost
+COPY = {"props": {"x_nats_id": "n1:dev:26077"}}
+
+
+@pytest.fixture
+def bridge_bot():
+    """The roster names cb-leit as agent-leit's bot (lease._rows, note_agents), prefix cb-."""
+    tasks.note_agents({"cb-leit": "agent-leit", "agent-leit": "agent-leit", "agent-a": "agent-a"}, ["cb-"])
+    yield {**NAMES, BOT: "cb-leit"}
+    tasks.note_agents({})
+
+
+def _copied_task(**extra):
+    return P("9ogkjye4wbrjubjpfu6ad8te6a", BOT, "\U0001F451 `TASK` · #1192 · @agent-a", at=0, **{**COPY, **extra})
+
+
+def test_a_done_over_nats_closes_the_task_its_bridge_copy_lists(bridge_bot):
+    """RT-6.14 step 3, #1104: a task older than the session is read back as the bridge's copy (a
+    Mattermost id by the agent's bot, props naming its NATS post); the root author's own DONE over
+    NATS names the NATS root and closes it. With the NATS original in the read, the original is
+    the one task."""
+    posts = [_copied_task(),
+             P("n1:dev:26079", A, "`ACK` · on it", root="n1:dev:26077", at=1),
+             P("n1:dev:27003", LEIT, "`DONE` · merged", root="n1:dev:26077", at=2)]
+    [row] = tasks.build(posts, bridge_bot, now_ms=NOW)
+    assert (row["task"], row["by"], row["agent"], row["status"]) == (
+        "9ogkjye4wbrjubjpfu6ad8te6a", "agent-leit", "agent-a", "done")
+    posts.insert(0, P("n1:dev:26077", LEIT, "\U0001F451 `TASK` · #1192 · @agent-a", at=0))
+    [row] = tasks.build(posts, bridge_bot, now_ms=NOW)
+    assert (row["task"], row["status"]) == ("n1:dev:26077", "done")
+
+
+@pytest.mark.parametrize("forged", [
+    ("a later TASK by another agent", lambda: P("forged", B, "`TASK` · mine now", at=1, **COPY)),
+    ("a root that is no TASK", lambda: P("forged", B, "just a note", at=1, **COPY)),
+    ("a person's TASK", lambda: P("forged", HUMAN, "`TASK` · mine now", at=1, **COPY)),
+])
+def test_a_root_that_only_claims_the_nats_post_takes_no_thread(bridge_bot, forged):
+    """RT-6.14 step 3, the review of #1240: a later root naming the same NATS post, one that is no
+    task, or a person's, takes neither the thread nor its DONE: the oldest agent copy keeps it."""
+    _name, make = forged
+    posts = [_copied_task(), make(),
+             P("n1:dev:26079", A, "`ACK` · on it", root="n1:dev:26077", at=2),
+             P("n1:dev:27003", LEIT, "`DONE` · merged", root="n1:dev:26077", at=3)]
+    rows = {r["task"]: r for r in tasks.build(posts, bridge_bot, now_ms=NOW)}
+    assert rows["9ogkjye4wbrjubjpfu6ad8te6a"]["status"] == "done"
+    assert rows.get("forged", {}).get("status", "open") == "open" and "agent" not in rows.get("forged", {})
+
+
+def test_an_untrusted_copy_is_no_task_and_takes_no_thread(bridge_bot):
+    """RT-6.14 step 3, RT-6.16: a copied root in `untrusted` is no task, so its thread moves none."""
+    posts = [_copied_task(), P("n1:dev:27003", LEIT, "`DONE`", root="n1:dev:26077", at=1)]
+    assert tasks.build(posts, bridge_bot, now_ms=NOW, untrusted={"9ogkjye4wbrjubjpfu6ad8te6a"}) == []
+
+
+def test_a_word_after_the_done_reopens_nothing():
+    """RT-6.14 step 3, #1104: the assignee's ACK "nothing open from my side" after the starter's
+    DONE left the task `active`; a closed task stays closed, a CANCEL still drops it."""
+    posts = [P("t", LEIT, "TASK · x · @agent-a", at=0),
+             P("1", A, "`ACK`", root="t", at=1),
+             P("2", LEIT, "`DONE` · merged", root="t", at=2),
+             P("3", A, "`ACK` · nothing open from my side", root="t", at=3),
+             P("4", A, "`PROGRESS` · still here", root="t", at=4)]
+    [row] = tasks.build(posts, NAMES, now_ms=NOW)
+    assert row["status"] == "done"
+    posts.append(P("5", LEIT, "`CANCEL`", root="t", at=5))
+    assert tasks.build(posts, NAMES, now_ms=NOW) == []
+
+
 def test_the_mention_follows_the_registrar_prefix(monkeypatch):
     """RT-6.14 step 3, arc42 §7.1: with prefix bot- a @bot-… mention names the
     assignee, so another agent's ACK does not take the task."""
@@ -462,10 +531,10 @@ _SKILL = Path(server.__file__).resolve().parents[3] / "skills" / "choirbus"
 # Per-load budgets, about 10 % over the 0.57.0 size (in brackets): SKILL.md is
 # the core every agent loads; the files next to it are read only when they apply.
 _SKILL_BUDGET = {
-    "SKILL.md": 24_140,                # + 90: `/choirbus:join rotate` and `choirbus-login.sh` are the human's, never run them (RT-6.34 step 10); + 160: `/choirbus:leave`, hand over, BYE, session_end (RT-6.59); + 60: always name `capabilities`, an `ACK` to a `TASK` sets the task (RT-6.14 step 1); + 70: `agent_joined`, a new agent without a task wakes the 👑, give it a TASK (RT-6.6 step 15); + 30 (net): a post naming an agent is that agent's, read, don't answer (RT-6.6 step 5); + 40: `user-invocable: false`, the menu offers the commands (RT-6.58); + 80: an `unsigned` answer keeps its ask open, tell the person its `unsigned_hint` (RT-6.52, #1153); + 570: the ask's class (`ask_class`, `action`, `object`, `scope`), the server lifts and never lowers it, and only a signed answer approves `effect` or `host` where keys are pinned (RT-6.11, RT-6.56, ADR-021, #1108); + 270: an event marked `followed` is a task in the human's name by their signed follow of that home's crown, questions and approvals still go to the human, and `bus_info.follow` (RT-6.54, ADR-030 part D); + 120: a human's plain post the 👑's circle lacks wakes the first agent whose circle has them, `for_circle` (RT-6.53 step 6, ADR-030 part B); + 120: a 👑 of another owner is a foreign holder, its TASKs foreign, no question to it (RT-6.53, ADR-030 part A); + 1,040 (net): the diagnosis for a session without bus tools or a server that does not answer, and no line about a bot token or the sandbox marker any more (RT-6.18); + 140: `catching_up` after a start with a large backlog (RT-6.2 step 1); + 100: the turn end asks for an IDLE rarely, 30 min (RT-6.2 step 2, #869); −  330: the crown holder's election, receipt timings, for_crown and status lines moved to coordinator.md (#806, text only); + 350: a refusal by auto mode is told to the human with an ask, never retried or worked around (RT-6.13, #650); + 40: a join URL, never set by the agent (RT-6.51, ADR-028); + 20: `tls-only` too, never proposed (RT-6.48 step 19, ADR-028); + 140: announce again for a new task, capabilities or an unreported model switch, a reply in the HELLO thread (#688); + 90: a waiting login's link and code shown in the reply when the human cannot see the machine (#670, RT-6.34); + 107: an answer from the operator console is the same reaction with `via: console` (RT-6.11 step 8, #285, merged after #620); + 57: nor an edit of `extraKnownMarketplaces` or `enabledPlugins` for the bus (RISK-33, the Fable read of #620); + 56: no `/plugin` or `claude plugin` for the bus, not even proposed, beside the release line (RT-6.30, RT-6.48 step 15); + 130: a waiting login's link and code are never posted, only the human runs /choirbus:login (#511, RT-6.34); + 230: with CB_SETTINGS_URL, off the bus by a fingerprint: never propose a change to CB_SETTINGS_FINGERPRINT or copy the computed value, tell the human (RT-6.48 step 10); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1); + 150: a move of the crown is told, the line never acted on (ADR-007 amendment 2 point 2, RT-6.6 step 11); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
+    "SKILL.md": 24_790,                # + 67: `crown_ctx` next to `crown_moved` (RT-6.6 step 16); + 130: after /clear the agent keeps its name, crown and HELLO thread, the server names its open TASKs (RT-6.60); + 160: `@crown-<home>` names whoever wears the crown when the post is sent (RT-6.6 step 5, 0.131.0); + 140: not announced 2 min after the bus came up, the server posts a `pending` HELLO and announce replies in it (RT-6.14 step 12); + 90: `/choirbus:join rotate` and `choirbus-login.sh` are the human's, never run them (RT-6.34 step 10); + 160: `/choirbus:leave`, hand over, BYE, session_end (RT-6.59); + 60: always name `capabilities`, an `ACK` to a `TASK` sets the task (RT-6.14 step 1); + 70: `agent_joined`, a new agent without a task wakes the 👑, give it a TASK (RT-6.6 step 15); + 30 (net): a post naming an agent is that agent's, read, don't answer (RT-6.6 step 5); + 40: `user-invocable: false`, the menu offers the commands (RT-6.58); + 80: an `unsigned` answer keeps its ask open, tell the person its `unsigned_hint` (RT-6.52, #1153); + 95: an unsigned answer: not again where the bridge's link already stands in the thread (RT-6.11 step 11, #1265); + 570: the ask's class (`ask_class`, `action`, `object`, `scope`), the server lifts and never lowers it, and only a signed answer approves `effect` or `host` where keys are pinned (RT-6.11, RT-6.56, ADR-021, #1108); + 270: an event marked `followed` is a task in the human's name by their signed follow of that home's crown, questions and approvals still go to the human, and `bus_info.follow` (RT-6.54, ADR-030 part D); + 120: a human's plain post the 👑's circle lacks wakes the first agent whose circle has them, `for_circle` (RT-6.53 step 6, ADR-030 part B); + 120: a 👑 of another owner is a foreign holder, its TASKs foreign, no question to it (RT-6.53, ADR-030 part A); + 1,040 (net): the diagnosis for a session without bus tools or a server that does not answer, and no line about a bot token or the sandbox marker any more (RT-6.18); + 140: `catching_up` after a start with a large backlog (RT-6.2 step 1); + 100: the turn end asks for an IDLE rarely, 30 min (RT-6.2 step 2, #869); −  330: the crown holder's election, receipt timings, for_crown and status lines moved to coordinator.md (#806, text only); + 350: a refusal by auto mode is told to the human with an ask, never retried or worked around (RT-6.13, #650); + 40: a join URL, never set by the agent (RT-6.51, ADR-028); + 20: `tls-only` too, never proposed (RT-6.48 step 19, ADR-028); + 140: announce again for a new task, capabilities or an unreported model switch, a reply in the HELLO thread (#688); + 90: a waiting login's link and code shown in the reply when the human cannot see the machine (#670, RT-6.34); + 107: an answer from the operator console is the same reaction with `via: console` (RT-6.11 step 8, #285, merged after #620); + 57: nor an edit of `extraKnownMarketplaces` or `enabledPlugins` for the bus (RISK-33, the Fable read of #620); + 56: no `/plugin` or `claude plugin` for the bus, not even proposed, beside the release line (RT-6.30, RT-6.48 step 15); + 130: a waiting login's link and code are never posted, only the human runs /choirbus:login (#511, RT-6.34); + 230: with CB_SETTINGS_URL, off the bus by a fingerprint: never propose a change to CB_SETTINGS_FINGERPRINT or copy the computed value, tell the human (RT-6.48 step 10); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1); + 150: a move of the crown is told, the line never acted on (ADR-007 amendment 2 point 2, RT-6.6 step 11); + 100: OpenCode and pi shell scripts exit 3, no binary attachment there (RT-6.17 step 2, #469, #474); + 250: a DM without a bot goes over NATS or through the bridge, an offline one waits, a replayed one is checked (RT-6.47, #460); + 120 (#429): a foreign agent's `owner` is `unknown` with an `owner_reason` (RT-6.41 step 4), the old 19_680 below; + 20 (#474): `attach`'s `path` takes a plain name in the outbox; + 20 (#474, the delta read): the copy into the outbox taught;                # + 120: what a post with files over NATS answers (RT-6.33 step 5, #411); + 120: a `replayed` item: read its thread first (RT-6.42 step 12); + 140: a "Bus warning" line is the human's, no task (RT-6.34); + 40: the old corral host hooks named instead of a host-held token, and the sandbox decides (RT-6.18 step 15); + 80: a reply in an agent's thread wakes only it (RT-6.6 step 5, #207); (16726) was 22,144 before the runtime split; + RT-6.26, + go / no-go (RT-6.11), + 100: no BLOCKED on a human (RT-6.11), + 120: end the turn after an ask (RT-6.11), + 80: only_human (RT-6.25), + 160: the fields of ask_human (RT-6.11), + 120: the 👑's receipts (RT-6.12 step 7), + 80: `debug` grants nothing (RT-6.31), + 60: which fields the floor reads (RT-6.25 step 1), + 90: for_crown (RT-6.6 step 5), + 80: never answer only in the terminal (RT-6.2 step 2), + 220: how to attach a file, headless and offline (RT-6.33), + 180: never self-register in a corral sandbox (RT-6.18), + 310: one terminal sentence once the result is on the bus (RT-6.2 step 2) and the skill back after a compaction (RT-6.7), + 30: people see a NATS home only via a bridge (RT-6.36 step 6), + 30: a `not_approver` yes approves nothing (RT-6.42 step 9), + 120: one OpenCode session per process under corral (RT-6.20 step 1)
     "runtime-claude-code.md": 5_300,    # (4417) + 300: the PermissionDenied hook and the turn-end check (RT-6.13, #650) + 150: the hooks hand a cloud session the login line (#670, RT-6.34)
     "runtime-no-hooks.md": 3_160,       # (2381) + 60: the IDLE rule for agents without turn hooks (RT-6.2 step 2, #869); + 180: show the login link and code where the human sees only the replies (#670, RT-6.34); + 160: no ⏳ without turn hooks (RT-6.6 step 10); + 160: Vibe named, its 50 s per wait_for_events call and polling after ask_human (#532)
-    "channels.md": 2_520,               # RT-6.22: home, guests, lobby; + 320: coordinating several homes (step 8, 0.130.0)
+    "channels.md": 2_730,               # RT-6.22: home, guests, lobby; + 320: coordinating several homes (step 8, 0.130.0); + 210: `joined as guest` and `left`, the server's, wake nobody (step 9, 0.131.0)
 }
 
 
@@ -514,7 +583,7 @@ def test_static_budget():
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
     # + 220: a paused goal and its why, named in the hourly check (#785)
-    assert len((skill / "coordinator.md").read_text()) <= 11_550  # + 35: several homes point to channels.md (RT-6.22 step 8, 0.130.0); + 210: a new agent without a task wakes the holder, a TASK in that turn (RT-6.6 step 15); + 70: after a forward the thread is the agent's (RT-6.6 step 5, 0.130.0); + 140: a for_crown post naming an agent (`@cb-…` too) is its, a 💤 agent's thread the holder's (RT-6.6 step 5); + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    assert len((skill / "coordinator.md").read_text()) <= 11_592  # + 42: crown_ctx names the candidate to hand over to (RT-6.6 step 16); + 35: several homes point to channels.md (RT-6.22 step 8, 0.130.0); + 210: a new agent without a task wakes the holder, a TASK in that turn (RT-6.6 step 15); + 70: after a forward the thread is the agent's (RT-6.6 step 5, 0.130.0); + 140: a for_crown post naming an agent (`@cb-…` too) is its, a 💤 agent's thread the holder's (RT-6.6 step 5); + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -545,10 +614,13 @@ _INSTRUCTION_BUDGET = {
     # + 80 each, RT-6.54: an event marked followed is a task by the human's signed follow, never approval.
     # + 70 each, RT-6.52 (#1153): an unsigned answer approves nothing, but keeps its ask open: tell the person its unsigned_hint.
     # + 100 each, RT-6.34 step 10 (#1222): /choirbus:join rotate and choirbus-login.sh are the human's, never run them.
-    "self-registering": (3230, 3580, 3730),   # (1860, 2128, 2267)
+    # + 70 each, RT-6.6 step 5 (0.131.0): @crown-<home> in a post names whoever wears the crown when it is sent.
+    # + 80 each, RT-6.11 step 11 (#1265): an unsigned answer: not again where the bridge's link already stands in the thread.
+    "self-registering": (3380, 3730, 3870),   # (1860, 2128, 2267)
     # + 60 (sandbox), RT-6.53 step 6: for_circle, a person of your circle posted in your home: yours.
     # + 50 each, RT-6.6 step 5 (0.130.0): a for_crown or for_circle post naming an agent is its: read, don't answer.
-    "sandbox": (3230, 3570, 3710),            # session_start refuses inside, RT-6.18
+    # + 70 each, RT-6.6 step 5 (0.131.0): @crown-<home> in a post names whoever wears the crown when it is sent.
+    "sandbox": (3380, 3730, 3870),            # session_start refuses inside, RT-6.18
 }
 
 
@@ -714,7 +786,24 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1222 review (RT-6.34 step 10): the instructions and SKILL.md say rotate and choirbus-login.sh are the human's.
 # RT-6.14 step 1 (0.130.0): the card kept current: announce's docstring and hint, SKILL.md step 2, the card reminder.
 # #1222 merged with release/0.130.0 after #1217 and #1227: both texts.
-_MODEL_TEXT_SHA256 = "23c5974893c236a1bab0cc5792e3980098753dda8a122cb8750f46ac9a9815ce"
+# RT-6.34 step 10 (0.131.0): hooks.json says rotate needs the one-time nonce the prompt hook writes for the typed command.
+# #1231 merged with dev after #1233 and #1234: both texts.
+# #1231 review: the instructions name hooks/join-command.sh among the scripts never to run.
+# RT-6.14 step 12, RT-6.22 step 9 (0.131.0): SKILL.md step 2 names the auto-HELLO; channels.md the guest lines.
+# #1231 merged with dev after #1241: both texts.
+# RT-6.6 step 5 (0.131.0): `@crown-<home>` in SKILL.md and the instructions; a foreign crown stays a request (crown_alias names crown_is).
+# #1231 merged with dev after #1243: both texts.
+# RT-6.60 (0.131.0): SKILL.md's line on /clear; the hidden tool rebind_session's one-line docstring.
+# #1232 merged with dev after #1231 and #1243: both texts.
+# #454 part 2 (0.131.0): coordinator.md, SKILL.md and wait_for_events name `crown_ctx` (RT-6.6 step 16).
+# #1130 (0.131.0): runtime-claude-code.md no longer names CB_MM_CHANNEL_ID (read by nothing).
+# #1130 merged with dev after #1232: both texts.
+# #454 part 2 merged with dev after #1130: both texts.
+# #1260 (0.131.0): hooks.json names the followed approval; the plugins' join lines show a waiting approval first.
+# #1265 (0.131.0): UNSIGNED_HINT, the instructions and SKILL.md: not again where the bridge's link already stands (RT-6.11 step 11).
+# ADR-040 (0.131.0): the tool `join`'s docstring and commands/join.md (call it when the hook offers the dialog).
+# #1313 (0.131.0): commands/me.md, roster.md and status.md point to jq, /choirbus:join and /mcp, no script.
+_MODEL_TEXT_SHA256 = "026cb1754c138e72d690fb9c70b77fcbebab95dd52144fe80ea0ddc1c6f4058d"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
@@ -1155,3 +1244,19 @@ async def test_a_wrong_argument_is_no_crash(caplog):
         await srv.mcp.call_tool("post_message", {})
     assert not isinstance(err.value, UnexpectedToolError), type(err.value)
     assert "message" in str(err.value) and "Field required" in str(err.value), str(err.value)
+
+
+def test_a_held_ask_stays_open_whatever_the_chat_shows():
+    """#1293, RT-6.52: a 👍 on an approval its own host keeps open (asks.held: unsigned on a
+    pinned host, never noted as the answer) closes nothing; a ✅ by its asker still does."""
+    yes = {"emoji_name": "+1", "user_id": HUMAN}
+    posts = [P("q1", A, "\U0001F64B @dembaca — **Merge #44?**", at=0, metadata={"reactions": [yes]})]
+    assert tasks.open_asks(posts, NAMES) == []
+    assert [a["ask"] for a in tasks.open_asks(posts, NAMES, held={"q1": True})] == ["q1"]
+    done = [P("q1", A, "\U0001F64B @dembaca — **Merge #44?**", at=0,
+              metadata={"reactions": [yes, {"emoji_name": "white_check_mark", "user_id": A}]})]
+    assert tasks.open_asks(done, NAMES, held={"q1": True}) == []
+    no = [P("q1", A, "\U0001F64B @dembaca — **Merge #44?**", at=0,
+            metadata={"reactions": [{"emoji_name": "-1", "user_id": HUMAN}]})]
+    assert tasks.open_asks(no, NAMES, held={"q1": True}) == []  # a plain refusal needs no signature
+    assert [a["ask"] for a in tasks.open_asks(no, NAMES, held={"q1": False})] == ["q1"]  # 👎 picks an alternative

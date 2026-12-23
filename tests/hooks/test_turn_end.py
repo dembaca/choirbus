@@ -8,12 +8,11 @@ import os
 import subprocess
 import time
 
-from conftest import CHANNEL, ME, PROJECT, ROOT, TEAM, hook_api, presence_of
+from conftest import CHANNEL, IN_PROJECT, ME, PROJECT, ROOT, TEAM, hook_api, presence_of
 from choirbus import hookapi, login as login_mod
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
-IN_PROJECT = {"CB_MM_PROJECT_CHANNEL_ID": PROJECT}
 
 
 def turn_state(run) -> dict[str, int]:
@@ -769,7 +768,7 @@ def test_stopped_listener_ends_cleanly(mm, run, tmp_path):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path),
            "XDG_STATE_HOME": str(tmp_path / "state"), "CB_MM_CHAT_URL": mm.url,
            "CB_MM_BOT_TOKEN": "bot-token-for-tests", "CB_MM_BOT_USER_ID": ME, "CB_MM_TEAM_ID": TEAM,
-           "CB_MM_CHANNEL_ID": CHANNEL, "CB_LISTEN_POLL_SEC": "1", **IN_PROJECT}
+           "CB_LISTEN_POLL_SEC": "1", **IN_PROJECT}
     with hook_api(env) as bus:
         p = subprocess.Popen(["bash", str(ROOT / LISTEN), "--until", str(int(time.time()) + 30)],
                              env=env | bus, stdout=subprocess.PIPE, text=True)
@@ -814,7 +813,7 @@ def test_listening_status_expires_with_window(mm, run):
 
 def test_bus_unreachable_never_blocks(run):
     """RT-6.4: Mattermost unreachable → every hook exits 0."""
-    dead = {"CB_MM_CHAT_URL": "http://127.0.0.1:9", "CB_MM_PROJECT_CHANNEL_ID": PROJECT}
+    dead = {"CB_MM_CHAT_URL": "http://127.0.0.1:9", **IN_PROJECT}
     assert run(STOP, **dead).passed
     assert run(PROMPT, **dead).code == 0
 
@@ -1044,6 +1043,12 @@ class WaitingLogin:
 
     def pending_line(self) -> tuple[str, str, int] | None:
         return None if self.shown_calls else (self.link, self.code, 600)
+
+    def other_waiting(self) -> int:  # #1260: no other session's approval here
+        return 0
+
+    def browser_opened(self) -> bool | None:
+        return None
 
     def shown(self) -> None:
         self.shown_calls += 1

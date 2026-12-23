@@ -1,6 +1,7 @@
 import { Fragment } from "react"
 import type { Report } from "../api/types"
 import "./Stats.css"
+import { cap } from "./text"
 
 const field = (report: Report | undefined, label: string): number | null =>
   report?.fields.find((f) => f.label === label)?.value ?? null
@@ -18,9 +19,9 @@ export function WaitHistogram({ now, before }: { now: Report; before?: Report })
   const buckets = now.fields.filter((f) => f.label.startsWith(WAIT_PREFIX))
   if (buckets.length === 0) return null
   const rows = buckets.map((f) => ({
-    label: f.label.slice(WAIT_PREFIX.length), v: f.value, b: field(before, f.label),
+    label: cap(f.label.slice(WAIT_PREFIX.length)), v: f.value, b: field(before, f.label),
   }))
-  const open = { label: "still open at the part's end", v: field(now, "still open at the part's end"), b: field(before, "still open at the part's end") }
+  const open = { label: "Still open at the part's end", v: field(now, "still open at the part's end"), b: field(before, "still open at the part's end") }
   const max = Math.max(0, ...[...rows, open].flatMap((r) => [r.v ?? 0, r.b ?? 0]))
   const w = (n: number | null) => n === null || max === 0 ? 0 : (n / max) * 100
   const none = rows.every((r) => r.v === null)

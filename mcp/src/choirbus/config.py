@@ -121,6 +121,7 @@ RENAMED: dict[str, tuple[str, ...]] = {
     "CB_BUS_MAX_TIME": ("MM_BUS_MAX_TIME",),
     "CB_BUS_UPLOAD": ("MM_BUS_UPLOAD",),
     "CB_HOOK_SESSION_ID": (),  # a hook input's session id, beside CLAUDE_CODE_SESSION_ID (RT-6.57)
+    "CB_LOGIN_ROTATE_NONCE": (),  # the prompt hook's one-time nonce for the typed /choirbus:join rotate (RT-6.34 step 10)
     "CB_LISTEN_POLL_SEC": ("MM_LISTEN_POLL_SEC",),
     "CB_MM_TEAM_ID": ("MM_TEAM_ID",),
     # Keys in the session files.
@@ -178,6 +179,7 @@ OTHER = frozenset({
     "CB_AGENT_BUS_ROOT", "CB_NATS_SERVER", "CB_PLANB_TEST", "CB_SESSION_NONCE", "CB_COPIED_FROM", "CB_STATE_KEY",
     "CB_AGENT_ALIAS",  # #413: the endpoint file's readable name, written under both names
     "CB_AGENT_PROJECT",  # #413 (ADR-018): the hello's project word, the human's way out
+    "CB_NATS_EXTERNAL_URL",  # #1280: only served by a console, never read from the environment
     "CB_TIE", "CB_WORKSPACE_KEY", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
     "CB_AUTO_FILE", "CB_AUTO_LOG", "CB_CREDS_FROM_FD", "CB_CROWN", "CB_CROWN_UNTIL",
     "CB_HOLD_FILE",
@@ -185,7 +187,7 @@ OTHER = frozenset({
     "CB_HOOK_INPUT", "CB_INBOX", "CB_LISTENING",
     "CB_SIGNOFF", "CB_UPDATE",
     # the status line's symbols (RT-6.10 step 3, cli/choirbus-symbols.sh)
-    "CB_AGENTS", "CB_ARROW", "CB_ASK_HAND", "CB_DOT_CONNECTING", "CB_DOT_OFF", "CB_DOT_ON", "CB_LAST_POST", "CB_MAIL",
+    "CB_AGENTS", "CB_ARROW", "CB_ASK_HAND", "CB_DOT_CONNECTING", "CB_DOT_OFF", "CB_DOT_ON", "CB_KEY", "CB_LAST_POST", "CB_MAIL",
 })
 
 
@@ -310,7 +312,11 @@ HOOK_WRITTEN = frozenset({
 # CB_ENV_UNREAD in cli/choirbus-lib.sh is the same set; a test holds both to it.
 # CB_MM_TEAM_ID and CB_MM_BOT_TOKEN_FD joined them in 0.125.0 (#828): the bot, its team and its
 # token file descriptor went with ADR-032 (0.118.0), and nothing reads either name.
-UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD"})
+# CB_MM_CHANNEL_ID and CB_MM_PROJECT_CHANNEL_ID joined them in 0.131.0 (#1130): the host knows
+# its home, the lobby and the guests by name and the login service's channel record, never by a
+# Mattermost id.
+UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD",
+                    "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID"})
 
 
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:

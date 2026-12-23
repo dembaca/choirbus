@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
@@ -160,9 +160,10 @@ def build(
 
     tasks: dict[str, dict[str, Any]] = {}
     last_assignments = 0
+    copies = _copies(order, who)
     for p in order:
         kind = p.kind
-        if p.root_id:
+        if p.root_id or p.id in copies:
             continue
         if kind == "ASSIGNMENTS":
             last_assignments = p.create_at
@@ -177,9 +178,7 @@ def build(
                 "followed": followed.get(p.id),
                 "_candidates": [a for a in dict.fromkeys(map(agent_of, mentions(msg))) if a != who(p)],
             }
-    for p in order:
-        if p.root_id in tasks:
-            _apply(tasks[p.root_id], p, who(p), coordinators)
+    _follow(tasks, order, _aliases(order, tasks, who), who, coordinators)
 
     out = []
     for t in tasks.values():
@@ -193,6 +192,59 @@ def build(
         row["at"] = _when(t["updated"])
         out.append(row)
     return sorted(out, key=lambda r: tasks[r["task"]]["updated"])
+
+
+def _follow(tasks: dict[str, dict[str, Any]], order: Sequence[Post], alias: Mapping[str, str],
+            who: Callable[[Post], str], coordinators: Collection[str]) -> None:
+    """Move each task by the replies in its thread, a reply over NATS to a copied root's NATS
+    post included (`_aliases`). A closed task stays closed: a word after the DONE (the
+    assignee's ACK that nothing is open) reopens nothing, only a CANCEL still drops it (#1104)."""
+    for p in order:
+        t = tasks.get(alias.get(p.root_id, p.root_id))
+        if t is not None and _moves(t, p):
+            _apply(t, p, who(p), coordinators)
+
+
+def _moves(t: Mapping[str, Any], p: Post) -> bool:
+    """Whether reply `p` may move task `t`: an open one by any word, a done one only by a close."""
+    return t["status"] != "done" or p.kind in _CLOSERS
+
+
+def _nats_id(p: Post) -> str:
+    """The NATS post a bridge's copy mirrors (`mirrored`), else ""."""
+    return str(p.props.get(a2a.user_prefix() + ids.MIRROR_PROP, "")) if mirrored(p) else ""
+
+
+def _agents_copy(p: Post, who: Callable[[Post], str]) -> str:
+    """The NATS post a root mirrors when it is the bridge's copy of a bus agent's post: the props
+    name one and its author is an agent's name (the bridge's bot of it, `is_agent_name`); else "".
+    A person's post that only claims to be a copy is no copy here (#1104 review)."""
+    nats = "" if p.root_id else _nats_id(p)
+    return nats if nats and is_agent_name(who(p).lower()) else ""
+
+
+def _copies(order: Sequence[Post], who: Callable[[Post], str]) -> set[str]:
+    """The roots that are an agent's copy of a NATS post the read holds too: the original is
+    the task, the copy none (#1104, RT-6.14 step 3)."""
+    have = {p.id for p in order}
+    return {p.id for p in order if _agents_copy(p, who) in have}
+
+
+def _aliases(order: Sequence[Post], tasks: dict[str, dict[str, Any]],
+             who: Callable[[Post], str]) -> dict[str, str]:
+    """A task whose root is an agent's copy of a NATS post the read lacks (a task older than the
+    session, read back from Mattermost) stands for that NATS post: its NATS id -> the copy's id,
+    so a reply over NATS, which names the NATS root, moves it (#1104, RT-6.14 step 3). Only roots
+    that are tasks, and the oldest copy of one NATS post: a later root naming the same post takes
+    nothing. Its author is the bridge's bot: the task's `by` is the agent's NATS name
+    (`agent_of`), so the root's author's own DONE over NATS closes it."""
+    alias: dict[str, str] = {}
+    for p in order:
+        nats = _agents_copy(p, who) if p.id in tasks else ""
+        if nats and nats not in alias:
+            alias[nats] = p.id
+            tasks[p.id]["by"] = agent_of(tasks[p.id]["by"])
+    return alias
 
 
 # Bus status → A2A TaskState (a2a.WORDS, read the other way round).
@@ -248,6 +300,17 @@ def answering(reactions: Collection[Reaction], names: Mapping[str, str],
     return [r for r in reactions if asks.is_answer(r.emoji_name)
             and ("reaction", r.post_id, r.emoji_name, r.user_id) not in unapproved
             and ((bool(human) and names.get(r.user_id, "").lower() == human) or r.user_id in trusted)]
+
+
+# No ask held open (asks.held_asks): the default of open_asks.
+NO_HELD: Mapping[str, bool] = MappingProxyType({})
+
+
+def said_no(reactions: Collection[Reaction], names: Mapping[str, str], human: str,
+            trusted: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = ()) -> bool:
+    """A 👎 among the reactions that answer the ask (answering): a refusal, which needs no
+    signature where the ask's answers make it a plain one (#1293, ADR-021 point 4)."""
+    return any(asks.answer_of(r.emoji_name) == "no" for r in answering(reactions, names, human, trusted, unapproved))
 
 
 def ask_answered(ask: Post, thread: Collection[Post],
@@ -319,23 +382,39 @@ def ask_closers(posts: Sequence[Post]) -> set[str]:
 
 def _closed(p: Post, order: Sequence[Post], names: Mapping[str, str], human: str, question: bool,
             trusted: Collection[str], foreign: Collection[str],
-            unapproved: Collection[tuple[str, ...]]) -> bool:
-    """An ask that waits no more: answered by its human or a trusted one (ask_answered),
+            unapproved: Collection[tuple[str, ...]], held: Mapping[str, bool]) -> bool:
+    """An ask that waits no more: answered by its human or a trusted one (ask_answered; one in
+    `held`, #1293, whose host counted no answer, only by a plain 👎: a 👍 there may be unsigned),
     closed by a peer's or its asker's ✅ (resolved), or, a question to the 👑, answered by a
     trusted human's reply in its thread."""
-    return (ask_answered(p, order, p.reactions, names, human, trusted, unapproved)
+    return (_answered_in_chat(p, order, names, human, trusted, unapproved, held)
             or resolved(p.reactions, names, foreign, asker=p.user_id)
-            or (question and any(q.thread == p.id and q.create_at > p.create_at
-                                 and not q.delete_at and q.user_id in trusted for q in order)))
+            or (question and _replied(p, order, trusted)))
+
+
+def _answered_in_chat(p: Post, order: Sequence[Post], names: Mapping[str, str], human: str,
+                      trusted: Collection[str], unapproved: Collection[tuple[str, ...]],
+                      held: Mapping[str, bool]) -> bool:
+    if p.id in held:
+        return held[p.id] and said_no(p.reactions, names, human, trusted, unapproved)
+    return ask_answered(p, order, p.reactions, names, human, trusted, unapproved)
+
+
+def _replied(p: Post, order: Sequence[Post], trusted: Collection[str]) -> bool:
+    """A trusted human's reply in the ask's thread after it."""
+    return any(q.thread == p.id and q.create_at > p.create_at and not q.delete_at and q.user_id in trusted
+               for q in order)
 
 
 def open_asks(posts: Sequence[Post], names: Mapping[str, str],
               trusted: Collection[str] = (), foreign: Collection[str] = (),
-              unapproved: Collection[tuple[str, ...]] = ()) -> list[dict[str, Any]]:
+              unapproved: Collection[tuple[str, ...]] = (),
+              held: Mapping[str, bool] = NO_HELD) -> list[dict[str, Any]]:
     """Asks to humans still waiting: not answered by the human asked or a
     trusted human (ask_answered; an answer in `unapproved`, RT-6.42, answers
-    nothing), and not closed by a peer agent (resolved; a foreign agent's ✅,
-    ids in `foreign`, closes nothing)."""
+    nothing; nor any chat answer to an ask in `held`, which its own host keeps
+    open, #1293, RT-6.52, but for a plain 👎: asks.held_asks), and not closed by a peer agent (resolved; a foreign
+    agent's ✅, ids in `foreign`, closes nothing)."""
     order = _live(posts)
     out = []
     for p in order:
@@ -345,7 +424,7 @@ def open_asks(posts: Sequence[Post], names: Mapping[str, str],
         # ❓ @<agent>: a question to the home's 👑 (RT-6.25), which answers it.
         human = a2a.ask_head(msg)
         question = human is not None and human[0] == "question"
-        if _closed(p, order, names, human[1] if human else "", question, trusted, foreign, unapproved):
+        if _closed(p, order, names, human[1] if human else "", question, trusted, foreign, unapproved, held):
             continue
         row = {"ask": p.id, "by": names.get(p.user_id, ""),
                "human": human[1] if human else None,

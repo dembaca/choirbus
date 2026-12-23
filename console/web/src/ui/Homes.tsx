@@ -3,6 +3,7 @@ import type { AgentCard, AgentsBy, ChatGapWhy, ChatPeopleRow, ConsoleApi, HomeAc
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
 import { OtherHomes } from "./TrustFollow"
+import { useNow } from "./TrustParts"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -77,6 +78,40 @@ function mandateText(m: NonNullable<HomeAgents["mandate"]>): string {
   return `${m.home}${m.until ? ` until ${m.until}` : ""}${m.note ? `, ${m.note}` : ""}`
 }
 
+const DAY_MS = 86_400_000
+
+/** When a mandate ends as the hosts count it (RT-6.26 step 3, `mandate.until_ms`): 7 days after it
+ * was set, or at the start of `until` (UTC), never later than 30 days after it was set; null when
+ * its time cannot be read. */
+export function mandateEnd(m: NonNullable<HomeAgents["mandate"]>): number | null {
+  const at = Date.parse(m.at)
+  if (Number.isNaN(at)) return null
+  if (!m.until) return at + 7 * DAY_MS
+  const day = Date.parse(`${m.until}T00:00:00Z`)
+  return Number.isNaN(day) ? null : Math.min(day, at + 30 * DAY_MS)
+}
+
+/** An ended or ending mandate (#1264): `expired <date>` once it ended, `expires in …` within 24 h,
+ * null while it holds longer. The record stays: it is the person's signed decision, never removed
+ * by a timer, and the hosts ignore it after its end themselves (RT-6.26). */
+export function mandateLook(m: NonNullable<HomeAgents["mandate"]>, now: number): { text: string; tone: "expired" | "soon" } | null {
+  const end = mandateEnd(m)
+  if (end === null) return null
+  const left = end - now
+  if (left <= 0) return { text: `expired ${new Date(end).toISOString().slice(0, 10)}`, tone: "expired" }
+  if (left >= DAY_MS) return null
+  const hours = Math.floor(left / 3_600_000)
+  return { text: `expires in ${hours > 0 ? `${hours} h` : `${Math.max(1, Math.ceil(left / 60_000))} min`}`, tone: "soon" }
+}
+
+/** The mark beside a mandate (#1264): red when it ended, yellow within its last 24 h. `now` is the
+ * page's clock, renewed each minute (`useNow` in HomesPage), so an open page turns it by itself. */
+function MandateMark({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
+  const look = m ? mandateLook(m, now) : null
+  if (look === null) return null
+  return <span className={`homes-mandate homes-mandate--${look.tone}`} role="status">{look.text}</span>
+}
+
 function AskModeSetting({ h, a, d, set, onAct }: SettingProps) {
   const mode = d.mode ?? a?.ask_mode ?? "direct"
   return (
@@ -95,7 +130,17 @@ function AskModeSetting({ h, a, d, set, onAct }: SettingProps) {
   )
 }
 
-function MandateSetting({ h, a, d, set, onAct }: SettingProps) {
+/** The mandate as it stands, with its mark (#1264). */
+function MandateNow({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
+  return (
+    <>
+      <span className="homes-setting__now">Mandate: {m ? `${mandateText(m)} (${setBy(m)})` : "none"}</span>
+      <MandateMark m={m} now={now} />
+    </>
+  )
+}
+
+function MandateSetting({ h, a, d, set, onAct, now }: SettingProps & { now: number }) {
   const typed = d.mHome ?? a?.mandate?.home ?? ""
   const mHome = typed.trim()
   const until = d.until ?? a?.mandate?.until ?? ""
@@ -109,9 +154,7 @@ function MandateSetting({ h, a, d, set, onAct }: SettingProps) {
   }
   return (
     <div className="homes-setting">
-      <span className="homes-setting__now">
-        Mandate: {a?.mandate ? `${mandateText(a.mandate)} (${setBy(a.mandate)})` : "none"}
-      </span>
+      <MandateNow m={a?.mandate} now={now} />
       <div className="homes-field">
         <input type="text" aria-label={`Home whose crown gives tasks in ${h}`} placeholder="home" value={typed}
           aria-invalid={mHome !== "" && !HOME_NAME.test(mHome)} onChange={(e) => { set({ mHome: e.target.value }) }} />
@@ -169,7 +212,7 @@ export function AgentsSection({ home, draft, setDraft, onAct, now = Date.now() }
       <h3 className="homes-add__title">Agents</h3>
       <p className="homes-note">{AGENTS_BIND_TEXT}</p>
       <AskModeSetting {...p} />
-      <MandateSetting {...p} />
+      <MandateSetting {...p} now={now} />
       <DebugSetting {...p} now={now} />
     </section>
   )
@@ -342,10 +385,92 @@ function ChatNote({ chat, names, hide }: { chat?: ChatPeopleRow; names: Record<s
   return <span className={`home-row__note${line.warn ? " home-row__note--warn" : ""}`} role="status">{line.text}</span>
 }
 
+type CellProps = { home: HomeRecord; open: boolean; now: number; onEdit: () => void; onAct: Act }
+
+/** The chat mirror cell: the bound chat with a dot, or "no chat channel", and who is in it. */
+function MirrorCell({ home, names, chat }: { home: HomeRecord; names: Record<string, string>; chat?: ChatPeopleRow }) {
+  return (
+    <div className="home-row__cell">
+      <span className="home-row__label">Chat mirror</span>
+      <span className="home-row__value">
+        <span className={`homes-dot${Object.keys(home.bindings ?? {}).length > 0 ? " homes-dot--on" : ""}`} aria-hidden="true" />
+        {mirrorText(home)}
+      </span>
+      <ChatNote chat={chat} names={names} hide={false} />
+    </div>
+  )
+}
+
+/** Renew and Remove beside an ended mandate (#1264): Renew opens the row's forms (never closes
+ * them), Remove ends the record. */
+function MandateActs({ home, open, now, onEdit, onAct }: CellProps) {
+  const m = home.agents?.mandate
+  if (!m || mandateLook(m, now)?.tone !== "expired") return null
+  return (
+    <span className="home-row__mandate-acts">
+      <button type="button" aria-label={`Renew the mandate of ${home.name}`}
+        onClick={() => { if (!open) onEdit() }}>Renew</button>
+      <button type="button" aria-label={`Remove the mandate of ${home.name}`}
+        onClick={() => { onAct({ act: "agents", home: home.name, mandate: null }) }}>Remove</button>
+    </span>
+  )
+}
+
+function MandateCell(p: CellProps) {
+  const m = p.home.agents?.mandate
+  return (
+    <div className="home-row__cell">
+      <span className="home-row__label">Mandate</span>
+      <span className="home-row__value">{m ? mandateText(m) : "off"}</span>
+      <MandateMark m={m} now={p.now} />
+      <MandateActs {...p} />
+    </div>
+  )
+}
+
+/** The three summary cells of a home that is not retired: chat mirror, ask mode, mandate (an ended
+ * mandate marked, with Renew and Remove, #1264). */
+function SummaryCells({ names, chat, ...p }: CellProps & { names: Record<string, string>; chat?: ChatPeopleRow }) {
+  return (
+    <>
+      <MirrorCell home={p.home} names={names} chat={chat} />
+      <div className="home-row__cell">
+        <span className="home-row__label">Ask mode</span>
+        <span className="home-row__value">{p.home.agents?.ask_mode ?? "not set"}</span>
+      </div>
+      <MandateCell {...p} />
+    </>
+  )
+}
+
+/** A retired home's one cell instead of the summary (#1264): until when it counts against the limit
+ * (`retired.at` plus the login service's term, `retired_term_sec`), else since when it is retired;
+ * it has no chat mirror, ask mode or mandate to show. */
+export function retiredText(home: HomeRecord, termSec?: number): string {
+  const at = home.retired?.at
+  const ms = typeof at === "number" ? at * 1000 : typeof at === "string" ? Date.parse(at) : Number.NaN
+  if (Number.isNaN(ms)) return "yes"
+  if (termSec === undefined) return `since ${new Date(ms).toISOString().slice(0, 10)}`
+  return `counts against your limit until ${new Date(ms + termSec * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`
+}
+
+function RetiredCell({ home, termSec }: { home: HomeRecord; termSec?: number }) {
+  return (
+    <div className="home-row__cell">
+      <span className="home-row__label">Retired</span>
+      <span className="home-row__value">{retiredText(home, termSec)}</span>
+    </div>
+  )
+}
+
 /** One own home as the canvas's compact row: name, state and agents, the three summary cells
  * (chat mirror, ask mode, mandate), Edit and Remove; its forms open below on Edit. No hooks. */
-export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confirm, onAddAgent, children }: {
+export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), children }: {
   home: HomeRecord
+  /** The page's clock for the mandate's mark (#1264); now when left out. */
+  now?: number
+  /** The login service's term for a retired home (`retired_term_sec`, #1264). */
+  retiredTermSec?: number
   names: Record<string, string>
   agents?: number
   /** Whether people are in the home's Mattermost channel (`chat_people`, #1192). */
@@ -363,7 +488,6 @@ export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confir
   const members = (home.members ?? []).map((m) => personName(names, m))
   const count = agentsText(agents)
   const noAgents = noAgentsText(home)
-  const a = home.agents
   return (
     <li className={`home-row${open ? " home-row--open" : ""}`} aria-label={`Home ${h}`}>
       <div className="home-row__main">
@@ -378,22 +502,7 @@ export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confir
             {home.offer && <span>offered to {personName(names, home.offer.to)}</span>}
           </span>
         </div>
-        <div className="home-row__cell">
-          <span className="home-row__label">Chat mirror</span>
-          <span className="home-row__value">
-            <span className={`homes-dot${Object.keys(home.bindings ?? {}).length > 0 ? " homes-dot--on" : ""}`} aria-hidden="true" />
-            {mirrorText(home)}
-          </span>
-          <ChatNote chat={chat} names={names} hide={retired} />
-        </div>
-        <div className="home-row__cell">
-          <span className="home-row__label">Ask mode</span>
-          <span className="home-row__value">{a?.ask_mode ?? "not set"}</span>
-        </div>
-        <div className="home-row__cell">
-          <span className="home-row__label">Mandate</span>
-          <span className="home-row__value">{a?.mandate ? mandateText(a.mandate) : "off"}</span>
-        </div>
+        {retired ? <RetiredCell home={home} termSec={retiredTermSec} /> : <SummaryCells home={home} names={names} chat={chat} open={open} now={now} onEdit={onEdit} onAct={onAct} />}
         {!retired && (
           <div className="home-row__acts">
             {onAddAgent && <button type="button" aria-label={`Add agent to ${h}`} onClick={() => { onAddAgent(h) }}>Add agent</button>}
@@ -425,8 +534,8 @@ export function Inbox({ offered, names, onAct }: { offered: HomeRecord[]; names:
                 <div className="home-row__id">
                   <span className="home__name">{home.name}</span>
                   <span className="home-row__sub">
-                    <span>owner {personName(names, home.owner)}</span>
-                    <span>offered by {home.offer ? personName(names, home.offer.by) : "someone"}</span>
+                    <span>Owner {personName(names, home.owner)}</span>
+                    <span>Offered by {home.offer ? personName(names, home.offer.by) : "someone"}</span>
                   </span>
                 </div>
                 <div className="home-row__acts">
@@ -543,35 +652,6 @@ export function agentCounts(cards: AgentCard[] | undefined): ((home: string) => 
   return (home) => by.get(bare(home)) ?? 0
 }
 
-/** Her own agents that hold a credential now (#927): the readable name (else the credential's name, which
- * is then the one line), home and the time of the last credential, read-only. An empty list says "none signed in now", never "you have none". */
-export function MyAgents({ agents, now = Date.now() }: { agents: MyAgent[] | null; now?: number }) {
-  return (
-    <section className="homes-card" aria-label="Your agents">
-      <div className="homes-card__head">
-        <div className="homes-card__title">
-          <h2>Your agents</h2>
-          <span className="homes-card__sub">signed in now</span>
-        </div>
-      </div>
-      {agents === null ? <p className="homes-note homes-card__body">Loading…</p> : agents.length === 0
-        ? <p className="homes-note homes-card__body">None of your agents is signed in now.</p>
-        : <ul className="homes-list">
-          {agents.map((a) => (
-            <li key={a.name} className="homes-row">
-              <span className="homes-row__name">{a.alias ?? a.name}</span>
-              <span className="homes-row__meta">
-                {a.alias !== undefined && a.alias !== a.name && <span className="homes-note">{a.name}</span>}
-                <span className="homes-note">{a.home === "" ? "no home" : `home ${a.home}`}</span>
-                <span className="homes-note">{a.last_login > 0 ? `last credential ${ago(now - a.last_login * 1000)}` : "last credential unknown"}</span>
-              </span>
-            </li>
-          ))}
-        </ul>}
-    </section>
-  )
-}
-
 /** "3 min ago" for a span in milliseconds; seconds below a minute. */
 export function ago(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
@@ -612,6 +692,30 @@ export function YourHomes({ data, newOpen, onNew, form, children }: {
   )
 }
 
+/** The own homes' rows (#1264): the live ones, then the retired ones folded under "Retired" with
+ * their count, so a home that only counts against the limit does not crowd the list. */
+export function OwnedRows({ data, row }: {
+  data: HomesAnswer | null
+  row: (home: HomeRecord, data: HomesAnswer) => ReactNode
+}) {
+  if (data === null) return null
+  const owned = data.owned
+  const retired = owned.filter((home) => stateOf(home) === "retired")
+  return (
+    <>
+      {owned.filter((home) => stateOf(home) !== "retired").map((home) => row(home, data))}
+      {retired.length > 0 && (
+        <li className="homes-retired" aria-label="Retired homes">
+          <details>
+            <summary>Retired ({retired.length})</summary>
+            <ul className="homes-list">{retired.map((home) => row(home, data))}</ul>
+          </details>
+        </li>
+      )}
+    </>
+  )
+}
+
 /** The Manage page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
  * for the agent count per home. */
 export function Homes({ api, me, cards, onAddAgent, follow }: {
@@ -630,10 +734,10 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   const operator = me.operator !== false
   const [data, setData] = useState<HomesAnswer | null>(null)
   const [mine, setMine] = useState<MyAgent[] | null>(null)
-  const [mineGone, setMineGone] = useState(false) // the login service has no such list yet
   const [error, setError] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [agentsDrafts, setAgentsDrafts] = useState<Record<string, AgentsDraft>>({})
+  const now = useNow(60_000) // the mandates' marks turn by themselves on an open page (#1264)
   const [name, setName] = useState("")
   const [mattermost, setMattermost] = useState(false)
   const [purpose, setPurpose] = useState("")
@@ -649,15 +753,12 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
     }
   }, [api])
   useEffect(() => { if (on) void load() }, [on, load])
-  // her own agents: a person outside the operators' group reads this list (the operators read the
-  // Agents page), and everyone's rows of other people's homes count them (RT-6.54 step 8)
+  // her own agents only feed the counts in the rows of other people's homes (RT-6.54 step 8):
+  // where the list is not there, no count and no banner
   useEffect(() => {
     if (!on) return
-    api.myAgents().then((list) => { if (list === null) setMineGone(true); else setMine(list) }).catch((e: unknown) => {
-      // for an operator the list only feeds the counts (RT-6.54 step 8): no count, no banner
-      if (!operator && !(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
-    })
-  }, [on, operator, api])
+    api.myAgents().then(setMine).catch(() => {})
+  }, [on, api])
 
   const act = useCallback((body: HomeAct) => {
     setError(null)
@@ -699,22 +800,21 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
-            {data?.owned.map((home) => (
-              <HomeRow key={home.name} home={home} names={data.names} agents={count?.(home.name)} chat={data.chat_people?.[home.name]}
+            <OwnedRows data={data} row={(home, d) => (
+              <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} chat={d.chat_people?.[home.name]}
                 open={editing === home.name} onEdit={() => { setEditing(editing === home.name ? null : home.name) }}
-                onAct={act} confirm={confirm} onAddAgent={onAddAgent}>
+                onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}>
                 <PurposeSetting home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
                 <HomeActions home={home} draft={drafts[home.name] ?? EMPTY} onAct={act}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }} />
-                <AgentsSection home={home} names={data.names} draft={agentsDrafts[home.name]} onAct={act}
+                <AgentsSection home={home} names={d.names} draft={agentsDrafts[home.name]} onAct={act} now={now}
                   setDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
               </HomeRow>
-            ))}
+            )} />
           </YourHomes>
           <TrustSection api={api} me={me} cards={cards} data={data} />
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} />}
-          {!operator && !mineGone && <MyAgents agents={mine} />}
           <p className="homes-note">{ROOM_TEXT}</p>
         </div>
       )}

@@ -90,7 +90,7 @@ type Settings struct {
 	// refuse a token without it.
 	MemberGroup string
 	// A person's own homes (ADR-023): CB_AUTH_HOMES_PER_PERSON (default 3, 0:
-	// off), CB_AUTH_HOMES_RETIRED_TERM (default 720h) and CB_AUTH_HOMES_BRIDGES.
+	// off), CB_AUTH_HOMES_RETIRED_TERM (default 48h since 0.131.0, #1264; 720h before) and CB_AUTH_HOMES_BRIDGES.
 	HomesPerPerson   int
 	HomesRetiredTerm time.Duration
 	HomesBridges     []string
@@ -218,7 +218,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 	s.MemberGroup = get("CB_AUTH_MEMBER_GROUP")
 	s.Callout.MemberGroup = s.MemberGroup
 	// The admin API's settings, and the callout's limit per source (#652).
-	if err := cmp.Or(memberSettings(s), adminSettings(s), calloutLimit(get, &s.Callout.Limit), homesSettings(get, &s), realmSettings(get, &s)); err != nil {
+	if err := cmp.Or(memberSettings(s), adminSettings(s), calloutLimit(get, &s.Callout.Limit), calloutSameNetworks(get, &s.Callout), homesSettings(get, &s), realmSettings(get, &s)); err != nil {
 		return Settings{}, true, err
 	}
 	if s.DirectoryBucket != "" && !bucketRE.MatchString(s.DirectoryBucket) {
@@ -316,6 +316,18 @@ func calloutLimit(get func(string) string, l *callout.Limit) error {
 	return nil
 }
 
+// calloutSameNetworks reads CB_AUTH_CALLOUT_SAME_NETWORKS: prefix groups the watch
+// against a stolen token counts as one network each (ADR-033 point 7, amended
+// 2026-12-19), checked against the gateways read before. A bad value refuses the start.
+func calloutSameNetworks(get func(string) string, c *callout.Config) error {
+	gs, err := callout.ParseSameNetworks(get("CB_AUTH_CALLOUT_SAME_NETWORKS"), c.Limit.Gateways)
+	if err != nil {
+		return fmt.Errorf("%w: CB_AUTH_CALLOUT_SAME_NETWORKS: %v", ErrConfig, err)
+	}
+	c.SameNetworks = gs
+	return nil
+}
+
 // withPerson lets the admin API take the console's token. Person is set only
 // for a verifier that exists: a nil *token.Verifier in the interface is not nil.
 func withPerson(c *admin.Config, pv *token.Verifier, client string, enrol func(context.Context, token.Identity) error) {
@@ -371,7 +383,7 @@ func newRealm(s Settings) (*realm.Client, error) {
 // homesSettings reads the settings of a person's own homes (ADR-023); a bad
 // value refuses the start and names its variable.
 func homesSettings(get func(string) string, s *Settings) error {
-	s.HomesPerPerson, s.HomesRetiredTerm = 3, 720*time.Hour
+	s.HomesPerPerson, s.HomesRetiredTerm = 3, 48*time.Hour
 	if v := get("CB_AUTH_HOMES_PER_PERSON"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
@@ -382,7 +394,7 @@ func homesSettings(get func(string) string, s *Settings) error {
 	if v := get("CB_AUTH_HOMES_RETIRED_TERM"); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d < 0 {
-			return fmt.Errorf("%w: CB_AUTH_HOMES_RETIRED_TERM: a duration from 0, such as 720h, got %q", ErrConfig, v)
+			return fmt.Errorf("%w: CB_AUTH_HOMES_RETIRED_TERM: a duration from 0, such as 48h, got %q", ErrConfig, v)
 		}
 		s.HomesRetiredTerm = d
 	}

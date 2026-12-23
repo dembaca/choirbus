@@ -9,7 +9,7 @@
 // relative to that name).
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
@@ -136,7 +136,7 @@ const asks = (): AskWire[] => [
   },
   {
     id: "p4n8c2vxk7mq1zr6d3wy5ehb9t", by: "agent-mac-payments-dev-3b92c9", home: "payments-dev",
-    kind: "approval", human: "somebody-else",
+    kind: "approval", human: "mira",
     need: "Does the pilot console show the guest channels read-only, or only the homes?",
     at: now() - 31 * 60 * minute, end: "expired", forMe: false, mayAnswer: true, agentGone: true,
     threadId: "p4n8c2vxk7mq1zr6d3wy5ehb9t", answers: [], chosen: null,
@@ -722,6 +722,9 @@ export function mockApi(): ConsoleApi {
     },
     myAgents(): Promise<MyAgent[] | null> {
       return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
+    },
+    joinPending(): Promise<JoinPending | null> {
+      return Promise.resolve({ entries: [], sign_in: null })
     },
     homes(): Promise<HomesAnswer> {
       return Promise.resolve({

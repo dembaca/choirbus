@@ -37,7 +37,7 @@ from urllib.parse import quote, urlsplit
 from choirbus.natsbus import NO_OWNER
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, keys, prompts, build, config, fleet, homes, httpd, join, marketplace, notices, pin,
+from . import (answers, askcards, auth, keys, prompts, build, config, fleet, homes, httpd, join, joinpending, marketplace, notices, pin,
                served, stats_view, telemetry, trustsend)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -81,7 +81,7 @@ HOMES_ACT_PATH = "/v1/homes/act"
 KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
 KEYS_ACT_PATH = "/v1/keys/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/notices/confirm-all", "/v1/asks/answer", HOMES_ACT_PATH,
-              KEYS_ACT_PATH, trustsend.PATH)
+              KEYS_ACT_PATH, trustsend.PATH, joinpending.PATH)
 ANSWER_PATH = "/v1/asks/answer"
 DIRECTORY_EVERY_SEC = 60.0          # a send-only person: the login service is asked for their anchor and homes this seldom
 HOMES_ACT_BURST = 10                # acts per person within the window (the login
@@ -202,9 +202,11 @@ class Console:
             trustsend.PATH: self._trust_send,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
-            MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act}
+            MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
+            joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
         self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
+        self.join_pending = joinpending.Entries()  # RT-6.51 step 12: the logins that wait, in memory only
         # the Manage page's calls to the login service as the person (RT-6.50); off
         # without its address
         self.directory = homes.Directory(settings) if settings.directory_api else None
@@ -242,6 +244,7 @@ class Console:
                                                  name="console-discovery")
         self._http = httpd.Httpd(handler=self.handle,
                                  post_limits={trustsend.PATH: trustsend.REQUEST_MAX,
+                                              joinpending.PATH: joinpending.REQUEST_MAX,
                                               # an answer with a signed approval (RT-6.56)
                                               ANSWER_PATH: answers.REQUEST_PROOF_MAX},
                                  host=self.settings.listen_host,
@@ -531,11 +534,7 @@ class Console:
         if target is None:
             return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
         if not view.answer_right():
-            if view.answer_renewing():
-                # a credential cut by the fresh-login window, renewed at its end (#1167)
-                return self._answer_refused("unavailable", 503)
-            # the credential's own record: its answer right ended, or it has none (#628)
-            return self._answer_refused("login_stale", 403, {"login": FRESH_LOGIN})
+            return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
         slot = self.answer_bounds.take(who, req)
         if slot is None:
             return self._answer_refused("rate", 429)
@@ -635,13 +634,15 @@ class Console:
         return httpd.Response.json({"sent": True}, status=200, headers=API_HEADERS)
 
     def _answerer(self, headers: dict[str, str]) -> auth.Operator | httpd.Response:
-        """The session's operator who may answer, or the refusal: 401 without a session,
-        403 `not_operator` outside the operators group (RT-6.43 step 1)."""
+        """The session's person who may answer, or the refusal: 401 without a session,
+        403 `not_operator` for a session that is neither in the operators group nor a member's
+        with a reader of her own (RT-6.43 step 1; a member since 0.131.0, #1341: which ask and
+        which choice stay `answer_check`'s, the right her own credential's)."""
         operator = self._operator(headers)
         if operator is None:
             self.telemetry.note_answer_refused("no_session")
             return _unauthorized()
-        if not operator.operator:
+        if not operator.operator and not self._member_view(headers):
             return self._answer_refused("not_operator", 403)
         return operator
 
@@ -892,6 +893,35 @@ class Console:
         log.info("console homes: %s %s by %s: %d%s", req.act, req.home, person.username,
                  answer.status, _refusal(answer))
         return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
+
+    async def _join_pending(self, query: dict[str, str],
+                            headers: dict[str, str]) -> httpd.Response:
+        """`POST /join/v1/pending` (ADR-040 point 3, RT-6.51 step 12): a host announces,
+        renews or ends a login that waits. Public, no login: an entry carries no link and no
+        code, so a stranger's gets at most a row with a wrong host name, shown to the owner it
+        names and to nobody else. JSON only (415); the rate bound, the entry bounds, the 400
+        and the 410 are ``joinpending.answer``'s. Nothing is sent to NATS or to any host."""
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return httpd.Response.json({"error": "JSON only"}, 415, API_HEADERS)
+        source = served.source_of(headers.get(":peer", ""), headers.get("x-forwarded-for", ""),
+                                  self.bound.proxies)
+        reply = joinpending.answer(self.join_pending, headers.get(":body", "").encode("latin-1"),
+                                   source)
+        extra = (("Retry-After", served.retry_after(reply.retry_after)),) if reply.retry_after else ()
+        return httpd.Response.json(reply.doc, reply.status, API_HEADERS + extra)
+
+    async def _join_pending_list(self, query: dict[str, str],
+                                 headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for the person
+        in the session, and where "Sign in" goes: the console's own ``CB_LOGIN_ISSUER`` +
+        ``/device``, never anything a host sent; null when none is served."""
+        person = self._operator(headers)
+        if person is None:
+            return _unauthorized()
+        issuer = dict(self.settings.served).get("CB_LOGIN_ISSUER", "").rstrip("/")
+        return httpd.Response.json(
+            {"entries": self.join_pending.of(person.username),
+             "sign_in": issuer + "/device" if issuer else None}, 200, API_HEADERS)
 
     async def _keys_list(self, query: dict[str, str],
                          headers: dict[str, str]) -> httpd.Response:
@@ -1147,8 +1177,13 @@ class Console:
                  # alone. A hint for the page; every route checks again
                  "operator": operator.operator,
                  # a member who is no operator reads her own sphere (ADR-035 point 5): the
-                 # Agents, Asks and Progress views without answers, no Stats, no Administration
+                 # Agents, Asks and Progress views, answers where her own credential may (#1341), no Stats, no Administration
                  "member_view": self._member_view(headers),
+                 # whether this login's credential may answer asks here (#1341): "yes" while
+                 # its own record's answer_until holds, else "none" (no home where she may
+                 # answer yet, or a login service before 0.131.0); the next renewal reads the
+                 # right again
+                 "member_answers": answers.member_answers(view),
                  # the person's anchor from the login's own record (never the login name): what
                  # the Manage page's signed objects name; absent until that record arrived
                  **_anchor_field(view),
@@ -1189,7 +1224,8 @@ class Console:
             return httpd.Response.json(read(query.get("by", "home"), query.get("scope", "mine")),
                                        headers=API_HEADERS)
         if path == "/v1/graph":
-            if refused := self._not_operator(headers):
+            # a reader's too (#1337): built from the session's own fleet, like the list beside it
+            if refused := self._not_reader(headers):
                 return refused
             # #353: the graph beside the list, over the list's scope only; the
             # operator's own person node is marked from the login's own record

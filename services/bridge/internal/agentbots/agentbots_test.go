@@ -63,6 +63,15 @@ func newFake(t *testing.T) *fakeMM {
 	return f
 }
 
+// patch sets the keys a PUT of a bot sent, as Mattermost's patch does.
+func patch(bot, body map[string]any) {
+	for _, k := range []string{"description", "display_name"} {
+		if v, ok := body[k]; ok {
+			bot[k] = v
+		}
+	}
+}
+
 func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -120,7 +129,7 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		id := fmt.Sprintf("bot%d", f.seq)
 		f.created++
 		f.users[id] = map[string]any{"id": id, "username": body["username"], "is_bot": true, "roles": "system_user"}
-		f.bots[id] = map[string]any{"user_id": id, "username": body["username"], "description": body["description"], "owner_id": caller}
+		f.bots[id] = map[string]any{"user_id": id, "username": body["username"], "display_name": body["display_name"], "description": body["description"], "owner_id": caller}
 		out(f.bots[id])
 	case r.Method == "GET" && len(p) == 2 && p[0] == "bots":
 		if b, ok := f.bots[p[1]]; ok && (b["delete_at"] == nil || r.URL.Query().Get("include_deleted") == "true") {
@@ -134,7 +143,7 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		b["description"] = body["description"]
+		patch(b, body)
 		out(b)
 	case key == "GET bots":
 		// the enabled bots, by user id, one page (the sweep, RT-6.44 step 8)
@@ -1294,5 +1303,84 @@ func TestAPendingOwnerIsAskedAgainAndAnUnboundOneIsFinal(t *testing.T) {
 	_, err = b.Client(context.Background(), "agent-a", "home")
 	if err == nil || errors.As(err, &pend) || !strings.Contains(err.Error(), "binding") {
 		t.Fatalf("unbound owner: %v", err)
+	}
+}
+
+// readableBot is agent-a's bot under the readable name alice-shop-a1b2,
+// made by a bridge whose record states it (RT-6.44 step 3).
+func readableBot(t *testing.T, f *fakeMM) {
+	t.Helper()
+	b := newBots(t, f, aliceAgent())
+	b.Aliases = fakeAliases{"agent-a": "alice-shop-a1b2"}
+	if b.Bot(context.Background(), "agent-a", "home") == nil {
+		t.Fatal("no bot")
+	}
+}
+
+// shown is bot1's display name and username.
+func shown(f *fakeMM) (any, any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bots["bot1"]["display_name"], f.bots["bot1"]["username"]
+}
+
+// asOlder makes bot1 show the NATS name, as 0.130.0 made it; refuse also
+// refuses its patches.
+func asOlder(f *fakeMM, refuse bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.bots["bot1"]["display_name"] = "agent-a"
+	if refuse {
+		f.failPatch = "bot1"
+	}
+}
+
+// RT-6.44 step 3, #1286: a bot under the readable name shows it, not the NATS
+// name, where Mattermost shows full names.
+func TestANewBotShowsItsReadableName(t *testing.T) {
+	f := newFake(t)
+	readableBot(t, f)
+	if display, _ := shown(f); display != "alice-shop-a1b2" {
+		t.Fatalf("display name %v, want the readable name", display)
+	}
+}
+
+// RT-6.44 step 3: without a readable name the bot shows the NATS name, as before.
+func TestWithoutAReadableNameTheBotShowsTheNATSName(t *testing.T) {
+	f := newFake(t)
+	if newBots(t, f, aliceAgent()).Bot(context.Background(), "agent-a", "home") == nil {
+		t.Fatal("no bot")
+	}
+	if display, _ := shown(f); display != "agent-a" {
+		t.Fatalf("display name %v, want the NATS name", display)
+	}
+}
+
+// RT-6.44 step 3, #1286: a readable bot made before (its display name the
+// NATS name) gets the readable name shown at its next set-up, after a
+// restart; its username stays (#413) and no second bot is made.
+func TestAnOlderReadableBotGetsItsReadableNameShown(t *testing.T) {
+	f := newFake(t)
+	readableBot(t, f)
+	asOlder(f, false)
+	readableBot(t, f) // a restarted bridge
+	display, user := shown(f)
+	if display != "alice-shop-a1b2" || user != "bb-alice-shop-a1b2" {
+		t.Fatalf("display name %v, username %v", display, user)
+	}
+	if f.created != 1 {
+		t.Fatalf("%d bots made, want the one", f.created)
+	}
+}
+
+// RT-6.44 step 3: a display name Mattermost refuses to change leaves the bot
+// working, still showing the NATS name.
+func TestARefusedDisplayNameKeepsTheBot(t *testing.T) {
+	f := newFake(t)
+	readableBot(t, f)
+	asOlder(f, true)
+	readableBot(t, f)
+	if display, _ := shown(f); display != "agent-a" {
+		t.Fatalf("display name %v, want the NATS name kept", display)
 	}
 }

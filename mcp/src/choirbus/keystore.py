@@ -43,17 +43,38 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol, Self
+from typing import Any, Protocol, Self, TypeGuard
 
 from . import session_file
 
 log = logging.getLogger(__name__)
 
+# The seed entry every installation on a store shared until 0.130.0 (ADR-038 point 6 before its
+# amendment). Since 0.131.0 (#1266) a host never makes, changes or deletes it: once per
+# installation its value is taken over into the installation's own entry (device_seed), so a host
+# before 0.131.0 on the same store keeps its key, and a rotate leaves it alone. Its one write left is
+# the move of an earlier state directory's seed into a store that has none (`Login._migrate_old`).
 NKEY_SEED = "nkey_seed"
+# Written once beside a host's own seed (device_seed): says the keychain holds a seed, for the
+# read-only look of the store's choice (`_seeded`), since an installation's own entry has a name of
+# its issuer's and the choice knows none.
+NKEY_SEEDS = "nkey_seeds"
+# Who took the shared NKEY_SEED over (#1334): the own entry's name of the one installation that
+# did, or NKEY_ROTATED once a rotate at any installation retired it. Written once, under its own
+# lock, so the shared seed goes to one installation at most and never after a rotate; another
+# installation makes its own key (one login approval more). NKEY_SEED itself stays unwritten.
+NKEY_SEED_TAKEN = "nkey_seed_taken"
+# What a rotate leaves in an installation's own seed entry (#1266, RT-6.34 step 10): the next
+# start makes a new key and never takes the shared one over again.
+NKEY_ROTATED = "rotated"
+# How long a start waits for another process's lock on the seed entry before it goes on without.
+SEED_LOCK_WAIT_SEC = 5.0
+SEED_LOCK_POLL_SEC = 0.05
 # The keychain's service of every entry this release writes; the account is the entry name.
 # The rename to Choirbus (#356) flipped it from "mm-agent-bus-login" in its second step.
 SERVICE = "choirbus-login"
@@ -80,6 +101,161 @@ def refresh_entry(issuer: str, client_id: str, human: str) -> str:
     return "refresh_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
 
 
+def nkey_seed_entry(issuer: str, client_id: str) -> str:
+    """The entry of one installation's device key (#1266, ADR-038 point 6 as amended): its name
+    carries a hash of the issuer and the client, as refresh_entry's does, but no person: the key
+    is the device's in that installation. Two installations on one store keep two keys."""
+    raw = "\0".join((issuer.rstrip("/"), client_id))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+    return "nkey_seed_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
+def owner_keys_entry(issuer: str, client_id: str) -> str:
+    """The entry of one installation's memory of the owner's keys (#1330, RT-6.55 step 6): its name
+    carries a hash of the issuer and the client, as nkey_seed_entry's does, so two installations on
+    one store keep two memories, and a key registered at one never closes the other."""
+    raw = "\0".join((issuer.rstrip("/"), client_id))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+    return "owner_keys_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
+def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make: Callable[[], str]) -> str:
+    """The installation's seed from its own entry (#1266, RT-6.34 step 4), under that entry's lock.
+    An entry never written takes the shared `NKEY_SEED` over once, so an installation keeps the
+    public key it was approved with; one that holds `NKEY_ROTATED` (a rotate) or no valid seed
+    gets a new one from `make`, never the shared one. The shared entry is only read. A lock another
+    process holds past SEED_LOCK_WAIT_SEC does not stop the start (#1271): it goes on without, and
+    the entry read again before the save keeps it from writing over a rotate's mark. A save that
+    fails is logged and the seed still returned (it lives in memory until the next start); a load
+    that fails raises KeyStoreError or OSError to the caller."""
+    try:
+        handle = _seed_lock(store, entry)
+    except SeedLockBusy as exc:
+        log.warning("nkey seed: %s; going on without", exc)
+        handle = None
+    try:
+        own = store.load(entry)
+        if _usable_seed(own, valid):
+            return own
+        return _store_seed(store, entry, own, _first_seed(store, entry, own, valid, make), valid, make)
+    finally:
+        if handle is not None:
+            store.unlock(handle)
+
+
+def _first_seed(store: KeyStore, entry: str, own: str | None, valid: Callable[[str], bool],
+                make: Callable[[], str]) -> str:
+    """The seed for an entry without one to use: the shared seed for an entry never written, if no
+    other installation took it and no rotate retired it (`_claim_shared`, #1334); else new."""
+    if own is None:
+        shared = store.load(NKEY_SEED)
+        if _usable_seed(shared, valid) and _claim_shared(store, entry):
+            return shared
+    return make()
+
+
+def _claim_shared(store: KeyStore, entry: str) -> bool:
+    """Whether this installation (`entry`) may take the shared seed over: NKEY_SEED_TAKEN, read and
+    written under its own lock, names it, or names nobody and is written with it now (#1334). A busy
+    lock (#1271) or a failed write takes nothing: the installation makes its own key, so two first
+    starts at once never both take it. Neither does a store with `NKEY_SEEDS` and no mark: a host of
+    0.131.0's code from before the mark (a `dev` host) gave an installation its own entry there,
+    which may hold the shared seed already; 0.130.0 never writes NKEY_SEEDS."""
+    try:
+        handle = _seed_lock(store, NKEY_SEED_TAKEN)
+    except SeedLockBusy as exc:
+        log.warning("nkey seed: %s; a key of its own instead of the shared one", exc)
+        return False
+    try:
+        taken = store.load(NKEY_SEED_TAKEN)
+        if taken is not None:
+            return taken == entry
+        if store.load(NKEY_SEEDS) is not None:
+            return False
+        store.save(NKEY_SEED_TAKEN, entry)
+        return True
+    except (KeyStoreError, OSError) as exc:
+        log.warning("nkey seed: who took the shared one is not known (%s); a key of its own instead",
+                    type(exc).__name__ if isinstance(exc, OSError) else exc)
+        return False
+    finally:
+        if handle is not None:
+            store.unlock(handle)
+
+
+def _store_seed(store: KeyStore, entry: str, own: str | None, seed: str, valid: Callable[[str], bool],
+                make: Callable[[], str]) -> str:
+    """The seed saved, after the entry is read once more (#1271): what another process wrote since
+    `own` was read wins over a seed taken from the shared entry. A seed it stored is taken; a
+    rotate's mark gets a new key, never the shared one, so a start that went on without the lock
+    cannot undo a rotation."""
+    again = store.load(entry)
+    if again != own:
+        if _usable_seed(again, valid):
+            return again
+        seed = make()
+    try:
+        store.save(entry, seed)
+        if store.load(NKEY_SEEDS) is None:
+            store.save(NKEY_SEEDS, "1")
+    except (KeyStoreError, OSError) as exc:
+        log.warning("nkey seed not stored: %s", type(exc).__name__ if isinstance(exc, OSError) else exc)
+    return seed
+
+
+def _usable_seed(value: str | None, valid: Callable[[str], bool]) -> TypeGuard[str]:
+    """An installation's own entry that holds a seed to use: neither empty nor the rotate's mark."""
+    if not value or value == NKEY_ROTATED:
+        return False
+    return valid(value)
+
+
+def rotate_device_seed(store: KeyStore, entry: str) -> None:
+    """A rotate's mark in the installation's own seed entry (#1266, RT-6.34 step 10): the seed goes,
+    and the next start makes a new key instead of taking the shared one over again. Under the
+    entry's lock, as device_seed takes it, so a start that takes the shared seed over at the same
+    time cannot write it over the mark. The shared `NKEY_SEED` stays: another installation, or a
+    host before 0.131.0, may run on it; but NKEY_SEED_TAKEN gets the mark too, first, so no
+    installation takes it over after a rotate anywhere (#1334). A lock another process holds past
+    SEED_LOCK_WAIT_SEC, of either entry, raises SeedLockBusy and writes nothing (#1271): the rotate is
+    said to have failed, never made unlocked."""
+    handle = _seed_lock(store, entry)
+    try:
+        taken = _seed_lock(store, NKEY_SEED_TAKEN)
+        try:
+            store.save(NKEY_SEED_TAKEN, NKEY_ROTATED)
+            store.save(entry, NKEY_ROTATED)
+        finally:
+            if taken is not None:
+                store.unlock(taken)
+    finally:
+        if handle is not None:
+            store.unlock(handle)
+
+
+def _seeded(store: _Keychain) -> bool:
+    """Whether the keychain holds a host's seed: the shared one of a release before 0.131.0, or the
+    mark a later host writes beside its own (NKEY_SEEDS). Attributes only, never a value."""
+    return store.exists(NKEY_SEED) or store.exists(NKEY_SEEDS)
+
+
+def _seed_lock(store: KeyStore, entry: str) -> object | None:
+    """The seed entry's lock, waited for at most SEED_LOCK_WAIT_SEC; None for a store that cannot
+    lock (there is no lock to take). Another holder past the wait raises SeedLockBusy (#1271): the
+    caller decides whether to go on without (a start) or to stop (a rotate)."""
+    deadline = time.monotonic() + SEED_LOCK_WAIT_SEC
+    while True:
+        try:
+            handle = store.try_lock(entry)
+        except (KeyStoreError, OSError):
+            return None
+        if handle is not None:
+            return handle
+        if time.monotonic() >= deadline:
+            raise SeedLockBusy(f"the lock of {entry} is held by another process")
+        time.sleep(SEED_LOCK_POLL_SEC)
+
+
 def cooldown_entry(issuer: str, client_id: str, human: str) -> str:
     """The entry of one person's login cooldown: after a failed approval no new
     device approval may start for a while, and a restart is a new process.
@@ -90,9 +266,20 @@ def cooldown_entry(issuer: str, client_id: str, human: str) -> str:
     return "cool_" + refresh_entry(issuer, client_id, human)[len("refresh_"):]
 
 
+def approval_entry(issuer: str, client_id: str, human: str) -> str:
+    """The entry of one person's device approval that waits right now (#1260, RT-6.34 step 10):
+    its wall-clock deadline only, never the link or the code. Another process that finds the
+    refresh entry's lock held reads it and waits for that approval instead of giving up."""
+    return "wait_" + refresh_entry(issuer, client_id, human)[len("refresh_"):]
+
+
 class KeyStoreError(Exception):
     """A stored value that must not be read or written; the message names the
     entry and the reason, never a value."""
+
+
+class SeedLockBusy(KeyStoreError):
+    """The seed entry's lock held by another process past SEED_LOCK_WAIT_SEC (#1271)."""
 
 
 class KeyStore(Protocol):
@@ -723,14 +910,14 @@ def _find_tool(name: str) -> str | None:
 
 
 def _usable(store: _Keychain) -> bool:
-    """Read first: an existing nkey seed item (attributes only) says the
+    """Read first: an existing nkey seed item (attributes only, `_seeded`) says the
     keychain works. Without one, write, read and remove a worthless value
     under a name of this process's own, so two starts never race on it. Under the
     service it writes alone: the question is whether the keychain answers, not where
     an older entry lies (#356)."""
     store = store._under(store.service)
     try:
-        if store.exists(NKEY_SEED):
+        if _seeded(store):
             return True
         name = "probe_" + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(16))
         marker = secrets.token_hex(8)
@@ -947,7 +1134,7 @@ def _choose_recorded(files: HostFile, candidate: _Keychain | None,
             # may still decide, else the next start tries again.
             log.info("key store: the default keychain is not known (%s), no write probe", detail)
             try:
-                seeded = candidate._under(candidate.service).exists(NKEY_SEED)  # as _usable
+                seeded = _seeded(candidate._under(candidate.service))  # as _usable
             except KeyStoreError:
                 seeded = False
             if seeded:

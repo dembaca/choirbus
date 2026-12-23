@@ -17,7 +17,7 @@ from dataclasses import InitVar, dataclass, field
 from types import MappingProxyType
 from typing import Any
 
-from . import (a2a, askroute, asks, compose, departed, gate, identity, lease, mandate, ownpost, receipt,
+from . import (a2a, askroute, asks, compose, ctxhandover, departed, gate, identity, lease, mandate, ownpost, receipt,
                stats, unread, watermark)
 from .channel import broadcast
 from .compose import BusClient
@@ -32,9 +32,9 @@ log = logging.getLogger(__name__)
 # a question passed on to the human (RT-6.25 step 6), a queued ask posted (RT-6.11), the
 # crown moved to or from this agent by its server's own view (ADR-007 amendment 2 point 2,
 # crownmove.py; never a post's: a crown_moved post is QUIET).
-OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED)
+OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhandover.KIND)
 # Of these, the ones that only inform (RT-6.14 step 8): a stall wakes the 👑, they do not.
-FYI_EVENTS = (askroute.KIND, askroute.POSTED)
+FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND)
 
 
 @dataclass

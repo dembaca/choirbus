@@ -45,12 +45,12 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AbstractSet, Any, Protocol, cast
+from typing import AbstractSet, Any, NamedTuple, Protocol, cast
 
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 
-from . import a2a, ids
+from . import a2a, askhint, askstate, ids
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -95,6 +95,8 @@ OPEN_SYNC_SEC = 10
 # At most one reconnect per flush timeout within this interval: a server that answers
 # every agent slowly must not make every agent reconnect at once.
 FLUSH_RECONNECT_SEC = 30.0
+RENEW_SINCE_MAX_SEC = 7 * 86400.0  # how long a claim may keep its place by renewals: one rotation a week (RT-6.38 step 1)
+RENEW_MIN_AGE_SEC = 22 * 3600.0  # an honest renewal is older than this (23 h less a slack): a younger one is plain
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
@@ -121,7 +123,7 @@ NAME_HASH_LEN = 25
 # The subject tokens that stand where an agent's name stands in some subject, or beside it;
 # a name equal to one (in any case) is no agent's (#274). Go callout.reservedNames.
 RESERVED_NAMES = frozenset((
-    "account", "accounts", "anchor", "ask", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
+    "account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
     "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
     "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x",
 ))
@@ -197,14 +199,20 @@ def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
 _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
 
+# The deliver subjects a login service denies to the agent's own name, and what the session lacks then.
+_HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
-def goals_refused(text: str, name: str) -> bool:
-    """Whether a server error is the refused subscription on `deliver.<name>.goals`
-    alone: the login service denies it when that login did not make or check the
-    agent's goals consumer for its home (RT-6.46 step 4). The session then reads no
-    goal record; any other refused deliver subject still means a name mismatch."""
+
+def feed_refused(text: str, name: str) -> str:
+    """"goals" or "trust" when a server error is the refused subscription on exactly
+    `deliver.<name>.goals` or `deliver.<name>.trust`, else "": the login service denies
+    each when that login did not make or check the agent's consumer of it for its home,
+    so also when its home is not granted (a halted one; RT-6.46 step 4, RT-6.52 step
+    10a). The session then reads none of it on that connection; any other
+    refused deliver subject still means a name mismatch."""
     m = _SUBSCRIBE_DENIED_RE.search(text)
-    return m is not None and m.group(1) == f"{DELIVER}.{name}.goals"
+    return next((f for f in _HOME_FEEDS if m and m.group(1) == f"{DELIVER}.{name}.{f}"), "")
+
 
 _KINDS = ("post", "reaction", "unreaction")
 # Plan B piece 8 (RT-6.33 step 5, #411): a post names at most this many Mattermost files, the
@@ -221,6 +229,8 @@ def login_failure(exc: Exception) -> bool:
     own login errors, the authorization errors nats-py raises after a connect, and - a
     refused CONNECT during the handshake - its plain `Error` with the server's text
     (`_process_err` names the parent, the handshake path does not, nats-py 2.x)."""
+    if isinstance(exc, ConnectBoth):  # both addresses refused the login: the login's cadence, not a retry at once
+        return login_failure(exc.first) and login_failure(exc.second)
     return (isinstance(exc, (LoginError, AuthorizationError, InvalidUserCredentialsError))
             or bool(_REFUSED_CREDENTIAL.search(str(exc))))
 
@@ -241,6 +251,11 @@ def reconnect_waits(jitter: Callable[[], float] | None = None, *,
 
 class NatsBusError(Exception):
     """A bus operation failed. The text never holds a token or a seed."""
+
+
+class PublishRefused(NatsBusError):
+    """The server refused a publish: the credential holds no right on the subject (a login
+    service of an older release, RT-6.37). Not a timeout and not a lost connection."""
 
 
 class RedirectRefused(NatsBusError):
@@ -1029,7 +1044,7 @@ def normalise_trusted(names: Iterable[str]) -> tuple[tuple[str, ...], bool]:
 
 # --- the open asks, one record per agent (RT-6.43 step 5, ADR-015 addition of 2026-11-25) -----
 # `<presence>.ask.<home>.<name>` in PRESENCE: the asking agent's open asks, for the operator
-# console. A title, and since the owner's decision of 2026-11-28 (ask 9s1x3af91fnp9bzbgwefpeer5c)
+# console (the agents of its channels read the ask state record beside it, askstate.py, #1295). A title, and since the owner's decision of 2026-11-28 (ask 9s1x3af91fnp9bzbgwefpeer5c)
 # optionally the ask's card; bounded so that no agent can stretch it. The console server
 # hands the card only to the asked human and the people the asking agent trusts.
 ASK_MAX = 20  # asks in one record; the rest is counted in `more`
@@ -1448,11 +1463,14 @@ def _card_field(a: dict[str, Any], key: str, limit: int, *, lines: bool) -> str:
     return str(v)
 
 
-def encode_claim(take: bool = False, to: str = "") -> bytes:
-    """A crown claim or membership (RT-6.38): `{"v":1}`, with `"take": true` for a pending take
-    and `"to"` for the agent a holder's re-claim hands the crown to (step 12). Older agents read
-    any object and ignore both."""
+def encode_claim(take: bool = False, to: str = "", since: float = 0.0) -> bytes:
+    """A crown claim or membership (RT-6.38): `{"v":1}`, with `"take": true` for a pending take,
+    `"to"` for the agent a holder's re-claim hands the crown to (step 12) and `"since"` (the
+    server time of the claim whose place it keeps) for a renewal, which keeps its place in the
+    claim order (step 1). Older agents read any object and ignore all three."""
     body: dict[str, Any] = {"v": 1}
+    if since > 0.0:
+        body["since"] = round(since, 3)
     if take:
         body["take"] = True
     if to:
@@ -1469,6 +1487,15 @@ def decode_claim(data: bytes) -> tuple[bool, str]:
     obj = _obj(data)
     to = obj.get("to")
     return obj.get("take") is True, to if isinstance(to, str) and agent_ok(to) else ""
+
+
+def decode_claim_since(data: bytes) -> float:
+    """The `since` of a renewal claim (RT-6.38 step 1): 0.0 for a plain claim, and for a value
+    that is no finite positive number, which counts as absent like a bad `take` or `to`."""
+    since = _obj(data).get("since")
+    if isinstance(since, bool) or not isinstance(since, (int, float)):
+        return 0.0
+    return float(since) if 0.0 < since < 1e12 else 0.0
 
 
 # --- people over NATS (RT-6.42) ------------------------------------------------------
@@ -2097,7 +2124,7 @@ def connect_reason(exc: BaseException) -> str:
     e: BaseException | None = exc
     while e is not None and id(e) not in seen:
         seen.add(id(e))
-        if isinstance(e, RedirectRefused):
+        if isinstance(e, (RedirectRefused, ConnectBoth)):
             # Our own text, fixed above: the operator sees why, not a bare timeout (#85).
             return str(e)
         if isinstance(e, ssl.SSLCertVerificationError):
@@ -2255,6 +2282,10 @@ def _tls_mode(servers: tuple[str, ...]) -> bool:
     return _schemes(servers) <= _SECURE_SCHEMES
 
 
+# How long the internal address gets when the console serves an external one too (#1280).
+INTERNAL_WINDOW = 3.0
+
+
 @dataclass(frozen=True)
 class NatsSettings:
     servers: tuple[str, ...]
@@ -2273,6 +2304,10 @@ class NatsSettings:
     tls_ca_file: str | None = None  # CA bundle that verifies a tls:// server (default: the system's)
     # wss:// only: (host, proxy URL) for each server that goes through HTTPS_PROXY (#658)
     ws_proxies: tuple[tuple[str, str], ...] = ()
+    # The console's external NATS address (CB_NATS_EXTERNAL_URL, #1280): tried when `servers`, the
+    # internal one, does not connect within `internal_window` seconds. Empty: no second try.
+    external: tuple[str, ...] = ()
+    internal_window: float = INTERNAL_WINDOW
     trusted: tuple[str, ...] = ()  # this session's trusted humans' names, for the hello (normalised)
     trusted_cut: bool = False  # normalising dropped or truncated names (set by __post_init__)
 
@@ -2280,11 +2315,9 @@ class NatsSettings:
         # One spelling per scheme: a URL's scheme is lowercased here, and _check_server refuses
         # an upper-case one on any path (nats-py would read `WSS://host` as a host name and dial
         # plain TCP, the token in clear).
-        servers = []
-        for url in self.servers:
-            norm, _ = _normalise_scheme(url)
-            servers.append(norm)
-        object.__setattr__(self, "servers", tuple(servers))
+        for field_name in ("servers", "external"):
+            object.__setattr__(self, field_name,
+                               tuple(_normalise_scheme(url)[0] for url in getattr(self, field_name)))
         names, cut = normalise_trusted(self.trusted)
         object.__setattr__(self, "trusted", names)
         object.__setattr__(self, "trusted_cut", cut or self.trusted_cut)
@@ -2299,15 +2332,53 @@ class NatsSettings:
         if self.name_prefix and (len(self.name_prefix) < 2 or not NAME_PREFIX_RE.fullmatch(self.name_prefix)):
             raise ValueError("invalid name prefix: two or more of letters, digits, - and _, "
                              "a letter or digit first")
-        for url in self.servers:
+        for url in (*self.servers, *self.external):
             _check_server(url)  # the access token goes over this connection
         _tls_mode(self.servers)
+        if self.external:
+            _tls_mode(self.external)  # each address is one pool of one scheme; the two may differ
 
-    def tls_context(self) -> ssl.SSLContext | None:
-        """For tls:// and wss:// servers: a context that verifies the certificate and the host name."""
-        if not _tls_mode(self.servers):
+    def tls_context(self, servers: tuple[str, ...] | None = None) -> ssl.SSLContext | None:
+        """For tls:// and wss:// servers (the internal ones, or the pool given): a context that
+        verifies the certificate and the host name."""
+        if not _tls_mode(self.servers if servers is None else servers):
             return None
         return ssl.create_default_context(cafile=self.tls_ca_file)
+
+
+class ConnectBoth(Exception):
+    """Both of the console's NATS addresses failed: the text names both tries and why (no URL);
+    `first` and `second` are the two failures."""
+
+    def __init__(self, text: str, first: Exception, second: Exception) -> None:
+        super().__init__(text)
+        self.first, self.second = first, second
+
+
+class _DialHooks(NamedTuple):
+    hello: str
+    key: Any
+    refused: list[str]
+
+
+async def connect_in_order(settings: NatsSettings,
+                           dial: Callable[[tuple[str, ...], float | None], Awaitable[NatsClient]]) -> NatsClient:
+    """The connected client: the internal servers first, and only with an external address served
+    (`settings.external`) within `internal_window` seconds, then the external ones, which get the
+    session's own connect timeout. Without an external address one plain try, as before. A
+    cancellation passes; both failing raise ConnectBoth, naming both tries."""
+    if not settings.external:
+        return await dial(settings.servers, None)
+    try:
+        return await dial(settings.servers, settings.internal_window)
+    except Exception as first:  # noqa: BLE001 — any failure of the first try leads to the second
+        # a certificate mismatch inside may be a man in the middle: never silent, even when the external one connects
+        log.warning("nats bus: the internal address failed, trying the external one: %s", connect_reason(first))
+        try:
+            return await dial(settings.external, None)
+        except Exception as second:  # noqa: BLE001
+            raise ConnectBoth(f"the internal NATS address failed ({connect_reason(first)}) and then the "
+                              f"external one ({connect_reason(second)})", first, second) from second
 
 
 @dataclass(frozen=True)
@@ -2487,6 +2558,7 @@ class NatsBus:
         self._flush_task: asyncio.Task[None] | None = None
         self._last_echo_reconnect = -1e18
         self._echo_backoff = 0.0  # the wait after an echo reconnect that brought no echo back; 0: none yet
+        self._feeds_denied: set[str] = set()  # of _HOME_FEEDS, what this connection's credential denies
         self._stale: set[str] = set()  # channels with a gap, dropped until the reconnect
         # channel (or "@dm") -> last stream sequence handed to the agent: the host's read mark
         # at the start (#213), and this process's own hand-overs since (a reconnect)
@@ -2549,6 +2621,10 @@ class NatsBus:
         # The open asks for the ask record (RT-6.43 step 5): the MCP server sets it; `human` is the asked human's username, mapped here through
         # the own attestation. None publishes no record.
         self.ask_source: Callable[[], Iterable[OpenAsk]] | None = None
+        # #1265: the unsigned answers this host dropped, for the hint record; None: no record.
+        self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
+        self._hint_sent: tuple[askhint.AskHint, ...] | None = None  # the hints of the last record
+        self._hint_sent_at = 0.0  # monotonic
         self._ask_now = asyncio.Event()
         self._ask_sent: tuple[OpenAsk, ...] | None = None  # the asks of the last record published
         self._ask_sent_at = 0.0  # monotonic
@@ -2557,6 +2633,7 @@ class NatsBus:
         self._cards_sent: set[str] = set()  # the asks whose full card went out (#667 part 2)
         self._cards_refused_until = 0.0  # no card publish before this (monotonic) after a refusal
         self._cards_refused_logged = False
+        self._states_refused_until = 0.0  # #1295: no ask state publish before this after a refusal
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
         self._presence_read = False  # True once the stored presence stream was read (a new session says so in its hello)
@@ -2567,6 +2644,9 @@ class NatsBus:
         self._claims: dict[str, dict[str, int]] = {}
         self._claim_at: dict[tuple[str, str], float] = {}  # (channel, agent) -> server time of the claim
         self._claim_flags: dict[tuple[str, str], tuple[bool, str]] = {}  # (channel, agent) -> (take, to) of it
+        # (channel, agent) -> server time of its newest claim or renewal: a renewal keeps the
+        # claim's place (`_claim_at`) and moves only this (RT-6.38 step 1)
+        self._claim_seen: dict[tuple[str, str], float] = {}
         # channel -> (holder, taker, server time): the last handover a holder's re-claim named
         # (RT-6.38 step 12), recorded only when its sender held the crown just before it.
         self._handovers: dict[str, tuple[str, str, float]] = {}
@@ -2584,6 +2664,9 @@ class NatsBus:
         self._anchors: dict[str, tuple[int, float, AnchorRecord | None]] = {}
         # channel -> (stream sequence, server time, exp) of the bridge's signal; exp 0: none
         self._bridge_signal: dict[str, tuple[int, float, float]] = {}
+        # #1295: the ask state records of the agents of this agent's granted channels, by agent:
+        # (stream seq, server time, exp, asks); the newest by the server's order counts
+        self._ask_states: dict[str, tuple[int, float, float, list[askstate.AskState]]] = {}
         # channel -> the bot prefix its newest signal that had one named (RT-6.36 step 4); kept
         # when a later signal has none or the signal runs out: the copies made stay in the channel
         self._bridge_prefix: dict[str, str] = {}
@@ -2712,6 +2795,11 @@ class NatsBus:
                     await nc.publish(self._ask_subject, encode_ask_record((), self._iat()))
                 except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
                     log.info("nats bus: stop: the empty ask record: %s", type(exc).__name__)
+                try:  # and its state record (#1295): the other sessions stop holding its asks at once
+                    if time.monotonic() >= self._states_refused_until:
+                        await nc.publish(self._state_subject, askstate.encode([], self._iat()))
+                except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
+                    log.info("nats bus: stop: the empty ask state record: %s", type(exc).__name__)
             try:
                 await nc.publish(self._presence_subject, self._presence_body("bye"))
                 await asyncio.wait_for(nc.drain(), 5)
@@ -2745,68 +2833,10 @@ class NatsBus:
                             lobby_name=self._s.lobby_channel if self._s.lobby else "",
                             project=project_word())
         del token
-        nc = NatsClient()
-        # nats-py has no argument for the public key with a signature callback; this is the
-        # attribute its own seed path sets. The seed itself stays in login.
-        nc._public_nkey = key.public_key
-
-        def sign(nonce: str) -> bytes:
-            return base64.b64encode(key.sign(nonce.encode()))
-
-        async def lost() -> None:
-            if self._nc is nc and not self._stopping:
-                self._connected = False
-                self._wake.set()
-
         refused: list[str] = []
-
-        async def error(exc: Exception) -> None:
-            text = str(exc)
-            if goals_refused(text, self.name):
-                # RT-6.46 step 4: this login did not make or check the agent's goals
-                # consumer for its home, so the credential denies its subject. No goal
-                # record on this connection; not a name mismatch.
-                log.info("nats bus: no goal record on this connection (the login service "
-                         "denies deliver.<name>.goals until it has made the goals consumer)")
-                return
-            if "permissions violation" in text.lower():
-                refused.append("permissions violation")
-                m = _PUBLISH_DENIED_RE.search(text)
-                if m:
-                    self._denied = [*self._denied[-63:], m.group(1)]
-            log.warning("nats bus: %s", connect_reason(exc))
-
-        # tls://: the TLS handshake comes first, before any NATS protocol, with the certificate
-        # verified. nats-py otherwise upgrades only when the server's INFO says tls_required,
-        # which a man in the middle simply leaves out (the CONNECT with the token would go in clear).
-        # wss:// is TLS inside the WebSocket handshake: the same verified context, and no
-        # handshake-first (the WebSocket handshake is the first thing on the wire anyway).
-        if _websocket(self._s.servers):
-            # No redirects: the CONNECT carries the access token. (nats-py turns a server the
-            # NATS server announces — connect_urls — into nats:// unless the current one is
-            # tls://, and never resets the transport: with reconnect enabled a wss pool would
-            # ws_connect("nats://…") and fail. No downgrade, just no failover into a cluster.)
-            nc._transport = _websocket_transport(dict(self._s.ws_proxies))
-        tls = self._s.tls_context()
-        tls_kw: dict[str, Any] = {}
-        if tls is not None:
-            tls_kw["tls"] = tls
-            if not _websocket(self._s.servers):
-                tls_kw["tls_handshake_first"] = True
-        try:
-            # nats-py bounds the TCP connect and the INFO, not a TLS handshake that never ends
-            # (a plaintext peer behind tls:// leaves the client waiting for a TLS record).
-            await asyncio.wait_for(
-                nc.connect(list(self._s.servers), token=hello, signature_cb=sign, allow_reconnect=False,
-                           connect_timeout=int(self._connect_timeout), error_cb=error,
-                           disconnected_cb=lost, closed_cb=lost, **tls_kw),
-                self._connect_timeout * 2)
-        except BaseException:  # also a cancellation: no half-open client is left behind
-            try:  # bounded: a TLS peer that never answers the shutdown must not hold this up
-                await asyncio.wait_for(asyncio.shield(nc.close()), 2)
-            except Exception:
-                pass
-            raise
+        self._feeds_denied.clear()
+        hooks = _DialHooks(hello, key, refused)
+        nc = await connect_in_order(self._s, lambda servers, window: self._dial(servers, window, hooks))
         del hello
         self._nc = nc
         self._watch_read_loop(nc)
@@ -2838,6 +2868,8 @@ class NatsBus:
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if refused:
                 raise NameMismatch("the credential's agent name is not the computed one; nothing sent")
+            # Before the presence, which states whether this host follows (RT-6.54 step 8)
+            self._tell_carrier()
             # #699: this presence states the status now, so an early one still kept from the
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
@@ -2861,6 +2893,77 @@ class NatsBus:
             self._wake.set()
         else:
             self._schedule_renew()
+
+    async def _dial(self, servers: tuple[str, ...], window: float | None, hooks: _DialHooks) -> NatsClient:
+        """One NATS client connected to `servers` (one scheme), within `window` seconds (None: the
+        session's connect timeout); closed again when it fails."""
+        timeout = self._connect_timeout if window is None else window
+        hello, key, refused = hooks.hello, hooks.key, hooks.refused
+        nc = NatsClient()
+        # nats-py has no argument for the public key with a signature callback; this is the
+        # attribute its own seed path sets. The seed itself stays in login.
+        nc._public_nkey = key.public_key
+
+        def sign(nonce: str) -> bytes:
+            return base64.b64encode(key.sign(nonce.encode()))
+
+        async def lost() -> None:
+            if self._nc is nc and not self._stopping:
+                self._connected = False
+                self._wake.set()
+
+        async def error(exc: Exception) -> None:
+            text = str(exc)
+            if feed := feed_refused(text, self.name):
+                # RT-6.46 step 4, RT-6.52 step 10a: this login did not make or check the
+                # agent's consumer for its home, so the credential denies its subject. None
+                # of it on this connection; not a name mismatch.
+                self._feeds_denied.add(feed)
+                if feed == "trust":
+                    self._tell_carrier()
+                log.info("nats bus: no %s on this connection (the login service denies "
+                         "deliver.<name>.%s until it has made the %s consumer for a home)",
+                         _HOME_FEEDS[feed], feed, feed)
+                return
+            if "permissions violation" in text.lower():
+                refused.append("permissions violation")
+                m = _PUBLISH_DENIED_RE.search(text)
+                if m:
+                    self._denied = [*self._denied[-63:], m.group(1)]
+            log.warning("nats bus: %s", connect_reason(exc))
+
+        # tls://: the TLS handshake comes first, before any NATS protocol, with the certificate
+        # verified. nats-py otherwise upgrades only when the server's INFO says tls_required,
+        # which a man in the middle simply leaves out (the CONNECT with the token would go in clear).
+        # wss:// is TLS inside the WebSocket handshake: the same verified context, and no
+        # handshake-first (the WebSocket handshake is the first thing on the wire anyway).
+        if _websocket(servers):
+            # No redirects: the CONNECT carries the access token. (nats-py turns a server the
+            # NATS server announces — connect_urls — into nats:// unless the current one is
+            # tls://, and never resets the transport: with reconnect enabled a wss pool would
+            # ws_connect("nats://…") and fail. No downgrade, just no failover into a cluster.)
+            nc._transport = _websocket_transport(dict(self._s.ws_proxies))
+        tls = self._s.tls_context(servers)
+        tls_kw: dict[str, Any] = {}
+        if tls is not None:
+            tls_kw["tls"] = tls
+            if not _websocket(servers):
+                tls_kw["tls_handshake_first"] = True
+        try:
+            # nats-py bounds the TCP connect and the INFO, not a TLS handshake that never ends
+            # (a plaintext peer behind tls:// leaves the client waiting for a TLS record).
+            await asyncio.wait_for(
+                nc.connect(list(servers), token=hello, signature_cb=sign, allow_reconnect=False,
+                           connect_timeout=int(timeout), error_cb=error,
+                           disconnected_cb=lost, closed_cb=lost, **tls_kw),
+                timeout * 2 if window is None else timeout)
+        except BaseException:  # also a cancellation: no half-open client is left behind
+            try:  # bounded: a TLS peer that never answers the shutdown must not hold this up
+                await asyncio.wait_for(asyncio.shield(nc.close()), 2)
+            except Exception:
+                pass
+            raise
+        return nc
 
     def _watch_read_loop(self, nc: NatsClient) -> None:
         """Wake the supervisor when `nc`'s read loop ends with the client closed, also
@@ -3107,7 +3210,7 @@ class NatsBus:
             raise NatsBusError(f"publish failed: {type(exc).__name__}") from None
         if subject in self._denied:
             self._denied = [d for d in self._denied if d != subject]
-            raise NatsBusError("publish refused by the server: no permission for it")
+            raise PublishRefused("publish refused by the server: no permission for it")
 
     def _give_up(self, nc: NatsClient) -> None:
         """A flush that cannot be matched any more (timed out or cancelled): the connection is
@@ -3230,13 +3333,14 @@ class NatsBus:
         await self._publish(subject, encode(Message("unreaction" if remove else "reaction",
                                                     ref=ref, emoji=emoji), self._s.props_prefix))
 
-    async def claim(self, channel: str, take: bool = False, to: str = "") -> None:
+    async def claim(self, channel: str, take: bool = False, to: str = "", since: float = 0.0) -> None:
         """Claim the crown of a channel (again): the claim moves behind every other (RT-6.38).
-        take marks a pending take, to names the agent this holder hands the crown to (step 12)."""
+        take marks a pending take, to names the agent this holder hands the crown to (step 12);
+        since (a renewal, step 1) is the server time of the claim whose place it keeps."""
         if to and not self.agent_ok(to):
             raise ValueError("invalid agent name")
         await self._publish(f"{self._s.presence}.crown.{self._asked(channel)}.{self.name}",
-                            encode_claim(take, to))
+                            encode_claim(take, to, since))
 
     async def member(self, channel: str) -> None:
         """Announce this agent's membership of a channel this bus asked for, on
@@ -3393,6 +3497,12 @@ class NatsBus:
                 raise
             except Exception as exc:  # noqa: BLE001 — the next check tries again
                 log.info("nats bus: the ask record was not published: %s", type(exc).__name__)
+            try:  # #1265: after the record, the hint record, only when there is a hint to say
+                await self.publish_hints()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — a note for people, never a reason to stop
+                log.info("nats bus: the ask hint record was not published: %s", type(exc).__name__)
             try:  # #667 part 2: after the record, the full cards it may cut
                 await self.publish_cards()
             except asyncio.CancelledError:
@@ -3426,6 +3536,59 @@ class NatsBus:
         self._ask_failed = None
         self._ask_sent, self._ask_sent_at = asks, now
         self._ask_cut = record_cuts(body)
+        await self._publish_states(asks)
+        return True
+
+    @property
+    def _state_subject(self) -> str:
+        """`<presence>.askstate.<home>.<name>`: the one subject the login service grants this agent
+        for its ask states (#1295), in its home alone."""
+        return f"{self._s.presence}.askstate.{self._channel(self._s.home)}.{self.name}"
+
+    async def _publish_states(self, asks: tuple[OpenAsk, ...]) -> None:
+        """The ask state record beside the ask record, at the same moments (#1295, RT-6.52 step 8):
+        each ask's id, kind, whether it was answered, whether its card is cut and whether a plain
+        👎 refuses it, from its whole answers; no title, no card. Never fails the ask record: a
+        refused publish (a login service before 0.131.0 grants no such subject) is logged once
+        and tried again after CARD_RETRY_SEC; any other failure (a timeout, a lost connection) is
+        logged and tried again at the next publish, as the ask record."""
+        if time.monotonic() < self._states_refused_until:
+            return
+        states = [askstate.AskState(a.mm, a.kind, a.answered, not a.full, askstate.plain_no(a.answers))
+                  for a in asks if ask_id_ok(a.mm, self._channel(self._s.home))]
+        try:
+            await self._publish(self._state_subject, askstate.encode(states, self._iat()))
+        except PublishRefused as exc:
+            if self._states_refused_until == 0.0:
+                log.info("nats bus: the ask state record was not published: %s", exc)
+            self._states_refused_until = time.monotonic() + CARD_RETRY_SEC
+        except NatsBusError as exc:
+            log.info("nats bus: the ask state record was not published: %s", exc)
+
+    @property
+    def _hint_subject(self) -> str:
+        """`<presence>.askhint.<home>.<name>`: the one subject the login service grants this agent
+        for its hints (#1265), in its home alone."""
+        return f"{self._s.presence}.askhint.{self._channel(self._s.home)}.{self.name}"
+
+    async def publish_hints(self) -> bool:
+        """The hint record, when the hints changed or it is due for renewal while there is a hint
+        (an empty list publishes only to replace one that was sent: an old record runs out by its
+        exp anyway); True when one went out. A host that never dropped an unsigned answer sends
+        none at all, so a console or bridge before 0.131.0 never sees the subject (#1265)."""
+        source = self.hint_source
+        if source is None:
+            return False
+        hints = tuple(source())
+        now = time.monotonic()
+        sent = self._hint_sent
+        due = sent is not None and bool(hints) and now - self._hint_sent_at >= ASK_RENEW_SEC
+        silent = sent is None and not hints  # never sent one and has none: say nothing
+        unchanged = hints == sent and not due
+        if silent or unchanged:
+            return False
+        await self._publish(self._hint_subject, askhint.encode(list(hints), self._iat()))
+        self._hint_sent, self._hint_sent_at = hints, now
         return True
 
     def card_cut(self, ask: str) -> bool:
@@ -3621,6 +3784,13 @@ class NatsBus:
             return None
         return att.home
 
+    def _tell_carrier(self) -> None:
+        """Whether this connection gets the trust objects: without them the end of a follow would
+        not arrive, so no kept record counts meanwhile (follow.carrier, RT-6.54 step 3)."""
+        from . import follow  # as in _on_trust_msg
+
+        follow.carrier("trust" not in self._feeds_denied)
+
     async def _on_trust_msg(self, msg: Any) -> None:
         """A person's signed object from the carrier (`<trust>.<home>.<anchor>`). A follow record
         (RT-6.54) is judged here against the host's pins and kept in memory (follow.offer): it
@@ -3693,10 +3863,45 @@ class NatsBus:
         """The newest server timestamp this host has seen: its "now" for every age."""
         return self._server_now
 
+    def _on_member(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
+        """`<presence>.member.<channel>.<agent>`: the agent's membership claim, newest counts."""
+        decode_claim(data)
+        members = self._members.setdefault(channel, {})
+        seq0, at0 = members.get(agent, (0, 0.0))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            members[agent] = (ack.stream_seq, ack.time)
+
+    def _on_ask_state(self, home: str, agent: str, data: bytes, ack: Any) -> None:
+        """An agent's ask state record (#1295, RT-6.52 step 8), strict (askstate.decode, a NATS
+        post id only of the subject's home): one that does not decode raises MessageError and
+        erases nothing. Its `exp` counts no later than STATE_VALID_SEC after the server stored
+        it, as the console's ask record (the agent's clock is not trusted)."""
+        try:
+            states, _iat, exp = askstate.decode(data, home)
+        except askstate.StateError as exc:
+            raise MessageError(str(exc)) from exc
+        seq0, at0, _exp, _old = self._ask_states.get(agent, (0, 0.0, 0.0, states))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            self._ask_states[agent] = (ack.stream_seq, ack.time,
+                                       min(float(exp), ack.time + askstate.STATE_VALID_SEC), states)
+
+    def ask_states(self) -> dict[str, list[askstate.AskState]]:
+        """agent -> its fresh ask states (#1295): by the server's clock, which stands still
+        while nothing arrives, so none is fresh then (the chat decides, as before)."""
+        if not self.connected or self.own_echo_age() > OWN_ECHO_SEC:
+            return {}
+        return {a: row[3] for a, row in self._ask_states.items() if row[2] > self._server_now}
+
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]:
         """agent -> (stream sequence, server time) of its crown claim in the channel."""
         return {a: (seq, self._claim_at.get((channel, a), 0.0))
                 for a, seq in self._claims.get(channel, {}).items()}
+
+    def claim_seen(self, channel: str) -> dict[str, float]:
+        """agent -> server time of its newest claim or renewal in the channel: what the claim's
+        age counts from, while claim_info's time is its place in the order (RT-6.38 step 1)."""
+        return {a: max(at, self._claim_seen.get((channel, a), 0.0))
+                for a, at in self.claim_times(channel).items()}
 
     def claim_flags(self, channel: str) -> dict[str, tuple[bool, str]]:
         """agent -> (take, to) of its latest crown claim in the channel (RT-6.38 step 12)."""
@@ -4000,12 +4205,61 @@ class NatsBus:
                 del self._members[ch]
         for ch, claims in list(self._claims.items()):
             for agent in list(claims):
-                if self._claim_at.get((ch, agent), 0.0) < cut:
+                if max(self._claim_at.get((ch, agent), 0.0), self._claim_seen.get((ch, agent), 0.0)) < cut:
                     del claims[agent]
                     self._claim_at.pop((ch, agent), None)
+                    self._claim_seen.pop((ch, agent), None)
                     self._claim_flags.pop((ch, agent), None)
             if not claims:
                 del self._claims[ch]
+
+    def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
+        """A crown claim (RT-6.38): a renewal keeps the place it names (_on_renewal), any other
+        claim counts when it is newer than the one in view and moves behind."""
+        take, to = decode_claim(data)
+        if self._on_renewal(channel, agent, decode_claim_since(data), ack):
+            return
+        claims = self._claims.setdefault(channel, {})
+        if (ack.time, ack.stream_seq) > (self._claim_at.get((channel, agent), 0.0), claims.get(agent, 0)):
+            # RT-6.38 step 12: a handover counts only from the agent that held the crown
+            # just before its claim, as this bus's claims say (never a post's text), and
+            # only once the stored claims are read (a replay may lack an earlier one).
+            first = self.candidates(channel)[:1] if to and self._synced and self.agent_ok(to) else []
+            claims[agent] = ack.stream_seq
+            self._claim_at[(channel, agent)] = ack.time
+            self._claim_flags[(channel, agent)] = (take, to)
+            if first == [agent] and to != agent:
+                self._handovers[channel] = (agent, to, ack.time)
+                self._handover_taken.discard(channel)
+            else:
+                self._spend_handover(channel, agent, take, ack.time)
+
+    def _on_renewal(self, channel: str, agent: str, since: float, ack: Any) -> bool:
+        """A renewal claim (RT-6.38 step 1) keeps the place of the claim it renews, by one rule on
+        both paths: the claim's place (the one in view, else the `since` it names) is no more than
+        RENEW_SINCE_MAX_SEC older than the renewal (past that it is a plain claim: one rotation a
+        week, the same on every host), and, where the claim is not in view, no younger than
+        RENEW_MIN_AGE_SEC less a slack (an honest renewal is 23 h old; a new agent's forged one
+        is not, ADR-001: the crown routes, it authorises nothing) and not ahead of the renewal.
+        A renewal carries no flags: a pending take does not survive it. False: a plain claim."""
+        if since <= 0.0:
+            return False
+        claims = self._claims.setdefault(channel, {})
+        key = (channel, agent)
+        in_view = agent in claims
+        place = self._claim_at.get(key, 0.0) if in_view else since
+        if ack.time - place > RENEW_SINCE_MAX_SEC or place > ack.time:
+            return False
+        if in_view:
+            self._claim_seen[key] = max(self._claim_seen.get(key, 0.0), ack.time)
+        elif ack.time - since < RENEW_MIN_AGE_SEC:
+            return False
+        else:
+            claims[agent] = ack.stream_seq
+            self._claim_at[key] = since
+            self._claim_seen[key] = ack.time
+        self._claim_flags[key] = (False, "")
+        return True
 
     async def _on_deliver(self, where: str, subject: str, reply: str | None, data: bytes) -> None:
         consumer = f"{self.name}_dm" if where == DM_SINCE else f"{self.name}_ch_{where}"
@@ -4307,6 +4561,7 @@ class NatsBus:
             # not be in it: forget them, so that an own claim that is gone is claimed again.
             self._claims.clear()
             self._claim_at.clear()
+            self._claim_seen.clear()
             self._claim_flags.clear()
             self._synced = False  # until a delivery with pending 0: the replay is not read yet
         self._presence_cseq = ack.consumer_seq
@@ -4344,28 +4599,9 @@ class NatsBus:
                     self._owners[agent] = owner
                 else:
                     self._owners.pop(agent, None)
-            elif len(t) == 4 and t[0] == p and t[1] == "crown" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
-                take, to = decode_claim(msg.data)
-                claims = self._claims.setdefault(t[2], {})
-                if (ack.time, ack.stream_seq) > (self._claim_at.get((t[2], t[3]), 0.0), claims.get(t[3], 0)):
-                    # RT-6.38 step 12: a handover counts only from the agent that held the crown
-                    # just before its claim, as this bus's claims say (never a post's text), and
-                    # only once the stored claims are read (a replay may lack an earlier one).
-                    first = self.candidates(t[2])[:1] if to and self._synced and self.agent_ok(to) else []
-                    claims[t[3]] = ack.stream_seq
-                    self._claim_at[(t[2], t[3])] = ack.time
-                    self._claim_flags[(t[2], t[3])] = (take, to)
-                    if first == [t[3]] and to != t[3]:
-                        self._handovers[t[2]] = (t[3], to, ack.time)
-                        self._handover_taken.discard(t[2])
-                    else:
-                        self._spend_handover(t[2], t[3], take, ack.time)
-            elif len(t) == 4 and t[0] == p and t[1] == "member" and CHANNEL_RE.fullmatch(t[2]) and self.agent_ok(t[3]):
-                decode_claim(msg.data)
-                members = self._members.setdefault(t[2], {})
-                seq0, at0 = members.get(t[3], (0, 0.0))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    members[t[3]] = (ack.stream_seq, ack.time)
+            elif len(t) == 4 and t[0] == p and t[1] in _CHANNEL_RECORDS and CHANNEL_RE.fullmatch(t[2]) \
+                    and self.agent_ok(t[3]):
+                _CHANNEL_RECORDS[t[1]](self, t[2], t[3], msg.data, ack)
             elif len(t) == 5 and t[0] == p and t[1] == "notice" and t[3] in NOTICE_VERDICTS \
                     and t[4] == "v1" and owner_of_token(t[2]):
                 await self._on_notice_msg(t[2], t[3], msg, ack)
@@ -4407,3 +4643,9 @@ class NatsBus:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed presence message (seq %d): %s", ack.stream_seq, exc)
+
+
+# The per-channel records of an agent, `<presence>.<kind>.<channel>.<agent>`, by kind: the crown
+# claim (RT-6.38), the membership claim and, since #1295, the ask state record (RT-6.52 step 8).
+_CHANNEL_RECORDS: dict[str, Callable[[NatsBus, str, str, bytes, Any], None]] = {
+    "crown": NatsBus._on_claim, "member": NatsBus._on_member, "askstate": NatsBus._on_ask_state}

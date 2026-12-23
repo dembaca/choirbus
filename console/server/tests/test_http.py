@@ -187,6 +187,7 @@ async def test_fleet_streams_sse(console: Console) -> None:
     writer.write(b"GET /v1/fleet HTTP/1.1\r\nHost: x\r\n\r\n")
     head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)
     assert b"Content-Type: text/event-stream" in head
+    assert b"X-Accel-Buffering: no" in head  # #1287: a buffering proxy passes the beats on at once
     # with CB_CONSOLE_NATS_URL unset the console serves an honest empty fleet
     line = await asyncio.wait_for(reader.readline(), 5.0)
     event = json.loads(line[len(b"data: "):])

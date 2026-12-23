@@ -115,6 +115,26 @@ def test_with_the_operators_anchor_for_me_and_may_answer_compare_anchors() -> No
     assert not any(r["for_me"] or r["may_answer"] for r in f.asks("carol"))
 
 
+def test_a_card_counts_the_open_asks_for_the_operator_by_the_asks_pages_rule() -> None:
+    """#201: `asksForOperator` counts the agent's open asks that the Asks page marks `for_me` for
+    the operator's anchor (the one rule, `asks`): an ask to another operator, an answered or an
+    expired one does not count; without the anchor it is unknown (None), not 0."""
+    rec_a = encode_ask_record([
+        OpenAsk(mm(1), "approval", "carol~x", "to carol", int(NOW) - 60),
+        OpenAsk(mm(2), "approval", "dion", "to dion", int(NOW) - 50),
+        OpenAsk(mm(3), "approval", "carol~x", "answered", int(NOW) - 40, answered=True),
+        OpenAsk(mm(4), "approval", "carol~x", "expired", int(NOW - ASK_EXPIRED_SEC) - 10),
+    ], int(NOW))
+    rec_b = encode_ask_record([OpenAsk(mm(5), "approval", "eve", "to eve", int(NOW) - 10)], int(NOW))
+    f = fleet_with((A, "dev", rec_a, NOW), (B, "ops", rec_b, NOW))
+    for_me = {r["id"] for r in f.asks("carol~x") if r["for_me"] is True and r["end"] == "open"}
+    assert for_me == {mm(1)}
+    cards = {c["name"]: c["asksForOperator"] for c in f.cards("carol~x")}
+    assert cards == {A: 1, B: 0}  # dion's and eve's asks are other operators'
+    assert {c["name"]: c["asksForOperator"] for c in f.cards("dion")} == {A: 1, B: 0}
+    assert all(c["asksForOperator"] is None for c in f.cards())
+
+
 CARD = {"context": "Two PRs touch the same file.\nMine is smaller.", "recommendation": "Merge mine first.",
         "where": "PR 118", "decision": "Merge PR 118 into main", "answers": ("go", "no-go"),
         "chosen": "go"}
@@ -1086,3 +1106,57 @@ def test_24h_with_every_line_carrying_hours_says_so_and_with_none_is_na() -> Non
     assert act["hours"] == {"lines": 1, "of": 1} and len(act["bars"]) == 24
     empty = StatsBook().reports("24h")[0]["activity"]
     assert empty["bars"] == [] and empty["unavailable"] == "no hourly data yet" and "hours" not in empty
+
+
+def _hint_fleet() -> Fleet:
+    """A fleet with two open asks of A (dion's), and the hint of A on the first."""
+    from choirbus import askhint
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60),
+                             OpenAsk(mm(2), "approval", "dion", "Deploy?", int(NOW) - 50)], int(NOW))
+    f = fleet_with((A, "dev", rec, NOW))
+    body = askhint.encode([askhint.AskHint(mm(1), "+1", int(NOW) - 5)], int(NOW))
+    f.on_delivery(f"presence.askhint.dev.{A}", body, ack("PRESENCE", "console", 90, NOW), "PRESENCE", "console")
+    return f
+
+
+def test_an_ask_row_carries_the_unsigned_reaction_its_host_dropped() -> None:
+    """#1265, RT-6.11 step 11: the hint record of an agent marks its ask's row with `unsigned_reaction`
+    (the emoji and the time in ms), and only that ask's."""
+    rows = {r["id"]: r for r in _hint_fleet().asks("dion")}
+    assert rows[mm(1)]["unsigned_reaction"] == {"emoji": "+1", "at": (int(NOW) - 5) * 1000}
+    assert "unsigned_reaction" not in rows[mm(2)]
+
+
+def test_the_hint_is_a_note_and_changes_nothing_of_the_ask() -> None:
+    """The row's end, `for_me` and `may_answer` stay as the ask record states them."""
+    with_hint = {r["id"]: r for r in _hint_fleet().asks("dion")}
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60),
+                             OpenAsk(mm(2), "approval", "dion", "Deploy?", int(NOW) - 50)], int(NOW))
+    without = {r["id"]: r for r in fleet_with((A, "dev", rec, NOW)).asks("dion")}
+    strip = {k: v for k, v in with_hint[mm(1)].items() if k != "unsigned_reaction"}
+    assert strip == without[mm(1)]
+
+
+def test_a_hint_off_the_form_is_dropped_whole_and_counted_and_an_empty_one_replaces() -> None:
+    from choirbus import askhint
+    f = _hint_fleet()
+    counted: list[int] = []
+    f.count = lambda: counted.append(1)
+    f.on_delivery(f"presence.askhint.dev.{A}", b'{"v":1,"hints":[],"iat":1,"exp":2,"x":1}',
+                  ack("PRESENCE", "console", 91, NOW + 1), "PRESENCE", "console")
+    assert counted == [1]
+    assert any("unsigned_reaction" in r for r in f.asks("dion"))   # the old one stands
+    f.on_delivery(f"presence.askhint.dev.{A}", askhint.encode([], int(NOW)),
+                  ack("PRESENCE", "console", 92, NOW + 2), "PRESENCE", "console")
+    assert not any("unsigned_reaction" in r for r in f.asks("dion"))
+
+
+def test_a_hint_marks_only_the_asks_of_the_agent_that_sent_it() -> None:
+    """The review of #1274: B's hint naming A's ask marks no row of A: a hint counts for the asks of
+    the agent whose subject carries it."""
+    from choirbus import askhint
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60)], int(NOW))
+    f = fleet_with((A, "dev", rec, NOW))
+    body = askhint.encode([askhint.AskHint(mm(1), "+1", int(NOW) - 5)], int(NOW))
+    f.on_delivery(f"presence.askhint.dev.{B}", body, ack("PRESENCE", "console", 95, NOW), "PRESENCE", "console")
+    assert not any("unsigned_reaction" in r for r in f.asks("dion"))

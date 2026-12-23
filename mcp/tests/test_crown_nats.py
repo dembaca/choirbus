@@ -82,7 +82,7 @@ def _fill_in(fake: FakeNats) -> None:
         "presence_soon": lambda: None,
         "channel_ids": lambda: {HOME: WORK},
         "wait_channel_ids": wait_channel_ids,
-        "card_of": lambda agent: natsbus.PresenceCard(),
+        "card_of": lambda agent: natsbus.PresenceCard(release="v0.131.0 plugin"),  # a renewal keeps its place (RT-6.38 step 1)
         "closed_homes": lambda: (),
         "bridge_pieces": lambda ch: frozenset(),
         "bot_record": lambda agent: natsbus.BotRecord(
@@ -174,6 +174,7 @@ async def test_a_member_claims_once_synced_and_again_at_23_hours_by_the_servers_
     w.fake.members.add((HOME, NAME_ME))
     await w.tick()
     assert w.fake.claimed_homes == [HOME]
+    seq0, at0 = w.fake.claims[HOME][NAME_ME]
     await w.tick()
     assert w.fake.claimed_homes == [HOME]  # a young claim stays
     w.fake.server_now += lease.CLAIM_RENEW_SEC - 10
@@ -182,9 +183,30 @@ async def test_a_member_claims_once_synced_and_again_at_23_hours_by_the_servers_
     w.fake.server_now += 20
     await w.tick()
     assert w.fake.claimed_homes == [HOME, HOME]  # older than 23 h: renewed
-    # the local clock never counts: a claim is aged by the server's time only
+    # the local clock never counts: a claim is aged by the server's time only; the renewal keeps
+    # the claim's place (RT-6.38 step 1, 0.131.0) and moves only the time it was seen
     seq, at = w.fake.claims[HOME][NAME_ME]
-    assert at == w.fake.server_now and seq > 100
+    assert (seq, at) == (seq0, at0) and w.fake.renewals == [at0]
+    assert w.fake.claim_seen(HOME)[NAME_ME] == w.fake.server_now
+    await w.tick()
+    assert w.fake.claimed_homes == [HOME, HOME]  # the renewal made the claim young again
+
+
+async def test_the_renewal_keeps_the_holders_place_and_a_yield_moves_it_behind(w: World) -> None:
+    """RT-6.38 step 1 (0.131.0): the holder's 23 h renewal does not hand the crown to the next
+    claim, it keeps its place in front of agent-a; a plain claim (a yield, a release) moves it
+    behind. Before, every renewal rotated the crown and a release cascaded down the order."""
+    await _two(w, me_first=True)
+    await w.tick()
+    assert w.view().holder == NAME_ME  # type: ignore[union-attr]
+    w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
+    w.fake.presence[NAME_ME] = w.fake.presence[NAME_A] = "online"
+    await w.tick()
+    await w.tick()
+    assert w.fake.renewals and w.view().holder == NAME_ME and lease.crown_held(NAME_ME)  # type: ignore[union-attr]
+    assert w.view().candidates[:2] == (NAME_ME, NAME_A)  # type: ignore[union-attr]
+    await lease._claim_again(w.port, HOME)  # type: ignore[arg-type]
+    assert w.view().holder == NAME_A  # type: ignore[union-attr]
 
 
 async def test_the_holder_is_the_lowest_claim_among_fresh_member_standing_peers(w: World) -> None:
@@ -1681,3 +1703,39 @@ async def test_the_holder_neither_types_nor_yields_over_another_circles_post(
     receipt._crown_owed.discard(mine.id)
     monkeypatch.setattr(life, "ack_wait_sec", lambda: 0)
     assert not await receipt.silent_holder(w.port, NAME_ME)  # type: ignore[arg-type]
+
+
+async def test_a_renewal_that_keeps_its_place_goes_out_only_to_a_fleet_that_reads_it(w: World) -> None:
+    """RT-6.38 step 1 (0.131.0): a host before 0.131.0 reads a renewal as a plain claim and moves
+    the holder behind, so with one such claimant in the order (a card without a version counts as
+    one) the renewal is a plain claim, as before; and past RENEW_SINCE_MAX_SEC (one rotation a
+    week) it is plain for every host."""
+    await _two(w, me_first=True)
+    await w.tick()
+    w.fake.presence[NAME_ME] = w.fake.presence[NAME_A] = "online"
+    w.fake.cards[NAME_A] = natsbus.PresenceCard(release="v0.130.0 plugin")
+    w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
+    await w.tick()
+    assert w.fake.renewals == [] and len(w.fake.claimed_homes) == 1  # a plain claim: behind, the crown moves on
+    await _two(w, me_first=True)  # again in front, the fleet current
+    w.fake.cards.clear()
+    w.fake.server_now += natsbus.RENEW_SINCE_MAX_SEC + 1
+    w.fake.presence[NAME_ME] = w.fake.presence[NAME_A] = "online"
+    await w.tick()
+    assert w.fake.renewals == [] and len(w.fake.claimed_homes) == 2  # a week old: plain, the same on every host
+
+
+async def test_an_older_agent_whose_presence_lapsed_still_holds_the_renewal_back(w: World) -> None:
+    """RT-6.38 step 1: the check reads every claim and membership the stream still keeps (24 h),
+    not only the fresh presences: an agent on 0.130.0 that hung for a minute reads a renewal as
+    a plain claim when it is back, and would hold the crown in its own view."""
+    await _two(w, me_first=True)
+    await w.tick()
+    w.fake.members.add((HOME, NAME_B))
+    w.fake.claims[HOME][NAME_B] = (7, w.fake.server_now)
+    w.fake.presence.pop(NAME_B, None)  # no fresh presence: not a candidate now
+    w.fake.cards[NAME_B] = natsbus.PresenceCard(release="v0.130.0 plugin")
+    w.fake.presence[NAME_ME] = w.fake.presence[NAME_A] = "online"
+    w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
+    await w.tick()
+    assert w.fake.renewals == [] and len(w.fake.claimed_homes) == 1

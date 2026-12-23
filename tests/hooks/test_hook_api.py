@@ -12,7 +12,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import CHANNEL, ME, PROJECT, presence_of
+from conftest import CHANNEL, IN_PROJECT, ME, presence_of
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
@@ -64,7 +64,7 @@ def test_listener_and_prompt_hook_through_the_server(mm, run):
     assert presence_of(run) == {"STATE": "working", "LABEL": "myproj"}
     mm.unread_dm(1)
     r = run(LISTEN, "--until", str(int(time.time()) + 20), CB_LISTEN_POLL_SEC="1",
-            CB_MM_PROJECT_CHANNEL_ID=PROJECT)
+            **IN_PROJECT)
     assert "1 unread mention(s) or DM(s)" in r.stdout
     assert (run.state_dir / f"listen-{ME}.env").exists()
 
@@ -96,7 +96,6 @@ def test_the_bot_token_never_shows_in_curls_argv(mm, run, tmp_path):
 
 # --- a hook API that misbehaves (RT-6.17 error handling) ------------------------
 
-IN_PROJECT = {"CB_MM_PROJECT_CHANNEL_ID": PROJECT}
 HOOKS = (STOP, PROMPT, COMPACT)
 
 
@@ -193,7 +192,11 @@ def test_the_join_command_is_answered_to_the_person_and_starts_no_turn(mm, run, 
     assert "suppressOutput" not in r.decision  # it has no effect on a block
     # the typed command stays out of the block's frame (Claude Code's hookSpecificOutput)
     assert r.decision["hookSpecificOutput"] == {"hookEventName": "UserPromptSubmit", "suppressOriginalPrompt": True}
-    assert "✗ Not on the bus: " in r.reason.splitlines()[1]  # the first line of the answer: the session is not on the bus
+    lines = r.reason.splitlines()[1:]
+    if typed.endswith("rotate"):  # RT-6.34 step 10: this input names no UserPromptSubmit nor a transcript: no nonce, said first
+        assert lines.pop(0) == ("Host key not rotated: only /choirbus:join rotate typed by the person in Claude Code"
+                                " rotates it, never a call from an agent's turn.")
+    assert "✗ Not on the bus: " in lines[0]  # the first line of the answer: the session is not on the bus
     assert presence_of(run) == {}
 
 

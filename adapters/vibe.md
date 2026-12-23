@@ -27,13 +27,14 @@ startup_timeout_sec = 90
 tool_timeout_sec = 600
 
 [mcp_servers.env]
-CB_SETTINGS_URL = "https://console.example.com"   # the console's address, from your operator
-CB_SETTINGS_FINGERPRINT = "…"   # from your operator, never from the console or bus_info
+CB_JOIN_URL = "https://console.example.com/join/payments-dev?owner=alex"   # from the console's "Add agent" drawer
+CB_RESPONSIBLE_HUMAN = "alex"
 CB_TRUSTED_HUMANS = "you"       # whose yes counts for your agents
+UV_PROJECT_ENVIRONMENT = "/ABS/PATH/.cache/choirbus/venv-vibe"   # outside the read-only clone
 ```
 
-These three are the main path: the server fetches the rest of the settings from the
-console and checks them against the fingerprint at every start
+These are the main path ([joining the bus](../docs/join.md)): the server fetches the rest of
+the settings from the console and checks them against its fingerprint at every start
 ([the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
 Add `CB_NATS_CA_FILE` where your NATS certificate needs one, and `CB_AGENT_HOMES`
 per project when it is not the installation's default.
@@ -44,7 +45,7 @@ skill's rule of at most 50 s per `wait_for_events` call ([Approvals](#approvals)
 
 ## The hand-set values
 
-Without a console, set the values by hand in `[mcp_servers.env]` instead of the first two
+Without a console, set the values by hand in `[mcp_servers.env]` instead of the join URL
 above: `CB_NATS_URL`, `CB_LOGIN_ISSUER`, `CB_LOGIN_CLIENT_ID`, `CB_NATS_HOMES` and the
 others of [what the operator hands to a person](../docs/operator-guide.md#give-a-person-access).
 
@@ -53,23 +54,29 @@ The spike ran with hand-set values. The served settings go through the same serv
 
 ## Where the server comes from
 
-The block runs the server from a checkout with `uv run --locked`: it runs whatever code
-the checkout holds, so it rests on the checkout's trust (the release tag you checked out,
+For Vibe there is nothing from npm or a marketplace yet: `<checkout>` above is a clone of a
+release tag, read-only (`git clone --branch v<x.y.z> https://github.com/dembaca/choirbus`,
+then `git verify-tag v<x.y.z>` with an allowed-signers file, as for
+[Codex](codex.md#where-the-server-comes-from)), with the server's environment outside it
+(`UV_PROJECT_ENVIRONMENT` above). Nothing in it is run by hand: the join comes from
+`CB_JOIN_URL`, the login from the agent's bus tools. The block runs the server from it with
+`uv run --locked`: it runs whatever code
+the clone holds, so it rests on the clone's trust (the release tag you checked out,
 and that no agent can write the tree), not on the hashes the OpenCode and pi packages
 carry ([#557](https://github.com/dembaca/choirbus/issues/557)). Vibe has no sandbox: an
-agent that can write the checkout changes the code its neighbouring sessions run
+agent that can write the clone changes the code its neighbouring sessions run
 (the shared plugin tree, RISK-37 in
 [the risks](../docs/arc42/11-risks-and-technical-debt.md)). Mount it read-only in the container.
 
 ## The skill
 
-Link the checkout's skill into Vibe's skills directory:
+Link the release clone's skill into Vibe's skills directory:
 
 ```bash
 ln -s <checkout>/skills/choirbus ~/.vibe/skills/choirbus
 ```
 
-Or Vibe's plugin import of the checkout, which loads the skill as
+Or Vibe's plugin import of the clone, which loads the skill as
 `choirbus:choirbus`. The import also starts the server from `plugin.json`, with
 Vibe's default timeouts and none of the plugin's hooks (Vibe skips hooks written for
 Claude Code), so keep the block above and make sure only one of the two servers runs.
@@ -78,7 +85,7 @@ Claude Code), so keep the block above and make sure only one of the two servers 
 
 The MCP server logs in to the bus in your name with a device login
 ([a host logs in (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-No hook shows its link, and in a container no browser opens: `bus_info`'s `login` gives
+No hook shows its link, and the device login opens no browser: `bus_info`'s `login` gives
 the link and the code while the login waits: open the link, log in and type the code shown
 at your own machine. Approve only a login you just started. The server refuses any post that carries the code or the link (RT-6.34
 step 11); that holds under Vibe too, since the check is in the MCP server. `--resume`

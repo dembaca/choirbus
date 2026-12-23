@@ -963,6 +963,13 @@ async def _(a: Audit) -> None:
     assert r.status_code == 200
 
 
+@row("hook_login_prompt")
+async def _(a: Audit) -> None:
+    # ADR-040: the line at every prompt while no token is there; reads only
+    r = await a.call("GET", "/v1/login/prompt")
+    assert r.status_code == 200
+
+
 @row("hook_client_ui")
 async def _(a: Audit) -> None:
     # #788: the plugin's word whether a UI shows the login; no chat client needed
@@ -1029,6 +1036,12 @@ async def _(a: Audit) -> None:
 @row("hook_denied_reminded")
 async def _(a: Audit) -> None:
     assert (await a.call("POST", "/v1/denied/reminded", body={})).status_code == 200
+
+
+@row("hook_rebind_arm")
+async def _(a: Audit) -> None:
+    """RT-6.60 step 2: the SessionEnd hook arms one rebind; a deadline in memory, no chat call."""
+    assert (await a.call("POST", "/v1/rebind/arm", body={})).status_code == 200
 
 
 @row("hook_card_reminded")

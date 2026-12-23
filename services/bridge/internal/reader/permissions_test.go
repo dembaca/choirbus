@@ -16,12 +16,23 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/askhint"
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
 )
+
+// ownConsumerCreates are the create rights of the bridge's own consumers, each with its filter fixed.
+var ownConsumerCreates = map[string]bool{
+	"$JS.API.CONSUMER.CREATE.PRESENCE." + inbound.IdentityConsumer + "." + inbound.IdentityFilter: true,
+	"$JS.API.CONSUMER.CREATE.PRESENCE." + presence.MembersConsumer + "." + presence.MembersFilter: true,
+	"$JS.API.CONSUMER.CREATE.PRESENCE." + presence.AttestConsumer + "." + presence.AttestFilter:   true,
+	"$JS.API.CONSUMER.CREATE.PRESENCE." + presence.ClaimsConsumer + "." + presence.ClaimsFilter:   true,
+	"$JS.API.CONSUMER.CREATE.PRESENCE." + askhint.Consumer + ".presence.askhint.*.*":              true,
+	"$JS.API.CONSUMER.CREATE.PRESENCE." + homes.Consumer + "." + homes.Filter:                     true,
+}
 
 // The bridge's NATS user has exactly the rights the example configuration
 // documents: its own named consumers, its own KV bucket, and no publish on the
@@ -506,12 +517,7 @@ func documentedBridgeRights(t *testing.T, home string) (publish, subscribe []str
 	// consumers (each filter fixed), no direct get, no whole-stream publish, no
 	// bus subscribe.
 	for _, subject := range publish {
-		if strings.HasPrefix(subject, "$JS.API.CONSUMER.CREATE") &&
-			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+inbound.IdentityConsumer+"."+inbound.IdentityFilter &&
-			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+presence.MembersConsumer+"."+presence.MembersFilter &&
-			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+presence.AttestConsumer+"."+presence.AttestFilter &&
-			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+presence.ClaimsConsumer+"."+presence.ClaimsFilter &&
-			subject != "$JS.API.CONSUMER.CREATE.PRESENCE."+homes.Consumer+"."+homes.Filter {
+		if strings.HasPrefix(subject, "$JS.API.CONSUMER.CREATE") && !ownConsumerCreates[subject] {
 			t.Errorf("the bridge may create consumers by %s", subject)
 		}
 		// the info of its home's consumer alone, for the filter check (RT-6.42

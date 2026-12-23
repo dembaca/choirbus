@@ -4,6 +4,7 @@ import { since } from "../clock"
 import { askerName, openAsksFirst } from "./agents"
 import { AgentLabel, StateBar } from "./AgentList"
 import { AskLink } from "./AskLink"
+import { headline } from "./JoinPending"
 import "./Glance.css"
 
 const STATUS_NAMES: ReadonlyArray<[string, string]> = [
@@ -18,8 +19,9 @@ const STATUS_NAMES: ReadonlyArray<[string, string]> = [
  * no card of its own: its label stands on the page's ground in line with the
  * "Agents" heading, the tiles and the two blocks are the cards. Folded it is a
  * narrow rail with three numbers: the asks for you, the agents reachable and
- * those working, each named in its title (and for a screen reader). */
-export function Glance({ answer, asks, cards, folded, onFold, onShowAsk }: {
+ * those working, each named in its title (and for a screen reader), and "+N" while
+ * agents wait to join. */
+export function Glance({ answer, asks, cards, folded, onFold, onShowAsk, joins = 0, onShowJoins = () => {} }: {
   answer: GroupsAnswer | null
   asks: Ask[]
   cards: AgentCard[]
@@ -27,6 +29,9 @@ export function Glance({ answer, asks, cards, folded, onFold, onShowAsk }: {
   onFold: (folded: boolean) => void
   /** A click on an ask in "Needs you": the Asks page with that ask unfolded (#669). */
   onShowAsk: (ask: Pick<Ask, "id" | "by">) => void
+  /** Logins that wait for the person (ADR-040 point 3.3): the folded rail counts them. */
+  joins?: number
+  onShowJoins?: () => void
 }) {
   const mine = answer?.glance.mine
   const flock = answer?.glance.flock
@@ -38,9 +43,10 @@ export function Glance({ answer, asks, cards, folded, onFold, onShowAsk }: {
           title="Unfold the panel" onClick={() => onFold(false)}>
           <ChevronRight size={14} aria-hidden="true" />
         </button>
-        <Rail value={asksNow?.forYou} label="for you" hot />
-        <Rail value={mine?.reachable} label="reachable" />
-        <Rail value={mine?.working} label="working" working />
+        <Rail value={asksNow?.forYou} label="For you" hot />
+        <Rail value={mine?.reachable} label="Reachable" />
+        <Rail value={mine?.working} label="Working" working />
+        <JoinRail count={joins} onShow={onShowJoins} />
       </aside>
     )
   }
@@ -128,8 +134,17 @@ function Tile({ label, mine, flock, hot = false, working = false, title }: {
     <div className={"tile" + (lit ? " tile--hot" : "") + (working ? " tile--working" : "")} title={title}>
       <span className="tile__label">{label}</span>
       <span className="tile__mine" title="yours">{mine ?? "–"}</span>
-      <span className="tile__flock muted small" title="the whole flock">flock {flock ?? "–"}</span>
+      <span className="tile__flock muted small" title="the whole flock">Flock {flock ?? "–"}</span>
     </div>
+  )
+}
+
+/** The rail's fourth box, only while a login waits: "+N", a click goes to the Asks page. */
+export function JoinRail({ count, onShow }: { count: number; onShow: () => void }) {
+  if (count === 0) return null
+  return (
+    <button type="button" className="rail rail--hot rail--joins" title={headline(count)}
+      aria-label={headline(count)} onClick={onShow}>+{count}<span className="rail__label sr-only"> to join</span></button>
   )
 }
 

@@ -386,7 +386,7 @@ _FLAGS = (
     "foreign",  # ADR-001: another owner's agent, a request
     "expired",  # RT-6.11: too late to approve
     "not_approver",  # RT-6.42 step 9: no fresh approver record, approves nothing
-    "unsigned",  # RT-6.52 (#1153): an unsigned answer on a pinned host; unsigned_hint says what to do
+    "unsigned",  # RT-6.52 (#1153): an unsigned answer on a pinned host; unsigned_hint says what to do (RT-6.11 step 11: not again where the bridge's link already stands in the thread)
     "signed",  # RT-6.56: a console answer whose signed approval this host checked against its pinned keys
     "replayed",  # RT-6.42 step 12: read back after an outage, late
     "for_crown",  # RT-6.6 step 5: the crown holder's to answer or route
@@ -408,6 +408,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
     for key in ("trusted_human", "ask", "emoji", "answer", "to", "intent", "departed",
                 "not_here", "owner", "root_from_trusted_human", "advice", "mandated",
                 "mandated_by", "followed", "followed_by", "choice", "chosen", "via", "to_me", "from", "why",  # to_me, from, why: crown_moved
+                "ctx", "candidate",  # crown_ctx (RT-6.6 step 16)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):

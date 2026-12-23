@@ -421,6 +421,16 @@ def test_console_names_are_listed_in_env_names():
     assert env["CB_CONSOLE_PIN_TAG_FILE"] == "/etc/choirbus/pin-tag"
 
 
+def test_console_serves_an_external_nats_address_only_when_set():
+    """#1280: console.serve.natsExternalUrl is CB_CONSOLE_SERVE_NATS_EXTERNAL_URL; unset, no variable."""
+    name = "CB_CONSOLE_SERVE_NATS_EXTERNAL_URL"
+    assert name not in env_of(render(*CONSOLE), "console")
+    env = env_of(render(*CONSOLE, "--set", "console.serve.natsExternalUrl=wss://bus.example.test"), "console")
+    assert env[name] == "wss://bus.example.test"
+    err = fails(*CONSOLE, "--set", "console.extraEnv." + name + "=x")
+    assert name in err
+
+
 def test_console_names_what_is_missing():
     err = fails("--set", "console.enabled=true")
     assert "console.publicUrl" in err
@@ -442,6 +452,59 @@ def test_ingress_sends_register_paths_to_the_bridge():
     paths = {p["path"]: p["backend"]["service"] for p in ing["spec"]["rules"][0]["http"]["paths"]}
     assert paths["/register/v1/"]["name"].endswith("-bridge") and paths["/register/v1/"]["port"]["number"] == 8095
     assert paths["/"]["name"].endswith("-console")
+
+ROUTE = ["--set", "console.route.enabled=true", "--set", "console.route.parentRefs[0].name=apps",
+         "--set", "console.route.parentRefs[0].namespace=gw", "--set", "console.route.parentRefs[0].sectionName=https-0",
+         "--set", "console.route.hostnames[0]=c.example.test"]
+
+
+def _paths_of_route(route: dict) -> dict[str, tuple[str, int]]:
+    """The HTTPRoute's path prefixes and the backend each sends to."""
+    out = {}
+    for rule in route["spec"]["rules"]:
+        (match,) = rule["matches"]
+        (backend,) = rule["backendRefs"]
+        assert match["path"]["type"] == "PathPrefix"
+        out[match["path"]["value"]] = (backend["name"], backend["port"])
+    return out
+
+
+def test_the_console_route_is_off_by_default_and_takes_the_ingress_paths_only():
+    """#1075: no HTTPRoute for the console unless console.route.enabled; on, it carries exactly the
+    Ingress's two paths with the same backends (/register/v1/ to the bridge, the rest to the
+    console), on the gateway and host names given, and nothing more."""
+    assert not [d for d in render(*CONSOLE, *PROXIES) if d["kind"] == "HTTPRoute"]
+    docs = render(*CONSOLE, *PROXIES, *ROUTE, "--set", "console.ingress.enabled=true",
+                  "--set", "console.ingress.host=c.example.test")
+    route = of_kind(docs, "HTTPRoute", "console")
+    assert route["spec"]["parentRefs"] == [{"name": "apps", "namespace": "gw", "sectionName": "https-0"}]
+    assert route["spec"]["hostnames"] == ["c.example.test"]
+    ing = of_kind(docs, "Ingress", "console")
+    ingress = {p["path"]: (p["backend"]["service"]["name"], p["backend"]["service"]["port"]["number"])
+               for p in ing["spec"]["rules"][0]["http"]["paths"]}
+    fleet = {"/v1/fleet": ("t-console", 8747)}  # #1287: the stream's own rule, below
+    assert _paths_of_route(route) == ingress | fleet == {"/register/v1/": ("t-bridge", 8095), "/": ("t-console", 8747)} | fleet
+
+
+def test_the_fleet_stream_has_its_own_rule_without_a_request_timeout():
+    """#1287: a gateway that ends a response after its request timeout cuts /v1/fleet; the route's
+    rule for it carries console.route.streamTimeout (default 0s), left out when empty."""
+    def rule(*extra: str) -> dict:
+        route = of_kind(render(*CONSOLE, *PROXIES, *ROUTE, *extra), "HTTPRoute", "console")
+        (found,) = [r for r in route["spec"]["rules"] if r["matches"][0]["path"]["value"] == "/v1/fleet"]
+        return found
+    assert rule()["timeouts"] == {"request": "0s"}
+    assert rule("--set", "console.route.streamTimeout=1h")["timeouts"] == {"request": "1h"}
+    assert "timeouts" not in rule("--set", "console.route.streamTimeout=")
+
+
+def test_the_console_route_needs_its_gateway_its_host_and_the_proxies():
+    assert "trustedProxies" in fails(*CONSOLE, *ROUTE)
+    assert "parentRefs" in fails(*CONSOLE, *PROXIES, "--set", "console.route.enabled=true",
+                                 "--set", "console.route.hostnames[0]=c.example.test")
+    assert "hostnames" in fails(*CONSOLE, *PROXIES, "--set", "console.route.enabled=true",
+                                "--set", "console.route.parentRefs[0].name=apps")
+
 
 def test_bridge_has_no_liveness_probe_a_stuck_home_must_not_restart_it():
     c = of_kind(render(), "Deployment", "bridge")["spec"]["template"]["spec"]["containers"][0]

@@ -4,15 +4,15 @@
 The console answers ``GET /settings/v1`` with ``{"form": 1, "settings": {...},
 "pin": ...}``, the settings under the host's own names. Nothing served is
 trusted at its first fetch: the person gives the console's address and a
-fingerprint over six of the values, which the operator computed from the same
+fingerprint over six of the values (seven with the external NATS address, when served), which the operator computed from the same
 answer and handed out by another way than the console. This module is the one
 place that says how the fingerprint is computed, how the console's address
 becomes the URL fetched and how an answer is read, so the operator's command
 (the console server's ``console-settings-fingerprint``) and the host compute
 byte for byte the same.
 
-The canonical form, fixed with the form's version 1: six lines in the order of
-FINGERPRINTED, each ``<name>=<value>`` and one line feed, UTF-8, the value as
+The canonical form, fixed with the form's version 1: six lines (a seventh, ``CB_NATS_EXTERNAL_URL``, only when it is served and not empty, #1280)
+in the order of FINGERPRINTED, each ``<name>=<value>`` and one line feed, UTF-8, the value as
 served after JSON decoding; a value holding a control character is refused, a
 value not served counts as empty; the keys (``MM_REGISTRAR_KEYS``) are one
 value, each entry trimmed, empty entries and duplicates dropped, sorted by
@@ -46,28 +46,21 @@ PATH = "/settings/v1"
 KEYS = "MM_REGISTRAR_KEYS"  # the form's label (#671: the host's setting is CB_RECORD_SIGNERS)
 # A label whose host setting has another name since the label was fixed (#671): the host
 # applies the served value under that name; every other label is its host setting's name.
-# The same for the two renamed in 0.118.0 (#815): a console of the release before still
-# serves their old labels, which a host applies under the new names.
-OLD_LABELS = ("CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL")
-HOST_NAME = {KEYS: "CB_RECORD_SIGNERS", "CB_MM_CHANNEL": "CB_AGENT_LOBBY",
-             "CB_MM_PROJECT_CHANNEL": "CB_AGENT_HOMES"}
+# The old labels of the two renamed in 0.118.0 (CB_MM_CHANNEL, CB_MM_PROJECT_CHANNEL, #815) are
+# no longer read since 0.131.0 (#1127): a console of 0.118.0 or later serves the new ones, and one
+# of 0.122.0 or later only those; an old label is an unknown name, left out (parse_answer).
+HOST_NAME = {KEYS: "CB_RECORD_SIGNERS"}
 
-
-def value_of(values: Mapping[str, Any], name: str) -> str:
-    """The served value of one host setting: under its own label, else under the old label of a
-    console before 0.118.0 (#815); "" when neither is there."""
-    old = next((label for label in OLD_LABELS if HOST_NAME.get(label) == name), "")
-    return str(values.get(name) or (values.get(old) if old else "") or "")
-
-
-# what a console may serve, in the ADR table's order (the answer's order); the two old labels
-# last: a console of 0.118.0 serves both until 0.122.0, an older host reads only those
-SERVED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL", KEYS,
-          "CB_MM_CHAT_URL", "CB_MM_TEAM", "CB_AGENT_LOBBY", "CB_AGENT_HOMES",
-          "CB_NATS_HOMES", "CB_MM_BRIDGE_BOT", *OLD_LABELS)
-# the six values under the fingerprint, in the canonical form's order
+# what a console may serve, in the ADR table's order (the answer's order)
+SERVED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_NATS_EXTERNAL_URL",
+          "CB_RECORDS_URL", KEYS, "CB_MM_CHAT_URL", "CB_MM_TEAM", "CB_AGENT_LOBBY", "CB_AGENT_HOMES",
+          "CB_NATS_HOMES", "CB_MM_BRIDGE_BOT")
+# the values under the fingerprint, in the canonical form's order: six, and the external NATS
+# address last, whose line is written only when it is served (#1280), so no fingerprint of a
+# console that does not serve it moves
 FINGERPRINTED = ("CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID", "CB_NATS_URL", "CB_RECORDS_URL",
-                 "CB_MM_CHAT_URL", KEYS)
+                 "CB_MM_CHAT_URL", KEYS, "CB_NATS_EXTERNAL_URL")
+OPTIONAL_LINE = frozenset({"CB_NATS_EXTERNAL_URL"})  # a line written only when its value is not empty
 # a pin's tag and commit as the console verifies them (console_server.pin): the
 # host runs the MCP server by that commit, so nothing else may pass the reader
 PIN_TAG_RE = re.compile(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})")
@@ -124,19 +117,21 @@ def canonical_keys(value: str) -> str:
 
 
 def canonical(values: Mapping[str, object]) -> bytes:
-    """The six lines the fingerprint hashes; refuses a value that is not a
+    """The lines the fingerprint hashes (six, a seventh when the external NATS address is
+    served); refuses a value that is not a
     string or holds a control character (a line feed included)."""
-    lines = []
-    for name in FINGERPRINTED:
-        value = values.get(name, "")
-        if not isinstance(value, str):
-            raise Refused(f"{name}: not a string")
-        if has_control(value):
-            raise Refused(f"{name}: holds a control character or a lone surrogate")
-        if name == KEYS:
-            value = canonical_keys(value)
-        lines.append(f"{name}={value}\n")
+    lines = [f"{name}={value}\n" for name in FINGERPRINTED if (value := _line_value(name, values.get(name, "")))
+             or name not in OPTIONAL_LINE]
     return "".join(lines).encode("utf-8")
+
+
+def _line_value(name: str, value: object) -> str:
+    """One value as its canonical line holds it; refuses what is no string or holds a control character."""
+    if not isinstance(value, str):
+        raise Refused(f"{name}: not a string")
+    if has_control(value):
+        raise Refused(f"{name}: holds a control character or a lone surrogate")
+    return canonical_keys(value) if name == KEYS else value
 
 
 def fingerprint(values: Mapping[str, object]) -> str:

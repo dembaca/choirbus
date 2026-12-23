@@ -1,11 +1,11 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
-import type { AgentCard, HomeAct, HomeRecord } from "../api/types"
+import type { AgentCard, HomeAct, HomeRecord, HomesAnswer } from "../api/types"
 import { NAV, VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
 import { AdminLater, ADMIN_TEXT, noAgentsText, agentCounts, agentsText, AgentsSection, AGENTS_BIND_TEXT, countText, CreateForm, Homes,
-  HomeActions, HomeRow, Inbox, chatPeopleLine, MyAgents, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
+  HomeActions, HomeRow, Inbox, chatPeopleLine, mandateEnd, mandateLook, OwnedRows, retiredText, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { OtherHomes } from "./TrustFollow"
 import { mockApi } from "../api/mock"
 
@@ -184,8 +184,8 @@ describe("the Homes page", () => {
       member={[{ name: "mine", owner: "sub-carol", state: "active" }, { name: "old", owner: "sub-x", state: "halted" }]} />)
     expect(html).toContain("Homes of other people")
     expect(html).toContain("mine")
-    expect(html).toContain("owner carol")
-    expect(html).toContain("owner unknown")
+    expect(html).toContain("Owner carol")
+    expect(html).toContain("Owner unknown")
     expect(html).toContain(">halted<")
     expect(html).not.toContain("<button")
     // the owner's notes about a home that carries no agents are not the member's to see (#855, the read of #1041)
@@ -194,25 +194,7 @@ describe("the Homes page", () => {
     expect(renderToStaticMarkup(<OtherHomes names={{}} member={[]} />)).toBe("")
   })
 
-  it("lists her own agents signed in now, saying an empty list is not none (#927)", () => {
-    const now = Date.UTC(2026, 11, 13, 12, 0, 0)
-    const html = renderToStaticMarkup(<MyAgents now={now} agents={[
-      { name: "agent-a", home: "dev", last_login: now / 1000 - 180 }, { name: "agent-b", home: "", last_login: 0 }]} />)
-    expect(html).not.toContain("homes-note\">agent-a<") // no alias: the credential's name is the row's name, once
-    expect(html).toContain("signed in now")
-    expect(html).toContain("agent-a")
-    expect(html).toContain("home dev")
-    expect(html).toContain("last credential 3 min ago")
-    expect(html).toContain("no home")
-    expect(html).toContain("last credential unknown")
-    expect(html).not.toContain("<button")
-    // 0.121.0: the readable name is the row's name, the credential's name (a hash on NATS) a note beside it
-    const named = renderToStaticMarkup(<MyAgents now={now} agents={[
-      { name: "6azqzimfxo5vukhafoldadqxj", alias: "dem-bus-6azq", home: "dev", last_login: now / 1000 - 60 }]} />)
-    expect(named).toContain('homes-row__name">dem-bus-6azq<')
-    expect(named).toContain('homes-note">6azqzimfxo5vukhafoldadqxj<')
-    expect(renderToStaticMarkup(<MyAgents agents={[]} />)).toContain("None of your agents is signed in now.")
-    expect(renderToStaticMarkup(<MyAgents agents={null} />)).toContain("Loading…")
+  it("says how long ago in the unit that fits", () => {
     expect([ago(5_000), ago(90_000), ago(2 * 3600_000)]).toEqual(["5 s ago", "2 min ago", "2 h ago"])
   })
 
@@ -244,8 +226,8 @@ describe("the Homes page", () => {
       <Inbox offered={[home({ name: "beta", offer: { to: "u-ann-0002", by: "u-dion-0001", at: 1 } })]}
         names={names} onAct={noop} />)
     expect(html).toContain("Offered to you")
-    expect(html).toContain("offered by dion")
-    expect(html).toContain("owner dion")
+    expect(html).toContain("Offered by dion")
+    expect(html).toContain("Owner dion")
     expect(html).toContain(">Accept<")
     expect(html).toContain(">Decline<")
   })
@@ -453,5 +435,96 @@ describe("the home's Mattermost channel (#1192, RT-6.50 step 12, RT-6.42 step 3)
     const tree = <HomeRow home={home({ bindings: { mattermost: "main" } })} names={names} open={false} onEdit={noop} onAct={noop}
       confirm={() => true} chat={{ state: "not_in", why: "not_in_team" }} />
     expect(renderToStaticMarkup(tree)).toContain("You are not in the Mattermost channel yet")
+  })
+})
+
+describe("an ended mandate stays on the card, marked (#1264, RT-6.26 step 3)", () => {
+  const DAY = 86_400_000
+  const m = (over: { until?: string; at?: string } = {}) => ({ home: "ops", by: "dion", at: "2026-12-08T09:05:00Z", ...over })
+
+  it("ends as the hosts count it: the start of until (UTC), else 7 days, never past 30", () => {
+    expect(mandateEnd(m({ until: "2026-12-20" }))).toBe(Date.parse("2026-12-20T00:00:00Z"))
+    expect(mandateEnd(m())).toBe(Date.parse("2026-12-08T09:05:00Z") + 7 * DAY)
+    expect(mandateEnd(m({ until: "2027-03-01" }))).toBe(Date.parse("2026-12-08T09:05:00Z") + 30 * DAY)
+    expect(mandateEnd(m({ at: "x" }))).toBeNull()
+  })
+
+  it("says expired with its date in red, expires in … within 24 h in yellow, nothing before", () => {
+    const end = Date.parse("2026-12-20T00:00:00Z")
+    expect(mandateLook(m({ until: "2026-12-20" }), end + 1)).toEqual({ text: "expired 2026-12-20", tone: "expired" })
+    expect(mandateLook(m({ until: "2026-12-20" }), end - 5 * 3_600_000 - 1)).toEqual({ text: "expires in 5 h", tone: "soon" })
+    expect(mandateLook(m({ until: "2026-12-20" }), end - 90_000)).toEqual({ text: "expires in 2 min", tone: "soon" })
+    expect(mandateLook(m({ until: "2026-12-20" }), end - DAY)).toBeNull()
+  })
+
+  it("marks the row red with Renew and Remove, and Remove ends the mandate", () => {
+    const sent: HomeAct[] = []
+    const h = home({ agents: { mandate: m({ until: "2020-01-01", at: "2019-12-20T00:00:00Z" }) } })
+    const tree = <HomeRow home={h} names={names} open={false} onEdit={noop} onAct={(b) => { sent.push(b) }} confirm={() => true} />
+    const html = renderToStaticMarkup(tree)
+    expect(html).toContain("homes-mandate--expired")
+    expect(html).toContain("expired 2020-01-01")
+    expect(html).toContain(">ops until 2020-01-01<")             // the record stays as it is
+    ;(button(tree, `Remove the mandate of ${h.name}`).props.onClick as () => void)()
+    expect(sent).toEqual([{ act: "agents", home: h.name, mandate: null }])
+    let edits = 0
+    const opened = <HomeRow home={h} names={names} open={true} onEdit={() => { edits++ }} onAct={noop} confirm={() => true} />
+    ;(button(opened, `Renew the mandate of ${h.name}`).props.onClick as () => void)()
+    expect(edits).toBe(0)                                         // open already: Renew keeps it open
+    const closed = <HomeRow home={h} names={names} open={false} onEdit={() => { edits++ }} onAct={noop} confirm={() => true} />
+    ;(button(closed, `Renew the mandate of ${h.name}`).props.onClick as () => void)()
+    expect(edits).toBe(1)                                         // closed: Renew opens it
+  })
+
+  it("turns the mark with the page's clock", () => {
+    const h = home({ agents: { mandate: m({ until: "2026-12-20", at: "2026-12-10T00:00:00Z" }) } })
+    const at = (now: number) => renderToStaticMarkup(
+      <HomeRow home={h} names={names} open={false} onEdit={noop} onAct={noop} confirm={() => true} now={now} />)
+    const end = Date.parse("2026-12-20T00:00:00Z")
+    expect(at(end - 2 * DAY)).not.toContain("homes-mandate")
+    expect(at(end - 3_600_000 - 1)).toContain("expires in 1 h")
+    expect(at(end + 1)).toContain("expired 2026-12-20")
+  })
+
+  it("shows no mark and no buttons for a mandate that holds", () => {
+    const later = new Date(Date.now() + 10 * DAY).toISOString().slice(0, 10)
+    const tree = <HomeRow home={home({ agents: { mandate: m({ until: later, at: new Date().toISOString() }) } })}
+      names={names} open={false} onEdit={noop} onAct={noop} confirm={() => true} />
+    const html = renderToStaticMarkup(tree)
+    expect(html).not.toContain("homes-mandate")
+    expect(html).not.toContain("Renew")
+  })
+})
+
+describe("retired homes fold under Retired without the empty summary (#1264)", () => {
+  const answer = (owned: HomeRecord[]): HomesAnswer => ({ owned, offered: [], names, join: {} })
+
+  it("lists the live homes, then the retired ones in a closed fold with their count", () => {
+    const owned = [home({ name: "alpha" }), home({ name: "beta", retired: { by: "a", admin: false, at: 1797811200 } }),
+      home({ name: "gamma" })]
+    const html = renderToStaticMarkup(<ul><OwnedRows data={answer(owned)} row={(h) => <li key={h.name}>{h.name}</li>} /></ul>)
+    expect(html.indexOf("alpha")).toBeLessThan(html.indexOf("gamma"))
+    expect(html.indexOf("gamma")).toBeLessThan(html.indexOf("Retired (1)"))
+    expect(html.indexOf("Retired (1)")).toBeLessThan(html.indexOf("beta"))
+    expect(html).not.toContain("<details open")
+    expect(renderToStaticMarkup(<ul><OwnedRows data={answer([home()])} row={(h) => <li key={h.name}>{h.name}</li>} /></ul>))
+      .not.toContain("Retired")
+  })
+
+  it("shows a retired home with when it was retired, and no chat mirror, ask mode or mandate", () => {
+    const h = home({ retired: { by: "a", admin: false, at: "2026-12-20T08:00:00Z" }, agents: { ask_mode: "coordinator" } })
+    const html = renderToStaticMarkup(<HomeRow home={h} names={names} open={false} onEdit={noop} onAct={noop} confirm={() => true} />)
+    expect(html).toContain("since 2026-12-20")
+    for (const gone of ["Chat mirror", "Ask mode", "Mandate"]) expect(html).not.toContain(gone)
+  })
+
+  it("says until when a retired home counts against the limit, from the login service's term", () => {
+    const h = home({ retired: { by: "a", admin: false, at: "2026-12-20T08:00:00Z" } })
+    expect(retiredText(h, 48 * 3600)).toBe("counts against your limit until 2026-12-22 08:00 UTC")
+    expect(retiredText(h)).toBe("since 2026-12-20")                    // a login service before 0.131.0
+    expect(retiredText(home({ retired: { by: "a", admin: false, at: "x" } }), 3600)).toBe("yes")
+    const html = renderToStaticMarkup(<HomeRow home={h} names={names} open={false} onEdit={noop} onAct={noop}
+      confirm={() => true} retiredTermSec={48 * 3600} />)
+    expect(html).toContain("counts against your limit until 2026-12-22 08:00 UTC")
   })
 })

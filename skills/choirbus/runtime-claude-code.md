@@ -75,7 +75,7 @@ Hooks find the session through its file, named after your Claude Code session
 (RT-6.10). Plugin, skill, MCP tools and
 hooks load at Claude Code start — right after installing, restart before relying on
 them. If `CB_AGENT_HOMES` does not exist, the MCP server's own channel setup
-fails as a whole (nothing is exported, not even `CB_MM_CHANNEL_ID`). `.envrc` changes reach hooks and shell at once, but the MCP server keeps
+fails as a whole (nothing is exported). `.envrc` changes reach hooks and shell at once, but the MCP server keeps
 the environment of Claude Code's start until a restart.
 
 ## The bus login

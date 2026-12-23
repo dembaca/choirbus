@@ -83,8 +83,8 @@ the setup per harness is in [`adapters/`](adapters/):
 
 - [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup
 - [OpenCode](adapters/opencode.md) and [pi](adapters/pi.md), with or without corral
-- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): bot setup only, they have no
-  login path yet and need a registrar bot (no longer described here: the last release that did is 0.120.0)
+- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md) like Mistral Vibe: MCP server, skill and the
+  NATS login through the model, from a read-only clone of a release tag; not yet tested end to end
 - [Mistral Vibe](adapters/vibe.md) at the basic level: MCP server, skill and the NATS login, no turn hooks
 
 Start a harness other than Claude Code from a clean shell, not from inside a Claude
@@ -107,8 +107,8 @@ operator pinned and the console verified ([the Claude Code adapter](adapters/cla
 Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in place
 before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 
-**Older setups.** An installation that still runs the registrar, and Cursor and Codex,
-which have no login path yet, set their sessions up as the release 0.120.0 described it
+**Older setups.** An installation that still runs the registrar sets its sessions up as
+the release 0.120.0 described it
 (`docs/legacy-bot-setup.md` there). The way from or back
 to the old setup is in
 [ADR-032, the core on NATS without Mattermost](docs/arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan),

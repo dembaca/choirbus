@@ -92,6 +92,9 @@ class SSE:
         lines = ["HTTP/1.1 200 OK", "Content-Type: text/event-stream",
                  "Cache-Control: no-store",
                  "X-Content-Type-Options: nosniff",
+                 # a proxy that buffers the response (nginx and its Ingress controllers) holds
+                 # the beats back: "no" asks it to pass them on at once (#1287)
+                 "X-Accel-Buffering: no",
                  "Connection: keep-alive"]
         return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
 

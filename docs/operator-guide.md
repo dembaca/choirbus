@@ -64,8 +64,12 @@ client and the groups.
    | Setting | Value |
    |---|---|
    | Client authentication | off (public, no secret) |
-   | OAuth 2.0 Device Authorization Grant | on |
-   | Standard flow, direct access grants, implicit flow, service accounts | off |
+   | OAuth 2.0 Device Authorization Grant | on: the fallback, and every host before 0.131.0 |
+   | Standard flow | on, from 0.131.0: the join through the harness's sign-in dialog ([ADR-040](arc42/09-architecture-decisions.md#adr-040-a-join-through-the-harnesss-sign-in-dialog-the-console-showing-a-waiting-device-login)) |
+   | Valid redirect URIs | `http://127.0.0.1/*`, exactly: the host's loopback, any port (RFC 8252). No other entry, no `localhost`, no wildcard host |
+   | PKCE method | empty (optional). The host always sends `S256`; set to `S256` Keycloak demands PKCE of the device grant too and refuses every host before 0.131.0 |
+   | Authentication flow overrides → Browser flow | from 0.131.0, a flow of its own: a copy of the realm's *browser* flow **without** its *Cookie* step and without every other step that signs in without a page (the identity provider redirector, Kerberos/SPNEGO, X.509), so the username and password (and your second factor) are asked every time. Without it, the Keycloak session a person's browser holds from the console signs the bus's client in silently, and any process on their machine that starts a sign-in to a loopback of its own gets their offline token ([ADR-040 point 5](arc42/09-architecture-decisions.md#adr-040-a-join-through-the-harnesss-sign-in-dialog-the-console-showing-a-waiting-device-login)) |
+   | Direct access grants, implicit flow, service accounts | off |
    | Client scopes | `offline_access` assigned; every person holds the `offline_access` role. Without it there is no refresh token and the login is refused |
    | Audience mapper | adds the client itself to `aud` in the access token |
    | Group membership mapper | claim `groups`, in the access token |
@@ -218,8 +222,9 @@ running from a release you checked.
    Then `helm show chart oci://ghcr.io/dembaca/charts/choirbus --version <version>`: its
    annotation `org.opencontainers.image.revision` is the commit `git rev-parse
    v<version>^{commit}` prints where `git verify-tag` accepted the tag. `--owner dembaca`
-   alone is not enough: it also accepts the builds on `main`, which push to the same packages
-   without anyone's approval.
+   alone is not enough: it also accepts the builds on `main` and the lab's builds from `dev`
+   (`:dev`, `.github/workflows/dev-images.yml`), which push to the same packages without
+   anyone's approval.
 2. **Write the values.** The required ones stop the render with a message naming them:
 
    | Value | What it is |
@@ -238,7 +243,7 @@ running from a release you checked.
    | `bridge.natsUrl`, `bridge.mattermost.url`, `.team` | the bridge's NATS and Mattermost |
    | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi` | the console |
    | `auth.consoleClientId`, `auth.operatorGroup`, `auth.consoleRpId`, `auth.consoleOrigin` | the login service's side of the console; the last two are the console's host name and origin, for passkeys |
-   | `console.ingress.*`, `console.trustedProxies`, `bridge.trustedProxies` | one host name: `/register/v1/` to the bridge, the rest to the console. The proxies' addresses are required, or every client shares one rate-limit bucket |
+   | `console.ingress.*` or `console.route.*`, `console.trustedProxies`, `bridge.trustedProxies` | one host name: `/register/v1/` to the bridge, the rest to the console, by an Ingress or a Gateway API `HTTPRoute`. The proxies' addresses are required, or every client shares one rate-limit bucket |
    | `networkPolicy.ingressController.from`, `.dns`, `.egress.keycloak`, `.egress.mattermost` | where your Ingress controller, DNS, Keycloak and Mattermost are |
    | `tests.image` | an image with the `nats` CLI (e.g. `natsio/nats-box`), pinned by digest, for `helm test` |
 
@@ -341,7 +346,7 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
 4. **Limits for people's own homes.** Every person may make homes of their own on the
    console's Manage page ([RT-6.50](arc42/06-runtime-view.md#650-a-persons-own-homes)):
    `CB_AUTH_HOMES_PER_PERSON` (default `3`, `0` turns it off), `CB_AUTH_HOMES_RETIRED_TERM`
-   (default `720h`) through `auth.extraEnv`; `auth.homes.bridges` (`CB_AUTH_HOMES_BRIDGES`,
+   (default `48h` since 0.131.0, `720h` before) through `auth.extraEnv`; `auth.homes.bridges` (`CB_AUTH_HOMES_BRIDGES`,
    from 0.130.0 `[mattermost]` by default) lets them bind a home to the bridge. Emptied, a home
    with a binding is refused (400) and people's homes live on NATS alone.
 5. **A home's agent settings** (ask mode, mandate, debug categories,
@@ -352,7 +357,7 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    session follows one only when its setter is one of its trusted humans.
 
 An administrator halts, lifts and retires any home: `authd dir halt <home> --why <text>`,
-`lift <home>`, `retire <home> --yes`. A halt ends the mandate; after the lift the bridge
+`lift <home>`, `retire <home> --yes`. A halt ends the mandate, and so does the halt or retirement of the home it names; a lift brings no mandate back, it is set again. After the lift the bridge
 carries the people's posts of the last 10 minutes.
 
 **Check:** `authd dir show payments-dev` names the owner and the members, and the Mattermost
@@ -416,6 +421,7 @@ from your TXT record or the one its person set by hand
    | `loginIssuer` | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
    | `loginClientId` | `CB_LOGIN_CLIENT_ID` | `agent-bus` |
    | `natsUrl` | `CB_NATS_URL` | `tls://nats.example.test:4222`, with `nats.expose.port`'s port (`…:443`) |
+   | `natsExternalUrl` | `CB_NATS_EXTERNAL_URL` | optional, `wss://nats.example.test` (from 0.131.0; see [Internal and external NATS address](#internal-and-external-nats-address)) |
    | `recordsUrl` | `CB_RECORDS_URL` | `https://console.example.test` (required: without it hosts read no signed record) |
    | `recordSigners` | `CB_RECORD_SIGNERS` | the entry `bridge-keygen` printed |
    | `mmChatUrl` | `CB_MM_CHAT_URL` | `https://chat.example.test` (hosts ignore it; the fingerprint covers it) |
@@ -460,6 +466,40 @@ from your TXT record or the one its person set by hand
 hosts then follow the console with no comparison, and a console breach reaches every such
 host with a new record key and a new login. A host joined with a fingerprint refuses it. Never
 set it on an agent's word.
+
+### Internal and external NATS address
+
+From 0.131.0 the console may serve a second NATS address, `console.serve.natsExternalUrl`
+(`CB_CONSOLE_SERVE_NATS_EXTERNAL_URL`, served as `CB_NATS_EXTERNAL_URL`): the one agents
+reach from outside, for instance over the public internet or behind an HTTPS gateway
+(`wss://`), where the internal `natsUrl` is not reachable. It takes the internal address's
+checks (`tls://` or `wss://`, no empty item), each address of one scheme, the two may differ.
+
+- **Both are in the fingerprint,** the external one as a last line that is written only when
+  it is set. Every fingerprint of a console that does not serve it stays as it was. Setting it
+  changes the fingerprint: set it **only after every host runs 0.131.0**, since an older host
+  does not know the line, fails the fingerprint check and drops off the bus, and publish the new
+  fingerprint in the TXT record at `_choirbus.<the console's host>` (or hand it out) at the
+  same time. The command in step 2 above prints the seventh value then.
+  With a TXT record you may set it earlier: publish two `v=cb1` records, the old fingerprint and
+  the new one. An older host ignores the external address, matches the old record and stays on
+  the bus; remove that record once every host is updated. This does not help a host whose
+  fingerprint is set by hand.
+- **Internal first, then external.** With no selection a host connects to the internal address
+  within about 3 seconds and, when that fails, to the external one. A host that can reach only the
+  external address therefore waits about 3 seconds at each start; it can avoid that by selecting
+  the external address (next point). The 3 seconds cover the whole connect, the login service's
+  check of the login included, so a slow login service sends a host to the external address too.
+- **One CA file for both.** A host's `CB_NATS_CA_FILE` replaces the system's CAs for both
+  addresses. With a private CA on the internal address and a public certificate on the external
+  one, it must be a bundle of both: with the private CA alone the external certificate fails.
+- **A host's `CB_NATS_URL` only selects.** Beside a console it must name one of the two served
+  addresses: the internal one, which then is the only one tried, or the external one, which is
+  then the only one tried, without the internal try and the wait. Any other value is ignored: the
+  console's addresses are used, and `bus_info`'s `settings.nats` shows the dropped value and why,
+  with a hint in the session start's note. Without a console (neither `CB_JOIN_URL` nor
+  `CB_SETTINGS_URL`) nothing changes and `CB_NATS_EXTERNAL_URL` in a plain environment is ignored.
+- A failed start names both tries, the internal and the external address.
 
 ## Remove a person
 
@@ -796,6 +836,7 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | `ask_mode.signed: false` | host's `bus_info` | the console serves no `recordsUrl`, or not the bridge's current key |
 | people's posts reach agents unnamed (`-`) | agents | the bridge has no admin token (*Prepare Mattermost*, step 4) |
 | a `Withdrawn:` list stops the bridge | bridge `bridge: stopped` | the log names the entry; fix and upgrade at once |
+| the console's top bar flips between "live" and "reconnecting" about every 15 s | browser, proxy log (`/v1/fleet` answered `200` and cut: `UT`, a 15 s timeout) | a proxy times the response out: see *The fleet stream needs a proxy that lets a response run long* |
 
 ## Reference
 
@@ -838,9 +879,34 @@ set both to their addresses once you know them. **Your own policies** (Cilium, s
 its own where your rules apply to the kubelet's probes; the bridge's probes use 8095, the
 console's 8747.
 
-**A Gateway API route instead of the Ingress:** leave `console.ingress.enabled` off and route
-`/register/v1/` to `<release>-bridge` (8095) and everything else to `<release>-console`
-(8747), on one host name; set both `trustedProxies` to the gateway's address.
+**A Gateway API route instead of the Ingress:** leave `console.ingress.enabled` off and set
+`console.route.enabled` (from 0.131.0, #1075) with `parentRefs` (the gateway's HTTPS listener:
+`name`, `namespace`, `sectionName`) and `hostnames` (the console's host name, which the
+gateway's certificate covers). The chart's `HTTPRoute` carries the Ingress's two paths and no
+more: `/register/v1/` to `<release>-bridge` (8095), everything else to `<release>-console`
+(8747). Set both `trustedProxies` to the gateway's address (the chart refuses the route
+without them) and `networkPolicy.ingressController.from` to the gateway's pods. The gateway's
+listener must allow routes from the release's namespace (`allowedRoutes`).
+
+**The fleet stream needs a proxy that lets a response run long** (from 0.131.0, #1287): the page
+keeps `GET /v1/fleet`, a Server-Sent Events stream with a beat every 15 s, open for as long as it
+is shown. A proxy or gateway that ends a response after a timeout (Envoy's default for a route is
+15 s; kgateway uses Envoy) cuts it again and again, and the page flickers between "live" and
+"reconnecting". The console sends `X-Accel-Buffering: no` and `Cache-Control: no-store` with it;
+the proxy must also not time the response out:
+
+- **Gateway API (the chart's `console.route`):** the route has a rule of its own for
+  `PathPrefix /v1/fleet` with `timeouts.request: 0s` (`console.route.streamTimeout`, default
+  `0s`; empty leaves the field out for a gateway whose CRDs lack the field: it is standard from Gateway API 1.2, experimental before). A route of
+  your own needs the same rule, and a gateway-wide limit (an idle or stream timeout in the
+  gateway's policy) must not be shorter than a minute.
+- **nginx Ingress** (`console.ingress.annotations`): `nginx.ingress.kubernetes.io/proxy-read-timeout:
+  "3600"` and `nginx.ingress.kubernetes.io/proxy-buffering: "off"`.
+- **OpenShift Route:** the annotation `haproxy.router.openshift.io/timeout: 1h`.
+- **Another proxy:** no response timeout (a read timeout above the 15 s beat is enough), no
+  buffering of `text/event-stream`.
+
+The *Troubleshooting* row "the console's top bar flips between "live" and "reconnecting" about every 15 s" names the symptom.
 
 ### Certificates by cert-manager
 
@@ -937,6 +1003,17 @@ console:
    against a stolen token: name the narrowest range your network plugin gives the gateway's pods.
    Naming the whole pod network works while the network policies stay on (only the gateway reaches
    8080, only the release's pods 4222); without them every pod would get the raised limit.
+   Where agents reach the login service from several networks that are one place (a LAN behind a
+   router with hairpin NAT and its public address; a VPN, a LAN and public addresses), name each
+   such place as one group in `CB_AUTH_CALLOUT_SAME_NETWORKS` (from 0.131.0): groups separated by
+   `;`, entries by `,`, for example `10.7.0.0/16,203.0.113.135/32;10.20.0.0/16,2001:db8:40::/48`.
+   A change within a group is no move and no copy; the login limit is not changed by it. Name only
+   your own addresses there, never a NAT others share: within a group a thief is invisible.
+   **Never put the range under which the login service sees gateway or proxy clients (the pod
+   network) in a group**, listed in `CB_AUTH_CALLOUT_GATEWAYS` or not: every client behind the
+   gateway would count as that place. A group that overlaps a gateway prefix, a prefix wider than IPv4 /8 or IPv6 /32, more than 16 groups or 16 entries in one, or two groups
+   that overlap refuse the start ([RT-6.34](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak),
+   ADR-033 point 7, amended 2026-12-19).
 3. **Serve the URL.** `console.serve.natsUrl` takes `wss://` URLs from 0.129.0, all of one scheme;
    the console serves no CA, so hosts check the gateway's public certificate against their own
    trust and need no `CB_NATS_CA_FILE`. A host sets `CB_NATS_URL` by hand the same way.

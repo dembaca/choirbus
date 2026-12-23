@@ -8,6 +8,7 @@ import errno
 import io
 import json
 import logging
+import threading
 
 import httpx
 import nkeys
@@ -16,6 +17,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fakes import FakeChat
 
+from choirbus.pendingpost import Announced
 from choirbus import identity, keystore, login, login_notice
 
 ISSUER = "https://kc.example.test/realms/bus"
@@ -109,6 +111,10 @@ def _verify(public: str, nonce: bytes, sig: bytes) -> None:
     Ed25519PublicKey.from_public_bytes(raw).verify(sig, nonce)
 
 
+# This installation's own seed entry (#1266): the tests' issuer and client.
+SEED = keystore.nkey_seed_entry(ISSUER, "agent-bus")
+
+
 def mk(store=None, nkey_store=None, human="alice", transport=None, notifier=None, **kw):
     http = httpx.AsyncClient(transport=transport) if transport else None
     return login.Login(login.Settings(ISSUER, "agent-bus"), store=store or keystore.Ephemeral(),
@@ -130,8 +136,9 @@ def test_the_ephemeral_nkey_is_new_per_process_and_the_host_one_is_kept(tmp_path
     store = keystore.HostFile(tmp_path / "login")
     first = mk(nkey_store=store).nkey().public_key
     assert mk(nkey_store=store).nkey().public_key == first
-    # the seed is stored whole, so messages can be signed later
-    seed = store.load(keystore.NKEY_SEED)
+    # the seed is stored whole, in the installation's own entry (#1266), so messages can be signed later
+    seed = store.load(SEED)
+    assert store.load(keystore.NKEY_SEED) is None  # the shared entry is never written
     assert seed and seed.startswith("SU")
     assert nkeys.from_seed(seed.encode()).public_key.decode() == first
 
@@ -140,7 +147,7 @@ def test_the_nkey_setting_picks_the_store(tmp_path):
     shared = keystore.Ephemeral()
     host = login.Login(login.Settings(ISSUER, "agent-bus", "host"), store=shared)
     host.nkey()
-    assert shared.load(keystore.NKEY_SEED)
+    assert shared.load(SEED)
     eph = login.Login(login.Settings(ISSUER, "agent-bus", "ephemeral"), store=shared)
     assert eph.nkey().public_key != host.nkey().public_key
     assert eph.nkey().public_key == eph.nkey().public_key
@@ -149,10 +156,11 @@ def test_the_nkey_setting_picks_the_store(tmp_path):
 def test_a_stored_seed_that_is_refused_is_replaced(tmp_path, caplog):
     d = tmp_path / "login"
     store = keystore.HostFile(d)
-    store.save(keystore.NKEY_SEED, "SUAnotvalid")
+    store.save(SEED, "SUAnotvalid")
     with caplog.at_level(logging.WARNING):
         key = mk(nkey_store=store).nkey()
     assert key.public_key.startswith("U")
+    assert store.load(SEED) != "SUAnotvalid"
     assert "SUAnotvalid" not in caplog.text
 
 
@@ -163,7 +171,7 @@ def test_repr_hides_secrets():
     seed = lg.nkey()
     lg._tokens = login._Tokens(access="access-secret", expires_at=1e12)
     assert "access-secret" not in repr(lg) + repr(lg._tokens) + repr(seed)
-    seed_text = lg._nkey_store.load(keystore.NKEY_SEED)
+    seed_text = lg._nkey_store.load(SEED)
     assert seed_text and seed_text not in repr(lg) + repr(seed) + repr(lg._nkey_store)
 
 
@@ -376,7 +384,7 @@ TYPE_THE_CODE = "open https://kc/device, log in and type the code ABCD-EFGH show
 
 async def test_the_machine_notice_says_only_the_own_human_can_approve():
     err = io.StringIO()
-    shown = login_notice.Shown("https://kc", opener=lambda link: False, err=err)
+    shown = login_notice.Shown(err=err)
     await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
                                           "ABCD-EFGH", 600))
     line = err.getvalue()
@@ -389,16 +397,20 @@ async def test_the_machine_notice_says_only_the_own_human_can_approve():
         assert "type the code {code} shown here" in text and "matches" not in text
 
 
-async def test_the_browser_opens_the_plain_link_never_the_complete_one():
-    """The owner's go of 2026-12-04: Keycloak opened with the complete link skips its code page,
-    so the browser gets the plain link, where the person types the code (RISK-29)."""
-    opened: list[str] = []
+async def test_no_browser_opens_for_the_device_login(monkeypatch):
+    """#1302 (the owner's word of 2026-12-22): the code page it opened asked for a code shown only
+    in the terminal, and beside the sign-in dialog it was the wrong window; the complete link that
+    would carry the code stays out (RISK-29). stderr keeps the plain link and the code."""
+    started: list[object] = []
+    monkeypatch.setattr("subprocess.run", lambda *a, **kw: started.append(a))
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: started.append(a))
     err = io.StringIO()
-    shown = login_notice.Shown("https://kc", opener=lambda link: opened.append(link) or True, err=err)
-    await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
-                                          "ABCD-EFGH", 600))
-    assert opened == ["https://kc/device"] and "user_code" not in err.getvalue()
-    assert "a browser was opened for it; otherwise open https://kc/device," in err.getvalue()
+    shown = login_notice.Shown(err=err)
+    got = await shown.waiting(login.DeviceGrant("https://kc/device", "https://kc/device?user_code=ABCD-EFGH",
+                                                "ABCD-EFGH", 600))
+    assert got is None and started == [] and not hasattr(login_notice, "open_browser")
+    assert "open https://kc/device, log in" in err.getvalue() and "ABCD-EFGH" in err.getvalue()
+    assert "user_code" not in err.getvalue() and "browser" not in err.getvalue()
 
 
 # --- sessions of one OS user: one lock, one token per (issuer, client, human) ----
@@ -751,13 +763,14 @@ def _login_env(monkeypatch, tmp_path):
 
 def _check_current():
     """RT-6.34, #154: the stdio server logs in itself, on keystore.default(), and
-    tells the human at this machine (browser, stderr)."""
+    tells the human at this machine (stderr, no browser)."""
     lg = login.current()
     assert isinstance(lg, login.Login)
     assert isinstance(lg._store, login.Deferred)          # chosen off the event loop, on first use
     assert lg._store.resolve() is keystore.default()     # the store keystore chose
     assert lg._migrate                                   # outside corral: the old store moves once
-    assert isinstance(lg._notifier, login_notice.Shown)  # the machine only: no DM since 0.118.0
+    # the machine only: no DM since 0.118.0; announced to the console without link or code (ADR-040)
+    assert isinstance(lg._notifier, Announced) and isinstance(lg._notifier._inner, login_notice.Shown)
 
 
 async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeypatch, tmp_path):
@@ -770,7 +783,7 @@ async def test_a_bot_less_session_shows_the_approval_at_the_machine_only(monkeyp
         assert isinstance(lg, asyncio.Task)
         current = login.current()
         assert isinstance(current, login.Login)
-        assert isinstance(current._notifier, login_notice.Shown)
+        assert isinstance(current._notifier, Announced) and isinstance(current._notifier._inner, login_notice.Shown)
     finally:
         login.stop()
         identity.reset()
@@ -1540,3 +1553,84 @@ def test_a_restart_keeps_its_host_key_and_an_ephemeral_one_does_not(monkeypatch,
     assert started() != first and started() != started()
     monkeypatch.delenv("CB_LOGIN_NKEY")
     assert started() == first  # back to the default: the stored seed again, nothing broken
+
+# --- one device key per installation (#1266, RT-6.34 steps 4 and 10, RT-6.57 step 3) ----------
+
+def _public(seed: str) -> str:
+    return nkeys.from_seed(seed.encode()).public_key.decode()
+
+
+def _shared_seed(store) -> str:
+    """A store as a release before 0.131.0 left it: one seed for every installation."""
+    seed = login._new_seed()
+    store.save(keystore.NKEY_SEED, seed)
+    return seed
+
+
+def _install(issuer, store, client="agent-bus"):
+    return login.Login(login.Settings(issuer, client), store=keystore.Ephemeral(), nkey_store=store,
+                       human=lambda: "alice")
+
+
+def test_the_shared_seed_is_taken_over_once_without_a_new_approval(tmp_path):
+    store = keystore.HostFile(tmp_path / "login")
+    shared = _shared_seed(store)
+    assert _install(ISSUER, store).nkey().public_key == _public(shared)  # the key it was approved with
+    assert store.load(SEED) == shared
+    assert store.load(keystore.NKEY_SEED) == shared  # only read: an older host keeps it
+
+
+def test_two_issuers_on_one_store_keep_two_keys(tmp_path):
+    store = keystore.HostFile(tmp_path / "login")
+    lab, pilot = _install(ISSUER, store).nkey().public_key, _install("https://kc.pilot/realms/x", store).nkey().public_key
+    assert lab != pilot
+    assert keystore.nkey_seed_entry(ISSUER, "agent-bus") != keystore.nkey_seed_entry(ISSUER, "other-client")
+    assert _install(ISSUER, store).nkey().public_key == lab
+    assert _install("https://kc.pilot/realms/x", store).nkey().public_key == pilot
+
+
+def test_a_rotate_marks_only_its_own_installation_and_a_restart_never_takes_the_shared_key_back(tmp_path, monkeypatch):
+    """#1266 with #1334: the first installation takes the shared key over, the second makes its own
+    (one approval more); a rotate at the first gives it a new key, leaves the second's alone, and no
+    installation takes the shared key after it."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")  # no earlier store in the host's state directory
+    store = keystore.HostFile(tmp_path / "login")
+    shared = _shared_seed(store)
+    lab, pilot = _install(ISSUER, store), _install("https://kc.pilot/realms/x", store)
+    assert lab.nkey().public_key == _public(shared)  # the first took it over
+    own = pilot.nkey().public_key
+    assert own != _public(shared)  # the second: a key of its own
+    assert lab._remove_login("") == 0
+    assert store.load(SEED) == keystore.NKEY_ROTATED
+    assert store.load(keystore.NKEY_SEED) == shared  # the shared seed stays
+    fresh = _install(ISSUER, store).nkey().public_key  # the restart
+    assert fresh != _public(shared)
+    assert _install(ISSUER, store).nkey().public_key == fresh
+    assert _install("https://kc.pilot/realms/x", store).nkey().public_key == own  # the other runs on
+    assert _install("https://kc.third/realms/y", store).nkey().public_key != _public(shared)
+
+
+def test_two_starts_at_once_take_the_same_key(tmp_path):
+    store = keystore.HostFile(tmp_path / "login")
+    handle = store.try_lock(SEED)  # another start holds the entry's lock
+    made = []
+    timer = threading.Timer(0.3, lambda: (store.save(SEED, made.append(login._new_seed()) or made[0]),
+                                          store.unlock(handle)))
+    timer.start()
+    try:
+        key = _install(ISSUER, store).nkey().public_key
+    finally:
+        timer.join()
+    assert key == _public(made[0])  # waited for the lock, then read what the other stored
+
+
+def test_a_lock_held_past_the_wait_does_not_stop_the_start(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(keystore, "SEED_LOCK_WAIT_SEC", 0.1)
+    store = keystore.HostFile(tmp_path / "login")
+    handle = store.try_lock(SEED)
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert _install(ISSUER, store).nkey().public_key.startswith("U")
+    finally:
+        store.unlock(handle)
+    assert "held by another process" in caplog.text

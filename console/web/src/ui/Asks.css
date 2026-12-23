@@ -213,6 +213,8 @@
 
 /* RT-6.56 step 7: what a yes signs, beside the buttons */
 .ask__signs { margin: 0.4rem 0 0.2rem; font-size: 0.85em; }
+.ask__details { margin: 0 0 0.5rem; font-size: 0.85em; }
+.ask__details > summary { cursor: pointer; }
 .ask__signed { display: grid; grid-template-columns: max-content 1fr; gap: 0.1rem 0.6rem; margin: 0 0 0.5rem; font-size: 0.85em; }
 .ask__signed > div { display: contents; }
 .ask__signed dt { font-weight: 600; }

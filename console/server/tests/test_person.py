@@ -107,6 +107,13 @@ class Dialer:
         return conn
 
 
+async def other_connection(r: PersonReader) -> FakeConn:
+    """A second connection of the reader, as a renewal's overlap has: its own callbacks."""
+    conn = FakeConn(lambda: asyncio.sleep(0))
+    await r._subscribe(conn)
+    return conn
+
+
 async def until(cond: Any, timeout: float = 3.0) -> None:
     end = time.monotonic() + timeout
     while not cond():
@@ -201,11 +208,11 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
         await cb(online("agent-a", ack("svc-own-name", 3)))
         assert [c["name"] for c in view.fleet.cards()] == ["agent-a"]
         assert view.fleet.synced and wake.is_set()
-        st = dialer.conns[0].subs[r.deliver_stats]
+        st, st2 = dialer.conns[0].subs[r.deliver_stats], (await other_connection(r)).subs[r.deliver_stats]
         line = SimpleNamespace(subject="stats.agent-a", data=b"{}",
                                reply=ack("svc-stats", 1).replace("PRESENCE", "STATS"))
         await st(line)
-        await st(line)                           # the overlap's repeat counts once
+        await st2(line)                          # the overlap's repeat counts once
         await st(SimpleNamespace(subject="stats.agent-a", data=b"{}", reply=None))
         await st(SimpleNamespace(subject="stats.agent-a", data=b"{}",
                                  reply=ack("other", 2).replace("PRESENCE", "STATS")))
@@ -341,19 +348,73 @@ async def test_a_renewals_overlap_drops_repeats_not_a_new_consumer() -> None:
     try:
         await until(lambda: r.state.startswith("waiting"))
         cb = dialer.conns[0].subs[r.deliver_presence]
+        cb2 = (await other_connection(r)).subs[r.deliver_presence]
         consumer = "svc-own-name"
         crown = SimpleNamespace(subject="presence.crown.dev.agent-a", data=b'{"v": 1}',
                                 reply=ack(consumer, 2, 2))
         await cb(online("agent-a", ack(consumer, 1, 1)))
         await cb(crown)
         assert view.fleet.holder_of("dev") == "agent-a"
-        await cb(crown)                                 # the overlap's repeat
-        await cb(online("agent-a", ack(consumer, 1, 1)))
+        await cb2(online("agent-a", ack(consumer, 1, 1)))   # the overlap's repeats, on the other connection
+        await cb2(crown)
         assert view.fleet.holder_of("dev") == "agent-a"
         assert view.fleet.synced
         # a consumer made anew: sequence 1 again, a later stream sequence
         await cb(online("agent-a", ack(consumer, 9, 1)))
         assert view.fleet.holder_of("dev") is None      # claims forgotten, replay comes
+    finally:
+        await r.aclose()
+
+
+async def test_a_consumer_made_anew_on_the_same_connection_replays_what_it_had() -> None:
+    """#1329: the login service makes a member's presence consumer anew for a new agent. It counts
+    from 1 again over the same stream sequences; its replay is read, not dropped as a repeat, and
+    the crown and the ask a home has are still there."""
+    dialer = Dialer()
+    r, view = reader_with(dialer, renew=None)
+    r.start()
+    try:
+        await until(lambda: r.state.startswith("waiting"))
+        cb = dialer.conns[0].subs[r.deliver_presence]
+        c = "svc-own-name"
+        crown = SimpleNamespace(subject="presence.crown.dev.agent-a", data=b'{"v": 1}', reply=ack(c, 2, 2))
+        for msg in (online("agent-a", ack(c, 1, 1)), crown):
+            await cb(msg)
+        assert view.fleet.holder_of("dev") == "agent-a"
+        # made anew with one more filter: the replay of the same records from 1, then the new agent's
+        replay = [online("agent-a", ack(c, 1, 1)), SimpleNamespace(subject=crown.subject, data=crown.data, reply=ack(c, 2, 2)),
+                  online("agent-b", ack(c, 3, 3))]
+        for msg in replay:
+            await cb(msg)
+        assert view.fleet.holder_of("dev") == "agent-a"
+        assert {x["name"] for x in view.fleet.cards()} == {"agent-a", "agent-b"}
+    finally:
+        await r.aclose()
+
+
+async def test_a_consumer_made_anew_during_a_renewals_overlap_is_read_once() -> None:
+    """The same, while two connections both receive everything: each record of the replay is read
+    once, the other connection's copy dropped, and nothing is lost."""
+    dialer = Dialer()
+    r, view = reader_with(dialer, renew=None)
+    r.start()
+    try:
+        await until(lambda: r.state.startswith("waiting"))
+        cb = dialer.conns[0].subs[r.deliver_presence]
+        cb2 = (await other_connection(r)).subs[r.deliver_presence]
+        c = "svc-own-name"
+        crown = lambda cseq: SimpleNamespace(subject="presence.crown.dev.agent-a", data=b'{"v": 1}',  # noqa: E731
+                                             reply=ack(c, 2, cseq))
+        for both in (cb, cb2):
+            await both(online("agent-a", ack(c, 1, 1)))
+            await both(crown(2))
+        assert view.fleet.holder_of("dev") == "agent-a"
+        for both in (cb, cb2):                       # the consumer made anew: from 1, the same sequences
+            await both(online("agent-a", ack(c, 1, 1)))
+            await both(SimpleNamespace(subject="presence.crown.dev.agent-a", data=b'{"v": 1}', reply=ack(c, 2, 2)))
+            await both(online("agent-b", ack(c, 3, 3)))
+        assert view.fleet.holder_of("dev") == "agent-a"
+        assert {x["name"] for x in view.fleet.cards()} == {"agent-a", "agent-b"}
     finally:
         await r.aclose()
 
@@ -1142,3 +1203,27 @@ def test_the_members_kind_is_the_login_services() -> None:
     kind = re.search(r'\nconst MemberReadKind = "([^"]+)"\n', go)
     assert kind, "person.go: MemberReadKind not found"
     assert kind.group(1) == nats_read.MEMBER_READ_KIND
+
+
+async def test_a_subscription_to_a_deliver_subject_without_a_consumer_is_one_info_line_not_an_error(
+        caplog: pytest.LogCaptureFixture) -> None:
+    """#1109: the callout denies `deliver.person.<login>.prompts`, `.askcards` and `.goals` unless the
+    login service made the login's consumer (RT-6.43, RT-6.46 step 4, 08 section 8.3); NATS answers the
+    console's subscription with a permissions violation that nats-py hands to the error callback, so
+    the console says once per kind, at info, that the part is not shown; any other violation, a
+    refusal of another subject or of a publish stays what it was."""
+    import logging
+    r, _view = reader_with(Dialer(), renew=None)
+    caplog.set_level(logging.INFO)
+    for _ in range(2):
+        assert r._optional_denied('nats: permissions violation for subscription to "deliver.person.abc123.prompts"')
+    assert r._optional_denied('nats: Permissions Violation for Subscription to "deliver.person.abc123.askcards"')
+    said = [m for m in caplog.messages if "consumer for this login" in m]
+    assert len(said) == 2 and "prompts" in said[0] and "askcards" in said[1]
+    assert all(rec.levelno == logging.INFO for rec in caplog.records if "consumer for this login" in rec.message)
+    for other in ('nats: permissions violation for subscription to "deliver.person.abc123.stats"',
+                  'nats: permissions violation for subscription to "deliver.person.abc123.prompts.x"',
+                  'nats: permissions violation for subscription to "deliver.person.abc123"',
+                  'nats: permissions violation for publish to "deliver.person.abc123.prompts"',
+                  "nats: Authorization Violation"):
+        assert not r._optional_denied(other)

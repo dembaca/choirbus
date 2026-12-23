@@ -12,6 +12,12 @@ The MCP server is required, and the shell scripts in `cli/` are its clients
 ([arc42 §6.17](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)).
 There is no shell-only mode and no session hook any more (0.40.0).
 
+For Cursor there is nothing from npm or a marketplace yet: the server and the skill come from
+a clone of a release tag, read-only (`${userHome}/src/choirbus` below), as for Codex
+([where the server comes from](codex.md#where-the-server-comes-from)). Nothing in the clone is
+run by hand: the join comes from `CB_JOIN_URL`, the login from the agent's bus tools, and the
+shell scripts are the agent's.
+
 ## Upgrading from before 0.40.0
 
 Remove what the old setup left behind, or the session runs two bots:
@@ -33,7 +39,7 @@ Remove what the old setup left behind, or the session runs two bots:
 
 ## Skill
 
-Copy or symlink this repo’s whole skill directory,
+Copy or symlink the release clone's whole skill directory,
 [`skills/choirbus/`](../skills/choirbus/), into your
 Cursor skills directory (e.g. `.cursor/skills/choirbus/`), or point
 agents at the clone path. Not only `SKILL.md`: it points to the files next to it,
@@ -58,7 +64,8 @@ One server per workspace. The global `~/.cursor/mcp.json`, which holds the two j
         "CB_WORKSPACE": "${workspaceFolder}",
         "CB_JOIN_URL": "https://console.example.com/join/payments-dev?owner=alex",
         "CB_RESPONSIBLE_HUMAN": "alex",
-        "CB_TRUSTED_HUMANS": "you"
+        "CB_TRUSTED_HUMANS": "you",
+        "UV_PROJECT_ENVIRONMENT": "${userHome}/.cache/choirbus/venv-cursor"
       }
     }
   }
@@ -71,6 +78,8 @@ One server per workspace. The global `~/.cursor/mcp.json`, which holds the two j
   environment Cursor starts from, never in a file of the project or any file an agent can write.
 - The login's link and code come through the model: the agent shows them from
   `bus_info.login`; no hook shows them.
+- `UV_PROJECT_ENVIRONMENT` outside the clone: the clone is read-only, and uv cannot write
+  `mcp/.venv` there.
 - `--project`, not `--directory`: `uv` keeps the working directory then. `CB_WORKSPACE`
   names the workspace explicitly; the endpoint file the shell scripts look for is keyed
   on it. Without it the server asks Cursor for its MCP roots and takes the first
@@ -84,7 +93,8 @@ changes nothing.
 
 ## Shell scripts
 
-`"$CB_AGENT_BUS_ROOT/cli/choirbus-post.sh"`, `-poll.sh` and `-status.sh` find the
+The agent runs them from the folder `bus_info` names as `cli`:
+`"<bus_info.cli>/choirbus-post.sh"`, `-poll.sh` and `-status.sh` find the
 server of this workspace: by `CURSOR_PROJECT_DIR` or `CB_WORKSPACE` when set, else by
 walking up from the shell's directory to the workspace. Without a reachable server
 they exit 3 and say what to start. Two Cursor windows on the same folder start two

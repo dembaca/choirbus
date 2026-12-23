@@ -327,11 +327,11 @@ def session_id() -> str:
     return os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
 
 
-def keyed_path(prefix: str) -> Path:
+def keyed_path(prefix: str, sid: str | None = None) -> Path:
     """A file of this session in the state dir: <prefix>-sid-<key>.env keyed on
-    the session id, else <prefix>-<key>.env keyed on the workspace.
-    Must match cb_bus_file in cli/choirbus-lib.sh."""
-    sid = session_id()
+    the session id (`sid`, else the environment's), else <prefix>-<key>.env keyed on the
+    workspace. Must match cb_bus_file in cli/choirbus-lib.sh."""
+    sid = session_id() if sid is None else sid.strip()
     if sid:
         return state_dir() / f"{prefix}-sid-{hashlib.sha1(sid.encode()).hexdigest()[:16]}.env"
     key = hashlib.sha1(project_dir().encode()).hexdigest()[:16]
@@ -865,6 +865,34 @@ def tie() -> str:
     return f"{harness}:{hashlib.sha1(value.encode()).hexdigest()[:16]}"
 
 
+def install() -> str:
+    """CB_INSTALL as the marker holds it (#1333): the first 16 hex of the sha256 of the login's
+    issuer and client, as keystore.nkey_seed_entry keys the device key, so the state of one
+    Choirbus installation is never taken over by another on the same host; "" without both."""
+    issuer = config.env("CB_LOGIN_ISSUER").strip().rstrip("/")
+    client = config.env("CB_LOGIN_CLIENT_ID").strip()
+    if not issuer or not client:
+        return ""
+    return hashlib.sha256(f"{issuer}\0{client}".encode()).hexdigest()[:16]
+
+
+def _ties() -> list[str]:
+    """The lines that tie a latched name to its session and its installation: CB_TIE (none for a
+    second bot-less server of the workspace, _hold_tie) and CB_INSTALL, also added to a marker of
+    0.130.0 whose name goes on across the update (#1333)."""
+    tied = [] if _tie_refused else [f"CB_TIE={tie()}"]
+    if mine := install():
+        tied.append(f"CB_INSTALL={mine}")
+    return tied
+
+
+def _same_install(lines: list[str], mine: str) -> bool:
+    """Whether a marker's lines name this installation and no other (#1333): a marker without
+    CB_INSTALL (written before 0.131.0) or with two is never taken over."""
+    named = {ln.partition("=")[2] for ln in lines if ln.startswith("CB_INSTALL=")}
+    return bool(mine) and named == {mine}
+
+
 # Without a bot on the workspace tie, the open lock file tie-<hash>.lock this process holds for
 # its whole run (the hash as in CB_TIE): only its holder takes a predecessor over and ties its
 # own name; and why another server of the workspace did not get it, for bus_info.
@@ -967,6 +995,14 @@ def _value(name: str, key: str) -> str | None:
     return lines[-1].partition("=")[2] if lines else None
 
 
+def _of_this_session(lines: list[str], me: str, bot_id: str) -> bool:
+    """Whether a marker's lines name this session as one not yet taken over: its CB_TIE, no
+    CB_TAKEN_BY and, with a bot id, CB_COPIED_FROM=<that bot id>."""
+    if me not in lines or any(ln.startswith("CB_TAKEN_BY=") for ln in lines):
+        return False
+    return not _BOT_ID_RE.fullmatch(bot_id) or f"CB_COPIED_FROM={bot_id}" in lines
+
+
 def _candidates(bot_id: str, name: str) -> list[str]:
     """The other names this session ran under, newest marker first: the marker carries this
     process's CB_TIE and no CB_TAKEN_BY, and, with a bot id, CB_COPIED_FROM=<that bot id>
@@ -975,7 +1011,7 @@ def _candidates(bot_id: str, name: str) -> list[str]:
     workspace tie only the holder of tie-<hash>.lock gets here (_hold_tie). A name another
     name's unfinished takeover is taking (its CB_TAKING or CB_MOVING) is that one's to finish
     (_finish)."""
-    me, out = f"CB_TIE={tie()}", []
+    me, out, mine, skipped = f"CB_TIE={tie()}", [], install(), 0
     taking: set[str] = set()
     markers: list[tuple[Path, list[str]]] = []
     for marker in state_dir().glob("copied-*.env"):
@@ -988,14 +1024,18 @@ def _candidates(bot_id: str, name: str) -> list[str]:
         pred = marker.name.removeprefix("copied-").removesuffix(".env")
         if pred == name or pred in taking or not key_ok(pred) or _BOT_ID_RE.fullmatch(pred):
             continue
-        if me not in lines or any(ln.startswith("CB_TAKEN_BY=") for ln in lines):
+        if not _of_this_session(lines, me, bot_id):
             continue
-        if _BOT_ID_RE.fullmatch(bot_id) and f"CB_COPIED_FROM={bot_id}" not in lines:
+        if not _same_install(lines, mine):
+            skipped += 1  # another installation's, or one before 0.131.0 (#1333)
             continue
         try:
             out.append((marker.stat().st_mtime_ns, pred))
         except OSError:
             continue
+    if skipped:
+        logging.getLogger(__name__).info("session: %d earlier state of this session not taken over: its "
+                                         "marker names another installation or none (#1333)", skipped)
     return [pred for _, pred in sorted(out, reverse=True)]
 
 
@@ -1107,7 +1147,7 @@ def _finish(name: str, held: list[int], depth: int = 0) -> bool:
     if depth >= 8 or src == name or not key_ok(src):
         return False
     if not _BOT_ID_RE.fullmatch(src):
-        fd = _claim(src)
+        fd = _claim_of_this_install(src)
         if fd is None:
             return False
         held.append(fd)
@@ -1120,12 +1160,34 @@ def _finish(name: str, held: list[int], depth: int = 0) -> bool:
     return _take(src, name)[1] == "done"
 
 
+def _claim_of_this_install(src: str) -> int | None:
+    """_claim(src), but None for a name whose marker names another installation or none: another
+    installation's takeover is not this one's to finish (#1333)."""
+    if not _same_install(_marker_lines(state_dir() / f"copied-{src}.env"), install()):
+        return None
+    return _claim(src)
+
+
 def _being_taken(name: str) -> bool:
     """Whether another name's marker carries CB_TAKING=<name> or CB_MOVING=<name>: that
     takeover is its to finish."""
     lines = {f"{intent}{name}" for intent in _INTENTS}
     return any(lines & set(_marker_lines(m)) for m in state_dir().glob("copied-*.env")
                if m.name != f"copied-{name}.env" and not m.is_symlink())
+
+
+def _takes_no_predecessor(bot_id: str) -> bool:
+    """Whether this start takes no predecessor's name over: without a bot on the workspace tie
+    when another server of the workspace holds the tie (_hold_tie), and without a known
+    installation (#1333: no issuer or client), which is one line in the log. A bot id's state
+    may still be copied: it is that bot's installation's."""
+    if not _BOT_ID_RE.fullmatch(bot_id) and session_tie()[0] == "workspace" and not _hold_tie():
+        return True
+    if not install():
+        logging.getLogger(__name__).info("session: no predecessor's state taken over: the login's "
+                                         "issuer or client is not known, so neither is the installation (#1333)")
+        return True
+    return False
 
 
 def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
@@ -1138,9 +1200,7 @@ def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
     own unfinished takeover finished first (_finish); a predecessor still running is passed
     over, not waited for. Else the bot id, or None without one. Without a bot on the
     workspace tie only the holder of tie-<hash>.lock takes a predecessor (_hold_tie)."""
-    if not _BOT_ID_RE.fullmatch(bot_id) and session_tie()[0] == "workspace" and not _hold_tie():
-        return None, []
-    for pred in _candidates(bot_id, name):
+    for pred in ([] if _takes_no_predecessor(bot_id) else _candidates(bot_id, name)):
         fd = _claim(pred)
         if fd is None:
             continue
@@ -1184,7 +1244,7 @@ def latch(name: str, home: str, uid: str) -> list[str]:
             # of the workspace, _hold_tie); the bot id ties the name to the bot for the sweep
             # (RT-6.1 step 7), also after a takeover from a predecessor name.
             ids = [uid] if _BOT_ID_RE.fullmatch(uid) else []
-            tied = [] if _tie_refused else [f"CB_TIE={tie()}"]
+            tied = _ties()
             if src_key:
                 copied, state = _take(src_key, name, add_ids=ids, add=tied)
                 if state == "failed" and _value(name, "CB_TAKING") is not None:

@@ -579,3 +579,22 @@ async def test_a_refused_login_leaves_the_nats_report_and_the_session_off_the_bu
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+def test_a_nats_url_of_the_environment_that_differs_from_the_console_is_named_as_the_likely_cause(monkeypatch) -> None:
+    """#1280, RT-6.48 step 13: a failed start of the stages `nats` and `home` leads its next step with the hint
+    when CB_NATS_URL in the environment overrides the console's, so `for_person`, the session-start notes and
+    /choirbus:join say it; without an override the step stays as it was."""
+    from choirbus import nats_port
+
+    late = nats_port._RecordLate("the login service did not deliver the channel record for ~home")
+    monkeypatch.setattr(hostsettings._state, "nats", None)
+    nats_port._tell_retry(late)
+    assert hostsettings.NATS_HINT not in startstage.line() and "keeps trying" in startstage.line()
+    startstage.clear("nats")
+    monkeypatch.setattr(hostsettings._state, "nats", {"selected": "internal", "dropped": "tls://x:4222"})
+    nats_port._tell_retry(late)
+    said = startstage.line()
+    assert "names neither of the console's NATS addresses" in said
+    assert "take it out of the environment" in said and "the session keeps trying" in said
+    assert "channel record" in said  # the cause the start gave stays

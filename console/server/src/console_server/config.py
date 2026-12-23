@@ -267,6 +267,7 @@ SERVE: tuple[tuple[str, str], ...] = (
     ("CB_LOGIN_ISSUER", "CB_CONSOLE_SERVE_LOGIN_ISSUER"),
     ("CB_LOGIN_CLIENT_ID", "CB_CONSOLE_SERVE_LOGIN_CLIENT_ID"),
     ("CB_NATS_URL", "CB_CONSOLE_SERVE_NATS_URL"),
+    ("CB_NATS_EXTERNAL_URL", "CB_CONSOLE_SERVE_NATS_EXTERNAL_URL"),
     ("CB_RECORDS_URL", "CB_CONSOLE_SERVE_RECORDS_URL"),
     # the form's label stays MM_REGISTRAR_KEYS, so no fingerprint moves; the host applies it as
     # CB_RECORD_SIGNERS (#671, served.HOST_NAME)
@@ -277,8 +278,8 @@ SERVE: tuple[tuple[str, str], ...] = (
     ("CB_AGENT_HOMES", "CB_CONSOLE_SERVE_AGENT_HOMES"),
     ("CB_NATS_HOMES", "CB_CONSOLE_SERVE_NATS_HOMES"),
     ("CB_MM_BRIDGE_BOT", "CB_CONSOLE_SERVE_MM_BRIDGE_BOT"),
-    # the old labels of the two renamed in 0.118.0 (CB_MM_CHANNEL, CB_MM_PROJECT_CHANNEL,
-    # served.OLD_LABELS) were served beside the new ones until 0.121.x (#815): not since 0.122.0
+    # the old labels of the two renamed in 0.118.0 (CB_MM_CHANNEL, CB_MM_PROJECT_CHANNEL) were
+    # served beside the new ones until 0.121.x (#815); no host reads them since 0.131.0 (#1127)
 )
 SERVED_VALUE_MAX = 4096        # one served value
 SERVED_BODY_MAX = 16 * 1024    # the whole answer, pin included; the fetch's bound
@@ -309,7 +310,7 @@ def check_served(host_name: str, name: str, value: str) -> None:
                           f" among them), at most {SERVED_VALUE_MAX} characters")
     if host_name in _HTTPS_SERVED:
         _plain_url(value, name, ("https",))
-    elif host_name == "CB_NATS_URL":
+    elif host_name in ("CB_NATS_URL", "CB_NATS_EXTERNAL_URL"):
         _nats_urls(value, name)
     elif host_name == "MM_REGISTRAR_KEYS":
         # parsed as the hosts parse it (attest.pinned): every entry a key

@@ -50,8 +50,8 @@ record that cannot be read. The upgrade order that avoids it is in the
 **The table is not complete.** No row yet for:
 
 - **The other direction:** records an older host writes that a newer bridge or
-  console reads: a presence body, an ask record (`presence.ask.<home>.<agent>`),
-  a crown claim, an agent's post, a request and a goal payload.
+  console reads: a presence body, an ask record (`presence.ask.<home>.<agent>`), an ask hint (`presence.askhint.<home>.<agent>`),
+  an ask state (`presence.askstate.<home>.<agent>`, #1295), a crown claim, an agent's post, a request and a goal payload.
 - **The login service's other records that hosts read** (the home state record has its row):
   the attestation
   (`presence.attest.<agent>.v1`, `natsbus.decode_attestation`), the channel record
@@ -166,7 +166,7 @@ code*). Checked against the code of the 0.125.0 release branch: the agent's
 credential `callout/perms.go` (`Subjects.permissions`, `denyGoals`, `denyTrust`),
 a person's `callout/person.go` (`personPermissions`, `senderPermissions`,
 `memberPermissions`, `personConsumers`, `memberConsumers`, `authorizePerson`,
-`authorizeSender`, `authorizeMember`), the bridge's
+`authorizeSender`, `authorizeMember`; between two renewals `callout/memberrefresh.go` makes a logged-in member's presence consumer anew after an agent's credential, #1329, with the calls of the renewal and no new right), the bridge's
 `callout/bridge.go` (`bridgePermissions`), the limits in `callout/limit.go` and
 `callout/service.go`, the streams and consumers in `internal/consumers/`
 (`streams.go`, `manager.go` `desired`, `person.go`, `bridgehome.go`,
@@ -218,6 +218,8 @@ login's error. The bridge's two buckets have their own configuration
 | `<presence>.crown.<home>.<agent>` | `PRESENCE` | a crown claim | the agent, in its home | the channel's agents, operators who see the channel, members' readers whose homes hold it, the bridge (`bridge_crown`) | as `PRESENCE` | [RT-6.38](06-runtime-view.md#638-the-crown-of-a-home-over-nats) |
 | `<presence>.member.<ch>.<agent>` | `PRESENCE` | an agent's membership in a channel | the agent | the channel's agents, operators who see it, members' readers whose homes hold it, the bridge (`bridge_members`) | as `PRESENCE` | [RT-6.38](06-runtime-view.md#638-the-crown-of-a-home-over-nats) |
 | `<presence>.ask.<home>.<agent>` | `PRESENCE` | an agent's one record of its open asks | the agent, in its home | operators who see the home, members' readers whose homes hold it, the console's metrics | as `PRESENCE` | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 5 |
+| `<presence>.askhint.<home>.<agent>` | `PRESENCE` | an agent's note of the unsigned 👍/👎 its host dropped on an ask: ask id, emoji, time, no name; a hint for people, read by no decision (RT-6.11 step 11) | the agent, in its home | operators who see the home, the bridge (`bridge_askhint`), the console | as `PRESENCE` | [RT-6.11](06-runtime-view.md#611-asking-a-human) step 11 |
+| `<presence>.askstate.<home>.<agent>` | `PRESENCE` | an agent's state of its open asks: per ask its post id, kind and whether it was answered, its card cut and a plain 👎 refuses it; no title, no card, no answers (#1295) | the agent, in its home | every agent the channel is granted to, guests included (its `<agent>_presence` consumer) | as `PRESENCE` | [RT-6.52](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects) step 8 |
 | `<presence>.attest.<agent>.v1` | `PRESENCE` | the attestation of an agent's owner and trusted people | the login service | every agent, every operator, a member's reader for its sphere's agents, the bridge (`bridge_attest`), the login service itself (message get) | as `PRESENCE` | [RT-6.41](06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list) |
 | `<presence>.anchor.<anchor>.v1` | `PRESENCE` | whether an anchor's person approves | the login service | every agent | as `PRESENCE` | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) step 3 |
 | `<presence>_keys.<anchor>.v1` | `KEYS` | a person's passkeys as the login service states them (keys, removed ids, `iat`, `exp`) | the login service | every agent (`<agent>_keys`, the last message per subject) | 90 days, 1 a subject, 64 MiB, 256 KiB a message (a record is at most about 200 KiB: eight keys with their `key-added` envelopes and 256 removed ids; `PRESENCE` takes 4 KiB) | [RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record) steps 2 and 3 |
@@ -240,7 +242,7 @@ login's error. The bridge's two buckets have their own configuration
 | `bridge.members.mattermost.*`, `bridge.chatid.mattermost.*` | none | the bridge asks the login service a home's members and chat id (a second request of that subject carries the report of who the bridge added to the channel and who it could not, up to 200 people, 32 KiB at most); the answer goes to `_INBOX_bridge.…` | the bridge | the login service | not kept | [RT-6.50](06-runtime-view.md#650-a-persons-own-homes) |
 | `deliver.<agent>.…` | consumers | an agent's reading: `ch.<ch>`, `hu.<ch>`, `dm`, `presence`, `goals`, `trust`, `keys` | the login service's push consumers `<agent>_ch_<ch>`, `<agent>_hu_<ch>`, `<agent>_dm`, `<agent>_presence`, `<agent>_goals`, `<agent>_trust`, `<agent>_keys`; ack none | that agent | removed at sign-off, with a dropped channel and by the brake | [RT-6.35](06-runtime-view.md#635-the-login-service-manages-an-agents-consumers) |
 | `deliver.person.<login>.…` | consumers | a console login's reading: `presence`, `stats` (an operator's only), `notices`, `goals`, `askcards`, `prompts` | the login service's consumers `<person>_<login>_<what>`; ack none, in memory | that login | gone 15 min after nobody listens; at most `CB_AUTH_PERSON_MAX_LOGINS` (8) logins a person | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 3 |
-| `deliver.bridge.…` | consumers | the bridge's reading: `<home>` (`bridge_<home>`, explicit ack), `presence` (`bridge_presence`), and the consumers it makes itself on `PRESENCE` (`bridge_crown`, `bridge_identity`, `bridge_members`, `bridge_attest`, `bridge_homes`) | the login service, the bridge for its five | the bridge | | [RT-6.39](06-runtime-view.md#639-the-channel-directory-membership-and-anchors) step 7 |
+| `deliver.bridge.…` | consumers | the bridge's reading: `<home>` (`bridge_<home>`, explicit ack), `presence` (`bridge_presence`), and the consumers it makes itself on `PRESENCE` (`bridge_crown`, `bridge_identity`, `bridge_members`, `bridge_attest`, `bridge_homes`, `bridge_askhint`) | the login service, the bridge for its six | the bridge | | [RT-6.39](06-runtime-view.md#639-the-channel-directory-membership-and-anchors) step 7 |
 | `deliver.metrics.presence`, `deliver.metrics.stats` | consumers | the console's metrics page | the login service (`console-metrics_presence`, `console-metrics_stats`) | the console's metrics user | gone 5 min after nobody listens | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 10 |
 | `KV_BUS_DIRECTORY` | bucket | the channel directory, name index, trust index; the bridge's report on who is in a home's Mattermost channel, key `chatpeople.<home>` (#1192) | the login service | the login service | | [RT-6.39](06-runtime-view.md#639-the-channel-directory-membership-and-anchors) |
 | `KV_BUS_NOTICES` | bucket | theft notices and their "Seen" | the login service | the owner's console logins (`…_notices`, keys of their own anchor) | 1 a key | [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) |
@@ -278,12 +280,14 @@ service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`
 | `<bus>.hu.<home>.<anchor>` | — | — | — | — | reads, each granted channel | pub `<bus>.hu.<home>.*`, carried homes; reads, carried homes | — | — |
 | `<bus>.hu.dm.<agent>.<anchor>` | — | — | — | — | reads its own | pub `<bus>.hu.dm.*.*` | — | — |
 | `<bus>.relay.dm.<agent>.<user id>` | — | — | — | — | **denied** pub; reads its own | pub `<bus>.relay.dm.*.*` | — | — |
-| `<bus>.ans.<home>.<anchor>` | — | pub own anchor, homes with the answer right (its agents' and those that trust it directly); no fresh login since 0.127.0 (#1167), it ends with the credential | — | — | **denied** pub; reads, each granted channel | **denied** pub; reads, carried homes | — | — |
-| `<bus>.remark.<home>.<anchor>` | — | as the answer (ADR-031 point 1; only from a login under 10 min before 0.127.0) | — | — | **denied** pub; reads, as the answer | **denied** pub; reads, carried homes | — | — |
+| `<bus>.ans.<home>.<anchor>` | — | pub own anchor, homes with the answer right (its agents' and those that trust it directly); no fresh login since 0.127.0 (#1167), it ends with the credential | pub own anchor, the operator's answer homes cut to its sphere's homes (since 0.131.0, #1341, ADR-035 point 4), it ends with the credential | — | **denied** pub; reads, each granted channel | **denied** pub; reads, carried homes | — | — |
+| `<bus>.remark.<home>.<anchor>` | — | as the answer (ADR-031 point 1; only from a login under 10 min before 0.127.0) | — (no remark field for members in the console yet, #1341) | — | **denied** pub; reads, as the answer | **denied** pub; reads, carried homes | — | — |
 | `<presence>.<owner>.<agent>` | — | reads all | reads its sphere's agents: its own and those of its homes, each by its exact subject, at most 256 | — | pub own owner and name; reads all | reads all | — | reads all |
 | `<presence>.crown.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only; reads, granted channels | reads all | — | — |
 | `<presence>.member.<ch>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, each granted channel; reads, granted channels | reads all | — | — |
 | `<presence>.ask.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only | — | — | reads all |
+| `<presence>.askhint.<home>.<agent>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only | reads all (`bridge_askhint`) | — | — |
+| `<presence>.askstate.<home>.<agent>` | — | — | — | — | pub own name, its home only; reads, granted channels | — | — | — |
 | `<presence>.attest.<agent>.v1` | — | reads all | reads, its sphere's agents | — | reads all | reads all | pub; reads (message get) | — |
 | `<presence>.anchor.<anchor>.v1` | — | — | — | — | reads all | — | pub | — |
 | `<presence>_keys.<anchor>.v1` | — | — | — | — | reads all (its `<agent>_keys` consumer) | — | pub | — |
@@ -307,9 +311,38 @@ service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`
 | JetStream API and buckets | — | — | — | — | — | `$JS.API.INFO`; create its five consumers on `PRESENCE`, info and acks of `bridge_<home>`, acks of `bridge_presence`; `$KV.BUS_BRIDGE.>`, `$KV.BUS_BRIDGE_SEEN.>` with info and get | streams and consumers (create, info, update `STATS`); message get on `PRESENCE` and on `KEYS` (`alias.go`, `attest.go`; the key list records, RT-6.55); create and info of the stream `KEYS` and its consumers (each agent's `<agent>_keys`), five rights in all with the message get; `$KV.BUS_DIRECTORY.>`, `$KV.BUS_NOTICES.>` with direct get; flow-control replies `$JS.FC…` on `PRESENCE` and both buckets; sub `_INBOX.>` | — |
 | **Limits** | payload 8 KiB; one subscription slot, all denied; the sooner of 60 s and the login window's end; 12 credentials a minute a person, a burst of 6 | payload 8 KiB; 8 subscriptions; 15 min, or the login window's end (`auth_time` + 600 s) when it carries the trust right (any answer or remark right too before 0.127.0, #1167); standard connections | payload 8 KiB; 8 subscriptions; 15 min; standard connections; 12 credentials a minute a person, a burst of 6, a bucket of its own beside the send-only one | — | payload 1 MiB; 64 subscriptions; 15 min; standard and WebSocket connections | no payload or subscription limit of its own; 1 h; standard connections | static user | static user, publishes nothing |
 
+**Why an agent reads the ask states of its granted channels (#1295, 0.131.0).** On a host that pins keys an unsigned 👍 approves nothing, and only the asking session knows that it counted none ([RT-6.52 step 8](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)); every other session on a pinned host, the 👑 too, takes an ask's state from its agent's fresh ask state record. The read right is the one the channel's crown and member claims have: every granted channel, a guest's included. That is why the state has a record of its own: the ask record (`<presence>.ask.…`) carries the ask's title and card (context, recommendation, decision, where, answers), which the console hands only to the asked human and the people the asking agent trusts, and stays out of every agent's reach. The state record carries none of it, only the ask's post id, its kind and three flags (`answered`, `cut`, `plain_no`), and a reader takes an ask's state only from the record of the agent that posted it, never from another agent's record that names it.
+
 Every login through the callout (agents, people, the bridge) is first counted
 against its source address: 1 a second, a burst of 30, a refusal costing 10, a
 gateway in `CB_AUTH_CALLOUT_GATEWAYS` 20 times that (`CB_AUTH_CALLOUT_RATE`,
-`CB_AUTH_CALLOUT_BURST`, `limit.go`). A halted or retired home is granted to no
+`CB_AUTH_CALLOUT_BURST`, `limit.go`); the groups of `CB_AUTH_CALLOUT_SAME_NETWORKS` change
+only the watch against a stolen token, never this limit. A halted or retired home is granted to no
 agent (`<presence>.homestate.<agent>.v1` says why), carried by no bridge
 (`bridgeHomes`) and in no person's trust homes (`Persons.ownedHomes`).
+
+### Console functions by role
+
+What a person can do in the console, by who they are (ADR-015, ADR-035; since 0.131.0, #1341).
+A **member** is a signed-in person of the member group, an **operator** one of the operators'
+group as well. An **administrator** (`CB_AUTH_DIRECTORY_ADMIN_GROUP`) has no function of their
+own in the console: their acts run on the command line (`authd dir`), and in the console they are
+a member or an operator like anyone. A PR that adds, removes or gates a console function or
+route updates this table.
+
+| Function (route) | Member | Operator | Administrator |
+| --- | --- | --- | --- |
+| Manage: own homes, the homes of other people, offers, adding an agent (`/v1/homes`, `/v1/homes/act`, `/v1/my-agents`) | yes | yes | no more than their group |
+| Manage: own signing keys, the pin line (`/v1/keys`, `/v1/keys/act`) and follow records | yes | yes | no more than their group |
+| Logins waiting for the person (`/v1/join-pending`) | own | own | no more than their group |
+| Agents and its graph (`/v1/fleet`, `/v1/groups`, `/v1/graph`) | own sphere | all the login may read | no more than their group |
+| Asks and Progress (`/v1/asks`, `/v1/goals`, `/v1/prompts`) | own sphere | all the login may read | no more than their group |
+| Theft notices and their "Seen" (`/v1/notices`) | own | own | no more than their group |
+| Answer an ask, signed with a passkey where one is registered (`/v1/asks/answer`) | asks they may answer, in homes of their sphere where their login has the right | asks they may answer | no more than their group |
+| Threads and "Chat with agent" (`/v1/threads/…`) | no | yes | no more than their group |
+| Stats (`/v1/stats`, `/v1/agent-stats`) | no | yes | no more than their group |
+| Metrics (`/metrics`) | no | yes | no more than their group |
+| Administration tab | no | shown, without functions yet | no more than their group |
+
+A member reads the bus only where the login service gives their session a reader of its own
+(0.125.0 or later, and a console connected to the bus); without one they have the Manage page alone.

@@ -6,10 +6,10 @@
 #                              # (and how), cooling, error, none
 #   choirbus-login.sh again    # a new approval now, unless one waits, a token is held or the
 #                              # cooldown runs (never shortened); at most 4 an hour
-#   choirbus-login.sh rotate   # the host key and the stored login leave this session's store
-#                              # (the same corral sandbox, or outside corral) and the login is
-#                              # revoked: agents on it restart with a new key and a new approval;
-#                              # at most 2 an hour. The person's, never an agent's
+#
+# A new host key is no command of this script: only the person's typed /choirbus:join rotate in
+# Claude Code makes one, through its prompt hook and a one-time nonce the server checks (RT-6.34
+# step 10). Without that nonce a call with `rotate` asks nothing.
 #
 # Claude Code's /choirbus:join runs it from its UserPromptSubmit hook, its lines shown to the
 # person only (hooks/join-command.sh, #772); the person may run it in their own shell too. It
@@ -19,7 +19,9 @@
 # never the server's raw answer, so nothing else it might carry reaches the terminal. The link and the code are the person's: never post them on the
 # bus (the server refuses a post that carries them, RT-6.34 step 11).
 #
-# Exit 0 with the lines; 1 when the server answered with an error; 2 for a wrong argument or
+# Exit 0 with the lines; 10 with them when the server offers the sign-in dialog (`dialog`, ADR-040:
+# Claude Code on this machine, a login without a token), for join-command.sh, which then hands
+# the command to the tool `join`; 1 when the server answered with an error; 2 for a wrong argument or
 # no jq; 3 when no MCP server of this session answers (no token here, nothing to ask): it then
 # says whether CB_JOIN_URL is set (cb_join_file_lines), says why the server is not there and how to
 # start it without a new session (RT-6.34 step 10).
@@ -32,9 +34,14 @@ source "$LIB"
 case "${1:-}" in
   "") method=GET path=/v1/login/state ;;
   again) method=POST path=/v1/login/again ;;
-  rotate) method=POST path=/v1/login/rotate ;;
+  rotate)  # join-command.sh's, with the nonce it wrote (RT-6.34 step 10)
+    if [[ ! "${CB_LOGIN_ROTATE_NONCE:-}" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "choirbus-login.sh: a new host key is the person's /choirbus:join rotate, typed in Claude Code; this script makes none" >&2
+      exit 2
+    fi
+    method=POST path=/v1/login/rotate ;;
   *)
-    echo "usage: $0 [again|rotate]" >&2
+    echo "usage: $0 [again]" >&2
     exit 2
     ;;
 esac
@@ -96,7 +103,9 @@ no_server_cause() {
   echo "Cause: ${why} (all causes: ${all})."
 }
 
-if [[ "$method" == POST ]]; then
+if [[ "$path" == /v1/login/rotate ]]; then
+  cb_bus_private_body=1 cb_bus POST "$path" "{\"nonce\":\"$CB_LOGIN_ROTATE_NONCE\"}"
+elif [[ "$method" == POST ]]; then
   cb_bus POST "$path" '{}'
 else
   cb_bus GET "$path"
@@ -123,15 +132,18 @@ if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -
   fi
   exit 3
 fi
-if (( ok != 0 )) && [[ "$status" != 503 ]]; then
+# A refused rotation (403: no proof that the person typed it) is printed as the state is, its
+# `rotated` line saying why.
+if (( ok != 0 )) && [[ "$status" != 503 && ! ( "$status" == 403 && "$path" == /v1/login/rotate ) ]]; then
   cb_bus_explain
   exit 1
 fi
 
-# One field as one printable line: control characters dropped, at most 300 characters.
+# One field as one printable line: control characters dropped, at most 300 characters, or the
+# second argument's bound (the rotate line is the server's own text and longer, #1302).
 field() {
-  jq -r --arg k "$1" '.[$k] // empty | if type == "number" then floor | tostring else . end
-    | strings | gsub("[[:cntrl:]]"; "") | .[0:300]' <<<"$CB_BUS_BODY" 2>/dev/null
+  jq -r --arg k "$1" --argjson n "${2:-300}" '.[$k] // empty | if type == "number" then floor | tostring else . end
+    | strings | gsub("[[:cntrl:]]"; "") | .[0:$n]' <<<"$CB_BUS_BODY" 2>/dev/null
 }
 
 # One field of the join (hostjoin.info), as field does.
@@ -141,8 +153,33 @@ join_field() {
 }
 
 state="$(field state)"
+# A waiting approval, before anything else (#1260): where to approve, the link and the code
+# together or neither (the person opens the link and types the code there), how long.
+waiting_lines() {
+  local by link code expires
+  by="$(field by)"
+  case "$by" in
+    link) echo "Approve at: this machine (the device login)" ;;
+    approval) echo "Approve at: the responsible human's direct message" ;;
+    other) echo "Approve at: another agent's session on this machine (its window shows the link and the code)" ;;
+  esac
+  link="$(field link)"
+  # Only an https link and a device-flow code, as the server checked them; anything else is left out.
+  [[ "$link" =~ ^https://[^[:space:]]+$ ]] || link=""
+  code="$(field code)"
+  [[ "$code" =~ ^[A-Za-z0-9]{4,10}(-[A-Za-z0-9]{4,10})?$ ]] || code=""
+  if [[ -n "$link" && -n "$code" ]]; then
+    echo "Link: ${link}"
+    echo "Code: ${code}"
+    echo "To approve: open the link, log in and type the code."
+  fi
+  expires="$(field expires_in)"
+  [[ "$expires" =~ ^[0-9]+$ ]] && echo "Good for: ${expires} s"
+  return 0
+}
+[[ "$state" == waiting ]] && waiting_lines
 # What a rotate did (Login.rotate's line), first: it is what the person asked for.
-rotated="$(field rotated)"
+rotated="$(field rotated 1500)"  # whole: its restart hint ends it (#1302)
 [[ -n "$rotated" ]] && echo "$rotated"
 # Whether the session is on the bus, first (RT-6.34 step 10): the login's reason says what the token is,
 # not whether the session is connected. Only a server that says it (`bus`); the other plugins' lines are as before.
@@ -204,27 +241,14 @@ reason="$(field reason)"
 # sends `bus`): the login is in order, and its reason is the model's text (RT-6.34 step 10); the lines
 # the other plugins share (tests/vectors/login-lines.json) have no bus line and keep it
 [[ -n "$reason" && ! ( "$state" == token && -n "$bus_on" ) ]] && echo "Reason: ${reason}"
-by="$(field by)"
-case "$by" in
-  link) echo "Approve at: this machine (the device login)" ;;
-  approval) echo "Approve at: the responsible human's direct message" ;;
-esac
-link="$(field link)"
-# Only an https link and a device-flow code, as the server checked them; anything else is left out.
-[[ "$link" =~ ^https://[^[:space:]]+$ ]] || link=""
-code="$(field code)"
-[[ "$code" =~ ^[A-Za-z0-9]{4,10}(-[A-Za-z0-9]{4,10})?$ ]] || code=""
-# The link and the code together, or neither: the person opens the link and types the code there.
-if [[ -n "$link" && -n "$code" ]]; then
-  echo "Link: ${link}"
-  echo "Code: ${code}"
-  echo "To approve: open the link, log in and type the code."
-fi
-expires="$(field expires_in)"
-[[ "$expires" =~ ^[0-9]+$ ]] && echo "Good for: ${expires} s"
 again="$(field again_in)"
 [[ "$again" =~ ^[0-9]+$ ]] && echo "New approval possible in: ${again} s"
 case "$state" in
   error | none) [[ "$status" == 503 ]] && exit 1 ;;
 esac
+[[ "$status" == 403 ]] && exit 1
+if [[ -z "${1:-}" && "$(jq -r '.dialog == true' <<<"$CB_BUS_BODY" 2>/dev/null)" == true ]]; then
+  echo "Sign-in: a dialog opens for it now, its link asks for your password; the link and the code above are the other way (a browser page asking for that code belongs to them); either one is enough."
+  exit 10
+fi
 exit 0

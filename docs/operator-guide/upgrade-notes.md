@@ -10,6 +10,157 @@ bundled NATS, the chart's configuration already holds them; with a NATS of your 
 with [`services/auth/nats-server.example.conf`](../../services/auth/nats-server.example.conf).
 Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 
+## Upgrading to 0.131.0: a console of 0.118.0 or later
+
+**The order:** the Keycloak client (below), the login service, the bridge and the console, then the
+hosts, Claude Code before the plugin. From a release before 0.123.0, the bridge goes first, as the
+0.123.0 notes below say.
+
+**A console before 0.118.0 is updated before the hosts.** A host of 0.131.0 takes its lobby and its homes from a console's answer only
+under `CB_AGENT_LOBBY` and `CB_AGENT_HOMES`; the old labels `CB_MM_CHANNEL` and
+`CB_MM_PROJECT_CHANNEL`, which consoles of 0.118.0 to 0.121.x served beside them, are left out
+(#1127). Every console of 0.118.0 or later serves the new names, so with such a console there is
+nothing to do; a console before 0.118.0 is updated before the hosts, or they get no lobby and no
+home from it. No settings fingerprint moves: neither label is among the fingerprinted values. A
+host that goes straight from 0.117.x or older to 0.131.0 reports the lobby and the homes as changed
+once at its first start; that is harmless.
+
+**A `CB_NATS_URL` in a host's environment only selects** (#1280,
+[RT-6.48 step 13](../arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings),
+[internal and external NATS address](../operator-guide.md#internal-and-external-nats-address)).
+Until now it silently won over the console's. From 0.131.0, once the console serves a NATS
+address, it is dropped unless it names exactly the served internal or external one. A host that
+used it on purpose to reach another NATS connects to the console's after the upgrade. `bus_info`
+shows the dropped value (scheme, host and port) with the reason in `settings.nats`. Before the
+upgrade, look for `CB_NATS_URL` in launchers and `.envrc` files. Set
+`CB_CONSOLE_SERVE_NATS_EXTERNAL_URL` only after every host runs 0.131.0: an older host fails the
+fingerprint check with it and drops off the bus.
+
+**The bus's client takes the standard flow, with the password every time** (ADR-040,
+[the client's settings](../operator-guide.md#prepare-keycloak)). In Keycloak's admin console, realm
+of the bus:
+
+1. *Authentication* → the *browser* flow → *Duplicate*, named for example `agent-bus browser`; in
+   the copy delete the *Cookie* step, the *Identity Provider Redirector* and every other step that
+   signs a person in without a page (*Kerberos*/SPNEGO, *X509/Validate Username Form*), and keep
+   *Username Password Form* (and your second factor's step) as *Required*.
+2. *Clients* → `agent-bus` → *Settings* → *Capability config*: *Standard flow* on, *OAuth 2.0
+   Device Authorization Grant* on (as before), *Direct access grants* and *Implicit flow* off.
+3. Same page, *Access settings*: *Valid redirect URIs* exactly `http://127.0.0.1/*`, nothing else.
+4. *Advanced* → *Advanced settings*: *Proof Key for Code Exchange Code Challenge Method* **empty**.
+   With `S256` Keycloak demands PKCE of the device grant too and refuses every host before 0.131.0;
+   the host of 0.131.0 sends `S256` itself.
+5. *Advanced* → *Authentication flow overrides*: *Browser Flow* `agent-bus browser`.
+
+Do step 5 together with step 2, never step 2 alone: without the override, the Keycloak session a
+person's browser holds from the console signs the bus's client in without a page, and any process
+on their machine that starts a sign-in to a loopback of its own gets their offline token. A host of
+0.131.0 then joins through its harness's sign-in dialog, the code coming back to its own loopback;
+without the change it falls back to the device login as before, whose page now also asks for the
+password every time.
+
+**One device key per installation** (#1266,
+[RT-6.34 steps 7 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): a host
+keeps its NATS user key per console (issuer and client) instead of one per store. The first
+installation that starts takes the store's shared key over and asks for no new approval; **every
+further console on the same store makes a key of its own, and its first agent asks for one login
+approval** (#1334: two consoles with one key gave an agent one name, so one set of state files).
+An agent whose NATS name changes with the new key starts once with fresh state: asks, read marks,
+threads and counters (#1333).
+After a rotate at any console no console takes the shared key over. From then on `/choirbus:join rotate` gives only its own installation a new key; the
+others run on. The shared entry `nkey_seed` stays in the store, only read, so a host before 0.131.0
+on the same laptop keeps its key; a later release that serves no such host removes it. No two installations of 0.131.0 or later share one public key.
+**A copied host key needs a rotate in every console's session on that machine,** one per console:
+a rotate leaves the shared `nkey_seed` in the store, so a host before 0.131.0 runs on with the old
+key; no console of 0.131.0 or later takes it over after that rotate. A host of 0.131.0 or later
+reads the shared entry only for the first console without an entry of its own. Removing it is not automated.
+
+**A note on an unsigned yes: the login service and the bridge before the hosts** (#1265,
+[RT-6.11 step 11](../arc42/06-runtime-view.md#611-asking-a-human)): a host that pins keys now writes
+`presence.askhint.<home>.<agent>` when it drops a person's unsigned 👍 or 👎, and the console and the
+bridge show it. Update in this order: the login service (it grants the host its own subject and the
+bridge its consumer `bridge_askhint`), then the bridge and the console, then the hosts; with a NATS of
+your own, add the two rights from
+[Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights) first. Out of order
+nothing breaks and no approval changes, since the hint approves nothing:
+- *A host of 0.131.0 before the login service:* the server refuses its publish. The host writes the
+  record only after it dropped such an answer, and then retries at each heartbeat (every 30 s) while
+  the hint stands, up to 24 h, with one line `the ask hint record was not published: NatsBusError` at
+  info level each time. Nothing else on the host is affected; once the login service is updated the
+  next try goes through.
+- *A bridge of 0.131.0 before the login service:* it cannot make its consumer, logs the error at most
+  once a minute and tries again with a wait that grows to a minute; the rest of the bridge runs.
+- *A login service before the bridge or the console, or an older console or bridge:* nobody reads
+  the record, so the person sees no link in the thread and no "sign here" on the ask. Older consoles
+  and bridges ignore the subject without a line; the ask record is unchanged.
+
+No `Needs:` line: every order degrades to "no note", never to a wrong answer.
+
+**Images tagged `:dev`** come from the `dev` branch on every push, before any test
+([ADR-039](../arc42/09-architecture-decisions.md#adr-039-a-long-lived-dev-branch-for-the-lab-main-for-releases-only-and-hotfixes-from-the-last-tag)):
+for a lab, never for an installation that runs a release. Releases keep their signed tags and
+`v<x.y.z>` images as before.
+
+**Claude Code 2.1.118 or later** on every host whose agents run in Claude Code (`Needs: claude
+code 2.1.118 or later.`, #1232). The plugin's hooks now include `mcp_tool` hooks, with which the
+MCP server follows its session across `/clear`, a resume and `--continue`
+([RT-6.60](../arc42/06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume));
+Claude Code knows that hook type from 2.1.118 on, and 2.1.117 drops every hook of the plugin,
+the turn hooks too. Update Claude Code before the plugin. OpenCode and pi are not affected.
+
+**A new host key only by the person** (#1231,
+[RT-6.34 step 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): `/choirbus:join
+rotate` rotates only when the person typed it in Claude Code; the prompt hook hands the server a
+one-time nonce, and a call without it is refused. `choirbus-login.sh` no longer offers `rotate`,
+and OpenCode and pi have no way to rotate: there the person removes the store's entries by hand,
+or types the command in Claude Code on that machine. Where a runbook or a person's notes name
+`choirbus-login.sh rotate`, point them to the slash command.
+
+**A rotate revokes nothing at Keycloak** (#1315,
+[RT-6.34 step 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): Keycloak revokes a
+refresh token by its session and client, so the rotate's revocation ended every login approved in
+the same browser session, on other stores and machines too. `/choirbus:join rotate` now removes
+the key and the stored login on this store only; the old token stays valid until it runs out. For
+a copied key, the person also ends its Keycloak session on the account page (Sessions), which ends
+the other agents' logins of that browser session too; each then asks for a new approval. Nothing
+to configure.
+
+**The crown keeps its place at the 23-hour renewal** (#1242,
+[RT-6.38 step 1](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)): before, a crown holder's
+claim was renewed as a new claim every 23 hours, so the crown moved behind the agents that stood behind it
+and a home rotated its coordinator once a day. Now the renewal names the place it keeps (`since`) and the
+holder stays; a handover (`release(to=…)`) keeps its target in front. **Update every server of a home
+to 0.131.0:** a host of 0.130.0 or older reads the renewal as a plain claim, and the sender sends the
+place only while every agent of the home with a claim or a membership shows 0.131.0 on its presence card
+(one without a card counts as older), so in a mixed fleet the crown still rotates once a day, as before,
+until the last host is updated. No setting changes. One bound remains: a place is kept for 7 days at most,
+so the crown rotates once a week at the latest.
+
+**One login approval after a rotate, and no browser for it** (#1260, #1302,
+[RT-6.34 steps 4, 8 and 10](../arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)): after
+`/choirbus:join rotate` and a restart, the sessions on one key store no longer each give up after
+30 s while the first one's approval waits; they wait for it and take its login, so the person
+approves once. Only sessions of 0.131.0 follow: an older one beside them still gives up and tries
+again at its next reconnect. `/choirbus:join` shows a waiting approval's link and code first, and
+the status line shows `🔑 login waiting`. The server no longer opens a browser for the approval,
+anywhere: the page asked for a code shown only in the terminal, and beside the sign-in dialog it
+was the wrong window; the terminal shows the link and the code, open the link and type the code.
+Nothing to do; no setting changes.
+
+**A retired home counts against the limit for 48 hours, not 30 days** (#1264,
+[RT-6.50 steps 3 and 4](../arc42/06-runtime-view.md#650-a-persons-own-homes)): the default of
+`CB_AUTH_HOMES_RETIRED_TERM` drops from `720h` to `48h`, so a person who retires a home can make
+a new one two days later, and the retired home leaves their list then. An installation that sets
+the variable keeps its value; set `720h` in `auth.extraEnv` to keep the old rule. The console's
+Manage page now folds retired homes under "Retired" and says until when each counts.
+
+**Two channel ids can leave the launchers** (#1130,
+[RT-6.22 step 7](../arc42/06-runtime-view.md#622-guest-channels)): a host reads neither
+`CB_MM_CHANNEL_ID` (the lobby's Mattermost id) nor `CB_MM_PROJECT_CHANNEL_ID` any more; it knows
+the lobby and its homes by name and the login service's channel record. Set, they do nothing;
+remove them from launchers and `.envrc` files when convenient. Their old names `MM_CHANNEL_ID` and
+`MM_PROJECT_CHANNEL_ID` already refused the start and still do, now with "remove it".
+
 ## Upgrading to 0.130.0: the chart, and no command at the host
 
 **The servers,** in one `helm upgrade` of the chart 0.130.0:

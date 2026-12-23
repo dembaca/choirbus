@@ -38,6 +38,7 @@ GOOD = {
     "CB_CONSOLE_SERVE_LOGIN_ISSUER": "https://id.example.org/realms/bus",
     "CB_CONSOLE_SERVE_LOGIN_CLIENT_ID": "choirbus",
     "CB_CONSOLE_SERVE_NATS_URL": "tls://nats.example.org:4222",
+    "CB_CONSOLE_SERVE_NATS_EXTERNAL_URL": "wss://bus.example.org",  # #1280
     "CB_CONSOLE_SERVE_RECORDS_URL": "https://bridge.example.org",
     "CB_CONSOLE_SERVE_RECORD_SIGNERS": f"{KEY1},{KEY2}",
     "CB_CONSOLE_SERVE_MM_CHAT_URL": "https://chat.example.org",
@@ -81,11 +82,10 @@ def no_cors(headers: dict[str, Any]) -> bool:
 # --- the settings ---------------------------------------------------------------
 
 def test_the_serve_settings_are_the_adr_table_by_the_hosts_names() -> None:
-    # the host still reads the two old labels from a console before 0.122.0 (#815); this one
-    # serves them no more
-    assert tuple(h for h, _c in config.SERVE) == tuple(
-        n for n in host_served.SERVED if n not in host_served.OLD_LABELS)
-    assert not {h for h, _c in config.SERVE} & set(host_served.OLD_LABELS)
+    # no host reads the old labels since 0.131.0 (#1127); this console serves them no more since
+    # 0.122.0
+    assert tuple(h for h, _c in config.SERVE) == host_served.SERVED
+    assert not {h for h, _c in config.SERVE} & {"CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL"}
     assert all(c.startswith("CB_CONSOLE_SERVE_") for _h, c in config.SERVE)
     assert set(GOOD) == {c for _h, c in config.SERVE}
 
@@ -102,6 +102,19 @@ def test_a_wss_nats_url_is_served_as_the_hosts_take_it(monkeypatch: pytest.Monke
     for url in value.split(","):
         natsbus._check_server(url)
     assert natsbus._tls_mode(value.split(","))
+
+
+def test_the_external_nats_address_is_served_under_the_hosts_name_and_changes_the_fingerprint(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1280: placed after CB_NATS_URL; the fingerprint without it is the one of a console before."""
+    s = find(monkeypatch, CB_CONSOLE_SERVE_NATS_URL="tls://nats.example.org:4222",
+             CB_CONSOLE_SERVE_NATS_EXTERNAL_URL="wss://bus.example.org")
+    assert s.served == (("CB_NATS_URL", "tls://nats.example.org:4222"),
+                        ("CB_NATS_EXTERNAL_URL", "wss://bus.example.org"))
+    plain = find(monkeypatch, CB_CONSOLE_SERVE_NATS_URL="tls://nats.example.org:4222",
+                 CB_CONSOLE_SERVE_NATS_EXTERNAL_URL="")
+    assert plain.served == (("CB_NATS_URL", "tls://nats.example.org:4222"),)
+    assert host_served.fingerprint(dict(s.served)) != host_served.fingerprint(dict(plain.served))
 
 
 @pytest.mark.parametrize("name", sorted(GOOD))
@@ -164,7 +177,7 @@ async def test_all_served_in_the_tables_order_with_the_shape_and_headers(
         data = json.loads(body)
         assert list(data) == ["form", "settings", "pin", "pin_status"]
         assert data["form"] == 1
-        assert list(data["settings"]) == [n for n in host_served.SERVED if n not in host_served.OLD_LABELS]
+        assert list(data["settings"]) == list(host_served.SERVED)
         assert (data["pin"], data["pin_status"]) == (None, "no pin")
         assert len(body) <= config.SERVED_BODY_MAX
         # what a host reads from it, and the fingerprint over it
@@ -200,6 +213,14 @@ async def test_none_set_serves_an_empty_settings_object() -> None:
     ("CB_CONSOLE_SERVE_NATS_URL", "ws://nats.example.org"),
     ("CB_CONSOLE_SERVE_NATS_URL", "tls://a.example.org:4222,wss://b.example.org"),
     ("CB_CONSOLE_SERVE_NATS_URL", "wss://nats.example.org/?t=1"),
+    # the external address has the internal one's checks (#1280)
+    ("CB_CONSOLE_SERVE_NATS_EXTERNAL_URL", "nats://nats.example.org:4222"),
+    ("CB_CONSOLE_SERVE_NATS_EXTERNAL_URL", "ws://bus.example.org"),
+    ("CB_CONSOLE_SERVE_NATS_EXTERNAL_URL", "tls://a.example.org:4222,wss://b.example.org"),
+    ("CB_CONSOLE_SERVE_NATS_EXTERNAL_URL", "tls://user:token" + "@bus.example.org"),
+    ("CB_CONSOLE_SERVE_NATS_EXTERNAL_URL", "wss://bus.example.org/?t=1"),
+    ("CB_CONSOLE_SERVE_NATS_EXTERNAL_URL", "wss://a.example.org,"),
+    ("CB_CONSOLE_SERVE_NATS_EXTERNAL_URL", "wss://bus.exam\u200bple.org"),
     ("CB_CONSOLE_SERVE_RECORD_SIGNERS", "not-a-key"),
     ("CB_CONSOLE_SERVE_RECORD_SIGNERS", f"{KEY1},broken"),
     ("CB_CONSOLE_SERVE_MM_TEAM", "bus\x1b[31m"),

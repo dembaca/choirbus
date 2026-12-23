@@ -28,6 +28,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
     POST /v1/presence       {state: working|idle|listening|bus, label?, until?} → {ok}
                             (idle, listening: the turn ended, open permission
                             prompts close, RT-6.13)
+    POST /v1/rebind/arm     {} → {armed}: /clear or /resume under this server's id; the hidden
+                            tool `rebind` may take the new id once (RT-6.60)
     POST /v1/denied         {tool, preview, reason} → {}: auto mode refused a tool call
                             (PermissionDenied hook, bounded again, RT-6.13 step 8)
     GET  /v1/denied         {denied: [{tool, preview, reason, at_ms}], asked_after} (RT-6.13 step 8)
@@ -102,15 +104,15 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, denials, files, gate, hellocard, identity, joined, lease, life, model, ownpost,
-    release,
+    a2a, asks, attach, channel, ctxhandover, denials, files, gate, hellocard, identity, joined, lease, life, model, owners, ownpost,
+    rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
@@ -206,6 +208,9 @@ class Forbidden(ValueError):
 
 # How long another server's hook API may take to show it is alive.
 PROBE_TIMEOUT_SEC = 1.0
+# Marks the start check of another server (_answers): it found this one through the workspace's
+# file, not under its own session id, so it binds nothing (RT-6.60 step 4, review of #1232).
+PROBE_HEADER = "x-bus-probe"
 
 
 def _answers(endpoint: str, key: str) -> bool:
@@ -218,7 +223,7 @@ def _answers(endpoint: str, key: str) -> bool:
         return False
     conn = http.client.HTTPConnection(host, int(port), timeout=PROBE_TIMEOUT_SEC)
     try:
-        conn.request("GET", "/v1/me", headers={"Authorization": f"Bearer {key}"})
+        conn.request("GET", "/v1/me", headers={"Authorization": f"Bearer {key}", PROBE_HEADER: "1"})
         return conn.getresponse().status in (200, 403)
     except (OSError, http.client.HTTPException):
         return False
@@ -545,6 +550,10 @@ class HookAPI:
         if why := client_session_refusal(sent, unnamed_ok=route is waiting):
             log.warning("hook API %s %s refused: %s", method, url.path, why)
             return 403, {"error": why, "client_session": "refused"}
+        # A hook or script found this server under its session id (RT-6.60 step 4): the first
+        # prompt's rebind call then moves nothing, only `--continue`'s server stays unbound.
+        # Another server's start check (PROBE_HEADER) found it through the workspace: no binding.
+        rebind.note_bound(probe=bool(headers.get(PROBE_HEADER)))
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
         payload, refused = _body(route, method, raw, query)
         if refused is not None:
@@ -756,7 +765,7 @@ async def _uid(client: ChatPort) -> str:
 
 
 def _project(client: ChatPort) -> bool:
-    return bool(config.env("CB_MM_PROJECT_CHANNEL_ID") or client.project_channel_name)
+    return bool(client.project_channel_name)
 
 
 async def me(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -780,9 +789,12 @@ async def pending(client: ChatPort, query: Mapping[str, str], body: Mapping[str,
     rows = await counted(client)
     # A stall the server noticed waits in the inbox like a message (RT-6.19).
     waits = 1 if stall.waiting() else 0
-    result: dict[str, Any] = {"count": sum(r.waiting for r in rows) + waits}
+    ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
+    result: dict[str, Any] = {"count": sum(r.waiting for r in rows) + waits + ctx_waits}
     if waits:
         result["stall"] = waits
+    if ctx_waits:
+        result["crown_ctx"] = ctx_waits
     if rows and query.get("detail") == "1":
         result["channels"] = await unread.detail(client, rows)
     return 200, result
@@ -862,7 +874,8 @@ async def _last(client: ChatPort, query: Mapping[str, str],
 
 def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
           agent_threads: Collection[str] = (),
-          mine: Mapping[str, tuple[bool, bool]] | None = None) -> dict[str, Any]:
+          mine: Mapping[str, tuple[bool, bool]] | None = None,
+          joined_open: Collection[str] = ()) -> dict[str, Any]:
     intent = post.intent or ""
     out: dict[str, Any] = {
         "id": post.id,
@@ -879,8 +892,9 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "quiet": post.kind in a2a.QUIET and post.user_id in agents,
         "gated": post.id in gated,
         "names_agent": bool(tasks.mentions(post.message)),
-        # RT-6.6 step 15: another agent's new HELLO that leaves it free for a TASK wakes the holder.
-        "joined_open": joined.opens(post, agents),
+        # RT-6.6 step 15: another agent's new HELLO that leaves it free for a TASK wakes the holder,
+        # another owner's within the budget (_joined_open).
+        "joined_open": post.id in joined_open,
         # RT-6.6 step 5: a human's reply in another agent's thread, that agent's, not the 👑's.
         "agent_thread": post.id in agent_threads,
         "absent": post.id in absent,
@@ -1043,9 +1057,21 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
         mine = await _my_threads(client, raw, uid) if since else {}
         agent_threads = await _agent_threads(client, raw, uid) if _marks_agent_threads(raw, uid) else set()
     gated, absent = gate.gated(uid), gate.absent(uid)
+    opened = await _joined_open(client, raw, agents)
     # Which channel this is, for choirbus-poll.sh to say: as asked, else the work channel's name.
     return 200, {"channel": query.get("channel", "") or client.work_channel_name,
-                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine) for p in raw]}
+                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened) for p in raw]}
+
+
+async def _joined_open(client: ChatPort, raw: Sequence[Post], agents: set[str]) -> set[str]:
+    """RT-6.6 step 15: the listed new HELLOs that wake the holder (`joined.opens`), another
+    owner's agents (ADR-001; in doubt, foreign) within the budget the push keeps for them
+    (`joined.listed_wakes`), so a flood of foreign HELLOs reaches the listener's digest, not a wake."""
+    opening = [p for p in raw if joined.opens(p, agents)]
+    if not opening:
+        return set()
+    foreign = await owners.foreign(client, {p.user_id for p in opening})
+    return {p.id for p in opening if joined.listed_wakes(p.id, p.user_id in foreign)}
 
 
 async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, tuple[bool, bool]]:
@@ -1181,6 +1207,8 @@ async def usage_route(client: ChatPort, query: Mapping[str, str],
         await lease.usage_crossed(client)
     if usage.ctx_line_due():
         await lease.ctx_line(client)
+    if usage.handover_due(ctxhandover.AT, ctxhandover.REARM_BELOW):
+        await lease.ctx_handover(client)
     return 200, {"ok": True}
 
 
@@ -1377,11 +1405,13 @@ def login_line() -> str:
     from . import login as login_mod
 
     running = login_mod.current()
-    line = running.pending_line() if running is not None else None
-    if line is None:
+    if running is None:
         return ""
+    line = running.pending_line()
+    if line is None:
+        return _other_text(running.other_waiting())
     link, code, expires_in = line
-    return _line_text(link, code, expires_in)
+    return _line_text(link, code, expires_in, running.browser_opened())
 
 
 def theft_fields(*, start: bool = False) -> dict[str, Any]:
@@ -1396,13 +1426,30 @@ def theft_fields(*, start: bool = False) -> dict[str, Any]:
     return {"theft": "\n".join(t.line() for t in due), "theft_keys": [t.key for t in due]}
 
 
-def _line_text(link: str, code: str, expires_in: int) -> str:
+def _line_text(link: str, code: str, expires_in: int, opened: bool | None = None) -> str:
     """The one wording of the terminal line (#198), for the turn end and for the
-    start hooks that ask `/v1/login`."""
+    start hooks that ask `/v1/login`; it says so when no browser could be opened (#1260: no
+    desktop, or a sandbox such as corral's that refuses it), so the person opens the link."""
     from . import login as login_mod
 
-    return (f"Bus login: open {link}, log in and type the code {code} shown here; "
+    text = (f"Bus login: open {link}, log in and type the code {code} shown here; "
             f"the code is good for {login_mod.span_text(expires_in)}.")
+    return text + NO_BROWSER if opened is False else text
+
+
+# #1260: appended to the line when the server could not open the desktop's browser.
+NO_BROWSER = " No browser could be opened here: open the link yourself."
+# #1260 (RT-6.34 step 10): this session waits for an approval another session on the same store
+# started; never a link or a code, which only that session holds.
+OTHER_LINE = ("Bus login: another agent's session on this machine waits for your login approval; "
+              "confirm it there with the code that session shows (its window, or /choirbus:join "
+              "in it). This agent takes the same login once it is approved, within {span}.")
+
+
+def _other_text(left: int) -> str:
+    from . import login as login_mod
+
+    return OTHER_LINE.format(span=login_mod.span_text(left)) if left > 0 else ""
 
 
 async def turn_end(client: ChatPort, query: Mapping[str, str],
@@ -1512,10 +1559,13 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
         return 200, turnend.no_wake()
     count = sum(r.waiting for r in await counted(client))
     waits = 1 if stall.waiting() else 0  # a stall event for the coordinator (RT-6.19)
+    ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
     if count > 0:
-        return 200, turnend.wake_pending(count + waits)
+        return 200, turnend.wake_pending(count + waits + ctx_waits)
     if waits:
         return 200, turnend.wake_stall()
+    if ctx_waits:
+        return 200, turnend.wake_crown_ctx()
     _, fresh = await ask_reactions(client, query, body)
     if fresh["fresh"] > 0:
         return 200, turnend.wake_reactions(fresh["fresh"])
@@ -1586,10 +1636,46 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
     # The theft warning (RT-6.34): `start=1` (a session start) every live one, else the new ones.
     extra = {**({"notes": notes} if notes else {}), **theft_fields(start=query.get("start") == "1")}
     if line is None:
-        return 200, extra
+        # #1260: another session's approval this one waits for: the line only, no link or code
+        other = _other_text(running.other_waiting()) if running is not None else ""
+        return 200, {**({"line": other, "other": True} if other else {}), **extra}
     link, code, expires_in = line
+    opened = running.browser_opened() if running is not None else None
     return 200, {"link": link, "user_code": code, "expires_in": expires_in,
-                 "line": _line_text(link, code, expires_in), **extra}
+                 "line": _line_text(link, code, expires_in, opened), **extra}
+
+
+PROMPT_JOIN = "choirbus: not on the bus \u00b7 type /choirbus:join"
+PROMPT_CODE = "choirbus: sign in at {link} with code {code}, or open your console"
+
+
+async def login_prompt(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The line Claude Code shows the person at every prompt while this session has no token
+    (ADR-040, RT-6.34 step 3), as the hook's `systemMessage`, which never reaches the model: with the
+    harness's dialog offered, to type `/choirbus:join`; else the waiting device login's link and
+    code. `{}` with a token, without a login, or with nothing to say. Reads only: it marks nothing
+    shown and starts nothing. Needs no chat client: a session without a token has none."""
+    from . import jointool
+    from . import login as login_mod
+
+    running = login_mod.current()
+    if running is None:
+        return 200, {}
+    now = running.state()
+    if now.state == "token":
+        return 200, {}
+    if jointool.offered(stats.client_name() or ""):
+        return 200, {"line": PROMPT_JOIN}
+    line = _code_line(now)
+    return 200, {"line": line} if line else {}
+
+
+def _code_line(now: Any) -> str:
+    """The waiting device login's line (its checked link and code), '' when none waits. Never
+    marked shown: it comes at every prompt while the approval waits."""
+    if now.state != "waiting":
+        return ""
+    return PROMPT_CODE.format(link=now.link, code=now.code) if now.link and now.code else ""
 
 
 async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1647,10 +1733,14 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     `state` "none" without a login. Never a token."""
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
+    from . import jointool, stats
+
     back = await server.rejoin()  # RT-6.59 step 4: after /choirbus:leave this brings the session back
     start = startstage.current()
+    # ADR-040: the hook hands `/choirbus:join` to the tool `join` and its dialog
+    dialog = jointool.offered(stats.client_name() or "")
     return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {}),
-                 "bus": await _bus_line(server, joining=back)}
+                 **({"dialog": True} if dialog else {}), "bus": await _bus_line(server, joining=back)}
 
 
 async def _bus_line(server: Any, *, joining: bool = False) -> dict[str, Any]:
@@ -1725,19 +1815,28 @@ async def login_again(client: ChatPort, query: Mapping[str, str], body: Mapping[
 
 async def login_rotate(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """`/choirbus:join rotate` (RT-6.34 step 10): the host key's seed and the stored refresh token
-    leave this session's store (`Login.rotate`, its store calls off the event loop) and the stored
-    token is revoked, best effort, in the background after the answer, so every agent on that store
-    starts with a new key and a new approval; `rotated` says what was done (or why not: at most
+    leave this session's store (`Login.rotate`, its store calls off the event loop); nothing is
+    revoked at Keycloak (#1315), so every agent of that console on the store starts with a new key
+    and a new approval while the old token stays valid until it runs out; `rotated` says what was done (or why not: at most
     `login.ROTATE_MAX` an hour, or another process holding the store's lock past
-    `login.ROTATE_LOCK_WAIT_SEC`, which fits the prompt hook's 3 s for the call), for the person's
-    terminal, beside the state as `GET /v1/login/state`. 503 when no login runs in this session."""
+    `login.ROTATE_LOCK_WAIT_SEC`, or a store slower than `login.ROTATE_ANSWER_SEC` in all, which fits the
+    prompt hook's 3 s for the call), for the person's
+    terminal, beside the state as `GET /v1/login/state`. 503 when no login runs in this session.
+    Only with the one-time `nonce` the prompt hook wrote when the person typed the command
+    (`rotate_nonce.take`, taken first, so it is used up whatever follows); without it 403, nothing
+    rotated, `rotated` saying why."""
     from . import login as login_mod
-    from . import server
+    from . import rotate_nonce, server
 
+    refused = rotate_nonce.take(body.get("nonce"))
     running = login_mod.current()
     if running is None:
         return 503, {"error": "no NATS login in this session", **_for_the_person(server.login_info()),
                      "bus": await _bus_line(server)}
+    if refused:
+        log.warning("rotate refused: the person's nonce is %s", refused)
+        return 403, {"error": "rotate needs the person's /choirbus:join rotate", "rotated": rotate_nonce.refusal(refused),
+                     **_for_the_person(server.login_info()), "bus": await _bus_line(server)}
     rotated = await running.rotate()
     return 200, {**_for_the_person(server.login_info()), "rotated": rotated, "bus": await _bus_line(server)}
 
@@ -1751,6 +1850,13 @@ async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping
     if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys) or len(keys) > login_notice.THEFT_MAX:
         raise BadRequest("key: a string, keys: a list of strings")
     return 200, {"marked": sum(login_notice.theft_shown(k) for k in keys)}
+
+
+async def rebind_arm(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The SessionEnd hook saw `/clear` or `/resume` under this server's session id (RT-6.60): the
+    hidden tool `rebind` may take the conversation's new id once, within rebind.ARM_SEC."""
+    rebind.arm()
+    return 200, {"armed": rebind.ARM_SEC}
 
 
 async def denied_post(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1788,6 +1894,7 @@ CLIENT_HEADER = "x-bus-client-session"
 
 _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/me"): me,
+    ("POST", "/v1/rebind/arm"): rebind_arm,
     ("GET", "/v1/pending"): pending,
     ("GET", "/v1/last-post"): last_post,
     ("GET", "/v1/posts"): posts,
@@ -1807,6 +1914,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/instructions"): instructions,
     ("GET", "/v1/login"): login_link,
     ("POST", "/v1/login/shown"): login_shown,
+    ("GET", "/v1/login/prompt"): login_prompt,
     ("POST", "/v1/client/ui"): client_ui,
     ("GET", "/v1/login/state"): login_state,
     ("POST", "/v1/login/again"): login_again,
@@ -1822,7 +1930,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
 _NO_CLIENT_ROUTES = frozenset({instructions, login_link, login_shown, notice_shown, login_state,
-                               login_again, login_rotate, client_ui, info})
+                               login_again, login_rotate, client_ui, info, rebind_arm, login_prompt})
 # The login's own routes, which the outbound check of RT-6.34 step 11 leaves alone.
 _LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again, login_rotate})
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.

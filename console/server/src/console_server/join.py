@@ -61,7 +61,8 @@ def route(path: str) -> str | None:
         return ""
     if path.startswith(PATH + "/"):
         home = path[len(PATH) + 1:]
-        return home if home else None
+        # a home's name holds no "/": /join/v1/pending is the pending route's, not a join URL
+        return home if home and "/" not in home else None
     return None
 
 

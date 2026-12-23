@@ -261,11 +261,10 @@ async def test_with_the_switch_on_a_guest_and_the_lobby_run_over_nats_with_no_ma
 async def test_a_guest_switched_on_that_the_record_names_no_id_for_is_not_reachable(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail closed: switched on, but the directory binds no Mattermost id; never Mattermost instead.
-    The lobby's Mattermost id (CB_MM_CHANNEL_ID) is its closed id: a post there says why it is not
-    reachable, its events are dropped. A guest's Mattermost id is known to no session since no
-    session holds a bot (ADR-032): a post naming it is refused as no channel of this session."""
+    A Mattermost id of a guest or the lobby is known to no session since no session holds a bot
+    (ADR-032), and since 0.131.0 the lobby's CB_MM_CHANNEL_ID is read by nothing (#1130): a post
+    naming either is refused as no channel of this session."""
     monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 2.0)
-    monkeypatch.setenv("CB_MM_CHANNEL_ID", MM_LOBBY)
     port, inner, bob, _ = await _setup(rig, {"home": WORK, "guest": "", "lobby": ""})
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)
     try:
@@ -275,12 +274,10 @@ async def test_a_guest_switched_on_that_the_record_names_no_id_for_is_not_reacha
         with pytest.raises(NatsPortError, match="not reachable"):
             await port.join_channel("guest")
         assert await port.guest_channel_ids() == set()
-        with pytest.raises(NatsPortError, match="not reachable"):
+        with pytest.raises(NatsPortError, match="none of this session's NATS channels"):
             await port.post("hello", channel_id=MM_LOBBY)
         with pytest.raises(NatsPortError, match="none of this session's NATS channels"):
             await port.post("hello", channel_id=MM_GUEST)
-        event = PostEvent(Post(id="p" * 26, channel_id=MM_LOBBY, user_id="h" * 26, message="hi"), "O", False)
-        assert await port.skip(event) is True  # its Mattermost events are dropped
         await bob.post("guest", "over NATS")
         await asyncio.sleep(0.5)
         assert port._posts.get("guest") is None  # its NATS posts too
@@ -290,20 +287,19 @@ async def test_a_guest_switched_on_that_the_record_names_no_id_for_is_not_reacha
 
 async def test_the_reads_of_a_channel_switched_on_but_not_reachable_are_empty(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail closed (RT-6.22 step 7): the reads of a closed channel (the lobby, by its
-    CB_MM_CHANNEL_ID) return what a channel without posts returns and ask no bridge; a post id the
+    """Fail closed (RT-6.22 step 7): the reads by a Mattermost id the session does not know (the
+    lobby's, whose CB_MM_CHANNEL_ID is read by nothing since 0.131.0, #1130) return what a channel
+    without posts returns and ask no bridge; a post id the
     session never read is in no home, said in words (#856), with no reactions; a home is read
     through the bridge as before."""
     monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 2.0)
     monkeypatch.setattr("choirbus.nats_port.THREAD_RETRY_SEC", (0.05,))  # the bridge's "not this channel" walk
-    monkeypatch.setenv("CB_MM_CHANNEL_ID", MM_LOBBY)
     port, _inner, _bob, _ = await _setup(rig, {"home": WORK, "guest": "", "lobby": ""})
     await asyncio.wait_for(port.start(rig.logins["alice"], owner="alice"), 15)
     port._thread_ready_waited = True  # no bridge in the rig makes the bot record #856 waits for
     unread = "c" * 26
     async with Bridge(rig, _history) as fake:
         try:
-            assert await port._closed_channel(MM_LOBBY)
             assert await port.channel_posts(MM_LOBBY) == []
             assert await port.list_recent(channel_id=MM_LOBBY) == []
             assert await port.posts_after(0, channel_id=MM_LOBBY) == []

@@ -282,8 +282,9 @@ reason for the rule and its tests name each of them:
   a host reads `CB_RELEASE_SIGNERS` or `CB_RELEASE_URL` either (`config.UNREAD`,
   `CB_ENV_UNREAD` in the shell lib, one set, which since 0.125.0 also holds
   `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD`, read by nothing since the bot went in
-  0.118.0, #828), the refusal for `MM_RELEASE_SIGNERS`, `MM_RELEASE_URL`,
-  `MM_TEAM_ID` and `MM_BOT_TOKEN_FD` reads `<OLD> is no longer read since 0.106.0, and nothing
+  0.118.0, #828, and since 0.131.0 `CB_MM_CHANNEL_ID` and `CB_MM_PROJECT_CHANNEL_ID`,
+  #1130), the refusal for `MM_RELEASE_SIGNERS`, `MM_RELEASE_URL`,
+  `MM_TEAM_ID`, `MM_BOT_TOKEN_FD`, `MM_CHANNEL_ID` and `MM_PROJECT_CHANNEL_ID` reads `<OLD> is no longer read since 0.106.0, and nothing
   on a host replaces it: remove it` instead of naming the new name. `MM_BOT_TOKEN_FD` was an
   internal value read quietly until 0.124.0, so its line says since 0.125.0
   (`config.REMOVED_SINCE`, `cb_env_removed_since`).
@@ -416,7 +417,7 @@ directory in the first two tables are in `mcp/src/choirbus/`.
 A name read by several components appears in each component's table, since
 each component's pull request renames its own reads.
 
-### The MCP server and the plugin (65)
+### The MCP server and the plugin (66)
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
@@ -437,7 +438,7 @@ each component's pull request renames its own reads.
 | `MM_BUS_UNAVAILABLE` | `CB_BUS_UNAVAILABLE` | no | `sandbox.py` (the guard, RT-6.18 step 15); | internal |
 | `MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name; renamed in 0.118.0 (#815): `CB_MM_CHANNEL` was read with a notice from 0.118.0 to 0.121.x and is refused since 0.122.0 ([Renamed with a grace release](#renamed-with-a-grace-release)), `MM_CHANNEL` stays refused since 0.106.0; a console served it under both labels until 0.121.x |
 | `CB_MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the lobby: read with a notice from 0.118.0 to 0.121.x, refused since 0.122.0; the same setting as the row above |
-| `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | `homes.py`; `cli/choirbus-lib.sh` | |
+| `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | read by nothing since 0.131.0 (#1130); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | the lobby is known by its name and its channel record |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `cli/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
 | `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
@@ -455,12 +456,13 @@ each component's pull request renames its own reads.
 | `MM_NATS_CA_FILE` | `CB_NATS_CA_FILE` | no | `compose.py`, `natsbus.py` | |
 | `MM_NATS_HOMES` | `CB_NATS_HOMES` | no | `compose.py`, `lease.py`, `nats_port.py`, `server.py` | The channels over NATS: homes, and the guests and the lobby the hello asks for (plan B piece 12, RT-6.22 step 7) |
 | `MM_NATS_MEMORY` | `CB_NATS_MEMORY` | no | `compose.py` | |
-| `MM_NATS_URL` | `CB_NATS_URL` | no | `compose.py` | |
+| `MM_NATS_URL` | `CB_NATS_URL` | no | `compose.py` | beside a console (`CB_JOIN_URL`) it only selects among the console's two NATS addresses; any other value is dropped (RT-6.48 step 13) |
+| `CB_NATS_EXTERNAL_URL` | `CB_NATS_EXTERNAL_URL` | no | `hostsettings.py`, `compose.py` | new with 0.131.0 (#1280): no old spelling; the console's served external NATS address, never read from the host's own environment; tried after the internal one (3 s) |
 | `MM_OWNER` | `CB_OWNER` | no | `attest.py`, `compose.py`, `owners.py`, `permission.py`; `cli/choirbus-lib.sh` | human names; the NATS side reads them too |
 | `MM_OWNER_USER_ID` | `CB_MM_OWNER_USER_ID` | yes | `owners.py`, `permission.py` | a Mattermost user id |
 | `MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `config.py`, `port.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh` | the session's homes, a list: the first entry is the home, the others are guest homes; renamed in 0.118.0 (#815): `CB_MM_PROJECT_CHANNEL` was read with a notice from 0.118.0 to 0.121.x and is refused since 0.122.0, `MM_PROJECT_CHANNEL` stays refused since 0.106.0; a console served it under both labels until 0.121.x |
 | `CB_MM_PROJECT_CHANNEL` | `CB_AGENT_HOMES` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the homes: read with a notice from 0.118.0 to 0.121.x, refused since 0.122.0; the same setting as the row above |
-| `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | `homes.py`, `hookapi.py`; `cli/choirbus-lib.sh` | |
+| `MM_PROJECT_CHANNEL_ID` | `CB_MM_PROJECT_CHANNEL_ID` | yes | read by nothing since 0.131.0 (#1130); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | the home is the first `CB_AGENT_HOMES` entry |
 | `MM_PROPS_PREFIX` | `CB_PROPS_PREFIX` | no | `a2a.py`, `compose.py`, `nats_port.py`, `natsbus.py`, `server.py`; `services/bridge/internal/config/config.go`, `services/bridge/internal/message/message.go`, `services/bridge/internal/mirror/mirror.go`, `services/bridge/internal/reader/reader.go` | one setting of the whole bus: the NATS messages carry the same keys |
 | `MM_REMIND_MAX_SEC` | `CB_REMIND_MAX_SEC` | no | `remind.py`, `stall.py` | |
 | `MM_RESPONSIBLE_HUMAN` | `CB_RESPONSIBLE_HUMAN` | no | `attest.py`, `login.py`, `owners.py`, `profile.py`, `server.py`; `cli/choirbus-lib.sh` | |
@@ -504,7 +506,7 @@ Mattermost. Once a home can exist without Mattermost, the two channel
 settings need a `CB_` name that is not about Mattermost; that is a change of
 its own, not part of this rename.
 
-### Hooks and scripts (13)
+### Hooks and scripts (14)
 
 These live in `cli/` and `hooks/`. The scripts also read most names of the table
 above; those are renamed there (the corral host hooks' rows went with the hooks, plan B
@@ -513,6 +515,7 @@ piece 14d step 4a).
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CB_HOOK_SESSION_ID` | `CB_HOOK_SESSION_ID` | no | `cli/choirbus-lib.sh` | new with release 0.130.0, no old spelling; internal: the hook input's `session_id`, kept beside `CLAUDE_CODE_SESSION_ID` by `cb_read_hook_input`, so `cb_bus_file` tries both (RT-6.57) |
+| `CB_LOGIN_ROTATE_NONCE` | `CB_LOGIN_ROTATE_NONCE` | no | `cli/choirbus-login.sh` | new with release 0.131.0, no old spelling; internal: the one-time nonce `hooks/join-command.sh` wrote for the person's typed `/choirbus:join rotate`, handed to the script, which sends it to `POST /v1/login/rotate`; without it the script makes no rotation (RT-6.34 step 10) |
 | `CB_WORKSPACE_KEY` | `CB_WORKSPACE_KEY` | no | `hookapi.py`, `session_file.py`; `cli/choirbus-lib.sh` | new with release 0.130.0, no old spelling; in the endpoint file, the first 16 hex of sha1 of the workspace the server serves, as `keyed_path` hashes it: a hook whose session ids name no file finds a live Claude Code server of its workspace by it, for the cause line only, never to speak through it (RT-6.57) |
 | `MM_AGENT_SESSION_FILE` | `CB_AGENT_SESSION_FILE` | no | `cli/choirbus-lib.sh` | |
 | `MM_BOT_TOKEN_FD` | `CB_MM_BOT_TOKEN_FD` | yes | read by nothing since 0.118.0 (ADR-032); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | was internal: handed the token to a helper on a file descriptor |
@@ -578,7 +581,7 @@ name with `MM_` for `CB_`):
   `CB_SIGNOFF`, `CB_UPDATE`;
 - new with the status line's bus (RT-6.10 step 3), symbols of `cli/choirbus-symbols.sh`:
   `CB_AGENTS`, `CB_ARROW`, `CB_ASK_HAND`, `CB_DOT_CONNECTING`, `CB_DOT_OFF`, `CB_DOT_ON`,
-  `CB_LAST_POST`, `CB_MAIL`;
+  `CB_LAST_POST`, `CB_MAIL`, and `CB_KEY` (a login approval waits, #1260);
 - kept: `BUS_KEY` (a shell local in the session-start hook, the bus's key passed
   from fd; it reaches the server as `CB_BUS_KEY`);
 - new with the rename, the reading rule's own state in `cli/choirbus-lib.sh`:
@@ -590,7 +593,7 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (66)
+### The login service and authd (67)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
@@ -633,10 +636,11 @@ server's setting, listed with it above, which the login service no longer reads
 | `CB_AUTH_HOMES_BRIDGES` | `CB_AUTH_HOMES_BRIDGES` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; the chat products a person may bind their own home to (RT-6.50 step 2), comma-separated, only `mattermost` today; unset: none, a person's home lives on NATS. The Helm chart sets it from `auth.homes.bridges`, `mattermost` by default from 0.130.0 |
 | `CB_AUTH_HOMES_PER_PERSON` | `CB_AUTH_HOMES_PER_PERSON` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; how many homes one person holds (RT-6.50 step 3), default 3; `0` turns making homes off, accepting an offer stays |
 | `CB_AUTH_HOMES_PLANB` | `CB_AUTH_HOMES_PLANB` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; removed in 0.118.0 (ADR-032 point 1): set, also with a value that was valid, it refuses the login service's start in one line naming the setting; still a known name |
-| `CB_AUTH_HOMES_RETIRED_TERM` | `CB_AUTH_HOMES_RETIRED_TERM` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; how long a retired home still counts against its owner's limit and stays in the owner's list (RT-6.50 steps 3 and 4, since 0.124.0), a Go duration, default `720h` |
+| `CB_AUTH_HOMES_RETIRED_TERM` | `CB_AUTH_HOMES_RETIRED_TERM` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; how long a retired home still counts against its owner's limit and stays in the owner's list (RT-6.50 steps 3 and 4, since 0.124.0), a Go duration, default `48h` (`720h` before 0.131.0, #1264) |
 | `CB_AUTH_BRIDGE_NKEY` | `CB_AUTH_BRIDGE_NKEY` | no | `internal/app/callout.go`, `internal/callout/bridge.go` | new with #318: no old spelling; the central bridge's public user nkey (the public half of its `CB_BRIDGE_NATS_SEED_FILE`); set, the bridge logs in through the callout and gets its rights per home from the directory (RT-6.39 step 7); unset, the bridge needs the static user of the fallback |
 | `CB_AUTH_CALLOUT_BURST` | `CB_AUTH_CALLOUT_BURST` | no | `internal/app/callout.go`, `internal/callout/limit.go` | new with #652: no old spelling; the most requests one source may make at once in the auth callout's limit per source, default 30 |
 | `CB_AUTH_CALLOUT_GATEWAYS` | `CB_AUTH_CALLOUT_GATEWAYS` | no | `internal/app/callout.go`, `internal/callout/limit.go` | new with #652: no old spelling; IPs and CIDRs that carry many clients (the HTTPS gateway in front of the NATS WebSocket listener, a known NAT), with 20 times the rate and burst; a wrong entry refuses the start |
+| `CB_AUTH_CALLOUT_SAME_NETWORKS` | `CB_AUTH_CALLOUT_SAME_NETWORKS` | no | `internal/app/callout.go`, `internal/callout/samenet.go` | new for 0.131.0: no old spelling; groups of IPs and CIDRs, `;` between groups and `,` within one, each group one network for the watch against a stolen token (a LAN behind a hairpin NAT and its public address, a VPN, a LAN and public addresses); at most 16 groups of 16 entries, nothing wider than IPv4 /8 or IPv6 /32, no two groups overlapping, a gateway prefix wholly inside a group or apart; the limit per source does not read it; a wrong entry refuses the start (ADR-033 point 7, amended 2026-12-19) |
 | `CB_AUTH_CALLOUT_RATE` | `CB_AUTH_CALLOUT_RATE` | no | `internal/app/callout.go`, `internal/callout/limit.go` | new with #652: no old spelling; the auth callout's requests per second and source (an IPv4 address, an IPv6 /64), default 1; `0` turns the limit off |
 | `CB_AUTH_ASKCARDS_PREFIX` | `CB_AUTH_ASKCARDS_PREFIX` | no | `internal/app/callout.go`, `internal/callout/perms.go`, `internal/consumers/streams.go`; `console/server` (`askcards.py`: a warning at start) | new with #667: no old spelling; only the default works for the console and the agents, which read `askcards` alone; the ask cards' subject prefix (stream `ASKCARDS`, `<askcards>.<home>.<agent>.<ask seq>`), default `askcards`; must differ from the subject, presence, stats, goals and request prefixes |
 | `CB_AUTH_TRUST_PREFIX` | `CB_AUTH_TRUST_PREFIX` | no | `internal/app/callout.go`, `internal/callout/config.go`, `internal/consumers/streams.go` | new with the trust objects' carrier (ADR-024): no old spelling; the trust objects' subject prefix (stream `TRUST`, `<trust>.<home>.<anchor>`; `<trust>.in.<home>.<anchor>` is gone since 0.123.0), default `trust`; must differ from the subject, presence, stats, goals, request, askcards and prompts prefixes |
@@ -730,7 +734,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 have no `MM` in their names; the rename gives them one, as the rule says:
 `CB_BRIDGE_MM_BOT_PREFIX` and `CB_BRIDGE_MM_HIDE_BOT_DM`.
 
-### The console (44)
+### The console (45)
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CONSOLE_ADDR` | `CB_CONSOLE_ADDR` | no | `console/server/src/console_server/config.py` | |
@@ -757,6 +761,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | no | `console/server/src/console_server/config.py` | new with 0.110.0 (RT-6.48): no old spelling; served as `CB_LOGIN_ISSUER`; `https://` with a host, no user, query or fragment; never the console's own issuer, client or NATS address, no blank, backslash, control, format (a bidi mark, a zero-width space) or lone surrogate character in any served value |
 | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | `CB_CONSOLE_SERVE_LOGIN_CLIENT_ID` | no | same | served as `CB_LOGIN_CLIENT_ID` |
 | `CB_CONSOLE_SERVE_NATS_URL` | `CB_CONSOLE_SERVE_NATS_URL` | no | same | served as `CB_NATS_URL`; one or more `tls://` URLs, or `wss://` ones behind an HTTPS gateway (from 0.129.0), all of one scheme, comma-separated, no empty item |
+| `CB_CONSOLE_SERVE_NATS_EXTERNAL_URL` | `CB_CONSOLE_SERVE_NATS_EXTERNAL_URL` | no | same | new with 0.131.0 (#1280): no old spelling; served as `CB_NATS_EXTERNAL_URL`, the address agents reach from outside when the internal one is not reachable; the internal one is tried first; the same checks as `CB_CONSOLE_SERVE_NATS_URL`, its scheme free of the internal one's; under the fingerprint, as its last line and only when set: set it only after every host runs 0.131.0 |
 | `CB_CONSOLE_SERVE_RECORDS_URL` | `CB_CONSOLE_SERVE_RECORDS_URL` | no | same | served as `CB_RECORDS_URL`; `https://`, as the issuer |
 | `CB_CONSOLE_SERVE_REGISTRAR_KEYS` | `CB_CONSOLE_SERVE_RECORD_SIGNERS` | no | same | served as the label `MM_REGISTRAR_KEYS`, which hosts apply as `CB_RECORD_SIGNERS`; every entry a key, parsed as the hosts parse `CB_RECORD_SIGNERS`; renamed in 0.113.0 (#671), the old name read in 0.113.0 with a notice and refused since 0.114.0 |
 | `CB_CONSOLE_SERVE_MM_CHAT_URL` | `CB_CONSOLE_SERVE_MM_CHAT_URL` | yes | same | served as `CB_MM_CHAT_URL`; `https://`, as the issuer |
@@ -765,7 +770,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_CONSOLE_SERVE_AGENT_HOMES` | yes | same | served as `CB_AGENT_HOMES` (from 0.118.0 to 0.121.x also as `CB_MM_PROJECT_CHANNEL`, for hosts before 0.118.0); the old name, read with a notice from 0.118.0 to 0.121.x, refuses the start since 0.122.0 |
 | `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_CONSOLE_SERVE_NATS_HOMES` | no | same | served as `CB_NATS_HOMES` |
 | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | yes | same | served as `CB_MM_BRIDGE_BOT` |
-| `CB_CONSOLE_TRUSTED_PROXIES` | `CB_CONSOLE_TRUSTED_PROXIES` | no | same, `served.py` | new with 0.110.0: IPs or CIDRs, comma-separated, as `CB_BRIDGE_TRUSTED_PROXIES`; only their `X-Forwarded-For` gives `/settings/v1` a per-client bucket, empty: the global bucket alone |
+| `CB_CONSOLE_TRUSTED_PROXIES` | `CB_CONSOLE_TRUSTED_PROXIES` | no | same, `served.py` | new with 0.110.0: IPs or CIDRs, comma-separated, as `CB_BRIDGE_TRUSTED_PROXIES`; only their `X-Forwarded-For` gives `/settings/v1` a per-client bucket and names the source network of `POST /join/v1/pending` (RT-6.51 step 12), empty: the global bucket alone, and all hosts behind one ingress share one /24 there |
 | `CB_CONSOLE_PIN_TAG` | `CB_CONSOLE_PIN_TAG` | no | same, `pin.py` | new with 0.110.0: the pinned release, `v<x.y.z>`; with `CB_CONSOLE_PIN_COMMIT`, both or neither |
 | `CB_CONSOLE_PIN_COMMIT` | `CB_CONSOLE_PIN_COMMIT` | no | same | new with 0.110.0: the pinned tag's commit, 40 hex |
 | `CB_CONSOLE_PIN_TAG_FILE` | `CB_CONSOLE_PIN_TAG_FILE` | no | same | new with 0.110.0: the tag object's bytes (`git cat-file tag v<x.y.z>`), checked at the start |
@@ -784,7 +789,7 @@ server it starts.
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
-| `MM_AGENT_BUS_ROOT` | `CB_AGENT_BUS_ROOT` | no | `opencode/plugin/choirbus.ts` | the bus checkout; also in the Claude Code and Cursor adapter docs and in `skills/choirbus/SKILL.md` (under its new name since 0.106.0); set alone since 0.106.0: no server, no bus, the reason printed once |
+| `MM_AGENT_BUS_ROOT` | `CB_AGENT_BUS_ROOT` | no | `opencode/plugin/choirbus.ts` | the bus checkout; also in the OpenCode, pi and Cursor adapter docs and in `skills/choirbus/SKILL.md` (under its new name since 0.106.0); set alone since 0.106.0: no server, no bus, the reason printed once |
 | `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | same | internal: the old name alone still read |
 | `MM_BUS_KEY` | `CB_BUS_KEY` | no | same | internal: the old name alone still read |
 | `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | same | internal: the old name alone still read |

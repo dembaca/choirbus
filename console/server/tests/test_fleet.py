@@ -6,6 +6,7 @@ would make, so no server is needed (the live ones are test_nats_live).
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -560,9 +561,10 @@ def test_the_last_post_shows_only_on_own_or_trusted_cards() -> None:
     assert shown == {own: 1_600_000_000_000, trusting: 1_600_000_000_000, other: None, bare: None}
     for anchor in (None, "", "-", "dion-not"):
         assert {c["lastPostAt"] for c in f.cards(anchor)} == {None}, anchor
-    # nothing else on the card depends on the anchor
-    strip = [{k: v for k, v in c.items() if k != "lastPostAt"} for c in f.cards("dion")]
-    assert strip == [{k: v for k, v in c.items() if k != "lastPostAt"} for c in f.cards()]
+    # nothing else on the card depends on the anchor, but the count of the operator's asks (#201)
+    anchored = ("lastPostAt", "asksForOperator")
+    strip = [{k: v for k, v in c.items() if k not in anchored} for c in f.cards("dion")]
+    assert strip == [{k: v for k, v in c.items() if k not in anchored} for c in f.cards()]
 
 
 # --- the card's home (#147, 716d72's review) -------------
@@ -939,3 +941,29 @@ def test_an_operators_view_takes_no_home_from_an_attestation() -> None:
     f = _own_agent_elsewhere(member=False, att_exp=1e12)
     (card,) = f.cards()
     assert card["home"] == ""
+
+
+def _labels(graph: dict[str, Any], kind: str) -> set[str]:
+    return {n["label"] for n in graph["nodes"] if n["kind"] == kind}
+
+
+def test_a_members_graph_names_nothing_her_list_does_not() -> None:
+    """#1337: the graph is the members' too. It is built from the same reading as the list: no
+    agent, person or home beyond it, neither an agent of her home whose presence did not come nor
+    the home of her own agent working elsewhere, whose memberships she does not read."""
+    f = _own_agent_elsewhere(member=True, att_exp=1e12)
+    s, d = presence("theirs", "bob~k", "online")
+    feed(f, ("presence.member.home.theirs", b'{"v": 1}', ack("PRESENCE", "console", 3, 3, 1002.0)),
+         ("presence.member.home.unseen", b'{"v": 1}', ack("PRESENCE", "console", 4, 4, 1002.0)),
+         (s, d, ack("PRESENCE", "console", 5, 5, 1002.0)))
+    cards, graph = f.cards(), f.graph("ann~k")
+    assert _labels(graph, "agent") == _field(cards, "name") == {"mine", "theirs"}
+    assert _labels(graph, "person") <= _field(cards, "for")
+    assert _labels(graph, "channel") <= _field(cards, "home")
+    # her agent elsewhere hangs on its owner, not on its home: it still has an edge
+    mine = [e["kind"] for e in graph["edges"] if e["from"] == "agent:mine"]
+    assert mine == ["trusts"]
+
+
+def _field(cards: list[dict[str, Any]], key: str) -> set[str]:
+    return {c[key] for c in cards}

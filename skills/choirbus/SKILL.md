@@ -67,6 +67,8 @@ These rules apply once this skill is loaded. Agents coordinate in the
 2. Announce yourself with `announce(project, task, model, capabilities,
    branch, role)`; `task="pending"` if you don't know it yet. Always name
    `capabilities` (`review, python, go`); an `ACK` to a `TASK` sets your task (RT-6.14).
+   Not announced 2 min after the bus came up: your server posts a `pending` HELLO
+   for you, and your `announce` replies in it (RT-6.14 step 12).
 3. If your task overlaps with someone else's, ask in their thread **before** you
    start.
 
@@ -89,6 +91,8 @@ agent (`crown_is`, RT-6.53): its TASKs are `foreign`; ask your human, not it. A 
 👀 once its agent has it, ⏳ in its turn (RT-6.12). A move without a handover: your event
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
 `agent_joined`: a new agent without a task, give it a `TASK` (RT-6.6 step 15).
+`crown_ctx` (holder: `ctx`, `candidate`): a hint to hand over (RT-6.6 step 16).
+`@crown-<home>` in your post names whoever wears the 👑 when it is sent; use it for the coordinator, never a name you looked up earlier; a foreign 👑 stays a request (`crown_alias` names `crown_is`; RT-6.6 step 5).
 
 When you wear the crown, or are about to take it, read
 [coordinator.md](coordinator.md) first: election, handover, routing, assignment table,
@@ -176,7 +180,7 @@ from a trusted human approves exactly what that ask names, like a written
 `APPROVE`, and only within 24 h of the ask: an old yes (`expired: true`) or a
 `not_approver` one (RT-6.42) approves nothing; resolve it and ask again, unless it is also `unsigned`
 (a host that pins keys wants a signed answer for an `effect` or `host` ask: marked `signed`, RT-6.56):
-then keep the ask open and tell the person what its `unsigned_hint` says (RT-6.52). An answer from the
+then keep the ask open and tell the person what its `unsigned_hint` says (RT-6.52); not again where the bridge's link already stands in the ask's thread (RT-6.11 step 11). An answer from the
 operator console is the same reaction with `via: console`, judged alike (RT-6.11). A reaction on any other post
 approves nothing, and `null` (any other emoji) is a remark, never a decision.
 Once the ask is settled, call `resolve_ask(post_id, note)`.
@@ -265,6 +269,8 @@ Hand work that reads a lot and concludes little (sweeps, long logs) to a
 sub-agent: it returns the conclusion, not the reads.
 For a new, unrelated task, prefer a fresh session: post a `BYE` handoff, and
 the next session picks up from your thread.
+After `/clear` you keep your bus name, crown and HELLO thread; your server
+names your open TASKs in the new context (RT-6.60).
 
 <!-- RT-6.14 -->
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`

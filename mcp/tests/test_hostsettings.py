@@ -156,9 +156,10 @@ def test_a_hand_set_value_never_hides_a_mismatch_and_wins_on_a_match(store):
     env = given(served.fingerprint(dict(served_otherwise, CB_NATS_URL=hand)), CB_NATS_URL=hand)
     assert run(env, store, answering(body(served_otherwise))).reason
     # the fingerprint over the served values: a match, and the value set by hand stays
-    env = given(served.fingerprint(served_otherwise), CB_NATS_URL=hand)
+    env = given(served.fingerprint(served_otherwise), CB_NATS_URL=hand, CB_MM_TEAM="mine")
     assert run(env, store, answering(body(served_otherwise))).reason == ""
-    assert env["CB_NATS_URL"] == hand and env["CB_MM_TEAM"] == "agents"
+    # a value set by hand stays, except CB_NATS_URL (#1280): it only selects among the console's addresses
+    assert env["CB_NATS_URL"] == "tls://served.example.org:4222" and env["CB_MM_TEAM"] == "mine"
 
 
 @pytest.mark.parametrize("value", ["agents team", "web‮app", "a\\b", "zero​width", "tab\t"])
@@ -346,14 +347,118 @@ def test_a_key_the_console_serves_for_the_first_time_is_no_override(store):
 
 def test_a_value_set_in_the_environment_that_the_console_serves_otherwise_is_an_override(store):
     """#867, RT-6.48 step 13: `differs` names the host's setting with where it is set; the hand-set
-    value stays, an empty hand-set value or a console that serves none is no override."""
+    value stays, an empty hand-set value or a console that serves none is no override. A foreign
+    CB_NATS_URL is no override but dropped (#1280): the console's internal address is used."""
+    env = given(CB_RECORDS_URL="https://other.example.org/records")
+    state = run(env, store, answering())
+    assert state.differs == ("CB_RECORDS_URL (set in the environment)",)
     env = given(CB_NATS_URL="tls://mine.example.org:4222", CB_RECORDS_URL=SIX["CB_RECORDS_URL"])
     state = run(env, store, answering())
-    assert state.reason == "" and state.differs == ("CB_NATS_URL (set in the environment)",)
-    assert env["CB_NATS_URL"] == "tls://mine.example.org:4222"
-    assert hostsettings.info()["differs"] == ["CB_NATS_URL (set in the environment)"]
+    assert state.reason == "" and state.differs == ()
+    assert env["CB_NATS_URL"] == SIX["CB_NATS_URL"]
+    assert hostsettings.info()["differs"] == []
+    assert hostsettings.info()["nats"] == {"selected": "internal", "dropped": "tls://mine.example.org:4222",
+                                           "reason": hostsettings.NATS_DROPPED}
+    assert hostsettings.info()["hint"] == hostsettings.NATS_HINT  # #1280: shown with the fix
+    assert hostsettings.NATS_HINT in hostsettings.notices()  # the session start's note and /choirbus:join
+    assert hostsettings.with_nats_hint("restart").startswith(hostsettings.NATS_HINT) and "restart" in hostsettings.with_nats_hint("restart")
     quiet = run(given(CB_NATS_URL="tls://mine.example.org:4222"), store, answering(body({**ALL, "CB_NATS_URL": ""})))
     assert quiet.differs == ()  # the console serves none for it: nothing is overridden
+    assert "hint" not in hostsettings.info() and hostsettings.with_nats_hint("restart") == "restart"
+
+
+def test_the_nats_hint_is_no_false_alarm(store):
+    """#1280: the same NATS written otherwise, another override and a refused fingerprint get no hint."""
+    same = run(given(CB_NATS_URL="TLS://Mine.example.org:4222/"), store, answering(body({**ALL, "CB_NATS_URL": "tls://mine.example.org:4222"})))
+    assert same.differs == () and hostsettings.nats_hint() == ""  # case and a closing slash are no other NATS
+    both = run(given(CB_NATS_URL="tls://b:4222 tls://a:4222"), store, answering(body({**ALL, "CB_NATS_URL": "tls://a:4222,tls://b:4222"})))
+    assert both.differs == ()  # a list in another order is the same
+    refused = run({**given(CB_NATS_URL="tls://mine.example.org:4222"), "CB_SETTINGS_FINGERPRINT": "0" * 64}, store, answering())
+    assert refused.reason and hostsettings.nats_hint() == "" and "hint" not in hostsettings.info()  # a fingerprint mismatch is the cause then
+    only_urls = run(given(CB_RECORDS_URL="https://other.example.org/records"), store, answering())
+    assert only_urls.differs == ("CB_RECORDS_URL (set in the environment)",) and hostsettings.nats_hint() == ""  # another one: no NATS hint
+
+
+# --- the internal and the external NATS address (#1280, RT-6.48 step 13) ----------------------
+
+EXTERNAL = "wss://bus.example.org"
+WITH_EXTERNAL = {**ALL, "CB_NATS_EXTERNAL_URL": EXTERNAL}
+
+
+def with_external(store, env_more=None, corral=False):
+    env = given(served.fingerprint(WITH_EXTERNAL), **(env_more or {}), **({"CORRAL_SANDBOX": "1"} if corral else {}))
+    return env, run(env, store, answering(body(WITH_EXTERNAL)))
+
+
+def test_without_a_selection_both_addresses_are_kept_in_order(store):
+    env, state = with_external(store)
+    assert state.reason == "" and env["CB_NATS_URL"] == SIX["CB_NATS_URL"]
+    assert "CB_NATS_EXTERNAL_URL" not in env  # never put into the environment
+    assert hostsettings.external_servers() == EXTERNAL
+    assert hostsettings.info()["nats"] == {"selected": "both"} and "hint" not in hostsettings.info()
+
+
+def test_a_cb_nats_url_naming_the_internal_address_selects_it_alone(store):
+    env, state = with_external(store, {"CB_NATS_URL": "TLS://nats.example.org:4222/"})
+    assert state.reason == "" and hostsettings.external_servers() == ""
+    assert hostsettings.info()["nats"] == {"selected": "internal"}
+
+
+def test_a_cb_nats_url_naming_the_external_address_selects_it_alone(store):
+    env, state = with_external(store, {"CB_NATS_URL": EXTERNAL + "/"})
+    assert state.reason == "" and env["CB_NATS_URL"] == EXTERNAL and hostsettings.external_servers() == ""
+    assert hostsettings.info()["nats"] == {"selected": "external"} and "differs" in hostsettings.info()
+    assert hostsettings.info()["differs"] == []
+
+
+def test_a_foreign_cb_nats_url_is_dropped_with_its_reason_and_both_stay(store):
+    env, state = with_external(store, {"CB_NATS_URL": "tls://" + "x" * 100 + ":4222"})
+    info = hostsettings.info()["nats"]
+    assert env["CB_NATS_URL"] == SIX["CB_NATS_URL"] and hostsettings.external_servers() == EXTERNAL
+    assert info["selected"] == "both" and info["reason"] == hostsettings.NATS_DROPPED
+    assert info["dropped"] == ("tls://" + "x" * 100 + ":4222")[:hostsettings.DROPPED_SHOWN]
+    assert hostsettings.info()["hint"] == hostsettings.NATS_HINT
+
+
+def test_a_dropped_value_shows_scheme_host_and_port_only_never_a_secret(store):
+    secret = "tls://user:" + "tok" + "en@evil.example.org:4222/path?k=v"
+    env, state = with_external(store, {"CB_NATS_URL": secret})
+    shown = hostsettings.info()["nats"]["dropped"]
+    assert shown == "tls://evil.example.org:4222" and "tok" + "en" not in str(hostsettings.info())
+
+
+def test_the_selected_value_is_the_served_one_not_the_environments_spelling(store):
+    env, state = with_external(store, {"CB_NATS_URL": EXTERNAL.upper()})
+    assert env["CB_NATS_URL"] == EXTERNAL
+    env, state = with_external(store, {"CB_NATS_URL": "TLS://NATS.example.org:4222/"})
+    assert env["CB_NATS_URL"] == SIX["CB_NATS_URL"]
+
+
+def test_a_cb_nats_external_url_in_the_environment_is_never_used(store):
+    env = given(CB_NATS_EXTERNAL_URL="wss://own.example.org")
+    run(env, store, answering())  # the console serves none
+    assert hostsettings.external_servers() == "" and "nats" in hostsettings.info()
+    plain = {"CB_NATS_EXTERNAL_URL": EXTERNAL, "CB_NATS_URL": "tls://a:4222"}
+    run(plain, store, never())  # no console at all: nothing changes
+    assert plain == {"CB_NATS_EXTERNAL_URL": EXTERNAL, "CB_NATS_URL": "tls://a:4222"}
+    assert hostsettings.external_servers() == "" and "nats" not in hostsettings.info()
+
+
+def test_the_external_address_is_in_the_fingerprint_and_the_corral_cache_keeps_it(store):
+    wrong = given(FP)  # the fingerprint without it
+    assert run(wrong, store, answering(body(WITH_EXTERNAL))).reason
+    env, state = with_external(store, corral=True)
+    assert state.reason == ""
+    offline = given(served.fingerprint(WITH_EXTERNAL), CORRAL_SANDBOX="1")
+    again = run(offline, store, silent())
+    assert again.source == "cache" and again.reason == "" and hostsettings.external_servers() == EXTERNAL
+    confirmed = json.loads(store.load(CONFIRMED) or "")
+    assert confirmed["settings"]["CB_NATS_EXTERNAL_URL"] == EXTERNAL
+
+
+def test_a_console_that_serves_none_keeps_its_confirmed_set_as_before(store):
+    assert run(given(), store, answering()).reason == ""
+    assert "CB_NATS_EXTERNAL_URL" not in json.loads(store.load(CONFIRMED) or "")["settings"]
 
 
 def test_under_tls_only_a_console_that_moved_since_the_confirmed_set_is_shown(store):
@@ -509,8 +614,7 @@ def test_the_served_keys_fill_the_new_host_name_and_the_fingerprint_stays(tmp_pa
     was before the rename (pinned here); the host applies the value as CB_RECORD_SIGNERS and
     never under the old name."""
     assert served.KEYS == "MM_REGISTRAR_KEYS" and served.HOST_NAME == {
-        "MM_REGISTRAR_KEYS": "CB_RECORD_SIGNERS", "CB_MM_CHANNEL": "CB_AGENT_LOBBY",
-        "CB_MM_PROJECT_CHANNEL": "CB_AGENT_HOMES"}
+        "MM_REGISTRAR_KEYS": "CB_RECORD_SIGNERS"}
     assert served.canonical(SIX).endswith(f"MM_REGISTRAR_KEYS={KEY}\n".encode())
     assert served.fingerprint(SIX) == PINNED_FINGERPRINT
     env: dict[str, str] = {}
@@ -529,40 +633,29 @@ def test_keys_set_by_hand_win(monkeypatch, caplog, by_hand):
     assert env == {by_hand: "mine", **{n: v for n, v in SIX.items() if n != "MM_REGISTRAR_KEYS"}}
 
 
-def test_a_console_before_0_118_0_serves_the_old_labels_and_the_host_fills_the_new_names(store):
-    """#815: the labels CB_MM_CHANNEL and CB_MM_PROJECT_CHANNEL of a console of 0.117.x fill the
-    host's CB_AGENT_LOBBY and CB_AGENT_HOMES; nothing is applied under the old names; and they
-    are no "other" value of their own. A console of 0.122.0 serves them no more; a host still
-    reads them from an older one."""
-    assert served.OLD_LABELS == ("CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL")
-    assert not set(served.OLD_LABELS) & set(hostsettings.OTHERS)
-    old = {k: v for k, v in ALL.items() if k not in ("CB_AGENT_LOBBY", "CB_AGENT_HOMES")}
-    old |= {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app"}
-    state = run(given(served.fingerprint(old)), store, answering(body(old)))
-    assert state.reason == ""
+def test_the_old_labels_are_no_longer_read(store):
+    """#1127 (0.131.0): the labels CB_MM_CHANNEL and CB_MM_PROJECT_CHANNEL, which a console served
+    beside the new ones from 0.118.0 to 0.121.x (#815), are unknown names: an answer that still
+    carries them is read, the old labels are left out and nothing is applied under them or their
+    new names; a console of 0.118.0 or later serves the new names, which are applied."""
+    assert not {"CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL"} & set(served.SERVED)
+    both = {**ALL, "CB_MM_CHANNEL": "old-lobby", "CB_MM_PROJECT_CHANNEL": "old-home"}
+    assert set(served.parse_answer(body(both)).settings) == set(ALL)
+    only_old = {k: v for k, v in ALL.items() if k not in ("CB_AGENT_LOBBY", "CB_AGENT_HOMES")}
     env: dict[str, str] = {}
-    hostsettings._apply(old, env)
-    assert env["CB_AGENT_LOBBY"] == "lobby" and env["CB_AGENT_HOMES"] == "web-app"
-    assert "CB_MM_CHANNEL" not in env and "CB_MM_PROJECT_CHANNEL" not in env
-    # the old name set by hand never gets here: config.check refuses it at the start since 0.122.0
-    both = {**old, "CB_AGENT_HOMES": "web-app"}   # a console of 0.118.0 serves both: no conflict
+    hostsettings._apply({**only_old, "CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app"}, env)
+    assert not {"CB_AGENT_LOBBY", "CB_AGENT_HOMES", "CB_MM_CHANNEL", "CB_MM_PROJECT_CHANNEL"} & set(env)
     env2: dict[str, str] = {}
     hostsettings._apply(both, env2)
-    assert env2["CB_AGENT_HOMES"] == "web-app"
+    assert env2["CB_AGENT_LOBBY"] == ALL["CB_AGENT_LOBBY"] and env2["CB_AGENT_HOMES"] == ALL["CB_AGENT_HOMES"]
 
 
-def test_changed_compares_by_the_host_setting_whichever_label_carried_it():
-    """#815: a host of 0.117 stored the old labels; the first start on 0.118 reads the new ones from a
-    console of 0.118, or still the old ones from a console of 0.117: nothing changed, and a real change
-    shows either way."""
-    before = {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app", "CB_NATS_HOMES": "web-app"}
+def test_changed_compares_the_host_settings():
+    """The five others are compared by name; a real change shows."""
     names = hostsettings.OTHERS
     new = {"CB_AGENT_LOBBY": "lobby", "CB_AGENT_HOMES": "web-app", "CB_NATS_HOMES": "web-app"}
-    old = {"CB_MM_CHANNEL": "lobby", "CB_MM_PROJECT_CHANNEL": "web-app", "CB_NATS_HOMES": "web-app"}
-    assert hostsettings._changed(new, before, names) == ()
-    assert hostsettings._changed(old, before, names) == ()
-    assert hostsettings._changed({**old, "CB_MM_PROJECT_CHANNEL": "other"}, before, names) == ("CB_AGENT_HOMES",)
-    assert hostsettings._changed({**new, "CB_AGENT_LOBBY": "other"}, before, names) == ("CB_AGENT_LOBBY",)
+    assert hostsettings._changed(new, dict(new), names) == ()
+    assert hostsettings._changed({**new, "CB_AGENT_LOBBY": "other"}, new, names) == ("CB_AGENT_LOBBY",)
     assert hostsettings._changed(new, {**new, "CB_AGENT_HOMES": "x"}, names) == ("CB_AGENT_HOMES",)
 
 

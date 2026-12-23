@@ -231,6 +231,14 @@ def wake_stall() -> dict[str, Any]:
                     "in its thread (coordinator.md), then finish your turn."}
 
 
+def wake_crown_ctx() -> dict[str, Any]:
+    """The holder's context is high (RT-6.6 step 16)."""
+    return {"wake": True, "reason": "crown_ctx", "count": 1,
+            "text": "Bus: your context is high, your server names whom to hand the crown to. "
+                    "Collect it with wait_for_events(timeout_sec=1), then follow coordinator.md "
+                    "(a handover), and finish your turn."}
+
+
 def wake_reactions(count: int) -> dict[str, Any]:
     return {"wake": True, "reason": "reaction", "count": count,
             "text": f"Bus: {count} reaction(s) to your ask(s). {COLLECT}, act on the "

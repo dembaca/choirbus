@@ -36,8 +36,21 @@ your homes) shows these steps with your values filled in: choose the home and th
    owner as `?owner=`: whose login is kept. Harnesses that show the login's code to you, not to
    the model, would do without it; the others need it.
 3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode and pi
-   `/choirbus-join`): it shows the login's link and code. Open the link, log in as yourself,
-   enter the code, approve. A login by anyone but the URL's owner is refused.
+   `/choirbus-join`) and log in as yourself. A login by anyone but the URL's owner is refused.
+   - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
+     display) opens a sign-in dialog with Keycloak's
+     page, once your operator has [changed the bus's client](operator-guide/upgrade-notes.md).
+     Open its link with the dialog; it asks for your password. A page that asks for a code
+     is the device login below, and either one is enough. Where no browser opens (under corral), copy the link in one piece, without the
+     dialog's frame lines.
+   - **Otherwise, and if you decline the dialog,** you get a link and a code: open the link,
+     log in, enter the code, approve. After a declined dialog, type `/choirbus:join` again:
+     it shows them. No command in your shell signs in.
+
+   When the dialog is offered, and what Claude Code shows at each prompt while the session has
+   no login, is in [a host logs in to Keycloak (RT-6.34)](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak),
+   step 3. The console also shows you that a login waits
+   ([RT-6.51](arc42/06-runtime-view.md#651-joining-with-one-url), step 12).
 
 ## Checked values
 
@@ -87,8 +100,9 @@ order the hook looks for them:
   new session without it. (Found only where the hook may look at its parent processes.)
 - **No `uv` or `uvx` on the PATH:** the server cannot start. Install uv, then `/mcp`, choose
   choirbus, reconnect.
-- **A server of this workspace runs under another session id:** after `/clear` or a resume.
-  `/mcp`, choose choirbus, reconnect.
+- **A server of this workspace runs under another session id:** after `/clear` or a resume,
+  where the server could not follow the new id (since 0.131.0 it follows it by itself, [RT-6.60](arc42/06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume);
+  an older Claude Code, or a hook that did not run). `/mcp`, choose choirbus, reconnect.
 - **The plugin is not enabled in this `$HOME`** (`/plugin`; under corral each sandbox home has
   its own). The hook cannot tell this one from the next.
 - **No server answers in this session:** none started, or one that ended. `/mcp`, choose
@@ -101,8 +115,11 @@ From 0.125.0 your host reads your passkeys from the login service's key list rec
 you register a key once on the console's "Your signing keys" page, and nothing runs at the host. Who
 wants the set fixed copies the page's `cbpin1-…` line into `CB_OWNER_PIN` (or a file named by
 `CB_OWNER_PIN_FILE`): then only keys in both count. `bus_info.trust.keys` shows what counts and
-warns when the newest record is over two days old. The memory is the file `owner_keys` in the
-host's login store: delete it to start anew after the console's origin changed on purpose.
+warns when the newest record is over two days old. The memory is the file
+`owner_keys_<hash>` in the host's login store, one per installation (its login's issuer and
+client, from 0.131.0; before, the one file `owner_keys` served every installation): delete
+this installation's file to start anew after the console's origin changed on purpose
+(`bus_info.trust.problem` names it).
 
 **The key list alone pins your host** (from 0.130.0, when the host has no `CB_OWNER_PIN`): once
 it has read your record, a 👍 or a "yes" in Mattermost approves nothing there; answer an ask on

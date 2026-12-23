@@ -113,6 +113,11 @@ auth:
     ca: {}
 
   # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).
+  # For example CB_AUTH_CALLOUT_GATEWAYS (an HTTPS gateway's addresses, see nats.websocket) and,
+  # from 0.131.0, CB_AUTH_CALLOUT_SAME_NETWORKS: groups of prefixes that are one place, each
+  # group one network for the watch against a stolen token, such as a LAN behind a hairpin NAT
+  # and its public address ("10.7.0.0/16,203.0.113.135/32;10.20.0.0/16,2001:db8:40::/48"; the
+  # format and its limits: the operator guide, ADR-033 point 7, amended 2026-12-19).
   extraEnv: {}
 
 # --- NATS (ADR-033, points 1, 6, 7 and 8) ----------------------------------------------
@@ -348,6 +353,11 @@ console:
     loginIssuer: ""
     loginClientId: ""
     natsUrl: ""
+    # A second NATS address (CB_CONSOLE_SERVE_NATS_EXTERNAL_URL): the one agents reach from outside,
+    # e.g. over the public internet, when natsUrl is not reachable for them; hosts try natsUrl
+    # first (about 3 s), then this one. tls:// or wss://, all of one scheme. It is in the
+    # fingerprint: set it only after every host runs 0.131.0, and update the TXT record with it.
+    natsExternalUrl: ""
     recordsUrl: ""
     recordSigners: ""
     natsHomes: ""
@@ -372,6 +382,21 @@ console:
     host: ""
     tlsSecretName: ""
     annotations: {}
+  # The same route as a Gateway API HTTPRoute, for a cluster with a gateway instead of an
+  # Ingress controller (#1075): the same two paths, /register/v1/ to the bridge and the rest to
+  # the console, nothing more but the fleet stream's own rule for /v1/fleet (#1287). parentRefs: [{name, namespace, sectionName}] of the gateway's HTTPS
+  # listener; hostnames: the console's host name (the gateway's certificate must cover it). Both
+  # required while route.enabled, and the two trustedProxies as for the Ingress. Point
+  # networkPolicy.ingressController.from at the gateway's pods.
+  route:
+    enabled: false
+    parentRefs: []
+    hostnames: []
+    annotations: {}
+    # The request timeout of the rule for /v1/fleet, the stream a page keeps open (#1287): "0s" for
+    # none, so a gateway does not cut it (Envoy ends a response after 15 s by default); empty
+    # leaves the field out, for a gateway whose CRDs lack HTTPRoute timeouts (standard channel from Gateway API 1.2, experimental before).
+    streamTimeout: "0s"
 
 # --- NetworkPolicies (ADR-033) ---------------------------------------------------------
 # Default on: deny all ingress and egress of the chart's pods, then allow what each component

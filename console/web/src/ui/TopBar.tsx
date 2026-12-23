@@ -4,6 +4,7 @@ import type { ConnState } from "../api/types"
 import { toggleLabel, type Theme } from "../theme"
 import { clearAll } from "../trust/sessionStore"
 import { Logo, MoonIcon, SunIcon } from "./icons"
+import { headline } from "./JoinPending"
 import "./TopBar.css"
 
 export type View = "agents" | "asks" | "progress" | "stats" | "homes"
@@ -31,7 +32,7 @@ export const MEMBER_NAV: readonly View[] = NAV.filter((id) => id !== "stats")
  * wordmark, which leads to the agents list, the four views Agents (the start page),
  * Asks, Progress (#326) and Stats, with the number of open asks and of the warnings
  * about the operator's own login key beside Asks (orange when one is the operator's:
- * a warning always is, RT-6.34), the flock stream's state (one state for the whole
+ * a warning always is, RT-6.34; so is an agent that waits to join), the flock stream's state (one state for the whole
  * console), the theme toggle, and the logged-in operator with the logout. The console
  * reads; its one write is "Seen" on such a warning. */
 /** Keeps `--topbar-now` at the bar's real height: the drawer starts below it, and the
@@ -51,13 +52,15 @@ function useBarHeight() {
   return bar
 }
 
-export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, operator, theme, onToggleTheme, homesOnly = false, member = false }: {
+export function TopBar({ view, setView, openAsks, forMe, warnings = 0, joins = 0, conn, operator, theme, onToggleTheme, homesOnly = false, member = false }: {
   view: View
   setView: (view: View) => void
   openAsks: number
   forMe: number
   /** Open theft notices about the operator's own login key (RT-6.34), counted with the asks. */
   warnings?: number
+  /** Logins that wait for the person (ADR-040 point 3.3), counted with the asks. */
+  joins?: number
   conn: ConnState
   operator: string
   theme: Theme
@@ -91,9 +94,9 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, conn, ope
                 <span className="topbar__label-bold" aria-hidden="true">{VIEW_LABEL[id]}</span>
               </span>
               {id === "asks" && (
-                <span className={"topbar__badge" + (forMe + warnings > 0 ? " topbar__badge--for-me" : "")}
-                  title={badgeTitle(openAsks, forMe, warnings)}>
-                  {openAsks + warnings}
+                <span className={"topbar__badge" + (forMe + warnings + joins > 0 ? " topbar__badge--for-me" : "")}
+                  title={badgeTitle(openAsks, forMe, warnings, joins)}>
+                  {openAsks + warnings + joins}
                 </span>
               )}
             </button>
@@ -132,11 +135,12 @@ export function endSessionKeys(e: { preventDefault: () => void; currentTarget: H
   void Promise.race([clear().catch(() => {}), wait]).finally(() => { form.submit() })
 }
 
-/** What the Asks number counts: the open asks, those for the operator, and the
- * warnings about their own login key. */
-export function badgeTitle(openAsks: number, forMe: number, warnings: number): string {
+/** What the Asks number counts: the open asks, those for the operator, the
+ * warnings about their own login key and the logins that wait for them. */
+export function badgeTitle(openAsks: number, forMe: number, warnings: number, joins = 0): string {
   let title = forMe > 0 ? `${openAsks} open, ${forMe} for you` : `${openAsks} open`
   if (warnings > 0) title += `; ${warnings} ${warnings === 1 ? "warning" : "warnings"} about your login key`
+  if (joins > 0) title += `${warnings > 0 ? ";" : ","} ${headline(joins)}`
   return title
 }
 

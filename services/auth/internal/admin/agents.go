@@ -197,10 +197,12 @@ func (h *handler) homeAgents(w http.ResponseWriter, r *http.Request, id token.Id
 	if h.isAdmin(id) {
 		event = "home agents set by an administrator"
 	}
-	h.writeHome(w, r, id, r.PathValue("name"), event, p.changed(), h.agentsRole(id, func(ctx context.Context, c *directory.Channel, _ bool) (*deny, error) {
+	name := r.PathValue("name")
+	h.writeHomeThen(w, r, id, name, event, p.changed(), h.agentsRole(id, func(ctx context.Context, c *directory.Channel, _ bool) (*deny, error) {
 		if d, err := h.mandateAllowed(ctx, id, c, p); d != nil || err != nil {
 			return d, err
 		}
+		afterMandateCheck()
 		who := directory.Setter{By: id.Owner, At: h.cfg.Now()}
 		if p.sets() {
 			anchor, d, err := h.anchorOf(ctx, id)
@@ -211,7 +213,7 @@ func (h *handler) homeAgents(w http.ResponseWriter, r *http.Request, id token.Id
 		}
 		p.apply(c, who)
 		return nil, nil
-	}))
+	}), false, func(ctx context.Context) *deny { return h.mandateStillOpen(ctx, name, p) })
 }
 
 // mandateAllowed refuses a mandate set while the home is halted (a lift

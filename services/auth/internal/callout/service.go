@@ -290,6 +290,7 @@ type Service struct {
 	nmu        sync.Mutex           // guards notices
 	notices    map[string]time.Time // notice key -> when it was published
 	persons    personHooks          // the console's path (person.go); unset: none issued
+	members    memberSync           // the members' presence consumers after a new agent (memberrefresh.go)
 }
 
 // SetAnchors sets where anchors come from. nil (the default) takes the
@@ -328,7 +329,7 @@ func (s *Service) consumerHook() Consumers {
 // may be nil only when the server sends requests unencrypted, which the
 // caller allows explicitly; brake may be nil.
 func New(cfg Config, issuer, xkey nkeys.KeyPair, v Verifier, ch Channels, brake *Brake, log *slog.Logger) (*Service, error) {
-	if err := cmp.Or(cfg.check(), cfg.Limit.check()); err != nil {
+	if err := cmp.Or(cfg.check(), cfg.Limit.check(), cfg.SameNetworks.check(cfg.Limit.Gateways)); err != nil {
 		return nil, err
 	}
 	if pub, err := issuer.PublicKey(); err != nil || !nkeys.IsValidPublicAccountKey(pub) {

@@ -68,6 +68,9 @@ class FakeNats:
         self.connected = True
         self.sent: list[tuple[Any, ...]] = []
         self.seq = 100
+        self.release = "v0.131.0 plugin"  # the version every agent without a card of its own states
+        self.renewed: dict[tuple[str, str], float] = {}  # (channel, agent) -> server time of its renewal
+        self.renewals: list[float] = []  # the `since` of each renewal this agent sent
         self.owners: dict[str, str] = {}  # what presence subjects named (natsbus.owner_of_token)
         self.presence: dict[str, str] = {}  # agent -> online | away (fresh), else offline
         self.attestations: dict[str, Attestation] = {}  # agent -> the login service's record
@@ -132,10 +135,16 @@ class FakeNats:
         return sorted(a for a, x in self.accounts.items() if x == anchor and x not in ("", "-"))
 
     def card_of(self, agent: str) -> natsbus.PresenceCard:
-        return self.cards.get(agent, natsbus.PresenceCard())
+        return self.cards.get(agent, natsbus.PresenceCard(release=self.release))
 
     def member_names(self, channel: str) -> list[str]:
         return sorted(a for c, a in self.members if c == channel)
+
+    def candidates(self, channel: str, now: float | None = None) -> list[str]:
+        """The claimants in claim order whose presence is fresh and who are members (natsbus's rule)."""
+        got = sorted((t, s, a) for a, (s, t) in self.claims.get(channel, {}).items()
+                     if self.presence.get(a, "offline") != "offline" and (channel, a) in self.members)
+        return [a for _t, _s, a in got]
 
     def goal_record(self, home: str) -> dict[str, Any] | None:
         return self.goals.get(home)
@@ -178,13 +187,21 @@ class FakeNats:
     def handover(self, channel: str) -> tuple[str, str, float] | None:
         return self.handovers.get(channel)
 
-    async def claim(self, channel: str, take: bool = False, to: str = "") -> None:
+    def claim_seen(self, channel: str) -> dict[str, float]:
+        return {a: max(t, self.renewed.get((channel, a), 0.0)) for a, (_s, t) in self.claims.get(channel, {}).items()}
+
+    async def claim(self, channel: str, take: bool = False, to: str = "", since: float = 0.0) -> None:
         """A claim, as the stream would number it: a new, higher sequence at the server's time.
         One naming `to` records a handover when this agent's claim was first among the fresh
-        members' (natsbus's rule, RT-6.38 step 12)."""
+        members' (natsbus's rule, RT-6.38 step 12). A renewal (`since`) keeps the place and
+        moves only the time it was seen."""
         self.claimed_homes.append(channel)
         self.claim_marks.append((take, to))
         claims = self.claims.setdefault(channel, {})
+        if since > 0.0 and self.name in claims:
+            self.renewed[(channel, self.name)] = self.server_now
+            self.renewals.append(since)
+            return
         order = sorted((t, s, a) for a, (s, t) in claims.items()
                        if self.presence.get(a, "offline") != "offline" and (channel, a) in self.members)
         self.seq += 1

@@ -7,11 +7,12 @@ below. The checks of the older setup with a registrar bot went with 0.120.0 (its
 
 ## Over NATS
 
-Before the checks below, from the agent's shell (it holds no token), once the session runs:
+Before the checks below, the agent runs these in its own shell (it holds no token), once the
+session runs, with `<cli>` the folder `bus_info` names as `cli`:
 
 ```bash
-./cli/choirbus-post.sh "smoke: hello from the shell"   # through the MCP server
-./cli/choirbus-poll.sh --once                           # shows a mention too
+"<cli>/choirbus-post.sh" "smoke: hello from the shell"   # through the MCP server
+"<cli>/choirbus-poll.sh" --once                           # shows a mention too
 ```
 
 - [ ] `choirbus-post.sh` and `-poll.sh` reach the server; without it they exit 3
@@ -36,13 +37,12 @@ export CB_LOGIN_ISSUER=https://<keycloak-host>/realms/<realm>
 export CB_LOGIN_CLIENT_ID=<client-id>   # the Keycloak client of this bus, public
 ```
 
-The session's MCP server (in a keyless corral session the relay in the sandbox) starts the device flow: it opens a browser
-or writes the address and the code to its stderr (no DM goes out since 0.118.0, RT-6.34 step 4); a human confirms in the browser at
-Keycloak. The refresh token stays in the server's store, under corral in the sandbox's home (RT-6.34, #154). Nothing reaches
+The session's MCP server (in a keyless corral session the relay in the sandbox) starts the device flow: it writes the address and the code to its stderr and opens no browser (from 0.131.0, #1302; no DM
+goes out since 0.118.0, RT-6.34 step 4); the harness's line shows them, and a human opens the link and confirms at Keycloak. The refresh token stays in the server's store, under corral in the sandbox's home (RT-6.34, #154). Nothing reaches
 the bus before that confirmation.
 
-- [ ] A browser opens on the approval page, or the server's stderr (its MCP log) shows the address and the code, never the device code
-- [ ] The login link shows only at the host's own machine (browser, stderr, the harness's line),
+- [ ] No browser opens; the server's stderr (its MCP log) and the harness's line show the address and the code, never the device code
+- [ ] The login link shows only at the host's own machine (stderr, the harness's line),
       in no DM and no post. It is not a secret: the person check at Keycloak is the barrier,
       not the link (RT-6.34)
 - [ ] The token carries `aud` and `groups`

@@ -29,7 +29,7 @@ describe("the panel At a glance (#283)", () => {
       expect(html).toContain(`>${label}<`)
     }
     expect((html.match(/class="tile__mine"/g) ?? []).length).toBe(4)
-    expect((html.match(/>flock \d+</g) ?? []).length).toBe(4)
+    expect((html.match(/>Flock \d+</g) ?? []).length).toBe(4)
   })
 
   it("counts the asks over the whole view and splits only Reachable and Working now", async () => {
@@ -44,11 +44,11 @@ describe("the panel At a glance (#283)", () => {
       return html.slice(at, html.indexOf("</div>", at))
     }
     expect(tile("For you")).toContain('title="yours">3<')
-    expect(tile("For you")).toContain(">flock 9<")
+    expect(tile("For you")).toContain(">Flock 9<")
     expect(tile("You may answer")).toContain('title="yours">2<')
-    expect(tile("You may answer")).toContain(">flock 9<")
-    expect(tile("Reachable")).toContain(`>flock ${real.glance.flock.reachable}<`)
-    expect(tile("Working now")).toContain(`>flock ${real.glance.flock.working}<`)
+    expect(tile("You may answer")).toContain(">Flock 9<")
+    expect(tile("Reachable")).toContain(`>Flock ${real.glance.flock.reachable}<`)
+    expect(tile("Working now")).toContain(`>Flock ${real.glance.flock.working}<`)
     // the folded rail's "for you" is the same number
     const rail = renderToStaticMarkup(<Glance answer={answer} asks={asks} cards={cards} folded
       onFold={noop} onShowAsk={noop} />)
@@ -78,7 +78,7 @@ describe("the panel At a glance (#283)", () => {
     const html = await panel(true)
     expect(html).toContain("glance--rail")
     expect(html).not.toContain("tile__mine")
-    for (const label of ["for you", "reachable", "working"]) expect(html).toContain(`>${label}<`)
+    for (const label of ["For you", "Reachable", "Working"]) expect(html).toContain(`>${label}<`)
     expect((html.match(/class="rail__n"/g) ?? []).length).toBe(3)
   })
 
