@@ -135,7 +135,10 @@ PROVEN = {
         # #1447 (0.132.0): natsbus names a CONNECT over max_control_line and waits long after it
         # (`control_line_exceeded`, `_reconnect_failed`, `too_large`) and imports secret_scan, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "8d3fc695840d8afeb34ba6dc51616cbabeee737ffb46cd7df71d6c8a266abdcd",
+        # #1446 (0.132.0): the hello's `since` says 0 for a lane with nothing handed in this session
+        # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
+        # changed: the tags pass again
+        "badd38baf38494cca42e3b7b70f964d569d2acab3c60de94bdb4035814e002f2",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

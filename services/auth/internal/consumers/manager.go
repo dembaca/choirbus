@@ -724,14 +724,17 @@ func channelSet(channels []string) ([]string, map[string]bool, error) {
 }
 
 // startsOf keeps the positions of since that count: a channel of the credential, the
-// direct messages and presence; the others are logged (a few) and ignored.
+// direct messages and presence; the others are logged (a few) and ignored. A 0 counts for a
+// channel's, its people's or the direct messages' consumer only: the host has handled nothing
+// there in this session (#1446, restartOf); a 0 for any other key is dropped unlogged, as before.
 func (m *Manager) startsOf(agent string, since map[string]uint64, seen map[string]bool) map[string]uint64 {
 	starts := map[string]uint64{}
 	ignored := 0
 	for ch, seq := range since {
+		lane := ch == SinceDM || seen[ch] || seen[huChannel(ch)]
 		switch {
-		case seq == 0:
-		case ch == SinceDM || ch == SincePresence || seen[ch] || seen[huChannel(ch)]:
+		case seq == 0 && !lane:
+		case lane || ch == SincePresence:
 			starts[ch] = seq
 		default:
 			if ignored++; ignored <= maxIgnoredLogged {
@@ -1081,8 +1084,6 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	}
 	cfg := m.config(w, agent, owner, chans)
 	key := w.sinceKey()
-	seq, restart := starts[key]
-	restart = restart && key != ""
 	// A new session of the same name starts the presence replay over; every login the home's
 	// goal record, its trust objects and the key lists (startsOver).
 	fresh := w.startsOver(freshSession)
@@ -1090,6 +1091,7 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	if err != nil {
 		return err
 	}
+	seq, restart := restartOf(key, starts, ci, freshSession)
 	if ci != nil {
 		if ci.Config.Metadata[metaAgent] != agent {
 			return fmt.Errorf("consumer %s %w", w.name, errOtherAgent)
@@ -1121,14 +1123,54 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	if fresh && stamp != "" {
 		cfg.Metadata[metaLogin] = stamp // the login's time, as an update would keep it
 	}
-	if restart {
-		if err := m.start(ctx, cfg, seq); err != nil {
-			return err
-		}
+	if err := m.startOf(ctx, cfg, key, seq, restart); err != nil {
+		return err
 	}
 	if err := m.add(ctx, w, cfg); err != nil {
 		return fmt.Errorf("consumer %s: %w", w.name, err)
 	}
+	return nil
+}
+
+// restartOf is where the consumer of since key starts at this login, and whether it is made anew
+// there: one message after the host's cursor; or, for a 0 (the host has handled nothing there in
+// this session, #1446), at the start of the kept consumer's own configuration, made when this
+// session first logged in or the channel was granted. Its pushes since went to connections that
+// may have dropped them at a renewal's unsubscribe, and none was handed, so none repeats. A new
+// session's 0 (the hello's "@presence") keeps the consumer and its position, as an older host's
+// missing key does, and so does a consumer without a start by sequence (made before 0.132.0).
+func restartOf(key string, starts map[string]uint64, ci *consumerInfo, freshSession bool) (uint64, bool) {
+	seq, named := starts[key]
+	if !named || key == "" {
+		return 0, false
+	}
+	if seq > 0 {
+		return seq, true
+	}
+	if freshSession || ci == nil || ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy ||
+		ci.Config.OptStartSeq == 0 {
+		return 0, false
+	}
+	return ci.Config.OptStartSeq - 1, true
+}
+
+// startOf sets cfg's start before the consumer is made: after seq on a restart (start); else a
+// channel's, its people's or the direct messages' consumer starts at the stream's next message by
+// sequence, not as "new messages", so its start stays in its configuration for a later 0
+// (restartOf, #1446), and a post stored between the stream's read and the making is not lost
+// (#1351). The other consumers keep the policy config gave them.
+func (m *Manager) startOf(ctx context.Context, cfg *nats.ConsumerConfig, key string, seq uint64, restart bool) error {
+	if restart {
+		return m.start(ctx, cfg, seq)
+	}
+	if key == "" {
+		return nil
+	}
+	si, err := m.js.StreamInfo(BusStream, nats.Context(ctx))
+	if err != nil {
+		return fmt.Errorf("stream %s: %w", BusStream, err)
+	}
+	cfg.DeliverPolicy, cfg.OptStartSeq = nats.DeliverByStartSequencePolicy, si.State.LastSeq+1
 	return nil
 }
 

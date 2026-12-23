@@ -593,9 +593,12 @@ def test_crown_rule() -> None:
 
 
 def test_hello_json() -> None:
-    h = json.loads(build_hello("T", "home", ("g1", "g2"), True, {"home": 5, "g1": 0, "other": 9}))
+    h = json.loads(build_hello("T", "home", ("g1", "g2"), True, {"home": 5, "g1": 0, "other": 9, "g2": -1}))
     assert h == {"token": "T", "home": "home", "guests": ["g1", "g2"], "lobby": True,
-                 "since": {"home": 5, "other": 9}}
+                 "since": {"home": 5, "g1": 0, "other": 9}}
+    # #1446: a 0 says nothing was handed there in this session; a new session sends none
+    fresh = json.loads(build_hello("T", "home", (), False, {"home": 0}, fresh_presence=True))
+    assert fresh["since"] == {natsbus.PRESENCE_FRESH_KEY: 1}
     assert json.loads(build_hello("T", "home", (), False, {})) == {"token": "T", "home": "home"}
     # #428: the lobby's channel crosses too, so the login service can name a mismatch with its
     # CB_AUTH_LOBBY instead of granting nothing in silence.

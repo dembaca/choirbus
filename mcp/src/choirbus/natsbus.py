@@ -2228,12 +2228,12 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
 
 
 def _since_known(since: Mapping[str, int | tuple[int, int]], fresh_presence: bool) -> dict[str, int]:
-    """The hello's `since`: the positive sequences of `since` and, for a new session,
-    PRESENCE_FRESH_KEY."""
+    """The hello's `since`: the positive sequences of `since`, its 0s but for a new session
+    (nothing handed there in this session, #1446) and, for a new session, PRESENCE_FRESH_KEY."""
     known = {}
     for ch, value in since.items():
         seq = value[0] if isinstance(value, tuple) else value
-        if seq > 0:
+        if seq > 0 or (seq == 0 and not fresh_presence):
             known[ch] = seq
     if fresh_presence:
         known[PRESENCE_FRESH_KEY] = 1  # the login service reads the presence stream afresh (RT-6.35)
@@ -2917,15 +2917,25 @@ class NatsBus:
         key has no cursor yet starts after the newest BUS sequence this process handed over
         (`_bus_handed`): a post the host never got on such a channel came after the last one it
         got anywhere, and without a start its kept consumer would have sent the gap's posts to
-        the dead socket alone. Nothing is filled before the first hand-over."""
+        the dead socket alone. Nothing is filled before the first hand-over.
+
+        Every other such key of a session that has read its presence (a later login of this
+        process, never a new session's first) says 0 (#1446, RT-6.36 step 2): nothing handed there
+        in this session, so the login service makes the consumer anew at the start of its own
+        configuration, and a post it pushed to a connection that dropped it at a renewal's
+        unsubscribe comes again. An older login service ignores a 0."""
         out = self.since()
         people = {HU_SINCE + ch: f"hu.{ch}" for ch in self.channels}
         for key, mark in people.items():
             if self._last_seq.get(mark):
                 out[key] = (self._last_seq[mark], self._last_time.get(mark, 0))
+        lanes = [*self.channels, *people, DM_SINCE]
         if self._lost and self._bus_handed:
-            for key in [*self.channels, *people, DM_SINCE]:
+            for key in lanes:
                 out.setdefault(key, (self._bus_handed, 0))
+        if self._presence_read:
+            for key in lanes:
+                out.setdefault(key, (0, 0))
         return out
 
     def _handed(self, where: str, stream_seq: int, at: int) -> None:
