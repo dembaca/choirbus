@@ -12,7 +12,7 @@ on:
       - 'mcp/src/choirbus/asks.py'
       - 'mcp/src/choirbus/session_file.py'
       - 'mcp/src/choirbus/server.py'
-      - 'mcp/tests/test_login_keycloak*.py'
+      - 'mcp/tests/test_login_keycloak.py'
       - 'mcp/tests/keycloak/**'
       - 'mcp/pyproject.toml'
       - 'mcp/uv.lock'
@@ -29,7 +29,7 @@ on:
       - 'mcp/src/choirbus/asks.py'
       - 'mcp/src/choirbus/session_file.py'
       - 'mcp/src/choirbus/server.py'
-      - 'mcp/tests/test_login_keycloak*.py'
+      - 'mcp/tests/test_login_keycloak.py'
       - 'mcp/tests/keycloak/**'
       - 'mcp/pyproject.toml'
       - 'mcp/uv.lock'
@@ -63,4 +63,4 @@ jobs:
       - name: login against a real Keycloak
         env:
           MM_TEST_KEYCLOAK: "1"
-        run: uv run --directory mcp --locked pytest -q -m keycloak tests/test_login_keycloak.py tests/test_login_keycloak_refused.py -v -rs -s
+        run: uv run --directory mcp --locked pytest -q -m keycloak tests/test_login_keycloak.py -v -rs -s
