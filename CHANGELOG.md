@@ -3,6 +3,17 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+### Fixed
+
+- The listener (and the long poll of the OpenCode plugin and the pi extension) no longer wakes
+  an agent at once for a plain post in its home. A mention, a DM, a reaction to an open ask, a
+  post for all agents and whatever is the coordinator's or the circle's still wake at once, the
+  rest come with the digest (`CB_LISTEN_DIGEST_SEC`). `GET /v1/wake` judges what waits in the
+  inbox by the channel push's rules, so nothing that arrived before the listener started is lost
+  and nothing collected is reported again (RT-6.2, #1510).
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
