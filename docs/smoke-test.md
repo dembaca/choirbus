@@ -47,8 +47,8 @@ the bus before that confirmation.
       not the link (RT-6.34)
 - [ ] The token carries `aud` and `groups`
 - [ ] `offline_access` is present. Without it there is no refresh token: the
-      login fails with `LoginError` and the response's refresh token is revoked
-      in Keycloak (RT-6.34 step 5) — it is not a slower re-login, it is a
+      login fails with `LoginError` and the response's tokens are dropped, not
+      revoked (RT-6.34 step 5) — it is not a slower re-login, it is a
       refused login
 
 ### 2. The first NATS session

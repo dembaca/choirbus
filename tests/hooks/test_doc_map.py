@@ -338,7 +338,7 @@ def test_a_change_to_the_logins_nats_rights_wants_the_upgrade_notes():
     rule = rules()["login service: the NATS rights the operator grants it"]
     assert hits(rule, "services/auth/nats-server.example.conf") == ["services/auth/nats-server.example.conf"]
     assert hits(rule, "services/auth/README.md") == []
-    assert rule["docs"] == ["docs/operator-guide/upgrade-notes.md"]
+    assert rule["docs"] == ["docs/guides/upgrading-guide.md"]
 
 
 def test_the_helm_chart_rule_wants_the_operator_guide_or_the_deployment_view():

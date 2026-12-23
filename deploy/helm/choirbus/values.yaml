@@ -169,7 +169,7 @@ nats:
     storageClassName: ""
     # max_file_store: at least 1 GiB each for BUS and STATS, 64 MiB for ASKCARDS and the buckets.
     maxFileStore: 8GB
-  # Hardening for a server on the internet (setup guide, installing without the chart, NATS).
+  # Hardening for a server on the internet (install guide, without the chart, NATS).
   limits:
     maxConnections: 2000
     # The longest CONNECT the server takes, before any login (#1447). The CONNECT carries the

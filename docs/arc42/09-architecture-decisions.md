@@ -5826,8 +5826,8 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
   records a host believes) and a new login issuer. The hand-out's own way to the person is what the
   fingerprint does not cover (RISK-41).
 - **A forwarded login code is refused:** after every approval the host compares the token's
-  `preferred_username`, ignoring case, with the responsible human (`CB_RESPONSIBLE_HUMAN`) and refuses and
-  revokes another person's login (RT-6.34 step 5). The join must keep that guard.
+  `preferred_username`, ignoring case, with the responsible human (`CB_RESPONSIBLE_HUMAN`) and refuses
+  another person's login, its tokens dropped (RT-6.34 step 5; revoked until 0.132.0, #1317). The join must keep that guard.
 - **A person's own homes (ADR-023) need a way in:** one URL to give a host, not a hand-out per person.
 - **Two attack paths:** an agent reads untrusted posts, so a setting it can write can be redirected by one
   injected post; and a device flow's code passed on to someone else is that flow's classic phishing path
@@ -6019,7 +6019,8 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      extension.
 
 6. **The console's manage page makes the join URL.** "Add agents" for a home of the person's (ADR-023;
-   since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
+   since 0.132.0 also a home of another person they are a member of, #1445; `?owner=` stays the person
+   who joins; since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
    URL with that person's username as `?owner=` and the command to run it with (since #1370
    `CB_RESPONSIBLE_HUMAN` beside it only where point 3 requires it). **The console never shows
    a fingerprint** (a fingerprint it hands out would be its word about itself), at most the TXT record's
@@ -6060,7 +6061,7 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
        (`~/.claude/projects/<folder>/<session>.jsonl`), which keeps the hooks' lines out of the context
        but on disk, under corral too. So no session's own login sets the owner: it always comes from
        outside the session (the join's login, `?owner=`, a preset), and a code passed on gets another
-       person a refused, revoked login; what remains is a login as the owner, which an agent running as
+       person a refused login; what remains is a login as the owner, which an agent running as
        that person could start anyway.
      - **The environment path's owner is the environment's.** Nothing enforces that `CB_JOIN_URL` comes
        from configuration the agent cannot write: a steered agent that writes it into the project's
@@ -9286,7 +9287,7 @@ to pass one to the model.
 
 - One dependency more, `pypdf`, loaded in the reader's process only: a server's start is no slower.
 - The bridge is updated before the hosts; the other way round agents see a note
-  ([upgrade notes](../operator-guide/upgrade-notes.md#upgrading-to-01320-the-bridge-before-the-hosts-for-documents)).
+  ([upgrading guide](../guides/upgrading-guide.md#upgrading-to-01320-the-lobby-is-set-not-assumed)).
 - The reader is separated by a process, not by a sandbox: it runs as the server's user, may read
   that user's files and open connections if a parser of pure Python were taken over. Under corral the
   server's sandbox holds for it too.
