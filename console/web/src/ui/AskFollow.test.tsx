@@ -4,7 +4,7 @@ import type { Ask, MyAgent } from "../api/types"
 import { followPlace, asPlace, placeOfSearch, searchOf } from "../nav"
 import { ANSWER_START, answerStep, AnswerView } from "./Asks"
 import { followsNow, offerFor, type FollowOffers } from "./AskFollow"
-import { agentsText, FOLLOW_DEFAULT, OtherHomes, type SavedFollow } from "./TrustFollow"
+import { agentsText, FOLLOW_DEFAULT, followsIn, offersSave, OtherHomes, type SavedFollow } from "./TrustFollow"
 
 const NOW = 1_800_000_000
 const ASK = { id: "n1:projekt-x:7", by: "agent-a", home: "projekt-x", kind: "approval", forMe: true, end: "open" } as unknown as Ask
@@ -97,6 +97,33 @@ describe("RT-6.54 step 8: what her own agents in a home state", () => {
       agents={[a("a1", "projekt-x", true, false)]} open="projekt-x" />)
     expect(html).toContain("1 of 1 on a host with your key pinned, 0 of 1 accepting its coordinator&#x27;s tasks.")
     expect(html).toContain('aria-label="Accept tasks from in projekt-x"')                          // the form is open
+    vi.unstubAllGlobals()
+  })
+})
+
+describe("another home's passkey button (#1496)", () => {
+  const off = FOLLOW_DEFAULT, on = { ...FOLLOW_DEFAULT, on: true }
+  const stored: SavedFollow = { ...on, until: NOW + 60, owner: "alice" }
+
+  it("is offered only where there is something to sign", () => {
+    expect(offersSave(off, undefined, false)).toBe(false)
+    expect(offersSave(off, { ...stored, on: false }, false)).toBe(false)
+    expect(offersSave(on, undefined, false)).toBe(true)          // differs from what is stored
+    expect(offersSave(on, stored, false)).toBe(true)             // renew, or a changed condition
+    expect(offersSave(off, stored, false)).toBe(true)            // end what is stored
+    expect(offersSave(off, undefined, true)).toBe(true)          // end what another browser signed
+    expect(followsIn([{ name: "a", home: "projekt-x", last_login: 0, follows: true }], "projekt-x")).toBe(true)
+    expect(followsIn([{ name: "a", home: "other", last_login: 0, follows: true }], "projekt-x")).toBe(false)
+  })
+
+  it("on Off shows neither the end date nor the button, unless an agent there still follows", () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: noop, removeItem: noop })
+    const row = (follows: boolean) => renderToStaticMarkup(<OtherHomes api={{} as never} me={{ username: "ann", anchor: "ann" } as never}
+      names={{}} member={[HOME]} open="projekt-x" agents={[{ name: "a", home: "projekt-x", last_login: 0, pinned: true, follows }]} />)
+    expect(row(false)).not.toContain("with passkey")
+    expect(row(false)).not.toContain("signed, until")
+    expect(row(true)).toContain('aria-label="Stop with passkey for projekt-x"')
+    expect(row(true)).not.toContain("signed, until")
     vi.unstubAllGlobals()
   })
 })

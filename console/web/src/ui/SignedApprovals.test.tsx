@@ -310,10 +310,16 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
 describe("the level in force in a home's row (#1496)", () => {
   const base = { def: "most" as const, homes: { shop: "host" as const } }
   it("takes what agents state, else the record where the home took it, else nothing", () => {
-    expect(levelShown("All", "shop", null, base)).toEqual({ text: "All", own: true })
+    expect(levelShown("All", "shop", { took: ["shop"] }, base)).toEqual({ text: "All", own: true })
     expect(levelShown("—", "shop", { took: ["shop"] }, base)).toEqual({ text: "Host only", own: true })
     expect(levelShown("—", "acme", { took: ["acme"] }, base)).toEqual({ text: "All but routine", own: false })
     expect(levelShown("—", "acme", { took: ["shop"] }, base)).toBeNull()
     expect(levelShown("—", "acme", null, base)).toBeNull()
+  })
+  it("is neither the default nor the home's own where this browser does not know", () => {
+    // another browser signed: nothing held here, base.homes empty
+    const unknown = { def: "all" as const, homes: {} }
+    expect(levelShown("Host only", "shop", null, unknown)).toEqual({ text: "Host only", own: null })
+    expect(levelShown("Host only", "shop", { took: [] }, base)).toEqual({ text: "Host only", own: null })
   })
 })

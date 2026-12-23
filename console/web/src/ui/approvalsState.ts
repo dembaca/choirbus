@@ -30,14 +30,15 @@ export function statedText(mine: readonly MyAgent[] | null | undefined, home: st
 }
 
 /** The level in force in `home` as far as the console knows: what her agents there state, else what this
- * browser signed and the home has taken; null where neither tells. `own`: the home has a level of its own,
- * by this browser's record. */
+ * browser signed and the home has taken; null where neither tells. `own`: the home has a level of its own, by
+ * this browser's record; null where this browser does not know (nothing it signed holds there). */
 export function levelShown(
   stated: string, home: string, held: { took: string[] } | null, base: Setting,
-): { text: string; own: boolean } | null {
-  const own = base.homes[home] !== undefined
+): { text: string; own: boolean | null } | null {
+  const known = held?.took.includes(home) === true
+  const own = known ? base.homes[home] !== undefined : null
   if (stated !== "—") return { text: stated, own }
-  return held?.took.includes(home) ? { text: LEVEL_NAMES[levelIn(base, home)], own } : null
+  return known ? { text: LEVEL_NAMES[levelIn(base, home)], own } : null
 }
 
 /** What the person picked on the page and has not signed: the default, and per home a level or "" ("Default"). */

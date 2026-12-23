@@ -17,6 +17,10 @@ export function SignPair({ a }: { a: Approvals }) {
 
 const UNKNOWN_TIP = "Unknown here: no agent of yours there states a level"
 
+/** Grey for the default, bold for the home's own level, neither where this browser does not know which. */
+const LOOK = (own: boolean | null | undefined): string =>
+  own === true ? " home-row__value--own" : own === false ? " home-row__value--default" : ""
+
 /** A home row's "Signed approvals": the level in force, grey where it is the default and bold where the home has
  * its own, "—" where the console does not know it; old → new where the unsigned pick would change it (RT-6.52
  * step 1c). */
@@ -30,7 +34,7 @@ export function ApprovalsCell({ a, home }: { a: Approvals; home: string }) {
       <span className="home-row__label">{COLUMN}</span>
       {moves
         ? <span className="home-row__value"><strong>{text} → {LEVEL_NAMES[to]}</strong></span>
-        : <span className={`home-row__value ${shown?.own ? "home-row__value--own" : "home-row__value--default"}`}
+        : <span className={`home-row__value${LOOK(shown?.own)}`}
             title={shown ? undefined : UNKNOWN_TIP}>{text}</span>}
     </div>
   )
