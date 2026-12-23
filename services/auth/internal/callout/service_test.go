@@ -170,6 +170,14 @@ func newLabWith(t *testing.T, wrap func(Channels) Channels, timeout time.Duratio
 // newLabCfg is newLabWith with a last word on the service's configuration.
 func newLabCfg(t *testing.T, wrap func(Channels) Channels, timeout time.Duration, edit func(*Config)) *lab {
 	t.Helper()
+	return newLabServer(t, wrap, timeout, edit, nil)
+}
+
+// newLabServer is newLabCfg with a last word on the server's options too (its ping
+// settings, for a test that needs a dead connection dropped in seconds).
+func newLabServer(t *testing.T, wrap func(Channels) Channels, timeout time.Duration, edit func(*Config),
+	serverEdit func(*server.Options)) *lab {
+	t.Helper()
 	issuer, _ := nkeys.CreateAccount()
 	issuerPub, _ := issuer.PublicKey()
 	xkey, _ := nkeys.CreateCurveKeys()
@@ -242,6 +250,9 @@ authorization {
 	// which nats.go would read in place of its PONG. The first PING waits for the ping
 	// interval instead (TestTheLabServerSendsNoShortFirstPing).
 	opts.DisableShortFirstPing = true
+	if serverEdit != nil {
+		serverEdit(opts)
+	}
 	srv, err := server.NewServer(opts)
 	if err != nil {
 		t.Fatal(err)
