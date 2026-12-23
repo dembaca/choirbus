@@ -118,10 +118,17 @@ type Hello struct {
 	LobbyName string `json:"lobby_name,omitempty"`
 	// Since asks, per channel, for history: the stream sequence the host
 	// saw last. It counts only for a granted channel; the key "@dm" is the
-	// direct-message consumer (consumers.SinceDM), and "@presence" asks for the
+	// direct-message consumer (consumers.SinceDM), "@hu.<channel>" that channel's people
+	// consumer (consumers.SinceHu, #1363), and "@presence" asks for the
 	// presence consumer to be made anew (consumers.SincePresence: a new session
 	// that has not read the presence stream yet).
 	Since map[string]uint64 `json:"since,omitempty"`
+	// Lost says the host's previous connection in its process was lost, not renewed on
+	// schedule (#1363): the consumers this login makes anew start paused
+	// (consumers.AfterLoss), so they deliver once the new connection has subscribed. A
+	// service before it ignores the field (json.Unmarshal keeps no unknown field), and a
+	// host before it sends none: no pause, as before.
+	Lost bool `json:"lost,omitempty"`
 	// Session is the session's own part of the agent name (#163): 26 characters
 	// of lower-case base32, sent only while the host key is shared. Absent is
 	// valid; a present one that does not fit refuses the login, since ignoring
@@ -649,7 +656,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if errs := vr.Errors(); len(errs) > 0 {
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
-	if err := s.reconcile(ctx, uc, agent, id.Owner, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello.Since); err != nil {
+	if err := s.reconcile(consumers.AfterLoss(ctx, hello.Lost), uc, agent, id.Owner, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello.Since); err != nil {
 		return "", who, err
 	}
 	// Encode stamps uc.IssuedAt anew from its own clock read, which can lie a
