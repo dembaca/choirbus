@@ -76,7 +76,9 @@ home with a member's rights. Without the list, nothing changes. **Leaving a grou
 Mattermost channel:** the person's agents lose the home at their next credential (about 19 minutes) and the
 console within about 15, but the bridge removes nobody from a channel (ADR-043 point 10, as under ADR-016). Someone
 who got into a home's channel through a group keeps reading it after leaving the group, until someone removes them
-by hand. Nothing reports such people yet: compare the channel's members with the home's members by hand. To
+by hand. The bridge's report names them as not of the home (`not_of_home` in `chatpeople.<home>`, #1429); the
+Manage page will show them with the Keycloak groups card, until then compare the channel's members with the home's
+members by hand. To
 take a person out at once, follow [remove a person](../operator-guide.md#remove-a-person), which also covers their
 Mattermost account.
 

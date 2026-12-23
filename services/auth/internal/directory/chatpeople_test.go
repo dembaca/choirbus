@@ -1,6 +1,7 @@
 package directory
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -11,15 +12,7 @@ import (
 // identity of each, once, malformed anchors dropped, bounded; a change of them or of whether
 // they were compared is a new write.
 func TestSetChatPeopleKeepsThePeopleNotOfTheHome(t *testing.T) {
-	s, _ := open(t)
-	c := ctx(t)
-	if _, err := s.Login(c, "sub-ann", "ann", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.PutChannel(c, Channel{Name: "bound", Owner: "sub-ann", Members: []string{"sub-ann"},
-		Bindings: map[string]string{"mattermost": "bound"}}, 0); err != nil {
-		t.Fatal(err)
-	}
+	s, c := boundHome(t)
 	if err := s.SetChatPeople(c, "bound", ChatReport{NotOfHome: make([]string, MaxChatNotOfHome+1)}, 1); !errors.Is(err, ErrBadChatPeople) {
 		t.Fatalf("over the bound: %v", err)
 	}
@@ -39,6 +32,21 @@ func TestSetChatPeopleKeepsThePeopleNotOfTheHome(t *testing.T) {
 	if again, _, _ := s.ChatPeople(c, "bound"); again.At != 200 || again.MembersRead {
 		t.Fatalf("a change of members_read was not written: %+v", again)
 	}
+}
+
+// boundHome is a store with ann's home "bound", bound to mattermost.
+func boundHome(t *testing.T) (*Store, context.Context) {
+	t.Helper()
+	s, _ := open(t)
+	c := ctx(t)
+	if _, err := s.Login(c, "sub-ann", "ann", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutChannel(c, Channel{Name: "bound", Owner: "sub-ann", Members: []string{"sub-ann"},
+		Bindings: map[string]string{"mattermost": "bound"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	return s, c
 }
 
 // #1429: a record written before the people not of the home reads as not compared, and a login

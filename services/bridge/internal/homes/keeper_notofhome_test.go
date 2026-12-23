@@ -32,11 +32,7 @@ func TestKeeperReportsThePeopleInTheChannelNotOfTheHome(t *testing.T) {
 	if len(f.reports) != 1 || !reflect.DeepEqual(f.reports[0], want) {
 		t.Fatalf("reports %+v", f.reports)
 	}
-	for _, a := range f.added {
-		if strings.HasSuffix(a, "|u9") || strings.HasSuffix(a, "|u2") {
-			t.Fatalf("a person not of the home was added: %v", f.added)
-		}
-	}
+	addedNone(t, f, "u9", "u2")
 	k.aligned = nil // the next pass reads the same: no report again
 	k.Once(context.Background())
 	if len(f.reports) != 1 || f.membersAsk != 2 {
@@ -100,5 +96,17 @@ func TestKeeperBoundsThePeopleNotOfTheHome(t *testing.T) {
 	rep, err := k.reportOf(t, PeopleAnswer{Anchors: []string{"a1"}})
 	if err != nil || len(rep.NotOfHome) != MaxNotOfHome || rep.NotOfHome[0] != "zuaa" || !rep.MembersRead {
 		t.Fatalf("%d %v %v", len(rep.NotOfHome), rep.NotOfHome[:1], err)
+	}
+}
+
+// addedNone fails when one of the accounts was added to a channel.
+func addedNone(t *testing.T, f *fakes, uids ...string) {
+	t.Helper()
+	for _, a := range f.added {
+		for _, uid := range uids {
+			if strings.HasSuffix(a, "|"+uid) {
+				t.Fatalf("%s, not of the home, was added: %v", uid, f.added)
+			}
+		}
 	}
 }
