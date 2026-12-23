@@ -1158,7 +1158,8 @@ class NatsPort:
                     startstage.report("nats", f"the bus did not start: {_describe(exc)}",
                                       hostsettings.with_nats_hint("check the bus URL and your network, then restart the session"))
                     raise
-                _tell_retry(exc, self._asks_home_alone())
+                _tell_retry(exc, self._asks_home_alone(),
+                            refused=getattr(self._bus, "login_refused", False))
                 self._bus = None
                 self._up = False
                 log.warning("nats: the home %s did not start (%s), trying again in %.0f s",
@@ -2628,7 +2629,8 @@ class NatsPort:
         try:
             if got is None:
                 raise bridge_requests.RequestError("the post's own copy has no stream sequence")
-            result = await natsfiles.copy(copy_bus, name, got[1], file_ids)
+            result = await (natsfiles.copy_reply if mm_root else natsfiles.copy)(
+                copy_bus, name, got[1], file_ids)
         except bridge_requests.RequestError as exc:
             # The post is on the bus: sending it again would post it twice.
             result = {"copy_error": str(exc)[:200],
@@ -2655,7 +2657,26 @@ class NatsPort:
             wire |= ask_wire(props, message, self._s.props_prefix)
         else:
             wire |= debug_wire(props, self._s.props_prefix)
-        return await self._send(bus, name, message, wire, mm_root=root_id)
+        return await self._with_mirror_note(
+            bus, name, await self._send(bus, name, message, wire, mm_root=root_id))
+
+    async def _with_mirror_note(self, bus: BusLike, name: str, post: Post) -> Post:
+        """#1304: ask the bridge whether it wrote the reply to Mattermost, and say so when it
+        refused (`mirror_refused`, shown beside the post by the tool): the post is on the bus
+        either way, so nobody posts it again. Only to a bridge whose fresh signal names piece 8
+        (it answers the ``copy`` op); a bridge that is away, older or silent changes nothing."""
+        got = parse_post_id(post.id)
+        if got is None or FILES_PIECE not in bus.bridge_pieces(name):
+            return post
+        try:
+            asked: Any = bus  # the real bus; the port's BusLike is its narrower view
+            note = await natsfiles.mirror_refusal(asked, name, got[1])
+        except Exception as exc:  # noqa: BLE001 - an advisory note: the reply is sent, whatever fails here
+            log.debug("nats: the bridge's word on the reply %s was not read: %s", post.id, exc)
+            return post
+        if not note:
+            return post
+        return dataclasses.replace(post, raw=MappingProxyType({**post.raw, "file_copy": note}))
 
     def _carries_replies(self, bus: BusLike, name: str) -> None:
         if REPLY_PIECE not in bus.bridge_pieces(name):
@@ -5664,17 +5685,31 @@ class NatsPort:
         return name is not None and any(p.user_id == user_id for p in self._posts.get(name, {}).values())
 
 
-def _tell_retry(exc: BaseException, home_alone: bool = False) -> None:
+# #1316: NATS tells a refused client only that authorization failed; the reason is the login
+# service's and stays in its log (a host is told none: it would help a thief of a session too).
+_REFUSED_WHY = ("the bus did not start: NATS refused this session's login and gives the host no reason. "
+                "The login service's log has it.")
+_REFUSED_STEP = ("known causes: you have no access yet (ask the home's owner to add you, or your operator), "
+                 "or the login was used from two networks in turn and is blocked for a while (30 min by "
+                 "default; a new approval does not help). The session keeps trying")
+
+
+def _tell_retry(exc: BaseException, home_alone: bool = False, *, refused: bool = False) -> None:
     """A start that is tried again: a late channel record is told to the person (start stage
-    `nats`), since a refused or held login looks the same from here (#880); other retries
-    are the log's alone. `home_alone`: the session asks for its home and nothing else, so a person
-    without access to it is refused the login itself (RT-6.10 step 8)."""
-    if isinstance(exc, _RecordLate):
-        step = ("if the login waits or failed (bus_info's login), settle that; else ask the home's owner to add your "
-                "person on the console's Homes page (the session asks for no guest channel and no lobby)"
-                if home_alone else "check the login (bus_info's login) and that the home's owner added you")
-        startstage.report("nats", f"the bus did not start: {_describe(exc)}",
-                          hostsettings.with_nats_hint(f"{step}; the session keeps trying"))
+    `nats`), with the refused login as its cause where NATS refused the connect (#1316), else
+    as a login to check (#880); other retries are the log's alone. `home_alone`: the session asks
+    for its home and nothing else, so a person without access to it is refused the login itself
+    (RT-6.10 step 8)."""
+    if not isinstance(exc, _RecordLate):
+        return
+    if refused:
+        startstage.report("nats", _REFUSED_WHY, hostsettings.with_nats_hint(_REFUSED_STEP))
+        return
+    step = ("if the login waits or failed (bus_info's login), settle that; else ask the home's owner to add your "
+            "person on the console's Homes page (the session asks for no guest channel and no lobby)"
+            if home_alone else "check the login (bus_info's login) and that the home's owner added you")
+    startstage.report("nats", f"the bus did not start: {_describe(exc)}",
+                      hostsettings.with_nats_hint(f"{step}; the session keeps trying"))
 
 
 def _final(exc: BaseException) -> bool:

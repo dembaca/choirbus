@@ -315,3 +315,56 @@ type failingSeq struct{ *fakeStore }
 func (failingSeq) Seq(context.Context, string, string) (uint64, bool, error) {
 	return 0, false, errors.New("kv unavailable")
 }
+
+// The copy table says why a reply was refused, so the agent can be told (#1304); a
+// refused thread's root gives its own reason.
+func TestARefusedReplyIsRecordedWithItsReason(t *testing.T) {
+	m, _, _, _, _ := targetMirror(t)
+	m.Copies = &Copies{}
+	ctx := context.Background()
+	for seq, root := range map[uint64]string{5: otherAsk, 6: otherNote} {
+		if err := m.Handle(ctx, channel, "agent-a", seq, reply(root, "hi")); err != nil {
+			t.Fatal(err)
+		}
+		cp, _, _ := m.Copies.Lookup("home", seq)
+		if cp.PostID != "" || !strings.Contains(cp.Why, "a bot's post, not the sender's own") {
+			t.Fatalf("seq %d: %+v", seq, cp)
+		}
+	}
+}
+
+// #1304: a reply Mattermost itself refuses (the thread deleted between the
+// check and the write) is recorded with its reason too.
+func TestAReplyMattermostRefusesIsRecordedWithItsReason(t *testing.T) {
+	m, sink, _, _, _ := targetMirror(t)
+	m.Copies = &Copies{}
+	sink.err = &Refused{Status: 400, Err: errors.New("bad post")}
+	err := m.Handle(context.Background(), channel, "agent-a", 8, reply(personPost, "ok"))
+	var refused *Refused
+	if !errors.As(err, &refused) {
+		t.Fatalf("%v", err)
+	}
+	// no entry would read as the zero Copy, whose Why is empty
+	cp, _, _ := m.Copies.Lookup("home", 8)
+	if cp.Why != WhyRefused {
+		t.Fatalf("%+v", cp)
+	}
+	if cp.PostID != "" {
+		t.Fatalf("%+v", cp)
+	}
+}
+
+func TestAWrittenReplyIsRecordedWithoutAReason(t *testing.T) {
+	m, _, _, _, _ := targetMirror(t)
+	m.Copies = &Copies{}
+	if err := m.Handle(context.Background(), channel, "agent-a", 7, reply(personPost, "ok")); err != nil {
+		t.Fatal(err)
+	}
+	cp, ok, _ := m.Copies.Lookup("home", 7)
+	if !ok {
+		t.Fatal("no copy recorded")
+	}
+	if cp.PostID == "" || cp.Why != "" {
+		t.Fatalf("%+v", cp)
+	}
+}

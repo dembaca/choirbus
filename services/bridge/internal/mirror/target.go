@@ -23,6 +23,7 @@ type Target struct {
 	Webhook                     bool   // from_webhook or override_username in its props
 	AuthorName                  string // the author's username
 	AuthorBot                   bool   // Mattermost's is_bot of the author
+	Why                         string // set on a refusal: the reason, as logged (#1304)
 }
 
 // ThreadRoot is the root a reply to the post goes under: Mattermost threads
@@ -57,7 +58,7 @@ func (m *Mirror) target(ctx context.Context, channelID, sender, linked, id strin
 	refuse := func(why string, args ...any) (Target, bool, error) {
 		m.Log.Warn("bridge: a reply or reaction naming a Mattermost post is not written",
 			append([]any{"home", m.Home, "agent", sender, "post", id, "why", why}, args...)...)
-		return Target{}, false, nil
+		return Target{Why: why}, false, nil
 	}
 	if m.Targets == nil {
 		return refuse("no post lookup")

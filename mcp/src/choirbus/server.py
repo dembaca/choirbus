@@ -2465,6 +2465,17 @@ def _with_copy(result: dict[str, Any], post: Post) -> dict[str, Any]:
     return result | dict(got) if isinstance(got, Mapping) else result
 
 
+def _with_link_copy(result: dict[str, Any], linked: Post) -> None:
+    """RT-6.42 step 13 (#1304): the ask's link into a person's thread that the bridge did not
+    write to Mattermost says so; the ask itself is posted."""
+    got = linked.raw.get("file_copy") if linked.raw else None
+    why = got.get("mirror_refused") if isinstance(got, Mapping) else None
+    if why:
+        result["mirror_refused"] = why
+        result["mirror_note"] = ("the ask is posted, but the bridge did not write the link into the "
+                                 "thread to Mattermost, so people there do not see it: do not ask again")
+
+
 def _with_unmentioned(result: dict[str, Any], removed: list[str],
                       unasked: list[str] | None = None, word: str = "",
                       ask: bool = False) -> dict[str, Any]:
@@ -3117,6 +3128,7 @@ async def reply_in_thread(
 
     to="all" and kind as for post_message. While you hold the coordinator
     crown a reply in your home or a DM starts with 👑. props, files: as for post_message.
+    mirror_refused: your reply is not in Mattermost; do not repost.
 
     channel_id: the id, or the ~name of your home, a guest channel or the lobby
     """
@@ -3568,6 +3580,16 @@ async def _ask_route(client: ChatPort, me: Any, kind: str,
     return out | {"route": "coordinator", "to": coord}
 
 
+def _link_word(out: Mapping[str, Any]) -> str:
+    """What the ask_posted event says of a queued ask's link into its thread that did not get
+    there (#1304): Mattermost has no copy, or the post was refused; else ""."""
+    if why := out.get("mirror_refused"):
+        return f" Its link into the thread is not in Mattermost ({why}): do not ask again."
+    if why := out.get("link_refused"):
+        return f" Its link into the thread was refused ({why}): do not ask again."
+    return ""
+
+
 # One queued ask is posted at a time in this process (RT-6.11 step 2): the
 # heartbeat and resolve_ask can both be on their way.
 _queue_post = asyncio.Lock()
@@ -3619,10 +3641,9 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
             target, head = e["who"], _headline(e["need"])[0]
     left = len(asks.queued(me.id, key))
     try:
-        _get_inbox().notify(askroute.POSTED, (
-            f"Your queued ask to {target} is posted (ask {out['ask']}): {head}. "
-            f"{left} more wait." if left else
-            f"Your queued ask to {target} is posted (ask {out['ask']}): {head}."))
+        said = f"Your queued ask to {target} is posted (ask {out['ask']}): {head}."
+        more = f" {left} more wait." if left else ""
+        _get_inbox().notify(askroute.POSTED, said + more + _link_word(out))
     except Exception as exc:  # noqa: BLE001 — the ask is out all the same
         log.info("ask %s: agent not told: %s", out["ask"], exc)
     return str(out["ask"])
@@ -3703,6 +3724,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
             linked = await client.post(link, root_id=root_id,
                                        props=a2a.props(kind=a2a.ASK_LINK))
             out["linked_in"] = root_id
+            _with_link_copy(out, linked)
             # RT-6.22: an ask from a guest thread keeps that thread the agent's.
             await _as_guest(client, me.id, await _guest_target(client, "", root_id), linked)
         except (Refused, NatsPortError) as exc:
