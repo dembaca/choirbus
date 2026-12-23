@@ -197,6 +197,7 @@ _NATS_ID = MIRROR_PROP  # after the props prefix: the NATS post the bridge's cop
 # mentions as flat props after the props prefix; the bridge posts the card and keeps that one mention.
 _ASK_CARD = "ask_card"  # the ask's attachments (its card, a debug card after it) as JSON text
 _DEBUG_CARD = "debug_card"  # a post's debug card (RT-6.31 step 5), when it is no ask, as JSON text
+_ASK_SIGNED = "ask_signed"  # "1": only a signed answer releases the ask (#1312); the bridge adds a console line
 _ASK_ANSWERS = "ask_answers"  # the alternatives by position as JSON text (props.ask_answers)
 _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the one mention kept
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
@@ -676,6 +677,8 @@ def ask_wire(props: Mapping[str, Any] | None, message: str, prefix: str) -> dict
         out[f"{prefix}{_ASK_ANSWERS}"] = json.dumps(answers, ensure_ascii=False, separators=(",", ":"))
     if m := _MENTION_HEAD.search(message.split("\n", 1)[0]):
         out[f"{prefix}{_ASK_TO}"] = m.group(1)
+    if (props or {}).get("ask_signed") is True:
+        out[f"{prefix}{_ASK_SIGNED}"] = "1"
     return out
 
 
@@ -703,6 +706,7 @@ def read_props(wire: Mapping[str, natsbus.Prop], prefix: str, asks: bool = False
         cards = _json_list(out.pop(f"{prefix}{_ASK_CARD}"))
         if cards and all(isinstance(c, Mapping) for c in cards):
             out["attachments"] = cards
+        out.pop(f"{prefix}{_ASK_SIGNED}", None)  # the bridge's note for people, nothing a reader needs
         answers = _json_list(out.pop(f"{prefix}{_ASK_ANSWERS}", None))
         if answers and all(isinstance(a, str) for a in answers):
             out["ask_answers"] = answers
@@ -1154,7 +1158,8 @@ class NatsPort:
                     startstage.report("nats", f"the bus did not start: {_describe(exc)}",
                                       hostsettings.with_nats_hint("check the bus URL and your network, then restart the session"))
                     raise
-                _tell_retry(exc, self._asks_home_alone())
+                _tell_retry(exc, self._asks_home_alone(),
+                            refused=getattr(self._bus, "login_refused", False))
                 self._bus = None
                 self._up = False
                 log.warning("nats: the home %s did not start (%s), trying again in %.0f s",
@@ -5660,17 +5665,31 @@ class NatsPort:
         return name is not None and any(p.user_id == user_id for p in self._posts.get(name, {}).values())
 
 
-def _tell_retry(exc: BaseException, home_alone: bool = False) -> None:
+# #1316: NATS tells a refused client only that authorization failed; the reason is the login
+# service's and stays in its log (a host is told none: it would help a thief of a session too).
+_REFUSED_WHY = ("the bus did not start: NATS refused this session's login and gives the host no reason. "
+                "The login service's log has it.")
+_REFUSED_STEP = ("known causes: you have no access yet (ask the home's owner to add you, or your operator), "
+                 "or the login was used from two networks in turn and is blocked for a while (30 min by "
+                 "default; a new approval does not help). The session keeps trying")
+
+
+def _tell_retry(exc: BaseException, home_alone: bool = False, *, refused: bool = False) -> None:
     """A start that is tried again: a late channel record is told to the person (start stage
-    `nats`), since a refused or held login looks the same from here (#880); other retries
-    are the log's alone. `home_alone`: the session asks for its home and nothing else, so a person
-    without access to it is refused the login itself (RT-6.10 step 8)."""
-    if isinstance(exc, _RecordLate):
-        step = ("if the login waits or failed (bus_info's login), settle that; else ask the home's owner to add your "
-                "person on the console's Homes page (the session asks for no guest channel and no lobby)"
-                if home_alone else "check the login (bus_info's login) and that the home's owner added you")
-        startstage.report("nats", f"the bus did not start: {_describe(exc)}",
-                          hostsettings.with_nats_hint(f"{step}; the session keeps trying"))
+    `nats`), with the refused login as its cause where NATS refused the connect (#1316), else
+    as a login to check (#880); other retries are the log's alone. `home_alone`: the session asks
+    for its home and nothing else, so a person without access to it is refused the login itself
+    (RT-6.10 step 8)."""
+    if not isinstance(exc, _RecordLate):
+        return
+    if refused:
+        startstage.report("nats", _REFUSED_WHY, hostsettings.with_nats_hint(_REFUSED_STEP))
+        return
+    step = ("if the login waits or failed (bus_info's login), settle that; else ask the home's owner to add your "
+            "person on the console's Homes page (the session asks for no guest channel and no lobby)"
+            if home_alone else "check the login (bus_info's login) and that the home's owner added you")
+    startstage.report("nats", f"the bus did not start: {_describe(exc)}",
+                      hostsettings.with_nats_hint(f"{step}; the session keeps trying"))
 
 
 def _final(exc: BaseException) -> bool:

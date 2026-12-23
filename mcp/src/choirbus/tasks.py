@@ -51,16 +51,24 @@ _prefixes: frozenset[str] = frozenset()
 # Each such name -> the agent's NATS name (its row's id), so a TASK to `@cb-…` or a readable name
 # is taken by that agent's ACK, which carries its NATS name (RT-6.14 step 3).
 _agent_of: dict[str, str] = {}
+# The bridge's bot username of each agent, as the bridge's signed bot records give it
+# (NatsPort.bridge_name) -> the agent's NATS name: the only authors whose copies count as the
+# agent's posts (`_author`, #1307). Never the bare readable name or the NATS name itself: anyone
+# allowed to make a Mattermost bot could take those.
+_bot_agent: dict[str, str] = {}
 
 
-def note_agents(names: Collection[str] | Mapping[str, str], prefixes: Collection[str] = ()) -> None:
+def note_agents(names: Collection[str] | Mapping[str, str], prefixes: Collection[str] = (),
+                bots: Mapping[str, str] | None = None) -> None:
     """Remember the agent names and bridge bot prefixes of the last roster read (lease._rows);
-    a mapping also says whose each name is (name -> NATS name)."""
-    global _known, _prefixes, _agent_of
+    a mapping also says whose each name is (name -> NATS name). `bots`: the bridge's bot
+    username of each agent by the bridge's records -> its NATS name (`_bot_agent`)."""
+    global _known, _prefixes, _agent_of, _bot_agent
     _known = frozenset(n.lower() for n in names if n)
     _prefixes = frozenset(p.lower() for p in prefixes if p)
     _agent_of = ({n.lower(): str(i).lower() for n, i in names.items() if n and i}
                  if isinstance(names, Mapping) else {})
+    _bot_agent = {n.lower(): str(i).lower() for n, i in (bots or {}).items() if n and i}
 
 
 def agent_of(name: str) -> str:
@@ -127,6 +135,24 @@ def title(message: str) -> str:
     return _first_line(_LEAD.sub("", first), TITLE)
 
 
+def _copy_of(p: Post, names: Mapping[str, str]) -> str:
+    """The NATS name of the agent whose NATS post `p` is the bridge's copy of: a `mirrored` post
+    whose author's username is that agent's bridge bot by the bridge's signed bot records
+    (`_bot_agent`); else "". A bot under the agent's bare readable name, its NATS name, the
+    bridge's prefix without a record, or a name known only from a relayed DM is no copy of it."""
+    return _bot_agent.get((names.get(p.user_id) or p.user_id).lower(), "") if mirrored(p) else ""
+
+
+def _author(p: Post, names: Mapping[str, str]) -> str:
+    """Who wrote `p` for the task rows: its username, but for the bridge's copy of an agent's NATS
+    post (`_copy_of`: only by the agent's bot by the bridge's records) that agent's NATS name, as
+    its NATS original and the roster's crown name it. A read that holds copies (a thread older
+    than the session, a guest channel read from Mattermost) then takes, moves and closes a task
+    like the originals (RT-6.14 step 3, #1307); any other post with the copy prop stays its
+    author's."""
+    return _copy_of(p, names) or names.get(p.user_id) or p.user_id
+
+
 def _live(posts: Sequence[Post]) -> list[Post]:
     """Ordinary posts, oldest first: no deleted or system posts."""
     return sorted((p for p in posts if not p.delete_at and not p.type),
@@ -156,11 +182,11 @@ def build(
     order = _live(posts)
 
     def who(p: Post) -> str:
-        return names.get(p.user_id) or p.user_id
+        return _author(p, names)
 
     tasks: dict[str, dict[str, Any]] = {}
     last_assignments = 0
-    copies = _copies(order, who)
+    copies = _copies(order, names)
     for p in order:
         kind = p.kind
         if p.root_id or p.id in copies:
@@ -178,7 +204,7 @@ def build(
                 "followed": followed.get(p.id),
                 "_candidates": [a for a in dict.fromkeys(map(agent_of, mentions(msg))) if a != who(p)],
             }
-    _follow(tasks, order, _aliases(order, tasks, who), who, coordinators)
+    _follow(tasks, order, _aliases(order, tasks, names), who, coordinators)
 
     out = []
     for t in tasks.values():
@@ -215,35 +241,34 @@ def _nats_id(p: Post) -> str:
     return str(p.props.get(a2a.user_prefix() + ids.MIRROR_PROP, "")) if mirrored(p) else ""
 
 
-def _agents_copy(p: Post, who: Callable[[Post], str]) -> str:
+def _agents_copy(p: Post, names: Mapping[str, str]) -> str:
     """The NATS post a root mirrors when it is the bridge's copy of a bus agent's post: the props
-    name one and its author is an agent's name (the bridge's bot of it, `is_agent_name`); else "".
-    A person's post that only claims to be a copy is no copy here (#1104 review)."""
+    name one and its author is the agent's bridge bot by the bridge's records (`_copy_of`); else
+    "". Any other post that only claims to be a copy is no copy here (#1104 review, #1307)."""
     nats = "" if p.root_id else _nats_id(p)
-    return nats if nats and is_agent_name(who(p).lower()) else ""
+    return nats if nats and _copy_of(p, names) else ""
 
 
-def _copies(order: Sequence[Post], who: Callable[[Post], str]) -> set[str]:
+def _copies(order: Sequence[Post], names: Mapping[str, str]) -> set[str]:
     """The roots that are an agent's copy of a NATS post the read holds too: the original is
     the task, the copy none (#1104, RT-6.14 step 3)."""
     have = {p.id for p in order}
-    return {p.id for p in order if _agents_copy(p, who) in have}
+    return {p.id for p in order if _agents_copy(p, names) in have}
 
 
 def _aliases(order: Sequence[Post], tasks: dict[str, dict[str, Any]],
-             who: Callable[[Post], str]) -> dict[str, str]:
+             names: Mapping[str, str]) -> dict[str, str]:
     """A task whose root is an agent's copy of a NATS post the read lacks (a task older than the
     session, read back from Mattermost) stands for that NATS post: its NATS id -> the copy's id,
     so a reply over NATS, which names the NATS root, moves it (#1104, RT-6.14 step 3). Only roots
     that are tasks, and the oldest copy of one NATS post: a later root naming the same post takes
-    nothing. Its author is the bridge's bot: the task's `by` is the agent's NATS name
-    (`agent_of`), so the root's author's own DONE over NATS closes it."""
+    nothing. Its `by` is the agent's NATS name (`_author`), so the root's author's own DONE over
+    NATS closes it."""
     alias: dict[str, str] = {}
     for p in order:
-        nats = _agents_copy(p, who) if p.id in tasks else ""
+        nats = _agents_copy(p, names) if p.id in tasks else ""
         if nats and nats not in alias:
             alias[nats] = p.id
-            tasks[p.id]["by"] = agent_of(tasks[p.id]["by"])
     return alias
 
 
@@ -256,10 +281,11 @@ def _crown(p: Post, author: str, coordinators: Collection[str]) -> bool:
     """A close by someone other than the task's author counts when the author
     holds the crown now, or is an agent that held it when it posted: the server
     wrote props.a2a.crown (RT-6.14 step 3). A 👑 in the text is no authority,
-    except on an agent's post from before LEGACY_CROWN_BEFORE_MS."""
+    except on an agent's post from before LEGACY_CROWN_BEFORE_MS. A bridge's copy (`mirrored`)
+    counts only by its agent holding the crown now: its props are no server's word (#1307)."""
     if author in coordinators:
         return True
-    if not author.startswith(session_file.agent_prefix()):
+    if mirrored(p) or not author.startswith(session_file.agent_prefix()):
         return False
     legacy = p.create_at < LEGACY_CROWN_BEFORE_MS and a2a.head(p.message).crowned
     return p.crowned or legacy

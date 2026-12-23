@@ -34,10 +34,10 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, urlsplit
 
-from choirbus.natsbus import NO_OWNER
+from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, keys, prompts, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
+from . import (answers, askcards, auth, early, keys, prompts, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
                served, stats_view, telemetry, trustsend)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -143,9 +143,12 @@ def _anchor_field(view: View) -> dict[str, str]:
     return {"anchor": anchor} if anchor else {}
 
 
-def _renewing(view: View | None) -> bool:
-    """A credential the fresh-login window cut awaits its renewal (#1167, View.answer_renewing)."""
-    return view is not None and view.answer_renewing()
+def _renewing(view: View | None, home: str) -> bool:
+    """A renewal that may bring the answer right in `home` is still to come: of a credential
+    the fresh-login window cut (#1167, View.answer_renewing), or an early one (#1349)."""
+    if view is None:
+        return False
+    return view.answer_renewing() or early.renewal_pending(view.reader, home)
 
 
 def _refusal(answer: homes.Answer) -> str:
@@ -205,6 +208,7 @@ class Console:
             MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
             joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
+        self.early_limits = early.Limits()  # early renewals of all sessions (#1349)
         self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
         self.join_pending = joinpending.Entries()  # RT-6.51 step 12: the logins that wait, in memory only
         # the Manage page's calls to the login service as the person (RT-6.50); off
@@ -538,11 +542,9 @@ class Console:
         if repeated is not None:
             return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
         view = self._view(self._session_token(headers))
-        state, target = view.answer_check(req)
-        if target is None:
-            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
-        if not view.answer_right():
-            return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
+        target = await self._answerable(view, who, req)
+        if isinstance(target, httpd.Response):
+            return target
         slot = self.answer_bounds.take(who, req)
         if slot is None:
             return self._answer_refused("rate", 429)
@@ -560,6 +562,31 @@ class Console:
         result = answers.Result(200 if sent == "confirmed" else 202, {"state": sent})
         slot.set_result(result)
         return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+
+    async def _answerable(self, view: View, who: str, req: answers.Request
+                          ) -> "tuple[str, OpenAsk] | httpd.Response":
+        """The ask this session may answer now (``View.answer_check``), or the refusal. A
+        credential without the answer right is renewed early once (#1349, RT-6.43 step 14):
+        what was checked before that wait is checked again, and a repeat that was published
+        meanwhile is answered with its result. A renewal still to come is 503 `unavailable`,
+        try again: no login would help."""
+        state, target = view.answer_check(req)
+        if target is None:
+            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
+        if view.answer_right():
+            return target
+        if await early.renew_for_answer(view.reader, req.home):
+            repeated = await self._repeated(who, req)
+            if repeated is not None:
+                return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
+            state, target = view.answer_check(req)
+        if target is None:
+            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
+        if view.answer_right():
+            return target
+        if early.renewal_pending(view.reader, req.home):
+            return self._answer_refused("unavailable", 503)
+        return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
 
     def _trust_refused(self, state: str, status: int) -> httpd.Response:
         return httpd.Response.json({"state": state}, status=status, headers=API_HEADERS)
@@ -665,10 +692,10 @@ class Console:
         chat), or the agent trusted the person only after this credential was issued, which
         a fresh login settles, so the path of one comes along, but no stale gate. No
         connection, a refusal that cannot be told apart, or one while a credential the
-        fresh-login window cut is being renewed (#1167, `View.answer_renewing`), 503. The next
-        try is no repeat."""
+        fresh-login window cut is being renewed (#1167, `View.answer_renewing`), or an early
+        renewal is still to come (#1349), 503. The next try is no repeat."""
         self.answer_bounds.forget(who, req)
-        if sent == "refused" and _renewing(view):
+        if sent == "refused" and _renewing(view, req.home):
             sent = "unavailable"
         stale = view is None or not view.answer_right()
         if sent == "refused" and not stale:
@@ -1642,7 +1669,7 @@ class Console:
             view.reader = PersonReader(s, tokens, view.keys.refresh, view,
                                        until=time.time() + s.session_sec,
                                        on_end=lambda: self.sessions.end(view),
-                                       member=not in_group)
+                                       member=not in_group, early_limits=self.early_limits)
         token = self.sessions.issue(operator, s.session_sec, view,
                                     per_person=SESSIONS_PER_OPERATOR,
                                     id_token=tokens.id_token)

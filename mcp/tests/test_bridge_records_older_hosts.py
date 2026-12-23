@@ -124,7 +124,9 @@ PROVEN = {
         # #1348 (0.132.0): natsbus drains its feeds before a planned renewal, judges the own home
         # (`home_grant`), renews sooner while it is missing and says so; no reader of a bridge record changed: the
         # tags pass again
-        "e7713e340393b061078efcbf3294b4b6ec697454dd77f631049383a3af680a0f",
+        # #1316 (0.132.0): natsbus marks a login NATS refused (`nats_refused`, `login_refused`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        "29cbd5ad8230705edd471460d0c837fa56de55d35661cefbec8cbfbd1bbbc224",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

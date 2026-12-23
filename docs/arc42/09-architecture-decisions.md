@@ -2495,6 +2495,23 @@ or masked with a mark, knowing the mask is incomplete; (3) the bounds: 50 posts,
 1 MiB/s and 10 s a read, 30 reads a minute, 16 threads of 1000 posts for 5 minutes, a re-read every 15 s; (4) people
 who are no operators reading their homes' threads: not now (recommended), with the Manage page's next step.
 
+**Addition of 2026-12-23: the console renews a person's credential early** (#1349). Since a new agent shows at
+once (#1329), the first agent in a home was visible with its ask while the credential, issued before, had no
+answer right there. The console now renews early when an attestation names the person with a home the
+credential does not have, and once more as a safety net when an answer finds the right missing or refused
+([RT-6.43 steps 4 and 14](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). **The login service
+stays unchanged**, and so does the rights matrix: the credential is the one a renewal always issued. Rejected:
+granting answer subjects for homes not yet trusted (a wider right), and the login service telling a reader
+its homes (a new record field, which a console of 0.130.0 would refuse whole). *Consequences:* the console
+cannot see which homes a credential holds, so it infers them from what it knew when the login's record
+came; an attestation published just before that record and indexed just after the login service read the
+index is missed by the trigger. That hits operators, whose reader gets an attestation as it is published,
+and the safety net catches it; a member's consumer holds a new agent only once it is indexed, so no extra
+renewal is made for the gap. More renewals reach Keycloak and the login service, bounded across sessions
+by two limits (the trigger's and the safety net's, each 5 at once, then one every 4 s), so with very many
+sessions some wait minutes; an answer meanwhile is "try again", and the scheduled renewal brings the right
+regardless.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points
@@ -8024,7 +8041,7 @@ consumers that carry the member marker and have a listener (`push_bound`), so a 
 replica sees the same ones and no new store exists. A consumer is made anew by delete and add, as at
 a renewal, never `UpdateConsumer`: the server takes an updated filter list but does not deliver the
 records written before the update, and the new agent's attestation is written with its credential;
-a new consumer reads the last record of each subject again, which the console takes in (`Dedupe` in `nats_read.py` follows the consumer sequence per connection: a step back on a connection is a consumer made anew, only the other connection's copy during a renewal's overlap a repeat). An agent that comes back after its record ran out counts as new again, and each member's part of a pass has its own 5 s deadline. It makes nothing that is gone, no
+a new consumer reads the last record of each subject again, which the console takes in (`Dedupe` in `dedupe.py` follows the consumer sequence per connection: a step back on a connection is a consumer made anew, only the other connection's copy during a renewal's overlap a repeat). An agent that comes back after its record ran out counts as new again, and each member's part of a pass has its own 5 s deadline. It makes nothing that is gone, no
 operator's (no marker) and none nobody listens on (a new one would start its 15 minutes again); if
 the add fails after the delete it tries once more and logs a warning, the renewal makes it. No new
 JetStream right: the calls are the renewal's own.
