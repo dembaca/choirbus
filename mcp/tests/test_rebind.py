@@ -5,6 +5,7 @@ keyed by the session id move; the agent's name stays the process's."""
 
 from __future__ import annotations
 
+import asyncio
 import fcntl
 import json
 import os
@@ -19,6 +20,7 @@ from choirbus import hookapi, lease, rebind, server, session_file, startstage, s
 C = rebind.CLAUDE_CODE
 OLD = "11111111-1111-4111-8111-111111111111"
 NEW = "22222222-2222-4222-8222-222222222222"
+THIRD = "33333333-3333-4333-8333-333333333333"
 VARS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_PROJECT_DIR", "CB_WORKSPACE",
         "OPENCODE_SESSION_ID", "PI_SESSION_ID")
 
@@ -62,6 +64,117 @@ def test_a_bound_server_still_moves_when_armed():
     rebind.note_bound()
     rebind.arm(now=5.0)
     assert rebind.check(NEW, "clear", C, now=6.0) == ""
+
+
+# --- armed for a resume: the next prompt's call (#1422) ------------------------------------
+
+def _bound_and_armed(reason: str, now: float | None = None) -> None:
+    """As in a running session: the arming request itself binds the server."""
+    rebind.note_bound()
+    rebind.arm(reason, now=now)
+
+
+async def _call(sid: str, source: str) -> dict[str, Any]:
+    """The hidden tool, as Claude Code's `mcp_tool` hook calls it."""
+    out: dict[str, Any] = json.loads(await server.rebind_session(sid, source))
+    return out
+
+
+@pytest.fixture
+def quiet(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def no_client() -> None:
+        return None
+
+    monkeypatch.setattr(server, "_bus_client", no_client)
+    monkeypatch.setattr(server, "_status_file", statusfile.StatusFile())
+
+
+def test_armed_for_a_resume_a_prompt_moves_a_bound_server_after_any_time():
+    """RT-6.60 step 2: the person may type the first prompt after `/resume` much later."""
+    _bound_and_armed("resume", now=100.0)
+    assert rebind.check(NEW, rebind.PROMPT, C, now=100.0 + 100 * rebind.ARM_SEC) == ""
+
+
+@pytest.mark.parametrize("reason", ["clear", "", "other"])
+def test_armed_for_anything_else_a_prompt_moves_no_bound_server(reason: str):
+    _bound_and_armed(reason, now=100.0)
+    assert rebind.check(NEW, rebind.PROMPT, C, now=101.0) == "already bound"
+    assert rebind.check(NEW, "clear", C, now=101.0) == ""
+
+
+@pytest.mark.parametrize("source", ["clear", "resume"])
+def test_armed_for_a_resume_a_session_start_call_moves_too(source: str):
+    """`/resume`, then `/clear` before any prompt (its SessionEnd hook finds no server under the
+    id in between), and a hooks.json before 0.132.0, which calls at a resume's SessionStart."""
+    _bound_and_armed("resume", now=100.0)
+    assert rebind.check(NEW, source, C, now=100.0 + 100 * rebind.ARM_SEC) == ""
+
+
+def test_a_clear_after_a_resume_has_its_30_seconds_only():
+    _bound_and_armed("resume", now=100.0)
+    rebind.arm("clear", now=200.0)
+    assert rebind.check(NEW, rebind.PROMPT, C, now=201.0) == "already bound"
+    assert rebind.check(NEW, "clear", C, now=230.0) == ""
+    assert rebind.check(NEW, "clear", C, now=230.1) == "not armed"
+
+
+async def test_a_resume_arming_moves_once(quiet: None):
+    """RT-6.60 step 4: a second call without a new arming moves nothing."""
+    _bound_and_armed("resume", now=-1000.0)
+    await _call(NEW, rebind.PROMPT)
+    assert session_file.session_id() == NEW
+    for source in (rebind.PROMPT, "resume", "clear"):
+        await _call(THIRD, source)
+        assert session_file.session_id() == NEW
+
+
+@pytest.mark.parametrize("sid", [OLD, "", "${session_id}"])
+async def test_a_prompt_that_moves_nothing_uses_the_arming_up(quiet: None, sid: str):
+    """The server's own id (the conversation never changed) and what is no id."""
+    _bound_and_armed("resume")
+    await _call(sid, rebind.PROMPT)
+    assert session_file.session_id() == OLD
+    await _call(NEW, rebind.PROMPT)
+    assert session_file.session_id() == OLD
+
+
+async def test_a_prompt_refused_for_another_live_server_uses_the_arming_up(quiet: None):
+    endpoint = session_file.keyed_path("endpoint", NEW)
+    endpoint.parent.mkdir(parents=True, exist_ok=True)
+    endpoint.write_text(f"CB_BUS_PID={os.getppid()}\nCB_BUS_KEY=k\n")
+    _bound_and_armed("resume")
+    await _call(NEW, rebind.PROMPT)
+    assert session_file.session_id() == OLD
+    endpoint.unlink()
+    await _call(NEW, rebind.PROMPT)
+    assert session_file.session_id() == OLD
+
+
+async def test_a_prompt_closes_a_clear_arming_too(quiet: None):
+    """`/clear`'s own call comes before the new conversation's first prompt, so an arming still
+    open at a prompt has missed it."""
+    _bound_and_armed("clear")
+    await _call(OLD, rebind.PROMPT)
+    await _call(NEW, "clear")
+    assert session_file.session_id() == OLD
+
+
+async def test_resume_then_clear_before_any_prompt_moves_to_the_last_one(quiet: None):
+    _bound_and_armed("resume")
+    await _call(NEW, "clear")
+    assert session_file.session_id() == NEW
+    await _call(THIRD, rebind.PROMPT)
+    assert session_file.session_id() == NEW
+
+
+async def test_a_call_through_another_client_leaves_the_arming(quiet: None, monkeypatch: pytest.MonkeyPatch):
+    _bound_and_armed("resume")
+    monkeypatch.setattr(server, "_client_kind", "codex-mcp-client")
+    await _call(NEW, rebind.PROMPT)
+    assert session_file.session_id() == OLD
+    monkeypatch.setattr(server, "_client_kind", C)
+    await _call(NEW, rebind.PROMPT)
+    assert session_file.session_id() == NEW
 
 
 @pytest.mark.parametrize(("sid", "source", "why"), [
@@ -118,8 +231,6 @@ async def test_another_servers_start_check_binds_nothing():
     """Review of #1232: a second server in the checkout checks the first through the workspace's
     endpoint file (hookapi._answers, GET /v1/me); that must not bind a `--continue` server, or its
     first prompt's call could never move it."""
-    import asyncio
-
     async def no_client() -> None:
         return None
 
@@ -193,8 +304,22 @@ async def test_the_arm_route_arms_one_rebind():
     code, body = await hookapi.rebind_arm(None, {}, {})
     assert code == 200 and body == {"armed": rebind.ARM_SEC}
     assert rebind.check(NEW, "clear", C) == ""
+    assert rebind.check(NEW, "resume", C) == ""  # a SessionEnd hook before 0.132.0 names no reason
+    rebind.note_bound()
+    assert rebind.check(NEW, rebind.PROMPT, C) == "already bound"
     assert hookapi._ROUTES[("POST", "/v1/rebind/arm")] is hookapi.rebind_arm
     assert hookapi.rebind_arm in hookapi._NO_CLIENT_ROUTES
+
+
+@pytest.mark.parametrize(("reason", "armed", "prompt"), [
+    ("resume", None, ""), ("clear", rebind.ARM_SEC, "already bound"),
+    (7, rebind.ARM_SEC, "already bound"), (None, rebind.ARM_SEC, "already bound")])
+async def test_the_arm_route_takes_the_reason(reason: object, armed: float | None, prompt: str):
+    """RT-6.60 step 2: for a resume until the next prompt (`armed` null), else 30 s."""
+    rebind.note_bound()
+    code, body = await hookapi.rebind_arm(None, {}, {"reason": reason})
+    assert code == 200 and body == {"armed": armed}
+    assert rebind.check(NEW, rebind.PROMPT, C) == prompt
 
 
 # --- the tool ----------------------------------------------------------------------------
@@ -242,6 +367,61 @@ async def test_the_tool_at_a_prompt_moves_quietly(monkeypatch: pytest.MonkeyPatc
     assert session_file.session_id() == NEW
 
 
+def _handover(monkeypatch: pytest.MonkeyPatch, *, reads: float = 0.0, posts: float = 0.0) -> list[str]:
+    """A bus session whose reads and post take that many seconds; the lines it posted."""
+    lines: list[str] = []
+
+    async def bus_client() -> object:
+        return object()
+
+    async def state(_client: object) -> tuple[str, list[dict[str, Any]]]:
+        await asyncio.sleep(reads)
+        return "n1:home:7", [{"task": "n1:home:9", "title": "fix the rebind", "state": "working"}]
+
+    async def hello_line(_client: object, line: str) -> None:
+        await asyncio.sleep(posts)
+        lines.append(line)
+
+    monkeypatch.setattr(server, "_bus_client", bus_client)
+    monkeypatch.setattr(server, "_rebind_state", state)
+    monkeypatch.setattr(lease, "hello_line", hello_line)
+    monkeypatch.setattr(server, "_status_file", statusfile.StatusFile())
+    return lines
+
+
+async def test_the_first_prompt_after_a_resume_hands_over(monkeypatch: pytest.MonkeyPatch):
+    """RT-6.60 step 6: the line and the context as after /clear, under the prompt hook's own event
+    name: Claude Code drops a context that names another event."""
+    lines = _handover(monkeypatch)
+    _bound_and_armed("resume")
+    ctx = (await _call(NEW, rebind.PROMPT))["hookSpecificOutput"]
+    assert ctx["hookEventName"] == "UserPromptSubmit"
+    assert "after /resume" in ctx["additionalContext"] and "n1:home:9" in ctx["additionalContext"]
+    assert lines == ["conversation resumed · open: n1:home:9"]
+    assert await _call(NEW, rebind.PROMPT) == {}  # the next prompts say nothing
+
+
+@pytest.mark.parametrize("slow", [{"reads": 30.0}, {"posts": 30.0}])
+async def test_a_slow_bus_at_the_prompt_moves_and_answers_in_time(monkeypatch: pytest.MonkeyPatch,
+                                                                  slow: dict[str, float]):
+    """RT-6.60 step 6: the prompt hook has 5 s; the cap runs out before, the server has moved and
+    the short context claims nothing about the TASKs."""
+    monkeypatch.setattr(server, "REBIND_PROMPT_SEC", 0.05)
+    _handover(monkeypatch, **slow)
+    _bound_and_armed("resume")
+    out = await asyncio.wait_for(_call(NEW, rebind.PROMPT), 3)
+    assert session_file.session_id() == NEW
+    text = out["hookSpecificOutput"]["additionalContext"]
+    assert "No open TASK" not in text
+    assert ("n1:home:9" in text) == ("posts" in slow)
+
+
+def test_the_cap_stays_below_the_prompt_hooks_timeout():
+    hooks = json.loads((Path(__file__).resolve().parents[2] / "hooks" / "hooks.json").read_text())["hooks"]
+    assert [h["timeout"] for h in _mcp_tool_hooks(hooks, "UserPromptSubmit")] == [5]
+    assert server.REBIND_PROMPT_SEC <= 3
+
+
 async def test_the_tool_is_hidden_from_the_model():
     """RT-6.60 step 3: listed for Claude Code's own use only, so no model calls it."""
     tools = {t.name: t for t in await server.mcp.list_tools()}
@@ -253,11 +433,16 @@ def test_the_line_and_the_context_words():
     assert rebind.line("clear", []) == "context cleared · open: –"
     assert rebind.line("resume", ["a", "b"]) == "conversation resumed · open: a, b"
     assert "No open TASK" in rebind.context("clear", "", [])
+    assert rebind.line("resume", None) == "conversation resumed · open TASKs not read"
+    unread = rebind.context("resume", "", None)
+    assert "No open TASK" not in unread and "could not be read" in unread
 
 
 def test_the_plugin_hooks_call_the_tool():
-    """RT-6.60 steps 2 and 3: SessionEnd arms, SessionStart (clear|resume) and every prompt call
-    the hidden tool on the plugin's server with the hook's session id."""
+    """RT-6.60 steps 2 and 3: SessionEnd arms, SessionStart after `/clear` and every prompt call
+    the hidden tool on the plugin's server with the hook's session id. Never for `resume`: a
+    launch with --resume or --continue has that source too, before the server is connected, and
+    Claude Code shows the hook as failed (#1422)."""
     hooks = json.loads((Path(__file__).resolve().parents[2] / "hooks" / "hooks.json").read_text())["hooks"]
     calls = _mcp_tool_hooks(hooks, "SessionStart") + _mcp_tool_hooks(hooks, "UserPromptSubmit")
     assert {(h["server"], h["tool"]) for h in calls} == {("plugin:choirbus:choirbus", "rebind_session")}
@@ -265,7 +450,7 @@ def test_the_plugin_hooks_call_the_tool():
     assert sources == {"${source}", rebind.PROMPT}
     assert all(h["input"]["session_id"] == "${session_id}" for h in calls)
     starts = [g.get("matcher") for g in hooks["SessionStart"] if _mcp_tool_hooks({"x": [g]}, "x")]
-    assert starts == ["clear|resume"]
+    assert starts == ["clear"]
     assert "session-end-arm.sh" in hooks["SessionEnd"][0]["hooks"][0]["command"]
 
 
