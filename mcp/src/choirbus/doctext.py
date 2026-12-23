@@ -46,11 +46,23 @@ def _limit_process() -> None:
 
 
 def _watch_memory() -> None:
-    import resource
-    unit = 1 if sys.platform == "darwin" else 1024
-    while resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * unit < MEMORY_MAX:
+    while _peak_memory() < MEMORY_MAX:
         time.sleep(0.05)
     os._exit(MEMORY_EXIT)
+
+
+def _peak_memory() -> int:
+    """The most resident memory this process has had, in bytes. Linux keeps `ru_maxrss` across an exec, so
+    there it starts with the server's own peak, and a server once past the limit would read no document any
+    more (#1483): VmHWM starts anew. Where that is not told, 0: RLIMIT_AS holds there."""
+    if sys.platform == "linux":
+        try:
+            with open("/proc/self/status", "rb") as status:
+                return next((int(line.split()[1]) * 1024 for line in status if line.startswith(b"VmHWM:")), 0)
+        except OSError:
+            return 0
+    import resource
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
 
 
 def _reader(data: bytes) -> Reader:
