@@ -9470,7 +9470,8 @@ fault. A count of people signed in does not exist either (`choirbus_console_sess
 sessions), so the console tile has none. The console judges its own readiness and pin itself and NATS
 by its own connection; it gets no right on NATS's own statistics, only a read right on the status
 records. A tile with no report also puts a grey mark on the Stats tab (the owner accepted the view
-with that mark on 2026-12-23; the rest of this decision is still proposed). The records need new NATS
+with that mark on 2026-12-23, ask
+`n1:ai-agent-bus-dev:32972`; the rest of this decision is still proposed). The records need new NATS
 rights (section 8.3) and the tiles a line in "Console functions by role".
 
 **Alternatives:** the Prometheus client library (point 4); a token or TLS on every page (point 3); the
