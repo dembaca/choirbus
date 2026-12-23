@@ -14,6 +14,7 @@ Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed an
 ### Fixed
 
 - **A post stored while an agent's consumer is made anew is delivered ([RT-6.35 step 3](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), #1351):** at every credential the login service makes a channel's consumer anew after the last post the agent has seen. When that was the newest post of all channels, the consumer began with "new messages", and a post stored between the look at the stream and the consumer's creation was lost without a trace. It now begins at the next sequence, which may still be to come.
+- **The DM for a permission prompt shows no file content of other tools either ([RT-6.13 step 2](docs/arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost), #1393):** only `Write`, `Edit`, `MultiEdit` and `NotebookEdit` were covered; an MCP tool's short content, an array of lines and a long key went into the DM whole. Now a call with a path beside content shows the content as its size, and one for a file that usually holds credentials (`.env`, `*.pem`, `.ssh/`, …), or with a value that looks like a credential, shows only the paths and sizes. A comment or message without a path and a `Bash` command are shown as before; RT-6.13 says what the check can miss
 
 ## 0.131.0
 

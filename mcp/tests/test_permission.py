@@ -99,6 +99,230 @@ def test_a_preview_cut_inside_its_structure_shows_no_content():
     assert permission.preview("mcp__x__y", "short, not JSON") == "short, not JSON"
 
 
+# --- file content of any other tool, and files that usually hold credentials (#1393) -------
+
+FILE = "a.txt"  # a path that holds no credentials
+LINES = [f"line {n} " + "x" * 40 for n in range(20)]
+
+
+@pytest.mark.parametrize("args, shown", [
+    ({"path": "a.env", "lines": ["A=1", "B=hunter2"]}, {"path": "a.env", "lines": "‹2 items, 12 chars›"}),
+    ({"path": "a.env", "content": "A=hunter2"}, {"path": "a.env", "content": "‹9 chars›"}),
+    ({"path": FILE, "k" * 201: "v"}, {"path": FILE, "‹201 chars›": "v"}),
+])
+def test_the_three_cases_of_the_issue(args, shown):
+    """RT-6.13 step 2: an array's lines, a short content and a long key."""
+    assert _shown("mcp__fs__write", args) == shown
+
+
+@pytest.mark.parametrize("args", [
+    {"issue": "PROJ-1", "body": "Done.", "labels": ["a", "b"], "notify": True, "n": 3, "parent": None},
+    {"channel": "dev", "message": "/deploy now? It is $5 [really]"},
+    {"issue": "PROJ-1", "body": "/assign me"},  # a slash command under a content key is no path
+    {"url": "https://x.example/a", "prompt": "what does it say?"},
+    {"paths": [f"/r/src/module{n}/file{n}.py" for n in range(20)]},  # paths alone, however many
+    {"path": "/r", "pattern": "x.y", "limit": 5},
+])
+def test_a_call_without_file_content_is_shown_whole(args):
+    """RT-6.13 step 2: an issue comment or a message looks as before."""
+    assert _shown("mcp__x__y", args) == args
+
+
+def test_the_checks_answer_for_other_callers():
+    """The two checks alone, as a caller other than the DM asks them."""
+    comment, note = {"issue": "PROJ-1", "body": "Done."}, {"path": FILE, "body": "Done."}
+    assert not permission.file_content("mcp__x__y", comment) and permission.file_content("mcp__x__y", note)
+    assert permission.file_content("Write", {}) and not permission.file_content("Bash", note)
+    assert not permission.credential_call("mcp__x__y", note)
+    assert permission.credential_call("mcp__x__y", {"path": ".env"}) and permission.credential_call("Write", {})
+
+
+def test_a_long_comment_without_a_path_leaves_the_rest_readable():
+    """Also one whose line secret_scan cannot judge (over 4096 bytes of UTF-8)."""
+    for body in ("x" * 201, "語" * 1500):
+        assert _shown("mcp__x__y", {"issue": "PROJ-1", "body": body, "labels": ["a"]}) == {
+            "issue": "PROJ-1", "body": f"‹{len(body)} chars›", "labels": ["a"]}
+
+
+@pytest.mark.parametrize("key", ["file_path", "path", "filePath", "outputFile", "FILENAME", "file_name",
+                                 "workdir", "directory", "folder", "source", "destination", "dest", "Target"])
+def test_a_key_that_names_a_path(key):
+    assert _shown("mcp__x__y", {key: "notes", "body": "x"}) == {key: "notes", "body": "‹1 chars›"}
+
+
+@pytest.mark.parametrize("value", ["/r/a", "~/a", "./a", "../a", "file:///r/a", "C:\\a", "d:/a"])
+def test_a_value_that_looks_like_a_path(value):
+    assert _shown("mcp__x__y", {"where": value, "body": "x"}) == {"where": value, "body": "‹1 chars›"}
+
+
+@pytest.mark.parametrize("key", ["content", "old_string", "new_string", "new_source", "text", "body", "data",
+                                 "new_text", "old_text", "new_str", "old_str", "lines", "insert",
+                                 "replacement", "newText", "oldStr", "new-string", "Content", "patch", "diff"])
+def test_a_key_that_names_content(key):
+    assert _shown("mcp__x__y", {"path": FILE, key: "x = 1"}) == {"path": FILE, key: "‹5 chars›"}
+
+
+@pytest.mark.parametrize("key", ["patch", "diff"])
+def test_a_patch_is_file_content_without_a_path(key):
+    assert _shown("mcp__x__y", {key: "-a +b"}) == {key: "‹5 chars›"}
+    assert _shown("mcp__x__y", {key: 3, "minor": 1}) == {key: 3, "minor": 1}  # a version's
+
+
+def test_nested_objects_and_arrays():
+    """RT-6.13 step 2: a path and content in different branches, an array added up."""
+    assert _shown("mcp__x__y", {"where": {"filename": FILE}, "ops": [
+        {"op": "add", "edits": [{"oldText": "a", "newText": "bb", "note": "c", "all": True}]}]}) == {
+        "where": {"filename": FILE}, "ops": [
+            {"op": "add", "edits": [{"oldText": "‹1 chars›", "newText": "‹2 chars›", "note": "‹1 chars›",
+                                     "all": True}]}]}
+    size = sum(map(len, LINES))
+    assert _shown("mcp__x__y", {"path": FILE, "rows": LINES}) == {
+        "path": FILE, "rows": f"‹20 items, {size} chars›"}
+    assert _shown("mcp__x__y", {"path": FILE, "rows": [LINES[:10], LINES[10:]]})["rows"] == [
+        f"‹10 items, {sum(map(len, part))} chars›" for part in (LINES[:10], LINES[10:])]
+    assert _shown("mcp__x__y", {"path": FILE, "rows": [{"t": line} for line in LINES]})["rows"] == [
+        {"t": f"‹{len(line)} chars›"} for line in LINES]
+    assert _shown("mcp__x__y", {"path": FILE, "bytes": [65] * 150})["bytes"] == "‹150 items, 300 chars›"
+    comments = ["// " + line for line in LINES]  # lines that start like a path
+    assert "line 1" not in json.dumps(_shown("mcp__x__y", {"path": FILE, "rows": comments}))
+
+
+def test_long_keys_of_one_size_stay_apart():
+    shown = _shown("mcp__x__y", {"path": FILE, "a" * 201: 1, "b" * 201: 2, "c" * 200: 3})
+    assert shown == {"path": FILE, "‹201 chars›": 1, "‹201 chars›+": 2, "c" * 200: 3}
+
+
+CREDENTIAL_FILES = [
+    ".env", ".env.local", "prod.env", ".envrc", ".netrc", ".npmrc", ".pypirc", ".pgpass", ".my.cnf",
+    ".git-credentials", ".htpasswd", "credentials.json", "secret.yml", "kubeconfig", "prod.tfvars",
+    "terraform.tfstate.backup", "id_rsa", "id_ecdsa_sk", "id_ed25519.pub", "tls.pem", "tls.key", "a.p12", "a.pfx",
+    "a.jks", "a.keystore", "a.kdbx", "a.gpg", "a.asc", "a.creds", "a.nk", "a.seed", ".ssh/config",
+    ".gnupg/x", ".aws/config", ".azure/x", ".kube/config", ".docker/config.json", ".config/gcloud/x",
+    ".config/gh/hosts.yml", "secrets/a.txt"]
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(ws))
+    return ws
+
+
+def test_every_listed_name_and_folder_has_a_case():
+    from fnmatch import fnmatchcase
+    for name in permission.CREDENTIAL_NAMES:
+        assert any(fnmatchcase(f, name) for f in CREDENTIAL_FILES), name
+    for folder in permission.CREDENTIAL_FOLDERS:
+        assert any(f.startswith(folder + "/") for f in CREDENTIAL_FILES), folder
+
+
+@pytest.mark.parametrize("name", CREDENTIAL_FILES)
+def test_a_file_that_usually_holds_credentials(name, workspace):
+    """RT-6.13 step 2: by name or folder, in any case, as written and through a link."""
+    for path in (name, f"/r/{name}", name.upper(), "C:\\r\\" + name.replace("/", "\\"), f"file:///r/{name}"):
+        assert permission.credential_path(path), path
+    target = workspace.parent / "elsewhere" / name
+    target.parent.mkdir(parents=True)
+    target.write_text("x")
+    (workspace / "plain.txt").symlink_to(target)
+    for path in ("plain.txt", "./plain.txt", str(workspace / "plain.txt")):
+        assert permission.credential_path(path), path
+    assert _shown("mcp__x__y", {"path": "plain.txt", "key": "PW", "value": "hunter2", "line": 4711,
+                                "append": True, "tags": ["a", "b"], "opt": None}) == {
+        "path": "plain.txt", "key": "‹2 chars›", "value": "‹7 chars›", "line": "‹4 chars›",
+        "append": True, "tags": "‹2 items, 2 chars›", "opt": None}
+
+
+def test_a_link_to_a_credential_folder_and_the_bus_own_state(workspace):
+    (workspace.parent / ".ssh").mkdir()
+    (workspace / "dir").symlink_to(workspace.parent / ".ssh")
+    assert permission.credential_path("dir/new-file")
+    own = permission.session_file.state_dir()
+    assert permission.credential_path(str(own / "login" / "x")) and permission.credential_path(str(own))
+    assert not permission.credential_path(f"{own}-docs/x")
+
+
+@pytest.mark.parametrize("path", [None, 5, {"a": "b"}, "$HOME/x", "${X}/a", "%APPDATA%/a", "src/*.py", "a?.txt",
+                                  "`x`", "/r/a ⋯ 9 code points elided ⋯ b", "/r/[REDACTED]", "a\x00b",
+                                  "(value unserializable)", "file:///r/%2Eenv", "file://[x/a"])
+def test_a_path_that_cannot_be_read_as_one_is_in_doubt(path):
+    assert permission.credential_path(path)
+
+
+@pytest.mark.parametrize("path", ["", "a.py", "/r/src/environment.py", "~/notes.md", "docs/keys.md",
+                                  "file:///r/a%20b.md", ".config/other/x", "monkey", "config.yml", "notes.txt"])
+def test_a_path_that_is_no_credential_file(path, workspace):
+    """`config.yml` and `notes.txt` may hold a password: on no list, knowingly missed."""
+    assert not permission.credential_path(path)
+
+
+def test_credentials_leave_only_the_paths_and_sizes():
+    args = {"uri": "file:///r/.env", "outputFile": "b.txt", "mode": "append", "value": "hunter2"}
+    assert _shown("mcp__x__y", args) == {
+        "uri": "file:///r/.env", "outputFile": "b.txt", "mode": "‹6 chars›", "value": "‹7 chars›"}
+    assert permission.credential_call("mcp__x__y", args)
+    assert _shown("mcp__x__y", {"path": ["/My Docs/.env"], "v": "x"}) == {
+        "path": ["/My Docs/.env"], "v": "‹1 chars›"}
+    # a path under the wider keys that itself looks like a credential
+    assert _shown("mcp__x__y", {"source": "https://u:hunter2@x.example/a"})["source"] == "‹29 chars›"
+
+
+def test_a_value_that_looks_like_a_credential_hides_every_value():
+    """RT-6.13 step 2: secret_scan's rules for files, with or without a path."""
+    for value in ("password: hunter2", "AKIA" + "A" * 16, "Bearer " + "a1" * 10):
+        assert _shown("mcp__x__y", {"issue": "PROJ-1", "note": value}) == {
+            "issue": "‹6 chars›", "note": f"‹{len(value)} chars›"}
+    commit = "0123456789abcdef0123456789abcdef01234567"  # a long run alone is none
+    assert _shown("mcp__x__y", {"commit": commit}) == {"commit": commit}
+    # a line too long to judge counts beside a path
+    assert _shown("mcp__x__y", {"path": FILE, "x": "語" * 1500, "k": "v"})["k"] == "‹1 chars›"
+
+
+def test_the_file_tools_are_at_least_as_strict():
+    """RT-6.13 step 2: the path whole; short fields as sizes beside credentials or without a path."""
+    assert _shown("NotebookEdit", {"notebook_path": "/r/a.ipynb", "cell_type": "code", "new_source": "x"}) == {
+        "notebook_path": "/r/a.ipynb", "cell_type": "code", "new_source": "‹1 chars›"}
+    path = "/r/" + "a" * 300 + "/.env"
+    assert _shown("Write", {"file_path": path, "content": "A=1", "mode": "x"}) == {
+        "file_path": path, "content": "‹3 chars›", "mode": "‹1 chars›"}
+    assert _shown("Write", {"content": "A=1", "mode": "x"}) == {"content": "‹3 chars›", "mode": "‹1 chars›"}
+
+
+@pytest.mark.parametrize("args", [
+    {"note": "ideas/plan.md", "content": "A=1"},        # a path under an unknown key, not like one
+    {"files": ["src/a.py"], "content": "A=1"},          # so too in an array under a plural key
+    {"title": "Plan", "content": "A=1"},                # a tool that names no path
+    {"path": FILE, "file_text": "A=1"},                 # short, under a key that names no content
+    {"path": FILE, "rows": ["A=1", "B=2"]},             # so too an array that is short in all
+    {"path": FILE, "vars": {f"K{n}": "v" * 20 for n in range(20)}},  # an object is not added up
+    {"password": "hunter2"},                            # only values are judged, not key and value
+    {"path": ".env", "value": "/hunter2"},              # a value that starts like a path passes for one
+])
+def test_what_the_check_knowingly_misses(args):
+    """RT-6.13 step 2 names these: shown whole."""
+    assert _shown("mcp__x__y", args) == args
+
+
+def test_bash_is_never_judged():
+    """RT-6.13 step 2: the command whole, also for a credential file; the rest as before."""
+    args = {"command": "echo KEY=hunter2 > .env; cat ~/.ssh/id_rsa # password: x\n", "path": ".env",
+            "description": "write", "content": "short", "k" * 201: 5}
+    assert _shown("Bash", args) == args
+    assert _shown("Bash", {"command": "ls", "description": "x" * 201})["description"] == "‹201 chars›"
+
+
+def test_a_short_preview_that_does_not_parse_shows_no_file_content():
+    """RT-6.13 step 2: Claude Code before 2.1.211 cuts the preview at 200 characters."""
+    for cut in ('{"filename": "a.txt", "content": "A=hunter2', '{"filename": "a.txt", "lines": ["A=hunter2',
+                '{"filename": "a.txt", "x": "password: hunter2'):
+        assert permission.preview("mcp__x__y", cut) == f"filename: a.txt ‹input not shown: {len(cut)} chars›"
+    env = '{"path": ".env", "value": "hunter2'
+    assert permission.preview("mcp__x__y", env) == f"path: .env ‹input not shown: {len(env)} chars›"
+    comment = '{"issue": "PROJ-1", "body": "It is do'
+    assert permission.preview("mcp__x__y", comment) == comment
+
+
 def test_relay_only_with_someone_to_answer(monkeypatch):
     """RT-6.13 step 1: on by default — off only without a trusted human."""
     for v in ("CB_MM_TRUSTED_HUMAN_USER_IDS", "CB_TRUSTED_HUMANS", "CB_MM_OWNER_USER_ID", "CB_OWNER"):
