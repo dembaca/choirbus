@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, urlsplit
 
-from choirbus import signedobj
+from choirbus import approvallevel, ids, signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
@@ -140,7 +140,8 @@ def _follow_fields(row: Mapping[str, object]) -> dict[str, bool]:
 
 def _approvals_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
     """A `my-agents` row's `approvals` (RT-6.52 step 13), the level of signed approvals the agent's
-    presence states: whole and of the login service's form, else nothing. A key it does not know
+    presence states: whole and of the login service's form, else nothing; only `asks` costs no more
+    than itself, since the level and the number protect a page that is behind. A key it does not know
     is left out. The agent's own word, for display only."""
     said = row.get("approvals")
     if not isinstance(said, dict) or said.get("level") not in signedobj.APPROVAL_LEVELS:
@@ -150,7 +151,16 @@ def _approvals_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
         return {}
     # a record in force has an end and a number; without one the level is `all`
     whole = "iat" in numbers if "until" in numbers else said["level"] == "all"
-    return {"approvals": {"level": said["level"], **numbers}} if whole else {}
+    return {"approvals": {"level": said["level"], **numbers, **_waived_asks(said.get("asks"))}} if whole else {}
+
+
+def _waived_asks(said: object) -> dict[str, object]:
+    """`approvals.asks`, the open asks for which an unsigned approval is enough: at most ASKS_MAX ids of a
+    post on the bus, none twice, else none of them."""
+    if not isinstance(said, list) or not 0 < len(said) <= approvallevel.ASKS_MAX:
+        return {}
+    whole = all(isinstance(i, str) and ids.NATS_POST.fullmatch(i) for i in said) and len(set(said)) == len(said)
+    return {"asks": said} if whole else {}
 
 
 def _is_number(n: object) -> bool:

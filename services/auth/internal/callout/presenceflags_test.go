@@ -1,7 +1,9 @@
 package callout
 
 import (
+	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,11 +59,37 @@ func TestPresenceApprovalsAreReadWhole(t *testing.T) {
 		`{"level":"all","iat":7}`:           {Level: "all", Iat: 7}, // withdrawn, ended or in doubt
 		`{"level":"all","until":9,"iat":7}`: {Level: "all", Until: 9, Iat: 7},
 		`{"level":"none","until":9007199254740991,"iat":9007199254740991}`:        {Level: "none", Until: maxSafeInt, Iat: maxSafeInt},
-		`{"level":"most","until":9,"iat":7,"asks":["n1:home:1"],"later":{"a":1}}`: {Level: "most", Until: 9, Iat: 7}, // a later host
+		`{"level":"most","until":9,"iat":7,"asks":["n1:home:1"],"later":{"a":1}}`: {Level: "most", Until: 9, Iat: 7, Asks: []string{"n1:home:1"}}, // and a later host's key
 	} {
 		said, _ := readApprovals(body, "online", time.Second)
 		if !reflect.DeepEqual(said.Approvals, &want) {
 			t.Errorf("%s: got %+v", body, said.Approvals)
+		}
+	}
+}
+
+// RT-6.52 step 13: the open asks for which an unsigned approval is enough: at most 16 ids of a post on
+// the bus, none twice; a malformed list costs only itself, never the level and the number beside it.
+func TestPresenceAsksCostOnlyThemselves(t *testing.T) {
+	list := func(n int) (ids []string, raw string) {
+		for i := range n { // the longest ids there are
+			ids = append(ids, "n1:"+strings.Repeat("a", 64)+":"+strconv.Itoa(100000000000000000+i))
+		}
+		b, _ := json.Marshal(ids)
+		return ids, string(b)
+	}
+	most, full := list(approvalAsksMax)
+	_, over := list(approvalAsksMax + 1)
+	for asks, want := range map[string][]string{
+		`["n1:home:1","n1:my-home_2:20"]`: {"n1:home:1", "n1:my-home_2:20"}, full: most, `[]`: nil, `null`: nil,
+		over: nil, `["n1:home:1","n1:home:1"]`: nil, `"n1:home:1"`: nil, `{"a":"n1:home:1"}`: nil, `7`: nil, `["n1:home:1",7]`: nil,
+		`["n1:home:1",null]`: nil, `[["n1:home:1"]]`: nil, `[""]`: nil, `["n1:home:0"]`: nil, `["n1:home:01"]`: nil, `["n1:@dm:1"]`: nil,
+		`["n1:Home:1"]`: nil, `["n1:-home:1"]`: nil, `["n1:home:1\n"]`: nil, `[" n1:home:1"]`: nil, `["N1:home:1"]`: nil,
+		`["n1:home:1234567890123456789"]`: nil, `["n1:` + strings.Repeat("a", 65) + `:1"]`: nil, `["abcdefghijklmnopqrstuvwxyz"]`: nil,
+	} {
+		said, ok := readApprovals(`{"level":"host","until":9007199254740991,"iat":9007199254740991,"asks":`+asks+`}`, "online", time.Second)
+		if whole := (directory.AgentApprovals{Level: "host", Until: maxSafeInt, Iat: maxSafeInt, Asks: want}); !ok || !reflect.DeepEqual(said.Approvals, &whole) {
+			t.Errorf("%.90s: got %+v", asks, said.Approvals)
 		}
 	}
 }

@@ -47,6 +47,8 @@ FORM = 1
 LOCK_SEC = 1.0     # how long `current` waits, in its thread, for another session's lock of the entry
 LOCK_POLL_SEC = 0.02
 STATED_SEC = 5.0   # how long a presence waits for `current`; past it the level is stated as `all`
+ASKS_SEC = 1.0     # and for the open asks beside it; past it none is stated
+ASKS_MAX = 16      # the most of them a presence states, the newest
 # What a record this release cannot read must still say in the known form: who signed it and when.
 _SIGNED = {k: signedobj.SCHEMAS[KIND][k] for k in ("signer", "signer_key", "iat")}
 
@@ -66,6 +68,10 @@ class Level:
     until: int = 0
     iat: int = 0
     signed: int = 0
+
+
+# The post ids of the open asks that need no signature at a level, oldest first (waiver.open_asks).
+OpenAsks = Callable[[Level], list[str]]
 
 
 @dataclass(frozen=True)
@@ -387,17 +393,31 @@ def _utc(at: int) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
 
 
-async def stated(now: float | None = None) -> dict[str, Any] | None:
+async def stated(now: float | None = None, open_asks: OpenAsks | None = None) -> dict[str, Any] | None:
     """The presence's `approvals` (RT-6.52 step 13), None on a host without pins: the level that holds,
-    `until` of the record in force and `iat`, the highest number known as signed, in force or not."""
+    `until` of the record in force and `iat`, the highest number known as signed, in force or not; and
+    `asks`, of `open_asks` by this same level, the newest ASKS_MAX that need no signature."""
     if not trust.pinned():
         return None
     try:
         got = await asyncio.wait_for(current(now), STATED_SEC)
     except asyncio.TimeoutError:
         got = Level(signed=_known[1])
+    asks = await _asks(got, open_asks)
     return {"level": got.level, **({"until": got.until} if got.until else {}),
-            **({"iat": got.signed} if got.signed else {})}
+            **({"iat": got.signed} if got.signed else {}), **({"asks": asks} if asks else {})}
+
+
+async def _asks(level: Level, open_asks: OpenAsks | None) -> list[str]:
+    """What `open_asks` names at `level`, read in a thread; none when it fails or takes over ASKS_SEC: a
+    display, never a reason to state no level or to send the presence late. At `all` it is not asked."""
+    if open_asks is None or level.level == ALL:
+        return []
+    try:
+        return (await asyncio.wait_for(asyncio.to_thread(open_asks, level), ASKS_SEC))[-ASKS_MAX:]
+    except Exception as exc:  # noqa: BLE001 — see above; a timeout too
+        log.info("signed approvals: the open asks were not read (%s): not stated", type(exc).__name__)
+        return []
 
 
 # What holds at a level, for bus_info (RT-6.11 step 12): from the level that counts, never the one signed.

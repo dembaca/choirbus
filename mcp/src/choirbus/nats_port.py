@@ -946,6 +946,8 @@ class NatsPort:
         # The unsigned answers this host dropped, for the hint record on
         # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 11); None: no record.
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
+        # The open asks that need no signature at a level, for the presence (RT-6.52 step 13).
+        self.waived_source: Callable[[Any], list[str]] | None = None
         # Plan B piece 6: the server's mention check (text -> text), run with the Mattermost
         # adapter on a post that goes to Mattermost while asks go over NATS (_for_mattermost).
         self.unmention: Callable[[Any, str], Awaitable[str]] | None = None
@@ -1137,6 +1139,7 @@ class NatsPort:
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
                 bus.ask_source = self._asks
                 bus.hint_source = self.hint_source
+                bus.waived_source = self.waived_source
                 bus.on_home_grant = self._on_home_grant  # RT-6.10 step 8
                 bus.on_other_grants = self._on_home_grant
                 await bus.start()

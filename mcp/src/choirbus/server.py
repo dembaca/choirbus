@@ -532,7 +532,14 @@ def wire_nats(port: Any) -> None:
     asks.on_change = port.asks_changed
     port.hint_source = askhint.BOOK.items  # #1265, RT-6.11 step 11
     askhint.BOOK.on_change = port.asks_changed
+    port.waived_source = _waived_asks
     stats.nats_publish = port.publish_stats
+
+
+def _waived_asks(level: approvallevel.Level) -> list[str]:
+    """This session's open asks that need no signature at `level`, for the presence (RT-6.52 step 13)."""
+    me = stats.bot_id()
+    return waiver.open_asks(me, level) if me else []
 
 
 def _open_asks() -> list[natsbus.OpenAsk]:
@@ -3764,6 +3771,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
              card={"context": context, "recommendation": recommendation, "decision": decision,
                    "where": where},
              typed=_typed_dict(typed), pinned=pinned, unsigned=waiver.kept(waived, post.id))
+    waiver.show_soon(client, waived)
     # RT-6.9: coord marks a question to the 👑 (RT-6.25), else it reached a human.
     # forwarded: the server's ask for a question the 👑 left open, which counts already.
     stats.record("ask", id=post.id, **({"coord": 1} if human else {}), **({"forwarded": 1} if forwarded else {}))

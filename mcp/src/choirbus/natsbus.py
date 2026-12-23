@@ -768,7 +768,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     this host's follow record counts for the home's crown holder now; `pinned`: this host holds
     a live pin of its owner's key. Booleans only, no key material and nothing of the record;
     each left out when False, which an older reader and the console read as "no". `approvals`
-    (RT-6.52 step 13): what approvallevel.stated says, left out on a host without pins.
+    (RT-6.52 step 13): what approvallevel.stated says, left out on a host without pins; its
+    `asks` go first when the body would pass PRESENCE_BODY_MAX, the rest of it never.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -797,6 +798,9 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
 
 def _shed_presence(body: dict[str, Any]) -> bytes:
     out = _dumps(body).encode()
+    if len(out) > PRESENCE_BODY_MAX and "approvals" in body:  # RT-6.52 step 13: a hint, before any of the card
+        body["approvals"] = {k: v for k, v in body["approvals"].items() if k != "asks"}
+        out = _dumps(body).encode()
     for key in _CARD_SHED:  # #352: never past the stream's limit, whatever the card holds
         if len(out) <= PRESENCE_BODY_MAX:
             break
@@ -2808,6 +2812,9 @@ class NatsBus:
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
+        # RT-6.52 step 13: the open asks that need no signature at a level, stated in every presence
+        # beside that level, read in a thread; the MCP server sets it, None states none.
+        self.waived_source: Callable[[Any], list[str]] | None = None
         self._presence_soon = asyncio.Event()  # presence_soon: the heartbeat sends now
         self._dm: dict[str, bool] = {}  # agent -> its newest presence states DMs over NATS
         # agent -> its newest presence states that it reads its DM lane (RT-6.36 step 7): a
@@ -3509,8 +3516,7 @@ class NatsBus:
             if soon:
                 await asyncio.sleep(PRESENCE_SOON_SEC)  # a burst of changes sends one a while
 
-    @staticmethod
-    async def _watch_level() -> dict[str, Any] | None:
+    async def _watch_level(self) -> dict[str, Any] | None:
         """RT-6.52 step 12: a new host's entry of the signed approvals starts once the owner's keys are
         known, not when somebody first asks, so a setting signed after that counts at once; and a
         record whose entry was locked as it came is stored now. Returns what the next presence states of
@@ -3518,7 +3524,7 @@ class NatsBus:
         from . import approvallevel  # as in _on_trust_msg
 
         try:
-            return await approvallevel.stated()
+            return await approvallevel.stated(open_asks=self.waived_source)
         except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
             log.info("nats bus: the level of signed approvals was not read (%s): not stated", type(exc).__name__)
             return None

@@ -5213,6 +5213,8 @@ the host tells them apart.
   the agent is told why.
 - **What the agent sees** is a mark of its own, `signature_waived`, with the approval class, the level and the record's number; such
   an answer is never shown as signed.
+- **The open asks in the presence** (point 11) are at most 16, the newest, by the same judgement as the level beside them; when the
+  presence gets too long they go first. A malformed list costs only itself on the way to the page, never the level or the number.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 

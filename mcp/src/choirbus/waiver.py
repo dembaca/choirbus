@@ -136,6 +136,13 @@ def kept(got: Waiver | None, post_id: str) -> str:
     return f"{got.approval} {got.level} {got.record}" if got and _stands_in(post_id) else ""
 
 
+def show_soon(client: Any, got: Waiver | None) -> None:
+    """The presence that names the ask just posted goes out now, not with the next heartbeat (RT-6.52 step 13)."""
+    port = compose.nats_port_of(client)
+    if got and port is not None:
+        port.presence_soon()
+
+
 def _read(value: str) -> Waiver | None:
     """`kept` back; None for anything that is not exactly its form."""
     got = _KEPT.fullmatch(value)
