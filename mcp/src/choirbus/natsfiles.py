@@ -156,6 +156,11 @@ def unwritten(answer: Any) -> str:
     return NO_REASON if answer.get("post_id") == "" else ""
 
 
+def says_unwritten(result: Mapping[str, Any]) -> bool:
+    """Whether a tool result's `copy` keys tell the agent its post is not in Mattermost."""
+    return "mirror_refused" in result or result.get("mm_post_id") == ""
+
+
 def _unwritten_note(answer: Any) -> dict[str, str]:
     why = unwritten(answer)
     return {"mirror_refused": why, "mirror_note": MIRROR_NOTE} if why else {}

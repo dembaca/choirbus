@@ -149,6 +149,7 @@ from . import (
     natsfiles,
     owners,
     records,
+    refusals,
     release,
     approvals,
     session_file,
@@ -1121,6 +1122,8 @@ class NatsPort:
                 bus.on_person_gap = self._person_gap
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
+                refusals.reports.keyed(key)
+                bus.on_mirror_refused = refusals.reports.report  # RT-6.47 step 13
                 bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
                 bus.card_source = self._card
                 bus.dm_source = self._dm_on  # plan B piece 3: stated in every presence
@@ -2626,6 +2629,8 @@ class NatsPort:
                 "copy_error": str(exc)[:200], "copy_note": "sent, its id is not known: do not post again"}}))
         got = parse_post_id(post.id)
         copy_bus: Any = bus
+        result: dict[str, Any] = {}
+        refusals.reports.hold(post.id)
         try:
             if got is None:
                 raise bridge_requests.RequestError("the post's own copy has no stream sequence")
@@ -2637,6 +2642,8 @@ class NatsPort:
                       "copy_note": natsfiles.NOT_KEPT_NOTE if str(exc) == natsfiles.NOT_KEPT else
                       "the post is on the bus; whether the bridge attached its files "
                       "in Mattermost is not known: do not post again"}
+        finally:
+            refusals.reports.release(post.id, natsfiles.says_unwritten(result))
         return dataclasses.replace(post, raw=MappingProxyType({**post.raw, "file_copy": result}))
 
     async def _reply_mm(self, name: str, message: str, root_id: str, kind: str | None,
@@ -2668,12 +2675,16 @@ class NatsPort:
         got = parse_post_id(post.id)
         if got is None or FILES_PIECE not in bus.bridge_pieces(name):
             return post
+        note: dict[str, str] = {}
+        refusals.reports.hold(post.id)  # the bridge's report waits for what the result says
         try:
             asked: Any = bus  # the real bus; the port's BusLike is its narrower view
             note = await natsfiles.mirror_refusal(asked, name, got[1])
         except Exception as exc:  # noqa: BLE001 - an advisory note: the reply is sent, whatever fails here
             log.debug("nats: the bridge's word on the reply %s was not read: %s", post.id, exc)
             return post
+        finally:
+            refusals.reports.release(post.id, bool(note))
         if not note:
             return post
         return dataclasses.replace(post, raw=MappingProxyType({**post.raw, "file_copy": note}))
