@@ -9,6 +9,7 @@ ports: those are read as text.
 
 from __future__ import annotations
 
+import itertools
 import re
 import subprocess
 from pathlib import Path
@@ -59,52 +60,56 @@ def _braces(text: str, start: int) -> str:
     return text[start:]
 
 
+def _go_options(text: str) -> list[str]:
+    """The bodies of the `server.Options{…}` literals (`natsserver.` too); not the empty
+    ones a function signature shows."""
+    bodies = (_braces(text, m.end()) for m in re.finditer(r"server\.Options\{", text))
+    return [body for body in bodies if body]
+
+
+#: options read from a configuration: it names the host, or the test sets it
+_NAMED = re.compile(r'host: 127\.0\.0\.1|listen: "127\.0\.0\.1:|Host, \w+\.Port = "127\.0\.0\.1"')
+
+
+def _go_wrong(text: str) -> list[str]:
+    """What of one Go test file starts a listener that does not name loopback."""
+    wrong = ["server.Options without Host 127.0.0.1"
+             for body in _go_options(text) if 'Host: "127.0.0.1"' not in body]
+    if "ProcessConfigFile(" in text and not _NAMED.search(text):
+        wrong.append("ProcessConfigFile without 127.0.0.1")
+    confs = re.findall(r'(?m)^\s*(?:listen|host):\s*"?([^\s",}]+)', text)
+    wrong += [f"a configuration listens on {v}" for v in confs if not v.startswith("127.0.0.1")]
+    direct = re.findall(r'net\.Listen(?:TCP)?\("tcp\d?",\s*"([^"]*)"', text)
+    wrong += [f"net.Listen on {v!r}" for v in direct if not v.startswith(("127.0.0.1:", "[::1]:"))]
+    return wrong
+
+
 def test_the_go_tests_servers_name_loopback() -> None:
-    options = re.compile(r"server\.Options\{")
-    wrong, seen = [], 0
-    for f in _tracked("*_test.go"):
-        text = f.read_text()
-        for m in options.finditer(text):
-            body = _braces(text, m.end())
-            if not body:
-                continue
-            seen += 1
-            if 'Host: "127.0.0.1"' not in body:
-                wrong.append(f"{_rel(f)}: server.Options without Host 127.0.0.1")
-        # options read from a configuration: it names the host, or the test sets it
-        if "ProcessConfigFile(" in text and not re.search(
-                r'(host: 127\.0\.0\.1|listen: "127\.0\.0\.1:|Host, \w+\.Port = "127\.0\.0\.1")', text):
-            wrong.append(f"{_rel(f)}: ProcessConfigFile without 127.0.0.1")
-        for value in re.findall(r'(?m)^\s*(?:listen|host):\s*"?([^\s",}]+)', text):
-            if not value.startswith("127.0.0.1"):
-                wrong.append(f"{_rel(f)}: a configuration listens on {value}")
-        for value in re.findall(r'net\.Listen(?:TCP)?\("tcp\d?",\s*"([^"]*)"', text):
-            if not value.startswith(("127.0.0.1:", "[::1]:")):
-                wrong.append(f"{_rel(f)}: net.Listen on {value!r}")
-    assert seen > 20
+    texts = {_rel(f): f.read_text() for f in _tracked("*_test.go")}
+    assert sum(len(_go_options(t)) for t in texts.values()) > 20
+    wrong = [f"{name}: {what}" for name, text in texts.items() for what in _go_wrong(text)]
     assert not wrong, wrong
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _entries(key: str, below: list[str]) -> list[str]:
+    """One `ports:` list: an inline value as it is (refused unless loopback), else the items."""
+    inline = key.partition(":")[2].strip()
+    if inline:
+        return [inline]
+    items = itertools.takewhile(lambda line: _indent(line) > _indent(key), below)
+    return [line.strip()[2:].strip().strip("\"'") for line in items if line.strip().startswith("- ")]
 
 
 def _published(compose: str) -> list[str]:
     """The entries of every `ports:` list of a compose file."""
-    found: list[str] = []
-    indent = None
-    for line in compose.splitlines():
-        body = line.split(" #")[0].rstrip()
-        if not body.strip() or body.lstrip().startswith("#"):
-            continue
-        depth = len(body) - len(body.lstrip())
-        if indent is not None and depth > indent and body.lstrip().startswith("- "):
-            found.append(body.lstrip()[2:].strip().strip("\"'"))
-            continue
-        indent = None
-        key, _, rest = body.strip().partition(":")
-        if key == "ports":
-            if rest.strip():
-                found.append(rest.strip())  # an inline list: refused below unless loopback
-            else:
-                indent = depth
-    return found
+    bare = (line.split(" #")[0].rstrip() for line in compose.splitlines())
+    lines = [line for line in bare if line.strip() and not line.lstrip().startswith("#")]
+    return [entry for i, line in enumerate(lines) if line.strip().startswith("ports:")
+            for entry in _entries(line, lines[i + 1:])]
 
 
 def test_compose_publishes_on_loopback_only() -> None:
