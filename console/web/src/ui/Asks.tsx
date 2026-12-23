@@ -181,7 +181,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   onPrefs = () => {}, onFollow }: {
   api: ConsoleApi
   /** Open a home's follow form on the Manage page (RT-6.54 step 9); without it no ask offers
-   * "Yes, and follow here". */
+   * "Yes, and accept tasks from <owner> here". */
   onFollow?: (home: string) => void
   /** The grouping and the folded groups, remembered per person (#800). */
   prefs?: Prefs
@@ -799,7 +799,7 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
 /** What the answer buttons show for a state (AnswerHere keeps the state). */
 export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, onPick, onSend, onCancel }: {
   answers: readonly string[]
-  /** "Yes, and follow <owner> here" (RT-6.54 step 9): the offer, and whether it is what was picked. */
+  /** "Yes, and accept tasks from <owner> here" (RT-6.54 step 9): the offer, and whether it is what was picked. */
   follow?: { offer: FollowOffer; picked: boolean }
   state: AnswerState
   buttons?: { current: (HTMLButtonElement | null)[] }
@@ -829,7 +829,7 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
       {follow && (
         <div className="asks__answers asks__answers--stack">
           <button type="button" disabled={busy || sent} aria-pressed={following} onClick={() => onPick(0, true)}>
-            <span>Yes, and follow {follow.offer.owner} here</span>
+            <span>Yes, and accept tasks from {follow.offer.owner} here</span>
           </button>
         </div>
       )}
@@ -837,9 +837,9 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
         <div className="asks__confirm" role="group" aria-label="Send the answer">
           <p className="small">
             Send “{answers[picked]}”?
-            {following && follow && <> Then the Manage page opens the form to follow {follow.offer.owner}'s crown
-              in {follow.offer.home}: this answer counts for this one ask, and your agents follow only once you
-              save that form with your passkey.</>}
+            {following && follow && <> Then the Manage page opens the form to accept tasks from {follow.offer.owner}'s
+              coordinator in {follow.offer.home}: this answer counts for this one ask, and your agents accept them
+              only once you save that form with your passkey.</>}
           </p>
           <button type="button" disabled={busy} ref={(el) => { if (sendButton) sendButton.current = el }}
             onKeyDown={holdKeyRepeat} onClick={() => onSend(picked)}>Send</button>

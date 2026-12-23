@@ -231,7 +231,7 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
   /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
   agents?: readonly MyAgent[] | null
-  /** The home whose form is open from the start (RT-6.54 step 9: "Yes, and follow here"). */
+  /** The home whose form is open from the start (RT-6.54 step 9: "Yes, and accept tasks from <owner> here"). */
   open?: string
   /** Opens the "Add an agent" drawer with this home (RT-6.50 step 11). */
   onAddAgent?: (home: string) => void

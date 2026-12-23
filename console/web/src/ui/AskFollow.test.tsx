@@ -13,7 +13,7 @@ const offers = (saved: Record<string, SavedFollow> = {}, onFollow = vi.fn()): Fo
   ({ member: [HOME], names: { "sub-alice": "alice" }, saved, mine: new Set(["agent-a"]), onFollow })
 const noop = () => {}
 
-describe("RT-6.54 step 9: an ask's \"Yes, and follow here\"", () => {
+describe("RT-6.54 step 9: an ask's \"Yes, and accept tasks from <owner> here\"", () => {
   it("is offered for the person's own yes-or-no ask in a home of another person she does not follow", () => {
     const o = offerFor(ASK, ["yes", "no"], offers(), NOW)
     expect(o).toMatchObject({ home: "projekt-x", owner: "alice" })
@@ -59,12 +59,12 @@ describe("RT-6.54 step 9: an ask's \"Yes, and follow here\"", () => {
     const offer = { home: "projekt-x", owner: "alice", go: noop }
     const idle = renderToStaticMarkup(<AnswerView answers={["yes", "no"]} state={ANSWER_START}
       follow={{ offer, picked: false }} onPick={noop} onSend={noop} onCancel={noop} />)
-    expect(idle).toContain("Yes, and follow alice here")
+    expect(idle).toContain("Yes, and accept tasks from alice here")
     expect(idle).not.toContain("with your passkey")
     const picked = answerStep(ANSWER_START, { type: "pick", at: 0 })
     const html = renderToStaticMarkup(<AnswerView answers={["yes", "no"]} state={picked}
       follow={{ offer, picked: true }} onPick={noop} onSend={noop} onCancel={noop} />)
-    for (const t of ["Send “yes”?", "to follow alice", "in projekt-x", "counts for this one ask",
+    for (const t of ["Send “yes”?", "to accept tasks from alice", "in projekt-x", "counts for this one ask",
       "only once you", "with your passkey"]) expect(html.replace(/\s+/g, " ")).toContain(t)
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1)              // the third button, not the plain yes
     // the plain yes picked: the offer stays a button, the confirm says nothing of a follow
@@ -73,7 +73,7 @@ describe("RT-6.54 step 9: an ask's \"Yes, and follow here\"", () => {
     expect(plain).not.toContain("with your passkey")
     // without an offer the view is as before
     expect(renderToStaticMarkup(<AnswerView answers={["yes", "no"]} state={ANSWER_START}
-      onPick={noop} onSend={noop} onCancel={noop} />)).not.toContain("follow")
+      onPick={noop} onSend={noop} onCancel={noop} />)).not.toContain("accept tasks from")
   })
 })
 
