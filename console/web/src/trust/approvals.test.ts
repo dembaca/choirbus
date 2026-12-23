@@ -10,7 +10,8 @@ import {
   approvalObject, certificateEnvelope, effectApprovalEnvelope, hostApprovalEnvelope, makeSessionKey, sessionKeyId,
   type ApprovalIn,
 } from "./approvals"
-import { canonical, loads, unb64u, type Bytes, type Json } from "./signedobj"
+import { canonical, fromHex, loads, SignedObjectError, unb64u, verifyAssertion, type Bytes, type Json } from "./signedobj"
+import { promptDigest, splitPrompt, verdictObject } from "./verdict"
 
 const ASK: ApprovalIn = {
   ask: "n1:home:77", agent: "nats-ann-abc", card: "a".repeat(64), class: "effect", action: "run", object: "make test", scope: "repo",
@@ -64,8 +65,13 @@ describe("RT-6.11 the console's signed approvals (ADR-022)", () => {
 // judges each with the host's approvals.verify): the page's objects are the same bytes.
 type VectorCase = { why: string; rule: string; envelope: string
   facts: { id: string; agent: string; home: string; card: string; cls: "effect" | "host"; action: string; object: string; scope: string } }
-const PART = (JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/signed-approval.json", import.meta.url)), "utf8")) as {
-  approvals: { pins: { anchor: string; rp_id: string }; cases: VectorCase[] } }).approvals
+type DigestCase = { why: string; rule: string; salt: string; data: string; call_size: number; digest?: string }
+type Verdicts = { pins: { anchor: string; rp_id: string; origin: string; keys: { cred: string; pub: string; alg: string }[] }
+  prompt: { home: string; agent: string; request: string; tool: string; salt: string; data: string; call_size: number; digest: string }
+  cases: { why: string; rule: string; envelope: string }[] }
+const VECTORS = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/signed-approval.json", import.meta.url)), "utf8")) as {
+  approvals: { pins: { anchor: string; rp_id: string }; cases: VectorCase[] }; prompt_digests: { cases: DigestCase[] }; verdicts: Verdicts }
+const PART = VECTORS.approvals
 
 describe("RT-6.56 the page's signed approvals are the bytes the host checks (shared vectors)", () => {
   const passing = PART.cases.filter((c) => c.rule === "ok")
@@ -92,5 +98,55 @@ describe("RT-6.56 the page's signed approvals are the bytes the host checks (sha
       rp: PART.pins.rp_id, now: Number(cert.iat) }))
     expect(Object.keys(mine).sort()).toEqual(Object.keys(cert).sort())
     expect({ ...mine, pub: "", nonce: "" }).toEqual({ ...cert, pub: "", nonce: "" })
+  })
+})
+
+describe("ADR-022, amendment of 2026-12-23: a permission prompt's digest and the signed verdict (shared vectors)", () => {
+  const ruleOf = async (run: () => Promise<unknown>): Promise<string> => {
+    try {
+      await run()
+    } catch (e) {
+      if (e instanceof SignedObjectError) return e.rule
+      throw e
+    }
+    return "ok"
+  }
+
+  it.each(VECTORS.prompt_digests.cases.map((c) => [c.why, c] as const))("%s", async (_why, c) => {
+    let got: string | undefined
+    const rule = await ruleOf(async () => {
+      const [call, description] = splitPrompt(unb64u(c.data), c.call_size)
+      got = await promptDigest(unb64u(c.salt), call, description)
+    })
+    expect([rule, got]).toEqual([c.rule, c.digest])
+  })
+
+  it("no digest over 4096 bytes, nor for a text with an unpaired surrogate, nor for a border that is no whole number", async () => {
+    const salt = fromHex("00".repeat(16))
+    const half = "\u00e9".repeat(1024)
+    expect(await ruleOf(() => promptDigest(salt, half, half))).toBe("ok")
+    expect(await ruleOf(() => promptDigest(salt, half, `${half}x`))).toBe("size")
+    expect(await ruleOf(() => promptDigest(salt, "ls \ud800", ""))).toBe("encoding")
+    expect(await ruleOf(() => promptDigest(salt, "", "\udc00x"))).toBe("encoding")
+    for (const size of [0.5, NaN, -1, 3]) expect(await ruleOf(async () => splitPrompt(unb64u("YWI"), size)), String(size)).toBe("call-size")
+  })
+
+  it("the page builds the verdict the host takes, byte for byte, and the passkey signed those bytes", async () => {
+    const { pins, prompt, cases } = VECTORS.verdicts
+    const good = cases.filter((c) => c.rule === "ok")
+    expect(good).toHaveLength(1)
+    const env = loads(unb64u(good[0].envelope)) as { object: string; proofs: { assertion: Record<string, string> } }
+    const raw = unb64u(env.object)
+    const stored = loads(raw) as Record<string, Json>
+    const [call, description] = splitPrompt(unb64u(prompt.data), prompt.call_size)
+    const built = await verdictObject({ home: prompt.home, agent: prompt.agent, request: prompt.request, tool: prompt.tool,
+      salt: unb64u(prompt.salt), call, description, anchor: pins.anchor, key: String(stored.key), now: Number(stored.iat) })
+    expect(built.digest).toBe(prompt.digest)
+    expect(unb64u(built.nonce)).toHaveLength(16)
+    expect(canonical({ ...built, nonce: stored.nonce ?? "" })).toEqual(raw)
+    const key = pins.keys.find((k) => k.cred === built.key)
+    const a = env.proofs.assertion
+    await verifyAssertion({ public: unb64u(key?.pub), alg: key?.alg ?? "", authenticatorData: unb64u(a.authenticator_data),
+      clientDataJSON: unb64u(a.client_data_json), signature: unb64u(a.signature), challengeBytes: raw, rpId: pins.rp_id, origin: pins.origin })
   })
 })
