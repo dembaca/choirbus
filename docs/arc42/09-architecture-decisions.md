@@ -9298,8 +9298,9 @@ narrower than `view-users` reads a group's members.
    who is also in `Members` keeps the home.
 10. **Leaving the Mattermost channel:** for now the bridge removes nobody, as under ADR-016. A person who left
     the group, or was removed from the members, keeps reading the channel's mirror until someone removes them
-    by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) names them as no
-    longer members, so the owner sees it. Removing the bridge's own group additions is a later decision of its
+    by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) is to name them as no
+    longer members, so the owner sees it; not built yet (#1429): today the report names only who is missing
+    from the channel (`Added`, `Missing`). Removing the bridge's own group additions is a later decision of its
     own: it needs the bridge to note whom it added through which group, and to never remove on a failed or
     empty read.
 11. **The groups are a record of their own, `homegroups.<home>`**, in `KV_BUS_DIRECTORY`: the home's name, its
