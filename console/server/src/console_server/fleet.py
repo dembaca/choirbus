@@ -955,7 +955,7 @@ class Fleet:
         fresh attestation states, when that names `anchor` as its OWNER (a trusted person answers
         no prompt); else ""."""
         att = self._fresh_attestation(agent)
-        if att is None or not anchor or anchor == natsbus.NO_OWNER or anchor != owner_token(att.owner_anchor):
+        if att is None or agent not in self.own(anchor):
             return ""
         return att.home or ""
 

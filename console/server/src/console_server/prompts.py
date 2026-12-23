@@ -193,25 +193,41 @@ def _check_closed(obj: Mapping[str, Any]) -> None:
     _need(_int(obj["closed"]), "the closing time")
 
 
-def decode_text(subject: str, data: bytes) -> tuple[tuple[str, str, str, int], dict[str, Any]]:
-    """((owner token, agent, request id, part), the message) of one delivery, or Refused."""
+def _text_key(subject: str) -> tuple[str, str, str, int]:
     m = _TEXT_SUBJECT.fullmatch(subject)
-    if m is None or not natsbus.owner_of_token(m[1]) or not natsbus.agent_ok(m[2]):
-        raise Refused("not a prompt message's subject")
-    part = int(m[4])
+    _need(m, "not a prompt message's subject")
+    assert m is not None
+    _need(natsbus.owner_of_token(m[1]), "the subject's owner")
+    _need(natsbus.agent_ok(m[2]), "the subject's agent")
+    return m[1], m[2], m[3], int(m[4])
+
+
+def _object(data: bytes) -> dict[str, Any]:
+    """The message as an object of v 1 and a known kind, read strictly."""
     try:
         obj = signedobj.loads(data, MESSAGE_MAX)
     except signedobj.SignedObjectError as exc:
         raise Refused(f"not strict JSON ({exc.rule})") from None
-    _need(isinstance(obj, dict) and type(obj.get("v")) is int and obj["v"] == 1, "not an object of v 1")
+    _need(isinstance(obj, dict), "not an object")
+    _need(type(obj.get("v")) is int and obj["v"] == 1, "not v 1")
     _need(obj.get("kind") in ("text", "closed"), "the kind")
+    return dict(obj)
+
+
+def _check_times(obj: Mapping[str, Any]) -> None:
+    _need(_int(obj["iat"]) and _int(obj["exp"]), "a time is no number")
+    _need(obj["iat"] < obj["exp"] <= obj["iat"] + LIFE_SEC, "the times")
+
+
+def decode_text(subject: str, data: bytes) -> tuple[tuple[str, str, str, int], dict[str, Any]]:
+    """((owner token, agent, request id, part), the message) of one delivery, or Refused."""
+    key, obj = _text_key(subject), _object(data)
     if obj["kind"] == "text":
-        _check_text(obj, part)
+        _check_text(obj, key[3])
     else:
         _check_closed(obj)
-    _need(_int(obj["iat"]) and _int(obj["exp"]) and obj["iat"] < obj["exp"] <= obj["iat"] + LIFE_SEC,
-          "the times")
-    return (m[1], m[2], m[3], part), obj
+    _check_times(obj)
+    return key, obj
 
 
 @dataclass(frozen=True)
@@ -244,22 +260,39 @@ def _shared(parts: list[dict[str, Any]], key: str) -> Any:
     return values.pop() if len(values) == 1 else None
 
 
+def _agree(parts: list[dict[str, Any]]) -> bool:
+    """Whether these are all parts of one prompt."""
+    return len(parts) == parts[0]["parts"] and len({tuple(p.get(k) for k in _SAME) for p in parts}) == 1
+
+
+def _split(parts: list[dict[str, Any]]) -> tuple[str, str] | None:
+    """(call, description) of the parts' bytes, None where either is no whole UTF-8."""
+    try:
+        return signedobj.split_prompt(
+            b"".join(signedobj.unb64u(p["data"]) for p in parts), parts[0]["call_size"])
+    except signedobj.SignedObjectError:
+        return None
+
+
 def _join_texts(parts: list[dict[str, Any]]) -> Joined:
     """The text messages of one prompt, in the order of their parts."""
     first = parts[0]
     known: dict[str, Any] = {"tool": _shared(parts, "tool"), "allow": _shared(parts, "allow"),
                              "asked": first["asked"], "salts": frozenset(p["salt"] for p in parts)}
-    if len(parts) != first["parts"] or len({tuple(p.get(k) for k in _SAME) for p in parts}) != 1:
+    if not _agree(parts):
         return Joined("cut", **known)
     if not first["size"]:
         return Joined("withheld", **known)
-    try:
-        call, description = signedobj.split_prompt(
-            b"".join(signedobj.unb64u(p["data"]) for p in parts), first["call_size"])
-    except signedobj.SignedObjectError:
+    texts = _split(parts)
+    if texts is None:
         return Joined("cut", **known)
-    return Joined("whole", salt=first["salt"], call=call, description=description,
+    return Joined("whole", salt=first["salt"], call=texts[0], description=texts[1],
                   last=next((p["last"] for p in parts if "last" in p), None), **known)
+
+
+def _counts(held: tuple[int, float, dict[str, Any]], now: float) -> bool:
+    """A held message still counts: exp ahead, and stored at most LIFE_SEC ago."""
+    return held[2]["exp"] > now and now - held[1] <= LIFE_SEC
 
 
 class PromptBook:
@@ -285,19 +318,22 @@ class PromptBook:
             if "~" in subject.rsplit(".", 1)[-1]:
                 key, message = decode_text(subject, data)
                 return self._take_text(key, message, ack.stream_seq, ack.time)
-            token, agent, rec = decode_record(subject, data)
+            return self._take_record(*decode_record(subject, data), ack.stream_seq, ack.time)
         except Refused as exc:
             self.refused += 1
             if self.count is not None:
                 self.count()
             log.warning("console: a prompt record dropped: %s", exc)
             return False
+
+    def _take_record(self, token: str, agent: str, rec: dict[str, Any],
+                     seq: int, stored: float) -> bool:
         old = self._records.get((token, agent))
-        if old is not None and old[0] >= ack.stream_seq:
+        if old is not None and old[0] >= seq:
             return False
-        if len(self._records) >= RECORDS_MAX and (token, agent) not in self._records:
+        if len(self._records) >= RECORDS_MAX and old is None:
             return False
-        self._records[(token, agent)] = (ack.stream_seq, ack.time, rec)
+        self._records[(token, agent)] = (seq, stored, rec)
         return True
 
     def _take_text(self, key: tuple[str, str, str, int], obj: dict[str, Any],
@@ -326,7 +362,7 @@ class PromptBook:
         out = []
         for part in (1, 2):
             held = self._texts.get((*key, part))
-            if held is not None and held[2]["exp"] > now and now - held[1] <= LIFE_SEC:
+            if held is not None and _counts(held, now):
                 out.append((held[0], held[2]))
         return out
 

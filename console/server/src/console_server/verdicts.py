@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -77,13 +78,37 @@ def prompt_ref(salt: str) -> str:
 
 
 def _is_proof(value: Any) -> bool:
-    if not isinstance(value, str) or not value or len(value) > PROOF_CHARS_MAX:
+    if not isinstance(value, str):
+        return False
+    if not 0 < len(value) <= PROOF_CHARS_MAX:
         return False
     try:
         signedobj.unb64u(value)
     except signedobj.SignedObjectError:
         return False
     return True
+
+
+def _is_agent(value: Any) -> bool:
+    return isinstance(value, str) and natsbus.agent_ok(value)
+
+
+def _is_request(value: Any) -> bool:
+    return isinstance(value, str) and _REQUEST.fullmatch(value) is not None
+
+
+def _is_ref(value: Any) -> bool:
+    return isinstance(value, str) and _HEX64.fullmatch(value) is not None
+
+
+# each key's form, and what a body that breaks it is told
+_FORMS: dict[str, tuple[Callable[[Any], bool], str]] = {
+    "agent": (_is_agent, "agent: an agent's name"),
+    "request": (_is_request, "request: the prompt's five letters"),
+    "behavior": (BEHAVIORS.__contains__, "behavior: allow or deny"),
+    "proof": (_is_proof, "proof: base64url of a signed envelope, within its bound"),
+    "prompt_ref": (_is_ref, "prompt_ref: 64 lower-case hex"),
+}
 
 
 def _object(raw: bytes) -> dict[str, Any]:
@@ -102,25 +127,19 @@ def _object(raw: bytes) -> dict[str, Any]:
 def _check_proof(doc: dict[str, Any]) -> None:
     """A yes has a proof, a no has none (``null`` is a matter of form, ``_check_forms``)."""
     behavior = doc.get("behavior")
-    if (behavior == "allow" and "proof" not in doc) or (behavior == "deny" and doc.get("proof") is not None):
+    missing = behavior == "allow" and "proof" not in doc
+    surplus = behavior == "deny" and doc.get("proof") is not None
+    if missing or surplus:
         raise Proof("an allow takes a proof, a deny none")
 
 
 def _check_forms(doc: dict[str, Any]) -> None:
     if not _KEYS <= set(doc) <= _KEYS | _MORE:
         raise BadRequest("the body takes agent, request, behavior, and proof or prompt_ref")
-    agent, request = doc["agent"], doc["request"]
-    if not isinstance(agent, str) or not natsbus.agent_ok(agent):
-        raise BadRequest("agent: an agent's name")
-    if not isinstance(request, str) or not _REQUEST.fullmatch(request):
-        raise BadRequest("request: the prompt's five letters")
-    if doc["behavior"] not in BEHAVIORS:
-        raise BadRequest("behavior: allow or deny")
-    if "proof" in doc and not _is_proof(doc["proof"]):
-        raise BadRequest("proof: base64url of a signed envelope, within its bound")
-    ref = doc.get("prompt_ref")
-    if "prompt_ref" in doc and not (isinstance(ref, str) and _HEX64.fullmatch(ref)):
-        raise BadRequest("prompt_ref: 64 lower-case hex")
+    for key, value in doc.items():
+        fits, why = _FORMS[key]
+        if not fits(value):
+            raise BadRequest(why)
     if (doc["behavior"] == "allow") == ("prompt_ref" in doc):
         raise BadRequest("prompt_ref: a deny names its prompt, an allow takes none")
 

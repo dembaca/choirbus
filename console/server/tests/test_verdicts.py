@@ -7,6 +7,7 @@ import json
 import logging
 import subprocess
 import types
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -34,12 +35,11 @@ def ack(seq: int, at: float = NOW) -> str:
     return f"$JS.ACK.PROMPTS.{CONSUMER}.1.{seq}.{seq}.{int(at * 1e9)}.0"
 
 
-def texts(call: str = CALL, says: str = SAYS, *, allow: str = "signed", salt: str = SALT,
-          **more: Any) -> list[dict[str, Any]]:
+def texts(call: str = CALL, says: str = SAYS, **more: Any) -> list[dict[str, Any]]:
     """The bridge's message or two messages for one prompt."""
     data = (call + says).encode()
-    head = {"v": 1, "kind": "text", "parts": 1 if len(data) <= 2048 else 2, "salt": salt,
-            "tool": "Bash", "allow": allow, "asked": int(NOW) - 60, "size": len(data),
+    head = {"v": 1, "kind": "text", "parts": 1 if len(data) <= 2048 else 2, "salt": SALT,
+            "tool": "Bash", "allow": "signed", "asked": int(NOW) - 60, "size": len(data),
             "call_size": len(call.encode()), "iat": int(NOW), "exp": int(NOW) + 1800, **more}
     return [{**head, "data": signedobj.b64u(data[i:i + 2048])} for i in range(0, max(len(data), 1), 2048)]
 
@@ -82,12 +82,12 @@ class Verdicts(Reader):
         self.state, self.name, self.credential_exp = "reading", "dion", 0
         self.bodies: list[tuple[str, bytes]] = []
 
-    async def answer_verdict(self, req: verdicts.Request) -> str:
+    async def send_answer(self, home: str, body: Callable[[], bytes], what: str) -> str:
         if self.refused:
             return "refused"
         if not self.ok:
             return "unavailable"
-        self.bodies.append((req.home, verdicts.body(req)))
+        self.bodies.append((home, body()))
         if self.on_send is not None:
             self.on_send()
         return "sent"
@@ -197,7 +197,7 @@ def test_the_text_is_passed_on_unchanged() -> None:
     assert (row["call"], row["description"]) == ('{"command":"a‮\\u0007\t"}', "x‮\x07")
 
 
-@pytest.mark.parametrize("messages, want", [
+@pytest.mark.parametrize("case", [
     (texts("{" + '"a":"' + "x" * 2100 + '"}')[:1], {"state": "open", "call": None, "salt": None}),   # cut
     (texts("", "", allow="plain"), {"state": "open", "call": None, "allow": "plain"}),             # no text
     (texts(allow="plain"), {"state": "open", "call": CALL, "allow": "plain"}),
@@ -206,8 +206,8 @@ def test_the_text_is_passed_on_unchanged() -> None:
     ([closed("lapsed")], {"state": "closed", "outcome": "lapsed", "closed": int(NOW), "call": None}),
     ([closed(None)], {"state": "closed", "outcome": None, "tool": None}),
 ], ids=["cut", "withheld", "plain", "terminal", "empty-call", "closed", "closed-without-outcome"])
-async def test_a_row_without_a_button_and_its_refusal(console, monkeypatch, quick,  # noqa: F811
-                                                      messages, want) -> None:
+async def test_a_row_without_a_button_and_its_refusal(console, monkeypatch, case) -> None:  # noqa: F811
+    messages, want = case
     view, reader, bridge = setup()
     monkeypatch.setattr(console, "_view", lambda token: view)
     bridge.record(RID)
@@ -284,8 +284,9 @@ BAD = [
 ]
 
 
-@pytest.mark.parametrize("why, body, status, state", BAD, ids=[c[0] for c in BAD])
-async def test_a_bad_post(console, monkeypatch, why, body, status, state) -> None:  # noqa: F811
+@pytest.mark.parametrize("case", BAD, ids=[c[0] for c in BAD])
+async def test_a_bad_post(console, monkeypatch, case) -> None:  # noqa: F811
+    _why, body, status, state = case
     view, reader, bridge = setup()
     monkeypatch.setattr(console, "_view", lambda token: view)
     bridge.text(*texts())

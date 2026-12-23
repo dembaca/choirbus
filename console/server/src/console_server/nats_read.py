@@ -51,7 +51,6 @@ import ssl
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from typing import Any, NamedTuple, Protocol, TypeVar
 from urllib.parse import urlsplit
 
@@ -65,7 +64,7 @@ from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, prompts, trustsend, verdicts
+from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet
@@ -129,11 +128,6 @@ _PUB_DENIED = re.compile(r'permissions violation for publish to "([^"]*)"')
 # .askcards and .prompts unless the login service made the login's consumer (RT-6.46 step 4,
 # #667, RT-6.43), which it does not without the stream or an anchor (#1109)
 _OPTIONAL_DENIED = re.compile(r'permissions violation for subscription to "deliver\.person\.[^."]+\.(goals|askcards|prompts)"')
-
-
-def _names(req: verdicts.Request, salts: frozenset[str]) -> bool:
-    """A no's ``prompt_ref`` names one of the prompts held under its id; an allow has none."""
-    return not req.prompt_ref or not salts or req.prompt_ref in {verdicts.prompt_ref(s) for s in salts}
 
 
 class Ended(Exception):
@@ -587,35 +581,9 @@ class View:
         anchor = self.anchor()
         return anchor if anchor and anchor != NO_OWNER else ""
 
-    def _takes_verdicts(self, agent: str) -> str:
-        """"" when `agent` takes a signed verdict now, else why not (#1380)."""
-        if self.fleet.state_of(agent) == "offline":
-            return "agent_gone"
-        if not answers.release_verdicts(self.fleet.release_of(agent)):
-            return "agent_release"
-        return ""
-
     def verdict_check(self, req: verdicts.Request) -> tuple[str, verdicts.Request | None]:
-        """Whether this login may send `req` now (#1380), from this session's own reading: ("ok",
-        the request with its agent's attested home), or a refusal: `unknown` (no open prompt with
-        this id of an agent of this person, or a no that names another prompt), `not_offered` (the
-        text is not whole, the call is `{}`, or the host offers no signed answer), `agent_gone`,
-        `agent_release` or `unavailable` (no home attested: where to send cannot be told)."""
-        token, now = self._prompt_token(), self.fleet.server_now
-        if not token or req.agent not in self.fleet.own(token):
-            return "unknown", None
-        text = self.prompt_book.joined(token, req.agent, req.request, now)
-        if text is None:
-            listed = self.prompt_book.of(token, now).get(req.agent, {}).get("prompts", [])
-            open_ = any(p["id"] == req.request and p["state"] == "open" for p in listed)
-            return ("not_offered" if open_ else "unknown"), None
-        if text.state == "closed" or not _names(req, text.salts):
-            return "unknown", None
-        if not text.signable:
-            return "not_offered", None
-        home = self.fleet.verdict_home(req.agent, token)
-        why = self._takes_verdicts(req.agent) or ("" if home else "unavailable")
-        return (why, None) if why else ("ok", replace(req, home=home))
+        """``prompt_answer.check`` over this session's own reading (#1380)."""
+        return prompt_answer.check(self.fleet, self.prompt_book, self._prompt_token(), req)
 
     async def answer_prompt(self, req: verdicts.Request, wait: float | None = None
                             ) -> tuple[str, str | None]:
@@ -626,23 +594,13 @@ class View:
         (`unavailable`, None) when nothing reached the bus, as `answer_ask`."""
         wait = answers.CONFIRM_WAIT_SEC if wait is None else wait
         token, before = self._prompt_token(), self.prompt_book.seq
-
-        def shown() -> tuple[str, str | None] | None:
-            now = self.fleet.server_now
-            text = self.prompt_book.joined(token, req.agent, req.request, now)
-            if text is not None and text.state == "closed":
-                return "confirmed", text.outcome
-            if req.behavior == "allow" and self.prompt_book.refused_since(
-                    token, req.agent, req.request, before, now):
-                return "rejected", None
-            return None
-
         if self.reader is None:
             return "unavailable", None
-        out = await self.reader.answer_verdict(req)
+        out = await self.reader.send_answer(req.home, lambda: verdicts.body(req), "the verdict")
         if out != "sent":
             return out, None
-        return await self._until(shown, wait) or ("sent", None)
+        return await self._until(lambda: prompt_answer.outcome(
+            self.prompt_book, token, req, before, self.fleet.server_now), wait) or ("sent", None)
 
     async def trust_send(self, req: trustsend.Request, access: str = "") -> str:
         """Hand a signed object to this login's reader (`PersonReader.trust_send`) or, for a person
@@ -694,7 +652,7 @@ class View:
             self.prompt_book, token=token, now=self.fleet.server_now,
             owner_of=lambda a: token if a in own else "", home_of=self.fleet.home_of,
             name_of=self.fleet.shown_name,
-            offers=lambda a: bool(self.fleet.verdict_home(a, token)) and not self._takes_verdicts(a)),
+            offers=lambda a: prompt_answer.offers(self.fleet, token, a)),
             "state": self.bus()["state"]}
 
     def goals(self, by: str, scope: str) -> dict[str, Any]:
@@ -1333,14 +1291,11 @@ class PersonReader(_Publisher):
         A refused answer goes out once more when an early renewal brings a newer credential
         (#1349, ``early.Trigger.renew_for``): only then, since NATS delivered nothing of a publish it
         refused; after any other outcome the first may have arrived."""
-        return await self._send_answer(req.home, lambda: answers.body(req, name), "the answer")
+        return await self.send_answer(req.home, lambda: answers.body(req, name), "the answer")
 
-    async def answer_verdict(self, req: verdicts.Request) -> str:
-        """Publish a verdict on a permission prompt (#1380) as ``answer`` publishes an answer: the
-        same subject, the same right, the same outcomes."""
-        return await self._send_answer(req.home, lambda: verdicts.body(req), "the verdict")
-
-    async def _send_answer(self, home: str, body: Callable[[], bytes], what: str) -> str:
+    async def send_answer(self, home: str, body: Callable[[], bytes], what: str) -> str:
+        """Publish an answer or a verdict (#1380) on ``<bus>.ans.<home>.<anchor>``, with
+        ``answer``'s outcomes."""
         anchor = self.anchor or ""
         if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
             return "unavailable"

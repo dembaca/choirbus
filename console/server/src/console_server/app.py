@@ -656,17 +656,10 @@ class Console:
         proof on unread: whether an allow counts is the asking host's check. An allow without a
         proof publishes nothing. One INFO line names home, agent, request, behavior and anchor;
         never the proof, the salt, the call or the description."""
-        if not self._same_origin(headers):
-            return self._answer_refused("cross_site", 403)
-        operator = self._answerer(headers)
-        if isinstance(operator, httpd.Response):
-            return operator
-        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
-            return self._answer_refused("media_type", 415)
-        req = self._verdict_request(headers.get(":body", "").encode("latin-1"))
-        if isinstance(req, httpd.Response):
-            return req
-        who = operator.sub or operator.username
+        posted = self._verdict_posted(headers)
+        if isinstance(posted, httpd.Response):
+            return posted
+        who, req = posted
         bounds = self.verdict_bounds[req.behavior]
         repeated = await self._repeated(who, req, bounds)
         if repeated is not None:
@@ -680,6 +673,21 @@ class Console:
         if slot is None:
             return self._answer_refused("rate", 429)
         return await self._send_verdict(view, who, target, bounds, slot)
+
+    def _verdict_posted(self, headers: dict[str, str]
+                        ) -> "tuple[str, verdicts.Request] | httpd.Response":
+        """(who posts, the request) of a verdict POST, or the refusal of the login or the shape."""
+        if not self._same_origin(headers):
+            return self._answer_refused("cross_site", 403)
+        operator = self._answerer(headers)
+        if isinstance(operator, httpd.Response):
+            return operator
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._answer_refused("media_type", 415)
+        req = self._verdict_request(headers.get(":body", "").encode("latin-1"))
+        if isinstance(req, httpd.Response):
+            return req
+        return operator.sub or operator.username, req
 
     async def _send_verdict(self, view: View, who: str, req: verdicts.Request,
                             bounds: answers.Bounds, slot: "asyncio.Future[answers.Result]"
