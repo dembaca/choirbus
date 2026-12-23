@@ -289,3 +289,47 @@ func TestAGroupRecordIsCreatedOnceAndWrittenAtItsRevision(t *testing.T) {
 	}
 	want(t, got.Groups[0].Path == "/Team Blue", "%+v", got)
 }
+
+// slowPeople is a GroupReader that answers only once its context ends: a realm that hangs.
+type slowPeople struct{}
+
+func (slowPeople) GroupMembers(ctx context.Context, _ string) ([]string, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// membersWithin is the bridge's answer under the members request's own 5 s, and how long it took.
+func membersWithin(t *testing.T, s *Store) (HomeMembers, time.Duration) {
+	t.Helper()
+	rctx, cancel := context.WithTimeout(ctx(t), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	got, err := s.MembersOf(rctx, "teamhome", "mattermost")
+	must(t, err)
+	return got, time.Since(start)
+}
+
+// RT-6.61 step 7: a realm that hangs costs the answer only the group read's own deadline, so the
+// direct members reach the bridge well within its 5 s.
+func TestAHangingRealmStillLetsTheDirectMembersThroughInTime(t *testing.T) {
+	s := groupLab(t)
+	loginAll(t, s, "sub-owner", "sub-direct")
+	s.UseHomeGroups(s.AllowedGroups(), slowPeople{})
+	got, took := membersWithin(t, s)
+	want(t, took < 2500*time.Millisecond, "the answer took %v", took)
+	want(t, slices.Equal(got.Members, []string{"sub-owner.k", "sub-direct.k"}), "members %v", got.Members)
+	want(t, got.GroupsUnread, "groups not said unread")
+}
+
+// #247: a record of another kind pushed onto a home's group key is refused by its unknown fields,
+// and a listing skips it.
+func TestAHomeGroupRecordOfAnotherKindIsRefused(t *testing.T) {
+	s := groupLab(t)
+	pushed := `{"name":"teamhome","groups":[],"sub":"sub-a","anchor":"anc","iat":2}`
+	_, err := s.kv.Put(ctx(t), homeGroupsPrefix+"teamhome", []byte(pushed))
+	must(t, err)
+	_, _, ok, err := s.HomeGroups(ctx(t), "teamhome")
+	want(t, err != nil && !ok, "a record of another kind was read: ok %v, %v", ok, err)
+	recs, err := s.listHomeGroups(ctx(t))
+	want(t, err == nil && len(recs) == 0, "the listing: %v, %v", recs, err)
+}

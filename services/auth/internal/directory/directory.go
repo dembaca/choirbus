@@ -326,7 +326,7 @@ func (s *Store) get(ctx context.Context, key string, v any) (uint64, bool, error
 		dec.DisallowUnknownFields() // a pushed record of another kind (#247) carries fields this one has not
 	}
 	if err := dec.Decode(v); err != nil {
-		return 0, false, fmt.Errorf("directory %s: %w", key, err)
+		return 0, false, fmt.Errorf("directory %s: %w: %w", key, errUndecodable, err)
 	}
 	if k, ok := v.(keyed); ok && !k.ownKey(key) {
 		return 0, false, fmt.Errorf("directory %s: %w", key, ErrNotRecord)
@@ -338,6 +338,10 @@ func (s *Store) get(ctx context.Context, key string, v any) (uint64, bool, error
 // is no record of this bucket: a server's answer to a request, a record pushed to a subject the
 // pusher may not publish on (#247: the bridge's credential makes the server write such values).
 var ErrNotRecord = errors.New("directory: the value is no record of this key")
+
+// errUndecodable: the value does not decode as the record, or a strict record's value holds a field
+// it does not know. A listing may skip it, as it skips ErrNotRecord.
+var errUndecodable = errors.New("not readable as this record")
 
 // strictRecord is a record whose fields are all known to every reader of the bucket, so an unknown
 // field refuses it: the token replay guard and the identity (a real record of another bucket,

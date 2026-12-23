@@ -20,6 +20,11 @@ const homeGroupsPrefix = "homegroups."
 // MaxHomeGroups bounds the groups one home names.
 const MaxHomeGroups = 16
 
+// GroupReadTimeout bounds the reads of a home's group people for the bridge's answer (the realm and
+// each person's identity): the bridge waits 5 s for the whole answer, so a slow Keycloak must leave
+// it time to carry the direct members with groups_unread (RT-6.61 step 7).
+const GroupReadTimeout = 2 * time.Second
+
 // HomeGroups is the record of a home's groups. Each group names the home's owner it was set under:
 // it counts only while that person owns the home (a handover stops it at once, without a second
 // write), only while the home is open (not halted, retired or offered) and only while the
@@ -39,6 +44,10 @@ type HomeGroup struct {
 }
 
 func (g *HomeGroups) ownKey(key string) bool { return g.Name != "" && homeGroupsPrefix+g.Name == key }
+
+// strict: every reader knows all of the record's fields, so a record of another kind pushed onto
+// its key (#247) is refused by its unknown fields.
+func (*HomeGroups) strict() {}
 
 // GroupReader is a home group's people (homegroups.Expander): its direct members who are also in
 // the bus's member group, by `sub`. A failed read is an error, never a shorter list.
@@ -104,8 +113,9 @@ func checkGroupEntry(e HomeGroup) error {
 	return checkKey(e.By)
 }
 
-// listHomeGroups reads every home's group record, by home. A value that is no such record is
-// skipped and logged, as ListChannels does (#247); a read that fails is an error.
+// listHomeGroups reads every home's group record, by home. A value that is no such record (one at
+// another key, or one with fields of another kind) is skipped and logged, as ListChannels does
+// (#247); a read that fails is an error.
 func (s *Store) listHomeGroups(ctx context.Context) (map[string]HomeGroups, error) {
 	keys, err := s.keysWith(ctx, homeGroupsPrefix)
 	if err != nil {
@@ -116,7 +126,7 @@ func (s *Store) listHomeGroups(ctx context.Context) (map[string]HomeGroups, erro
 		var g HomeGroups
 		_, ok, err := s.get(ctx, k, &g)
 		switch {
-		case errors.Is(err, ErrNotRecord):
+		case errors.Is(err, ErrNotRecord), errors.Is(err, errUndecodable):
 			slog.Warn("directory: a value is no home group record, skipped", "key", k)
 		case err != nil:
 			return nil, err
@@ -241,7 +251,9 @@ func (s *Store) groupPeople(ctx context.Context, c Channel, members []string) (o
 	if !s.allowed.On() || !c.GroupsOpen() {
 		return members, false
 	}
-	add, err := s.groupAnchorsOf(ctx, c)
+	gctx, cancel := context.WithTimeout(ctx, GroupReadTimeout)
+	defer cancel()
+	add, err := s.groupAnchorsOf(gctx, c)
 	if err != nil {
 		slog.Warn("directory: a home's group people unread", "channel", c.Name, "reason", err.Error())
 		return members, true
