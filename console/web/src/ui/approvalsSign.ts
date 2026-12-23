@@ -46,7 +46,8 @@ async function deliver(api: ConsoleApi, record: SavedApprovals, homes: string[],
       took.add(home)
       delete old[home]
     }
-    if (no === null || (no.state === "refused" && !required.includes(home))) { failed.delete(home); continue }
+    const passedOver = no?.state === "refused" && !required.includes(home)
+    if (no === null || passedOver) { failed.delete(home); continue }
     failed.add(home)
     why = no.why
     if (no.state === "login_stale") {
