@@ -1,4 +1,5 @@
-"""The own home comes or goes under a running session (RT-6.10 step 8, #1348).
+"""The own home comes or goes under a running session (RT-6.10 step 8, #1348), or a guest channel or
+the lobby does (#1423), which only needs a line to the agent.
 
 The login service grants a session its home or does not, at each credential. While it does not
 (the person is no member, or no home of that name exists: the two are never told apart), the
@@ -63,6 +64,15 @@ def back_text(home: str, open_titles: list[str], dropped: list[str]) -> str:
         text += (f" Still open there from before: {len(open_titles)} ask(s) ({_named(open_titles)}), without "
                  "reminders since: resolve_ask what is settled, ask again what still counts.")
     return text + _dropped_text(dropped, "ask again what still counts")
+
+
+def others_text(chans: list[str], here: bool, off: str = "") -> str:
+    """The line for guests and the lobby that came (`here`) or went. `off`: why no channel is left."""
+    named = ", ".join(f"~{ch}" for ch in chans)
+    if here:
+        return f"You have {named} now: read and post there as in any guest channel or lobby."
+    text = f"You no longer have {named}: posts there are refused; do not post them in another channel."
+    return f"{text} {off[:1].upper()}{off[1:]}" if off else text
 
 
 def open_titles(uid: str) -> list[str]:
