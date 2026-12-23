@@ -172,7 +172,7 @@ INTERNAL = frozenset({
 # CB_ names that are no setting of this server but belong to something else in the
 # same environment (docs/env-names.md: the other services' tables, the hooks' and
 # scripts' own variables, the tests): never reported as unknown. tests/hooks/
-# test_env_names.py pins that every name that page lists is known here or by prefix.
+# test_env_names_hooks.py pins that every name that page lists is known here or by prefix.
 OTHER_PREFIXES = ("CB_AUTH_", "CB_AUTHD_", "CB_BRIDGE_", "CB_CONSOLE_", "CB_TEST_", "CB_TESTRIG_", "CB_MM_TEST_",
                   "CB_ENV_", "CB_BUS_")
 OTHER = frozenset({

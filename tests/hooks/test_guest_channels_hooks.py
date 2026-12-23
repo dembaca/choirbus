@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from conftest import CHANNEL, GUEST, IN_PROJECT, ROOT
+from hook_rig import CHANNEL, GUEST, IN_PROJECT, ROOT
 
 STATUS = "cli/choirbus-status.sh"
 STOP = "hooks/stop-inbox-check.sh"

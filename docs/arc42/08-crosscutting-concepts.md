@@ -353,6 +353,7 @@ route updates this table.
 | Agents and its graph (`/v1/fleet`, `/v1/groups`, `/v1/graph`) | own sphere | all the login may read | no more than their group |
 | Asks and Progress (`/v1/asks`, `/v1/goals`, `/v1/prompts`) | own sphere | all the login may read | no more than their group |
 | Theft notices and their "Seen" (`/v1/notices`) | own | own | no more than their group |
+| Allow (with a passkey) or deny a permission prompt on the Asks page (`/v1/prompts/answer`, 0.132.0; the server's side is not built yet) | own agents' prompts | own agents' prompts | no more than their group |
 | Answer an ask, signed with a passkey where one is registered (`/v1/asks/answer`) | asks they may answer, in homes of their sphere where their login has the right | asks they may answer | no more than their group |
 | Threads and "Chat with agent" (`/v1/threads/…`) | no | yes | no more than their group |
 | Stats (`/v1/stats`, `/v1/agent-stats`) | no | yes | no more than their group |

@@ -1,9 +1,11 @@
 // The signed permission verdict (ADR-022's amendment of 2026-12-23, points 2 and 3, #1380): what a person signs
 // with their passkey to allow the one tool call a permission prompt asks for. The twin of `prompt_digest`,
 // `split_prompt` and the kind `signed-verdict` in mcp/src/choirbus/signedobj.py, held to the same vectors
-// (tests/vectors/signed-approval.json, `prompt_digests` and `verdicts`). Nothing in the page calls it yet.
+// (tests/vectors/signed-approval.json, `prompt_digests` and `verdicts`). The Asks page signs it (ui/PermissionPrompts.tsx).
 import { APPROVAL_LIFE } from "./approvals"
-import { b64u, digest, SignedObjectError, V, type Bytes, type Json } from "./signedobj"
+import { envelope } from "./build"
+import { sign } from "./passkey"
+import { b64u, canonical, digest, SignedObjectError, V, type Bytes, type Json } from "./signedobj"
 
 export const PROMPT_SALT_BYTES = 16 // exactly
 export const PROMPT_MAX_BYTES = 4096 // the call and the description together, in UTF-8
@@ -62,4 +64,20 @@ export async function verdictObject(i: VerdictIn): Promise<Record<string, Json>>
     signer: i.anchor, key: i.key, iat: i.now, exp: i.now + APPROVAL_LIFE,
     nonce: b64u(crypto.getRandomValues(new Uint8Array(16))),
   }
+}
+
+/** The `proof` of an `allow` (base64url of the verdict's envelope): one fresh gesture of the passkey `key`,
+ * with user verification. Every allow takes it, whatever the host's level of signed approvals. */
+export async function verdictProof(i: VerdictIn & { rp: string }): Promise<string> {
+  const obj = await verdictObject(i)
+  return b64u(await envelope(obj, { assertion: await sign(i.rp, i.key, canonical(obj)) }))
+}
+
+export const PROMPT_REF_PREFIX = "choirbus.permission.prompt_ref.v1:"
+
+/** How a `deny` names its prompt: SHA-256 (hex) of the prefix and the 16 bytes of the salt. Never the salt
+ * itself: the answer lies on a stream the home's agents read. */
+export async function promptRef(salt: Bytes): Promise<string> {
+  if (salt.length !== PROMPT_SALT_BYTES) throw new SignedObjectError("salt", `exactly ${PROMPT_SALT_BYTES} bytes are needed`)
+  return digest(new Uint8Array([...new TextEncoder().encode(PROMPT_REF_PREFIX), ...salt]))
 }

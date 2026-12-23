@@ -365,7 +365,9 @@ describe("RT-6.43 a permission prompt's row and the answer to it (shared vectors
   it.each(named(V.route.posts))("answer: %s", (_why, c) => {
     const { state = null, ...beside } = c.answer ?? {}
     expect(ANSWERS).toContain(said(c.status, state))
-    expect(Object.keys(beside)).toEqual(BESIDE[String(state)] ?? [])
+    // `login` beside `no_right` only where a new login may give the right
+    const may = state === "no_right" && !has(beside, "login") ? [] : BESIDE[String(state)] ?? []
+    expect(Object.keys(beside)).toEqual(may)
   })
 
   it.each(named(V.route.posts.filter((c) => c.publishes !== null)))("what goes to the host: %s", async (_why, c) => {
