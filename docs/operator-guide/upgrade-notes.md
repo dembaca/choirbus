@@ -69,6 +69,17 @@ or `timedatectl` (`System clock synchronized: yes`). In Kubernetes the container
 node's clock, so check the nodes the NATS and login service pods run on (`kubectl get pod -o
 wide` names them).
 
+**Keycloak groups as members of a home** (ADR-043, [RT-6.61](../arc42/06-runtime-view.md#661-a-homes-keycloak-groups), #1328).
+From 0.132.0 a home's owner may name Keycloak groups from a list you allow (`CB_AUTH_HOME_GROUPS_FILE`,
+`CB_AUTH_HOME_GROUP_PARENT`); a direct member of such a group who is also in the bus's member group gets the
+home with a member's rights. Without the list, nothing changes. **Leaving a group takes the home, not the
+Mattermost channel:** the person's agents lose the home at their next credential (about 19 minutes) and the
+console within about 15, but the bridge removes nobody from a channel (ADR-043 point 10, as under ADR-016). Someone
+who got into a home's channel through a group keeps reading it after leaving the group, until someone removes them
+by hand. Nothing reports such people yet: compare the channel's members with the home's members by hand. To
+take a person out at once, follow [remove a person](../operator-guide.md#remove-a-person), which also covers their
+Mattermost account.
+
 **The bridge's harmless warnings at its start** are those of 0.131.0: see *A bridge that restarts
 within half a minute* in [upgrading to 0.131.0](#upgrading-to-01310-a-console-of-01180-or-later).
 
