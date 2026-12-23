@@ -3660,7 +3660,10 @@ async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> st
                  f"{wait} min. The question has it in full."),
         recommendation="", decision="", where=f"ask {question}",
         blocking=asks.questions(me.id).get(question, "").endswith(" 1"),
-        answers=[], root_id=question, forwarded=True)
+        # #1352: only a question goes to a 👑, so it stays one for the human: class approach,
+        # which takes no signature, with its alternatives.
+        answers=asks.answers_of(me.id, question), root_id=question, forwarded=True,
+        kind=askroute.QUESTION, typed=askclass.Typed("approach"))
     asks.resolve(me.id, question)
     stats.record("forwarded", id=question)  # RT-6.9: the question closes; the new ask reached a human
     try:
@@ -4412,15 +4415,27 @@ async def _task_marks(client: ChatPort, events: list[Any], trusted: Any, agents:
     """Per post id, the keys that make an agent's post in the home a task without a confirmation
     ask, never approval: `mandated` and `mandated_by` for one the home's mandate covers (RT-6.26
     step 4), `followed` and `followed_by` for one of the home's crown holder, another person's
-    agent, that this host's follow record covers (RT-6.54 step 4)."""
+    agent, that this host's follow record covers (RT-6.54 step 4); `follow_pending` with why for
+    one that may be followed but could not be judged yet (the trust carrier not read to its end
+    after a lost connection, the crown not known): a request for now, judged again later, and
+    `not_followed` once that lasted past follow.PENDING_SEC: an ordinary request (step 4a)."""
     classed = [(e.post, gate.author_class(e.post, trusted, agents, foreign_of(e))) for e in events
                if e.kind not in (*OWN_EVENTS, "reaction", "dm") and not e.guest and not e.lobby]
     out: dict[str, dict[str, str]] = {}
     for pid, (post_id, by) in (await mandate.judge(client, [p for p, cls in classed if cls in gate.AGENTS])).items():
         out[pid] = {"mandated": post_id, "mandated_by": by}
-    for pid, (record, by) in (await follow.judge(client, [p for p, cls in classed if cls == gate.FOREIGN])).items():
-        out.setdefault(pid, {}).update(followed=record, followed_by=by)
+    await _follow_marks(client, [p for p, cls in classed if cls == gate.FOREIGN], out)
     return out
+
+
+async def _follow_marks(client: ChatPort, foreign: list[Post], out: dict[str, dict[str, str]]) -> None:
+    """Into `out` (_task_marks): `followed` and `followed_by` (RT-6.54 step 4), or `follow_pending`
+    or `not_followed` with why for a post that could not be judged yet (step 4a, #1350)."""
+    unsure: dict[str, dict[str, str]] = {}
+    for pid, (record, by) in (await follow.judge(client, foreign, unsure=unsure)).items():
+        out.setdefault(pid, {}).update(followed=record, followed_by=by)
+    for pid, mark in unsure.items():
+        out.setdefault(pid, {}).update(mark)
 
 
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:

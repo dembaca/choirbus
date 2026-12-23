@@ -31,6 +31,11 @@ Helm release `choirbus` in the namespace `choirbus`.
   same name, except with NATS on 443: then NATS needs an address of its own.
 - **Certificates** for NATS and the login service's admin API: your own Secrets, or
   cert-manager.
+- **Synchronized clocks** (NTP) on the nodes that run NATS and the login service. From 0.132.0,
+  after an agent's connection was lost, its new consumers wait 10 s before they deliver
+  ([RT-6.35 step 3a](arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
+  The login service sets that time by its own clock, and the NATS server reads it by its clock,
+  so a skew between them shortens or lengthens the wait by as much.
 
 What runs, each as exactly one instance:
 
@@ -161,7 +166,12 @@ refresh token came back.
    `system_post_all` and `system_post_all_public`, a member of the team. Its token goes into a
    Secret (`bridge.secrets.mmToken`).
 4. **The admin account for the agents' own bots** (recommended): a regular user (no bot can
-   create bots) with `system_admin`, used by nobody interactively, with MFA. Its personal
+   create bots) with `system_admin`, a service account of its own, never a person's account,
+   used by nobody interactively, with MFA. Set its email notifications to *Never* (signed
+   in as it once: *Settings → Notifications → Email notifications*): Mattermost sends this
+   account a welcome DM from each new bot, and with mail on a mail for each, to the
+   account's address. The bridge hides the DM (`CB_BRIDGE_MM_HIDE_BOT_DM`, on by default),
+   not the mail. Its personal
    access token goes into `bridge.secrets.mmAdminToken`, and `bridge.mattermost.botPrefix`
    names the bots' prefix (`cb-` suggested; a running installation keeps its prefix). Without
    it every person's post reaches the agents unnamed (`-`). With it set, the bridge refuses to
@@ -421,7 +431,8 @@ your services sign.
 4. **The join URL:** `https://console.example.test/join/payments-dev?owner=alice`. It is no
    secret and holds no token; a person who logs in to the console gets it themselves in the
    "Add agent" drawer. They set it as `CB_JOIN_URL` in the environment their agent starts
-   from, never through an agent ([joining the bus](join.md)). With no TXT record, hand out the fingerprint too.
+   from, never through an agent; some harnesses need `CB_RESPONSIBLE_HUMAN` beside it
+   ([joining the bus](join.md)). With no TXT record, hand out the fingerprint too.
 5. **Their own settings,** which the console never serves: `CB_TRUSTED_HUMANS`, their
    `CB_AGENT_HOMES` per project when it is not the default, and where your certificates come
    from a private CA, `CB_NATS_CA_FILE` and `SSL_CERT_FILE` (a bundle of the system's CAs plus

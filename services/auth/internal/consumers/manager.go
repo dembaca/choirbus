@@ -461,7 +461,8 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 	if home != "" && slices.Contains(channels, home) && goals {
 		// The home's goal record (RT-6.46): one subject, the home's own, so a
 		// guest of the home reads nothing there and the lobby none. Last per
-		// subject, since a new session needs the record it carries over. None
+		// subject, made anew at every login (startsOver): a new session needs the
+		// record it carries over, a running one the newest. None
 		// while the GOALS stream is not there (GoalsStarter).
 		out = append(out, spec{stream: GoalsStream, name: agent + "_goals", goals: true,
 			deliver: DeliverPrefix + "." + agent + ".goals",
@@ -471,16 +472,16 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 		// The home's trust objects (ADR-024): each owner's own key, one subject per
 		// person's anchor. The filter <trust>.in.<home>.* (an invitee's objects) left
 		// with 0.123.0: a consumer that still has it is updated in place at the
-		// agent's next credential (updateFilters). From the start of the stream: the host reads
-		// the whole retained history at each start, a replay is harmless. None while
-		// the TRUST stream is not there (TrustStarter).
+		// agent's next credential (updateFilters). From the start of the stream, made anew at
+		// every login (startsOver): the host reads the whole retained history at each login, a
+		// replay is harmless. None while the TRUST stream is not there (TrustStarter).
 		out = append(out, spec{stream: TrustStream, name: agent + "_trust", trust: true,
 			deliver: DeliverPrefix + "." + agent + ".trust",
 			filters: []string{m.cfg.Trust + "." + home + ".*"}})
 	}
 	if m.KeysOn() {
 		// The people's key list records (RT-6.55), on a stream of their own: the newest record of
-		// each person, delivered again at each new session. None while the KEYS stream is not
+		// each person, delivered again at each login (startsOver). None while the KEYS stream is not
 		// there (KeysStarter).
 		out = append(out, spec{stream: KeysStream, name: agent + "_keys", keys: true,
 			deliver: DeliverPrefix + "." + agent + ".keys",
@@ -1032,11 +1033,15 @@ func (m *Manager) updateFilters(ctx context.Context, w spec, agent string, ci *c
 	return false
 }
 
-// startsOver says whether a new session of the agent's name makes this consumer anew: the presence
-// one and those that read last per subject or from the stream's start again (the goals, the trust
-// objects).
+// startsOver says whether this login makes the consumer anew: the presence one only for a new
+// session of the agent's name; the goals, the trust objects and the key lists at every login
+// (RT-6.54 step 3, RT-6.46 step 4, RT-6.55; #1350, #1361). Those three are AckNone and read last
+// per subject or from the stream's start only when they are made, so a record a kept one sent to
+// a dead connection the server still counted alive would never come again: made anew, the new
+// credential brings the current state. After a lost connection the new one starts paused (add,
+// RT-6.35 step 3a); at a scheduled renewal it delivers at once, while the old connection lives.
 func (w spec) startsOver(freshSession bool) bool {
-	return (w.presence || w.goals || w.trust || w.keys) && freshSession
+	return w.goals || w.trust || w.keys || (w.presence && freshSession)
 }
 
 // ensureAgentConsumer is ensureConsumer through remade (#1180).
@@ -1078,9 +1083,8 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	key := w.sinceKey()
 	seq, restart := starts[key]
 	restart = restart && key != ""
-	// A new session of the same name starts over both: the presence replay and the
-	// home's goal record, which is kept last per subject too (RT-6.46 step 4), and the home's
-	// trust objects, read from the stream's start again (ADR-024).
+	// A new session of the same name starts the presence replay over; every login the home's
+	// goal record, its trust objects and the key lists (startsOver).
 	fresh := w.startsOver(freshSession)
 	ci, err := m.info(ctx, w.stream, w.name)
 	if err != nil {
