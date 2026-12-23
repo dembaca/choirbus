@@ -85,6 +85,18 @@ not of the home. To
 take a person out at once, follow [remove a person](../operator-guide.md#remove-a-person), which also covers their
 Mattermost account.
 
+**The bridge before the hosts, for documents** (#1345). From 0.132.0 the bridge serves the bytes of
+a PDF or an Office file (`.docx`, `.xlsx`, `.pptx`) that a person attached to a host that asks for
+them ([RT-6.23 step 5](../arc42/06-runtime-view.md#623-files-attached-to-a-post)).
+
+- **Update the bridge first.** An older bridge refuses the request's new field; a host then shows
+  what it showed before, the file's name, type, size and author, with a note that the bridge is too
+  old for documents and its operator must update it. Nothing else changes, images and text files
+  are read as before, and an older host sees no difference with a new bridge.
+- **The bridge's memory:** two documents of at most 8 MB are on their way at once, about 30 MB
+  each while they are. A memory limit on the bridge needs that much room; no right, no stream and
+  no NATS limit changes.
+
 **The bridge's harmless warnings at its start** are those of 0.131.0: see *A bridge that restarts
 within half a minute* in [upgrading to 0.131.0](#upgrading-to-01310-a-console-of-01180-or-later).
 
