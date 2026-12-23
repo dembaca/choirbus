@@ -37,6 +37,16 @@ export function OffDialog({ onCancel, onConfirm }: { onCancel: () => void; onCon
   )
 }
 
+/** In the last 5 days of a setting looser than "All" its end stands out (#1493). */
+const SOON_SEC = 5 * 86400
+
+function Term({ until, now }: { until: number; now: number }) {
+  const left = until - now
+  if (left > SOON_SEC) return <span className="homes-note">until {day(until)}</span>
+  const days = Math.max(1, Math.ceil(left / 86400))
+  return <strong className="approvals-ends">ends in {days} {days === 1 ? "day" : "days"}</strong>
+}
+
 function Head({ a, inRow }: { a: Approvals; inRow: boolean }) {
   const loose = a.held !== null && [a.held.default, ...a.held.homes.map((h) => h.level)].some((l) => l !== "all")
   return (
@@ -44,7 +54,7 @@ function Head({ a, inRow }: { a: Approvals; inRow: boolean }) {
       <div className="homes-card__title"><h2>{BOX_TITLE}</h2></div>
       {a.anchor !== "" && (
         <div className="approvals-buttons">
-          {loose && !a.pending && a.held && <span className="homes-note">until {day(a.held.until)}</span>}
+          {loose && !a.pending && a.held && <Term until={a.held.until} now={a.now} />}
           {a.renewable && <button type="button" disabled={a.busy} onClick={a.renew}>Renew</button>}
           {a.pending && !inRow && <SignPair a={a} />}
         </div>
@@ -57,7 +67,7 @@ function Setting({ a }: { a: Approvals }) {
   return (
     <div className="approvals-body">
       <div className="approvals-row">
-        <span>{DEFAULT_LABEL}</span>
+        <span className="home-row__label">{DEFAULT_LABEL}</span>
         <fieldset className="approvals-levels" aria-label={DEFAULT_LABEL} disabled={a.busy}>
           {APPROVAL_LEVELS.map((l) => (
             <button key={l} type="button" aria-pressed={a.draft.def === l} onClick={() => { a.pick(l) }}>{LEVEL_NAMES[l]}</button>
@@ -66,7 +76,7 @@ function Setting({ a }: { a: Approvals }) {
         {a.pending && a.draft.def !== a.base.def && <span className="approvals-moves">{LEVEL_NAMES[a.base.def]} → {LEVEL_NAMES[a.draft.def]}</span>}
       </div>
       <div className="approvals-row">
-        <span>Approval classes</span>
+        <span className="home-row__label">Approval classes</span>
         <ul className="approvals-classes" aria-live="polite">
           {CLASSES.map((c) => {
             const signed = c.signed.includes(a.draft.def)
