@@ -546,6 +546,21 @@ class NoAnswer(Exception):
     """A check that gave no answer in its time or got no thread; its text is this module's own."""
 
 
+def _settle(answer: asyncio.Future[Any], put: Callable[[Any], None], value: Any) -> None:
+    """The thread's word, unless nobody waits for it any more."""
+    if not answer.done():
+        put(value)
+
+
+def _spawn(run: Callable[[], None], slots: threading.Semaphore) -> None:
+    """A thread that gives its slot back itself; without one the slot is given back here."""
+    try:
+        threading.Thread(target=run, name="permission-check", daemon=True).start()
+    except RuntimeError:
+        slots.release()
+        raise NoAnswer("no thread to be had") from None
+
+
 async def in_thread(check: Callable[[], T], sec: float, slots: threading.Semaphore) -> T:
     """What `check` returns or raises, run in a thread of its own; NoAnswer after `sec`. A thread that
     hangs is left behind: a daemon, so it holds up no exit, and at most as many as `slots` has; past
@@ -554,10 +569,6 @@ async def in_thread(check: Callable[[], T], sec: float, slots: threading.Semapho
         raise NoAnswer("too many still hang")
     loop = asyncio.get_running_loop()
     answer: asyncio.Future[T] = loop.create_future()
-
-    def settle(put: Callable[[Any], None], value: Any) -> None:
-        if not answer.done():
-            put(value)
 
     def run() -> None:
         put: Callable[[Any], None] = answer.set_result
@@ -569,13 +580,9 @@ async def in_thread(check: Callable[[], T], sec: float, slots: threading.Semapho
         finally:
             slots.release()
         with contextlib.suppress(RuntimeError):  # the loop has ended meanwhile
-            loop.call_soon_threadsafe(settle, put, value)
+            loop.call_soon_threadsafe(_settle, answer, put, value)
 
-    try:
-        threading.Thread(target=run, name="permission-check", daemon=True).start()
-    except RuntimeError:
-        slots.release()
-        raise NoAnswer("no thread to be had") from None
+    _spawn(run, slots)
     try:
         return await asyncio.wait_for(answer, sec)
     except asyncio.TimeoutError:

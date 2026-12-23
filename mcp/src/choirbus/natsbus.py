@@ -1871,8 +1871,10 @@ def _verdict_ref(obj: dict[str, Any]) -> str:
     if "prompt_ref" not in obj:
         return ""
     ref = obj["prompt_ref"]
-    if obj["behavior"] == "allow" or not isinstance(ref, str) or not _CARD_HASH_RE.fullmatch(ref):
-        raise MessageError("prompt_ref is not a deny's SHA-256 in hex")
+    if obj["behavior"] == "allow":
+        raise MessageError("an allow has no prompt_ref")
+    if not isinstance(ref, str) or not _CARD_HASH_RE.fullmatch(ref):
+        raise MessageError("prompt_ref is not a SHA-256 in hex")
     return ref
 
 

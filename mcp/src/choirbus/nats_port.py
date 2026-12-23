@@ -5707,7 +5707,7 @@ class NatsPort:
         """A person's answer to a permission prompt from the console (RT-6.13 step 11): to the
         permission relay when it names this agent in its home. Every session of the home hears it;
         another agent's is nothing to log."""
-        if ev.where != self._s.home or ev.verdict.agent != self.own_name() or not self.piece10():
+        if (ev.where, ev.verdict.agent) != (self._s.home, self.own_name()) or not self.piece10():
             return
         if self.on_permission_verdict is None:
             log.debug("nats: dropped an answer to a permission prompt: no permission relay")

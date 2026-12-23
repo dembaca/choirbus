@@ -158,7 +158,7 @@ PROVEN = {
         # #1380 (0.132.0, RT-6.13 step 11): natsbus reads a `verdict` on `<bus>.ans` apart from an answer
         # (`decode_console_verdict`, `on_verdict`) and `RequestError` says whether the bridge refused, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "7715cbfe5aee5c54ce71866564c587758043394a55837e8d8401d6e1c83550a0",
+        "0075d6be736b1b3498854c0e9e52c822186916c9ec3424100d3cbc2b31c67140",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
