@@ -5062,13 +5062,14 @@ as one more record set by a person's key (point 2); for two acts it loosens ADR-
    too, read it and so the names of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32 messages). An
    older host drops the unknown kind and asks for a signature, without that line; an older bridge carries the line as text.
 9. **What holds is shown in every browser, as the agents' word.** Each agent's presence states the acts relaxed in its home (an
-   empty list: "always sign"), `until`, the record's number and its open asks for which a 👍 is enough, which the Asks page
-   then says. The login service hands this out with the person's own agents, like the follow flags (RT-6.54 step 8): "7 of 8 of your agents say: a 👍 is enough for
-   issues, until 22 Jan; 1 not known". An older agent, or one silent for 90 seconds, is "not known", never "always sign" and
-   never relaxed; one signed out is not counted. **It is no proof:** a steered agent can state anything about itself, so the
-   page says whose word it is and **never fills the form from it.** The form starts from what this browser saved, else empty,
-   and shows all that will be signed. Every agent on the bus can read a presence, so where a 👍 is enough and until when (not
-   the other homes listed): a hint which chat account is worth taking, as a missing `pinned` flag is today, but no approval.
+   empty list: "always sign"), `until`, the record's number and its open asks for which a 👍 is enough, which the Asks page then
+   says. The login service hands this out with the person's own agents, like the follow flags (RT-6.54 step 8): "7 of 8 of your
+   agents say: a 👍 is enough for issues, until 22 Jan; 1 not known". An older agent, or one silent for 90 seconds, is "not
+   known", never "always sign" and never relaxed; one signed out is not counted. **It is no proof:** a steered agent can state
+   anything about itself, so the page says whose word it is and **never fills the form from it.** The form starts from what
+   this browser saved, else empty, and shows all that will be signed. Every agent on the bus can read a presence, so where a 👍
+   is enough and until when (not the other homes listed): a hint which chat account is worth taking, as a missing `pinned` flag
+   is today, but no approval.
 
 ---
 
