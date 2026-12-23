@@ -342,7 +342,7 @@ route updates this table.
 
 | Function (route) | Member | Operator | Administrator |
 | --- | --- | --- | --- |
-| Manage: own homes, the homes of other people, offers, adding an agent (`/v1/homes`, `/v1/homes/act`, `/v1/my-agents`) | yes | yes | no more than their group |
+| Manage: own homes, the homes of other people, offers, adding an agent to an own home or to another person's home one is a member of (`/v1/homes`, `/v1/homes/act`, `/v1/my-agents`) | yes | yes | no more than their group |
 | Manage: a home's Keycloak groups, entered and removed by its owner from the operator's allowed list, and who belongs through which (`GET` and `PATCH /v1/homes/<home>/groups` since 0.132.0, [RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups); the page itself comes with a later release, [ADR-043](09-architecture-decisions.md#adr-043-keycloak-groups-as-members-of-a-home)); the homes a person belongs to through a group are in their list of homes | own homes | own homes | no more than their group; `authd dir group` on the command line (`/v1/admin/homes/<home>/groups`, the bus client's token only), allowed groups only, set under the home's owner |
 | Manage: own signing keys, the pin line (`/v1/keys`, `/v1/keys/act`) and follow records | yes | yes | no more than their group |
 | Logins waiting for the person, and where they end their own agents' logins (`/v1/join-pending`) | own | own | no more than their group |

@@ -37,6 +37,22 @@ describe("the home choices", () => {
     expect(homeChoices(me(null), homes()).map((c) => c.label)).toEqual(["alpha"])
     expect(homeChoices(me(), null).map((c) => c.label)).toEqual(["the default home"])
   })
+  it("lists the homes of other people after the own ones, retired ones left out", () => {
+    const url = (h: string) => ({ url: `https://c.example/join/${h}?owner=ann`, record: null, commands: [] })
+    const h = { ...homes(), names: { "u-eve": "eve" }, member: [
+      { name: "team", owner: "u-eve", state: "active" }, { name: "paused", owner: "u-unnamed", state: "halted" },
+      { name: "over", owner: "u-eve", state: "retired" }, { name: "nourl", owner: "u-eve", state: "active" },
+    ] } as HomesAnswer
+    Object.assign(h.join, { team: url("team"), paused: url("paused"), over: url("over") })
+    expect(homeChoices(me(), h).map((c) => [c.label, c.owner])).toEqual([["the default home", undefined],
+      ["alpha", undefined], ["team", "eve"], ["paused", undefined]])
+    const d = drawer({ homes: h, home: "team" })
+    expect(d).toContain("<option value=\"team\" selected=\"\">team (owner eve)</option>")
+    expect(d).toContain("<option value=\"paused\">paused</option>")
+    // ?owner= is the person joining, not the home's owner
+    expect(d).toContain("export CB_JOIN_URL=&#x27;https://c.example/join/team?owner=ann&#x27;")
+    expect(d).toContain("Waiting for your agent in team")
+  })
   it("says so when there is none", () => {
     const out = drawer({ me: me(null), homes: null })
     expect(out).toContain("No home to add agents to yet: make one on the Manage page.")
@@ -224,6 +240,6 @@ describe("Copy", () => {
 describe("the homes", () => {
   it("says so when the homes could not be read", () => {
     const d = renderToStaticMarkup(<AddAgent me={me()} homes={null} homesFailed home="" onClose={NOOP} />)
-    expect(d).toContain("Your own homes could not be read just now")
+    expect(d).toContain("Your homes could not be read just now")
   })
 })

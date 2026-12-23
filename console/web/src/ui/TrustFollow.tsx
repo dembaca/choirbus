@@ -226,21 +226,23 @@ export function agentsText(agents: readonly MyAgent[] | null | undefined, home: 
     + `${of(known.filter((a) => a.follows).length)} following the crown.`
 }
 
-export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open }: {
+export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
   /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
   agents?: readonly MyAgent[] | null
   /** The home whose form is open from the start (RT-6.54 step 9: "Yes, and follow here"). */
   open?: string
+  /** Opens the "Add an agent" drawer with this home (RT-6.50 step 11). */
+  onAddAgent?: (home: string) => void
 }) {
   // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
   // before it would show "requests only" with the switch off, one click from signing an end by mistake
-  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} />
+  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} />
 }
 
-function OtherHomesOf({ member, names, api, me, now, agents, first }: {
+function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
-  agents?: readonly MyAgent[] | null; first?: string
+  agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
 }) {
   const anchor = me?.anchor ?? ""
   const [open, setOpen] = useState<string | null>(first ?? null)
@@ -284,6 +286,8 @@ function OtherHomesOf({ member, names, api, me, now, agents, first }: {
                   <span className="homes-note">Owner {owner}</span>
                   {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
                   {can && <span className="homes-note">{followText(saved[m.name], m.owner_anchor, sec)}</span>}
+                  {onAddAgent && m.state !== "retired" && <button type="button" aria-label={`Add agent to ${m.name}`}
+                    onClick={() => { onAddAgent(m.name) }}>Add agent</button>}
                   {can && <button type="button" aria-expanded={open === m.name} aria-label={`Follow settings of ${m.name}`}
                     onClick={() => { setOpen(open === m.name ? null : m.name) }}>Crown</button>}
                 </span>
