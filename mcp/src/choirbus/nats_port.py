@@ -5698,7 +5698,7 @@ class NatsPort:
 
         told = {"outcome": outcome} if outcome and self.permission_console() else {}
         if outcome == permission.REFUSED and not told:
-            raise NatsPortError("no fresh word from the bridge says it knows signed answers (plan B piece 14)")
+            raise NatsPortError("no fresh word from the bridge says it takes a line on a refused answer (plan B piece 14)")
         await requests.request(self._require(), "permission",  # type: ignore[arg-type]
                                {"op": "note", "channel": self._s.home, "id": request_id,
                                 "text": for_people(text), "close": close, **told})
