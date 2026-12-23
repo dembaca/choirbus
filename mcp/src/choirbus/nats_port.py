@@ -140,6 +140,7 @@ from . import (
     askhint,
     askstate,
     files,
+    foreign_answers,
     hostsettings,
     identity,
     lease,
@@ -843,6 +844,7 @@ class NatsPort:
         # CHAT) and whether it was signed (#1168), by (ask id, its time) -> anchor; at most
         # MAX_ANSWERED_ASKS asks, held in memory for the session's life. The ask's time keeps a new ask under a reused number apart.
         self._answered: OrderedDict[tuple[str, int], dict[str, tuple[str, str, bool]]] = OrderedDict()
+        self._foreign = foreign_answers.ForeignAnswers()  # other sessions' asks, for reads only
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
         self._echoes: dict[str, tuple[str, asyncio.Future[Post]]] = {}  # nonce -> (channel, future)
@@ -3351,7 +3353,7 @@ class NatsPort:
             if not self._keys.take(("post", m.mm)):
                 return
             self._replay_saw(("post", m.mm))
-            self._judge(("post", m.mm), ev.anchor)
+            self._judge(("post", m.mm), ev.anchor, lift=not ev.replayed)  # a late one as the replay's (#1363)
             self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
             self._people_post_at[ch] = max(self._people_post_at.get(ch, 0), ms)
             post = self.with_links(self._person_post(ev, cid))
@@ -3363,7 +3365,7 @@ class NatsPort:
                 self._person_replies[post.id] = post
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
-            self._tell_person(PostEvent(post=post, channel_type=None, edited=False))
+            self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed))
             return
         self._on_person_reaction(ev, cid)
 
@@ -3387,16 +3389,18 @@ class NatsPort:
                 self._reacts.get(seq, {}).pop((m.emoji, uid), None)
             return
         # Judged under the Mattermost id and, for a NATS post, the id the reads give it.
-        self._judge(("reaction", m.mm, m.emoji, ev.anchor), ev.anchor)
+        self._judge(("reaction", m.mm, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
         if seq is None:
-            self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=m.mm, emoji_name=m.emoji, create_at=ms), cid))
+            self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=m.mm, emoji_name=m.emoji, create_at=ms), cid,
+                                            replayed=ev.replayed))
             return
         target = post_id(ch, seq)
-        self._judge(("reaction", target, m.emoji, ev.anchor), ev.anchor)
+        self._judge(("reaction", target, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
         if not self._chat_answer_new(ch, seq, m.emoji, ev.anchor):
             return
         self._keep_reaction(ch, seq, m.emoji, uid, ms)
-        self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid))
+        self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid,
+                                        replayed=ev.replayed))
 
     def _keep_reaction(self, ch: str, seq: int, emoji: str, uid: str, ms: int) -> None:
         """A person's reaction on the NATS post `seq` of `ch`, kept for the reads only with its post."""
@@ -3543,6 +3547,7 @@ class NatsPort:
         except Exception as exc:  # noqa: BLE001 — unknown: no answer
             return f"the open asks were not read ({type(exc).__name__})"
         if ask is None:
+            self._keep_foreign(ev)
             return NOT_OWN_ASK
         if ch != self._s.home:
             return "the ask is not in this session's home"  # the record lists the home's asks alone
@@ -3573,6 +3578,48 @@ class NatsPort:
                                         cid, via=CONSOLE, answer_seq=ev.stream_seq,
                                         signed=signed))
         return ""
+
+    def _keep_foreign(self, ev: natsbus.AnswerEvent) -> None:
+        """RT-6.11 step 8, #1405: a console answer to another session's ask, kept for the reads
+        alone: the ask is a post in the memory and the answer is not older than it."""
+        post = self._posts.get(ev.where, OrderedDict()).get(ev.answer.ask)
+        ms = int(ev.time * 1000)
+        if post is None or not self._others_ask(post, ms):
+            return
+        choice = foreign_answers.choice_text(ev.answer.choice, a2a.ask_answer_list(post))
+        got = foreign_answers.ForeignAnswer(person_id(ev.anchor), choice, ms, bool(ev.answer.proof),
+                                            trusted=self._person_approves(ev.anchor))
+        self._foreign.keep(post.id, got)
+
+    def _others_ask(self, post: Post, ms: int) -> bool:
+        """An ask of another agent posted by `ms`: not a person's post, and not this session's
+        own, which it can only tell with a name."""
+        me = identity.key_now(self)
+        agents = post.kind == a2a.ASK and not is_person(post.user_id)
+        return agents and bool(me) and post.user_id != me and ms >= post.create_at
+
+    def foreign_console_answers(self, post: Post) -> list[foreign_answers.ForeignAnswer]:
+        """The console answers kept for another session's ask `post`; none older than it (a number
+        a stream reset used again). One whose person also answered by a reaction is marked."""
+        got = [a for a in self._foreign.of(post.id) if a.at >= post.create_at]
+        if not got:
+            return got
+        reacted = self._answering_reactors(post)
+        return [dataclasses.replace(a, also_reacted=a.user_id in reacted) for a in got]
+
+    def _answering_reactors(self, post: Post) -> set[str]:
+        """Who has a yes, no or alternative reaction on `post`, as person ids: a reaction read
+        from the chat's history names the Mattermost account, which its record binds."""
+        bus = self._live()
+        out: set[str] = set()
+        for r in post.reactions:
+            if a2a.answer_of(r.emoji_name) is None and a2a.choice_of(r.emoji_name) is None:
+                continue
+            if bus is None or is_person(r.user_id):
+                out.add(r.user_id)
+            else:
+                out.add(person_id(bus.anchor_of_account(r.user_id)))
+        return out
 
     def _card_mismatch(self, ask: natsbus.OpenAsk, got: str, cut: bool, v1: str, full: str) -> str:
         """Why the card hash of a console answer does not count for `ask`, "" when it does. #667 part 2:
@@ -5195,25 +5242,32 @@ class NatsPort:
     def permission_target(self, responsible: str) -> tuple[str, str] | None:
         """The responsible human (RT-6.8) as (anchor, attested name), from this session's own
         fresh attestation alone (RT-6.41): the trusted human named `responsible`, or the first
-        attested one when it is empty. None without a fresh attestation, a trusted human of that
-        name, or for an account bound to nobody: nobody to ask, the terminal stays."""
+        attested one when it is empty. A key list pins the owner's anchor without a name
+        (RT-6.55): the attestation's owner name stands in, which the bridge compares. None without a
+        fresh attestation, a trusted human of that name, or for an account bound to nobody: nobody
+        to ask, the terminal stays."""
         att = self._own_attestation()
         if att is None:
             return None
         want = responsible.strip().lstrip("@").lower()
-        for anchor, name in att.trusted:
+        for anchor, pinned_name in att.trusted:
+            name = pinned_name or (att.owner_name if anchor == att.owner_anchor else "")
             if anchor != natsbus.UNBOUND and (not want or name.lower() == want):
                 return anchor, name
         return None
 
     def permission_approves(self, anchor: str) -> bool:
+        """Whether an unsigned yes of the person `anchor` allows a permission prompt (RT-6.13 steps
+        7 and 10): never on a pinned host (ADR-022 point 5), else whoever may refuse one."""
+        return not trust.pinned() and self.permission_refuses(anchor)
+
+    def permission_refuses(self, anchor: str) -> bool:
         """Whether the person `anchor`, the sender of a direct message the bridge carried, may
-        answer a permission prompt (RT-6.13 step 7): one of this session's own attested trusted
-        anchors who approves by RT-6.42 step 9's rule (_person_approves: piece 4's attestation,
-        else a fresh approver record). The caller also checks it is the very person the prompt
-        went to. Never for UNBOUND, nobody without a bus or a fresh own attestation."""
-        if trust.pinned():
-            return False  # an unsigned verdict approves nothing on a pinned host (ADR-022 point 5)
+        refuse a permission prompt, on a pinned host too: a refusal needs no signature (ADR-022
+        point 2, RT-6.13 step 10). One of this session's own attested trusted anchors (on a pinned
+        host the pins') who approves by RT-6.42 step 9's rule (_person_approves: piece 4's
+        attestation, else a fresh approver record). The caller also checks it is the very person
+        the prompt went to. Never for UNBOUND, nobody without a bus or a fresh own attestation."""
         att = self._own_attestation()
         if att is None or anchor == natsbus.UNBOUND or not any(a == anchor for a, _ in att.trusted):
             return False

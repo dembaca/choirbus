@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
@@ -39,7 +40,13 @@ type cl struct {
 
 func newConsumerLab(t *testing.T, edit func(*consumers.Config)) *cl {
 	t.Helper()
-	l := newLabCfg(t, nil, 2800*time.Millisecond, nil) // the disk makes JetStream calls slow under -race
+	return newConsumerLabServer(t, edit, nil)
+}
+
+// newConsumerLabServer is newConsumerLab with a last word on the server's options.
+func newConsumerLabServer(t *testing.T, edit func(*consumers.Config), serverEdit func(*server.Options)) *cl {
+	t.Helper()
+	l := newLabServer(t, nil, 2800*time.Millisecond, nil, serverEdit) // the disk makes JetStream calls slow under -race
 	c := &cl{lab: l}
 	c.nc, c.js = l.admin()
 	cfg := consumers.Config{Bus: "bus", Presence: "presence", Log: slogTo(l.logs)}
@@ -533,9 +540,10 @@ func TestSinceNeverReachesBackFurtherThan14Days(t *testing.T) {
 	if ci.Config.DeliverPolicy != nats.DeliverNewPolicy {
 		t.Errorf("since 2^64-1: %+v", ci.Config)
 	}
-	// The last seen being the last one: nothing to replay, from new messages.
+	// The last seen being the last one: nothing to replay, from the sequence still
+	// to come, never "new messages", which lose a post stored meanwhile (#1351).
 	ci = reconcile("agent-caught-up", first+1)
-	if ci.Config.DeliverPolicy != nats.DeliverNewPolicy {
+	if ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy || ci.Config.OptStartSeq != first+2 {
 		t.Errorf("last seen is the last: %+v", ci.Config)
 	}
 	// A sequence beyond the stream's last is no error.
@@ -1159,16 +1167,13 @@ func TestAFreshHostReadsPresenceAgainARenewalDoesNot(t *testing.T) {
 	})
 }
 
-// The home's goal record comes back the same way (RT-6.46 step 4): a renewal of
-// a running session keeps the goals consumer's position, a new session of the
-// same name recreates it and reads the record it carries over.
-func TestAFreshHostReadsTheGoalRecordAgainARenewalDoesNot(t *testing.T) {
+// The home's goal record comes back at every login (RT-6.46 step 4, #1361): a renewal
+// of a running session makes the goals consumer anew and replays the current record (a
+// record lost to a dead old connection comes so), a new session of the same name too.
+func TestTheGoalRecordIsReadAgainAtEveryLogin1361(t *testing.T) {
 	c := newConsumerLab(t, nil)
 	host := newHost()
-	a, err := c.login("alice", host, Hello{Home: "home"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	a := c.mustLogin("alice", host, Hello{Home: "home"})
 	in := c.listen(a, "deliver."+a.name+".goals")
 	body := []byte(`{"v":1,"home":"home","by":"bob","at":"2026-11-29T00:00:00Z","goals":[{"id":"g","title":"t","state":"active"}]}`)
 	if err := c.nc.Publish("goals.home.v1", body); err != nil {
@@ -1179,31 +1184,42 @@ func TestAFreshHostReadsTheGoalRecordAgainARenewalDoesNot(t *testing.T) {
 	if before == nil || before.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
 		t.Fatalf("goals consumer: %+v", before)
 	}
-	if _, err := c.login("alice", host, Hello{Home: "home"}); err != nil { // a renewal
-		t.Fatal(err)
+	c.mustLogin("alice", host, Hello{Home: "home"}) // a renewal
+	after := c.goalsRemade(a, before, "a renewal kept the goals consumer")
+	if got := take(in, 300*time.Millisecond); !oneOnSubject(got, "goals.home.v1") {
+		t.Fatalf("a renewal replayed %d records, want the current one", len(got))
 	}
-	after := c.info("GOALS", a.name+"_goals")
-	if after == nil || !after.Created.Equal(before.Created) || after.Delivered.Stream != before.Delivered.Stream {
-		t.Fatalf("a renewal moved the goals consumer: %+v -> %+v", before, after)
-	}
-	if got := take(in, 300*time.Millisecond); len(got) != 0 {
-		t.Fatalf("a renewal replayed %d records", len(got))
-	}
-	if _, err := c.login("alice", host, Hello{Home: "home", Since: map[string]uint64{"@presence": 1}}); err != nil {
-		t.Fatal(err)
-	}
-	fresh := c.info("GOALS", a.name+"_goals")
-	if fresh == nil || !fresh.Created.After(before.Created) {
-		t.Fatalf("a fresh session did not recreate the goals consumer: %+v", fresh)
-	}
+	c.mustLogin("alice", host, Hello{Home: "home", Since: map[string]uint64{"@presence": 1}})
+	fresh := c.goalsRemade(a, after, "a fresh session did not recreate the goals consumer")
 	if fresh.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
 		t.Errorf("recreated goals consumer: policy %v", fresh.Config.DeliverPolicy)
 	}
+	waitFor(t, "the goal record replayed", seenSubject(in, "goals.home.v1"))
+}
+
+// goalsRemade returns a's goals consumer, failing with why when there is none or it is no
+// newer than before.
+func (c *cl) goalsRemade(a *agent, before *nats.ConsumerInfo, why string) *nats.ConsumerInfo {
+	c.t.Helper()
+	now := c.info("GOALS", a.name+"_goals")
+	if now == nil || !now.Created.After(before.Created) {
+		c.t.Fatalf("%s: %+v -> %+v", why, before, now)
+	}
+	return now
+}
+
+// oneOnSubject says whether msgs is exactly one message on subject.
+func oneOnSubject(msgs []*nats.Msg, subject string) bool {
+	return len(msgs) == 1 && msgs[0].Subject == subject
+}
+
+// seenSubject returns a waitFor condition: true once a message on subject came from in.
+func seenSubject(in chan *nats.Msg, subject string) func() bool {
 	got := map[string]bool{}
-	waitFor(t, "the goal record replayed", func() bool {
+	return func() bool {
 		for _, g := range take(in, 200*time.Millisecond) {
 			got[g.Subject] = true
 		}
-		return got["goals.home.v1"]
-	})
+		return got[subject]
+	}
 }

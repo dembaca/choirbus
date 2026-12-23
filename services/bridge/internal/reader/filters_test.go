@@ -36,7 +36,7 @@ func TestTheCheckAndTheReaderAgreeOnTheAnswersSubject(t *testing.T) {
 	want := "nats consumer edit BUS bridge_payments-dev --filter 'bus.ch.payments-dev.*' " +
 		"--filter 'bus.hu.payments-dev.*' --filter 'bus.ans.payments-dev.*'"
 	if got := EditCommand("BUS", "bus", "payments-dev"); got != want {
-		t.Errorf("the command %q, want the operator guide's %q", got, want)
+		t.Errorf("the command %q, want the setup guide's %q", got, want)
 	}
 }
 

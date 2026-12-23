@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from choirbus import askclass, natsbus
+from choirbus.askwords import Hit
 
 VECTORS = json.loads((Path(__file__).resolve().parents[2] / "tests" / "vectors" / "ask-card-v3.json").read_text())
 
@@ -64,10 +65,10 @@ def test_a_reader_that_does_not_know_a_class_treats_it_as_host_and_the_higher_cl
 
 def test_the_server_lifts_a_class_by_words_and_never_lowers_it() -> None:
     effect = askclass.Typed("effect", "write", "o/r#1", "one PR")
-    assert askclass.lift(askclass.Typed("approach"), "merge", "merge it") == askclass.Typed("effect", "merge")
-    assert askclass.lift(askclass.Typed("approach"), None, "wipe the secrets of the sandbox").cls == "host"
-    assert askclass.lift(effect, None, "just a comment") == effect                      # nothing to lift
-    assert askclass.lift(askclass.Typed("host", "trust"), "merge", "merge") == askclass.Typed("host", "trust")  # never lowered
-    assert askclass.lift(effect, "install", "install x") == askclass.Typed("host", "install", "o/r#1", "one PR")  # object and scope stay
+    assert askclass.lift(askclass.Typed("approach"), (Hit("merge", "merge"),), "merge it") == askclass.Typed("effect", "merge")
+    assert askclass.lift(askclass.Typed("approach"), (), "wipe the secrets of the sandbox").cls == "host"
+    assert askclass.lift(effect, (), "just a comment") == effect                      # nothing to lift
+    assert askclass.lift(askclass.Typed("host", "trust"), (Hit("merge", "merge"),), "merge") == askclass.Typed("host", "trust")  # never lowered
+    assert askclass.lift(effect, (Hit("install", "install"),), "install x") == askclass.Typed("host", "install", "o/r#1", "one PR")  # object and scope stay
     # words that turn up in ordinary asks lift nothing (ADR-021 point 2): "key", "trust", "settings"
-    assert askclass.lift(askclass.Typed("approach"), None, "the release keys, a key question, trust and settings").cls == "approach"
+    assert askclass.lift(askclass.Typed("approach"), (), "the release keys, a key question, trust and settings").cls == "approach"

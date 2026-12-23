@@ -244,7 +244,7 @@ async def test_a_mandated_post_never_approves(chat):
 
 async def test_bus_info_shows_the_mandate(chat, monkeypatch):
     """RT-6.26 step 6: role, by, until, holder, post, source; why when none holds."""
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)  # on the bus (ADR-032)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)  # on the bus (ADR-032)
     class _Info(type(chat)):  # type: ignore[misc]
         trusted_source = "CB_TRUSTED_HUMANS"
         channel_name = "agents"
