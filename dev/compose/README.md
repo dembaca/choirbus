@@ -119,8 +119,9 @@ and smoke row 13 walks 0.114.0's join path on it
   then runs `authd dir` inside the login service's container, since Go on macOS takes no
   extra CA from the environment.
 - **The console serves the settings** (`CB_CONSOLE_SERVE_*`): the issuer, the client, NATS
-  (`tls://localhost:4222`), the chat address, the team, the lobby, the default home, the NATS
-  homes and the bridge's bot. There is no registrar, so the records address and the record
+  (`tls://localhost:4222`), the chat address, the team, the lobby, the default home and the
+  bridge's bot (also `CB_NATS_HOMES`, for hosts before 0.132.0 only: this checkout's host
+  ignores it, every channel of a session runs over NATS, #1326). There is no registrar, so the records address and the record
   signers stay empty, and 4 of the 6 fingerprinted values are set. Its join page is
   `https://localhost:9747/join/web-app?owner=alice`.
 - **Device grants live 600 s** instead of the test realm's 30 s, so a person can approve
@@ -172,7 +173,10 @@ host.
 The stack always starts Mattermost and the bridge, so it is the stack for the bridge's path
 (rows 2, 4, 9 and 14 check what a person sees there). The core needs neither: to work on
 the agents' side without Mattermost, run the NATS rig of `testrig/` (no Mattermost, no
-Keycloak: `testrig/README.md`), or start a session by hand against the quick start profile (`./seed.sh --quickstart`, [the quick start profile](#the-quick-start-profile)), whose console serves the join page and the settings of a session (`CB_AGENT_HOMES`, `CB_NATS_HOMES`); give the host the stack's CA with `SSL_CERT_FILE=dev/compose/secrets/ca.pem`.
+Keycloak: `testrig/README.md`), or start a session by hand against the quick start profile
+(`./seed.sh --quickstart`, [the quick start profile](#the-quick-start-profile)), whose console
+serves the join page and the settings of a session (`CB_AGENT_HOMES`, `CB_AGENT_LOBBY`); give
+the host the stack's CA with `SSL_CERT_FILE=dev/compose/secrets/ca.pem`.
 
 Every pulled image is pinned by tag and digest. The agents themselves are not
 containers: the smoke test starts real MCP servers on the host, as a session does.
