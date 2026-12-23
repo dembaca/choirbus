@@ -2,7 +2,8 @@
 RT-6.55): the envelope, the signatures, the order. Two kinds are judged: a `follow` the TRUST stream
 brings (RT-6.54) and a `key-added` in the login service's key list record (`ownerkeys`, RT-6.55).
 From 0.130.0 (ADR-038) no command at the host pins a key, so an `owner-key` or a `key-removed` still
-parses but nothing acts on it; nor does anything yet on a `chat-approvals` (#1379).
+parses but nothing acts on it. Who signed a `chat-approvals` is checked (`approvallevel`, #1379), but no
+approval reads it yet.
 Inviting other persons is gone since 0.123.0 (ADR-024's amendment of 2026-12-15): an invitation, an
 acceptance, a renewal, a removal or a withdrawal is of no known kind and refused where it is parsed.
 
@@ -37,7 +38,7 @@ PROOFS: dict[str, frozenset[str]] = {
     "key-added": frozenset({"assertion", "new_key_assertion"}),
     "key-removed": frozenset({"assertion"}),
     "follow": frozenset({"assertion"}),  # ADR-030 point 3
-    "chat-approvals": frozenset({"assertion"}),  # ADR-025's amendment of 2026-12-23: no check here takes it yet (#1379)
+    "chat-approvals": frozenset({"assertion"}),  # ADR-025's amendment of 2026-12-23 (#1379)
 }
 
 
@@ -192,3 +193,16 @@ def follow(c: Checked, host: Host) -> Mapping[str, Any]:
     pin = _signer(host, c)
     _not_removed(host.state, pin.anchor, c.obj["iat"])
     return c.obj
+
+
+# --- ADR-025's amendment of 2026-12-23: which approvals need a signature ---------------------------
+
+def chat_approvals(c: Checked, host: Host) -> None:
+    """Whether this host's owner signed the bytes of a `chat-approvals` with a key that counts for
+    **approvals**: one the login service merely lists counts for following only (RT-6.55 step 7). It
+    judges who signed and nothing else, neither the kind, nor the time, nor whether a newer one exists:
+    `approvallevel` does, also for a record this release cannot read."""
+    pin = _signer(host, c)
+    if pin.approves is not None and c.obj["signer_key"] not in pin.approves:
+        raise _refuse("signer-key", "the credential counts for following only")
+    _not_removed(host.state, pin.anchor, c.obj["iat"])
