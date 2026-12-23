@@ -52,8 +52,13 @@ function applied(base: Setting, picks: Picks): Setting {
 const changedHomes = (a: Setting, b: Setting): string[] =>
   [...new Set([...Object.keys(a.homes), ...Object.keys(b.homes)])].filter((h) => a.homes[h] !== b.homes[h])
 
-const turnsOff = (from: Setting, to: Setting): boolean => (to.def === "none" && from.def !== "none")
-  || Object.keys(to.homes).some((h) => to.homes[h] === "none" && levelIn(from, h) !== "none")
+/** Whether a home, or the default, newly gets "Off". The homes of both settings count: one that loses its own
+ * level to "Default" turns off where the default is "Off". */
+function turnsOff(from: Setting, to: Setting): boolean {
+  const newly = (a: ApprovalLevel, b: ApprovalLevel): boolean => b === "none" && a !== "none"
+  return newly(from.def, to.def)
+    || Object.keys({ ...from.homes, ...to.homes }).some((h) => newly(levelIn(from, h), levelIn(to, h)))
+}
 
 /** What the page shows: what holds, the setting picked, whether it waits for a signature and whether signing
  * it asks first. `newer`: a record signed elsewhere, so nothing this browser signed counts as known. Where
@@ -68,7 +73,19 @@ export function boxState(saved: SavedApprovals | null, picks: Picks, now: number
   return { held, base, draft, pending, asks: pending && turnsOff(base, draft) }
 }
 
-/** Whether the open home holds the change, so "Sign" and "Discard" stand in its forms and not in the box. */
-export function pairInRow(s: ReturnType<typeof boxState>, open: string | null): boolean {
-  return s.pending && open !== null && s.draft.def === s.base.def && changedHomes(s.base, s.draft).includes(open)
+/** The home whose forms hold "Sign" and "Discard": the first of the open ones with a change of its own, while
+ * the default is unchanged; null for the box. So the pair stands in one place only. */
+export function pairHome(s: ReturnType<typeof boxState>, open: readonly (string | null)[]): string | null {
+  if (!s.pending || s.draft.def !== s.base.def) return null
+  const changed = changedHomes(s.base, s.draft)
+  return open.find((h): h is string => h !== null && changed.includes(h)) ?? null
+}
+
+/** How far ahead of the browser's clock a number an agent states may be and still be counted past: an agent's
+ * word never drives the next number further than that. */
+export const SKEW_SEC = 300
+
+/** The highest number (`iat`) the agents state that is not further ahead than that, 0 for none. */
+export function statedNumber(mine: readonly MyAgent[] | null | undefined, now: number): number {
+  return Math.max(0, ...(mine ?? []).map((a) => a.approvals?.iat ?? 0).filter((iat) => iat <= now + SKEW_SEC))
 }

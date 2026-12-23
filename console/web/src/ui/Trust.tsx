@@ -54,9 +54,9 @@ export function trustHomeNames(data: HomesAnswer): string[] {
 
 /** The "Default Settings" box with "Your Passkeys" in it, in the Yours view (the canvas): for a person who owns a
  * home or belongs to one (their agents may run in either), also outside the operators group. */
-export function TrustSection({ a, api, me, cards, data, open }: {
-  a: Approvals; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null; open?: string | null
+export function TrustSection({ a, api, me, cards, data, inRow }: {
+  a: Approvals; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null; inRow?: boolean
 }) {
   if (data === null) return null
-  return <SignedApprovals a={a} api={api} me={me} cards={cards} data={data} open={open} />
+  return <SignedApprovals a={a} api={api} me={me} cards={cards} data={data} inRow={inRow} />
 }

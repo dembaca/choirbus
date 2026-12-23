@@ -29,7 +29,8 @@ export function ApprovalsCell({ a, home }: { a: Approvals; home: string }) {
 }
 
 /** The home's own level in its "Coordination Settings": "Default" follows the box's setting. */
-export function ApprovalsSelect({ a, home, open }: { a: Approvals; home: string; open: string | null }) {
+export function ApprovalsSelect({ a, home, pair }: { a: Approvals; home: string; pair: boolean }) {
+  if (a.anchor === "") return null // as in the box: nothing can be signed yet
   return (
     <div className="homes-setting approvals-home">
       <span className="homes-setting__now">{COLUMN}</span>
@@ -39,23 +40,23 @@ export function ApprovalsSelect({ a, home, open }: { a: Approvals; home: string;
           <option value="">Default</option>
           {APPROVAL_LEVELS.map((l) => <option key={l} value={l}>{LEVEL_NAMES[l]}</option>)}
         </select>
-        {a.inRow(open) && open === home && <SignPair a={a} />}
+        {pair && <SignPair a={a} />}
       </div>
     </div>
   )
 }
 
 /** The same in a row of another person's home, which has no other settings: the cell, its "Edit" and the select. */
-export function MemberApprovals({ a, home }: { a: Approvals; home: string }) {
-  const open = a.editing === home
+export function MemberApprovals({ a, home, pair }: { a: Approvals; home: string; pair: boolean }) {
+  const open = a.editing === home && a.anchor !== ""
   return (
     <div className="approvals-member">
       <ApprovalsCell a={a} home={home} />
-      <button type="button" aria-expanded={open} aria-label={`Edit ${home}`} onClick={() => { a.edit(open ? null : home) }}>Edit</button>
+      {a.anchor !== "" && <button type="button" aria-expanded={open} aria-label={`Edit ${home}`} onClick={() => { a.edit(open ? null : home) }}>Edit</button>}
       {open && (
         <section aria-label={`Coordination Settings of ${home}`}>
           <h3 className="homes-add__title">Coordination Settings</h3>
-          <ApprovalsSelect a={a} home={home} open={home} />
+          <ApprovalsSelect a={a} home={home} pair={pair} />
         </section>
       )}
     </div>

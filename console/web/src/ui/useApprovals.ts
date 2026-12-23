@@ -3,7 +3,7 @@ import type { ConsoleApi, HomesAnswer, KeysView, MyAgent, Operator } from "../ap
 import { lacking, loadApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import type { ApprovalLevel } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf, type SignResult } from "./approvalsSign"
-import { boxState, holding, newerElsewhere, NO_PICKS, pairInRow, type Picks, type Setting } from "./approvalsState"
+import { boxState, holding, newerElsewhere, NO_PICKS, pairHome, statedNumber, type Picks, type Setting } from "./approvalsState"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 
@@ -59,7 +59,7 @@ function signNew(props: Signing, setting: Setting, last: SavedApprovals | null):
   return signApprovals({
     api: props.api, anchor: props.me.anchor ?? "", signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
     level: setting.def, homes: Object.entries(setting.homes).map(([home, level]) => ({ home, level })),
-    targets: targets(props),
+    targets: targets(props), stated: statedNumber(props.mine, nowSec()),
   })
 }
 
@@ -140,7 +140,7 @@ export function useApprovals(input: ApprovalsIn) {
     pick: (def: ApprovalLevel) => { pick((was) => ({ ...was, def })) },
     pickHome: (home: string, level: ApprovalLevel | "") => { pick((was) => ({ ...was, homes: { ...was.homes, [home]: level } })) },
     edit: (home: string | null) => { setEditing(home) },
-    inRow: (open: string | null) => pairInRow(state, open),
+    pairAt: (own: string | null) => pairHome(state, [own, editing]),
     discard: () => { pick(() => NO_PICKS) },
     sign: () => { if (state.asks) setAsking(true); else go("picked") },
     confirmOff: () => { setAsking(false); go("off") },

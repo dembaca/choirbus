@@ -37,7 +37,7 @@ export function OffDialog({ onCancel, onConfirm }: { onCancel: () => void; onCon
   )
 }
 
-function Head({ a, open }: { a: Approvals; open: string | null }) {
+function Head({ a, inRow }: { a: Approvals; inRow: boolean }) {
   const loose = a.held !== null && [a.held.default, ...a.held.homes.map((h) => h.level)].some((l) => l !== "all")
   return (
     <div className="homes-card__head">
@@ -46,7 +46,7 @@ function Head({ a, open }: { a: Approvals; open: string | null }) {
         <div className="approvals-buttons">
           {loose && !a.pending && a.held && <span className="homes-note">until {day(a.held.until)}</span>}
           {a.renewable && <button type="button" disabled={a.busy} onClick={a.renew}>Renew</button>}
-          {a.pending && !a.inRow(open) && <SignPair a={a} />}
+          {a.pending && !inRow && <SignPair a={a} />}
         </div>
       )}
     </div>
@@ -84,15 +84,15 @@ function Setting({ a }: { a: Approvals }) {
 
 /** "Default Settings" on the Manage page (ADR-025's amendment of 2026-12-23, point 11; #1379, RT-6.52 step 1b):
  * the default setting for all homes, signed with a passkey, and the person's passkeys. For a person who owns a
- * home or belongs to one. `open`: the home whose forms are open, where they hold the change's "Sign". */
-export function SignedApprovals({ a, api, me, cards, data, open = null }: {
-  a: Approvals; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer; open?: string | null
+ * home or belongs to one. `inRow`: a home's open forms hold the change's "Sign". */
+export function SignedApprovals({ a, api, me, cards, data, inRow = false }: {
+  a: Approvals; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer; inRow?: boolean
 }) {
   const homes = approvalHomes(data)
   if (homes.length === 0) return null // nothing of theirs to send for
   return (
     <section className="homes-card approvals" aria-label={BOX_TITLE}>
-      <Head a={a} open={open} />
+      <Head a={a} inRow={inRow} />
       {a.anchor !== "" && <Setting a={a} />}
       {a.missing.length > 0 && (
         <div className="approvals-missing" role="status">

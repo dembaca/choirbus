@@ -84,9 +84,11 @@ function held(last: SavedApprovals | null, now: number): Record<string, number> 
 export async function signApprovals(i: {
   api: ConsoleApi; anchor: string; signerKey: string; rp: string; now: number; targets: Targets
   level: SavedApprovals["default"]; homes: SavedApprovals["homes"]; last: SavedApprovals | null
+  /** The highest number the agents state (`statedNumber`): a record signed elsewhere, by a fast clock too. */
+  stated?: number
 }): Promise<SignResult> {
   // a running number: a host takes only a newer one, so it never repeats or goes back in this browser
-  const iat = Math.max(i.now, (i.last?.iat ?? 0) + 1)
+  const iat = Math.max(i.now, (i.last?.iat ?? 0) + 1, (i.stated ?? 0) + 1)
   const until = iat + APPROVALS_TERM
   // no await before this call: the browser asks for the passkey only right after a click
   const raw = await chatApprovalsEnvelope({

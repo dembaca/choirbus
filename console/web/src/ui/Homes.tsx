@@ -904,6 +904,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
 
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
   const approvals = useApprovals({ api, me, data, mine })
+  const pairAt = approvals.pairAt(openHome.open)
 
   const count = agentCounts(cards)
   return (
@@ -921,7 +922,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
-          <TrustSection a={approvals} api={api} me={me} cards={cards} data={data} open={openHome.open ?? approvals.editing} />
+          <TrustSection a={approvals} api={api} me={me} cards={cards} data={data} inRow={pairAt !== null} />
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
@@ -931,14 +932,14 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={<ApprovalsCell a={approvals} home={home.name} />}>
                 <HomeForms home={home} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
-                  signing={<ApprovalsSelect a={approvals} home={home.name} open={openHome.open} />}
+                  signing={<ApprovalsSelect a={approvals} home={home.name} pair={pairAt === home.name} />}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
               </HomeRow>
             )} />
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent}
-            approvals={(home) => <MemberApprovals a={approvals} home={home} />} />}
+            approvals={(home) => <MemberApprovals a={approvals} home={home} pair={pairAt === home} />} />}
         </div>
       )}
     </>

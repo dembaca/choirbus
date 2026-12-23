@@ -7,7 +7,7 @@ import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../t
 import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf } from "./approvalsSign"
 import { ApprovalsCell, ApprovalsSelect, MemberApprovals } from "./ApprovalsHome"
-import { boxState, holding, newerElsewhere, NO_PICKS, pairInRow, statedText, type Picks } from "./approvalsState"
+import { boxState, holding, newerElsewhere, NO_PICKS, pairHome, SKEW_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
 import { OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
 import { settlesPick, useApprovals, type Approvals } from "./useApprovals"
 
@@ -33,14 +33,14 @@ function storage(): void {
 }
 afterEach(() => { vi.unstubAllGlobals() })
 
-function Page({ now, mine, open, show }: {
-  now: number; mine: readonly MyAgent[] | null | undefined; open: string | null; show?: (a: Approvals) => ReactNode
+function Page({ now, mine, who = me, show }: {
+  now: number; mine: readonly MyAgent[] | null | undefined; who?: Operator; show?: (a: Approvals) => ReactNode
 }) {
-  const a = useApprovals({ api: mockApi(), me, data, mine, now: now * 1000 })
-  return <>{show ? show(a) : <SignedApprovals a={a} api={mockApi()} me={me} data={data} open={open} />}</>
+  const a = useApprovals({ api: mockApi(), me: who, data, mine, now: now * 1000 })
+  return <>{show ? show(a) : <SignedApprovals a={a} api={mockApi()} me={who} data={data} />}</>
 }
 const box = (now = NOW, mine: readonly MyAgent[] | null = null): string =>
-  renderToStaticMarkup(<Page now={now} mine={mine} open={null} />)
+  renderToStaticMarkup(<Page now={now} mine={mine} />)
 const agent = (home: string, approvals?: MyAgent["approvals"]): MyAgent =>
   ({ name: `${home}-${approvals?.level ?? "old"}`, home, last_login: 0, ...(approvals ? { approvals } : {}) })
 const picks = (def: Picks["def"], homes: Picks["homes"] = {}): Picks => ({ def, homes })
@@ -94,10 +94,33 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(at(picks(null, { shop: "" }))).toMatchObject({ draft: { def: "most", homes: {} }, pending: true, asks: false })
     expect(at(picks(null, { shop: "host" })).pending).toBe(false)
     expect(at(picks(null, { acme: "none" }))).toMatchObject({ draft: { homes: { shop: "host", acme: "none" } }, asks: true })
-    // the change stands in the open home's forms; a changed default keeps it in the box
-    expect(pairInRow(at(picks(null, { acme: "host" })), "acme")).toBe(true)
-    expect(pairInRow(at(picks(null, { acme: "host" })), "shop")).toBe(false)
-    expect(pairInRow(at(picks("all", { acme: "host" })), "acme")).toBe(false)
+    // the change stands in one open home's forms; a changed default keeps it in the box
+    expect(pairHome(at(picks(null, { acme: "host" })), ["acme", null])).toBe("acme")
+    expect(pairHome(at(picks(null, { acme: "host" })), ["shop", null])).toBeNull()
+    expect(pairHome(at(picks("all", { acme: "host" })), ["acme"])).toBeNull()
+    // an own home open and another person's being edited, both changed: the first alone
+    expect(pairHome(at(picks(null, { shop: "all", acme: "all" })), ["shop", "acme"])).toBe("shop")
+    expect(pairHome(at(picks(null, { acme: "all" })), ["shop", "acme"])).toBe("acme")
+  })
+
+  it("asks before \"Default\" turns a home off under a default of Off", () => {
+    const own = saved({ default: "none", homes: [{ home: "shop", level: "all" }] })
+    expect(boxState(own, picks(null, { shop: "" }), NOW, false)).toMatchObject({ draft: { homes: {} }, pending: true, asks: true })
+    expect(boxState(own, picks(null, { shop: "host" }), NOW, false).asks).toBe(false)
+    // and a home that is off already is not asked about again
+    const off = saved({ default: "none", homes: [{ home: "shop", level: "none" }] })
+    expect(boxState(off, picks(null, { shop: "" }), NOW, false).asks).toBe(false)
+  })
+
+  it("offers no level per home where the box offers none, without the person's anchor", () => {
+    storage()
+    const show = (who: Operator) => renderToStaticMarkup(<Page now={NOW} mine={[]} who={who}
+      show={(a) => <><ApprovalsSelect a={a} home="shop" pair={false} /><MemberApprovals a={a} home="acme" pair={false} /></>} />)
+    const without = show({ ...me, anchor: undefined })
+    expect(without).not.toContain("<select")
+    expect(without).not.toContain("Edit")
+    expect(without).toContain("Signed approvals") // the row still says what the agents state
+    expect(show(me)).toContain("<select")
   })
 
   it("shows All and no Renew once an agent states a newer number than this browser signed", () => {
@@ -130,8 +153,8 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
   it("draws a row's cell and select from the same state, for an own home and another's", () => {
     storage()
     saveApprovals("ann", saved({ homes: [{ home: "shop", level: "host" }] }))
-    const html = renderToStaticMarkup(<Page now={NOW} mine={[agent("shop", { level: "host", until: NOW + 100 })]} open="shop"
-      show={(a) => <><ApprovalsCell a={a} home="shop" /><ApprovalsSelect a={a} home="shop" open="shop" /><MemberApprovals a={a} home="acme" /></>} />)
+    const html = renderToStaticMarkup(<Page now={NOW} mine={[agent("shop", { level: "host", until: NOW + 100 })]}
+      show={(a) => <><ApprovalsCell a={a} home="shop" /><ApprovalsSelect a={a} home="shop" pair={false} /><MemberApprovals a={a} home="acme" pair={false} /></>} />)
     expect(html).toContain("Signed approvals")
     expect(html).toContain(">Host only</span>")
     expect(html).toMatch(/<option value="host" selected="">Host only</)
@@ -183,6 +206,18 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(chatApprovalLevel(obj as never, "shop")).toBe("host")
     expect(got.problem).toBeNull()
     expect(loadApprovals("ann")).toEqual(got.saved)
+  })
+
+  it("numbers a record after the highest the agents state, but not after one far ahead", async () => {
+    const at = (iat: number) => agent("shop", { level: "none", until: NOW + 100, iat })
+    expect(statedNumber([at(NOW + 90), at(NOW + SKEW_SEC + 1), agent("acme")], NOW)).toBe(NOW + 90)
+    expect(statedNumber([at(NOW + SKEW_SEC)], NOW)).toBe(NOW + SKEW_SEC)
+    expect(statedNumber(undefined, NOW)).toBe(0)
+    storage()
+    // another browser with a fast clock signed: the withdrawal must still be the newest
+    const got = await run(api(), { level: "all", stated: statedNumber([at(NOW + 90)], NOW) })
+    expect(got.saved?.iat).toBe(NOW + 91)
+    expect(newerElsewhere(got.saved, [at(NOW + 90)])).toBe(false)
   })
 
   it("numbers a record after the one signed last, even with a clock that went back", async () => {
