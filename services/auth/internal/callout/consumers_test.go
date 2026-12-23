@@ -533,9 +533,10 @@ func TestSinceNeverReachesBackFurtherThan14Days(t *testing.T) {
 	if ci.Config.DeliverPolicy != nats.DeliverNewPolicy {
 		t.Errorf("since 2^64-1: %+v", ci.Config)
 	}
-	// The last seen being the last one: nothing to replay, from new messages.
+	// The last seen being the last one: nothing to replay, from the sequence still
+	// to come, never "new messages", which lose a post stored meanwhile (#1351).
 	ci = reconcile("agent-caught-up", first+1)
-	if ci.Config.DeliverPolicy != nats.DeliverNewPolicy {
+	if ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy || ci.Config.OptStartSeq != first+2 {
 		t.Errorf("last seen is the last: %+v", ci.Config)
 	}
 	// A sequence beyond the stream's last is no error.
