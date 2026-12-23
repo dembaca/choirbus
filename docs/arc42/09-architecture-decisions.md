@@ -2226,9 +2226,10 @@ does not, and the person had to go to the terminal. The full text is
 
 - **Shown in full up to 4096 bytes,** exactly as the host sent it, to the agent's owner alone as before: the call
   first, then apart from it how the agent describes it. A longer text stays cut to 500 characters.
-- **No "Allow" where content is left out** (file content, a long value, a masked or elided part) or where the call
-  touches a file that usually holds credentials: the page points to the terminal. Whether the console may show file
-  content is an open question to the owner, in the full text.
+- **Long values of tools that write no file are shown whole,** such as an issue comment; the DM keeps their size.
+- **No "Allow" where content is left out** (file content, a masked or elided part) or where the call touches a file
+  that usually holds credentials: the page points to the terminal. File content is never shown in the console: its line
+  breaks and indentation are lost before the host gets it.
 - **"Allow" takes a fresh passkey gesture, "Deny" a click,** each for this one prompt, and only where the host offers a
   signature. Everywhere else the view stays read only.
 - **The record above stays as it is,** so an older console keeps working. The full text travels beside it in the same
@@ -2240,7 +2241,8 @@ does not, and the person had to go to the terminal. The full text is
     request on `<req>.permission.<agent>` (RT-6.13 steps 2 and 7). No stream keeps it. Whoever runs the NATS server
     can read it there. The host cuts the call's preview at 12,000 characters, and Claude Code cuts each field at 3,500.
   - *In the server's memory, today:* the record's 500 characters a prompt, at most 35 minutes after the last write.
-  - *In the server's memory, with this amendment:* also up to 4096 bytes a prompt, while it is open (at most 24 hours),
+  - *In passing, with this amendment:* also the long values of tools that write no file, which cross as sizes today.
+  - *In the server's memory, with this amendment:* also up to 4096 bytes a prompt, those values included, while it is open (at most 24 hours),
     overwritten when it closes, and gone 35 minutes after the last write if the bridge dies. Never on disk
     ([the prompt's text on NATS (RISK-38)](11-risks-and-technical-debt.md#111-risk-register)).
   - *On disk, today and later:* the DM on the Mattermost server, like any post.
@@ -3617,7 +3619,7 @@ now also writes a hint record on its own subject `presence.askhint.<home>.<agent
 **Amendment 2026-12-23 (proposed, not built; #1380): the signed permission verdict.** Status: the owner decided on
 2026-12-23 that the console shows a permission prompt of up to 4 KiB in full, that the agent's owner answers it there
 with the passkey, and that the direct message (DM) stays and links to exactly this prompt. How that is done, below, is
-proposed; whether the console may show file content is put to the owner and open (after point 13). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
+proposed. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
 and [the risks](11-risks-and-technical-debt.md#111-risk-register) link here.
 
@@ -3629,8 +3631,12 @@ host asked.
 *Decision.*
 
 1. **What the text is.** The host makes two parts:
-   - **the call:** the preview of the tool's arguments (`permission.preview`). A `Bash` call carries the agent's
-     description among its arguments too; the host takes it out of the call. If it is not the same text as the
+   - **the call:** the tool's arguments, built for the console on their own. The host reads Claude Code's
+     `input_preview` as a JSON object and writes it out again with every value whole. It is **not the DM's preview**
+     (`permission.preview`): the DM goes on showing a value of more than 200 characters as its size, since Mattermost
+     keeps every post, while the call holds the whole comment an agent wants to post. Only file content and what
+     belongs to a credential file (point 13) become a size here too. A `Bash` call carries the agent's
+     description among its arguments; the host takes it out of the call. If it is not the same text as the
      description below, no signature is offered.
    - **the description:** the agent's own words about the call.
 
@@ -3638,17 +3644,42 @@ host asked.
    - The bridge rewrites its copy for Mattermost (odd links written out, a zero-width space in mentions:
      `linkguard.Guard`, `mirror.DefuseMentions`). The console gets **the bytes as the host sent them**, before both,
      and the host sends them without its own link guard (`for_people`).
-   - **A text that leaves any content out cannot be signed.** Then `allow` is `terminal` on a host that pins keys,
-     and there is no button. That is so when one of these holds:
-     - the host shows a value as its size: file content, or a value of more than 200 characters or several lines;
-     - the preview is not a whole JSON object, or the text says `input not shown`;
+   - **Only what the call itself leaves out takes the button away,** not what the DM shortens. Then `allow` is `terminal`
+     on a host that pins keys. That is so when one of these holds:
+     - the call holds file content (next item);
+     - the preview is no whole JSON object, or names a key twice in one object;
      - Claude Code left something out: its mark for an elided part (it cuts each field at 3,500 characters),
        `[REDACTED]` or `(value unserializable)`;
-     - both parts together are over 4096 bytes of UTF-8, or are no valid UTF-8;
+     - call and description together are over 4096 bytes of UTF-8, or are no valid UTF-8;
      - the call touches a file that usually holds credentials (point 13).
 
-     So `Write`, `Edit` and the like stay at the terminal, and what remains is mostly `Bash` and calls with short
-     arguments. A command that holds one of the marks itself loses the button too, which is harmless.
+     A command that holds one of the marks itself loses the button too, which is harmless.
+   - **File content is answered at the terminal.** Claude Code folds line breaks and indentation to single spaces before
+     the host gets the text, so the person could not see the exact content, and in a file the indentation can
+     change what it does. What counts as file content:
+     - *The four file tools* (`CONTENT_TOOLS`: `Write`, `Edit`, `MultiEdit`, `NotebookEdit`): always.
+     - *Any other tool but `Bash`,* since MCP tools write files too: a call that holds a path **and** a long value, anywhere in its
+       arguments, also in different branches. A key named `patch` or `diff` counts without a path.
+     - *A path* is a value under a key that names one. Today's `PATH_KEYS` are `file_path`, `notebook_path` and `path`. Proposed for this
+       check alone: every key that ends in `path`, `file`, `filename`, `file_name`, `dir`, `directory` or `folder`, in any
+       case and in camel case too, and the keys `source`, `destination`, `dest` and `target`. A value under any other
+       key counts when it looks like a path: it starts with `/`, `~/`, `./`, `../`, `file:` or a drive letter.
+       The DM's list stays, because it decides which values the DM shows whole.
+     - *A long value* is one of more than 200 characters, or one under a key that names content, whatever its length:
+       `CONTENT_KEYS` today (`content`, `old_string`, `new_string`, `new_source`, `edits`), proposed also `text`, `body`, `data`,
+       `new_text`, `old_text`, `new_str`, `old_str`, `lines`, `insert`, `replacement`.
+     - *Nested arguments:* today `_shown` walks objects and arrays and judges each string alone; a string in an array
+       goes by the array's key. So twenty lines of 50 characters each in an array pass whole, also into today's DM, and a
+       long key does too. The check here walks the same way, but adds up the strings of an array and takes a key of
+       more than 200 characters for a long value.
+     - **What the host cannot judge by is line breaks:** they are spaces when the text arrives. Only the length and the names of
+       the keys are left, and a real line break from an older Claude Code counts as long.
+     - **What the rule misses:** a tool whose path sits under an unknown key and does not look like one
+       (`"note": "ideas/plan.md"`), one that names no path at all (`create_note` with a title), a server's own
+       default path, and a value of at most 200 characters under a key that names no content. Such a call is shown whole and can be signed. **What it costs:** a false match takes only the button, for
+       example a review comment that names the file it is about. In doubt the terminal.
+   - **Everything else goes in whole:** a comment, a message, a query. Its line breaks are folded too, but the words
+     are all there, and the page says what is lost (point 11).
    - **It is what Claude Code hands over, not the call byte for byte.** By
      [its channels reference](https://code.claude.com/docs/en/channels-reference) (section "Relay permission prompts") a
      client from 2.1.211 on folds each run of whitespace to one space and neutralizes direction and invisible characters and
@@ -3689,7 +3720,7 @@ host asked.
      `last` `refused`. The console joins parts of the same `salt`, `size` and `call_size`; the sum must be `size`
      bytes, and call and description each valid UTF-8, else it shows the prompt as cut.
    - **Size:** 2048 bytes are 2731 characters of base64url; with the other keys at their longest a message is about 3,060
-     bytes, so the stream's limit of 4,096 a message holds. The 256 prompts the bridge keeps open at most take about
+     bytes, whatever the call holds, so the stream's limit of 4,096 a message holds. The 256 prompts the bridge keeps open at most take about
      1.5 MiB of the stream's 4 MiB; when it is full the oldest go first, and such a prompt shows as cut. No setting of the stream changes, so no operator has to delete and remake it.
    - **Rights:** none new. The bridge may publish `<prompt>.*.*`, the owner's login reads `<prompt>.<its token>.*`,
      and `~` is in no agent's name.
@@ -3701,10 +3732,11 @@ host asked.
    - Only for a prompt that went to the agent's attested owner, as with the record.
 
 5. **What the host tells the bridge.** The request `prompt` gets `tool`, `salt` and `allow`, and, when they fit and no
-   credential file is involved, `call` and `description`. `allow` is
-   - `plain`: the host pins no key, so an unsigned yes counts, as today, also for a text that leaves content out;
-   - `signed`: the host pins a key of the owner that approves, the prompt went to the owner, and the text leaves
-     nothing out (point 1);
+   credential file is involved, `call` and `description`. `text` stays the DM's text with its sizes; the bridge does
+   not compare the two. `allow` is
+   - `plain`: the host pins no key, so an unsigned yes counts, as today, also for a call that leaves content out;
+   - `signed`: the host pins a key of the owner that approves, the prompt went to the owner, and the call leaves
+     nothing out (point 1), whatever the DM shortens;
    - `terminal`: the host pins keys, and one of these does not hold.
 
    The request `note` gets `outcome`: `allowed`, `denied`, `lapsed`, `terminal` or `refused` (the prompt stays open).
@@ -3736,6 +3768,7 @@ host asked.
 
    | Case | What happens |
    |------|--------------|
+   | The DM shows a size, the console the whole value | It is one prompt: a signed yes in the console counts, and so does a no in either place |
    | The terminal answered, the turn goes on | Claude Code drops the late `allow` without a word, so nobody can know. The console says "sent; it applies unless the terminal answered first" |
    | The turn ended | The prompt is closed; a later answer lapses, and the console says "answered at the terminal" |
    | The host's server restarts | It knows no open prompt and no salt: an answer lapses. The terminal decides |
@@ -3761,8 +3794,9 @@ host asked.
       and every unusual space as an element of its own, not as characters, so that the typed letters `‹U+202E›` and a real
       direction mark look different. A run of more than 8 spaces shows its count. Letters outside ASCII are marked, with
       their number above the button. The drawn elements of each part, joined, are that part's string; a test holds that.
-    - One fixed note: Claude Code sends line breaks as spaces, so what follows a `#` may still run.
-    - Where content is left out the page says so ("‹1234 chars› are not shown here") and points to the terminal.
+    - One fixed note under every call: "Line breaks arrive here as spaces. What is sent or run may be laid out differently
+      from what you see, and what follows a `#` in a command may still run."
+    - Where content is left out the page says so ("file content, ‹1234 chars›, is not shown here") and points to the terminal.
     - One gesture answers one prompt. There is no "allow all", no shortcut key, and nothing happens on loading the page.
 
 12. **The link in the DM.** The bridge builds it, since it alone knows the console's address (`CB_BRIDGE_CONSOLE_URL`),
@@ -3774,6 +3808,7 @@ host asked.
     | `terminal` | "To allow it, answer at the terminal; a yes here does not count. To deny it: `no <id>` or 👎 here." No link: there is nothing to sign | The same |
     | `plain` | Today's text, then the link to read it in the console | Today's text |
 
+    - Where the DM shows a size and `allow` is `signed`, the bridge's line adds that the console shows the whole call.
     - The link is `<console>/?view=asks&agent=<agent>&prompt=<request id>`. It reveals the console's address, the
       agent's name and the id, never the tool or the text. A DM to a trusted human who is not the owner gets none.
     - **The link is a pointer, never a proof.** Anyone who can write a DM can send a link. What the person signs is what
@@ -3794,30 +3829,21 @@ host asked.
       `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `*.gpg`, `*.asc`, `*.creds`, `*.nk`, `*.seed`.
     - **Folders** anywhere in the path: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gcloud`,
       `.config/gh`, `secrets`, and the bus's own login store and state folder.
-    - The path is judged as written and as it resolves on the host, so a link to such a file counts too.
-    - **On a match every value but the paths is shown as its size,** short ones too: today a tool other than the four
+    - What a path is, point 1 says. It is judged as written and as it resolves on the host, so a link to such a file counts too.
+    - **On a match every value but the paths is shown as its size in the DM,** short ones too, and nothing goes to the console: today a tool other than the four
       file tools shows a value of up to 200 characters, also when it goes into an `.env`.
-    - **The content is judged as well:** what `secret_scan.findings` takes for a credential in any value counts as a match.
+    - **The content is judged as well:** what `secret_scan.findings` takes for a credential in any value counts as a match, a long
+      comment included. It runs with its rules for files (`file=True`); its rule for any long run of characters would take every
+      commit hash for a credential.
     - **A list like this cannot be complete.** A password in `config.yml` or `notes.txt` is on no list and may have no
       known shape. **In doubt the terminal:** a path that cannot be read as one (missing for a file tool, no string, with a
       variable or a wildcard) or a line too long to judge counts as a match. A false match (`.env.example`) costs only the button.
     - **A `Bash` command is a case of its own.** Today the whole command goes to the DM, whatever file it names, and that
       stays: without the command there is no decision. `cat .env` shows no content; `echo KEY=… > .env` does, and the
       host cannot take it out reliably. What holds with this amendment: if a word of the command matches the list or
-      `secret_scan.findings` finds a credential, `allow` is `terminal`, and the call and the description are not sent for the
+      `secret_scan.findings` finds a credential in it, `allow` is `terminal`, and the call and the description are not sent for the
       console. So the server's memory gets no copy beyond today's record of 500 characters. A path hidden in a
       variable or a script is not recognised.
-
-*Open, for the owner to decide (nothing here assumes an answer): may the console show file content?* The host could send
-the console a call of its own that holds the contents too, within the same 4096 bytes, while the DM keeps the sizes. Then
-a short `Write` or `Edit` could be signed.
-
-- **The price:** file content of up to 4 KiB would cross NATS for the first time and lie in the NATS server's memory
-  while the prompt is open. A captured console server and whoever runs NATS could read it.
-- **What the person would see is not the file's exact content:** Claude Code folds line breaks and indentation to single
-  spaces before the host gets it (point 1), so a changed indentation, which matters in Python or YAML, does not show.
-- Point 13 would hold there too: no content of a credential file, with the same gap in the list.
-- **Without it** (what this amendment describes), such calls are answered at the terminal, as today.
 
 *Older and newer parts.* No update order is needed; the terminal answers in every row.
 
@@ -3837,11 +3863,11 @@ know whole, so its owner would see no prompt at all until the console is updated
 | Who | Can | Cannot |
 |-----|-----|--------|
 | A captured bridge | Read what the host sends it, withhold a prompt, show a false text or outcome, forge a no, answer yes on a host without pins (as today), put a false link in a DM | Get a yes for a text the person did not see: a changed text or salt, or a shifted border between call and description, gives another hash; another agent, tool or id does not match; the host refuses |
-| A captured console server | Read the open prompts, up to 4 KiB each, of everyone logged in; forge a no; **serve a page that shows one thing and has another signed** (this ADR's known limit), one call per gesture | Answer yes without a gesture. Only the terminal is free of this |
+| A captured console server | Read the open prompts of everyone logged in, up to 4 KiB each, long comments and messages included; forge a no; **serve a page that shows one thing and has another signed** (this ADR's known limit), one call per gesture | Answer yes without a gesture. Only the terminal is free of this |
 | A captured Mattermost account | Read the DM, say no, say yes on a host without pins (as today) | Answer yes on a host that pins keys |
-| Whoever runs NATS | Read the text in the server's memory and in passing, hold a verdict back, replay it | Change one, or make a replay count |
+| Whoever runs NATS | Read the text in the server's memory and in passing, now also long values of tools that write no file, hold a verdict back, replay it | Change one, or make a replay count |
 | The login service | What it can do to signed asks already: it states the list of a person's passkeys that hosts follow ([the key list record, RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)) | Anything more through this change |
-| A misled agent | Ask for a harmful call with a friendly description; call a script whose content the text does not show; use look-alike letters or a comment before a folded line break; name a credential file in a way the list misses. The marks and notes of point 11 help, they do not prove anything | Get the button for a call whose content the host or Claude Code left out, or pass its description off as part of the call |
+| A misled agent | Ask for a harmful call with a friendly description; call a script whose content the text does not show; use look-alike letters or a comment before a folded line break; name a credential file in a way the list misses; write a file with a tool whose path the check of point 1 does not see, so that its content is shown folded and can be signed. The marks and notes of point 11 help, they do not prove anything | Get the button for a call that is marked as leaving content out, or pass its description off as part of the call |
 | A person who clicks without reading | Release exactly the call shown, once. The gesture slows this down and does not prevent it | Release more than one call |
 
 *Alternatives.*
@@ -3860,20 +3886,30 @@ know whole, so its owner would see no prompt at all until the console is updated
   compute that hash.
 - **Sign the size** (`‹1234 chars›`) with a note that the content is not shown. Rejected: the person would release
   content nobody showed them.
+- **File content in the console,** within the same 4096 bytes. Rejected by the owner on 2026-12-23: with line breaks and
+  indentation folded the person could not see the exact content. It would also cost that file content crosses NATS for
+  the first time and lies in the server's memory while the prompt is open.
+- **Long values of other tools as sizes too,** as in the DM. Rejected: no longer comment or message could be answered in the
+  console, though the person can read all of it there.
 - **One string with a heading between call and description.** The agent writes both, so it could write the heading into
   the call. Two parts with a length cannot be confused.
 
 *Build steps for the code change.*
 
-1. **Vectors:** `tests/vectors/signed-approval.json` gets `prompt_digests` (plain, emoji, direction characters, the
-   typed look of a mark, an empty description, the border shifted by one byte giving another digest, a salt of 15 and 17 bytes refused) and `verdicts` (good; wrong home, agent, request, tool,
-   digest, class, behavior, origin, key; expired; no user verification; a session key), read by `mcp/tests/test_approval_vectors.py` and
+1. **Vectors first:** `tests/vectors/signed-approval.json`, read by `mcp/tests/test_approval_vectors.py` and
    `console/web/src/trust/approvals.test.ts`.
-2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (call and description
-   apart, what is left out, `credential_path`, salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
+   - Before all else `prompt_digests` for the border between call and description: the same bytes with the border one
+     byte earlier and one later give other digests; an empty description; a call that ends in the description's words; a call that
+     imitates the page's heading; a border inside a UTF-8 character refused; a wrong `call_size` refused.
+   - Then the rest of `prompt_digests`: plain, emoji, direction characters, the typed look of a mark, a salt of 15 and 17 bytes
+     refused.
+   - Then `verdicts`: good; wrong home, agent, request, tool, digest, class, behavior, origin, key; expired; no user
+     verification; a session key.
+2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (the call built apart from
+   the DM's preview, the description, what is left out, the check for file content, `credential_path`, salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
    `MAX_PIECE`, which still calls 14 "registration ends"), `nats_port.py` (piece 14, the new keys),
-   `server.py` (the verdict's way to `_pusher.verdict`, outcomes). Tests for every row of point 9, every reason of point 1
-   and every pattern of point 13, also through a link.
+   `server.py` (the verdict's way to `_pusher.verdict`, outcomes). Tests for every row of point 9, every reason of point 1,
+   the check for file content with nested objects, arrays, long keys and what it misses, and every pattern of point 13, also through a link.
 3. **Bridge:** `permission.go` and `records.go` (the keys, text messages, closing, the DM's line and link), `inbound.go`
    (piece 14), `mirror/answer.go` (skip the kind), `cmd/bridged/main.go` (the console's address).
 4. **Console:** `prompts.py` (the text messages beside the record), a route `POST /v1/prompts/answer` (own open prompt,
