@@ -3236,6 +3236,8 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 
 ## 6.61 A home's Keycloak groups
 
+**Prepared, not for use yet** (#1328): an operator sets neither `CB_AUTH_HOME_GROUPS_FILE` nor `CB_AUTH_HOME_GROUP_PARENT`.
+
 **Purpose:** A home's owner gives the home to whole Keycloak groups at once, from a list the operator allows: whoever is a direct member of such a group, and of the bus's member group, is a member of the home with exactly a member's rights, and nothing more ([ADR-043](09-architecture-decisions.md#adr-043-keycloak-groups-as-members-of-a-home), the login service's part, 0.132.0, #1328).
 
 **Trigger:** The owner's `PATCH /v1/homes/<home>/groups` (the console's Manage page, a later release) or an administrator's `authd dir group add|rm`; then every agent's credential, every member's reader and operator's login, the person's own list of homes, and the bridge's members request for the home.
