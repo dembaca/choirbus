@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { APPROVAL_LEVELS } from "../trust/signedobj"
 import { LEVEL_NAMES, levelIn, statedText } from "./approvalsState"
 import type { Approvals } from "./useApprovals"
@@ -46,19 +47,22 @@ export function ApprovalsSelect({ a, home, pair }: { a: Approvals; home: string;
   )
 }
 
-/** The same in a row of another person's home, which has no other settings: the cell, its "Edit" and the select. */
-export function MemberApprovals({ a, home, pair }: { a: Approvals; home: string; pair: boolean }) {
+/** The same for a row of another person's home, which has no other settings: the cell for the row, its "Edit"
+ * for the row's actions and, while open, the section under the row. */
+export function memberApprovals(a: Approvals, home: string, pair: boolean): MemberParts {
   const open = a.editing === home && a.anchor !== ""
-  return (
-    <div className="approvals-member">
-      <ApprovalsCell a={a} home={home} />
-      {a.anchor !== "" && <button type="button" aria-expanded={open} aria-label={`Edit ${home}`} onClick={() => { a.edit(open ? null : home) }}>Edit</button>}
-      {open && (
+  return {
+    cell: <ApprovalsCell a={a} home={home} />,
+    edit: a.anchor !== "" && <button type="button" aria-expanded={open} aria-label={`Edit ${home}`} onClick={() => { a.edit(open ? null : home) }}>Edit</button>,
+    section: open && (
+      <div className="home-row__edit">
         <section aria-label={`Coordination Settings of ${home}`}>
           <h3 className="homes-add__title">Coordination Settings</h3>
           <ApprovalsSelect a={a} home={home} pair={pair} />
         </section>
-      )}
-    </div>
-  )
+      </div>
+    ),
+  }
 }
+
+export interface MemberParts { cell: ReactNode; edit: ReactNode; section: ReactNode }
