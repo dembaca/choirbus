@@ -396,3 +396,23 @@ func TestMembersFormerOwnerIsRemovedAfterHandover(t *testing.T) {
 		t.Fatalf("members: %v", got)
 	}
 }
+
+// A record written before the owner was held in the members may miss them: it
+// still changes, and the owner can be added back.
+func TestMembersChangeWithoutTheOwnerAmongThem(t *testing.T) {
+	e := byName(t, Config{}, "bob", "carol")
+	for _, step := range []struct {
+		body string
+		want []string
+	}{
+		{`{"add":["sub-bob","sub-dave"]}`, []string{"sub-bob", "sub-dave"}},
+		{`{"remove":["sub-dave"]}`, []string{"sub-bob"}},
+		{`{"add_names":["carol"]}`, []string{"sub-bob", "sub-carol"}},
+	} {
+		code, out := e.patch(t, e.carol, step.body)
+		want(t, step.body, code, 200, out)
+		if got := e.members(t); !slices.Equal(got, step.want) {
+			t.Fatalf("%s: members: %v", step.body, got)
+		}
+	}
+}

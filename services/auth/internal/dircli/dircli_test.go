@@ -153,6 +153,18 @@ func (r *rig) serveAPI(w http.ResponseWriter, req *http.Request) {
 		}
 		w.WriteHeader(http.StatusConflict)
 		_, _ = io.WriteString(w, `{"error":"changed meanwhile; read again"}`)
+	case strings.HasPrefix(p, "/v1/directory/channels/stale"), strings.HasPrefix(p, "/v1/directory/channels/owner"):
+		w.Header().Set("ETag", `"3"`)
+		if req.Method == "GET" {
+			_, _ = io.WriteString(w, chJSON)
+			return
+		}
+		msg := "stale revision; read again"
+		if strings.Contains(p, "/owner") { // RT-6.40 step 5: the owner is not removed
+			msg = "the home's owner stays a member; hand the home over first; nothing changed"
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"error":"`+msg+`"}`)
 	case strings.HasPrefix(p, "/v1/directory/channels/refuse"): // RT-6.40 step 5: names refused
 		w.Header().Set("ETag", `"5"`)
 		if req.Method == "GET" {
@@ -458,6 +470,14 @@ func TestConflictAndErrors(t *testing.T) {
 	r := newRig(t)
 	code, _, errs := r.do("public", "conflict", "on")
 	if code != 1 || !strings.Contains(errs, "changed meanwhile; run again") {
+		t.Fatalf("exit %d: %q", code, errs)
+	}
+	code, _, errs = r.do("members", "rm", "stale", "bob")
+	if code != 1 || !strings.Contains(errs, "changed meanwhile; run again") {
+		t.Fatalf("exit %d: %q", code, errs)
+	}
+	code, _, errs = r.do("members", "rm", "owner", "carol")
+	if code != 1 || !strings.Contains(errs, "the home's owner stays a member; hand the home over first; nothing changed (HTTP 409)") {
 		t.Fatalf("exit %d: %q", code, errs)
 	}
 	code, _, errs = r.do("show", "missing")

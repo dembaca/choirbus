@@ -756,20 +756,26 @@ func (c *cli) call(method, path string, hdr map[string]string, payload any) (rep
 		return reply{}, err
 	}
 	r := reply{status: st, etag: hd.Get("ETag"), body: b}
-	switch {
-	case st == http.StatusConflict:
-		return r, errors.New("changed meanwhile; run again")
-	case st >= 300:
-		var e struct {
-			Error string `json:"error"`
-		}
-		msg := "no error text"
-		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			msg = clean(e.Error)
-		}
-		return r, fmt.Errorf("%s (HTTP %d)", msg, st)
+	if st >= 300 {
+		return r, refusal(st, b)
 	}
 	return r, nil
+}
+
+// refusal is the error of an answer of 300 or above: the service's own text,
+// except over a lost revision race, which running the command again settles.
+func refusal(st int, body []byte) error {
+	var e struct {
+		Error string `json:"error"`
+	}
+	msg := "no error text"
+	if json.Unmarshal(body, &e) == nil && e.Error != "" {
+		msg = clean(e.Error)
+	}
+	if st == http.StatusConflict && (msg == "stale revision; read again" || msg == "changed meanwhile; read again") {
+		return errors.New("changed meanwhile; run again")
+	}
+	return fmt.Errorf("%s (HTTP %d)", msg, st)
 }
 
 type channel struct {
