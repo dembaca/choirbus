@@ -15,7 +15,7 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
   `withdrawal`) left with 0.123.0: an object of one of them is of an unknown kind and refused.
   Beside them the person's own settings: `follow` (ADR-030, RT-6.54) and `chat-approvals`, which
   approvals need a signature (ADR-025's amendment of 2026-12-23, #1379). The host checks and
-  remembers the second (`approvallevel.py`), but no approval reads it yet;
+  remembers the second (`approvallevel.py`), and an unsigned approval of an ask counts by it (`waiver.py`);
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
   EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
   the host's own clock.
@@ -350,7 +350,7 @@ SCHEMAS: dict[str, dict[str, Check]] = {
                "hosts": _list(_NAME, 0, FOLLOW_MAX), "until": _int(), **_TIMES},
     # ADR-025's amendment of 2026-12-23, point 2 (#1379): which approvals of the person's agents need a
     # signature. `default`: the level of every home `homes` does not name. A newer record replaces the
-    # whole one before. No host acts on it yet.
+    # whole one before. Hosts act on it for asks (`waiver.py`), never for a permission prompt.
     "chat-approvals": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "default": _LEVEL,
                        "homes": _list(_obj({"home": _HOME, "level": _LEVEL}), 0, APPROVAL_HOMES_MAX),
                        "until": _int(), **_TIMES},
