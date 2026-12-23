@@ -58,9 +58,11 @@ last_start() {
   f="$(cb_start_file)" || return 0
   [[ -f "$f" && ! -L "$f" ]] || return 0
   now="$(date +%s)"
-  jq -r --argjson now "$now" '
+  # Another console's entries are not this shell's to show (#1335).
+  jq -r --argjson now "$now" --arg mine "$(cb_own_console)" '
     def clean: strings | gsub("[[:cntrl:]]"; "") | .[0:300];
     (if type == "array" then .[] else empty end)
+    | select($mine == "" or (.of // "" | tostring | (startswith("http") | not) or . == $mine))
     | select((.at | type) == "number" and ($now - .at) < 259200 and ($now - .at) >= 0)
     | "\(($now - .at) | floor)\t\(.stage | clean)\t\(.why | clean)\t\(.step | clean)"' \
     "$f" 2>/dev/null | while IFS=$'\t' read -r age stage why step; do

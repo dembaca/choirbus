@@ -19,7 +19,7 @@ from test_homestate import ClosedHome
 from test_nats_port import ME, make
 from test_planb_piece14 import Bus, _clean, _port  # noqa: F401 — _clean is autouse there
 
-from choirbus import config, dnsfp, entry, hostsettings, hookapi, keystore, login, pins, startstage
+from choirbus import config, dnsfp, entry, hostsettings, hookapi, keystore, login, pins, session_file, startstage
 
 URL = "https://console.example.org"
 
@@ -34,10 +34,10 @@ def _rows() -> list[dict[str, Any]]:
 
 # --- the module ------------------------------------------------------------------------------
 
-def test_the_file_holds_exactly_six_keys_mode_0600_and_nothing_else() -> None:
+def test_the_file_holds_exactly_seven_keys_mode_0600_and_nothing_else() -> None:
     startstage.report("settings", "the lookup failed", "restart the session", key="k")
     row = _rows()[0]
-    assert set(row) == {"stage", "why", "step", "at", "count", "key"}
+    assert set(row) == {"stage", "why", "step", "at", "count", "key", "of"}
     assert stat.S_IMODE(os.stat(_file()).st_mode) == 0o600
     assert row["stage"] == "settings" and row["count"] == 1
 
@@ -113,6 +113,49 @@ def test_the_login_does_not_start_after_a_stop(monkeypatch: pytest.MonkeyPatch, 
     with caplog.at_level(logging.WARNING):
         assert login.start(lambda: None) is None  # type: ignore[arg-type, return-value]
     assert "stopped after 3 refused starts" in caplog.text
+
+
+# --- several installations (#1335) -----------------------------------------------------------
+
+def _start_at(monkeypatch: pytest.MonkeyPatch, console: str) -> None:
+    """A new process for the installation of `console`."""
+    monkeypatch.setenv("CB_JOIN_URL", console + "/join/h?owner=me")
+    monkeypatch.setattr(startstage, "_entries", {})
+
+
+def test_each_installation_counts_clears_and_resets_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = "https://a.example.org", "https://b.example.org"
+    for _ in range(3):
+        _start_at(monkeypatch, a)
+        startstage.report("login", "w", "s")
+    assert startstage.stopped("login") and startstage.refusals("login", "w") == 3
+    _start_at(monkeypatch, b)
+    assert not startstage.stopped("login") and startstage.refusals("login", "w") == 0
+    startstage.report("login", "w", "s")
+    assert startstage.refusals("login", "w") == 1
+    assert sorted((r["of"], r["count"]) for r in _rows()) == [(a + ":443", 3), (b + ":443", 1)]
+    startstage.reset_stops()
+    startstage.clear("login")
+    assert [(r["of"], r["count"]) for r in _rows()] == [(a + ":443", 3)]
+
+
+def test_an_entry_without_an_installation_counts_as_ones_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    _start_at(monkeypatch, "https://a.example.org")
+    _file().parent.mkdir(parents=True)
+    _file().write_text(json.dumps([{"stage": "login", "why": "w", "step": "s", "at": int(time.time()),
+                                    "count": 3, "key": startstage.inputs_key()}]))
+    assert startstage.stopped("login") and startstage.refusals("login", "w") == 3
+    startstage.clear("login")
+    assert not _file().exists()
+
+
+def test_without_a_console_the_login_names_the_installation(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("CB_JOIN_URL", "CB_SETTINGS_URL", "CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID"):
+        monkeypatch.delenv(name, raising=False)
+    assert startstage.identity() == ""
+    monkeypatch.setenv("CB_LOGIN_ISSUER", "https://id.example.org/realms/bus/")
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
+    assert startstage.identity() == session_file.install() != ""
 
 
 # --- one test per stage ----------------------------------------------------------------------
