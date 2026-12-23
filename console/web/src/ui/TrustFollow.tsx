@@ -254,6 +254,20 @@ function liveParts(home: MemberHome, approvals?: (home: string) => MemberParts):
   return home.state === "retired" ? undefined : approvals?.(home.name)
 }
 
+/** The row's first column: the home, its owner and, where this page can sign, what it follows. */
+function MemberName({ m, owner, follow }: { m: MemberHome; owner: string; follow: string | null }) {
+  return (
+    <div className="home-row__id">
+      <span className="home__name">{m.name}</span>
+      <span className="home-row__sub">
+        <span>Owner {owner}</span>
+        {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
+        {follow && <span>{follow}</span>}
+      </span>
+    </div>
+  )
+}
+
 /** A home of another person, laid out like an own one: the cell of its signed approvals in the row, its
  * settings under it. `signer` is null where nothing can be signed: no follow line, no "Crown". */
 function MemberRow({ m, owner, now, signer, stated, parts, saved, open, onToggle, onAddAgent, onSaved }: {
@@ -264,14 +278,7 @@ function MemberRow({ m, owner, now, signer, stated, parts, saved, open, onToggle
   return (
     <li className={`home-row${open ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
       <div className="home-row__main">
-        <div className="home-row__id">
-          <span className="home__name">{m.name}</span>
-          <span className="home-row__sub">
-            <span>Owner {owner}</span>
-            {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
-            {signer && <span>{followText(saved, m.owner_anchor, now)}</span>}
-          </span>
-        </div>
+        <MemberName m={m} owner={owner} follow={signer && followText(saved, m.owner_anchor, now)} />
         {parts?.cell}
         <div className="home-row__acts">
           <AddHere home={m} onAddAgent={onAddAgent} />
