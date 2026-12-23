@@ -255,7 +255,10 @@ def test_a_host_without_pins_offers_plain_to_anyone() -> None:
     "openssl -f.env", "ssh -iid_rsa h", "x -kkubeconfig", "cat {a,.env}", "cat .e{nv,x}", "cat {.e,x}{nv,y}", "cat .en*", "cat .e?v", "cat .[e]nv", "cat *.pe?",
     "cat ~/.ss?/x", "cat id_*", "find . -name '*.pem'", "find . -name 'cred*'", "git show HEAD:secrets/a", "cat $'.\\x65nv'",
     "sh -c 'cat .env'", "python3 -c \"print(open('.env').read())\"", "echo \"it's\" && cat .env", "cat 'my secrets/a b'",
-    "cat 'unclosed .env", "cat a\0b", "ls ../../*/*", "ls src/**", "cat file:///r/%2eenv", "cat .env#x .env"])
+    "cat 'unclosed .env", "cat a\0b", "ls ../../*/*", "ls src/**", "cat file:///r/%2eenv", "cat .env#x .env",
+    "cat .[^a]nv", "cat .(env|foo)", "zsh -c 'cat .(env|foo)'", "cat .en(v)", "bash -c 'cat .en{v,x}'", "cat .en{v..v}",
+    "cat .e${X:-n}v", "cat ${F:-id_rsa}", "cat .e${X/a/n}v", "cat .e$(true)nv", "cat .e`true`nv", "cat .$(echo env)",
+    "cat .e$(echo $(echo n))v", "cat .en$(a $(b))", "A=.en; cat ${A}v"])
 def test_a_command_that_names_a_credential_file(command: str) -> None:
     assert reasons("Bash", {"command": command}) == ("credential",)
 
@@ -264,7 +267,9 @@ def test_a_command_that_names_a_credential_file(command: str) -> None:
     "ls -la", "rm -rf build", "git commit -m 'fix: a thing' && git push origin dev", "cat src/a.py | grep -n foo > out.txt",
     "ls *.py", "rm -rf dist/*", "grep -rn 'foo.*bar' src", "sed -i 's/a.*/b/' x.py", "for i in {1..5}; do echo $i; done",
     "gh pr view 12 --json title,body", "jq '{a,b}' x.json", "find . -name '*.py'", "cat /etc/hosts", "echo $PATH",
-    "curl 'https://x.example/a?b=c'", "echo \"it's\" fine", "cat $NOPE", "cat environment.py", "echo 'grüße 🎉'", "", "{", "'"])
+    "curl 'https://x.example/a?b=c'", "echo \"it's\" fine", "cat $NOPE", "cat environment.py", "grep -E 'foo(bar|baz)' a.py", "sed 's/.*//' a.md",
+    "x > out-$(date +%s).log", 'cat "$DIR/x.py"', "cp $A $B", "echo ${X:-default}", "docker ps --format '{{.Names}}'",
+    "git diff origin/dev...HEAD", "echo 'grüße 🎉'", "", "{", "'"])
 def test_a_command_that_names_none(command: str) -> None:
     assert reasons("Bash", {"command": command}) == ()
 
@@ -293,7 +298,7 @@ def test_the_bus_own_state_is_on_the_list() -> None:
 
 
 @pytest.mark.parametrize("command", [
-    "cat $A$B", "cd ~/.s''sh2 && cat x", "echo LmVudg== | base64 -d | xargs cat", "./script.sh", "A=.en; cat ${A}v"])
+    "cat $A$B", "cd ~/.s''sh2 && cat x", "echo LmVudg== | base64 -d | xargs cat", "./script.sh"])
 def test_what_the_look_at_a_command_knowingly_misses(command: str) -> None:
     """Put together by a variable, an encoding or a script (the amendment's point 13 and its table of attackers)."""
     assert reasons("Bash", {"command": command}) == ()
@@ -311,10 +316,76 @@ def test_too_many_words_are_a_doubt(workspace: Path, monkeypatch: pytest.MonkeyP
 
 def test_the_longest_command_is_judged_in_time() -> None:
     """The bound of 4096 bytes keeps the look at the file system far under its second."""
-    for command in ("a " * 2030, "'" * 4000, '"\\' * 2000, "$(" * 2000, "{a," * 1300, "a/b=c:" * 660):
+    for command in ("a " * 2030, "'" * 4000, '"\\' * 2000, "$(" * 2000, "{a," * 1300, "a/b=c:" * 660, "`" * 3999, "${" * 2000,
+                    "(|" * 2000):
         start = time.monotonic()
         assert shellpaths.names_credentials(command) is False
         assert time.monotonic() - start < permission.CHECK_SEC / 2, command[:9]
+
+
+@pytest.mark.parametrize("sign", [",", "[", "{", "(", "$(", "'"])
+def test_a_variable_cannot_make_the_look_slow(sign: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One regex over 60,000 characters of a variable held the event loop for seconds, where no time limit reaches."""
+    monkeypatch.setenv("LARGE", sign * (60000 // len(sign)))
+    start = time.monotonic()
+    assert reasons("Bash", {"command": "echo {a$LARGE"}) in ((), ("credential",))
+    assert time.monotonic() - start < permission.CHECK_SEC / 2
+
+
+def test_a_wildcard_in_a_workspace_with_brackets_in_its_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = tmp_path / "app[1]"
+    ws.mkdir()
+    (ws / "plain.txt").symlink_to(tmp_path / ".env")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(ws))
+    monkeypatch.setenv("HOME", str(ws))
+    for command in ("cat *", "cat pl[a]in.txt", "cat pl[^b]in.txt", "cat ~/pl*"):
+        assert reasons("Bash", {"command": command}) == ("credential",), command
+
+
+# --- credentials in the call itself ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("command", [
+    "curl -u admin:pw x", "curl -uadmin:pw x", "curl --user a:pw x", "http -a u:pw x", "mysql -phunter x", "mysql -u root -phunter",
+    "sshpass -p hunter ssh h", "sshpass -phunter ssh h", "docker login -u a -p hunter r", "mkdir -p x; sshpass -p hunter ssh h",
+    "redis-cli -a hunter", "unzip -P hunter a.zip", "x --password hunter", "x --password=hunter", 'x --pass"word" hunter', "x --token abc",
+    "curl -H 'X-Api-Key: abc' x", "curl -H 'Authorization: token abc' x", "curl -b 'Cookie: a=b' x", "DB_PASS=abc run",
+    "PGPASSWORD=abc psql", "AWS_SECRET_ACCESS_KEY=abc x", "curl 'https://x.example/?access_token=abc'",
+    "openssl enc -passin pass:abc", "psql postgres://u:p/w@h/x", "echo ghp_" + "a1" * 18])
+def test_a_command_that_holds_a_credential(command: str) -> None:
+    assert reasons("Bash", {"command": command}) == ("credential",)
+    assert make("Bash", {"command": command}).call is None
+    assert reasons("Bash", {"command": "ls"}, command) == ("credential in the description",)
+
+
+@pytest.mark.parametrize("command", [
+    "mkdir -p a/b && ls", "docker run -p 8080:80 x", "docker run -u 1000:1000 x", "git log -p a", "ssh -p 22 h", "ps -p 123",
+    "pytest -q -p no:cacheprovider", "find . -path ./x -print", "cp -p a b", "npx -p typescript tsc", "grep -rn token src",
+    "pytest -k password", "git commit -m 'fix(token): drop it'", "git show 8e563ee3c3291b0e6ae41a369e847b081d7aa749",
+    "npm i @a/b@1", "sort --key=2 f", "x --max-tokens 5", "git push git@github.com:a/b.git", "curl http://localhost:8080/x"])
+def test_a_command_that_holds_none(command: str) -> None:
+    assert reasons("Bash", {"command": command}) == ()
+
+
+@pytest.mark.parametrize("args", [
+    {"secret_key": "x"}, {"secretKey": "x"}, {"api key": "x"}, {"pin": 1234}, {"headers": {"Authorization": "token x"}},
+    {"env": [{"name": "DB_PASSWORD", "value": "x"}]}, {"env": [{"key": "DB_PASS", "value": 5}]}, {"args": ["--password", "x"]}, {"args": ["-u", "root", "--password", "x"]}, {"access key": "x"},
+    {"headers": [["Authorization", "x"]]}, {"header": ["X-Api-Key", 5]}, {"credentials": {"user": "x"}}])
+def test_an_argument_that_holds_a_credential(args: Obj) -> None:
+    got = make("mcp__x__y", args)
+    assert (got.reasons, got.call) == (("credential",), None)
+
+
+def test_an_argument_that_holds_none() -> None:
+    for args in ({"max_tokens": 5}, {"token": None}, {"secret": True}, {"labels": ["token", "a", "b"]}, {"title": "Key: value"},
+                 {"name": "x", "value": "y"}, {"sha": "8e563ee3c3291b0e6ae41a369e847b081d7aa749"}):
+        assert reasons("mcp__x__y", args) == (), args
+
+
+def test_a_mark_with_an_endless_number_raises_nothing() -> None:
+    """`int` refuses more than 4300 digits, and `offer` never raises for what a prompt holds."""
+    text = f"a ⋯ {'9' * 5000} code points elided ⋯ b"
+    assert "marked" in reasons("mcp__x__y", {"q": text, "path": "x"})
+    assert permission.prompt({"request_id": "abcde", "tool_name": "x", "input_preview": json.dumps({"q": text})})
 
 
 @pytest.fixture

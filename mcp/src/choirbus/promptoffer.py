@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import approvals, permission, requests, secret_scan, shellpaths, signedobj, trust
+from . import approvals, callsecrets, permission, requests, shellpaths, signedobj, trust
 
 PLAIN, SIGNED, TERMINAL = "plain", "signed", "terminal"
 
@@ -224,7 +224,7 @@ async def offer(params: Mapping[str, Any], asked: Asked) -> Offer:
         args, same = _without_description(tool, args, description)
         call, found = _judged(tool, args, description)
         reasons += found if same else [*found, DESCRIPTION]
-        if _WITHHELD.isdisjoint(reasons) and await permission.in_time(_credential(tool, args)):
+        if _WITHHELD.isdisjoint(reasons) and await permission.in_time(_credential(tool, args, call)):
             reasons.append(CREDENTIAL)
     reasons += _of_the_person(asked)
     goes = _WITHHELD.isdisjoint(reasons)
@@ -292,7 +292,7 @@ def _of_the_rest(tool: str, description: object) -> list[str]:
     if not isinstance(description, str):
         return [*out, UNREADABLE]
     found = {MARKED: bool(_MARK.search(description)), UNREADABLE: not _utf8(description),
-             CREDENTIAL_TEXT: _like_a_credential(description)}
+             CREDENTIAL_TEXT: callsecrets.in_text(description)}
     return out + [reason for reason, holds in found.items() if holds]
 
 
@@ -309,19 +309,12 @@ def _nodes(args: dict[str, Any]) -> Iterator[permission._Node]:
     return permission._nodes(permission._Node("", args))
 
 
-def _like_a_credential(text: str) -> bool:
-    """Whether a text looks like a credential, or has a line too long to judge."""
-    return secret_scan.findings(text, file=True) != []
-
-
-def _credential(tool: str, args: dict[str, Any]) -> Callable[[], bool]:
+def _credential(tool: str, args: dict[str, Any], call: str) -> Callable[[], bool]:
     """The check for `permission.in_time`: whether the call touches a file that usually holds credentials, or
-    a value or a key in it looks like one (point 13)."""
+    seems to hold one itself (point 13)."""
     def check() -> bool:
-        nodes = list(_nodes(args))
-        texts = {n.key for n in nodes} | {n.value for n in nodes if isinstance(n.value, str)}
-        return (any(map(_like_a_credential, texts)) or permission.credential_call(tool, args)
-                or any(map(shellpaths.names_credentials, _commands(tool, nodes))))
+        return (callsecrets.in_call(args, call) or permission.credential_call(tool, args)
+                or any(map(shellpaths.names_credentials, _commands(tool, list(_nodes(args))))))
     return check
 
 

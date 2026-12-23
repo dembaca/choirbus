@@ -180,8 +180,9 @@ def _fenced(text: str) -> str:
 
 
 def _chars(text: str) -> int:
-    """The length of the value Claude Code relayed, elided part included."""
-    return len(ELIDED.sub("", text)) + sum(int(n) for n in ELIDED.findall(text))
+    """The length of the value Claude Code relayed, elided part included. Of a number of absurd length its
+    start is enough: `int` refuses one of more than 4300 digits."""
+    return len(ELIDED.sub("", text)) + sum(int(n[:15]) for n in ELIDED.findall(text))
 
 
 def _size(text: str) -> str:
