@@ -35,10 +35,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 )
 
 // DefaultBucket is the bucket's name when the configuration names none.
@@ -164,6 +167,11 @@ type Store struct {
 	// expect: the configuration says the import has run; a missing mark is
 	// an error, not "not yet".
 	expect bool
+	// allowed and people: a home's Keycloak groups (ADR-043, UseHomeGroups); nil: none count.
+	allowed *homegroups.Allowed
+	people  GroupReader
+	// unreadGroups: the homes whose group record was logged unreadable (viaGroup), by name.
+	unreadGroups sync.Map
 }
 
 // keyRE is one safe key token for a `sub`: what a KV key allows, minus the
@@ -321,7 +329,7 @@ func (s *Store) get(ctx context.Context, key string, v any) (uint64, bool, error
 		dec.DisallowUnknownFields() // a pushed record of another kind (#247) carries fields this one has not
 	}
 	if err := dec.Decode(v); err != nil {
-		return 0, false, fmt.Errorf("directory %s: %w", key, err)
+		return 0, false, fmt.Errorf("directory %s: %w: %w", key, errUndecodable, err)
 	}
 	if k, ok := v.(keyed); ok && !k.ownKey(key) {
 		return 0, false, fmt.Errorf("directory %s: %w", key, ErrNotRecord)
@@ -333,6 +341,10 @@ func (s *Store) get(ctx context.Context, key string, v any) (uint64, bool, error
 // is no record of this bucket: a server's answer to a request, a record pushed to a subject the
 // pusher may not publish on (#247: the bridge's credential makes the server write such values).
 var ErrNotRecord = errors.New("directory: the value is no record of this key")
+
+// errUndecodable: the value does not decode as the record, or a strict record's value holds a field
+// it does not know. A listing may skip it, as it skips ErrNotRecord.
+var errUndecodable = errors.New("not readable as this record")
 
 // strictRecord is a record whose fields are all known to every reader of the bucket, so an unknown
 // field refuses it: the token replay guard and the identity (a real record of another bucket,
@@ -462,24 +474,48 @@ func (s *Store) PutChannel(ctx context.Context, c Channel, rev uint64) (uint64, 
 // member, or the channel is public. A channel the directory does not know is
 // no; a read that fails is an error, never a no (unknown is not "no").
 func (s *Store) Memberships(ctx context.Context, sub string, channels []string) (map[string]bool, error) {
-	if err := checkKey(sub); err != nil {
+	return s.MembershipsOf(ctx, Who{Sub: sub}, channels)
+}
+
+// MembershipsOf is Memberships for who as one token presents them: a home's group in the token's
+// claim makes a reader too, while it counts (ADR-043 points 1 and 5, RT-6.61).
+func (s *Store) MembershipsOf(ctx context.Context, who Who, channels []string) (map[string]bool, error) {
+	if err := checkKey(who.Sub); err != nil {
 		return nil, err
 	}
 	out := make(map[string]bool, len(channels))
 	for _, name := range channels {
-		if checkChannel(name) != nil {
-			out[name] = false
-			continue
-		}
-		c, _, ok, err := s.Channel(ctx, name)
+		ok, err := s.reads(ctx, name, who)
 		if err != nil {
 			return nil, err
 		}
-		// A halted or retired home grants nothing to anyone, public or not, from
-		// the next credential (ADR-023 point 5, RT-6.50 step 8).
-		out[name] = ok && c.Halt == nil && c.Retired == nil && (c.Public || slices.Contains(c.Members, sub))
+		out[name] = ok
 	}
 	return out, nil
+}
+
+// reads says whether who reads the channel name. A halted or retired home grants nothing to
+// anyone, public or not, from the next credential (ADR-023 point 5, RT-6.50 step 8).
+func (s *Store) reads(ctx context.Context, name string, who Who) (bool, error) {
+	if checkChannel(name) != nil {
+		return false, nil
+	}
+	c, _, ok, err := s.Channel(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	if _, closed := c.Closed(); !ok || closed {
+		return false, nil
+	}
+	if c.readsDirectly(who) {
+		return true, nil
+	}
+	return s.viaGroup(ctx, c, who)
+}
+
+// readsDirectly says whether who reads the channel without a group: it is public, or who is a member.
+func (c Channel) readsDirectly(who Who) bool {
+	return c.Public || slices.Contains(c.Members, who.Sub)
 }
 
 // ClosedHome is a halted or retired channel (RT-6.50 step 8): what the

@@ -1227,3 +1227,17 @@ async def test_a_subscription_to_a_deliver_subject_without_a_consumer_is_one_inf
                   'nats: permissions violation for publish to "deliver.person.abc123.prompts"',
                   "nats: Authorization Violation"):
         assert not r._optional_denied(other)
+
+
+def test_a_late_refusal_of_the_replaced_connection_is_not_the_new_ones() -> None:
+    """During a renewal's overlap both connections report to one reader: a refusal counts for
+    a publish only when it came on that publish's connection."""
+    r = PersonReader.__new__(PersonReader)
+    r._denials, r._denial_seq = __import__("collections").deque(maxlen=64), 0
+    old, new = object(), object()
+    text = 'nats: permissions violation for publish to "bus.ans.dev.dion"'
+    r._note_error(text, old)
+    assert r._refusal(0, "bus.ans.dev.dion", new) == ""
+    assert r._refusal(0, "bus.ans.dev.dion", old) == "refused"
+    r._note_error(text, new)
+    assert r._refusal(0, "bus.ans.dev.dion", new) == "refused"

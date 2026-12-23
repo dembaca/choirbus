@@ -27,6 +27,8 @@ choirbus = { path = "../../mcp", editable = true }
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# bus_testrig.natsproc, which starts the tests' nats-servers (#1377).
+pythonpath = ["../../testrig/src"]
 
 [dependency-groups]
 dev = [

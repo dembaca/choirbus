@@ -28,6 +28,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 	"github.com/dembaca/choirbus/services/auth/internal/theft"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
@@ -117,10 +118,17 @@ type Hello struct {
 	LobbyName string `json:"lobby_name,omitempty"`
 	// Since asks, per channel, for history: the stream sequence the host
 	// saw last. It counts only for a granted channel; the key "@dm" is the
-	// direct-message consumer (consumers.SinceDM), and "@presence" asks for the
+	// direct-message consumer (consumers.SinceDM), "@hu.<channel>" that channel's people
+	// consumer (consumers.SinceHu, #1363), and "@presence" asks for the
 	// presence consumer to be made anew (consumers.SincePresence: a new session
 	// that has not read the presence stream yet).
 	Since map[string]uint64 `json:"since,omitempty"`
+	// Lost says the host's previous connection in its process was lost, not renewed on
+	// schedule (#1363): the consumers this login makes anew start paused
+	// (consumers.AfterLoss), so they deliver once the new connection has subscribed. A
+	// service before it ignores the field (json.Unmarshal keeps no unknown field), and a
+	// host before it sends none: no pause, as before.
+	Lost bool `json:"lost,omitempty"`
 	// Session is the session's own part of the agent name (#163): 26 characters
 	// of lower-case base32, sent only while the host key is shared. Absent is
 	// valid; a present one that does not fit refuses the login, since ignoring
@@ -185,6 +193,7 @@ func (s *Service) admitted(ctx context.Context, id token.Identity) error {
 	if !token.InGroup(id.Groups, s.cfg.MemberGroup) {
 		return ErrNotMember
 	}
+	s.hintShortNames(id)
 	return s.braked(ctx, id)
 }
 
@@ -291,6 +300,8 @@ type Service struct {
 	notices    map[string]time.Time // notice key -> when it was published
 	persons    personHooks          // the console's path (person.go); unset: none issued
 	members    memberSync           // the members' presence consumers after a new agent (memberrefresh.go)
+	groups     *homegroups.Allowed  // the operator's allowed home groups (ADR-043); nil: none (homegroups.go)
+	hints      homegroups.Hints     // the short-name warning, once an hour per identity
 }
 
 // SetAnchors sets where anchors come from. nil (the default) takes the
@@ -645,7 +656,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if errs := vr.Errors(); len(errs) > 0 {
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
-	if err := s.reconcile(ctx, uc, agent, id.Owner, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello.Since); err != nil {
+	if err := s.reconcile(consumers.AfterLoss(ctx, hello.Lost), uc, agent, id.Owner, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello.Since); err != nil {
 		return "", who, err
 	}
 	// Encode stamps uc.IssuedAt anew from its own clock read, which can lie a
@@ -695,7 +706,7 @@ var ErrNoHome = errors.New("login: no home granted; ask the home's owner to add 
 
 // granted is grant, refusing a login that gets no channel (ErrNoHome).
 func (s *Service) granted(ctx context.Context, id token.Identity, h Hello) (channels, refused []string, err error) {
-	if channels, refused, err = s.grant(ctx, id.Owner, id.Subject, h); err == nil && len(channels) == 0 {
+	if channels, refused, err = s.grant(ctx, id, h); err == nil && len(channels) == 0 {
 		err = ErrNoHome
 	}
 	return channels, refused, err
@@ -708,7 +719,8 @@ func (s *Service) granted(ctx context.Context, id token.Identity, h Hello) (chan
 // others are granted; a lookup that fails refuses the whole request, since a
 // partial credential would look whole. refused are the well-formed channels
 // the lookup said no to, for the home state record (RT-6.50 step 8).
-func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) (granted, refused []string, err error) {
+func (s *Service) grant(ctx context.Context, id token.Identity, h Hello) (granted, refused []string, err error) {
+	owner := id.Owner
 	refuse := func(ch, why string) {
 		s.log.Info("auth callout", "event", "channel refused", "owner", owner,
 			"channel", fmt.Sprintf("%.64q", ch), "reason", why)
@@ -749,12 +761,7 @@ func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) (grante
 		ask = append(ask, ch)
 	}
 	if len(ask) > 0 {
-		var member map[string]bool
-		if ic, ok := s.channels.(IdentityChannels); ok {
-			member, err = ic.MembershipsFor(ctx, owner, sub, ask)
-		} else {
-			member, err = s.channels.Memberships(ctx, owner, ask)
-		}
+		member, err := s.memberships(ctx, id, ask)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: membership: %v", token.ErrDirectory, err)
 		}

@@ -253,6 +253,23 @@ async def test_an_entry_of_another_owner_is_not_shown_to_this_person() -> None:
         await c.stop()
 
 
+@pytest.mark.parametrize("served, want", [
+    ((("CB_LOGIN_ISSUER", "https://kc.example.org/realms/ops/"), ("CB_LOGIN_CLIENT_ID", "agent-bus")),
+     {"page": "https://kc.example.org/realms/ops/account/applications", "client_id": "agent-bus"}),
+    ((("CB_LOGIN_ISSUER", "https://kc.example.org/realms/ops"),), None),
+    ((("CB_LOGIN_CLIENT_ID", "agent-bus"),), None),
+    ((), None)])
+async def test_the_answer_names_where_a_person_ends_their_agents_logins(served: Any, want: Any) -> None:
+    """#1378: from the console's own served settings alone; an entry a host sent changes nothing."""
+    c = Console(config.Settings(public_url=SITE, login_off=True, nats_url="", listen_port=0, served=served))
+    await c.start()
+    try:
+        assert (await request(c, f"POST {joinpending.PATH}", raw(create())))[0] == 200
+        assert (await request(c, f"GET {joinpending.LIST_PATH}"))[2]["agent_logins"] == want
+    finally:
+        await c.stop()
+
+
 async def test_no_issuer_served_no_sign_in_link() -> None:
     c = Console(config.Settings(public_url=SITE, login_off=True, nats_url="", listen_port=0))
     await c.start()

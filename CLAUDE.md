@@ -216,6 +216,18 @@ the script's `case` on them.
 hand, never with a character- or word-level merge script (one garbled the CHANGELOG
 in #295 and #305), and read a merge's CHANGELOG and doc hunks as text.
 
+## Processes on the machine
+
+Test runs and hand-started servers leave nothing running (#1377).
+
+- A server you start by hand listens on `127.0.0.1` (a `nats-server` without a host listens
+  on every interface) and ends in the same command (`trap 'kill "$pid"' EXIT`).
+- A run with a timeout ends its whole process group, not only `uv`: `pytest` and its servers
+  live on otherwise.
+- A worktree is removed only after everything started in it has ended.
+- A test or the rig starts a `nats-server` only through `bus_testrig.natsproc.popen`;
+  [tests/hooks/test_servers_on_loopback.py](tests/hooks/test_servers_on_loopback.py) checks that.
+
 ## Complexity ratchet
 
 Production code gets no new function above cyclomatic complexity 15, and a function already above 15 gets no more complex; today's are in `scripts/complexity-baseline.json`, which may only shrink.

@@ -283,8 +283,9 @@ reason for the rule and its tests name each of them:
   `CB_ENV_UNREAD` in the shell lib, one set, which since 0.125.0 also holds
   `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD`, read by nothing since the bot went in
   0.118.0, #828, and since 0.131.0 `CB_MM_CHANNEL_ID` and `CB_MM_PROJECT_CHANNEL_ID`,
-  #1130), the refusal for `MM_RELEASE_SIGNERS`, `MM_RELEASE_URL`,
-  `MM_TEAM_ID`, `MM_BOT_TOKEN_FD`, `MM_CHANNEL_ID` and `MM_PROJECT_CHANNEL_ID` reads `<OLD> is no longer read since 0.106.0, and nothing
+  #1130, and since 0.132.0 `CB_NATS_HOMES`, #1326), the refusal for `MM_RELEASE_SIGNERS`,
+  `MM_RELEASE_URL`, `MM_TEAM_ID`, `MM_BOT_TOKEN_FD`, `MM_CHANNEL_ID`, `MM_PROJECT_CHANNEL_ID`
+  and `MM_NATS_HOMES` reads `<OLD> is no longer read since 0.106.0, and nothing
   on a host replaces it: remove it` instead of naming the new name. `MM_BOT_TOKEN_FD` was an
   internal value read quietly until 0.124.0, so its line says since 0.125.0
   (`config.REMOVED_SINCE`, `cb_env_removed_since`).
@@ -454,7 +455,7 @@ each component's pull request renames its own reads.
 | `MM_LOGIN_ISSUER` | `CB_LOGIN_ISSUER` | no | `compose.py`, `login.py` | |
 | `MM_LOGIN_NKEY` | `CB_LOGIN_NKEY` | no | `login.py` | |
 | `MM_NATS_CA_FILE` | `CB_NATS_CA_FILE` | no | `compose.py`, `natsbus.py` | |
-| `MM_NATS_HOMES` | `CB_NATS_HOMES` | no | `compose.py`, `lease.py`, `nats_port.py`, `server.py` | The channels over NATS: homes, and the guests and the lobby the hello asks for (plan B piece 12, RT-6.22 step 7) |
+| `MM_NATS_HOMES` | `CB_NATS_HOMES` | no | `compose.py` | Read by nothing since 0.132.0 (#1326): every channel of the session runs over NATS, a host that still has it set logs one line, and the old name set alone refuses with "remove it". Until 0.131.0 the channels over NATS: homes, and the guests and the lobby the hello asks for (plan B piece 12, RT-6.22 step 7) |
 | `MM_NATS_MEMORY` | `CB_NATS_MEMORY` | no | `compose.py` | |
 | `MM_NATS_URL` | `CB_NATS_URL` | no | `compose.py` | beside a console (`CB_JOIN_URL`) it only selects among the console's two NATS addresses; any other value is dropped (RT-6.48 step 13) |
 | `CB_NATS_EXTERNAL_URL` | `CB_NATS_EXTERNAL_URL` | no | `hostsettings.py`, `compose.py` | new with 0.131.0 (#1280): no old spelling; the console's served external NATS address, never read from the host's own environment; tried after the internal one (3 s) |
@@ -497,8 +498,8 @@ and the MCP server resolves them in that
 Mattermost team to the channel ids `MM_CHANNEL_ID` and
 `MM_PROJECT_CHANNEL_ID`. A session that runs over NATS still gets its home
 and lobby from that adapter: `compose.py` wraps the Mattermost adapter in the
-NATS port and hands it the adapter's channel names, and `MM_NATS_HOMES` only
-picks which of them run over NATS. There is no way today to name a home
+NATS port and hands it the adapter's channel names, and until 0.131.0 `MM_NATS_HOMES`
+picked which of them run over NATS (since 0.132.0 all of them do, #1326). There is no way today to name a home
 without a Mattermost channel, so the two are Mattermost settings.
 `BRIDGE_HOMES` is the bridge's choice of which homes it mirrors; its values
 are home names on both sides, and the setting is about mirroring, not about
@@ -595,7 +596,7 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (67)
+### The login service and authd (69)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
@@ -634,6 +635,8 @@ server's setting, listed with it above, which the login service no longer reads
 | `CB_AUTH_MEMBER_GROUP` | `CB_AUTH_MEMBER_GROUP` | no | `internal/app/callout.go`, `internal/callout/service.go`, `internal/admin/admin.go` | new with 0.118.0 (ADR-032 point 3): no old spelling; **required**, unset the login service refuses to start naming it: the Keycloak group (as the group mapper writes it, with or without a leading `/`) whose members may use the bus; an agent's token without it gets no credential (`login: not a member of the bus's group`), a console person without it is outside the login rule (RT-6.50 step 1) |
 | `CB_AUTH_REALM_CLIENT_ID` | `CB_AUTH_REALM_CLIENT_ID` | no | `internal/app/callout.go`, `internal/realm/realm.go` | new with ADR-023: no old spelling; a confidential Keycloak client whose service account may only read the realm's users (`view-users`), for the orphan check (RT-6.50 step 7); with `CB_AUTH_REALM_SECRET_FILE`, both or neither; unset: the check answers 501 |
 | `CB_AUTH_REALM_SECRET_FILE` | `CB_AUTH_REALM_SECRET_FILE` | no | `internal/app/callout.go` | new with ADR-023: no old spelling; the file with that client's secret, read once at the start |
+| `CB_AUTH_HOME_GROUPS_FILE` | `CB_AUTH_HOME_GROUPS_FILE` | no | `internal/app/callout.go`, `internal/homegroups/allowed.go` | new with 0.132.0 (ADR-043 point 3, RT-6.61): no old spelling; a file with the Keycloak groups a home's owner may name, one full path per line (`#` comments, blank lines skipped, nothing trimmed); a bad line, or a group that is or holds the member, admin, approver or operators' group, refuses the start naming it; unset with `CB_AUTH_HOME_GROUP_PARENT`: no home names a group |
+| `CB_AUTH_HOME_GROUP_PARENT` | `CB_AUTH_HOME_GROUP_PARENT` | no | `internal/app/callout.go`, `internal/homegroups/allowed.go` | new with 0.132.0 (ADR-043 point 3, RT-6.61): no old spelling; one group's full path whose subgroups, at any depth, a home's owner may name, under the same rules |
 | `CB_AUTH_NATS_TLS_NAME` | `CB_AUTH_NATS_TLS_NAME` | no | `internal/app/callout.go` | new with 0.127.0: no old spelling; the name the NATS server's certificate is checked against and sent as SNI, for `CB_AUTH_NATS_URL` and `CB_AUTH_JS_URL` alike, so the service can dial the cluster's internal address of a server whose certificate names only its public name; empty: each URL's own host; needs `tls://` URLs, else the start is refused |
 | `CB_AUTH_HOMES_BRIDGES` | `CB_AUTH_HOMES_BRIDGES` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; the chat products a person may bind their own home to (RT-6.50 step 2), comma-separated, only `mattermost` today; unset: none, a person's home lives on NATS. The Helm chart sets it from `auth.homes.bridges`, `mattermost` by default from 0.130.0 |
 | `CB_AUTH_HOMES_PER_PERSON` | `CB_AUTH_HOMES_PER_PERSON` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; how many homes one person holds (RT-6.50 step 3), default 3; `0` turns making homes off, accepting an offer stays |
@@ -729,7 +732,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | the release record's signers in authorized_keys form; unset: the registrar's exact 404 |
 | `CB_BRIDGE_RELEASE_VERSION` | `CB_BRIDGE_RELEASE_VERSION` | no | same | `v<x.y.z>` (each number at most six digits since 0.110.0), `latest`, or empty (keys only) |
 | `CB_BRIDGE_RELEASE_WITHDRAWN` | `CB_BRIDGE_RELEASE_WITHDRAWN` | no | same | new with 0.110.0: the withdrawn releases, comma-separated `v<x.y.z>`, at most 16, none the record's own version or newer; only beside a concrete `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>`, not `latest` or unset), with `CB_BRIDGE_RELEASE_SIGNERS_FILE` and `CB_BRIDGE_SIGNING_KEY_FILE`, else the bridge does not start; signed as the record's `withdrawn` claim; unset: no claim |
-| `CB_BRIDGE_CONSOLE_URL` | `CB_BRIDGE_CONSOLE_URL` | no | `internal/config/config.go`, `internal/netloc`, `internal/header` | new with 0.110.0 (#541): the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment; the rule of RT-6.6 step 7); the channel header's words link to its Agents page with the home unfolded; unset: no link; refused: the bridge does not start |
+| `CB_BRIDGE_CONSOLE_URL` | `CB_BRIDGE_CONSOLE_URL` | no | `internal/config/config.go`, `internal/netloc`, `internal/header`, `internal/mirror`, `internal/askhint` | new with 0.110.0 (#541): the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment; the rule of RT-6.6 step 7); the channel header's words link to its Agents page with the home unfolded; the line of an ask that needs a signature (#1312) and the note on an unsigned answer (#1265) link to the ask on its Asks page; unset: no link; refused: the bridge does not start |
 | `CB_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `internal/config/config.go`, `cmd/bridged/crowns.go` | the hosts' own setting, read by the bridge too since #597 (no `CB_BRIDGE_` name of its own, no old spelling here): the crown beat, read as `lease.crown_beat_sec` reads it (unset 60, digits at least 15; any other value or one above a day stops the bridge's start); a handover names its taker the holder for two beats (RT-6.38 step 12), so set it alike on the hosts and the bridge |
 
 `BRIDGE_BOT_PREFIX` and `BRIDGE_HIDE_BOT_DM` (#166) are about Mattermost but
@@ -770,7 +773,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_SERVE_MM_TEAM` | `CB_CONSOLE_SERVE_MM_TEAM` | yes | same | served as `CB_MM_TEAM` |
 | `CB_CONSOLE_SERVE_MM_CHANNEL` | `CB_CONSOLE_SERVE_AGENT_LOBBY` | yes | same | served as `CB_AGENT_LOBBY` (from 0.118.0 to 0.121.x also as `CB_MM_CHANNEL`, for hosts before 0.118.0); the old name, read with a notice from 0.118.0 to 0.121.x, refuses the start since 0.122.0 |
 | `CB_CONSOLE_SERVE_MM_PROJECT_CHANNEL` | `CB_CONSOLE_SERVE_AGENT_HOMES` | yes | same | served as `CB_AGENT_HOMES` (from 0.118.0 to 0.121.x also as `CB_MM_PROJECT_CHANNEL`, for hosts before 0.118.0); the old name, read with a notice from 0.118.0 to 0.121.x, refuses the start since 0.122.0 |
-| `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_CONSOLE_SERVE_NATS_HOMES` | no | same | served as `CB_NATS_HOMES` |
+| `CB_CONSOLE_SERVE_NATS_HOMES` | `CB_CONSOLE_SERVE_NATS_HOMES` | no | same | served as `CB_NATS_HOMES`, for hosts before 0.132.0 only (#1326) |
 | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | `CB_CONSOLE_SERVE_MM_BRIDGE_BOT` | yes | same | served as `CB_MM_BRIDGE_BOT` |
 | `CB_CONSOLE_TRUSTED_PROXIES` | `CB_CONSOLE_TRUSTED_PROXIES` | no | same, `served.py` | new with 0.110.0: IPs or CIDRs, comma-separated, as `CB_BRIDGE_TRUSTED_PROXIES`; only their `X-Forwarded-For` gives `/settings/v1` a per-client bucket and names the source network of `POST /join/v1/pending` (RT-6.51 step 12), empty: the global bucket alone, and all hosts behind one ingress share one /24 there |
 | `CB_CONSOLE_PIN_TAG` | `CB_CONSOLE_PIN_TAG` | no | same, `pin.py` | new with 0.110.0: the pinned release, `v<x.y.z>`; with `CB_CONSOLE_PIN_COMMIT`, both or neither |
@@ -825,7 +828,7 @@ the tests read the `CB_` names alone, `CB_NATS_SERVER` too.
 |---|---|---|---|---|
 | `MM_NATS_SERVER` | `CB_NATS_SERVER` | no | `mcp/tests/test_natsbus.py`, `mcp/tests/test_nats_port.py`, `console/server/tests/test_nats_live.py` | set in `checks.yml` |
 | `MM_TEST_NATS` | `CB_TEST_NATS` | no | the same tests (`live_nats` in `mcp/tests/test_natsbus.py`), `console/server/tests/test_metrics_live.py` | the new name set in `checks.yml`; the old one was read until 0.112.0 |
-| `MM_TEST_KEYCLOAK` | `CB_TEST_KEYCLOAK` | no | `mcp/tests/test_login_keycloak.py` | set in `keycloak.yml` |
+| `MM_TEST_KEYCLOAK` | `CB_TEST_KEYCLOAK` | no | `mcp/tests/test_login_keycloak.py`, `services/auth/internal/realm/keycloak_test.go` | set in `keycloak.yml`; the Go test runs by hand (`CB_TEST_KEYCLOAK=1 go test ./internal/realm -run Keycloak`) |
 | `MM_TEST_FD_TOKEN` | `CB_MM_TEST_FD_TOKEN` | yes | `tests/hooks/conftest.py` | a test's own hand-off of the bot token |
 | `BUS_TESTRIG_PYTHON` | `CB_TESTRIG_PYTHON` | no | `testrig/src/bus_testrig/bus.py` | |
 | `BUS_TESTRIG_REQUIRE_BUS` | `CB_TESTRIG_REQUIRE_BUS` | no | `testrig/tests/conftest.py`, `testrig/tests/test_bus_process.py` | set in `testrig.yml` |
