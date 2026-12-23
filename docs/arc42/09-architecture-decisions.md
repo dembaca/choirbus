@@ -5059,7 +5059,8 @@ this block says what the code does today against point 2's "On a pinned host onl
   build tasks the six ADRs name.
 
 **Amendment 2026-12-23 (accepted, not built; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
-Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Decided by the owner on the way there:
+Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format alone
+([RT-6.52 step 1a](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)); no host acts on it yet. Decided by the owner on the way there:
 that there is a setting per home with a default for all homes, on the console's Manage page (thread n1:ai-agent-bus-dev:33626),
 that it has four levels, "Off" among them (ask n1:ai-agent-bus-dev:33834), and how the page looks and names them (ask
 n1:ai-agent-bus-dev:34844). It stands here as one more record set by a person's key (point 2 of this decision) and loosens
