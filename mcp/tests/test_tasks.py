@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from choirbus import a2a, channel, server, tasks
+from choirbus import a2a, channel, lease, server, tasks
 from choirbus.mmjson import post_of
 from choirbus.model import RosterEntry
 
@@ -133,7 +133,8 @@ COPY = {"props": {"x_nats_id": "n1:dev:26077"}}
 @pytest.fixture
 def bridge_bot():
     """The roster names cb-leit as agent-leit's bot (lease._rows, note_agents), prefix cb-."""
-    tasks.note_agents({"cb-leit": "agent-leit", "agent-leit": "agent-leit", "agent-a": "agent-a"}, ["cb-"])
+    tasks.note_agents({"cb-leit": "agent-leit", "agent-leit": "agent-leit", "agent-a": "agent-a"}, ["cb-"],
+                      {"cb-leit": "agent-leit"})
     yield {**NAMES, BOT: "cb-leit"}
     tasks.note_agents({})
 
@@ -192,8 +193,9 @@ def _copy(pid, uid, message, nats, *, root="", at=0):
 def copies_read(bridge_bot):
     """A thread read back as the bridge's copies (a Mattermost id, the agents' bots as authors):
     the crown's TASK to agent-a's bot, agent-a's ACK and RESULT."""
-    tasks.note_agents({"cb-leit": "agent-leit", "agent-leit": "agent-leit",
-                       "cb-a": "agent-a", "agent-a": "agent-a"}, ["cb-"])
+    tasks.note_agents({"cb-leit": "agent-leit", "agent-leit": "agent-leit", "cb-a": "agent-a",
+                       "agent-a": "agent-a", "alpha": "agent-a", "cb-b": "agent-b", "agent-b": "agent-b"},
+                      ["cb-"], {"cb-leit": "agent-leit", "cb-a": "agent-a", "cb-b": "agent-b"})
     root = "ds7k6nmaqin1fxt54pcnr7ibsr"
     posts = [_copy(root, BOT, "\U0001F451 `TASK` · #1307 · @cb-a", "n1:dev:30590", at=0),
              _copy("m2", ABOT, "`ACK` · on it", "n1:dev:30593", root=root, at=1),
@@ -233,6 +235,66 @@ def test_a_persons_post_claiming_to_be_a_copy_stays_the_persons(copies_read):
     posts.append(_copy("m6", HUMAN, "`DONE`", "n1:dev:31014", root=root, at=3))
     [row] = tasks.build(posts, names, now_ms=NOW)
     assert row["status"] == "review"
+
+
+ALPHA, GHOST, BBOT = "e" * 26, "g" * 26, "f" * 26  # bots named agent-a's readable name, cb-ghost, agent-b's bridge bot
+
+
+@pytest.mark.parametrize("bot", [
+    ("a bot under agent-a's bare readable name", ALPHA, "alpha"),
+    ("a bot with the bridge's prefix the roster lacks", GHOST, "cb-ghost"),
+])
+def test_a_copy_by_no_agents_bridge_bot_takes_and_closes_nothing(copies_read, bot):
+    """RT-6.14 step 3, #1307 review: a copy counts as an agent's post only by the agent's bot by
+    the bridge's records. A bot that took agent-a's bare readable name (no Mattermost name of
+    agent-a: its bot is `cb-alpha`), or one with the bridge's prefix and no record, sets the copy
+    prop on its own post: its ACK takes nothing and its DONE closes nothing."""
+    names, root, posts = copies_read
+    _name, uid, username = bot
+    names = {**names, uid: username}
+    ack = _copy("x1", uid, "`ACK` · mine", "n1:dev:40001", root=root, at=1)
+    [row] = tasks.build([posts[0], ack], names, now_ms=NOW)
+    assert (row.get("agent"), row["status"]) == (None, "open")
+    done = _copy("x2", uid, "`DONE` · merged", "n1:dev:40002", root=root, at=3)
+    [row] = tasks.build([*posts, done], names, now_ms=NOW)
+    assert (row["agent"], row["status"]) == ("agent-a", "review")
+
+
+def test_another_agents_copied_done_closes_nothing_unless_it_holds_the_crown(copies_read):
+    """RT-6.14 step 3, #1307 review: agent-b's bridge bot's copied DONE in agent-a's task is
+    agent-b's, which closes it only while agent-b holds the crown."""
+    names, root, posts = copies_read
+    names = {**names, BBOT: "cb-b"}
+    posts.append(_copy("x3", BBOT, "`DONE`", "n1:dev:40003", root=root, at=3))
+    [row] = tasks.build(posts, names, now_ms=NOW, coordinators={"agent-leit"})
+    assert row["status"] == "review"
+    [row] = tasks.build(posts, names, now_ms=NOW, coordinators={"agent-b"})
+    assert row["status"] == "done"
+
+
+def test_a_copy_claiming_the_crown_closes_nothing(copies_read):
+    """RT-6.14 step 3, #1307 review: a copy's `a2a.crown` is no server's word; agent-b's copied
+    DONE carrying it closes nothing while agent-b does not hold the crown now."""
+    names, root, posts = copies_read
+    names = {**names, BBOT: "cb-b"}
+    props = {"x_nats_id": "n1:dev:40004", "from_bot": "true", "a2a": {"v": 1, "kind": "done", "crown": True}}
+    posts.append(P("x4", BBOT, "\U0001F451 `DONE`", root=root, at=3, props=props))
+    [row] = tasks.build(posts, names, now_ms=NOW, coordinators={"agent-leit"})
+    assert row["status"] == "review"
+
+
+def test_the_roster_notes_only_the_bridges_bot_records_as_copy_authors():
+    """RT-6.14 step 3, #1307 review: lease._note_agent_names maps every name of a row for the
+    mentions, but as a copy's author only a NATS row's bridge bot (its `username`, the bridge's
+    signed record), never its readable name or its NATS name."""
+    lease._note_agent_names([{"id": "agent-a", "username": "cb-alpha", "nats": True,
+                              "names": ["agent-a", "cb-alpha", "alpha"]},
+                             {"id": "agent-b", "username": "agent-b", "nats": True, "names": ["agent-b", "beta"]}])
+    try:
+        assert tasks._bot_agent == {"cb-alpha": "agent-a"}
+        assert (tasks.agent_of("alpha"), tasks.agent_of("beta")) == ("agent-a", "agent-b")
+    finally:
+        tasks.note_agents({})
 
 
 def test_a_word_after_the_done_reopens_nothing():
