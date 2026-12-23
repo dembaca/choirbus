@@ -11,8 +11,15 @@ import "./markdown.css"
  * It knows paragraphs (the ask's line breaks kept), fenced code blocks (kept whole,
  * verbatim, the info string shown above), ordered and unordered lists with nesting
  * (the written numbers kept), ATX headings (`#` to `######` and a space, also right
- * after a line of text, as in CommonMark), `**bold**`, `` `code` `` and links; block
- * quotes, setext headings and italics stay literal text.
+ * after a line of text, as in CommonMark), GFM pipe tables, `**bold**`, `` `code` ``
+ * and links; block quotes, setext headings and italics stay literal text.
+ *
+ * A table (#1463) is a header row, a delimiter row with as many cells (`---`, `:` for
+ * the alignment), each with a `|` and at most MAX_COLUMNS columns, then every line with
+ * a `|` up to a blank line or another block. As in GFM it may follow a line of text with
+ * no blank line between (Mattermost wants one), and a `\|` is a `|` in a cell, in code
+ * too. Unlike GFM, a row with more cells than the header is not cut: it spans the table
+ * as its text, as written. Anything else stays text.
  *
  * Nothing written may vanish. A link becomes an anchor only for a plain `https://`
  * target (safeHref), and its full target is printed beside its label; every other
@@ -22,7 +29,8 @@ import "./markdown.css"
  * backticks, a heading's opening `#`s and its closing ones, the `**` of bold, an
  * escaping backslash, a link's `[`, `]` and its
  * target's parentheses (printed again around it), a list marker (the browser draws
- * the number), and invisible or direction characters in a link's label. The
+ * the number), a table's cell `|`, its delimiter row and the white space at a cell's
+ * ends, and invisible or direction characters in a link's label. The
  * parser is linear: no regular expression that can backtrack, every search either
  * consumes the text it read or is cached. */
 
@@ -31,14 +39,21 @@ type Block =
   | { t: "code"; info: string; text: string }
   | { t: "h"; level: number; text: string }
   | { t: "list"; ordered: boolean; nums: number[]; items: Block[][] }
+  | Table
+
+type Align = "left" | "center" | "right" | null
+/** A row is its cells, or, with more cells than the header has, its line as written. */
+type Table = { t: "table"; head: string[]; align: Align[]; rows: (string[] | string)[] }
 
 /** Lists nested deeper than this are shown as their text. */
 const MAX_DEPTH = 8
+/** A table with more columns than this is shown as its text. */
+const MAX_COLUMNS = 50
 /** A link's label and target longer than these are no link: plain text. */
 const MAX_LABEL = 500
 const MAX_TARGET = 2048
 
-/** The ask's text as blocks: paragraphs, code blocks and lists. */
+/** The ask's text as blocks: paragraphs, code blocks, headings, lists and tables. */
 export function Markdown({ text, className }: { text: string; className?: string }) {
   const blocks = parseBlocks(splitLines(text), 0)
   return <div className={className ? `md ${className}` : "md"}>{renderBlocks(blocks)}</div>
@@ -134,6 +149,8 @@ function parseOne(lines: string[], i: number, depth: number, out: Block[]): numb
     return i + 1
   }
   if (depth < MAX_DEPTH && markerOf(line)) return parseList(lines, i, depth, out)
+  const table = tableAt(lines, i)
+  if (table) return parseTable(lines, i, depth, table, out)
   return parsePara(lines, i, depth, out)
 }
 
@@ -197,7 +214,7 @@ function parseFence(lines: string[], i: number, fence: Fence, out: Block[]): num
 function parsePara(lines: string[], i: number, depth: number, out: Block[]): number {
   const para = [lines[i].trim()]
   let j = i + 1
-  while (j < lines.length && !endsPara(lines[j], depth)) para.push(lines[j++].trim())
+  while (j < lines.length && !endsPara(lines[j], depth) && !tableAt(lines, j)) para.push(lines[j++].trim())
   out.push({ t: "p", lines: para })
   return j
 }
@@ -205,6 +222,63 @@ function parsePara(lines: string[], i: number, depth: number, out: Block[]): num
 function endsPara(line: string, depth: number): boolean {
   return isBlank(line) || fenceOf(line) !== null || headingOf(line) !== null ||
     (depth < MAX_DEPTH && interruptsPara(line))
+}
+
+/** A table line's cells, or null when it has no `|` that splits it. A `\\|` is a `|`
+ * in its cell; a `\\\\` stays a pair, so the `|` after it splits. The `|` a line may
+ * start and end with make no cell. */
+function cellsOf(line: string): string[] | null {
+  const cells: string[] = []
+  let cell = ""
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (c === "|") {
+      cells.push(cell.trim())
+      cell = ""
+    } else if (c === "\\" && (line[i + 1] === "|" || line[i + 1] === "\\")) {
+      cell += line[++i] === "|" ? "|" : "\\\\"
+    } else cell += c
+  }
+  if (cells.length === 0) return null
+  cells.push(cell.trim())
+  if (cells[cells.length - 1] === "") cells.pop()
+  return cells[0] === "" ? cells.slice(1) : cells
+}
+
+const DELIMITER = /^:?-+:?$/
+
+function alignOf(cell: string): Align {
+  const right = cell.endsWith(":")
+  if (cell.startsWith(":")) return right ? "center" : "left"
+  return right ? "right" : null
+}
+
+/** The delimiter row's alignments, or null when the line is none. */
+function delimiterOf(line: string): Align[] | null {
+  if (indentOf(line) > 3 || markerOf(line)) return null
+  const cells = cellsOf(line)
+  if (!cells || cells.length === 0 || cells.length > MAX_COLUMNS) return null
+  return cells.every((c) => DELIMITER.test(c)) ? cells.map(alignOf) : null
+}
+
+/** The table whose header row is line i, still without rows, or null. */
+function tableAt(lines: string[], i: number): Table | null {
+  if (i + 1 >= lines.length || indentOf(lines[i]) > 3) return null
+  const align = delimiterOf(lines[i + 1])
+  const head = align && cellsOf(lines[i])
+  return head && head.length === align.length ? { t: "table", head, align, rows: [] } : null
+}
+
+/** The table's rows: each line with a `|` up to a blank line or another block. */
+function parseTable(lines: string[], i: number, depth: number, table: Table, out: Block[]): number {
+  let j = i + 2
+  for (; j < lines.length && !endsPara(lines[j], depth); j++) {
+    const cells = cellsOf(lines[j])
+    if (!cells) break
+    table.rows.push(cells.length > table.head.length ? lines[j].trim() : cells)
+  }
+  out.push(table)
+  return j
 }
 
 /** As in CommonMark, an ordered item interrupts a paragraph only when it starts at 1,
@@ -295,7 +369,7 @@ function continueItem(lines: string[], j: number, head: Marker, col: number, ite
     return j + 1
   }
   const lazy = !isBlank(item[item.length - 1]) && markerOf(line) === null && fenceOf(line) === null &&
-    headingOf(line) === null
+    headingOf(line) === null && !tableAt(lines, j)
   if (!lazy) return j
   item.push(line.trim())
   return j + 1
@@ -315,9 +389,38 @@ function renderBlock(b: Block, key: number): ReactNode {
   if (b.t === "code") return renderCode(b.info, b.text, key)
   if (b.t === "p") return <p key={key}>{withBreaks(b.lines)}</p>
   if (b.t === "h") return renderHeading(b.level, b.text, key)
+  if (b.t === "table") return renderTable(b, key)
   if (!b.ordered) return <ul key={key}>{b.items.map((it, i) => <li key={i}>{renderBlocks(it)}</li>)}</ul>
   // each item keeps the number written for it (`1.` then `5.` reads 1 and 5)
   return <ol key={key}>{b.items.map((it, i) => <li key={i} value={b.nums[i]}>{renderBlocks(it)}</li>)}</ol>
+}
+
+/** A table in a box of its own, which scrolls sideways when the table is wider than
+ * the card. A short row ends in one empty cell over the columns it has no text for, so
+ * the elements stay linear in the text however many columns the header has. */
+function renderTable({ head, align, rows }: Table, key: number): ReactNode {
+  const cls = (i: number) => (align[i] ? `md__${align[i]}` : undefined)
+  return (
+    <div key={key} className="md__table" role="group" aria-label="Table" tabIndex={0}>
+      <table>
+        <thead>
+          <tr>{head.map((c, i) => <th key={i} className={cls(i)}>{inline(c, false)}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map((row, r) => (
+            <tr key={r}>
+              {typeof row === "string" ? <td colSpan={head.length}>{row}</td> : (
+                <>
+                  {row.map((c, i) => <td key={i} className={cls(i)}>{inline(c, false)}</td>)}
+                  {row.length < head.length && <td colSpan={head.length - row.length} />}
+                </>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
 }
 
 /** A code block with its info string (```` ```sh ````) shown as its first line. */

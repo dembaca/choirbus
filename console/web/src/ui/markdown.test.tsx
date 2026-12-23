@@ -319,12 +319,18 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     }
     return Math.max(best, 0.5) / text.length // 0.5 ms floor: a fast run is not a ratio of noise
   }
+  // a header of the most columns over many short rows: padding each row would be quadratic
+  const shortRows = (rows: number) => `${"|h".repeat(50)}|\n${"|-".repeat(50)}|\n` + "|x\n".repeat(rows)
+  const pipes = (n: number) => "|".repeat(n) + "\n" + "|-".repeat(n) + "\n" + "\\|".repeat(n) + "\n" +
+    "a|b\n|---|---\n".repeat(n / 8) + "| [ ` ** \\\\ ".repeat(n / 4)
   const hostile = (n: number) => "[".repeat(n) + "](" + "`".repeat(n / 4) + "*".repeat(n + 1) + "- ".repeat(n)
   const nested = (items: number) => Array.from({ length: items }, (_, i) => " ".repeat(i * 2) + "- x").join("\n")
 
   it.each([
     ["marks", hostile, 10_000, 80_000],
     ["nested items", nested, 250, 2_000],
+    ["table rows", shortRows, 500, 4_000],
+    ["pipes", pipes, 4_000, 32_000],
   ])("stays linear on long hostile input: %s", (_name, make, small, large) => {
     perChar(make(small)) // warm-up: the first run compiles
     const ratio = perChar(make(large)) / perChar(make(small))
@@ -333,6 +339,64 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     // the CI runner is several times slower than a laptop (the nested case takes about 1.5 s here and
     // timed out at vitest's default 5 s there): the claim is the ratio, so the time only has to be ample
   }, 30_000)
+})
+
+describe("the ask's tables (#1463, RT-6.43 step 6)", () => {
+  const table = (head: string, body: string) =>
+    '<div class="md__table" role="group" aria-label="Table" tabindex="0"><table>' +
+    `<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+  const wrap = (inner: string) => `<div class="md">${inner}</div>`
+  const ab = "<th>a</th><th>b</th>"
+
+  it("renders a header, its alignments and rows, with inline Markdown in the cells", () => {
+    const url = "https://github.com/o/r/pull/1"
+    expect(md(`| l | c | r | n |\n|:--|:-:|--:|---|\n| **x** | \`y\` | [PR](${url}) | <img> |`)).toBe(wrap(table(
+      '<th class="md__left">l</th><th class="md__center">c</th><th class="md__right">r</th><th>n</th>',
+      '<tr><td class="md__left"><strong>x</strong></td><td class="md__center"><code>y</code></td>' +
+      `<td class="md__right">${a(url, "PR")}${tgt(url)}</td><td>&lt;img&gt;</td></tr>`)))
+  })
+
+  it("needs no outer pipes, and reads `\\|` as a pipe in its cell, in code too", () => {
+    expect(md("a|b\n-|-\nx \\| y|`p\\|q`")).toBe(wrap(table(ab, "<tr><td>x | y</td><td><code>p|q</code></td></tr>")))
+    // an escaped backslash: the pipe after it splits
+    expect(md("a|b\n-|-\nx\\\\|y")).toBe(wrap(table(ab, "<tr><td>x\\</td><td>y</td></tr>")))
+  })
+
+  it("keeps a row with more cells as its text, and fills a short one with one empty cell", () => {
+    expect(md("|a|b|\n|-|-|\n| 1 | 2 | **3** |\n|4|\n|5|6|")).toBe(wrap(table(ab,
+      '<tr><td colSpan="2">| 1 | 2 | **3** |</td></tr><tr><td>4</td><td colSpan="1"></td></tr>' +
+      "<tr><td>5</td><td>6</td></tr>")))
+  })
+
+  it("starts right after a line of text and ends at a blank line, another block or a line with no pipe", () => {
+    const t = table(ab, "<tr><td>1</td><td>2</td></tr>")
+    const src = "|a|b|\n|-|-|\n|1|2|"
+    expect(md(`Intro:\n${src}\nafter`)).toBe(wrap(`<p>Intro:</p>${t}<p>after</p>`))
+    expect(md(`${src}\n\n3|4`)).toBe(wrap(`${t}<p>3|4</p>`))
+    expect(md(`${src}\n## H | I`)).toBe(wrap(`${t}<h4 class="md__h md__h2">H | I</h4>`))
+    expect(md(`${src}\n- x | y`)).toBe(wrap(`${t}<ul><li><p>x | y</p></li></ul>`))
+    expect(md(`- item\n${src}`)).toBe(wrap(`<ul><li><p>item</p></li></ul>${t}`))
+    expect(md(`- item\n\n  |a|b|\n  |-|-|\n  |1|2|`)).toBe(wrap(`<ul><li><p>item</p>${t}</li></ul>`))
+  })
+
+  it.each([
+    ["no delimiter row", "|a|b|\n|1|2|"],
+    ["fewer delimiter cells", "|a|b|\n|---|\n|1|2|"],
+    ["more delimiter cells", "|a|\n|-|-|"],
+    ["a delimiter with text", "|a|b|\n|--|-x|"],
+    ["no pipe in the delimiter", "|a|\n---"],
+    ["no pipe in the header", "a\n|-|"],
+    ["a delimiter indented four", "|a|b|\n    |-|-|"],
+    ["only pipes", "|\n|"],
+    ["too many columns", `${"|h".repeat(51)}|\n${"|-".repeat(51)}|`],
+  ])("stays text: %s", (_name, src) => {
+    expect(md(src)).toBe(wrap(`<p>${src.split("\n").map((l) => l.trim()).join("<br/>")}</p>`))
+  })
+
+  it("scrolls in its own box", () => {
+    expect(css).toMatch(/\.md__table \{[^}]*overflow-x: auto/)
+    expect(css).toMatch(/\.md__table \{[^}]*contain: inline-size/) // the page does not widen
+  })
 })
 
 describe("the detail view's ask need (#519)", () => {

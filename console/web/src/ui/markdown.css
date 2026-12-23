@@ -17,6 +17,21 @@
   border-radius: var(--radius);
   background: var(--idle-bg);
 }
+/* a table (#1463): wider than the card, it scrolls in its own box, never the page.
+   Words stay whole in a cell (the card around it breaks anywhere), only a link's
+   printed target may break anywhere. `contain` keeps the table's width out of the
+   sizes of the boxes around it, which would else widen the page's grid */
+.md__table { max-width: 100%; overflow-x: auto; contain: inline-size; }
+.md table { border-collapse: collapse; white-space: normal; overflow-wrap: normal; }
+.md th, .md td {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.md th { font-weight: 600; background: var(--idle-bg); }
+.md .md__center { text-align: center; }
+.md .md__right { text-align: right; }
 .md pre {
   margin: 0;
   padding: 8px 10px;

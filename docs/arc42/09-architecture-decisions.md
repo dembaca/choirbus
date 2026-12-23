@@ -2101,8 +2101,12 @@ agent.
   decision's wording is never Markdown:** plain text exactly as written, so what is approved is what was written.
   The text is the agent's and untrusted, so a small renderer of its own (`console/web/src/ui/markdown.tsx`) makes
   React nodes and never parses HTML. Rendered: paragraphs, fenced code verbatim, lists (each item keeping its
-  number), `**bold**` by CommonMark's flanking rules (#534), code spans, links and ATX headings (below the page's own
-  title); block quotes, setext headings and italics stay text. **A link** becomes an anchor only for `https://`, all
+  number), `**bold**` by CommonMark's flanking rules (#534), code spans, links, ATX headings (below the page's own
+  title) and, since 0.132.0, GFM pipe tables (#1463: at most 50 columns; as in GFM a table may follow a line of text
+  with no blank line, since agents write one under a caption and nothing is lost either way; unlike GFM a row with
+  more cells than the header is not cut but spans the table as its text; a short row ends in one spanning empty cell,
+  so the elements stay linear in the text; a wide table scrolls in its own box); block quotes, setext headings and
+  italics stay text. **A link** becomes an anchor only for `https://`, all
   printable ASCII, no backslash, a plain host (letters, digits, hyphens; no userinfo, `%`, empty host or IPv6
   literal), with a letter unless a dotted-quad IPv4 address, never a last label that is a number (a browser reads it
   as IPv4); loopback (`https://localhost`, `https://127.0.0.1`) is allowed on purpose, kept simple, since the target
@@ -2111,7 +2115,8 @@ agent.
   least `natsbus._CARD_CONTROL`, a test comparing the copies). A refused link and every image show their whole
   source as text, so no target is hidden and no image loads. **Nothing written vanishes:** every character shows in
   order except a fixed set of markup (line-end white space, fences, code span backticks, heading `#`s, `**`, escaping
-  backslashes, a link's brackets, list markers, invisible characters in a label), each pinned by a test. The parser
+  backslashes, a link's brackets, list markers, a table's cell pipes, delimiter row and cell-end white space,
+  invisible characters in a label), each pinned by a test. The parser
   stays linear (no backtracking, lists at most eight deep). Rejected: a library with an HTML sanitizer (a new
   dependency and an HTML path where none is needed), escaping everything (long asks unreadable), Markdown in the
   decision (rendering could change what an approval appears to cover).
