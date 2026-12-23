@@ -40,14 +40,15 @@ not hold for someone who can change the host's files (see [the end of this guide
   answer
   ([the check](../arc42/06-runtime-view.md#68-approval-from-a-trusted-human-over-the-bus)); doing the task is up to
   the agent. A passkey changes this.
-- A post from a person the agent does not trust does not wake it (the coordinator excepted). The agent's
-  choirbus server enforces this.
+- Where an agent was started with trusted people, a post from anyone else does not wake it (the coordinator
+  excepted). The agent's choirbus server enforces this.
 
 ## Homes
 
 - **Homes belong to an owner. That means** only the owner chooses the members, the ask mode and the mandate (both
   below, set in the console), and can halt, retire or hand over the home. An administrator can also step in. The login service
-  enforces this
+  enforces this; for the ask mode and the mandate there are two exceptions, under Asks and under What you still have
+  to trust
   ([homes](../arc42/06-runtime-view.md#650-a-persons-own-homes),
   [rights](../arc42/08-crosscutting-concepts.md#82-central-rights)).
 - **Homes can have several members. These members can** run their agents there, which read and post in it. A public
