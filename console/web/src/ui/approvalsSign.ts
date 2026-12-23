@@ -44,21 +44,22 @@ async function deliver(api: ConsoleApi, record: SavedApprovals, homes: string[],
     const no = await refusalOf(send, home, raw)
     if (no === null) {
       took.add(home)
-      failed.delete(home)
       delete old[home]
-    } else if (no.state === "refused" && !required.includes(home)) {
-      failed.delete(home)
-    } else {
-      failed.add(home)
-      why = no.why
-      if (no.state === "login_stale") {
-        login = no.login
-        for (const rest of homes.slice(i + 1)) if (!took.has(rest)) failed.add(rest)
-        break
-      }
+    }
+    if (no === null || (no.state === "refused" && !required.includes(home))) { failed.delete(home); continue }
+    failed.add(home)
+    why = no.why
+    if (no.state === "login_stale") {
+      login = no.login
+      addMissed(failed, homes.slice(i + 1), took)
+      break
     }
   }
   return { record: { ...record, took: [...took], failed: [...failed], old }, problem: why, login }
+}
+
+function addMissed(failed: Set<string>, rest: string[], took: Set<string>): void {
+  for (const home of rest) if (!took.has(home)) failed.add(home)
 }
 
 /** A record no home has, none lacks and none failed for is not worth keeping. */
