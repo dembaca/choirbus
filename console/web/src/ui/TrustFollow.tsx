@@ -248,6 +248,11 @@ function AddHere({ home, onAddAgent }: { home: MemberHome; onAddAgent?: (home: s
   return <button type="button" aria-label={`Add agent to ${home.name}`} onClick={() => { onAddAgent(home.name) }}>Add agent</button>
 }
 
+/** What the page puts below a row's line: nothing for a retired home, where no agent runs any more. */
+function BelowRow({ home, approvals }: { home: MemberHome; approvals?: (home: string) => ReactNode }) {
+  return home.state === "retired" ? null : approvals?.(home.name)
+}
+
 function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, approvals }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
@@ -301,7 +306,7 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
                 </span>
               </div>
               {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
-              {m.state !== "retired" && approvals?.(m.name)}
+              <BelowRow home={m} approvals={approvals} />
               {can && open === m.name && (
                 <FollowForm api={api} anchor={anchor} home={m} ownerName={owner} saved={saved[m.name]}
                   onSaved={(s) => { setSaved((was) => ({ ...was, [m.name]: s })) }} />

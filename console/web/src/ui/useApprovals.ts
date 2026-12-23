@@ -69,15 +69,20 @@ function known(last: SavedApprovals | null, mine: Signing["mine"]): Setting | nu
   return held === null ? null : boxState(held, NO_PICKS, nowSec(), false).base
 }
 
+/** Whether the signed record itself may still be sent. */
+const resendable = (last: SavedApprovals | null): last is SavedApprovals => last !== null && nowSec() < last.exp
+
 function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Promise<SignResult> | Note | null {
   if (wanted === "picked" || wanted === "off") return signNew(props, props.draft, last)
   if (newerElsewhere(last, props.mine)) return null // neither an old setting nor an old record goes out again
-  if (wanted === "again" && last !== null && nowSec() < last.exp) {
+  if (wanted === "again" && resendable(last)) {
     return sendAgain({ api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props) })
   }
   const setting = known(last, props.mine)
   return setting === null ? null : signNew(props, setting, last) // null: nothing left to renew
 }
+
+const keepPick = (): void => {}
 
 /** One signing or sending at a time. Read from storage at the click, so a tab that was left open never signs
  * what another has replaced. */
@@ -98,12 +103,10 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
   }
   const sign = (props: Signing, wanted: Wanted): void => {
     if (busy) return
-    const stale = oldLogin(props.me)
-    if (stale) { setNote(stale); return }
     const last = loadApprovals(props.me.anchor ?? "")
-    const job = start(props, wanted, last)
+    const job = oldLogin(props.me) ?? start(props, wanted, last)
     if (job === null) setSaved(last)
-    else if (job instanceof Promise) void run(job, settlesPick(wanted) ? done : () => {})
+    else if (job instanceof Promise) void run(job, settlesPick(wanted) ? done : keepPick)
     else setNote(job)
   }
   return { busy, note, sign, clear: () => { setNote(null) } }
