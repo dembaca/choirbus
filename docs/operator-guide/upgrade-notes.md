@@ -55,7 +55,7 @@ fingerprint check with it and drops off the bus.
 public one): set `CB_AUTH_CALLOUT_SAME_NETWORKS` (`auth.extraEnv`) in the login service's upgrade to
 0.131.0, so before the hosts, or the watch against a stolen token takes going back and forth for a copy and
 refuses the session for 30 minutes. What goes into it, and what must never:
-[the operator guide](../operator-guide.md#nats-behind-an-https-gateway-websocket).
+[the setup guide](../operator-guide.md#nats-behind-an-https-gateway-websocket).
 
 **The bus's client takes the standard flow, with the password every time** (ADR-040,
 [the client's settings](../operator-guide.md#prepare-keycloak)). In Keycloak's admin console, realm
