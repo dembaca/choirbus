@@ -31,6 +31,10 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
     PINNED=<post_id>                   the host pinned keys when the ask went out: an
                                        unsigned yes never approves it, also after the
                                        pin is gone (#1397); kept while the ask is open
+    UNSIGNED=<post_id> <class> <level> <iat>  the ask went out needing no signature: its approval class,
+                                       the level and the number of the signed setting that said so
+                                       (waiver.py, RT-6.11 step 12); without the line an unsigned yes
+                                       approves nothing on a host that pins keys; kept while it is open
     QUEUED=<target> <base64 of json>   an ask to <target> that waits behind an
                                        open one (RT-6.11 step 2): every field of
                                        ask_human on one line, posted when the
@@ -185,6 +189,18 @@ def _pinned_lines(uid: str, new: str, asks: dict[str, float]) -> list[str]:
     return [f"PINNED={p}" for p in sorted(_read_pinned(uid) | {new}) if p in asks]
 
 
+def unsigned_enough(uid: str) -> dict[str, str]:
+    """The asks that went out needing no signature (RT-6.11 step 12): post id -> what waiver.kept wrote. A file
+    of a host before 0.132.0, and one it wrote since, names none."""
+    return {pid: rest for pid, _, rest in (v.partition(" ") for v in _lines(uid, "UNSIGNED"))}
+
+
+def _unsigned_lines(uid: str, new: dict[str, str] | None, asks: dict[str, float]) -> list[str]:
+    """The UNSIGNED lines of the open `asks`, those of `new` with a value among them; an ask in `new` without
+    one loses the line it had (a number used again after a stream reset)."""
+    return [f"UNSIGNED={p} {v}" for p, v in (unsigned_enough(uid) | (new or {})).items() if v and p in asks]
+
+
 def titles(uid: str) -> dict[str, str]:
     """The headline of each of the newest TITLES asks, open or resolved, that
     has one (RT-6.11 step 1, RT-6.15 step 2), oldest first."""
@@ -335,7 +351,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
            answers: dict[str, str] | None = None,
            queue: list[dict[str, Any]] | None = None, kind: dict[str, str] | None = None,
            chosen: dict[str, str] | None = None, card: dict[str, str] | None = None,
-           pinned: str = "") -> None:
+           pinned: str = "", unsigned: dict[str, str] | None = None) -> None:
     if whom is None:
         whom = _read_all(uid)[2]
     if done is None:
@@ -369,7 +385,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
              else f"ASK={pid} {int(at)}" for pid, at in asks.items()]
     lines += [f"SEEN={s}" for s in sorted(seen)]
     lines += [f"ANSWERED={p}" for p in sorted(done) if p in asks]
-    lines += _pinned_lines(uid, pinned, asks)
+    lines += _pinned_lines(uid, pinned, asks) + _unsigned_lines(uid, unsigned, asks)
     lines += [f"TITLE={p} {t}" for p, t in list(heads.items())[-TITLES:]]
     lines += [f"ANSWERS={p} {b}" for p, b in list(ans.items())[-TITLES:]]
     lines += [f"QUESTION={p} {v}" for p, v in list(qs.items())[-TITLES:]]
@@ -427,14 +443,15 @@ def add(uid: str, post_id: str, human: str = "", root_id: str = "", title: str =
         *, question: str = "", blocking: bool = False,
         answers: list[str] | None = None, kind: str = "", at: float = 0,
         card: dict[str, str] | None = None, typed: dict[str, str] | None = None,
-        pinned: bool = False) -> None:
+        pinned: bool = False, unsigned: str = "") -> None:
     """An open ask to `human`; with question, a question to the 👑 `human`
     that falls back to the human `question` names (RT-6.25). kind: ask_human's
     (`question` is kept, an approval needs no line); at: the post's server time
     (default now); card: its context, recommendation, decision and where as
     posted (CARD_PARTS, the empty ones left out), for the record on NATS; typed: its class
     and typed action (TYPED_KEYS, ADR-021), kept in the CARD line; pinned: whether the host pinned
-    keys as the ask went out (PINNED, #1397), noted too when it pins them now."""
+    keys as the ask went out (PINNED, #1397), noted too when it pins them now; unsigned: that it
+    needs no signature (waiver.kept, UNSIGNED), "" for an ask that does."""
     # cut here already, so the file stays small; the record cuts to its own bounds
     parts = _card_parts(card, typed)
     asks, seen, whom = _read_all(uid)
@@ -452,7 +469,7 @@ def add(uid: str, post_id: str, human: str = "", root_id: str = "", title: str =
            card={post_id: base64.b64encode(json.dumps(parts | {FULL_MARK: "1"}, ensure_ascii=False)
                                            .encode()).decode()}
            if parts else None,
-           pinned=post_id if pinned or trust.pinned() else "")
+           pinned=post_id if pinned or trust.pinned() else "", unsigned={post_id: unsigned})
 
 
 def records(uid: str) -> list[tuple[str, int, str, str, str, bool, dict[str, Any]]]:
@@ -526,6 +543,12 @@ def approval_open(uid: str, post_id: str, *, thread: bool = False) -> bool:
     return any(_approval(pid, ks, cards)
                for pid in asks
                if pid in whom and (pid == post_id or (thread and whom[pid].split(" ")[1:] == [post_id])))
+
+
+def in_thread(uid: str, root: str) -> list[str]:
+    """The open asks to someone in the thread with that root: the ask itself, and before 0.56.0 others too."""
+    asks, _, whom = _read_all(uid)
+    return [pid for pid in asks if pid in whom and root in (pid, *whom[pid].split(" ")[1:])]
 
 
 def wants_signature(uid: str, post_id: str, *, thread: bool = False) -> bool:

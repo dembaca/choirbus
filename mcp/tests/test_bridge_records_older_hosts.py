@@ -148,7 +148,13 @@ PROVEN = {
         # asks it at the heartbeat, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1379 (0.132.0): the presence states what approvallevel says (`encode_presence`, `_watch_level`), which
         # this walk reaches; no reader of a bridge record changed: the tags pass again
-        "be5f86e135fcbf7161c6a400df9ae79db1cc6fe86f44db1f9b1b38550d137d98",
+        # #1379 (0.132.0, RT-6.11 step 12): follow counts the lost readings (`reading`), which the trust handler takes
+        # at its start, and approvallevel's note names what holds; no reader of a bridge record changed: the tags pass again
+        # #1379 (0.132.0, RT-6.52 step 13): the presence states the open asks that need no signature (`waived_source`,
+        # `_shed_presence`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1379 (0.132.0, RT-6.52 step 12): approvallevel remembers a setting that came while the pins could not be
+        # read (`_missed`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "80c58985562ebdf895fcf02adb815cb79b8e5ecdd0a47b099aa681383f1453cf",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
