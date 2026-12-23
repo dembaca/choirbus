@@ -49,7 +49,7 @@ code does today and point here where a decision will change them.
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
 | ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; the host's dialog built in 0.131.0, on both MCP revisions from #1302 | — |
-| ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Proposed 2026-12-23; not built; who enters a group decided by the owner 2026-12-23 | #1328 |
+| ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); not built; who enters a group decided by the owner 2026-12-23 | #1328 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -1826,7 +1826,7 @@ that front end: it is the operators' view of the bus itself.
      Claude Code, OpenCode, Cursor, Codex, pi, else "other".
 
 6. **The agents list** (the start page since 2026-11-28, #283; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
-   step 11). One row per agent, grouped by Home, Repo, Owner, Status or None; a group header folds it and shows its
+   step 11). One row per agent, grouped by Home, Repo, Owner, Status, Version or None; a group header folds it and shows its
    state bar, "n of m reachable", the asks for the operator and today's tokens. A scope switch picks Mine (agents
    whose fresh attestation names the operator as owner, the default), Trusting me (plus others' agents that trust
    the operator) or Everyone (all the operator may see). The panel "At a glance" has the tiles Reachable, Working
@@ -1839,6 +1839,9 @@ that front end: it is the operators' view of the bus itself.
      `for_me` for the operator (one rule, `Fleet.asks`), null until the login's own record gives the anchor.
    - **Grouped by home,** a guest of a channel is listed there too, after its own agents, with a door-and-arrow mark
      and never counted (the owner's choice of 2026-12-14).
+   - **Grouped by version** (#1409), one group per version the presence states, oldest first and compared by number,
+     "Version unknown" (none stated) at the top; where the console pins a verified release, an older group says
+     "older than v<x.y.z>". The order is by version alone, an ask for the operator does not move a group.
    - **In Everyone,** groups start folded except those that need the operator, and, grouped by home, repo or
      owner, groups with nobody reachable and no open ask fold into one row ("22 quiet homes").
    - **The order holds under the pointer** (#367, a click hit the wrong agent): while the pointer is over the list
@@ -9115,8 +9118,8 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
 
 ## ADR-043: Keycloak groups as members of a home
 
-**Status:** Proposed 2026-12-23; not built. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
-(point 4) was decided by the owner on 2026-12-23: the home's owner, from the operator's list (thread n1:ai-agent-bus-dev:32486, relayed in n1:ai-agent-bus-dev:32498); that it comes in 0.132.0 likewise (thread n1:ai-agent-bus-dev:32402, relayed in n1:ai-agent-bus-dev:32413). The other points are proposed (this ADR's draft and the coordinator's review), for the owner to accept. The freshness figures of point 6 come from a test against Keycloak
+**Status:** Accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:33288); not built. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
+(point 4) was decided by the owner on 2026-12-23: the home's owner, from the operator's list (thread n1:ai-agent-bus-dev:32486, relayed in n1:ai-agent-bus-dev:32498); that it comes in 0.132.0 likewise (thread n1:ai-agent-bus-dev:32402, relayed in n1:ai-agent-bus-dev:32413). The other points, drafted in this ADR and the coordinator's review, the owner accepted with the ADR (same ask). The freshness figures of point 6 come from a test against Keycloak
 26.4.2, the version the repo pins (`dev/compose/compose.yml`, `.github/workflows/keycloak.yml`).
 
 **Context** (checked against `dev` at 0.131.0):
@@ -9177,7 +9180,7 @@ narrower than `view-users` reads a group's members.
    point 2), the home's Mattermost channel through the bridge. Nothing more: see point 8. A group gives the home
    only to people who are also in the bus's member group (`CB_AUTH_MEMBER_GROUP`). Agents and the console check
    that at every credential already (`callout.Service.admitted`); the bridge's answer checks it too (point 7).
-2. **Full paths only** (proposed). A home names a group by its full path (`/teams/alpha`, a top-level group as
+2. **Full paths only** (accepted). A home names a group by its full path (`/teams/alpha`, a top-level group as
    `/x`). Only a claim with that exact string counts, compared by a function of its own (for example
    `token.InPathGroup`), not by `token.InGroup`, which also takes a top-level group's short name. A short name,
    a client role or a realm role never counts.
@@ -9232,7 +9235,7 @@ narrower than `view-users` reads a group's members.
    - **A halt or a retirement:** the groups count only while the home record is open. Every read of them
      reads the home record first, and a halted or retired home grants nothing to anyone (`Memberships`,
      `Sphere`). A lifted halt counts them again; a retirement ends them for good.
-5. **Access only from the token's claim** (proposed). An agent's credential and a member's console credential
+5. **Access only from the token's claim** (accepted). An agent's credential and a member's console credential
    grant the home when the token presented at that issue carries the group (`granted` and `Sphere` take the
    token's groups). So do the person's own Manage page calls. No admin API read and no stored state ever
    grants access.
@@ -9255,7 +9258,7 @@ narrower than `view-users` reads a group's members.
      their end. An admin logout of the user does **not** end an agent's login: the offline session survives
      it. Only disabling the user, or removing them from the group or from the bus's member group, stops their
      agents.
-7. **People with no login at hand go through the realm client** (proposed). The bridge adds a group's people
+7. **People with no login at hand go through the realm client** (accepted). The bridge adds a group's people
    and the owner sees who belongs, through `view-users` on the existing realm client: no new client, no new
    role. The login service expands the groups in its `bridge.members.mattermost.<home>` answer
    (`directory.Store.MembersOf`): the owner and the direct members as today, then each group's members by `sub`
@@ -9268,7 +9271,7 @@ narrower than `view-users` reads a group's members.
    anchor and no bound account, so the bridge cannot add them anyway. The Manage page lists, for each
    person, whether they belong directly, through which group, or both. Reads are cached briefly (for example
    60 s) and bounded per group, like `directory.MaxMembers`.
-   - **Fail closed** (proposed): a read that fails changes nothing, and it does not take the direct members down
+   - **Fail closed** (accepted): a read that fails changes nothing, and it does not take the direct members down
      with it. Today an error answer stops `homes.Keeper.join` before it adds anyone (`People` fails, so the
      pass returns), so the answer must not be an error. Instead it carries the owner and the direct members as
      today, no group people, and a field `groups_unread: true`. An older bridge decodes the answer leniently
@@ -9291,7 +9294,7 @@ narrower than `view-users` reads a group's members.
    `services/auth/internal/callout`, a person in a home only through a group is granted the home but is in no
    agent's attestation and gets no answer subject for an agent that does not trust them; and in `mcp/tests/`,
    such a person's post in that home is not `from_trusted_human`.
-9. **A direct member stays a member** (proposed). Leaving a group removes only what the group gave: someone
+9. **A direct member stays a member** (accepted). Leaving a group removes only what the group gave: someone
    who is also in `Members` keeps the home.
 10. **Leaving the Mattermost channel:** for now the bridge removes nobody, as under ADR-016. A person who left
     the group, or was removed from the members, keeps reading the channel's mirror until someone removes them
