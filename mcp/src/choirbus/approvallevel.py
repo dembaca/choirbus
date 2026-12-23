@@ -45,6 +45,8 @@ PEOPLE_MAX = 32    # people kept while the owner's keys are not read yet; after 
 FORM = 1
 LOCK_SEC = 1.0     # how long `current` waits, in its thread, for another session's lock of the entry
 LOCK_POLL_SEC = 0.02
+# What a record this release cannot read must still say in the known form: who signed it and when.
+_SIGNED = {k: signedobj.SCHEMAS[KIND][k] for k in ("signer", "signer_key", "iat")}
 
 
 @dataclass(frozen=True)
@@ -132,10 +134,10 @@ def _unreadable(raw: bytes) -> pinning.Checked | None:
         env = signedobj.loads(raw)
         body = signedobj.unb64u(env["object"])
         obj = signedobj.loads(body)
-        if obj["kind"] != KIND or not isinstance(obj["signer"], str) or not isinstance(obj["signer_key"], str):
+        if obj["kind"] != KIND:
             return None
-        signedobj._int()(obj["iat"])
-        named = {k: obj[k] for k in ("signer", "signer_key", "iat")}
+        named = {k: obj[k] for k in _SIGNED}
+        signedobj._fit(named, _SIGNED)
         return pinning.Checked(UNREADABLE, named, body, {"assertion": env["proofs"]["assertion"]})
     except (SignedObjectError, KeyError, TypeError, IndexError):
         return None
@@ -147,7 +149,7 @@ def _keep(c: pinning.Checked, sender: str) -> bool:
         return False
     state = trust.load()
     owner = _owner(state)
-    if not state.pinned or (owner and sender != owner):
+    if not (sender == owner if owner else state.pinned):
         return False
     with _lock:
         _make_room(owner, sender)
@@ -240,16 +242,21 @@ def _take_lock(store: keystore.HostFile, name: str, wait: float) -> object:
     return handle
 
 
+def _digest_or_none(v: Any) -> None:
+    if v != "":
+        signedobj._hex64(v)
+
+
+_STORED = {"form": signedobj._int(FORM, FORM), "iat": signedobj._int(), "digest": _digest_or_none}
+
+
 def _load(store: keystore.HostFile, name: str) -> Mark | None:
+    """The entry, None when there is none; ValueError (SignedObjectError) for one of another form."""
     text = store.load(name)
     if text is None:
         return None
     doc = signedobj.loads(text.encode())
-    if not isinstance(doc, dict) or set(doc) != {"form", "iat", "digest"} or doc["form"] != FORM:
-        raise ValueError(f"not an entry of form {FORM}")
-    signedobj._int()(doc["iat"])
-    if doc["digest"] != "":
-        signedobj._hex64(doc["digest"])
+    signedobj._obj(_STORED)(doc)
     return Mark(doc["iat"], doc["digest"])
 
 
