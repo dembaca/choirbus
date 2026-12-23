@@ -33,10 +33,9 @@ HERE = Path(__file__).resolve().parent
 
 # Inside a corral session the temporary directory is corral's own
 # (/private/tmp/corral-*), which the host scripts refuse as sandbox-writable
-# (arc42 §7.1): the tests' trees and PATH entries go next to this checkout.
-if os.path.realpath(tempfile.gettempdir()).lower().startswith("/private/tmp/corral-"):
-    os.environ.setdefault("PYTEST_DEBUG_TEMPROOT", str(ROOT / ".pytest-tmp"))
-    (ROOT / ".pytest-tmp").mkdir(exist_ok=True)
+# (arc42 §7.1): these tests' trees and PATH entries go next to this checkout (tmp_path
+# below), and theirs alone: an mcp test's tree inside the checkout would find its plugin.json.
+IN_CORRAL = os.path.realpath(tempfile.gettempdir()).lower().startswith("/private/tmp/corral-")
 sys.path.insert(0, str(ROOT / "mcp" / "src"))
 sys.path.insert(0, str(ROOT / "mcp" / "tests"))
 # A corral sandbox's markers would make the in-process server refuse
@@ -278,6 +277,19 @@ def _handler(fake: FakeMattermost):
         do_PUT = do_POST = do_DELETE = _write
 
     return H
+
+
+@pytest.fixture
+def tmp_path(request, tmp_path):
+    """pytest's own, except for a test under tests/hooks in a corral session (IN_CORRAL)."""
+    if not IN_CORRAL or HERE not in request.path.parents:
+        yield tmp_path
+        return
+    (ROOT / ".pytest-tmp").mkdir(exist_ok=True)
+    name = re.sub(r"\W", "_", request.node.name)[:30]
+    with tempfile.TemporaryDirectory(prefix=name + "-", dir=ROOT / ".pytest-tmp",
+                                     ignore_cleanup_errors=True) as own:
+        yield Path(own)
 
 
 @pytest.fixture

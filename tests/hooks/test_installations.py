@@ -136,7 +136,7 @@ def test_beside_another_installation_a_shell_must_name_its_console(world):
     assert not list(state.glob("*.clash")) and found(env)[0]
 
 
-@pytest.mark.parametrize("pid", ["99999999", str(os.getpid())])
+@pytest.mark.parametrize("pid", ["99999999", str(os.getpid())], ids=["gone", "this-run"])
 def test_a_clash_file_left_behind_locks_nobody_out(world, pid):
     """A crash leaves the clash file: its pid is gone, or reused by a process whose old port
     answers nothing (or another server's key)."""

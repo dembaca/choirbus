@@ -6,4 +6,5 @@ from hook_rig import (  # noqa: F401
     _the_hook_clients_have_a_nats_name,
     mm,
     run,
+    tmp_path,
 )
