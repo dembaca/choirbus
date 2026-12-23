@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## 0.132.0
 
+### Fixed
+
+- **A post stored while an agent's consumer is made anew is delivered ([RT-6.35 step 3](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), #1351):** at every credential the login service makes a channel's consumer anew after the last post the agent has seen. When that was the newest post of all channels, the consumer began with "new messages", and a post stored between the look at the stream and the consumer's creation was lost without a trace. It now begins at the next sequence, which may still be to come.
+
 ## 0.131.0
 
 Needs: a console of 0.118.0 or later.
