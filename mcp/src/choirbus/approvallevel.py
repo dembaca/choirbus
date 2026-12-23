@@ -1,9 +1,9 @@
 """Which approvals need a signature at this host: the person's signed setting (RT-6.52 step 12; ADR-025's
 amendment of 2026-12-23, "Signed approvals"; #1379).
 
-**It loosens nothing yet.** `bus_info` shows what this module says and the agent's presence states it
-(`stated`, step 13); no ask and no approval reads it, so on a host that pins keys every approval still
-needs its signature.
+It says which level holds; what a level loosens is `approvalclass.py`'s and `waiver.py`'s (RT-6.11 step 12),
+which ask it as an ask goes out and again as its answer comes. `bus_info` shows it and the
+agent's presence states it (`stated`, step 13).
 
 The setting is one record per person, kind `chat-approvals` (signedobj.py), on the trust carrier beside the
 follow records. `offer` takes what the carrier brings, `current` is the one question a caller asks. It
@@ -47,6 +47,8 @@ FORM = 1
 LOCK_SEC = 1.0     # how long `current` waits, in its thread, for another session's lock of the entry
 LOCK_POLL_SEC = 0.02
 STATED_SEC = 5.0   # how long a presence waits for `current`; past it the level is stated as `all`
+ASKS_SEC = 1.0     # and for the open asks beside it; past it none is stated
+ASKS_MAX = 16      # the most of them a presence states, the newest
 # What a record this release cannot read must still say in the known form: who signed it and when.
 _SIGNED = {k: signedobj.SCHEMAS[KIND][k] for k in ("signer", "signer_key", "iat")}
 
@@ -66,6 +68,10 @@ class Level:
     until: int = 0
     iat: int = 0
     signed: int = 0
+
+
+# The post ids of the open asks that need no signature at a level, oldest first (waiver.open_asks).
+OpenAsks = Callable[[Level], list[str]]
 
 
 @dataclass(frozen=True)
@@ -88,7 +94,7 @@ def _no_home() -> str:
 _home: Callable[[], str] = _no_home
 _lock = threading.Lock()
 _kept: dict[str, dict[str, pinning.Checked]] = {}  # anchor -> digest -> a record from that person's own subject
-_dropped = -1  # the highest `iat` of a record that had to go before the pins could say whose it was (_drop)
+_dropped = -1  # the highest `iat` of a record that went before the pins could say whose it was (_drop, _missed)
 _known: tuple[str, int] = ("", 0)  # the owner and the highest `iat` known as signed by them (Level.signed)
 
 
@@ -118,10 +124,12 @@ def offer(raw: bytes, *, sender: str = "", now: float | None = None) -> bool:
     c = _parse(raw)
     if c is None:
         return False
+    at = int(time.time() if now is None else now)
     try:
-        if _keep(c, sender, int(time.time() if now is None else now)):
+        if _keep(c, sender, at):
             _look(now, 0.0)
     except Exception as exc:  # noqa: BLE001 — the carrier's other records go on; `current` judges again
+        _missed(c, at)
         log.info("signed approvals: a record was not judged as it came: %s", type(exc).__name__)
     return True
 
@@ -172,14 +180,29 @@ def _keep(c: pinning.Checked, sender: str, now: int) -> bool:
 def _drop(mine: dict[str, pinning.Checked], state: trust.State, now: int) -> None:
     """One record goes: one the owner's keys did not sign before one they did, then the oldest. So forged
     ones with high numbers push out no withdrawal before it is stored. One that did not verify may still
-    be the owner's (the key list is not read yet): nothing older than it counts then (`_judge`). One of the
-    future is not: it could not count, and it would keep what the owner signs now from counting."""
+    be the owner's (the key list is not read yet, or a key just added does not stand in it): nothing older
+    than it counts then (`_judge`), whether the owner's keys are read or not. So a forged one that has to
+    go does the same: whoever holds only the owner's console login can bring this host to `all` until the
+    owner signs anew or the server starts again, never to a looser level. One of the future does not count
+    here: it could not hold, and it would keep what the owner signs now from counting."""
     global _dropped
     gone = min(mine, key=lambda d: (_signed(mine[d], state, now), int(mine[d].obj["iat"])))
     iat = int(mine[gone].obj["iat"])
     if iat <= now + signedobj.SKEW_SEC and not _signed(mine[gone], state, now):
         _dropped = max(_dropped, iat)
     del mine[gone]
+
+
+def _missed(c: pinning.Checked, now: int) -> None:
+    """A record that came while the pins could not be read is not kept, and it may be the owner's withdrawal:
+    nothing older than it counts then, as for one that had to go (_drop), until it comes again, a newer one
+    is signed or the server starts anew. Not one of the future; one from another's subject never gets here
+    (_keep refuses it before it reads the pins)."""
+    global _dropped
+    iat = int(c.obj["iat"])
+    if iat <= now + signedobj.SKEW_SEC:
+        with _lock:
+            _dropped = max(_dropped, iat)
 
 
 def _signed(c: pinning.Checked, state: trust.State, now: int) -> bool:
@@ -384,27 +407,51 @@ def _utc(at: int) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
 
 
-async def stated(now: float | None = None) -> dict[str, Any] | None:
+async def stated(now: float | None = None, open_asks: OpenAsks | None = None) -> dict[str, Any] | None:
     """The presence's `approvals` (RT-6.52 step 13), None on a host without pins: the level that holds,
-    `until` of the record in force and `iat`, the highest number known as signed, in force or not."""
+    `until` of the record in force and `iat`, the highest number known as signed, in force or not; and
+    `asks`, of `open_asks` by this same level, the newest ASKS_MAX that need no signature."""
     if not trust.pinned():
         return None
     try:
         got = await asyncio.wait_for(current(now), STATED_SEC)
     except asyncio.TimeoutError:
         got = Level(signed=_known[1])
+    asks = await _asks(got, open_asks)
     return {"level": got.level, **({"until": got.until} if got.until else {}),
-            **({"iat": got.signed} if got.signed else {})}
+            **({"iat": got.signed} if got.signed else {}), **({"asks": asks} if asks else {})}
 
 
-NOT_YET = "shown only: no host acts on it yet, every approval still needs a signature"
+async def _asks(level: Level, open_asks: OpenAsks | None) -> list[str]:
+    """What `open_asks` names at `level`, read in a thread; none when it fails or takes over ASKS_SEC: a
+    display, never a reason to state no level or to send the presence late. At `all` it is not asked."""
+    if open_asks is None or level.level == ALL:
+        return []
+    try:
+        return (await asyncio.wait_for(asyncio.to_thread(open_asks, level), ASKS_SEC))[-ASKS_MAX:]
+    except Exception as exc:  # noqa: BLE001 — see above; a timeout too
+        log.info("signed approvals: the open asks were not read (%s): not stated", type(exc).__name__)
+        return []
+
+
+# What holds at a level, for bus_info (RT-6.11 step 12): from the level that counts, never the one signed.
+_ONLY_OWNER = "; only this host's owner's own yes, to an ask in this home"
+HOLDS = {
+    "all": "every approval needs a signature",
+    "most": "the yes to a routine ask (an issue, a comment on one, a CI run) counts without a signature, every other "
+            "approval needs one" + _ONLY_OWNER,
+    "host": "the yes to a routine or an impact ask (merge, tag, release, publish, deploy, push, spend) counts without "
+            "a signature; what may touch a machine needs one" + _ONLY_OWNER,
+    "none": "an approval counts without a signature" + _ONLY_OWNER,
+}
 
 
 async def info(now: float | None = None) -> Mapping[str, Any] | None:
     """bus_info's `signed_approvals`, None on a host without pins: which approvals the person's setting asks
-    a signature for in this home, until when, and why it is `all` where a person can do something about it."""
+    a signature for in this home, until when, why it is `all` where a person can do something about it, and
+    what the level means."""
     if not trust.pinned():
         return None
     got = await current(now)
     return {"level": got.level, **({"until": _utc(got.until)} if got.until else {}),
-            **({"why": got.why} if got.act else {}), "note": NOT_YET}
+            **({"why": got.why} if got.act else {}), "note": HOLDS[got.level]}

@@ -210,6 +210,8 @@ export interface AgentApprovals {
   until?: number
   /** The highest number (`iat`) the agent's host knows the person signed, in force or not; absent for none. */
   iat?: number
+  /** Its open asks for which an unsigned approval is enough, at most 16 post ids, the newest; absent for none. */
+  asks?: string[]
 }
 
 /** Why a person is not in a home's Mattermost channel, as the bridge words it (#1192). */

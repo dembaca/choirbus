@@ -3143,7 +3143,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-021: The classes of what an agent asks a human for
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1108): the three classes, the typed action and the server's floor, in `ask_human`, the v3 ask card and the host's check (RT-6.11 step 9, RT-6.25 step 9, RT-6.56); the owner's rules that spare asks (point 6) and the statistics per class (point 5) are not built ([accepted, not built](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The classes of actions of the goal *no-remote-control* (ADR-020, its consequences).
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1108): the three classes, the typed action and the server's floor, in `ask_human`, the v3 ask card and the host's check (RT-6.11 step 9, RT-6.25 step 9, RT-6.56); the owner's rules that spare asks (point 6) and the statistics per class (point 5) are not built ([accepted, built at the host from 0.132.0, without a page to sign it yet](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The classes of actions of the goal *no-remote-control* (ADR-020, its consequences).
 
 **Built as / notes:**
 - The owner confirmed the cut into three classes on 2026-12-08 (bus ask n1:ai-agent-bus-dev:12141); the order of the designs was confirmed in bus ask n1:ai-agent-bus-dev:12105. The cut was first the input record's own proposal.
@@ -3333,7 +3333,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not built, its design is the amendment of 2026-12-23 below (proposed); the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15 ([accepted, not built](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not built, its design is the amendment of 2026-12-23 below (proposed); the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15 ([accepted, built at the host from 0.132.0, without a page to sign it yet](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
 
 **Built as / notes:**
 - It starts from the input record's section 7.4, rank 3, and its "middle way", which the owner called acceptable on 2026-12-06, and from the experiment beside it ([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
@@ -4605,7 +4605,7 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is accepted, not built.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is accepted and built at the host, the page that signs it is not.
 
 **Built as / notes:**
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
@@ -5058,12 +5058,14 @@ this block says what the code does today against point 2's "On a pinned host onl
 - **The goal's designs are complete** with this one. What comes next is the
   build tasks the six ADRs name.
 
-**Amendment 2026-12-23 (accepted, partly built, nothing loosened yet; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
-Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format, the
-host's check, memory and line in `bus_info` (points 1, 2, 3 and 10), and the level, `until` and number in each agent's presence
-and in the person's list of their agents, without the open asks and shown by no page yet (point 11;
-[RT-6.52 steps 1a, 12 and 13](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)). **Nothing is loosened yet:** no ask
-and no approval reads it, and no page signs it. Decided by the owner on the way there:
+**Amendment 2026-12-23 (accepted, partly built; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
+Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format, and the
+host's check, memory and line in `bus_info` (points 1, 2, 3 and 10;
+[RT-6.52 steps 1a and 12](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)), and the asking host's
+part (points 4 to 7; [RT-6.11 step 12](06-runtime-view.md#611-asking-a-human)): a signed setting loosens what it says. In each agent's
+presence and in the person's list of their agents: the level, `until`, the number and the open asks for which an unsigned approval
+is enough (point 11; [RT-6.52 step 13](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)). Not built: the page
+(point 11), so nobody can sign a setting yet. Decided by the owner on the way there:
 that there is a setting per home with a default for all homes, on the console's Manage page (thread n1:ai-agent-bus-dev:33626),
 that it has four levels, "Off" among them (ask n1:ai-agent-bus-dev:33834), and how the page looks and names them (ask
 n1:ai-agent-bus-dev:34844). It stands here as one more record set by a person's key (point 2 of this decision) and loosens
@@ -5197,6 +5199,34 @@ the host tells them apart.
    shows both, old and new, before the gesture. "Renew" is there only in a browser that knows the last signed setting.
    Every agent on the bus can read a presence, so where an unsigned approval is enough and until when (not the other homes
    listed): a hint which chat account is worth taking, at "Off" a strong one, but no approval.
+
+*Settled while building the host's part* (points 4 to 7; it decides nothing the points above leave to the owner):
+
+- **The line is for the owner only.** An ask to somebody else gets neither the line nor the loosening: only the owner's yes would
+  count, so the line would promise that person what does not hold.
+- **"Another action" for Routine** is any act of RT-6.25 step 1's list, so a restart or a stop beside a declared CI run too,
+  although the bus files all three under `run`.
+- **What cannot be read is Host:** a letter of another script than Latin can look like a Latin one and would hide a word.
+- **An ask declared without a class** that the server makes a merge or a deployment is judged by that action, as point 5 says;
+  only a declared `run` or `write` stays Host.
+- **A yes that came while the host was in doubt** (a lost connection, a restart) is not judged again later. The ask stays open and
+  the agent is told why.
+- **What the agent sees** is a mark of its own, `signature_waived`, with the approval class, the level and the record's number; such
+  an answer is never shown as signed.
+- **The wider list ends Routine too,** as the words that lift to `host` do. The object is not read for it, since its form holds
+  nothing but names (a repository `settings`).
+- **"Another action" is looked for in the whole need,** also beside a `decision`, and in the decision, the answers and `where`: a
+  merge asked for beside a comment on an issue makes the ask Host.
+- **A deletion, a stop or a restart asked for beside the declared action makes the ask Host,** in English and German and also for
+  the merged branch, since point 5 has every deletion and every other command signed; one the ask only tells of does not.
+- **`where` is read like the need** for this class, since the person reads it at the ask; it changes no other class of the ask.
+- **The host's line names the scope** of an Impact ask behind its object, since the ask shows the scope nowhere else.
+- **`signature_waived` says that no signature is needed, not that the answer is a yes:** at "Off" a no in words carries it too, and
+  its words decide.
+- **A record that comes while the pins cannot be read** may be a withdrawal: nothing older than it counts until it comes again, a
+  newer one is signed or the server starts anew.
+- **The open asks in the presence** (point 11) are at most 16, the newest, by the same judgement as the level beside them; when the
+  presence gets too long they go first. A malformed list costs only itself on the way to the page, never the level or the number.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
