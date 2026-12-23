@@ -1382,8 +1382,8 @@ class NatsPort:
             self._people_ids.pop(ch, None)
             self._people_miss.pop(ch, None)
             for cid in {was.get(ch), now.get(ch)} - {None}:
-                watermark.advance(me, str(cid), "", at)
-                watermark.advance(me, f"{cid}{watermark.NATS_LANE}", "", at)
+                watermark.restart(me, str(cid), at)
+                watermark.restart(me, f"{cid}{watermark.NATS_LANE}", at)
         self._tell_channels("channel_access")
 
     async def _home_worked_off(self) -> str:

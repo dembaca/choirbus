@@ -15,7 +15,8 @@ over (RT-6.2 step 9) and goes on from; it goes with the host's state directory
 
 A mark only moves forward, except for hold(): a post that reaches the inbox
 behind the mark (it was on its way while the bot posted) pulls it back, so it
-counts as pending until it is handed over.
+counts as pending until it is handed over. Not behind the moment the channel last came
+or went (restart(), RT-6.10 step 8): nothing from before it is new again.
 
 A home over NATS (RT-6.36) has two lanes, two marks (lane()): its NATS posts, the
 only ones a session is handed since 0.118.0 (ADR-032: no session has a Mattermost
@@ -47,6 +48,8 @@ NATS_LANE = ":nats"
 # only [a-z0-9_-], never a leading '@').
 DM_LANE = "@dm"
 _KEY = re.compile(r"@dm|[a-z0-9]{1,64}(?::nats)?")
+# Where a lane started anew in this process, by the marks' file and the lane (restart).
+_restarted: dict[tuple[Path, str], int] = {}
 
 
 def lane(channel_id: str, post_id: str) -> str:
@@ -114,6 +117,13 @@ def advance(uid: str, channel_id: str, post_id: str, created: int) -> bool:
     return True
 
 
+def restart(uid: str, channel_id: str, created: int) -> None:
+    """The channel came or went at `created` (RT-6.10 step 8, #1423): the mark moves there, and no
+    post from before it, still on its way to the inbox, holds it back."""
+    _restarted[path(uid), channel_id] = created
+    advance(uid, channel_id, "", created)
+
+
 def hold(uid: str, channel_id: str, created: int, post_id: str = "") -> None:
     """A post created at `created` waits unhandled: keep the mark before it. A NATS
     post keeps the sequence one before its own, `n1:<channel>:<seq-1>`, since the
@@ -123,7 +133,7 @@ def hold(uid: str, channel_id: str, created: int, post_id: str = "") -> None:
     before its first hand-over still leaves a cursor for the next server (#224); a
     NATS post of stream sequence 1 has none - no mark can name sequence 0 - and a
     Mattermost lane stays without a mark until its first hand-over."""
-    if created <= 0:
+    if created <= _restarted.get((path(uid), channel_id), 0):
         return
     marks = read(uid)
     mark = marks.get(channel_id)

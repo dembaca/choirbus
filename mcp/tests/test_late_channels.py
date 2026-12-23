@@ -207,6 +207,51 @@ async def test_one_no_longer_granted_goes_and_its_return_replays_nothing(make: A
     assert await w.heard() == [f"{await w.me()} again"]
 
 
+@pytest.mark.parametrize("person", [False, True], ids=["agent", "person"])
+async def test_a_post_on_its_way_at_the_loss_does_not_move_the_read_mark_back(
+        make: Any, monkeypatch: pytest.MonkeyPatch, person: bool) -> None:
+    """RT-6.10 step 8: the inbox takes it after the channel went. It is read, but a server started later
+    starts at the loss, not before that post; one of after the return holds the mark as always (#213)."""
+    w = make()
+    await w.start("home", "guest", "lobby")
+    lane = GUEST_ID if person else f"{GUEST_ID}{watermark.NATS_LANE}"
+    text, held, free, gate = f"{await w.me()} on its way", asyncio.Event(), asyncio.Event(), w.inbox._departed
+
+    async def slow(event: Any) -> None:
+        if event.post.message == text:
+            held.set()
+            await free.wait()
+        await gate(event)
+
+    async def open_gate(*_: Any) -> None:
+        """Both authors are trusted: a gated post holds no mark."""
+
+    monkeypatch.setattr(w.inbox, "_departed", slow)
+    monkeypatch.setattr(w.inbox, "_gate", open_gate)
+    if person:
+        await w.port._on_person(natsbus.PersonEvent(
+            "guest", "dembaca", 1, time.time(), natsbus.PersonMessage("post", "m" * 26, "dembaca", text)))
+    else:
+        await w.bob_says("guest", text)
+    await asyncio.wait_for(held.wait(), 10)
+    await w.renew("home", "lobby")
+    await until(lambda: lane in watermark.read(w.name), what="the mark at the loss")
+    gone = watermark.read(w.name)[lane]
+    puts: list[Any] = []
+    put = w.inbox._queue.put
+    monkeypatch.setattr(w.inbox._queue, "put", lambda e: (puts.append(e), put(e))[1])
+    free.set()
+    await until(lambda: any(e.post.message == text for e in puts), what="the post in the inbox")
+    assert watermark.read(w.name)[lane] == gone
+    assert "guest" not in nats_port._since_from_read_mark(w.name, {"guest"})
+    await w.renew("home", "guest", "lobby")
+    await until(lambda: watermark.read(w.name)[lane].at > gone.at, what="the mark at the return")
+    back = watermark.read(w.name)[lane].at
+    watermark.advance(w.name, lane, "", back + 1000)
+    watermark.hold(w.name, lane, back + 500, "m" * 26 if person else "n1:guest:9")
+    assert watermark.read(w.name)[lane] == (("-" if person else "n1:guest:8"), back + 499)
+
+
 async def test_a_persons_old_post_is_not_new_either(make: Any) -> None:
     """People's posts are read back through the bridge, a day of them: only what came after the grant counts."""
     w = make()
