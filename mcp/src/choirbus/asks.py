@@ -28,6 +28,9 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
     KIND=<post_id> question            the ask's kind when ask_human made it a
                                        question (none: an approval), for the
                                        record on NATS (RT-6.43); kept like TITLE
+    PINNED=<post_id>                   the host pinned keys when the ask went out: an
+                                       unsigned yes never approves it, also after the
+                                       pin is gone (#1397); kept while the ask is open
     QUEUED=<target> <base64 of json>   an ask to <target> that waits behind an
                                        open one (RT-6.11 step 2): every field of
                                        ask_human on one line, posted when the
@@ -169,6 +172,17 @@ def _lines(uid: str, key: str) -> list[str]:
 
 def _read_answered(uid: str) -> set[str]:
     return set(_lines(uid, "ANSWERED"))
+
+
+def _read_pinned(uid: str) -> set[str]:
+    """The asks that went out while the host pinned keys (#1397). A file of a host before 0.132.0 names none."""
+    return {v.strip() for v in _lines(uid, "PINNED")}
+
+
+def _pinned_lines(uid: str, new: str, asks: dict[str, float]) -> list[str]:
+    """The PINNED lines of the open `asks`, `new` ('' for none) among them: every one, never cut to the
+    newest TITLES, since a lost one would let an unsigned yes approve (#1397)."""
+    return [f"PINNED={p}" for p in sorted(_read_pinned(uid) | {new}) if p in asks]
 
 
 def titles(uid: str) -> dict[str, str]:
@@ -315,7 +329,8 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
            title: dict[str, str] | None = None, question: dict[str, str] | None = None,
            answers: dict[str, str] | None = None,
            queue: list[dict[str, Any]] | None = None, kind: dict[str, str] | None = None,
-           chosen: dict[str, str] | None = None, card: dict[str, str] | None = None) -> None:
+           chosen: dict[str, str] | None = None, card: dict[str, str] | None = None,
+           pinned: str = "") -> None:
     if whom is None:
         whom = _read_all(uid)[2]
     if done is None:
@@ -349,6 +364,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
              else f"ASK={pid} {int(at)}" for pid, at in asks.items()]
     lines += [f"SEEN={s}" for s in sorted(seen)]
     lines += [f"ANSWERED={p}" for p in sorted(done) if p in asks]
+    lines += _pinned_lines(uid, pinned, asks)
     lines += [f"TITLE={p} {t}" for p, t in list(heads.items())[-TITLES:]]
     lines += [f"ANSWERS={p} {b}" for p, b in list(ans.items())[-TITLES:]]
     lines += [f"QUESTION={p} {v}" for p, v in list(qs.items())[-TITLES:]]
@@ -405,13 +421,15 @@ def _card_parts(card: dict[str, str] | None, typed: dict[str, str] | None) -> di
 def add(uid: str, post_id: str, human: str = "", root_id: str = "", title: str = "",
         *, question: str = "", blocking: bool = False,
         answers: list[str] | None = None, kind: str = "", at: float = 0,
-        card: dict[str, str] | None = None, typed: dict[str, str] | None = None) -> None:
+        card: dict[str, str] | None = None, typed: dict[str, str] | None = None,
+        pinned: bool = False) -> None:
     """An open ask to `human`; with question, a question to the 👑 `human`
     that falls back to the human `question` names (RT-6.25). kind: ask_human's
     (`question` is kept, an approval needs no line); at: the post's server time
     (default now); card: its context, recommendation, decision and where as
     posted (CARD_PARTS, the empty ones left out), for the record on NATS; typed: its class
-    and typed action (TYPED_KEYS, ADR-021), kept in the CARD line."""
+    and typed action (TYPED_KEYS, ADR-021), kept in the CARD line; pinned: whether the host pinned
+    keys as the ask went out (PINNED, #1397), noted too when it pins them now."""
     # cut here already, so the file stays small; the record cuts to its own bounds
     parts = _card_parts(card, typed)
     asks, seen, whom = _read_all(uid)
@@ -428,7 +446,8 @@ def add(uid: str, post_id: str, human: str = "", root_id: str = "", title: str =
            # FULL_MARK: written by a release that keeps the whole wording (#667 part 2)
            card={post_id: base64.b64encode(json.dumps(parts | {FULL_MARK: "1"}, ensure_ascii=False)
                                            .encode()).decode()}
-           if parts else None)
+           if parts else None,
+           pinned=post_id if pinned or trust.pinned() else "")
 
 
 def records(uid: str) -> list[tuple[str, int, str, str, str, bool, dict[str, Any]]]:
@@ -504,17 +523,28 @@ def approval_open(uid: str, post_id: str, *, thread: bool = False) -> bool:
                if pid in whom and (pid == post_id or (thread and whom[pid].split(" ")[1:] == [post_id])))
 
 
+def sent_pinned(uid: str, post_id: str, *, thread: bool = False) -> bool:
+    """Whether the open ask `post_id`, or, with thread, one in the thread with that root, went out while
+    the host pinned keys (#1397): an unsigned yes to it approves nothing, whatever the host pins now."""
+    asks, _, whom = _read_all(uid)
+    return any(pid == post_id or (thread and whom.get(pid, "").split(" ")[1:] == [post_id])
+               for pid in _read_pinned(uid) if pid in asks)
+
+
 def held_asks(uid: str) -> dict[str, bool]:
     """The asks this session holds open (#1293, RT-6.52): on a pinned host its open asks for
-    an approval that no answer it counted has settled. Its own file is the authority there:
+    an approval that no answer it counted has settled, else those of them that went out while it
+    pinned (#1397). Its own file is the authority there:
     the chat shows a trusted human's 👍, but an unsigned one approves nothing and is never
     noted as the answer, so the chat alone would close the ask. Post id -> whether a plain 👎
     in the chat still closes it: a refusal needs no signature (ADR-021 point 4) on an ask with
-    no answers of its own or exactly go / no-go. None on a host that does not pin, nor without
-    a bot id (`uid` ""). One read of the file and the pin."""
-    if not uid or not trust.pinned():
+    no answers of its own or exactly go / no-go. None without a bot id (`uid` "")."""
+    if not uid:
         return {}
     asks, _, whom = _read_all(uid)
+    if not trust.pinned():
+        then = _read_pinned(uid)
+        asks = {pid: at for pid, at in asks.items() if pid in then}
     done, ks, cards, stored = _read_answered(uid), kinds(uid), _all_cards(uid), _all_answers(uid)
     return {pid: _plain_no(_decoded(stored.get(pid, ""))) for pid in asks
             if pid in whom and pid not in done and _approval(pid, ks, cards)}

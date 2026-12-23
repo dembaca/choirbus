@@ -352,10 +352,10 @@ def _owner_keys_forgotten() -> Iterator[None]:
     from choirbus import ownerkeys
 
     ownerkeys.reset()
-    ownerkeys.bind(ownerkeys._no_owner)
+    ownerkeys.bind(ownerkeys._no_owner, ownerkeys._no_owner)
     # one installation for every test (#1330): the memory is named after it; a test of two binds its own
     ownerkeys.bind_installation(lambda: TEST_INSTALLATION)
     yield
     ownerkeys.reset()
-    ownerkeys.bind(ownerkeys._no_owner)
+    ownerkeys.bind(ownerkeys._no_owner, ownerkeys._no_owner)
     ownerkeys.bind_installation(ownerkeys._from_login)
