@@ -8757,6 +8757,15 @@ introspection; a user in `/teams/alpha` and `/other`; the password grant; everyt
 | The service account with only `query-groups`, only `query-users`, or both | `GET /groups/{id}/members` and `GET /users/{id}/groups` 403; the group search answers an empty list |
 | The service account with `view-users` | all three work; the role expands to `view-users`, `query-groups`, `query-users`, and `GET /users` lists every user with email and name |
 
+A second run on the same version tested subgroups and spaces, with groups `/teams/alpha`, its subgroups
+`/teams/alpha/sub` and `/teams/alpha/with space`, and a top-level `/Team Blue`:
+
+| Check | Result |
+|-------|--------|
+| Token of a user only in `/teams/alpha/sub` | `["/teams/alpha/sub", …]`, without `/teams/alpha`: the claim lists only the groups a user is directly in |
+| `GET /groups/{alpha}/members`, also with `briefRepresentation`, `first`/`max`, and the unknown parameters `subGroups`, `includeSubGroups`, `recursive` | always the direct members only; no parameter brings in a subgroup's members |
+| Spaces | the claim carries `"/Team Blue"` and `"/teams/alpha/with space"` unescaped; `GET /group-by-path/Team%20Blue` finds it, `Team+Blue` gives 404 |
+
 So every refresh reads the groups anew. The claim is only as old as the access token in use. And no built-in role
 narrower than `view-users` reads a group's members.
 
@@ -8771,6 +8780,9 @@ narrower than `view-users` reads a group's members.
    `/x`). Only a claim with that exact string counts, compared by a function of its own (for example
    `token.InPathGroup`), not by `token.InGroup`, which also takes a top-level group's short name. A short name,
    a client role or a realm role never counts.
+   - **Only direct members count** (tested above): someone only in `/teams/alpha/sub` is not a member through
+     `/teams/alpha`. The token claim and the admin API's members query (`/groups/{id}/members`, direct
+     members only) give the same answer that way. A home that wants a subgroup names it.
    - **A path for homes** has rules of its own, not `token.CheckGroup`'s, which refuses any white space while LDAP
      groups often hold spaces. A path starts with `/` and has 1 to 8 segments split by `/`. A segment is 1 to
      100 characters of Unicode letters, digits, marks, the space U+0020 and the punctuation `-_.,'()&+@#`, in
@@ -8847,7 +8859,8 @@ narrower than `view-users` reads a group's members.
    role. The login service expands the groups in its `bridge.members.mattermost.<home>` answer
    (`directory.Store.MembersOf`): the owner and the direct members as today, then each group's members by `sub`
    mapped to their anchors, **only those who are also in the bus's member group**. The login service reads the
-   member group's members through the same client (its id by `group-by-path`, then `/groups/{id}/members`)
+   member group's members through the same client (its id by `group-by-path`, each segment percent-encoded, a space as `%20`; then
+   `/groups/{id}/members`)
    and keeps the intersection, by user id; both reads are cached alike. The build adds the test: in
    `services/auth/internal/directory` (or wherever `MembersOf` is extended), a person in a home's group but not in
    the member group is not in the answer, and one in both is. A person who never logged in has no
