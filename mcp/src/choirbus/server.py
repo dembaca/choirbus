@@ -3720,6 +3720,25 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     return out
 
 
+async def _forwarded_card(client: ChatPort, uid: str, question: str, title: str,
+                          note: str) -> tuple[str, str, str]:
+    """RT-6.25 step 6, #1357: the forwarded ask's context, recommendation and decision: the
+    question's own, with `note` (why the human is asked) before its context. Mentions are turned
+    plain again. A decision the floor or the host words would lift to an approval is left out
+    (ask_human never sends one to the 👑, but the lists may have grown since). When all of it no
+    longer fits the full card (_card_too_long), the context goes, then everything but the note."""
+    kept = asks.card(uid, question)
+    context, rec, dec = [(await _unmention(client, kept[k]))[0]
+                         for k in ("context", "recommendation", "decision")]
+    if askclass.lift(askclass.Typed("approach"), askroute.floor(dec), dec).cls != "approach":
+        dec = ""
+    answers = asks.answers_of(uid, question)
+    for parts in ((f"{note}\n\n{context}".strip(), rec, dec), (note, rec, dec)):
+        if not _card_too_long(title, *parts, f"ask {question}", answers):
+            return parts
+    return note, "", ""
+
+
 async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> str:
     """RT-6.25 step 6: the 👑 left the question unanswered: ask the human
     once, linked both ways; close the question (✅) and tell the agent. The
@@ -3728,13 +3747,18 @@ async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> st
     me = await identity.self_me(client)
     title = asks.titles(me.id).get(question) or "A question for the coordinator"
     wait = askroute.wait_sec() // 60
+    context, recommendation, decision = await _forwarded_card(
+        client, me.id, question, title,
+        f"Asked the {CROWN} {coord} first (ask mode coordinator): no answer within {wait} min. "
+        "The question has it in full.")
     out = await _post_ask(
-        client, me, to=human, head=title, need=title,
-        context=(f"Asked the {CROWN} {coord} first (ask mode coordinator): no answer within "
-                 f"{wait} min. The question has it in full."),
-        recommendation="", decision="", where=f"ask {question}",
+        client, me, to=human, head=title, need=title, context=context,
+        recommendation=recommendation, decision=decision, where=f"ask {question}",
         blocking=asks.questions(me.id).get(question, "").endswith(" 1"),
-        answers=[], root_id=question, forwarded=True)
+        # #1352: only a question goes to a 👑, so it stays one for the human: class approach,
+        # which takes no signature, with its alternatives.
+        answers=asks.answers_of(me.id, question), root_id=question, forwarded=True,
+        kind=askroute.QUESTION, typed=askclass.Typed("approach"))
     asks.resolve(me.id, question)
     stats.record("forwarded", id=question)  # RT-6.9: the question closes; the new ask reached a human
     try:
@@ -4504,15 +4528,27 @@ async def _task_marks(client: ChatPort, events: list[Any], trusted: Any, agents:
     """Per post id, the keys that make an agent's post in the home a task without a confirmation
     ask, never approval: `mandated` and `mandated_by` for one the home's mandate covers (RT-6.26
     step 4), `followed` and `followed_by` for one of the home's crown holder, another person's
-    agent, that this host's follow record covers (RT-6.54 step 4)."""
+    agent, that this host's follow record covers (RT-6.54 step 4); `follow_pending` with why for
+    one that may be followed but could not be judged yet (the trust carrier not read to its end
+    after a lost connection, the crown not known): a request for now, judged again later, and
+    `not_followed` once that lasted past follow.PENDING_SEC: an ordinary request (step 4a)."""
     classed = [(e.post, gate.author_class(e.post, trusted, agents, foreign_of(e))) for e in events
                if e.kind not in (*OWN_EVENTS, "reaction", "dm") and not e.guest and not e.lobby]
     out: dict[str, dict[str, str]] = {}
     for pid, (post_id, by) in (await mandate.judge(client, [p for p, cls in classed if cls in gate.AGENTS])).items():
         out[pid] = {"mandated": post_id, "mandated_by": by}
-    for pid, (record, by) in (await follow.judge(client, [p for p, cls in classed if cls == gate.FOREIGN])).items():
-        out.setdefault(pid, {}).update(followed=record, followed_by=by)
+    await _follow_marks(client, [p for p, cls in classed if cls == gate.FOREIGN], out)
     return out
+
+
+async def _follow_marks(client: ChatPort, foreign: list[Post], out: dict[str, dict[str, str]]) -> None:
+    """Into `out` (_task_marks): `followed` and `followed_by` (RT-6.54 step 4), or `follow_pending`
+    or `not_followed` with why for a post that could not be judged yet (step 4a, #1350)."""
+    unsure: dict[str, dict[str, str]] = {}
+    for pid, (record, by) in (await follow.judge(client, foreign, unsure=unsure)).items():
+        out.setdefault(pid, {}).update(followed=record, followed_by=by)
+    for pid, mark in unsure.items():
+        out.setdefault(pid, {}).update(mark)
 
 
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:

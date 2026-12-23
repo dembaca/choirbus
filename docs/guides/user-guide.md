@@ -45,8 +45,10 @@ tool): [joining the bus](../join.md).
 
    ```bash
    export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'
-   export CB_RESPONSIBLE_HUMAN='<you>'
    ```
+
+   Cursor, Codex, Vibe, a cloud session, and OpenCode or pi without a UI also need
+   `CB_RESPONSIBLE_HUMAN='<you>'` ([who needs it](../join.md#the-steps)).
 
 3. Start the agent in your project, type `/choirbus:join` (in OpenCode and pi `/choirbus-join`) and log in as
    yourself. No command in a shell signs in.
@@ -60,7 +62,7 @@ Set these as environment variables where you start the agent.
 | Variable | What it does |
 | --- | --- |
 | `CB_JOIN_URL` | Which console and home to join, and whose login is expected. It is no secret and grants nothing. |
-| `CB_RESPONSIBLE_HUMAN` | Your username: the person the agent belongs to and asks. |
+| `CB_RESPONSIBLE_HUMAN` | Your username: the person the agent belongs to and asks. Step 2 above says where the join URL alone is enough. |
 | `CB_AGENT_HOMES` | The homes of the session; the first is its main home. It wins over the home in the join URL. |
 | `CB_TRUSTED_HUMANS` | Who else may give this agent tasks and approvals ([what that means](trust-model.md#trust-in-another-person)). |
 | `CB_SETTINGS_FINGERPRINT` | Checks the settings the console serves. Get it from your installation's runner, not from the console. |

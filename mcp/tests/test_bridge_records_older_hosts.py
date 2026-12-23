@@ -114,13 +114,17 @@ PROVEN = {
         # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again; its review: the renewal's round trip (`_close_for_renewal`) and
         # a late person's event marked `replayed` (PersonEvent's new last field, default False), which
-        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # this walk reaches; no reader of a bridge record changed: the tags pass again; #1350 (0.132.0,
+        # RT-6.54 step 3): natsbus's trust handler and `_before_login` tell follow.py of a replay and a
+        # lost connection (`follow.replayed`, `follow.lost`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
         # #1397 (0.132.0): ownerkeys compares the attested owner with the host's own login, which natsbus
         # binds (`_own_login`) and this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1350 with #1397 (0.132.0): both changes above together in this walk; the tags pass again
         # #1348 (0.132.0): natsbus drains its feeds before a planned renewal, judges the own home
         # (`home_grant`), renews sooner while it is missing and says so; no reader of a bridge record changed: the
         # tags pass again
-        "36d218d9ed8c97e263f067b2c33592d2b1bb9e70b11efca061f20f7b2b980326",
+        "6ba10774e48b42eba01669db3846e6e1d2cae34ccf123fdf5d4bc8714b4ba3f1",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

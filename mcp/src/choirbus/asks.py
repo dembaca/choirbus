@@ -314,6 +314,11 @@ def card_of(blob: str) -> dict[str, str]:
     return {k: v if isinstance(v := data.get(k), str) else "" for k in CARD_PARTS}
 
 
+def card(uid: str, post_id: str) -> dict[str, str]:
+    """The card parts an ask was posted with (CARD_PARTS), all '' when none are kept."""
+    return card_of(_all_cards(uid).get(post_id, ""))
+
+
 def questions(uid: str) -> dict[str, str]:
     """The questions to the 👑 (RT-6.25), open or not: "<human> <0|1>" each,
     oldest first."""

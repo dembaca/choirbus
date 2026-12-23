@@ -360,6 +360,8 @@ class Freezer:
                         await dst.drain()
             except (ConnectionError, OSError):
                 pass
+            if not flag[0]:
+                dst.close()  # a clean close goes through, as without the proxy; a frozen socket stays open
 
         await asyncio.gather(pipe(reader, up_w), pipe(up_r, writer))
 

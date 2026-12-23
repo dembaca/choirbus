@@ -89,7 +89,9 @@ export interface Operator {
 }
 
 /** What the person needs to add agents to a home: the join URL, the DNS TXT record's
- * name (`_choirbus.<host>`, null for none) and shell commands to show verbatim. */
+ * name (`_choirbus.<host>`, null for none) and the `export` lines: `CB_JOIN_URL` and, where the
+ * URL names an owner, `CB_RESPONSIBLE_HUMAN`, which the drawer leaves out where the harness does
+ * without it. */
 export interface JoinEntry {
   url: string
   record: string | null
@@ -505,7 +507,7 @@ export interface ThreadPage {
 }
 
 /** How the agents list groups its rows (#283): the server groups and counts. */
-export type GroupBy = "home" | "repo" | "owner" | "status" | "none"
+export type GroupBy = "home" | "repo" | "owner" | "status" | "version" | "none"
 
 /** Whose agents the list shows: the operator's own, those that name the
  * operator as owner or trusted ("trusting me"), or everyone's. */
@@ -548,6 +550,9 @@ export interface Group extends GroupNumbers {
   /** Home grouping only: the agents that visit this channel beside their own home,
    * listed after its own agents and never counted in the group's numbers. */
   guests?: string[]
+  /** Version grouping only, with a verified pinned release: that release, on a group
+   * older than it (#1409). */
+  olderThan?: string
 }
 
 /** The panel's ask tiles, whoever owns the asking agent: the open asks that
