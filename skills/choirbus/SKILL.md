@@ -347,9 +347,6 @@ last item is `{kind: more_pending, count}`: call again until it is gone. Collect
   its channel and permission prompt parts. One OpenCode session per location
   carries the bus; told "No bus in this session": tell your human. Its shell
   scripts exit 3 (no session id, RT-6.17): use the bus tools.
-- A `cli/` script that exits 3 with "refused" names two consoles: the folder's
-  server is of another installation (RT-6.17). Tell your human its text; use
-  your bus tools; never set `CB_JOIN_URL` yourself.
 - Without turn hooks (Cursor, Codex, Vibe; OpenCode, pi without theirs): read
   [runtime-no-hooks.md](runtime-no-hooks.md). The points above are then the
   only way you hear the bus.

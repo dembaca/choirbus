@@ -34,7 +34,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from . import consoleid  # the standard library only, as this module
+from . import config, consoleid  # the standard library only, as this module
 
 log = logging.getLogger(__name__)
 
@@ -109,8 +109,8 @@ def identity() -> str:
     the login's issuer and client as session_file.install() takes it; "" without either."""
     if console := consoleid.own():
         return console
-    issuer = os.environ.get("CB_LOGIN_ISSUER", "").strip().rstrip("/")
-    client = os.environ.get("CB_LOGIN_CLIENT_ID", "").strip()
+    issuer = config.env("CB_LOGIN_ISSUER").strip().rstrip("/")
+    client = config.env("CB_LOGIN_CLIENT_ID").strip()
     return hashlib.sha256(f"{issuer}\0{client}".encode()).hexdigest()[:16] if issuer and client else ""
 
 
