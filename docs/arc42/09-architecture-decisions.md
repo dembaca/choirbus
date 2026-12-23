@@ -2224,10 +2224,13 @@ owner's decision of 2026-12-23. "Read only" was chosen while a yes in the DM sti
 does not, and the person had to go to the terminal. The full text is
 [the signed permission verdict (the amendment of 2026-12-23 to ADR-022)](#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds). For the console it means:
 
-- **Shown in full up to 4096 bytes,** exactly as the host sent it, to the agent's owner alone as before. A longer or
-  incomplete text stays cut to 500 characters, with a pointer to the terminal.
-- **"Allow" takes a fresh passkey gesture, "Deny" a click,** each for this one prompt, and only where the host takes a
-  signed verdict. Everywhere else the view stays read only.
+- **Shown in full up to 4096 bytes,** exactly as the host sent it, to the agent's owner alone as before: the call
+  first, then apart from it how the agent describes it. A longer text stays cut to 500 characters.
+- **No "Allow" where content is left out** (file content, a long value, a masked or elided part) or where the call
+  touches a file that usually holds credentials: the page points to the terminal. Whether the console may show file
+  content is an open question to the owner, in the full text.
+- **"Allow" takes a fresh passkey gesture, "Deny" a click,** each for this one prompt, and only where the host offers a
+  signature. Everywhere else the view stays read only.
 - **The record above stays as it is,** so an older console keeps working. The full text travels beside it in the same
   stream, in one or two messages, and is overwritten as soon as the prompt closes.
 - **The DM stays** and links to the prompt in the console.
@@ -3614,7 +3617,7 @@ now also writes a hint record on its own subject `presence.askhint.<home>.<agent
 **Amendment 2026-12-23 (proposed, not built; #1380): the signed permission verdict.** Status: the owner decided on
 2026-12-23 that the console shows a permission prompt of up to 4 KiB in full, that the agent's owner answers it there
 with the passkey, and that the direct message (DM) stays and links to exactly this prompt. How that is done, below, is
-proposed. It replaces the outline of the signed permission verdict in point 3. This is the one full text;
+proposed; whether the console may show file content is put to the owner and open (after point 13). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
 and [the risks](11-risks-and-technical-debt.md#111-risk-register) link here.
 
@@ -3625,23 +3628,45 @@ host asked.
 
 *Decision.*
 
-1. **What the text is.** The host makes it (`permission.prompt`): the line with tool and request id, the agent's
-   description, the preview of the call. The line on how to answer is no longer part of it.
-   - It is the host's text, not Claude Code's raw input: file content and long values stay out and show as their size
-     (RT-6.13 step 2). The person signs that size, not the content, and the page says so above the button.
+1. **What the text is.** The host makes two parts:
+   - **the call:** the preview of the tool's arguments (`permission.preview`). A `Bash` call carries the agent's
+     description among its arguments too; the host takes it out of the call. If it is not the same text as the
+     description below, no signature is offered.
+   - **the description:** the agent's own words about the call.
+
+   Tool, request id, agent and home are fields of their own, signed as such (point 3). The DM keeps its text and order.
    - The bridge rewrites its copy for Mattermost (odd links written out, a zero-width space in mentions:
      `linkguard.Guard`, `mirror.DefuseMentions`). The console gets **the bytes as the host sent them**, before both,
      and the host sends them without its own link guard (`for_people`).
-   - **Only a whole text can be signed.** The host offers no signature when the text is over 4096 bytes of UTF-8, is
-     no valid UTF-8, holds Claude Code's mark for an elided part (it cuts each field at 3,500 characters), or
-     says `input not shown`. A command that holds that mark itself loses the button too, which is harmless.
+   - **A text that leaves any content out cannot be signed.** Then `allow` is `terminal` on a host that pins keys,
+     and there is no button. That is so when one of these holds:
+     - the host shows a value as its size: file content, or a value of more than 200 characters or several lines;
+     - the preview is not a whole JSON object, or the text says `input not shown`;
+     - Claude Code left something out: its mark for an elided part (it cuts each field at 3,500 characters),
+       `[REDACTED]` or `(value unserializable)`;
+     - both parts together are over 4096 bytes of UTF-8, or are no valid UTF-8;
+     - the call touches a file that usually holds credentials (point 13).
 
-2. **What is hashed.** `digest` is the SHA-256, in lower-case hex, of a salt of exactly 16 bytes followed by the
-   text's bytes. The host draws the salt anew for each prompt and keeps it in memory only.
+     So `Write`, `Edit` and the like stay at the terminal, and what remains is mostly `Bash` and calls with short
+     arguments. A command that holds one of the marks itself loses the button too, which is harmless.
+   - **It is what Claude Code hands over, not the call byte for byte.** By
+     [its channels reference](https://code.claude.com/docs/en/channels-reference) (section "Relay permission prompts") a
+     client from 2.1.211 on folds each run of whitespace to one space and neutralizes direction and invisible characters and
+     look-alikes of quotes and angle brackets. An older one cuts the preview at 200 characters, so it no longer parses.
+   - **Secrets are masked only in part.** By the same page a client from 2.1.234 on puts `[REDACTED]` in place of "a
+     recognizable provider credential token, such as an API key or a personal access token", in the description and
+     the preview. It does not mask a secret without a recognizable prefix, nor one that spans whitespace, such as a
+     private-key block. Before 2.1.234 nothing is masked, as far as that page says, and the plugin runs from 2.1.118 on.
+
+2. **What is hashed.** `digest` is the SHA-256, in lower-case hex, of these bytes one after the other: a salt of exactly
+   16 bytes, the length of the call in bytes (4 bytes, big-endian), the call, the description. The host draws the
+   salt anew for each prompt and keeps it in memory only.
+   - The length fixes where the call ends. Without it a bridge could move the end of the call under the heading
+     "description", or the agent's words into the call, and the hash would stay the same.
    - The salt binds the verdict to this one prompt, also when an id and a text come again. It also keeps the hash from
      confirming a guessed command: the verdict lies on the stream `BUS` for 14 days, readable by the home's agents.
-   - **The browser computes the hash from the string it draws**, never from a hash it was given. It refuses a salt
-     of any other length: with a longer one a bridge could move the start of the text into the salt and hide it.
+   - **The browser computes the hash from the two strings it draws**, never from a hash it was given. It refuses a salt
+     of any other length: with a longer one a bridge could move the start of the call into the salt and hide it.
 
 3. **What is signed.** `signed-verdict`, canonical JSON by point 3's rules, with exactly these keys: `v` 1, `kind`,
    `home`, `agent` (the session's NATS name), `request` (Claude Code's five letters), `tool`, `digest`, `class`
@@ -3658,11 +3683,12 @@ host asked.
 
 4. **How the text reaches the console.** One or two messages beside today's record, on
    `<prompt>.<owner token>.<agent>~<request id>~<part>` in the same stream `PROMPTS`.
-   - **Content:** `v` 1, `kind` `text`, `parts` (1 or 2), `salt`, `tool`, `allow`, `asked`, `size` (bytes of the whole
-     text), `data` (base64url of at most 2048 bytes of it), `iat`, `exp` (30 minutes) and, after a refused signature,
-     `last` `refused`. The console joins parts of the same `salt` and `size`; the sum must be `size` bytes of valid
-     UTF-8, else it shows the prompt as cut.
-   - **Size:** 2048 bytes are 2731 characters of base64url; with the other keys at their longest a message is about 3,050
+   - **Content:** `v` 1, `kind` `text`, `parts` (1 or 2), `salt`, `tool`, `allow`, `asked`, `size` (bytes of call
+     and description together), `call_size` (bytes of the call), `data` (base64url of at most 2048 bytes of the two in this
+     order), `iat`, `exp` (30 minutes) and, after a refused signature,
+     `last` `refused`. The console joins parts of the same `salt`, `size` and `call_size`; the sum must be `size`
+     bytes, and call and description each valid UTF-8, else it shows the prompt as cut.
+   - **Size:** 2048 bytes are 2731 characters of base64url; with the other keys at their longest a message is about 3,060
      bytes, so the stream's limit of 4,096 a message holds. The 256 prompts the bridge keeps open at most take about
      1.5 MiB of the stream's 4 MiB; when it is full the oldest go first, and such a prompt shows as cut. No setting of the stream changes, so no operator has to delete and remake it.
    - **Rights:** none new. The bridge may publish `<prompt>.*.*`, the owner's login reads `<prompt>.<its token>.*`,
@@ -3670,14 +3696,18 @@ host asked.
    - **How long:** written with the prompt and again every 10 minutes while it is open. Once it closes, the bridge
      overwrites both parts with `kind` `closed` and an `outcome`, so the text is gone at once. After a crash of
      the bridge it is gone 35 minutes after the last write.
-   - **The text message says that a prompt is open, not the record's `state`:** the record turns `answered` from an
+   - **Where there is a text message, it says that the prompt is open, not the record's `state`:** the record turns `answered` from an
      unsigned yes on, which counts nothing on a host that pins keys.
    - Only for a prompt that went to the agent's attested owner, as with the record.
 
-5. **What the host tells the bridge.** The request `prompt` gets three keys: `tool`, `salt` and `allow`. `allow` is
-   `plain` (no pins: an unsigned yes counts), `signed` (the host pins a key of the owner that approves, the prompt went
-   to the owner, the text is whole) or `terminal` (pinned, but no signature is possible). The request `note` gets
-   `outcome`: `allowed`, `denied`, `lapsed`, `terminal` or `refused` (the prompt stays open).
+5. **What the host tells the bridge.** The request `prompt` gets `tool`, `salt` and `allow`, and, when they fit and no
+   credential file is involved, `call` and `description`. `allow` is
+   - `plain`: the host pins no key, so an unsigned yes counts, as today, also for a text that leaves content out;
+   - `signed`: the host pins a key of the owner that approves, the prompt went to the owner, and the text leaves
+     nothing out (point 1);
+   - `terminal`: the host pins keys, and one of these does not hold.
+
+   The request `note` gets `outcome`: `allowed`, `denied`, `lapsed`, `terminal` or `refused` (the prompt stays open).
    - A bridge refuses a request with a key it does not know. So the host sends the new keys only while the bridge's
      signal names piece 14 in its `pieces`. That number is free, and every reader since 0.108.0 takes 1 to 15 and
      ignores one it has no use for. A new key in the signal would make older hosts drop the signal whole.
@@ -3722,13 +3752,17 @@ host asked.
     DM or the terminal).
 
 11. **What the page draws.**
-    - The whole text, wrapped, in no box that scrolls or folds; the buttons stand below its last line.
+    - **The call first, the description after it.** On top the tool, the agent and the home; then the call; then, in a
+      box of its own under the page's heading "This is how the agent describes it", the description. The heading is the page's,
+      not part of either string, so a call that imitates it stays inside the call's box.
+    - Both parts whole and wrapped, in no box that scrolls or folds; the buttons stand below the last line. Every
+      byte that is hashed is drawn, apart from the salt and the length.
     - The console's server passes the text on unchanged. The page draws every control, format and direction character
       and every unusual space as an element of its own, not as characters, so that the typed letters `‹U+202E›` and a real
       direction mark look different. A run of more than 8 spaces shows its count. Letters outside ASCII are marked, with
-      their number above the button. The drawn parts, joined, are the hashed string; a test holds that.
-    - Three fixed notes: file content is not shown, only its size; Claude Code sends line breaks as spaces, so what
-      follows a `#` may still run; what Claude Code masked as a secret stays masked.
+      their number above the button. The drawn elements of each part, joined, are that part's string; a test holds that.
+    - One fixed note: Claude Code sends line breaks as spaces, so what follows a `#` may still run.
+    - Where content is left out the page says so ("‹1234 chars› are not shown here") and points to the terminal.
     - One gesture answers one prompt. There is no "allow all", no shortcut key, and nothing happens on loading the page.
 
 12. **The link in the DM.** The bridge builds it, since it alone knows the console's address (`CB_BRIDGE_CONSOLE_URL`),
@@ -3751,6 +3785,40 @@ host asked.
       minutes shows its outcome, to its owner only.
     - Answered or expired: the line under the prompt in the DM stays as today.
 
+13. **Files that usually hold credentials.** Their content does not leave the host for a prompt, neither in the DM nor to
+    the console, and the prompt stays at the terminal (a `Bash` command is the exception, below). The repository has no list of such paths today:
+    `secret_scan.py` knows credentials by their shape, not files by their name. Proposed is a new
+    `permission.credential_path`:
+    - **Names,** in any case: `.env`, `.env.*`, `*.env`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.my.cnf`, `.git-credentials`,
+      `.htpasswd`, `credentials*`, `secret*`, `kubeconfig`, `*.tfvars`, `*.tfstate*`, `id_rsa*`, `id_ecdsa*`, `id_ed25519*`,
+      `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `*.gpg`, `*.asc`, `*.creds`, `*.nk`, `*.seed`.
+    - **Folders** anywhere in the path: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gcloud`,
+      `.config/gh`, `secrets`, and the bus's own login store and state folder.
+    - The path is judged as written and as it resolves on the host, so a link to such a file counts too.
+    - **On a match every value but the paths is shown as its size,** short ones too: today a tool other than the four
+      file tools shows a value of up to 200 characters, also when it goes into an `.env`.
+    - **The content is judged as well:** what `secret_scan.findings` takes for a credential in any value counts as a match.
+    - **A list like this cannot be complete.** A password in `config.yml` or `notes.txt` is on no list and may have no
+      known shape. **In doubt the terminal:** a path that cannot be read as one (missing for a file tool, no string, with a
+      variable or a wildcard) or a line too long to judge counts as a match. A false match (`.env.example`) costs only the button.
+    - **A `Bash` command is a case of its own.** Today the whole command goes to the DM, whatever file it names, and that
+      stays: without the command there is no decision. `cat .env` shows no content; `echo KEY=… > .env` does, and the
+      host cannot take it out reliably. What holds with this amendment: if a word of the command matches the list or
+      `secret_scan.findings` finds a credential, `allow` is `terminal`, and the call and the description are not sent for the
+      console. So the server's memory gets no copy beyond today's record of 500 characters. A path hidden in a
+      variable or a script is not recognised.
+
+*Open, for the owner to decide (nothing here assumes an answer): may the console show file content?* The host could send
+the console a call of its own that holds the contents too, within the same 4096 bytes, while the DM keeps the sizes. Then
+a short `Write` or `Edit` could be signed.
+
+- **The price:** file content of up to 4 KiB would cross NATS for the first time and lie in the NATS server's memory
+  while the prompt is open. A captured console server and whoever runs NATS could read it.
+- **What the person would see is not the file's exact content:** Claude Code folds line breaks and indentation to single
+  spaces before the host gets it (point 1), so a changed indentation, which matters in Python or YAML, does not show.
+- Point 13 would hold there too: no content of a credential file, with the same gap in the list.
+- **Without it** (what this amendment describes), such calls are answered at the terminal, as today.
+
 *Older and newer parts.* No update order is needed; the terminal answers in every row.
 
 | Older part (the others new) | DM | Console |
@@ -3768,12 +3836,12 @@ know whole, so its owner would see no prompt at all until the console is updated
 
 | Who | Can | Cannot |
 |-----|-----|--------|
-| A captured bridge | Withhold a prompt, show a false text or outcome, forge a no, answer yes on a host without pins (as today), put a false link in a DM | Get a yes for a text the person did not see: a changed text, salt, agent or id gives another hash, and the host refuses |
+| A captured bridge | Read what the host sends it, withhold a prompt, show a false text or outcome, forge a no, answer yes on a host without pins (as today), put a false link in a DM | Get a yes for a text the person did not see: a changed text or salt, or a shifted border between call and description, gives another hash; another agent, tool or id does not match; the host refuses |
 | A captured console server | Read the open prompts, up to 4 KiB each, of everyone logged in; forge a no; **serve a page that shows one thing and has another signed** (this ADR's known limit), one call per gesture | Answer yes without a gesture. Only the terminal is free of this |
 | A captured Mattermost account | Read the DM, say no, say yes on a host without pins (as today) | Answer yes on a host that pins keys |
 | Whoever runs NATS | Read the text in the server's memory and in passing, hold a verdict back, replay it | Change one, or make a replay count |
 | The login service | What it can do to signed asks already: it states the list of a person's passkeys that hosts follow ([the key list record, RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)) | Anything more through this change |
-| A misled agent | Ask for a harmful call with a friendly description; call a script whose content the text does not show; use look-alike letters or a comment before a folded line break. The marks and notes of point 11 help, they do not prove anything | Hide characters, or leave out more than the sizes and marks show, and still get the button |
+| A misled agent | Ask for a harmful call with a friendly description; call a script whose content the text does not show; use look-alike letters or a comment before a folded line break; name a credential file in a way the list misses. The marks and notes of point 11 help, they do not prove anything | Get the button for a call whose content the host or Claude Code left out, or pass its description off as part of the call |
 | A person who clicks without reading | Release exactly the call shown, once. The gesture slows this down and does not prevent it | Release more than one call |
 
 *Alternatives.*
@@ -3790,22 +3858,27 @@ know whole, so its owner would see no prompt at all until the console is updated
 - **The day's session key.** One click a call, and a captured page could release tool calls for 8 hours.
 - **Hash Claude Code's raw input.** The host leaves file content out of the text on purpose, so the page could not
   compute that hash.
-- **No signature where file content is left out.** Stricter, but no `Write` or `Edit` could be answered from the
-  console. Open for the review.
+- **Sign the size** (`‹1234 chars›`) with a note that the content is not shown. Rejected: the person would release
+  content nobody showed them.
+- **One string with a heading between call and description.** The agent writes both, so it could write the heading into
+  the call. Two parts with a length cannot be confused.
 
 *Build steps for the code change.*
 
 1. **Vectors:** `tests/vectors/signed-approval.json` gets `prompt_digests` (plain, emoji, direction characters, the
-   typed look of a mark, a salt of 15 and 17 bytes refused) and `verdicts` (good; wrong home, agent, request, tool,
+   typed look of a mark, an empty description, the border shifted by one byte giving another digest, a salt of 15 and 17 bytes refused) and `verdicts` (good; wrong home, agent, request, tool,
    digest, class, behavior, origin, key; expired; no user verification; a session key), read by `mcp/tests/test_approval_vectors.py` and
    `console/web/src/trust/approvals.test.ts`.
-2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (text, whole or not, salt and
-   digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`), `nats_port.py` (piece 14, the new keys),
-   `server.py` (the verdict's way to `_pusher.verdict`, outcomes). Tests for every row of point 9.
+2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (call and description
+   apart, what is left out, `credential_path`, salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
+   `MAX_PIECE`, which still calls 14 "registration ends"), `nats_port.py` (piece 14, the new keys),
+   `server.py` (the verdict's way to `_pusher.verdict`, outcomes). Tests for every row of point 9, every reason of point 1
+   and every pattern of point 13, also through a link.
 3. **Bridge:** `permission.go` and `records.go` (the keys, text messages, closing, the DM's line and link), `inbound.go`
    (piece 14), `mirror/answer.go` (skip the kind), `cmd/bridged/main.go` (the console's address).
 4. **Console:** `prompts.py` (the text messages beside the record), a route `POST /v1/prompts/answer` (own open prompt,
-   the presence's release, the answer right, six a minute per person), `nav.ts` (`prompt`), `PermissionPrompts.tsx`, `trust/approve.ts`.
+   the presence's release, the answer right, six a minute per person), `nav.ts` (`prompt`), `PermissionPrompts.tsx`
+   (the call first, the description apart), `trust/approve.ts`.
 5. **Older readers:** rows for the signal with piece 14 (0.108.0, 0.109.0), for the verdict's body in the first and
    the latest release that read console answers, for the console's `prompts.py` of 0.131.0 with record and text messages mixed, and for a bridge
    request without the new keys.
