@@ -559,7 +559,11 @@ class Console:
         what was checked before that wait is checked again, and a repeat that was published
         meanwhile is answered with its result."""
         state, target = view.answer_check(req)
-        if target is not None and not view.answer_right() and await view.renew_for_answer(req.home):
+        if target is None:
+            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
+        if view.answer_right():
+            return target
+        if await view.renew_for_answer(req.home):
             repeated = await self._repeated(who, req)
             if repeated is not None:
                 return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)

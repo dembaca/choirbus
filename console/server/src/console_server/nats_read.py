@@ -92,7 +92,6 @@ log = logging.getLogger("console.nats")
 RENEW_SEC = 600.0          # the credential lives 15 minutes; renewed every 10
 RENEW_BEFORE_SEC = 300.0   # ... or this long before its record's exp
 RENEW_MIN_SEC = 60.0       # never sooner after a connect (a skewed clock must not hammer)
-IN_FLIGHT_SEC = 3.0        # a replaced connection waits this long at most for a send (#1349)
 DENIALS_MAX = 64           # publish refusals NATS reported, kept to tell an answer's own
 ANSWER_FLUSHES = 5         # flushes until an answer has left nats-py's pending buffer
 BACKOFF_MAX_SEC = 60.0
@@ -586,9 +585,10 @@ class View:
     async def renew_for_answer(self, home: str) -> bool:
         """The credential names no answer right: renew early, once per home (#1349). True
         when a newer credential stands; its record says whether it has the right."""
-        r = self.reader
-        renew = getattr(r, "renew_for", None)
-        return r is not None and renew is not None and await renew(home, r.early.standing)
+        trigger: early.Trigger | None = getattr(self.reader, "early", None)
+        if trigger is None:
+            return False
+        return await trigger.renew_for(home, trigger.standing)
 
     def answer_renewing(self, now: float | None = None) -> bool:
         """The answer right ended with a credential the fresh-login window cut short (it
@@ -947,7 +947,8 @@ class PersonReader(_Publisher):
         self._issued = asyncio.Event()          # the current connection's own record came
         # renewals before their time, for a home the credential misses (#1349); the limit is
         # the process's, shared by all sessions
-        self.early = early.Trigger(early_limit or early.Limit(), self._answer_homes)
+        self.early = early.Trigger(early_limit or early.Limit(),
+                                   lambda: view.fleet.answer_homes(self.anchor))
         self.state = "connecting"
         self.connects = 0
         self._nc: Conn | None = None
@@ -1088,7 +1089,7 @@ class PersonReader(_Publisher):
                 backoff = min(backoff * 2, BACKOFF_MAX_SEC)
                 continue
             if old is not None and not old.is_closed:
-                await self._retire(old)
+                await early.retire(old, self._answering)
             backoff = 1.0
             self.connects += 1
             self.view.count("bus_connect")
@@ -1097,26 +1098,6 @@ class PersonReader(_Publisher):
             else:
                 self.state = "waiting: for the login's own record"
             await self._hold(closed, dialed, dial)
-
-    async def _retire(self, old: Conn) -> None:
-        """Close the connection a renewal replaced, after what is being sent over it, waiting
-        IN_FLIGHT_SEC at most: an early renewal often comes while the person answers, and a
-        right that was taken away must not last."""
-        try:
-            await asyncio.wait_for(self._answering.acquire(), IN_FLIGHT_SEC)
-        except asyncio.TimeoutError:
-            pass
-        else:
-            self._answering.release()
-        await old.close()
-
-    def _answer_homes(self) -> set[str]:
-        """The attested homes of the agents that are this person's or trust them."""
-        return self.view.fleet.answer_homes(self.anchor)
-
-    async def renew_for(self, home: str, since: int) -> bool:
-        """An answer in ``home`` found no right on the connect ``since``: renew once (#1349)."""
-        return self.running and await self.early.renew_for(home, since)
 
     async def _hold(self, closed: "asyncio.Future[None]", dialed: float, dial: int) -> None:
         """Hold one connection until its renewal, early or in its time, or its end. When it renews comes from
@@ -1146,17 +1127,9 @@ class PersonReader(_Publisher):
             self.early.ready(dial)
         # from the connect, as _renew_after counts: a capped credential renews at its exp
         rest = max(0.0, wait - (time.time() - dialed))
-        due: asyncio.Future[Any] = asyncio.ensure_future(self.early.due.wait())
-        waiting: set[asyncio.Future[Any]] = {due, closed}
-        try:
-            done, _ = await asyncio.wait(waiting, timeout=rest, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            due.cancel()
-        if closed in done:
+        if await self.early.hold(closed, rest):
             self.state = "waiting: reconnecting"
             log.info("console: login %.10s…: connection ended; again", self.login)
-        elif not done:
-            self.early.scheduled()   # the renewal: a fresh token, the same key
 
     def _capped(self) -> bool:
         """The last record's credential ends with its answer right and was cut short of a
@@ -1245,8 +1218,7 @@ class PersonReader(_Publisher):
             if view.fleet.on_delivery(msg.subject, msg.data, msg.reply,
                                       settings.presence_stream, consumer):
                 view.fire()
-                if ".attest." in msg.subject:
-                    self.early.homes_changed()
+            self.early.delivered(msg.subject)
 
         async def stats(msg: Any) -> None:
             consumer = self._stats.take(msg.reply, conn)
@@ -1363,11 +1335,11 @@ class PersonReader(_Publisher):
         One answer at a time per login. Only ``sent`` may have reached an agent.
 
         A refused answer goes out once more when an early renewal brings a newer credential
-        (#1349, ``renew_for``): only then, since NATS delivered nothing of a publish it
+        (#1349, ``early.Trigger.renew_for``): only then, since NATS delivered nothing of a publish it
         refused; after any other outcome the first may have arrived."""
         since = self.early.standing
         out = await self._answer_once(req, name)
-        if out == "refused" and await self.renew_for(req.home, since):
+        if out == "refused" and await self.early.renew_for(req.home, since):
             out = await self._answer_once(req, name)
         return out
 

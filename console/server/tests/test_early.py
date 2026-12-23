@@ -25,10 +25,12 @@ def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(early, "SESSION_SEC", 0.0)
 
 
-def attest(feed: Feed, agent: str, owner: str, home: str, trusted: list[str] | None = None) -> None:
+def attest(feed: Feed, agent: str, people: list[str], home: str) -> None:
+    """The login service's attestation: the owner first, then whom the agent trusts."""
+    owner, *trusted = people
     feed(f"presence.attest.{agent}.v1", json.dumps(
         {"v": 1, "agent": agent, "home": home, "owner": {"anchor": owner, "name": owner},
-         "trusted": [{"anchor": a, "name": a} for a in trusted or []], "cut": False,
+         "trusted": [{"anchor": a, "name": a} for a in trusted], "cut": False,
          "iat": int(time.time()), "exp": 10**12}).encode())
 
 
@@ -59,8 +61,8 @@ def test_only_the_attestation_names_a_home_and_only_to_its_owner_and_the_trusted
     feed(f"presence.member.newhome.{A}", b'{"v": 1}')
     feed(f"presence.crown.newhome.{A}", b'{"v": 1}')
     assert f.answer_homes("dion") == set()
-    attest(feed, A, "dion", "dev", ["carol"])
-    attest(feed, B, "erin", "ops")
+    attest(feed, A, ["dion", "carol"], "dev")
+    attest(feed, B, ["erin"], "ops")
     assert f.answer_homes("dion") == {"dev"} and f.answer_homes("carol") == {"dev"}
     assert f.answer_homes("mallory") == set() == f.answer_homes(None)
 
@@ -71,14 +73,14 @@ async def test_a_new_home_renews_once_and_a_second_person_gets_nothing(quick) ->
     same record replayed. A person with no relation to the agent is never asked."""
     f = Fleet()
     feed = Feed(f)
-    attest(feed, A, "dion", "dev")
+    attest(feed, A, ["dion"], "dev")
     dion, mallory = trigger_of(f, "dion"), trigger_of(f, "mallory")
     for t in (dion, mallory):
         renewed(t, 100)
         t.homes_changed()
     await settle()
     assert not dion.due.is_set()                 # known when the record came
-    attest(feed, B, "dion", "newhome")
+    attest(feed, B, ["dion"], "newhome")
     for t in (dion, mallory):
         t.homes_changed()
     await settle()
@@ -87,7 +89,7 @@ async def test_a_new_home_renews_once_and_a_second_person_gets_nothing(quick) ->
     for _ in range(3):
         dion.issued(200, 1100)
         dion.homes_changed()
-        attest(feed, B, "dion", "newhome")       # the agent's next credential
+        attest(feed, B, ["dion"], "newhome")       # the agent's next credential
     await settle()
     assert not dion.due.is_set() and dion.missing() == set()
 
@@ -99,7 +101,7 @@ async def test_a_replayed_record_covers_nothing_new(quick) -> None:
     feed = Feed(f)
     t = trigger_of(f, "dion")
     renewed(t, 100)
-    attest(feed, A, "dion", "newhome")
+    attest(feed, A, ["dion"], "newhome")
     t.issued(100, 1000)
     t.homes_changed()
     await settle()
@@ -157,7 +159,7 @@ async def test_fifty_sessions_renew_spread_in_time(quick) -> None:
     triggers = [trigger_of(f, "dion", limit) for _ in range(50)]
     for t in triggers:
         renewed(t, 100)
-    attest(feed, A, "erin", "newhome", ["dion"])
+    attest(feed, A, ["erin", "dion"], "newhome")
     started = time.monotonic()
     for t in triggers:
         t.homes_changed()
@@ -250,9 +252,7 @@ async def test_a_renewal_that_does_not_come_in_time_leaves_todays_code(quick, mo
 async def test_the_replaced_connection_waits_for_a_send_but_not_long(quick, monkeypatch) -> None:
     """A renewal's old connection closes after what is being sent over it, and after
     IN_FLIGHT_SEC anyway, so a right that was taken away does not last."""
-    from console_server import nats_read
-
-    monkeypatch.setattr(nats_read, "IN_FLIGHT_SEC", 0.2)
+    monkeypatch.setattr(early, "IN_FLIGHT_SEC", 0.2)
     r, _ = reader_with(set(), [])
     closed: list[float] = []
 
@@ -269,7 +269,7 @@ async def test_the_replaced_connection_waits_for_a_send_but_not_long(quick, monk
         sending = asyncio.create_task(send(held))
         await settle(0.0)
         start = time.monotonic()
-        await r._retire(Old())  # type: ignore[arg-type]
+        await early.retire(Old(), r._answering)
         assert least <= closed[-1] - start < at_most
         sending.cancel()
 
@@ -295,16 +295,16 @@ async def test_a_member_without_the_right_is_renewed_and_answers_once(console, m
     reader.answer_until = 0
     asked: list[str] = []
 
-    class Standing:
+    class Trigger:
         standing = 0
 
-    async def renew_for(home: str, since: int) -> bool:
-        asked.append(home)
-        await settle()
-        reader.answer_until = int(time.time()) + 60
-        return True
+        async def renew_for(self, home: str, since: int) -> bool:
+            asked.append(home)
+            await settle()
+            reader.answer_until = int(time.time()) + 60
+            return True
 
-    reader.early, reader.renew_for = Standing(), renew_for  # type: ignore[attr-defined]
+    reader.early = Trigger()  # type: ignore[attr-defined]
     first, second = await asyncio.gather(post(console, body_of()), post(console, body_of()))
     assert first[0] == second[0] == 202 and len(reader.sent) == 1
     assert asked and set(asked) == {"dev"}

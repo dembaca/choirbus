@@ -20,13 +20,32 @@ from __future__ import annotations
 import asyncio
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from typing import Any, Protocol
 
 SETTLE_SEC = 2.0          # the attestation is written before the trust index
 SESSION_SEC = 30.0        # one session's home-triggered renewals at least this far apart
 ANSWER_WAIT_SEC = 5.0     # an answer waits this long at most for the new login's record
+IN_FLIGHT_SEC = 3.0       # a replaced connection waits this long at most for a send
 GAP_SEC = 4.0             # all sessions together: one early renewal per this,
 BURST = 5                 # after this many at once
+
+
+class _Closing(Protocol):
+    def close(self) -> Awaitable[Any]: ...
+
+
+async def retire(old: _Closing, sending: asyncio.Lock) -> None:
+    """Close the connection a renewal replaced, after what is being sent over it, waiting
+    IN_FLIGHT_SEC at most: an early renewal often comes while the person answers, and a
+    right that was taken away must not last."""
+    try:
+        await asyncio.wait_for(sending.acquire(), IN_FLIGHT_SEC)
+    except asyncio.TimeoutError:
+        pass
+    else:
+        sending.release()
+    await old.close()
 
 
 class Limit:
@@ -92,6 +111,19 @@ class Trigger:
         """A renewal in its time: every home may trigger again."""
         self._tried.clear()
 
+    async def hold(self, closed: "asyncio.Future[None]", rest: float) -> bool:
+        """Wait at most `rest` seconds, the time to the scheduled renewal, for the connection's
+        end (True) or an early renewal; neither is the scheduled one."""
+        due: asyncio.Future[Any] = asyncio.ensure_future(self.due.wait())
+        waiting: set[asyncio.Future[Any]] = {due, closed}
+        try:
+            done, _ = await asyncio.wait(waiting, timeout=rest, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            due.cancel()
+        if not done:
+            self.scheduled()
+        return closed in done
+
     def stop(self) -> None:
         if self._task is not None:
             self._task.cancel()
@@ -102,9 +134,16 @@ class Trigger:
             return set()
         return self._homes() - self._covered - self._tried.keys()
 
+    def delivered(self, subject: str) -> None:
+        """A delivery of the presence consumer: only an attestation names a home."""
+        if ".attest." in subject:
+            self.homes_changed()
+
     def homes_changed(self) -> None:
         """An attestation came: renew early if it names a home the credential misses."""
-        if (self._task is None or self._task.done()) and self.missing():
+        if self._task is not None and not self._task.done():
+            return
+        if self.missing():
             self._task = asyncio.get_running_loop().create_task(self._renew_early())
 
     async def _renew_early(self) -> None:
