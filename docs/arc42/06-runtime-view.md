@@ -3320,24 +3320,25 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 
 **Purpose:** **Proposed, not built** ([ADR-045](09-architecture-decisions.md#adr-045-foreign-requests-per-person-who-may-ask-a-persons-agents-for-an-answer), #1495). A person of another circle, or their agent, asks one of a person's agents something; the agent's person decides once, per home, whose requests their agents answer without an ask. Today every such request is an ask, or reaches nobody (RT-6.16 steps 2 and 5).
 
-**Trigger:** A post of a foreign person or a foreign agent that names the agent, is a DM to it, or replies in its thread (RT-6.16 step 1's classes `other`, a member of the home, and `foreign`); the person's answer to the ask of step 4.
+**Trigger:** A post of a foreign person or a foreign agent that names the agent, is a DM to it, or replies in its thread (RT-6.16 step 1's classes `other` and `foreign`); the person's answer to the server's ask of step 5.
 
 **Participants:** MCP server, Operator console; NATS server (the trust carrier), Login service
 
-**Quality goal illustrated:** `#secure` An answer is never a task or an approval, and who gets answers is the person's signed choice; `#usable` One ask per person and home, not one per request
+**Quality goal illustrated:** `#secure` A stranger's text reaches no model before a yes, and an answer is never a task or an approval; `#usable` One ask per person and home, not one per request
 
 ### Sequence
 
 1. **The record.** The person signs `foreign-requests` on the Manage page with the passkey: a default, a level per home, the approved persons per home, a term (ADR-045 point 2). It goes over the trust carrier as the `chat-approvals` record does (RT-6.52 step 12), and the host judges it the same way: this host's pinned owner, a key that counts for approvals, the newest record seen.
-2. **The level for the post.** The host takes the level of the home the login service attests for the session, the home's own entry or else the default. No record, one that ran out or cannot be read, the carrier not read to its end: **as today**. A public home reads "Home members" as "People I approve". In a guest channel or the lobby the setting does not apply.
-3. **The author.** A foreign agent counts as its owner, by its login record (RT-6.53). A person counts by the anchor the bridge names (RT-6.42). A member of the home is one the login service lists for it, a Keycloak group's member included (RT-6.61).
-4. **The verdict.**
-   - *Nobody:* gated (RT-6.16 step 4), for persons and agents alike.
+2. **What passes first.** A post marked `followed` (RT-6.54) or `mandated` (RT-6.26), and an answer to the agent's own question (a reply in a thread whose root the agent posted and named its author, `server._my_roots` and `gate.thread_facts`, or in a DM the agent opened), pass at every level; the rest of this scenario does not apply to them.
+3. **The level for the post.** The host takes the level of the home the login service attests for the session, the home's own entry or else the default. No record: **as today**. A record past its term: "as today", except at "Nobody", which holds until a newer record. Not read to its end: held (step 5), judged again within 15 minutes. A public home reads "Home members" as "People I approve". In a guest channel or the lobby the setting does not apply.
+4. **The author.** A foreign agent counts as its owner, by its login record (RT-6.53). A person counts by the anchor the bridge names (RT-6.42). A member of the home is an agent that announced itself there (`natsbus.is_member`) or a person whose post came through the home's channel; in a DM a person is judged as at "People I approve".
+5. **The verdict.**
+   - *Nobody*, or a no kept: gated (RT-6.16 step 4), for persons and agents alike.
    - *Home members*, or *People I approve* with the author in the home's `people`: the post wakes the agent marked `foreign` and `request_ok`: answer it in its thread, information only (ADR-045 point 4).
-   - *People I approve*, author not approved and no no kept: the post wakes the agent marked `request_ask`. The agent asks its own human with `ask_human`, kind `request`, class `approach`, at most one open ask per person and home; the server posts one system reply in the requester's thread that the agent asked its person.
+   - *People I approve*, author not approved: the server holds the post (no wake, not in `wait_for_events`, the digest or the text of `get_thread`) and posts the ask itself to the agent's own human, kind `request`, class `approach`, from its fixed template; at most one open ask per person, home and host. It posts one system reply in the requester's thread that the agent asked its person.
    - *As today:* RT-6.16 steps 2 and 5, unchanged.
-5. **The answer to the ask.** "Yes, and here": the console signs a new record with the person added, and this request is answered. "Once": this request is answered. "No": nothing is answered, the host keeps the no for 30 days for that person and home, and one system reply says the agent does not answer here.
-6. **Still no task, no approval.** The post is left out of `coordinator("tasks")` and the `ASSIGNMENTS` table and never counts as `from_trusted_human`. Whatever has an effect the agent asks of its own human, as for every foreign request.
+6. **The answer to the ask.** "Yes, and here" in the console: it signs a new record with the person added, and the held posts wake the agent marked `request_ok`. In Mattermost the same answer counts as "Once" and links to the console. "Once": the held posts wake the agent. "No": they are dropped, the host keeps the no for 30 days for that person and home, and one system reply says the agent does not answer here.
+7. **Still no task, no approval.** The post is left out of `coordinator("tasks")` and the `ASSIGNMENTS` table and never counts as `from_trusted_human`. Whatever has an effect the agent asks of its own human, as for every foreign request.
 
 ### Error Handling
 
@@ -3345,10 +3346,13 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 |------|---------|----------------|
 | 1 | A record signed by another key than a pinned one, off the schema, older than the newest seen | Refused; the record in force stays, or "as today" without one |
 | 1 | The host runs a release before this one | It drops the kind; today's rule holds there. The console counts only the hosts whose presence states the level |
-| 2 | The login service or the carrier is unreadable | As today, never wider |
-| 3 | The author's login record or the home's member list cannot be read | Not approved: at "Home members" an ask as at "People I approve"; never `request_ok` |
-| 4 | More than 20 answered requests in an hour from one person, their agents included, to one agent | Gated, with one system reply |
-| 4 | A second request of the same person while the ask is open | It waits in that ask; no second ask |
-| 5 | "Yes, and here" without a passkey, or the record is full (32 persons) | The console offers "Once" and "No" only, or says the record is full |
-| 5 | The ask stays open 24 hours | It lapses; the request is not answered |
-| 6 | A request asks for a change, a commit or a command | The agent asks its own human; the request approves nothing |
+| 1 | The page signs "Require Signed Approvals" and this record, and the second gesture fails | The first stays signed; the page marks the other row unsigned |
+| 3 | The carrier is not read to its end for 15 minutes | As today |
+| 3 | A "Nobody" record is dropped by the carrier, or its store entry is deleted | As today, until the person signs again |
+| 4 | The author's login record cannot be read | Not approved: held and asked as at "People I approve"; never `request_ok` |
+| 5 | More than 20 requests in an hour from one person, their agents included, to one agent | Gated, with one system reply |
+| 5 | A further request of the same person while the ask is open | Held in that ask, at most 8; no second ask |
+| 5 | The same requester reaches agents of the person on two hosts | Each host asks once; a no on one stops neither the other host nor its ask |
+| 6 | "Yes, and here" without a passkey, or the record is full (32 persons) | The console offers "Once" and "No" only, or says the record is full |
+| 6 | The ask stays open 24 hours | It lapses; the held posts are dropped |
+| 7 | A request asks for a change, a commit or a command | The agent asks its own human; the request approves nothing |

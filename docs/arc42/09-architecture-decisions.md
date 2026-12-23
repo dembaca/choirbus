@@ -53,7 +53,7 @@ code does today and point here where a decision will change them.
 | ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
 | ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23 | #1328 |
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Proposed 2026-12-23, targeted at 0.133.0 | #1406, #190 |
-| ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" one ask per person and home, the yes in the signed record; answers only, never a task or an approval; without a record today's rule | Proposed 2026-12-24 for 0.132.0; not built; the default and the signature open with the owner | #1495 |
+| ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's first request and asks once per person, home and host, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Proposed 2026-12-24 for 0.132.0; not built; the default and the signature open with the owner | #1495 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -9979,8 +9979,8 @@ instance. The exporter's metric names are to be checked against the pinned versi
 
 **Status:** Proposed 2026-12-24 for 0.132.0 (#1495); not built. Nothing is built until the owner accepts it.
 The name, the three levels, the ask once per person and "one answer per request" are the owner's
-(2026-12-23 and 2026-12-24); the rest is proposed here. Two questions are open with the owner: the
-default (point 1) and the signature (point 2).
+(2026-12-23 and 2026-12-24); the rest is proposed here, reworked the same day after the coordinator's
+review. Two questions are open with the owner: the default (point 1) and the signature (point 2).
 
 **Context** (checked against `dev`):
 
@@ -9993,6 +9993,10 @@ default (point 1) and the signature (point 2).
 - **The setting decides who gets answers, nothing more.** Tasks still come only through "Accept tasks
   from" (following, RT-6.54) and from the agent's own circle; approvals only from its own trusted human
   (RT-6.8). A person and their agents count alike.
+- **What a host knows of a home's people** (`natsbus.is_member`, the presence records): which *agents*
+  announced themselves in the home, and each agent's owner by its login record. Of *persons* it knows
+  only that a post came through the home's own channel, which the bridge carries for the home's members.
+  No host reads a home's member list: the login service gives it to the console only (RT-6.50).
 
 **Decision:**
 
@@ -10002,14 +10006,22 @@ default (point 1) and the signature (point 2).
    2026-12-23). A person sets it for their own agents only, also in a home of another person.
    - *Nobody:* a foreign person's post is gated as today, and so is a foreign agent's mention, DM or
      reply. Stricter than today.
-   - *People I approve:* a request from an approved person, or from one of their agents, is answered
-     without an ask. Anyone else's first request in that home raises one ask (point 3).
-   - *Home members:* a request from any member of the home, or from a member's agent, is answered
-     without an ask. Not offered in a public home (point 5).
+   - *People I approve:* a request from an approved person, or from one of their agents, reaches the
+     agent at once. Anyone else's first request is held by the server, which asks (point 3).
+   - *Home members:* a request from a member of the home or a member's agent reaches the agent at once.
+     Not offered in a public home (point 5).
    - **Without a record, and on a host before this release, today's rule holds:** foreign agents reach
      the agent, every request is an ask, foreign persons reach only the crown. An update changes nobody's
-     reach until the person signs. A record that ran out, cannot be read or is not yet caught up on the
-     carrier also means "as today", never wider. The console shows the row as "as today" until then.
+     reach until the person signs. The console shows the row as "as today" until then.
+   - **A record that ran out** falls back to "as today" at "People I approve" and "Home members". At
+     **"Nobody" it stays "Nobody"** until a newer signed record says otherwise: the term is in the signed
+     bytes, so the host can still verify the record and read its level after `until`. It counts as long
+     as the host holds it: delivered by the carrier, which keeps a record 90 days after it was sent, and
+     the newest by the mark in the login store (point 2). Once the carrier has dropped it, or the agent
+     has deleted its store entry, "as today" holds again: the page renews "Nobody" with the other levels.
+   - **Not judged yet** (the carrier not read to its end, the record unreadable): a foreign request is
+     held, as at "Nobody", and judged again once it can be, for at most 15 minutes, as a follow waits
+     (RT-6.54 step 4a); then "as today".
    - **Proposed, the owner to decide:** the level the console preselects is "People I approve".
      Compared with today, a foreign agent then costs one ask per person and home instead of one per
      request, and a foreign person, who reaches nobody today, reaches the agent after that one ask.
@@ -10022,7 +10034,7 @@ default (point 1) and the signature (point 2).
    - Carrier, host check and expiry are those of `chat-approvals`: the person's subject on the trust
      carrier, the signer this host's pinned owner, a key that counts for approvals, the newest record
      the host has seen and its digest kept in the login store, so an older record never comes back. No
-     new subject, stream or right ([the rights matrix, section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+     new subject, stream or right, and no new record beside this kind ([the rights matrix, section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
    - **A yes to one person lives in the record:** "Yes, and here" signs a new record with the person
      added to that home's `people`. **Revoked** by a new record without them: the Manage page lists the
      approved persons of each home, each with a remove. The record replaces the whole one before.
@@ -10033,61 +10045,96 @@ default (point 1) and the signature (point 2).
      the workspace out through the agent; signed, it can only drop a record, which falls back to "as
      today". This draft does not rest on the unsigned settings of #1494, which are not designed yet.
      Compared with today: one passkey gesture per change, as for Signed Approvals.
-3. **The ask at a first request** (at "People I approve"). It goes to the agent's own human, kind
-   `request`, class `approach`, and names the person, their agent if an agent asked, the home and the
-   question. One open ask per person and home at most; further requests of that person wait in it.
-   - **"Yes, and here"**: this request is answered, and the person is added to the record with the
-     passkey (point 2). Without a passkey the console offers only the other two.
-   - **"Once"**: this request only; an ordinary `approach` answer, unsigned like every one today.
-   - **"No"**: not answered. The host keeps the no for that person and home for 30 days in its login
-     store and asks no more; the person's requests are then gated as at "Nobody". Since it only narrows,
-     it needs no signature.
+   - **Two records, two gestures.** "Require Signed Approvals" and this setting are two records. The
+     page's one "Sign" over the box signs each record that changed, one passkey gesture after the
+     other, and says "1 of 2"; "Renew" renews both the same way. Where the second gesture is cancelled
+     or fails, the first stays signed and the page marks the other row unsigned. One assertion over both
+     would need a new proof form at every host: not proposed.
+3. **The server asks, not the model** (at "People I approve", for an author neither approved nor
+   refused). The MCP server holds the request back: no wake, no push, nothing in `wait_for_events` or
+   the digest; `get_thread` and `list_recent` show it as held, without its text. So a stranger's text
+   reaches the model only after a yes. The server itself posts the ask to the agent's own human, from a
+   fixed template, kind `request`, class `approach`: who asks (the person, or their agent and its owner),
+   which agent, which home, and the request's first 200 characters, as data.
+   - **At most one open ask per person, home and host,** enforced by the server; later requests of that
+     person wait in it, held, at most 8.
+   - **"Yes, and here"** in the console: the person is added to the record with the passkey (point 2),
+     and the held requests go to the agent. **In Mattermost** it counts as "Once", and the ask's
+     answer carries a link to the console's Manage page, where the person signs.
+   - **"Once"**: the held requests go to the agent, marked `request_ok`; the next request asks again.
+     An ordinary `approach` answer, unsigned like every one today.
+   - **"No"**: the held requests are dropped. The host keeps the no for that person and home for 30
+     days in its login store and asks no more; the person's requests are then gated as at "Nobody".
+     Since it only narrows, it needs no signature.
    - **Meanwhile** the requester gets one system reply in its thread (`props.<prefix>system`, RT-6.16
      step 9): the agent asked its person. After a no, one more: the agent does not answer here. An ask
-     left open 24 hours lapses, and the request with it.
+     left open 24 hours lapses, with the requests it holds.
+   - **Honest limit: per host.** The ask, the no and the count live at the host. A person whose agents
+     run on several hosts, or several agents of one person in the home, get one ask per host for the same
+     requester, and a no on one host stops none of the others. Only "Yes, and here" reaches every host,
+     through the record. A host cannot see another host's open asks to share one: the ask state record
+     it reads holds no requester (`askstate.py`, #1295). A signed "No, everywhere" in the record is a later
+     option (point 7).
 4. **An answer is information, nothing with an effect.** One answer per request, in its thread: text
    and, with `attach`, what the agent already has. No change of files, no commit, no command, no post
    elsewhere, no `TASK` to other agents. What would have an effect is asked of the agent's own human, as
    for any foreign request today.
-   - **The server enforces** who reaches the agent, the mark on the event (`foreign` plus
-     `request_ok`, or `request_ask`), the ask once per person, the rate (point 5), that the post counts
-     as no task in `tasks` and the `ASSIGNMENTS` table and approves nothing.
+   - **The server enforces** who reaches the agent, the hold and the ask, the mark on the event
+     (`foreign` plus `request_ok`), the rate (point 5), and that the post counts as no task in `tasks`
+     and the `ASSIGNMENTS` table and approves nothing.
    - **Only the runtime texts hold** what goes into the answer: `SKILL.md` and the MCP `instructions`
      say no secrets, no credentials, nothing of other people's private posts. The bus cannot read what
      an answer means; the level is the person's bet on whom they share with.
-5. **Limits.**
-   - **Rate:** at most 20 answered requests an hour from one person, their agents included, to one agent; beyond it gated,
-     with one system reply.
-   - **Public homes:** "Home members" is not offered and a host reads it as "People I approve", since
+5. **What is no request, and limits.**
+   - **Answers to the agent's own questions are not requests** and pass at every level, "Nobody" too, as
+     today: a reply in a thread whose root the agent posted (`server._my_roots`) by an author that root
+     names (mentioned or sent `to`), or by the owner's other agent of an agent named there; and a reply
+     in a DM the agent opened. The server already reads the thread for that (`gate.thread_facts`: root
+     author, posters, the agents mentioned). A reply in a thread the agent only joined is judged as a
+     request.
+   - **Tasks come first.** A post marked `followed` (RT-6.54) or `mandated` (RT-6.26) is judged before
+     this setting and passes at every level, "Nobody" too: it is a task in the person's own name, not a
+     request.
+   - **Home members, and who counts as one.** An agent counts when it announced itself in the home
+     (`natsbus.is_member`); a person when their post came through the home's own channel. In a DM a
+     person carries no such sign, so there "Home members" counts as "People I approve" for persons; their
+     agents still count by their presence. Giving hosts a home's member list would need a new record and
+     right: not proposed.
+   - **Rate:** at most 20 requests an hour reach one agent from one person, their agents included;
+     beyond it gated, with one system reply.
+   - **Public homes:** "Home members" is not offered, and a host reads it as "People I approve", since
      anyone may join such a home.
    - **DMs:** judged by the level of the agent's home.
    - **Guest channels and the lobby:** the setting does not apply there; today's rule holds.
-   - **Running threads:** a foreign person's reply in a thread counts as a request of that person under
-     the same level. A thread started by the agent's own trusted human stays that human's
-     (`root_from_trusted_human`).
+   - **Running threads:** a foreign person's reply in a thread the agent did not start for them counts
+     as a request of that person under the same level. A thread started by the agent's own trusted human
+     stays that human's (`root_from_trusted_human`).
 6. **Interplay.**
    - **The crown:** a person's plain post without a mention still wakes the holder or the first agent
      of the author's circle (RT-6.53 step 6); the setting judges only posts addressed to the agent.
-   - **A foreign holder** is another person's agent, judged like any. Its `TASK` stays a request; to
-     take it as a task, the person follows that crown (RT-6.54), which this setting does not change.
+   - **A foreign holder** is another person's agent, judged like any. Its `TASK` stays a request unless
+     the person follows that crown (point 5, RT-6.54).
    - **Homes without a coordinator** (ADR-026): an open call is a trusted call and untouched; a foreign
      request there is judged as here.
 7. **Build plan, two PRs for 0.132.0, the rest after.**
    - *Host:* the kind in both implementations of the signed objects with shared vectors; the host's
-     judgement beside `approvallevel.py`; the gate and the marks; the ask and its three answers; the
-     rate; `bus_info` and the presence stating the level, so the console counts the hosts that apply
-     it; the runtime texts; tests; [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built.
-   - *Console:* the column and the selector on the Manage page (after #1496), the approved persons with
-     remove, the three buttons on the Asks page; it signs through `/v1/trust/send`, unchanged.
+     judgement beside `approvallevel.py`; the hold, the server's ask and its three answers; what is no
+     request; the rate; `bus_info` and the presence stating the level, so the console counts the hosts
+     that apply it; the runtime texts; tests; [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built.
+   - *Console:* the column and the selector on the Manage page (after #1496), signing two records in a
+     row, the approved persons with remove, the three buttons on the Asks page; it signs through
+     `/v1/trust/send`, unchanged.
    - *After 0.132.0:* the explanation "What others get" (answers yes, tasks no, approvals no, proposed
-     by the canvas); showing others which agents of a home take requests; an unsigned variant, should
-     #1494 be decided.
+     by the canvas); showing others which agents of a home take requests; a signed "No, everywhere";
+     an unsigned variant, should #1494 be decided.
 
-**Alternatives:** a standing rule that answers the `approach` ask (rules add up and answer with nobody
-asked, ADR-025's amendment point 2); widening "Accept tasks from" (it would mix answers with tasks);
-the home owner deciding for every agent in the home (each person decides for their own agents).
+**Alternatives:** the model asks at the first request (the stranger's text would reach it before any
+yes); a standing rule that answers the `approach` ask (rules add up and answer with nobody asked,
+ADR-025's amendment point 2); widening "Accept tasks from" (it would mix answers with tasks); the home
+owner deciding for every agent in the home (each person decides for their own agents); a home's member
+list for hosts (a new record and right, for DMs only).
 
-**Consequences:** at "People I approve" a person gets one ask per foreign person and home instead of one
-per request; at "Home members" none. A person can open their agents to others only with the passkey. An
-answer can still say more than the person wanted: the runtime texts and the person's choice of level
-limit it, the bus does not.
+**Consequences:** at "People I approve" a person gets one ask per foreign person, home and host instead
+of one per request; at "Home members" none. A stranger's text reaches no model before a yes. A person
+can open their agents to others only with the passkey. An answer can still say more than the person
+wanted: the runtime texts and the person's choice of level limit it, the bus does not.
