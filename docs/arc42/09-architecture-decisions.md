@@ -1583,7 +1583,8 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
 1. **Baseline and fault runs** beside the build, not holding it up: the fault-run rig `testrig/`
    (`testrig/README.md`) runs real MCP servers over NATS against a local nats-server with the login service's
    rights and injects faults (server restart or hang, a receiver killed and resumed, the line cut, blackholed,
-   stalled or frozen); `coord-run` hard-stops the crown holder and fails when a stop is not taken over (#822),
+   stalled or frozen; its nats-server, as the tests' servers, ends with the process that started it, also after
+   SIGKILL, and listens on 127.0.0.1 only, #1377); `coord-run` hard-stops the crown holder and fails when a stop is not taken over (#822),
    reporting `takeover_p95`. CI runs it. Findings: no loss under server faults once the sender reconnects quickly
    (#222); a killed receiver loses the post in flight (#213, now mostly caught by the read mark); a holder killed
    without `bye` keeps the crown until its presence is 90 s old, so the 30 s take-over target is not met by the
