@@ -97,11 +97,11 @@ type Config struct {
 	Relying passkeys.Relying
 }
 
-// PresenceReads is the read of one agent's newest presence for the two follow flags (RT-6.54
-// step 8): whether its host follows its home's crown now and whether that host holds a live pin
-// of its owner's key; and for the level of signed approvals in its home (RT-6.52 step 13). ok is false for no presence, one that is not fresh, a "bye" and one that
-// does not decode. anchor is the owner's anchor as the identity record holds it, agent the
-// credential's name.
+// PresenceReads is the read of one agent's newest presence for the two follow flags (RT-6.54 step
+// 8): whether its host follows its home's crown now and whether that host holds a live pin of its
+// owner's key; and for the level of signed approvals in its home (RT-6.52 step 13). ok is false for
+// no presence, one that is not fresh, a "bye" and one that does not decode. anchor is the owner's
+// anchor as the identity record holds it, agent the credential's name.
 type PresenceReads interface {
 	TrustFlags(ctx context.Context, anchor, agent string) (said directory.AgentPresence, ok bool, err error)
 }

@@ -31,8 +31,9 @@ var approvalLevels = []string{"all", "most", "host", "none"}
 var postIDRE = regexp.MustCompile(`^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$`)
 
 // PresenceFlags reads the two follow flags of agents' presences (RT-6.54 step 8) and their level of
-// signed approvals (RT-6.52 step 13) for the admin API's `GET /v1/my-agents`: one stored message by subject, `<presence>.<owner's token>.<agent>`, the
-// subject only that agent's credential may publish on. It reads nothing else of the body.
+// signed approvals (RT-6.52 step 13) for the admin API's `GET /v1/my-agents`: one stored message by
+// subject, `<presence>.<owner's token>.<agent>`, the subject only that agent's credential may
+// publish on. It reads nothing else of the body.
 type PresenceFlags struct {
 	Reads    NATSAttester
 	Presence string           // the presence prefix (Subjects.Presence)
