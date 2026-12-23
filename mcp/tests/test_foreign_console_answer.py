@@ -1,5 +1,5 @@
 """A person's console answer to another session's ask (RT-6.11 step 8, #1405): kept for that
-session's reads alone, as `ask_card.foreign_console_answers`. It wakes nothing and answers nothing
+session's reads alone, as the post's `foreign_console_answers`. It wakes nothing and answers nothing
 there; the asking session's own check is unchanged."""
 
 from __future__ import annotations
@@ -10,12 +10,25 @@ import time
 from typing import Any
 
 import pytest
-from test_console_answer import ASK_ID, SEQ, World
+from fakes import WORK
+from test_console_answer import ASK_ID, CARD, SEQ, World, _body
 from test_nats_port import ALICE, ME
+from test_natsbus import Rig, _api, _consumer_specs, until
+from test_planb_piece1 import _record
 
-from choirbus import a2a, asks, foreign_answers, server, tasks
-from choirbus.nats_port import person_id
-from choirbus.natsbus import AnswerEvent, ConsoleAnswer, Event, Message
+from choirbus import a2a, asks, foreign_answers, server, slim, stats, tasks
+from choirbus.events import ReactionEvent
+from choirbus.nats_port import NatsEvents, NatsPort, ask_wire, person_id
+from choirbus.natsbus import (
+    AnswerEvent,
+    ConsoleAnswer,
+    Event,
+    Message,
+    NatsSettings,
+    ask_card_sha256,
+    decode_ask_record,
+    encode_ask_record,
+)
 
 THEIRS = 90
 T = float(int(time.time()) - 600)
@@ -46,7 +59,7 @@ class Foreign(World):
     async def rows(self, pid: str = THEIRS_ID) -> list[dict[str, Any]]:
         got = json.loads(await server.get_thread(pid))["posts"]
         (post,) = [p for p in got if p["id"] == pid]
-        return post.get("ask_card", {}).get("foreign_console_answers", [])
+        return post.get("foreign_console_answers", [])
 
 
 @pytest.fixture
@@ -63,12 +76,14 @@ async def test_another_session_reads_the_answer_at_the_ask(w: Foreign) -> None:
     await w.theirs()
     await w.console("go")
     (row,) = await w.rows()
-    assert row == {"by": row["by"], "choice": "yes", "at": row["at"], "trusted_human": True, "checked": "sender"}
+    assert row == {"by": row["by"], "choice": "yes", "at": row["at"], "trusted_human": True, "checked": "sender",
+                   "not_checked": ["card"]}
     assert "dembaca" in row["by"]
     got = json.loads(await server.list_recent())
     (post,) = [p for p in got if p["id"] == THEIRS_ID]
-    assert post["ask_card"]["foreign_console_answers"] == [row]
-    assert not {"answer", "chosen", "from_trusted_human"} & set(post["ask_card"])
+    assert post["foreign_console_answers"] == [row]  # beside ask_card, which says what was approved
+    assert "foreign_console_answers" not in post.get("ask_card", {})
+    assert not {"answer", "chosen", "from_trusted_human"} & set(post.get("ask_card", {}))
     assert "reactions" not in post
 
 
@@ -116,7 +131,7 @@ async def test_a_signature_is_noted_and_not_checked(w: Foreign) -> None:
     await w.theirs()
     await w.console("go", proof=b"not a signature")
     (row,) = await w.rows()
-    assert row["signature"] == "present, not checked here" and "signed" not in row
+    assert row["not_checked"] == ["card", "signature"] and "signed" not in row
 
 
 async def test_an_ask_edited_after_the_answer_shows_no_choice(w: Foreign) -> None:
@@ -126,6 +141,64 @@ async def test_an_ask_edited_after_the_answer_shows_no_choice(w: Foreign) -> Non
     mem[THEIRS] = dataclasses.replace(mem[THEIRS], edit_at=int((T + 200) * 1000))
     (row,) = await w.rows()
     assert "choice" not in row
+
+
+async def test_a_reaction_of_the_same_person_marks_the_row(w: Foreign) -> None:
+    """RT-6.11 step 8: a console go and a 👎 in the chat stand in no known order: said so. A
+    remark, or another person's reaction, marks nothing."""
+    await w.theirs()
+    await w.console("go")
+    w.port._keep_reaction("home", THEIRS, "eyes", person_id("dembaca"), int(T * 1000))
+    w.port._keep_reaction("home", THEIRS, "-1", person_id("mallory"), int(T * 1000))
+    (row,) = await w.rows()
+    assert "also_reacted" not in row
+    w.port._keep_reaction("home", THEIRS, "-1", person_id("dembaca"), int((T + 200) * 1000))
+    (row,) = await w.rows()
+    assert row["also_reacted"] is True
+
+
+async def test_a_reaction_by_the_bound_chat_account_marks_the_row_too(w: Foreign) -> None:
+    w.fake.accounts["m" * 26] = "dembaca"
+    await w.theirs()
+    await w.console("go")
+    w.port._keep_reaction("home", THEIRS, "-1", "m" * 26, int(T * 1000))
+    (row,) = await w.rows()
+    assert row["also_reacted"] is True
+
+
+async def test_the_choice_is_cut_as_it_is_stored(w: Foreign) -> None:
+    await w.theirs(["ü" * 5000, "no-go"])
+    await w.console("go")
+    (held,) = w.port._foreign._held.values()
+    assert len(held.choice.encode()) <= foreign_answers.CHOICE_MAX + 3
+    (row,) = await w.rows()
+    assert row["choice"] == held.choice and len(json.dumps(row, ensure_ascii=False).encode()) < 500
+
+
+async def test_more_than_four_answers_state_the_total(w: Foreign) -> None:
+    await w.theirs()
+    for n in range(5):
+        await w.console("go", anchor=f"person{n}")
+    got = json.loads(await server.get_thread(THEIRS_ID))["posts"]
+    assert len(got[0]["foreign_console_answers"]) == 4 and got[0]["foreign_console_answers_total"] == 5
+    await w.console("go", anchor="dembaca")
+    (first, *_) = await w.rows()
+    assert first["trusted_human"] is True
+
+
+def test_on_overflow_the_untrusted_go_first() -> None:
+    store = foreign_answers.ForeignAnswers()
+
+    def put(n: int, trusted: bool) -> None:
+        store.keep(f"n1:home:{n}", foreign_answers.ForeignAnswer("hu:a", "yes", n, False, trusted))
+    put(0, True)
+    put(1, False)
+    for n in range(2, foreign_answers.MAX_KEPT):
+        put(n, True)
+    put(foreign_answers.MAX_KEPT, True)
+    assert store.of("n1:home:0") and not store.of("n1:home:1")
+    put(foreign_answers.MAX_KEPT + 1, True)
+    assert not store.of("n1:home:0")  # no untrusted one left: the oldest
 
 
 @pytest.mark.parametrize("case", ["not an ask", "my own post", "answer before the post", "no such post"])
@@ -165,3 +238,63 @@ def test_the_store_is_bounded_the_oldest_dropped() -> None:
     ("go", ["x", "y", "z"], ""), ("A", [], ""), ("", ["x", "y", "z"], "")])
 def test_choice_text(choice: str, answers: list[str], text: str) -> None:
     assert foreign_answers.choice_text(choice, answers) == text
+
+
+async def test_against_a_real_server_the_asker_is_told_and_another_session_reads_it(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two sessions on one nats-server: alice asks, bob reads the ask. One console answer reaches
+    both people consumers: alice gets the reaction as before, bob only the row, and no event."""
+    alice, bob = await _session(rig, "alice"), await _session(rig, "bob")
+    monkeypatch.setattr(stats, "bot_id", lambda: rig.names["alice"])
+    alice[0].ask_source = server._open_asks
+    bob[0].ask_source = lambda: []
+    try:
+        prefix = alice[0]._s.props_prefix
+        fields = [{"title": "Answer", "value": "👍 = go · 👎 = no-go"}]
+        note = {f"{prefix}a2a_kind": a2a.ASK, f"{prefix}a2a_v": 1}
+        wire = note | ask_wire({"attachments": [{"fields": fields}]}, "@dembaca merge it?", prefix)
+        bus = alice[0]._live()
+        assert bus is not None
+        await bus.post("home", "@dembaca merge it?", None, wire)  # past the port's wait for the bridge
+        await until(lambda: bool(bob[0]._posts.get("home")), what="alice's ask at bob")
+        ((seq, sent),) = bob[0]._posts["home"].items()
+        await until(lambda: seq in alice[0]._posts.get("home", {}), what="alice's own ask")
+        asks.add(rig.names["alice"], sent.id, "dembaca", sent.id, title="Merge?", answers=["go", "no-go"], card=CARD)
+        (shown,) = decode_ask_record(encode_ask_record(alice[0]._asks(), int(time.time()), home="home"),
+                                     home="home").asks
+        await rig.admin.publish("bus.ans.home.dembaca", _body(ask=seq, card=ask_card_sha256(shown)))
+        await rig.admin.flush()
+        await until(lambda: any(isinstance(e, ReactionEvent) for e in _queued(alice[1])), what="alice's reaction")
+        await until(lambda: bool(bob[0]._foreign.of(sent.id)), what="bob's row")
+        read = await slim.post(bob[0], bob[0]._posts["home"][seq])
+        (row,) = read["foreign_console_answers"]
+        assert row["choice"] == "go" and row["not_checked"] == ["card"]
+        assert not [e for e in _queued(bob[1]) if isinstance(e, ReactionEvent)]
+        assert not bob[0]._reacts and not alice[0]._foreign.of(sent.id)
+    finally:
+        for port, q in (alice, bob):
+            await q.close()
+            await port.stop()
+
+
+def _queued(q: NatsEvents) -> list[Any]:
+    assert q._queue is not None
+    return list(q._queue._queue)  # type: ignore[attr-defined]
+
+
+async def _session(rig: Rig, who: str) -> tuple[NatsPort, NatsEvents]:
+    """A session of `who` on the rig's home, with the login service's consumers."""
+    name = rig.names[who]
+    for stream, cname, cfg in _consumer_specs(name, ["home"], {}):
+        await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{cname}", {"stream_name": stream, "config": cfg})
+    hu = {"durable_name": f"{name}_hu_home", "deliver_subject": f"deliver.{name}.hu.home", "ack_policy": "none",
+          "deliver_policy": "new", "filter_subjects": ["bus.hu.home.*", "bus.ans.home.*"],
+          "metadata": {"agent": name}}
+    await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.BUS.{name}_hu_home", {"stream_name": "BUS", "config": hu})
+    port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
+                    bus_options={"heartbeat_sec": 0.2})
+    q = NatsEvents(port)
+    await _record(rig, who, {"home": WORK})
+    await port.start(rig.logins[who], owner=who)
+    await q.open()
+    return port, q

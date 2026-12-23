@@ -10,27 +10,38 @@ from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-MAX_KEPT = 512  # answers held, the oldest dropped
+MAX_KEPT = 512  # answers held; on overflow an untrusted person's goes first, then the oldest
+CHOICE_MAX = 200  # bytes of an answer's text, cut as it is stored
 
 
 @dataclass(frozen=True)
 class ForeignAnswer:
     """What a person answered: `choice` as text ("" for one the ask does not offer), `at` the
-    stream's time in ms, `signed` that a signature came with it, which is not checked here."""
+    stream's time in ms, `signed` that a signature came with it, which is not checked here,
+    `trusted` that this session's human trusted the person as it came, `also_reacted` (set as it
+    is read) that the person has answered at the ask by a reaction too, in an unknown order."""
 
     user_id: str
     choice: str
     at: int
     signed: bool
+    trusted: bool = False
+    also_reacted: bool = False
 
 
 def choice_text(choice: str, answers: Sequence[str]) -> str:
     """What a console answer's `choice` says on an ask offering `answers`, "" for one it does not
     offer: go or no for none or two, A to D for three or four, by position (as the chat's marks)."""
     if choice in ("go", "no"):
-        return _go_or_no(choice == "no", answers)
+        return _short(_go_or_no(choice == "no", answers))
     i = "ABCD".find(choice) if len(choice) == 1 else -1
-    return answers[i] if len(answers) in (3, 4) and 0 <= i < len(answers) else ""
+    return _short(answers[i]) if len(answers) in (3, 4) and 0 <= i < len(answers) else ""
+
+
+def _short(text: str) -> str:
+    """`text` in at most CHOICE_MAX bytes and a mark: an ask's answers are the asker's, of any size."""
+    raw = text.encode(errors="replace")
+    return text if len(raw) <= CHOICE_MAX else raw[:CHOICE_MAX].decode(errors="ignore") + "…"
 
 
 def _go_or_no(no: bool, answers: Sequence[str]) -> str:
@@ -53,7 +64,10 @@ class ForeignAnswers:
         self._held[key] = got
         self._held.move_to_end(key)
         while len(self._held) > MAX_KEPT:
-            self._held.popitem(last=False)
+            del self._held[self._first_to_go()]
+
+    def _first_to_go(self) -> tuple[str, str]:
+        return next((k for k, a in self._held.items() if not a.trusted), next(iter(self._held)))
 
     def of(self, post_id: str) -> list[ForeignAnswer]:
         return [a for (pid, _), a in self._held.items() if pid == post_id]

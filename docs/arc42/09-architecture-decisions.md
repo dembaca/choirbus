@@ -49,6 +49,7 @@ code does today and point here where a decision will change them.
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
 | ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; the host's dialog built in 0.131.0, on both MCP revisions from #1302 | — |
+| ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Proposed 2026-12-23; not built; who enters a group decided by the owner 2026-12-23 | #1328 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -5986,7 +5987,8 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
 
 6. **The console's manage page makes the join URL.** "Add agents" for a home of the person's (ADR-023;
    since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
-   URL with that person's username as `?owner=` and the command to run it with. **The console never shows
+   URL with that person's username as `?owner=` and the command to run it with (since #1370
+   `CB_RESPONSIBLE_HUMAN` beside it only where point 3 requires it). **The console never shows
    a fingerprint** (a fingerprint it hands out would be its word about itself), at most the TXT record's
    name and the operator's step that publishes it. The operator gets the record's line from
    `console-settings-fingerprint`, run from a checkout of the release, after comparing the six values
@@ -8970,7 +8972,10 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      never stops the host's login: the row is missing, nothing more. The owner's page reads
      `GET /v1/join-pending` (a login required): the entries whose owner is the person's username,
      each with home, host, project, harness, source address and time but never its id, and
-     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served). It
+     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served), and
+     since 0.132.0 (#1378) `agent_logins`, where the person ends all their agents' logins: `page`,
+     the same issuer + `/account/applications`, and `client_id`, the served `CB_LOGIN_CLIENT_ID`
+     (null unless both are served), which the notice of a copied login shows. It
      polls every 15 s while the console is open, on every view; no dismiss in 0.131.0.
    **Added 2026-12-23 (#1365):** the dialog's sign-in does not wait for another process's lock on
    the stored login (another session's device approval): after 2 s its token, checked as every
@@ -9107,3 +9112,240 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
 - The console gets one more public route, bounded as in point 4.
 - No change to the login service, the callout, the NATS rights, older bridges or the stored
   credential; an older console works, without the entry.
+
+## ADR-043: Keycloak groups as members of a home
+
+**Status:** Proposed 2026-12-23; not built. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
+(point 4) was decided by the owner on 2026-12-23: the home's owner, from the operator's list (thread n1:ai-agent-bus-dev:32486, relayed in n1:ai-agent-bus-dev:32498); that it comes in 0.132.0 likewise (thread n1:ai-agent-bus-dev:32402, relayed in n1:ai-agent-bus-dev:32413). The other points are proposed (this ADR's draft and the coordinator's review), for the owner to accept. The freshness figures of point 6 come from a test against Keycloak
+26.4.2, the version the repo pins (`dev/compose/compose.yml`, `.github/workflows/keycloak.yml`).
+
+**Context** (checked against `dev` at 0.131.0):
+
+- A home's members are single identities by `sub` (`directory.Channel.Members`); only the home's owner changes
+  them (`admin/members.go` `ownedChannel`, 403 for anyone else), on the Manage page or with `authd dir`
+  ([RT-6.50](06-runtime-view.md#650-a-persons-own-homes)). The only group that counts is the bus's member group
+  (`CB_AUTH_MEMBER_GROUP`, `callout.Service.admitted`); `public` opens a home to all of it. Nothing lies between
+  one person and everyone.
+- An agent's credential is granted its channels at each issue from the directory (`callout.Service.granted` →
+  `directory.Store.Memberships`), with the token's groups at hand (`token.Identity.Groups`). A member's sphere
+  (ADR-035) is read the same way (`directory.Persons.Sphere`). The console's Manage page calls the login service
+  as the person, with their own access token (`console_server/homes.py`).
+- The bridge adds a home's people to its private Mattermost channel from the login service's answer on
+  `bridge.members.mattermost.<home>` (`homes.NATSLogin.People`, `homes.Keeper.join`) and never removes anyone
+  (the owner's decision 5 of ADR-016).
+- The login service may hold a read right on the realm: a confidential client whose service account has the
+  `realm-management` role `view-users` (`CB_AUTH_REALM_CLIENT_ID`, `CB_AUTH_REALM_SECRET_FILE`,
+  `internal/realm`). It is optional. Without it the orphan check's routes answer 501 ("the orphan check needs a
+  Keycloak read right (not configured)", `admin/admin_homes.go`). Nothing is logged at the start, and neither
+  the console nor `authd` shows it otherwise.
+- The directory reads a channel record leniently (`directory.Store.get`: only `Identity` is a strict record) and
+  writes the whole struct again (`Store.put`, `json.Marshal`). A field that a login service does not know is
+  therefore dropped by its next write of that record: a members change, a halt, an offer, the chat id report,
+  `putChannel`.
+
+**What was tested** (Keycloak 26.4.2 in docker, ports on 127.0.0.1 only; a realm with a confidential client
+whose group-membership mapper writes full paths into the access token, the ID token, userinfo and
+introspection; a user in `/teams/alpha` and `/other`; the password grant; everything removed afterwards):
+
+| Step | `groups` |
+|------|----------|
+| Login: access token, ID token, userinfo | `["/teams/alpha","/other"]` |
+| The admin removes the user from `/teams/alpha`; a refresh in the same session (same `sid`) | new access token and ID token `["/other"]` |
+| The old access token, still valid | it still carries `/teams/alpha` until its `exp`; userinfo and introspection on it answer `["/other"]` (read live) |
+| An offline token, the user removed after its login, a refresh | `["/other"]` |
+| The admin logs the user out (`POST …/users/{id}/logout`) | the online refresh fails ("Session not active"); **the offline refresh still works**: the offline session outlives the logout |
+| The user is disabled | online and offline refresh fail ("User disabled"); userinfo 401; introspection inactive |
+| The service account with only `query-groups`, only `query-users`, or both | `GET /groups/{id}/members` and `GET /users/{id}/groups` 403; the group search answers an empty list |
+| The service account with `view-users` | all three work; the role expands to `view-users`, `query-groups`, `query-users`, and `GET /users` lists every user with email and name |
+
+A second run on the same version tested subgroups and spaces, with groups `/teams/alpha`, its subgroups
+`/teams/alpha/sub` and `/teams/alpha/with space`, and a top-level `/Team Blue`:
+
+| Check | Result |
+|-------|--------|
+| Token of a user only in `/teams/alpha/sub` | `["/teams/alpha/sub", …]`, without `/teams/alpha`: the claim lists only the groups a user is directly in |
+| `GET /groups/{alpha}/members`, also with `briefRepresentation`, `first`/`max`, and the unknown parameters `subGroups`, `includeSubGroups`, `recursive` | always the direct members only; no parameter brings in a subgroup's members |
+| Spaces | the claim carries `"/Team Blue"` and `"/teams/alpha/with space"` unescaped; `GET /group-by-path/Team%20Blue` finds it, `Team+Blue` gives 404 |
+
+So every refresh reads the groups anew. The claim is only as old as the access token in use. And no built-in role
+narrower than `view-users` reads a group's members.
+
+**Decision:**
+
+1. **A home may name Keycloak groups beside its members.** Whoever is in one of them is a member of the home,
+   with exactly a member's rights: the home in their agents' credentials, the home in their sphere (ADR-035
+   point 2), the home's Mattermost channel through the bridge. Nothing more: see point 8. A group gives the home
+   only to people who are also in the bus's member group (`CB_AUTH_MEMBER_GROUP`). Agents and the console check
+   that at every credential already (`callout.Service.admitted`); the bridge's answer checks it too (point 7).
+2. **Full paths only** (proposed). A home names a group by its full path (`/teams/alpha`, a top-level group as
+   `/x`). Only a claim with that exact string counts, compared by a function of its own (for example
+   `token.InPathGroup`), not by `token.InGroup`, which also takes a top-level group's short name. A short name,
+   a client role or a realm role never counts.
+   - **Only direct members count** (tested above): someone only in `/teams/alpha/sub` is not a member through
+     `/teams/alpha`. The token claim and the admin API's members query (`/groups/{id}/members`, direct
+     members only) give the same answer that way. A home that wants a subgroup names it.
+   - **A path for homes** has rules of its own, not `token.CheckGroup`'s, which refuses any white space while LDAP
+     groups often hold spaces. A path starts with `/` and has 1 to 8 segments split by `/`. A segment is 1 to
+     100 characters of Unicode letters, digits, marks, the space U+0020 and the punctuation `-_.,'()&+@#`, in
+     NFC, with no space at its start or end and no two spaces in a row. There is no escaping: a group whose name
+     holds `/`, `~`, a control or another white-space character cannot be named. The whole path is at most 255
+     bytes. A claim is compared byte for byte with the stored path, after the same check; a claim that fails the
+     check matches nothing.
+   - **The operator's list** is a file, one path per line, UTF-8 (a setting names the file; its name is fixed in
+     the build). Blank lines and lines starting with `#` are skipped. Nothing else is trimmed: a line with a
+     space at its start or end, or one that fails the path rules, refuses the start and names its line
+     number. No comma or space separated string, since a space is part of a name. The parent path of point 3
+     is one path in a setting of its own, under the same rules.
+   - **Short names in the token:** a mapper without full paths writes `alpha` for `/teams/alpha`, so no group
+     of a home ever counts and nobody learns why. While allowed groups are set, the login service logs a
+     warning, at most once an hour for each identity, when a token's group claim holds no entry starting with
+     `/`. The [operator guide](../operator-guide.md) tells the operator to turn the mapper's full path on.
+3. **The operator says which groups are allowed.** A setting names them, as a list of full paths, a parent path
+   whose subgroups are allowed, or both (their names are fixed in the build, and go into `docs/env-names.md`
+   then). Top-level groups are allowed when listed, since LDAP groups often sit at the
+   top level. Without the setting, no home can name a group. Never allowed, whatever the setting says: the
+   bus's member group (`CB_AUTH_MEMBER_GROUP`), the administrators' (`CB_AUTH_DIRECTORY_ADMIN_GROUP`), the
+   approvers' (`CB_AUTH_APPROVER_GROUP`) and the operators' (`CB_AUTH_OPERATOR_GROUP`). The login service refuses to start when a
+   listed group or the parent is one of them or holds one of them.
+4. **The home's owner enters the groups** (decided by the owner, 2026-12-23, thread n1:ai-agent-bus-dev:32486).
+   - **The owner** picks groups from the allowed list of point 3 on the Manage page, and removes them there.
+     The login service checks the list when it writes the record, not only the console: a group that is not
+     allowed is refused with 400 and nothing changes.
+   - **An administrator** can do the same with `authd dir group add|rm <home> <path>`, also only with allowed
+     groups.
+   - **A group the operator later takes off the list no longer counts**, even while it still stands in the
+     home's record: no credential, no sphere and no `People` answer is granted through it. The Manage page
+     shows it as no longer allowed, and the owner can remove it.
+   - **Every home owner sees the names of the allowed groups**, since the Manage page offers them to choose
+     from. The operator therefore puts no group on the list whose name must stay hidden from the home owners
+     (the [operator guide](../operator-guide.md) says so).
+   - **A change goes over the group record's revision** (`If-Match` with that record's own `ETag`; a new
+     record is created only if none exists), not over the home record's, since the groups live apart
+     (point 11). It is logged with who made it. The login service reads the home record in the same request
+     and refuses the change (409) when the home is halted, retired or offered for a handover, and 403 when the
+     caller is no longer its owner.
+   - **A handover:** the group record names the owner it was set under (`owner`, a `sub`). Its groups count
+     only while that is the home's owner. When a new owner accepts the home (`acceptHome`, which today keeps
+     the members and drops the mandate), the groups stop counting at once, without a second write that could
+     fail between the two records. The new owner sees them on the Manage page as set by the previous owner, and
+     confirms each, which writes the record under their own `sub`, or removes them.
+   - **A halt or a retirement:** the groups count only while the home record is open. Every read of them
+     reads the home record first, and a halted or retired home grants nothing to anyone (`Memberships`,
+     `Sphere`). A lifted halt counts them again; a retirement ends them for good.
+5. **Access only from the token's claim** (proposed). An agent's credential and a member's console credential
+   grant the home when the token presented at that issue carries the group (`granted` and `Sphere` take the
+   token's groups). So do the person's own Manage page calls. No admin API read and no stored state ever
+   grants access.
+6. **How long access lasts after leaving a group.** It ends with the first credential issued on a token
+   refreshed after the removal. At worst, with the realm's access-token lifespan `L` (Keycloak's default and
+   the test realm's: 300 s):
+   - **An agent:** about **19 minutes**, `L − 60 s + 15 min`. The host hands out a held access token while it
+     has at least 60 s left (`login.py` `MIN_LEFT_SEC`, `_fresh`). The callout checks the token at the issue and
+     gives the credential 15 minutes from then, not bounded by the token's `exp` (`callout.Lifetime`,
+     `uc.Expires = now + Lifetime`). A token minted just before the removal can therefore still be presented
+     `L − 60 s` later, for a credential that lives 15 minutes more.
+   - **An open console, the member's reader** (sphere, asks, presence): **10 minutes**, and 15 at most while
+     renewals fail. Each renewal refreshes the token first (`nats_read.py` `_fresh`); the credential lives
+     900 s and is renewed 300 s before its end, so about every 600 s (`RENEW_SEC`, `RENEW_BEFORE_SEC`). A
+     renewal that fails keeps the old credential until its end.
+   - **An open console, the Manage page:** `L − 30 s` (4.5 minutes). The console renews the access token when it
+     has less than 30 s left (`auth.py` `KEYS_MARGIN_SEC`), and each call is checked against the token it
+     carries.
+   - **Disabling the user** ends every refresh at once, the offline token's too; existing credentials run to
+     their end. An admin logout of the user does **not** end an agent's login: the offline session survives
+     it. Only disabling the user, or removing them from the group or from the bus's member group, stops their
+     agents.
+7. **People with no login at hand go through the realm client** (proposed). The bridge adds a group's people
+   and the owner sees who belongs, through `view-users` on the existing realm client: no new client, no new
+   role. The login service expands the groups in its `bridge.members.mattermost.<home>` answer
+   (`directory.Store.MembersOf`): the owner and the direct members as today, then each group's members by `sub`
+   mapped to their anchors, **only those who are also in the bus's member group**. The login service reads the
+   member group's members through the same client (its id by `group-by-path`, each segment percent-encoded, a space as `%20`; then
+   `/groups/{id}/members`)
+   and keeps the intersection, by user id; both reads are cached alike. The build adds the test: in
+   `services/auth/internal/directory` (or wherever `MembersOf` is extended), a person in a home's group but not in
+   the member group is not in the answer, and one in both is. A person who never logged in has no
+   anchor and no bound account, so the bridge cannot add them anyway. The Manage page lists, for each
+   person, whether they belong directly, through which group, or both. Reads are cached briefly (for example
+   60 s) and bounded per group, like `directory.MaxMembers`.
+   - **Fail closed** (proposed): a read that fails changes nothing, and it does not take the direct members down
+     with it. Today an error answer stops `homes.Keeper.join` before it adds anyone (`People` fails, so the
+     pass returns), so the answer must not be an error. Instead it carries the owner and the direct members as
+     today, no group people, and a field `groups_unread: true`. An older bridge decodes the answer leniently
+     (`homes.NATSLogin.ask`, `json.Unmarshal` into a struct without the field) and adds the direct members as
+     before. A new bridge adds them, too, and reports the gap in its people report (`chatpeople.<home>`), so
+     the owner's Manage page says that the group members could not be read. The test with the code: a failed
+     group read gives an answer with the direct members and `groups_unread`, and `Keeper.join` adds them.
+   - **Without the realm client:** groups still grant access to agents and to the console (point 5). But the
+     bridge adds no group people to the Mattermost channel, and the owner's view names the groups without
+     their people. The operator sees it at three places: one warning at the start when the allowed groups of
+     point 3 are set and the realm client is not; the Manage page's notice on each home with a group ("group
+     members not listed: the login service has no read right on the realm"); and `authd dir` showing a home's
+     groups with the same remark. `authd dir group add` without the client warns, and does not refuse.
+8. **Trust is untouched.** A person who joins through a group is a member and nothing more. They are on no
+   agent's trust list: trusted humans come from the host's own settings, attested by the login service
+   (`callout.Service.attest`, [RT-6.16](06-runtime-view.md#616-who-may-wake-an-agent)), and a group changes no
+   attestation. Their posts are not `from_trusted_human`, and they approve nothing
+   ([RT-6.11](06-runtime-view.md#611-asking-a-human)). Their answer right in the console stays ADR-035's:
+   only asks of agents that are theirs or trust them. The build adds tests that prove it: in
+   `services/auth/internal/callout`, a person in a home only through a group is granted the home but is in no
+   agent's attestation and gets no answer subject for an agent that does not trust them; and in `mcp/tests/`,
+   such a person's post in that home is not `from_trusted_human`.
+9. **A direct member stays a member** (proposed). Leaving a group removes only what the group gave: someone
+   who is also in `Members` keeps the home.
+10. **Leaving the Mattermost channel:** for now the bridge removes nobody, as under ADR-016. A person who left
+    the group, or was removed from the members, keeps reading the channel's mirror until someone removes them
+    by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) names them as no
+    longer members, so the owner sees it. Removing the bridge's own group additions is a later decision of its
+    own: it needs the bridge to note whom it added through which group, and to never remove on a failed or
+    empty read.
+11. **The groups are a record of their own, `homegroups.<home>`**, in `KV_BUS_DIRECTORY`: the home's name, its
+    groups, who set them and when. They are not a field of the channel record. A login service before this
+    change rewrites a channel record without fields it does not know (Context), so a `groups` field would be
+    lost at an older replica's next members change or halt. An older service never reads or writes a key it
+    does not know. It ignores the groups, so a group member is refused there (fail closed, no loss), and it
+    never drops them. The record has its own revision, and point 4 says how it relates to the home record
+    (owner, handover, halt).
+    Since replicas of mixed versions grant differently, the release's CHANGELOG entry says
+    `Needs: 0.132.0 on every login service`. An older bridge reads the expanded `People` answer as before (same
+    fields, decoded leniently). An older console shows the homes that the login service lists for the person,
+    and does not show the groups.
+
+**The cut for 0.132.0** (one PR each, the ADR first):
+
+1. This ADR, accepted; the rights in section 8.3, the role table and the operator guide.
+2. The login service: the setting of point 3, the record of point 11, the route and `authd dir group`
+   for the owner and the administrators, the exact path match, `granted` and `Sphere` with the token's groups, a section 6
+   scenario with its tests, including point 8's.
+3. The realm read of point 7: the expanded `People` answer, which the bridge takes as it is, and the
+   start-up warning.
+4. The console: the groups on the Manage page apart from the people, who belongs through which, the
+   allowed groups to choose from, and a group no longer allowed marked as such.
+
+Later: removal from the Mattermost channel (point 10), as its own decision.
+
+**Alternatives:**
+
+- *Groups stored at each person's last login and expanded from that.* No read right needed, but stale until the
+  person logs in again: someone who left keeps their seat in the bridge's list. And a forged entry in the
+  directory would grant reading. Rejected for point 7.
+- *A narrower Keycloak role for the realm read.* Tested: `query-groups` and `query-users` alone read no members.
+  A custom role or a fine-grained admin permission could narrow `view-users`; it is left to the operator, since
+  the client exists already.
+- *Short names or top-level matching as `InGroup` does.* `/x` would then match a claim `x` from a mapper without
+  full paths, or a client role named alike. Rejected (point 2).
+- *A `groups` field in the channel record.* Simpler, but older login services drop it (point 11).
+
+**Consequences:**
+
+- A home owner can give their home to a whole allowed group at once, without an administrator; the
+  operator's list is the bound.
+- Rights change: whoever manages an allowed group in Keycloak decides who reads the homes that name it. The
+  Keycloak operator's row of the central rights (section 8.2) already covers that; the allowed list keeps the
+  bus's own role groups out.
+- The realm client's `view-users` serves a second purpose, and it can read every user's profile and email in
+  the realm. That was already so, but is now used on every bridge pass. Its secret stays with the login
+  service.
+- After leaving a group, about 19 minutes of access at worst (point 6), and the Mattermost mirror until someone
+  removes the person by hand (point 10).
+- Built with the full review path: rights, login and NATS permissions are touched.

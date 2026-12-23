@@ -147,8 +147,8 @@ def _cut_bytes(text: str, budget: int, post_id: str, where: str,
 # (`answer`, `expired` and `card_edited_after` are a few bytes each.) Only
 # `message` can push a post over, and only it is cut here. Asserted by
 # test_a_card_cannot_reach_the_bound_by_itself so a later field cannot quietly
-# break the arithmetic (issue #42). The console answers on another session's ask (#1405,
-# FOREIGN_MAX rows of a cut choice each, under 2 000 bytes) fit beside them.
+# break the arithmetic (issue #42). The console answers on another session's ask (#1405) stand
+# beside the card: FOREIGN_MAX rows, each choice cut as it is stored, under 2 000 bytes.
 CARD_MAX_FIELDS = 7  # need, decision, four answers, chosen
 assert CARD_MAX_FIELDS * BODY_MAX < POST_MAX
 
@@ -157,7 +157,7 @@ def _bounded(out: dict[str, Any], pid: str, message_total: int | None = None) ->
     """`out` under POST_MAX bytes. The card is bounded by construction (each field cut
     to BODY_MAX), so the message gets what is left; the note names `message_total`, the
     text's size before any cut (issue #42)."""
-    card = _nbytes(out.get("ask_card") or {})
+    card = _nbytes(out.get("ask_card") or {}) + _nbytes(out.get("foreign_console_answers") or [])
     room = POST_MAX - card - CUT_NOTE_MAX
     text = str(out.get("message") or "")
     if room > 0 and _nbytes(text) > room:
@@ -184,10 +184,11 @@ async def _names(client: ChatPort, posts: Sequence[Post]) -> tuple[dict[str, str
     return users, channels
 
 
-# Another session's ask: the console answers shown, trusted first (#1405); a choice is cut so
-# the rows stay small beside the card's fields.
+# Another session's ask: the console answers shown, trusted first (#1405).
 FOREIGN_MAX = 4
-FOREIGN_CHOICE_MAX = 200
+# What of a post's facts stands beside its card, under its own name.
+_FOREIGN_KEYS = ("foreign_console_answers", "foreign_console_answers_total")
+_NOT_CARD = ("reactions", "reactions_total", "not_approver", *_FOREIGN_KEYS)
 
 
 async def _answerers(client: ChatPort, ids: set[str]) -> tuple[Mapping[str, str], Mapping[str, str]]:
@@ -207,8 +208,8 @@ async def _answerers(client: ChatPort, ids: set[str]) -> tuple[Mapping[str, str]
 
 
 async def _add_foreign(client: ChatPort, posts: Sequence[Post], facts: dict[str, Any]) -> None:
-    """RT-6.11 step 8, #1405: `ask_card.foreign_console_answers` on another session's ask. A
-    field of its own, never `answer` or `chosen`: a hint, which approves nothing."""
+    """RT-6.11 step 8, #1405: `foreign_console_answers` on another session's ask. A field of the
+    post, not of `ask_card`, which says what was approved: these are a hint, and approve nothing."""
     found = {p.id: (p, got) for p in posts if p.kind == a2a.ASK
              if (got := client.foreign_console_answers(p))}
     if not found:
@@ -216,19 +217,26 @@ async def _add_foreign(client: ChatPort, posts: Sequence[Post], facts: dict[str,
     trusted, names = await _answerers(client, {a.user_id for _, got in found.values() for a in got})
     for pid, (p, got) in found.items():
         shown = sorted(got, key=lambda a: (a.user_id not in trusted, -a.at))[:FOREIGN_MAX]
-        facts.setdefault(pid, {})["foreign_console_answers"] = [
-            _foreign_row(p, a, names, a.user_id in trusted) for a in shown]
+        fields = facts.setdefault(pid, {})
+        fields["foreign_console_answers"] = [_foreign_row(p, a, names, a.user_id in trusted) for a in shown]
+        if len(got) > len(shown):
+            fields["foreign_console_answers_total"] = len(got)
 
 
 def _foreign_row(p: Post, a: ForeignAnswer, names: Mapping[str, str], trusted: bool) -> dict[str, Any]:
     row: dict[str, Any] = {"by": names.get(a.user_id) or a.user_id}
     edited_after = bool(p.edit_at) and a.at < p.edit_at  # what was answered is not what is shown
     if a.choice and not edited_after:
-        row["choice"] = _cut_bytes(a.choice, FOREIGN_CHOICE_MAX, p.id, "get_thread with raw=true")
-    row |= {"at": _when(a.at), "trusted_human": trusted, "checked": "sender"}
-    if a.signed:
-        row["signature"] = "present, not checked here"
+        row["choice"] = a.choice
+    row |= {"at": _when(a.at), "trusted_human": trusted, "checked": "sender",
+            "not_checked": ["card", "signature"] if a.signed else ["card"]}
+    if a.also_reacted:
+        row["also_reacted"] = True
     return row
+
+
+def _foreign_fields(got: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: got[k] for k in _FOREIGN_KEYS if k in got}
 
 
 async def _facts(client: ChatPort, posts: Sequence[Post],
@@ -370,7 +378,8 @@ def _one(p: Post, users: dict[str, str], channels: dict[str, str],
             out["reactions_total"] = got["reactions_total"]
         if got.get("not_approver"):
             out["not_approver"] = True  # RT-6.42: a person over NATS without the approvers' group
-        card = {k: v for k, v in got.items() if k not in ("reactions", "reactions_total", "not_approver")}
+        out.update(_foreign_fields(got))
+        card = {k: v for k, v in got.items() if k not in _NOT_CARD}
         if card.pop("answer_not_approver", False):
             card["not_approver"] = True  # the answer is by a person over NATS without the group
         if card:

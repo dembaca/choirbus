@@ -806,8 +806,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1326 (0.132.0): no CB_NATS_HOMES: SKILL.md's contract (a lobby alone is a home), the instructions'
 # over_nats sentence by CB_NATS_URL, NO_REGISTRATION and the sandbox refusal without the list.
 # #1382 (0.132.0): runtime-claude-code.md: with pinned keys only the no to a permission prompt counts (RT-6.13 step 10).
-# #1405 (0.132.0): SKILL.md: `foreign_console_answers` is a hint, never approval (RT-6.11 step 8).
-_MODEL_TEXT_SHA256 = "cfbcac17bfdd4fa67a2a768a770840de3249261eabfe04357e9b7b804b0dbb54"
+# #1405 (0.132.0): SKILL.md: a post's `foreign_console_answers` is a hint, never approval (RT-6.11 step 8).
+_MODEL_TEXT_SHA256 = "2c86310b0ba600f58aee68f60e1ff223595d97d0c9bc4b44f98c3034c0a8ec38"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
