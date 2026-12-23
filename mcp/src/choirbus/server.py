@@ -4166,8 +4166,10 @@ def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> 
     the stored answers, not the class: an ask made before a host pinned, or by an older host, may
     carry free alternatives."""
     thread = kind != "reaction"
-    if item.get("signed") is True or not (trust.pinned() or asks.sent_pinned(uid, root, thread=thread)):
-        return False  # signed, and checked at this host (RT-6.56); or no pin, neither now nor then
+    if item.get("signed") is True:  # RT-6.56: signed, and checked at this host
+        return False
+    if not asks.wants_signature(uid, root, thread=thread):  # no pin, neither now nor when the ask went out
+        return False
     if kind == "reaction" and (not (item.get("answer") or item.get("choice"))
                                or (item.get("answer") == "no" and (not item.get("chosen")
                                                                    or asks.go_no_go(uid, root)))):
@@ -4953,9 +4955,14 @@ def _verdict_refused(port: Any, anchor: str, message: natsbus.PersonMessage, beh
         return "not under the prompt"
     if not port.permission_refuses(anchor):
         return "not a trusted approver"
-    if behavior != "deny" and (pending.pinned or not port.permission_approves(anchor)):
-        return UNSIGNED_VERDICT
-    return ""
+    if behavior == "deny":
+        return ""
+    return "" if _unsigned_yes_counts(port, anchor, pending) else UNSIGNED_VERDICT
+
+
+def _unsigned_yes_counts(port: Any, anchor: str, pending: permission.Pending) -> bool:
+    """Whether the host pins no key now and pinned none when the prompt went out (#1397)."""
+    return not pending.pinned and bool(port.permission_approves(anchor))
 
 
 async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> None:

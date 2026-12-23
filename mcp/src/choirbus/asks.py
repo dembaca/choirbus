@@ -523,6 +523,12 @@ def approval_open(uid: str, post_id: str, *, thread: bool = False) -> bool:
                if pid in whom and (pid == post_id or (thread and whom[pid].split(" ")[1:] == [post_id])))
 
 
+def wants_signature(uid: str, post_id: str, *, thread: bool = False) -> bool:
+    """Whether an unsigned yes to that open ask approves nothing: the host pins keys now, or it did when
+    the ask went out (sent_pinned)."""
+    return trust.pinned() or sent_pinned(uid, post_id, thread=thread)
+
+
 def sent_pinned(uid: str, post_id: str, *, thread: bool = False) -> bool:
     """Whether the open ask `post_id`, or, with thread, one in the thread with that root, went out while
     the host pinned keys (#1397): an unsigned yes to it approves nothing, whatever the host pins now."""

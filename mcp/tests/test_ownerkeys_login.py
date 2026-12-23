@@ -89,9 +89,8 @@ def _bus(login: str = ALICE) -> NatsBus:
     return bus
 
 
-def _attested(bus: NatsBus, seq: int, anchor: str, name: str, *, exp: float = NOW + 3600,
-              trusted: tuple[tuple[str, str], ...] = ()) -> None:
-    bus._keep_attestation(bus.name, seq, NOW + seq, Attestation(anchor, name, trusted, False, exp))
+def _attested(bus: NatsBus, seq: int, anchor: str, name: str) -> None:
+    bus._keep_attestation(bus.name, seq, NOW + seq, Attestation(anchor, name, (), False, NOW + 3600.0))
 
 
 @pytest.mark.parametrize("anchor, name, counts", [
