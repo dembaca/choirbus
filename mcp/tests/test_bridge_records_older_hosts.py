@@ -144,7 +144,9 @@ PROVEN = {
         # #1446 (0.132.0): the hello's `since` carries the marker `@unhandled` at a later login
         # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again
-        "29ba722031995b78011420f03750a831a2aa52dcf354bf970213c7a1caba8703",
+        # #1416 (0.132.0): natsbus's renewal rule became the function `renewal_place`, which the console and
+        # the bridge apply too; the rule is unchanged and no reader of a bridge record changed: the tags pass again
+        "98cf599a6fe5020d1131d0fb26cbe189c70e5409a75569d17ba81d14fed7f249",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

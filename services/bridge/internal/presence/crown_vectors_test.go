@@ -3,6 +3,7 @@ package presence
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -45,6 +46,65 @@ func TestTheHandoverVectorsHoldAsOnTheMCPServer(t *testing.T) {
 			}
 			e.at(secs(v.Now))
 			e.holder(v.Holder)
+		})
+	}
+}
+
+// renewalVector is one case of tests/vectors/crown-renewal.json (#1416, RT-6.38
+// step 1): the MCP server's and the console's tests read the same cases, so the
+// bridge orders a renewal's claim as the hosts do.
+type renewalVector struct {
+	Name   string `json:"name"`
+	Events []struct {
+		At    float64  `json:"at"`
+		Name  string   `json:"name"`
+		Since *float64 `json:"since"`
+	} `json:"events"`
+	Now   float64  `json:"now"`
+	Order []string `json:"order"`
+}
+
+func epoch(s float64) time.Time { return time.Unix(0, 0).Add(secs(s)) }
+
+func TestTheRenewalVectorsOrderAsOnTheMCPServer(t *testing.T) {
+	raw, err := os.ReadFile("../../../../tests/vectors/crown-renewal.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Cases []renewalVector `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Cases) == 0 {
+		t.Fatalf("vectors: %v", err)
+	}
+	for _, v := range doc.Cases {
+		t.Run(v.Name, func(t *testing.T) {
+			now := epoch(v.Now)
+			c := &Claims{Clock: func() time.Time { return now }}
+			c.Begin()
+			c.Commit()
+			snap := New()
+			for i, ev := range v.Events {
+				msg := map[string]any{"v": 1}
+				if ev.Since != nil {
+					msg["since"] = *ev.Since
+				}
+				data, _ := json.Marshal(msg)
+				body, err := DecodeClaim(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.ObservedClaim("home", ev.Name, uint64(i+1), epoch(ev.At), body)
+				fresh(snap, now, ev.Name)
+			}
+			c.Seed(now)
+			var got []string
+			for _, k := range c.Qualified("home", snap, CrownWindow, nil) {
+				got = append(got, k.Name)
+			}
+			if !slices.Equal(got, v.Order) {
+				t.Fatalf("order %v, want %v", got, v.Order)
+			}
 		})
 	}
 }
