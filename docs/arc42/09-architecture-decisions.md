@@ -8727,9 +8727,11 @@ to pass one to the model.
    stays as it was, so an older host and an older bridge both keep working.
 2. **Text is the default for every harness.** The host reads it in a process of its own with limits
    on time, memory, pages and output, without the session's environment or its streams.
-3. **The whole PDF goes to a harness only once it is tried there:** Claude Code today. The trial with
+3. **The whole PDF goes to a harness only once it is tried there:** Claude Code today, by its exact
+   name at the handshake (`claude-code`), so no relative of it is taken for it. The trial with
    OpenCode is open: it gets the text until someone has made it.
-4. **The content decides the type,** never the name; the result says what was left out. Office files
+4. **The content decides the type,** never the name; the result says what was left out, what was
+   broken, and which sheets and slides are hidden, in a note no document can write. Office files
    are read by an extractor of our own on the standard library, `.docx`, `.xlsx` and `.pptx` only;
    macro-enabled and old binary files are named, not read.
 5. **A document is data, whoever sent it** (RT-6.16), said in the result's text beside it.

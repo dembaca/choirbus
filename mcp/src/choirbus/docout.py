@@ -3,6 +3,8 @@ out, and the refusals. The reader's own process (`doctext`) uses it; the server 
 
 from __future__ import annotations
 
+import re
+
 # A document's text is cut after this many characters: about 10k tokens, some 15 to 20 pages of
 # prose. Twice a text file's (files.TEXT_MAX), since the rest cannot be asked for, and well under
 # the 25,000 tokens at which Claude Code cuts a tool's result.
@@ -21,8 +23,21 @@ class Refused(Exception):
     """The document is not read; the text says why, in words of ours, never the document's."""
 
 
+class Missing(Refused):
+    """A part the file names is not there. The rest of the file may be fine."""
+
+
 class Full(Exception):
     """The output's limit is reached: the reader stops here."""
+
+
+NUMBERS_MAX = 20  # hidden sheets or slides named in the note
+_BREAKS = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
+def one_line(text: str) -> str:
+    """A string of the document for a line of ours: with a line break it could begin one itself."""
+    return _BREAKS.sub(" ", text)
 
 
 class Out:
@@ -32,9 +47,12 @@ class Out:
         self.left = limit
         self.where = ""
         self.notes: list[str] = []
+        self.broken = False  # some of the file could not be read
         self._parts: list[str] = []
         self._head = ""
         self._missing: list[str] = []
+        self._hidden = ""
+        self._lost: dict[str, tuple[int, int]] = {}
 
     def line(self, text: str) -> None:
         """Add one line (or several); raises Full once the limit is reached."""
@@ -61,11 +79,26 @@ class Out:
         if text not in self.notes:
             self.notes.append(text)
 
+    def hidden(self, what: str, numbers: list[int]) -> None:
+        """Name the hidden sheets or slides by number, in the note, where no document can write. To be
+        said before the first is read, since the text may be cut before a hidden one comes."""
+        if numbers:
+            more = " and more" if len(numbers) > NUMBERS_MAX else ""
+            self._hidden = f"hidden: {what} {', '.join(map(str, numbers[:NUMBERS_MAX]))}{more}"
+
+    def lost(self, what: str, of: int = 0) -> None:
+        """Count something broken: one of the file's sheets, say."""
+        self.broken = True
+        self._lost[what] = (self._lost.get(what, (0, of))[0] + 1, of)
+
     @property
     def summary(self) -> str:
         """The notes as one line."""
+        hidden = [self._hidden] if self._hidden else []
+        lost = [f"{n}{f' of {of}' if of else ''} {what} could not be read in full"
+                for what, (n, of) in self._lost.items()]
         missing = [f"not shown: {', '.join(self._missing)}"] if self._missing else []
-        return "; ".join(self.notes + missing)
+        return "; ".join(hidden + self.notes + lost + missing)
 
     @property
     def text(self) -> str:

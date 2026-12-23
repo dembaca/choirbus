@@ -38,7 +38,7 @@ def test_the_beta_s_shared_strings_are_read():
 def test_strings_no_cell_names_are_no_part_of_the_text():
     """Leftovers of deleted cells: Excel shows them nowhere."""
     got = _read(xlsx(ONE, strings="<si><t>left over</t></si>"))
-    assert got.text == "--- sheet S1\n1: A=1" and got.summary == ""
+    assert got.text == "--- sheet 1: S1\n1: A=1" and got.summary == ""
 
 
 def test_the_headers_of_the_first_and_of_even_pages():
@@ -107,11 +107,11 @@ def test_a_sheet_that_is_no_table_of_cells(kind, note):
     parts["xl/d.xml"] = f'<wsDr xmlns:r="{REL}"><chart r:id="r1"/></wsDr>'
     got = _read(parts)
     assert got.summary == f"not shown: {note}"
-    assert got.text == "--- sheet S1" + ("\nheader: Top" if kind == "chartsheet" else "")
+    assert got.text == "--- sheet 1: S1" + ("\nheader: Top" if kind == "chartsheet" else "")
 
 
 def test_a_drawing_without_text_leaves_no_heading_for_the_next_sheet():
     parts = xlsx(ONE, ONE)
     parts["xl/_rels/sheet1.xml.rels"] = rels(("drawing", "d.xml"))
     parts["xl/d.xml"] = "<wsDr><blip/></wsDr>"
-    assert _read(parts).text == "--- sheet S1\n1: A=1\n--- sheet S2\n1: A=1"
+    assert _read(parts).text == "--- sheet 1: S1\n1: A=1\n--- sheet 2: S2\n1: A=1"

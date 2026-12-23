@@ -4,9 +4,11 @@ types say, not its name."""
 
 from __future__ import annotations
 
+from functools import partial
+
 from . import sheets
 from .docout import MACROS, OLD_BINARY, XLSB, Out, Refused
-from .ooxml import OFF, Attrs, Each, Flow, Package, parse, root
+from .ooxml import OFF, Attrs, Each, Flow, Package, add_part, parse, tried
 
 OLE = bytes.fromhex("d0cf11e0a1b11ae1")
 
@@ -38,14 +40,16 @@ def _kind(content_type: str) -> str:
 
 def _docx(package: Package, out: Out) -> None:
     main = package.main()
-    parse(package.read(main), Flow(out))
-    for kind, part in package.named(main, "header", "footer", "footnotes", "endnotes", "comments"):
+    if not tried(partial(_text, package, main, out)):
+        out.broken = True
+        out.note("the main text ends where the file is broken")
+    for kind, part in package.beside(main, out, "header", "footer", "footnotes", "endnotes", "comments"):
         out.where = f"the {kind}"
-        out.head(f"--- {kind}")
-        parse(package.read(part), Flow(out))
+        add_part(package, part, f"--- {kind}", Flow(out))
 
 
-def _pptx(package: Package, out: Out) -> None:
+def _slides(package: Package) -> list[str]:
+    """The slides' parts in the order shown, "" for one that no relationship names."""
     main = package.main()
     rels = package.rels(main)
     ids: list[str] = []
@@ -55,20 +59,37 @@ def _pptx(package: Package, out: Out) -> None:
             ids.append(attrs["r:id"])
 
     parse(package.read(main), Each(see))
-    for n, rid in enumerate(ids, 1):
-        out.where = f"slide {n} of {len(ids)}"
-        _slide(package, rels[rid][1], n, out)
+    return [rels.get(rid, ("", ""))[1] for rid in ids]
 
 
-def _slide(package: Package, part: str, n: int, out: Out) -> None:
-    data = package.read(part)
-    hidden = root(data).get("show") in OFF
-    out.line(f"--- slide {n}" + (" (hidden)" if hidden else ""))
-    parse(data, Flow(out))
-    for kind, extra in package.named(part, "notesSlide", "comments"):
-        out.head("notes:" if kind == "notesSlide" else "comments:")
-        parse(package.read(extra), Flow(out))
-        out.head("")  # nothing came: no heading for the next slide
+def _hidden(package: Package, slides: list[str]) -> set[str]:
+    """Which slides are hidden, by a look at the beginning of each."""
+    found: set[str] = set()
+
+    def look(part: str) -> None:
+        if package.root(part).get("show") in OFF:
+            found.add(part)
+
+    for part in dict.fromkeys(slides):
+        tried(partial(look, part))
+    return found
+
+
+def _pptx(package: Package, out: Out) -> None:
+    slides = _slides(package)
+    hidden = _hidden(package, slides)
+    out.hidden("slides", [n for n, part in enumerate(slides, 1) if part in hidden])
+    for n, part in enumerate(slides, 1):
+        out.where = f"slide {n} of {len(slides)}"
+        out.line(f"--- slide {n}" + (" (hidden)" if part in hidden else ""))
+        if not tried(partial(_text, package, part, out)):
+            out.lost("slides", len(slides))
+        for kind, extra in package.beside(part, out, "notesSlide", "comments"):
+            add_part(package, extra, "notes:" if kind == "notesSlide" else "comments:", Flow(out))
+
+
+def _text(package: Package, part: str, out: Out) -> None:
+    parse(package.read(part), Flow(out))
 
 
 def read(data: bytes, out: Out) -> None:
@@ -80,3 +101,5 @@ def read(data: bytes, out: Out) -> None:
     package = Package(data)
     kind = _kind(package.main_type())
     {"docx": _docx, "pptx": _pptx, "xlsx": sheets.read}[kind](package, out)
+    if out.broken and not out.text.strip():
+        raise Refused("broken or not a valid file")

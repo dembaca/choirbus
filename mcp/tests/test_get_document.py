@@ -147,7 +147,8 @@ async def test_claude_code_gets_the_pdf_itself(monkeypatch):
     assert "evil" not in pdf.model_dump_json()
 
 
-@pytest.mark.parametrize("client", ["codex-mcp-client", "opencode", "cursor-vscode", "pi", "vibe", "claude-ai", "x", ""])
+@pytest.mark.parametrize("client", ["codex-mcp-client", "opencode", "cursor-vscode", "pi", "vibe", "claude-ai", "x", "",
+                                    "claude-codex", "claude-code-router", "Claude-Code", " claude-code"])
 async def test_every_other_harness_gets_the_text(monkeypatch, client):
     monkeypatch.setenv("CLAUDECODE", "1")  # a harness started from a Claude Code shell is none
     (text,) = await _get(monkeypatch, client)

@@ -2,7 +2,7 @@
 
 import pytest
 
-from choirbus import office, sheets
+from choirbus import office
 from choirbus.docout import Full, Out
 from ooxmls import pack, rels, xlsx
 
@@ -21,7 +21,7 @@ def test_rows_with_their_columns_and_values():
     row = _cell("A2", "0", 't="s"') + _cell("C2", "3.5") + _cell("D2", "1", 't="b"') + _cell("E2", "#N/A", 't="e"')
     got = _read(xlsx(f'<row r="2">{row}</row><row r="3"/>',
                      strings="<si><r><t>Bo</t></r><r><t>lt</t></r><rPh><t>phonetic</t></rPh></si>"))
-    assert got.text == "--- sheet S1\n2: A=Bolt | C=3.5 | D=TRUE | E=#N/A"
+    assert got.text == "--- sheet 1: S1\n2: A=Bolt | C=3.5 | D=TRUE | E=#N/A"
 
 
 def test_a_formula_shows_its_stored_value_and_itself_only_without_one():
@@ -32,7 +32,7 @@ def test_a_formula_shows_its_stored_value_and_itself_only_without_one():
 
 def test_hidden_sheets_are_marked():
     got = _read(xlsx("", "", "", states=("visible", "hidden", "veryHidden")))
-    assert got.text == "--- sheet S1\n--- sheet S2 (hidden)\n--- sheet S3 (hidden)"
+    assert got.text == "--- sheet 1: S1\n--- sheet 2 (hidden): S2\n--- sheet 3 (hidden): S3"
 
 
 def test_dates_show_as_dates_by_their_format():
@@ -46,13 +46,6 @@ def test_dates_show_as_dates_by_their_format():
         "1: A=46379 | B=2026-12-23 | C=2026-12-23 12:00:00 | D=46379 | E=06:00:00")
 
 
-@pytest.mark.parametrize("value, since_1904, shown", [
-    ("1", False, "1900-01-01"), ("59", False, "1900-02-28"), ("61", False, "1900-03-01"),
-    ("0", True, "00:00:00"), ("366", True, "1905-01-01"), ("-1", False, "-1"), ("9e99", False, "9e99")])
-def test_a_day_number(value, since_1904, shown):
-    assert sheets._date(value, since_1904) == shown
-
-
 def test_page_headers_comments_text_boxes_and_charts():
     parts = xlsx('<row r="1"><c r="A1"><v>1</v></c></row>')
     parts["xl/sheet1.xml"] = str(parts["xl/sheet1.xml"]).replace(
@@ -63,7 +56,7 @@ def test_page_headers_comments_text_boxes_and_charts():
                                 "</text></comment></commentList></comments>"
     parts["xl/drawing1.xml"] = "<wsDr><sp><txBody><p><r><t>boxed</t></r></p></txBody></sp><chart/><blip/></wsDr>"
     got = _read(parts)
-    assert got.text == "--- sheet S1\n1: A=1\nheader: Top\ncomments:\nA1: look here\ntext boxes:\nboxed"
+    assert got.text == "--- sheet 1: S1\n1: A=1\nheader: Top\ncomments:\nA1: look here\ntext boxes:\nboxed"
     assert got.summary == "not shown: charts, images"
 
 

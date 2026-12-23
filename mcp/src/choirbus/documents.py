@@ -35,7 +35,7 @@ def takes_pdf(client: str) -> bool:
     Claude Code saves the resource in its session's folder and names the path, which its Read tool
     opens without a prompt (tried with 2.1.345, up to 9 MB). Any other client, one without a name
     too, gets the text: not tried, or not able to."""
-    return client.strip().lower().startswith("claude-code")
+    return client == "claude-code"
 
 
 async def show(got: Fetched, whole_pdf: bool) -> None:

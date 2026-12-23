@@ -26,19 +26,22 @@ The footer
 carol: The comment"""
 WHOLE = {
     "libreoffice.docx": LIBREOFFICE_DOCX,
-    "libreoffice.xlsx": "--- sheet Prices\n1: A=Item | B=Price | C=Date\n2: A=Bolt | B=3.5 | C=2026-12-23\n"
-                        "3: A=Double | B=7 | C=1\n--- sheet Secret (hidden)\n1: A=in a hidden sheet",
+    "libreoffice.xlsx": "--- sheet 1: Prices\n1: A=Item | B=Price | C=Date\n2: A=Bolt | B=3.5 | C=2026-12-23\n"
+                        "3: A=Double | B=7 | C=1\n--- sheet 2 (hidden): Secret\n1: A=in a hidden sheet",
     "libreoffice.pptx": "--- slide 1\nFirst slide\nA point\nnotes:\nSay hello\n--- slide 2 (hidden)\n"
                         "Slide nobody sees\n--- slide 3\nLast slide",
     "word.docx": "| Pole 1 | Pole 2 |\n|  |  |\n| slove[note 1] |  |\n--- footnotes\n[note 1]  snoska",
-    "excel.xlsx": "--- sheet Sheet1 (hidden)\n1: A=Sheet1A1\n--- sheet Sheet2\n1: A=Sheet2A1",
+    "excel.xlsx": "--- sheet 1 (hidden): Sheet1\n1: A=Sheet1A1\n--- sheet 2: Sheet2\n1: A=Sheet2A1",
     "powerpoint.pptx": "--- slide 1\nnotes:\nNotes\n1\n--- slide 2",
 }
 
 
+HIDDEN = {"libreoffice.xlsx": "hidden: sheets 2", "libreoffice.pptx": "hidden: slides 2", "excel.xlsx": "hidden: sheets 1"}
+
+
 @pytest.mark.parametrize("name", sorted(WHOLE))
 async def test_a_real_file_s_text(name):
-    assert await documents.read((DATA / name).read_bytes()) == {"text": WHOLE[name], "note": ""}
+    assert await documents.read((DATA / name).read_bytes()) == {"text": WHOLE[name], "note": HIDDEN.get(name, "")}
 
 
 async def test_a_real_pdf_s_text():

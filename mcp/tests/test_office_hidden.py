@@ -20,7 +20,7 @@ def _columns(cols: str, before: str = "") -> str:
     """The line on hidden columns, with these <col> elements."""
     parts = xlsx(ROW.format(1, "", 1))
     parts["xl/sheet1.xml"] = str(parts["xl/sheet1.xml"]).replace("<sheetData>", f"{before}<cols>{cols}</cols><sheetData>")
-    return _text(parts).removeprefix("--- sheet S1").removesuffix("\n1: A=1").strip()
+    return _text(parts).removeprefix("--- sheet 1: S1").removesuffix("\n1: A=1").strip()
 
 
 def _col(first: int, last: int, attrs: str = 'hidden="1"') -> str:
@@ -32,7 +32,7 @@ def _col(first: int, last: int, attrs: str = 'hidden="1"') -> str:
     ('ht="15"', ""), ('hidden="0"', ""), ('collapsed="1"', "")])
 def test_a_hidden_row_is_marked(attrs, mark):
     """By hand, by a filter or in a collapsed outline: Excel writes the same attribute."""
-    assert _text(xlsx(ROW.format(4, attrs, 4) + ROW.format(5, "", 5))) == f"--- sheet S1\n4{mark}: A=1\n5: A=1"
+    assert _text(xlsx(ROW.format(4, attrs, 4) + ROW.format(5, "", 5))) == f"--- sheet 1: S1\n4{mark}: A=1\n5: A=1"
 
 
 @pytest.mark.parametrize("cols, line_", [

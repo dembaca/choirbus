@@ -4,17 +4,14 @@ rows and columns); what they see and the text does not hold is named in the note
 
 from __future__ import annotations
 
-import datetime
 import re
+import sys
+from functools import partial
 
-from .docout import Out
-from .ooxml import ON, Attrs, Each, Flow, Package, Xml, parse, root
+from . import numfmt
+from .docout import Out, one_line
+from .ooxml import BESIDE, ON, Attrs, Each, Flow, Package, Xml, add_part, parse, real, tried, whole
 
-# The built-in number formats that show a date or a time.
-_DATES = {*range(14, 23), *range(45, 48)}
-# What in a custom format is no date letter: quoted and escaped text, colours, locales, fillers.
-_NO_LETTERS = re.compile(r'"[^"]*"|\\.|\[(?!h|m|s)[^\]]*\]|[_*].', re.I)
-_DATE_LETTER = re.compile("[dmyhs]", re.I)
 # A page header's codes: &L, &"Arial,Bold", &12, &KFF0000
 _HEADER_CODES = re.compile(r'&"[^"]*"|&K[0-9A-Fa-f]{6}|&\d+|&[A-Za-z]')
 _HEADERS = {"oddHeader": "header", "oddFooter": "footer",
@@ -28,6 +25,7 @@ _MACRO_SHEETS = ("xlMacrosheet", "xlIntlMacrosheet")
 _CONTROL = re.compile(rb"""ObjectType=["'](?!Note)""")
 COLUMN_MAX = 16_384
 RANGES_MAX = 30  # hidden column ranges named for one sheet
+UNITS = "numbers stand as stored, without the percent sign, currency or unit of their format (25% is 0.25)"
 
 
 class _Strings(Xml):
@@ -56,55 +54,41 @@ class _Strings(Xml):
 
 
 class _Styles(Xml):
-    """Which cell styles show a date."""
+    """The number format of each cell style."""
 
     def __init__(self) -> None:
-        self.dates: set[int] = set()
+        self.formats: list[str] = []
         self._custom: dict[int, str] = {}
-        self._count = 0
         self._in = False
 
     def start(self, tag: str, attrs: Attrs) -> None:
+        number = whole(attrs.get("numFmtId"), 0)
         if tag == "numFmt":
-            self._custom[int(attrs["numFmtId"])] = attrs.get("formatCode", "")[:255]
+            self._custom[number] = attrs.get("formatCode", "")[:numfmt.CODE_MAX]
         elif tag == "cellXfs":
             self._in = True
         elif tag == "xf" and self._in:
-            self._style(int(attrs.get("numFmtId", 0)))
+            self.formats.append(numfmt.code_of(number, self._custom))
 
     def end(self, tag: str) -> None:
         if tag == "cellXfs":
             self._in = False
 
-    def _style(self, number: int) -> None:
-        code = _NO_LETTERS.sub("", self._custom.get(number, ""))
-        if number in _DATES or _DATE_LETTER.search(code):
-            self.dates.add(self._count)
-        self._count += 1
 
-
-def _date(value: str, since_1904: bool) -> str:
-    """A stored day number as the date or time it shows."""
-    days = float(value)
-    if not 0 <= days < 2_958_466:  # up to the year 9999
-        return value
-    # Excel counts a 29 February 1900 that never was
-    first = datetime.datetime(1904, 1, 1) if since_1904 else datetime.datetime(1899, 12, 30 if days >= 60 else 31)
-    at = first + datetime.timedelta(seconds=round(days * 86_400))
-    if days < 1:
-        return at.time().isoformat()
-    return at.date().isoformat() if days == int(days) else at.isoformat(" ")
+def _tell(package: Package, part: str, to: Xml) -> None:
+    parse(package.read(part), to)
 
 
 class _Book:
-    """What every sheet needs: the shared strings, the styles with a date, the first day."""
+    """What every sheet needs: the shared strings, the styles' formats, the first day."""
 
-    def __init__(self, package: Package, main: str) -> None:
+    def __init__(self, package: Package, main: str, out: Out) -> None:
         strings, styles = _Strings(), _Styles()
         readers = {"sharedStrings": strings, "styles": styles}
         for kind, part in package.named(main, *readers):
-            parse(package.read(part), readers[kind])
-        self.strings, self.dates = strings.all, styles.dates
+            if not tried(partial(_tell, package, part, readers[kind])):
+                out.lost("of the lists of texts and formats the cells need")
+        self.strings, self.formats = strings.all, styles.formats
         self.sheets: list[Attrs] = []
         self.since_1904 = False
         parse(package.read(main), Each(self._see))
@@ -119,7 +103,7 @@ class _Book:
 def _hidden(attrs: Attrs, size: str) -> bool:
     """Whether a row or column is not seen: hidden by hand, by a filter or in a collapsed outline,
     which all set `hidden`, or without a height or width."""
-    return attrs.get("hidden") in ON or float(attrs.get(size, 1)) == 0
+    return attrs.get("hidden") in ON or real(attrs.get(size), 1) == 0
 
 
 def _letters(column: int) -> str:
@@ -152,11 +136,13 @@ class _Columns:
         self._others_hidden = False
 
     def default(self, attrs: Attrs) -> None:
-        self._others_hidden = float(attrs.get("defaultColWidth", 1)) == 0
+        self._others_hidden = real(attrs.get("defaultColWidth"), 1) == 0
 
     def add(self, attrs: Attrs) -> None:
         ranges = self._hidden if _hidden(attrs, "width") else self._seen
-        first, last = int(attrs["min"]), int(attrs["max"])
+        first, last = whole(attrs.get("min"), 0), whole(attrs.get("max"), 0)
+        if not 0 < first <= last:  # broken, or the place of a control, which has a <col> too
+            return
         if ranges and ranges[-1][1] + 1 == first:
             ranges[-1] = (ranges[-1][0], last)
         elif len(ranges) <= RANGES_MAX:  # one more than is named, to know there is more
@@ -182,8 +168,9 @@ class _Sheet(Xml):
         self._book, self._out = book, out
         self._columns = _Columns()
         self._row: list[str] = []
-        self._name = "0"
+        self._number = 0  # the row's
         self._mark = ""
+        self._unit_at = sys.maxsize  # where in the row's line the first number without its unit is
         self._size = 0
         self._at = 0  # the cell's column
         self._cell: Attrs = {}
@@ -211,14 +198,13 @@ class _Sheet(Xml):
         elif tag == "c":
             self._add(self._value())
         elif tag == "row" and self._row:
-            self._out.line(self._line())
+            self._write()
 
     def _format(self, attrs: Attrs) -> None:
         self._columns.default(attrs)
 
     def _column(self, attrs: Attrs) -> None:
-        if "min" in attrs:  # a control's place has a <col> too
-            self._columns.add(attrs)
+        self._columns.add(attrs)
 
     def _rows(self, _: Attrs) -> None:
         if line := self._columns.line():
@@ -226,7 +212,8 @@ class _Sheet(Xml):
 
     def _row_start(self, attrs: Attrs) -> None:
         self._row, self._size, self._at = [], 0, 0
-        self._name = attrs.get("r") or str(int(self._name) + 1)
+        self._unit_at = sys.maxsize
+        self._number = whole(attrs.get("r"), self._number + 1)
         self._mark = " (hidden)" if _hidden(attrs, "ht") else ""
 
     def _cell_start(self, attrs: Attrs) -> None:
@@ -240,7 +227,7 @@ class _Sheet(Xml):
         """What Excel shows beside the cell once it is chosen."""
         said = " ".join(attrs[k] for k in ("promptTitle", "prompt") if attrs.get(k))
         if said:
-            self._out.line(f"input message at {attrs.get('sqref', '?')[:60]}: {said}".replace("\n", " "))
+            self._out.line(one_line(f"input message at {attrs.get('sqref', '?')[:60]}: {said}"))
 
     _STARTS = {"sheetFormatPr": _format, "col": _column, "sheetData": _rows, "row": _row_start,
                "c": _cell_start, "dataValidation": _validation}
@@ -250,18 +237,23 @@ class _Sheet(Xml):
         if "&G" in raw:
             self._out.miss("images")
         if text := _HEADER_CODES.sub(" ", raw).strip():
-            self._out.line(f"{_HEADERS[tag]}: {text}")
+            self._out.line(f"{_HEADERS[tag]}: {one_line(text)}")
 
-    def _line(self) -> str:
-        return f"{self._name}{self._mark}: " + " | ".join(self._row)
+    def _line(self, *more: str) -> str:
+        return f"{self._number}{self._mark}: " + " | ".join((*self._row, *more))
+
+    def _write(self) -> None:
+        if self._unit_at < self._out.left:  # else the text is cut before it
+            self._out.note(UNITS)
+        self._out.line(self._line())
 
     def _add(self, value: str) -> None:
         if not value:
             return
-        self._row.append(f"{_letters(self._at)}={value}".replace("\n", " "))
+        self._row.append(one_line(f"{_letters(self._at)}={value}"))
         self._size += len(value)
         if self._size > self._out.left:  # one long string, named by many cells of a row
-            self._out.line(self._line())
+            self._write()
 
     def _value(self) -> str:
         """The cell as it shows, its stored value first; a formula only where there is none."""
@@ -275,7 +267,7 @@ class _Sheet(Xml):
         return value
 
     def _shared(self, value: str) -> str:
-        at, strings = int(value), self._book.strings
+        at, strings = whole(value, -1), self._book.strings
         if 0 <= at < len(strings):
             return strings[at]
         self._out.note("a cell shown as ? names a text the file does not hold")
@@ -284,10 +276,15 @@ class _Sheet(Xml):
     def _bool(self, value: str) -> str:
         return "TRUE" if value == "1" else "FALSE"
 
-    def _number(self, value: str) -> str:
-        return _date(value, self._book.since_1904) if int(self._cell.get("s", 0)) in self._book.dates else value
+    def _figure(self, value: str) -> str:
+        style, formats = whole(self._cell.get("s"), 0), self._book.formats
+        code = formats[style] if 0 <= style < len(formats) else ""
+        shown, lacks = numfmt.show(value, code, self._book.since_1904)
+        if lacks and self._unit_at == sys.maxsize:
+            self._unit_at = len(self._line(f"{_letters(self._at)}="))
+        return shown
 
-    _KINDS = {"s": _shared, "b": _bool, "n": _number}
+    _KINDS = {"s": _shared, "b": _bool, "n": _figure}
 
 
 class _Comments(Flow):
@@ -296,7 +293,7 @@ class _Comments(Flow):
     def start(self, tag: str, attrs: Attrs) -> None:
         if tag == "comment":
             super().start("p", attrs)
-            self._add(f"{attrs.get('ref', '')}: ")
+            self._add(f"{one_line(attrs.get('ref', ''))}: ")
         elif tag == "t":
             super().start(tag, attrs)
 
@@ -307,16 +304,21 @@ class _Comments(Flow):
 
 def read(package: Package, out: Out) -> None:
     main = package.main()
-    book, rels = _Book(package, main), package.rels(main)
+    rels, book = package.rels(main), _Book(package, main, out)
+    hidden = [n for n, sheet in enumerate(book.sheets, 1) if sheet.get("state", "visible") != "visible"]
+    out.hidden("sheets", hidden)
+    marks = dict.fromkeys(hidden, " (hidden)")
     for n, sheet in enumerate(book.sheets, 1):
         out.where = f"sheet {n} of {len(book.sheets)}"
-        hidden = " (hidden)" if sheet.get("state", "visible") != "visible" else ""
-        out.line(f"--- sheet {sheet.get('name', '')}{hidden}")
+        # the mark before the name, which is the file's: it may say (hidden) itself
+        out.line(f"--- sheet {n}{marks.get(n, '')}: {one_line(sheet.get('name', ''))}")
         kind, part = rels.get(sheet.get("r:id", ""), ("", ""))
-        if kind in _SHEETS:
-            _sheet(package, part, book, out)
-        else:
+        if kind not in _SHEETS:
             out.miss("macro sheets" if kind in _MACRO_SHEETS else "sheets of an unknown kind")
+            continue
+        if not tried(partial(_tell, package, part, _Sheet(book, out))):
+            out.lost("sheets", len(book.sheets))
+        _around(package, part, out)
 
 
 # What stands beside a sheet's cells: its heading in the text, and what reads it.
@@ -324,28 +326,34 @@ _BESIDE: dict[str, tuple[str, type[Flow]]] = {
     "comments": ("comments:", _Comments), "threadedComment": ("comments:", Flow), "drawing": ("text boxes:", Flow)}
 
 
-def _sheet(package: Package, part: str, book: _Book, out: Out) -> None:
-    parse(package.read(part), _Sheet(book, out))
-    beside = package.named(part, *_BESIDE)
+def _around(package: Package, part: str, out: Out) -> None:
+    beside = package.beside(part, out, *_BESIDE)
     # a thread stands among the comments too, for an older Excel
     twice = "threadedComment" if "comments" in dict(beside) else ""
     for kind, extra in beside:
         if kind != twice:
-            out.head(_BESIDE[kind][0])
-            parse(package.read(extra), _BESIDE[kind][1](out))
-            out.head("")  # nothing came: no heading for the next sheet's name
-    _not_shown(package, part, out)
+            add_part(package, extra, _BESIDE[kind][0], _BESIDE[kind][1](out))
+    for kind, extra in package.beside(part, out, *_SEEN):
+        if not tried(partial(_look, package, kind, extra, out)):
+            out.lost(BESIDE)
 
 
-def _not_shown(package: Package, part: str, out: Out) -> None:
-    """Name what a person sees on the sheet and no part read above holds."""
-    if any(_CONTROL.search(package.read(name)) for _, name in package.named(part, "vmlDrawing")):
-        out.miss("form controls")
-    if any(_refreshed(package, name) for _, name in package.named(part, "pivotTable")):
-        out.miss("what a pivot table computes when the file is opened")
+def _controls(package: Package, drawing: str) -> bool:
+    return bool(_CONTROL.search(package.read(drawing)))
 
 
 def _refreshed(package: Package, pivot: str) -> bool:
     """Whether Excel fills this pivot table anew on opening; the cells may be old then, or empty."""
-    return any(root(package.read(cache)).get("refreshOnLoad") in ON
+    return any(package.root(cache).get("refreshOnLoad") in ON
                for _, cache in package.named(pivot, "pivotCacheDefinition"))
+
+
+# What a person may see on the sheet and no part read above holds.
+_SEEN = {"vmlDrawing": (_controls, "form controls"),
+         "pivotTable": (_refreshed, "what a pivot table computes when the file is opened")}
+
+
+def _look(package: Package, kind: str, part: str, out: Out) -> None:
+    there, what = _SEEN[kind]
+    if there(package, part):
+        out.miss(what)

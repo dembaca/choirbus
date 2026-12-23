@@ -1,5 +1,6 @@
 """RT-6.23 step 5: Office files made to do harm: they end as a reason, soon, and touch nothing."""
 
+import io
 import struct
 import time
 import zipfile
@@ -8,7 +9,7 @@ import pytest
 
 from choirbus import documents, office, ooxml
 from choirbus.docout import Out, Refused
-from ooxmls import document, docx, p, pack, xlsx
+from ooxmls import document, docx, p, pack
 
 DOC = "word/document.xml"
 XML = '<?xml version="1.0"?>'
@@ -77,6 +78,40 @@ def test_the_entries_are_counted_before_the_list_is_built(monkeypatch):
     assert _refused(many) == "a zip with too many entries"
 
 
+def _say(data: bytes, entries: int, size: int) -> bytes:
+    """The same zip with another number of entries and list size in its end record."""
+    at = data.rfind(b"PK\x05\x06")
+    return data[:at + 8] + struct.pack("<HHL", entries, entries, size) + data[at + 16:]
+
+
+def _list_size(data: bytes) -> int:
+    return struct.unpack("<L", data[data.rfind(b"PK\x05\x06") + 12:][:4])[0]
+
+
+def test_the_end_record_s_number_of_entries_is_not_believed():
+    many = pack(docx(p("x")) | {f"x{n}": "" for n in range(ooxml.ENTRIES_MAX)})
+    assert _refused(_say(many, 3, _list_size(many))) == "a zip with too many entries"
+
+
+@pytest.mark.parametrize("says", [0, 46, ooxml.DIRECTORY_MAX])
+def test_of_a_longer_list_no_more_is_read_than_the_end_record_says(monkeypatch, says):
+    """So the record's size, checked before, bounds what `ZipFile` reads."""
+    taken = []
+
+    class Spy(io.BytesIO):
+        def read(self, size=-1):
+            got = super().read(size)
+            taken.append(len(got))
+            return got
+
+    many = pack(docx(p("x")) | {f"{n:0>200}": "" for n in range(12_000)})
+    assert _list_size(many) > ooxml.DIRECTORY_MAX
+    monkeypatch.setattr(io, "BytesIO", Spy)
+    with pytest.raises((Refused, zipfile.BadZipFile)):
+        office.read(_say(many, 3, says), Out())
+    assert max(taken) <= ooxml.DIRECTORY_MAX
+
+
 @pytest.mark.parametrize("change", ["size", "zip64"])
 def test_the_list_s_size_and_a_second_end_record(monkeypatch, change):
     data = pack(docx(p("x")))
@@ -128,9 +163,9 @@ def test_an_external_target_is_not_looked_at():
 
 
 @pytest.mark.parametrize("parts", [
-    _with("<w:document"), _with(b"\xff\xfe\x00"), xlsx('<row r="1"><c t="s"><v>x</v></c></row>', strings=""),
+    _with("<w:document"), _with(b"\xff\xfe\x00"),
     {k: v for k, v in docx("").items() if k != "[Content_Types].xml"},
-], ids=["XML that ends", "no XML", "a string's number that is none", "no content types"])
+], ids=["XML that ends", "no XML", "no content types"])
 async def test_a_broken_file_is_a_reason(parts):
     got = await documents.read(pack(parts))
     assert got["refused"] and "text" not in got
