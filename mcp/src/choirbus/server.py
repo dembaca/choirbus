@@ -4873,72 +4873,100 @@ async def _permission_over_nats(port: Any, params: dict[str, Any], rid: str, too
         permission.note("not relayed", rid, tool, "responsible human not attested")
         return
     anchor, name = target
-    text = permission.prompt(params, credential=await permission.credential_prompt(params))
+    credential = await permission.credential_prompt(params)
+    text = permission.prompt(params, pinned=trust.pinned(), credential=credential)
     stats.record("post", chars=len(text), w="other")
     post_id = await port.permission_prompt(rid, anchor, name, text)
     _relay.add(rid, post_id, tool, to=anchor, name=name)
     permission.note("dm posted", rid, tool, "over the bridge")
 
 
-async def _permission_line(port: Any, rid: str, text: str) -> None:
-    """A line under a prompt the bridge DMed, which closes it there (RT-6.13 step 7); a failure
-    is logged, never raised."""
+async def _permission_line(port: Any, rid: str, text: str, *, close: bool = True) -> bool:
+    """A line under a prompt the bridge DMed, which closes it there unless `close` is false
+    (RT-6.13 steps 7 and 10): whether it was posted; a failure is logged, never raised."""
     stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
     try:
-        await port.permission_note(rid, text, close=True)
+        await port.permission_note(rid, text, close=close)
     except Exception as exc:  # noqa: BLE001 — a note, never the verdict
         log.info("permission prompt %s: no line under it: %s", rid, type(exc).__name__)
+        return False
+    return True
 
 
-def _refused_approver() -> str:
-    """Why a verdict's sender may not approve: on a host that pins keys no unsigned verdict does
-    (ADR-022 point 5, RT-6.52), else the sender is no trusted approver (RT-6.42 step 9)."""
-    return ("an unsigned verdict approves nothing on a host that pins keys (RT-6.52)" if trust.pinned()
-            else "not a trusted approver")
+async def _tell_unsigned_yes(port: Any, rid: str, pending: permission.Pending) -> None:
+    """The line that a yes does not count here, once per prompt (RT-6.13 step 10). `told` is set before
+    the request, so two answers close together send one; a line that failed clears it, so a later yes
+    tries again."""
+    if pending.told:
+        return
+    pending.told = True
+    pending.told = await _permission_line(port, rid, permission.unsigned_yes(rid), close=False)
+
+
+UNSIGNED_VERDICT = "an unsigned verdict approves nothing on a host that pins keys (RT-6.52)"
+
+
+def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
+    """What a person's direct message says of a prompt, (behavior, request id): a reaction on an
+    open prompt's post, or `yes <id>` / `no <id>`. None for anything else."""
+    if message.kind == "reaction":
+        rid = _relay.for_post(message.mm)
+        if rid is None:
+            permission.note("unknown id", "", reason="a reaction on a post that is no open prompt")
+            return None
+        behavior = {"yes": "allow", "no": "deny"}.get(asks.answer_of(message.emoji or "") or "")
+        return (behavior, rid) if behavior else None  # another emoji on a prompt: a remark
+    if message.kind != "post":
+        return None  # an unreaction withdraws nothing: the first answer went to Claude Code
+    parsed = permission.parse(message.text)
+    if parsed is None:
+        permission.note("not a verdict", "", reason="a direct message that is no yes or no with an id")
+    return parsed
+
+
+def _verdict_refused(port: Any, anchor: str, message: natsbus.PersonMessage, behavior: str,
+                     pending: permission.Pending) -> str:
+    """Why this verdict on an open prompt does not count, "" when it does (RT-6.13 steps 7 and 10).
+    Only a deny goes without `permission_approves`: a refusal needs no signature (ADR-022 point 2)."""
+    if anchor != pending.to:
+        return "not the responsible human"
+    if (message.kind == "post" and message.mm_root is not None and message.mm_root != pending.post_id) \
+            or (message.kind == "reaction" and message.mm != pending.post_id):
+        # A reply counts in the prompt's own thread only. A top-level `yes <id>` names the id
+        # alone: one bridge serves the home, and it carries such a post only from the DM of
+        # that very prompt (RT-6.13 step 7).
+        return "not under the prompt"
+    if not port.permission_refuses(anchor):
+        return "not a trusted approver"
+    if behavior != "deny" and not port.permission_approves(anchor):
+        return UNSIGNED_VERDICT
+    return ""
 
 
 async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> None:
     """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7): a verdict
     only from the very person the prompt went to, one of this session's attested trusted
-    anchors who approves (RT-6.42 step 9), within the prompt's 24 h; anything else approves
-    nothing and reaches no agent. Never a Mattermost call."""
+    anchors who approves (RT-6.42 step 9), within the prompt's 24 h; on a host that pins keys a
+    refusal alone (step 10). Anything else approves nothing and reaches no agent. Never a
+    Mattermost call."""
     port = compose.nats_port_of(_get_client())
     if port is None:
         return
-    if message.kind == "reaction":
-        rid = _relay.for_post(message.mm)
-        if rid is None:
-            permission.note("unknown id", "", reason="a reaction on a post that is no open prompt")
-            return
-        behavior = {"yes": "allow", "no": "deny"}.get(asks.answer_of(message.emoji or "") or "")
-        if behavior is None:
-            return  # another emoji on a prompt: a remark
-    elif message.kind == "post":
-        parsed = permission.parse(message.text)
-        if parsed is None:
-            permission.note("not a verdict", "", reason="a direct message that is no yes or no with an id")
-            return
-        behavior, rid = parsed
-    else:
-        return  # an unreaction withdraws nothing: the first answer went to Claude Code
+    verdict = _verdict_of(message)
+    if verdict is None:
+        return
+    behavior, rid = verdict
     pending = _relay.get(rid)
     if pending is None or not pending.to:
         permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
         await _permission_line(port, rid, f"No open permission prompt `{rid}`: answered in the terminal, "
                                           "or more than 24 h old.")
         return
-    if anchor != pending.to:
-        permission.note("verdict refused", rid, pending.tool, "not the responsible human")
-        return
-    if (message.kind == "post" and message.mm_root is not None and message.mm_root != pending.post_id) \
-            or (message.kind == "reaction" and message.mm != pending.post_id):
-        # A reply counts in the prompt's own thread only. A top-level `yes <id>` names the id
-        # alone: one bridge serves the home, and it carries such a post only from the DM of
-        # that very prompt (RT-6.13 step 7).
-        permission.note("verdict refused", rid, pending.tool, "not under the prompt")
-        return
-    if not port.permission_approves(anchor):
-        permission.note("verdict refused", rid, pending.tool, _refused_approver())
+    refused = _verdict_refused(port, anchor, message, behavior, pending)
+    if refused:
+        permission.note("verdict refused", rid, pending.tool, refused)
+        if refused == UNSIGNED_VERDICT:  # the right person: say why, the prompt stays open
+            await _tell_unsigned_yes(port, rid, pending)
         return
     if _relay.take(rid) is None:  # expired since the check above
         return
