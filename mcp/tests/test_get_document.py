@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 
-from choirbus import doctext, files, natsfiles, requests, server, stats
+from choirbus import doctext, documents, files, natsfiles, requests, server, stats
 from choirbus.model import FileInfo
 from choirbus.requests import RequestError
-from pdfs import WHOLE
+from pdfs import BROKEN, WHOLE
 
 FILE_ID = "f" * 26
 OLD = RequestError('the file request\'s payload: json: unknown field "document"')
@@ -159,6 +159,14 @@ async def test_every_other_harness_gets_the_text(monkeypatch, client):
 async def test_what_only_calls_itself_a_pdf_is_never_handed_on(monkeypatch):
     (text,) = await _get(monkeypatch, "claude-code", b"MZ\x00\x00")
     assert json.loads(text)["note"] == "not read: its bytes are neither a PDF nor an Office file; metadata only"
+
+
+async def test_claude_code_gets_a_broken_pdf_whole_and_unread(monkeypatch):
+    """It takes one the API refuses out of the conversation itself."""
+    monkeypatch.setattr(documents, "READER", ("/nonexistent",))
+    text, pdf = await _get(monkeypatch, "claude-code", BROKEN["truncated"])
+    assert json.loads(text)["note"] == documents.WHOLE_PDF
+    assert base64.b64decode(pdf.resource.blob) == BROKEN["truncated"]
 
 
 async def test_a_trusted_humans_document_is_data_too(monkeypatch):
