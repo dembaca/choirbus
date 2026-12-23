@@ -267,7 +267,7 @@ BAD = [
     ("deny with a proof and no prompt_ref", {"agent": A, "request": RID, "behavior": "deny",
                                             "proof": PROOF}, 409, "proof"),
     ("proof null", yes(proof=None), 400, "body"),
-    ("deny with proof null", no(proof=None), 400, "body"),
+    ("deny with proof null: the key is there", no(proof=None), 409, "proof"),
     ("allow with prompt_ref", yes(prompt_ref=REF), 400, "body"),
     ("deny without prompt_ref", {"agent": A, "request": RID, "behavior": "deny"}, 400, "body"),
     ("proof with padding", yes(proof=PROOF + "=="), 400, "body"),
@@ -356,11 +356,11 @@ async def test_the_bounds(console, monkeypatch, quick) -> None:  # noqa: F811
     assert got == [202] * 6 + [429]
     assert (await post(console, no(request="aaaaa"), path=PATH))[0] == 202
     other = verdicts.prompt_ref(signedobj.b64u(bytes(16)))
-    bridge.text(*texts(salt=signedobj.b64u(bytes(16))), rid="aaaaa")
-    assert await post(console, no(request="aaaaa", prompt_ref=other), path=PATH) == (429, {"state": "rate"})
+    bridge.text(*texts(salt=signedobj.b64u(bytes(16))), rid="aaaaa")     # a new prompt, the same id
+    assert (await post(console, no(request="aaaaa", prompt_ref=other), path=PATH))[0] == 202
     bridge.text(closed(), rid="aaaaa")
     assert await post(console, no(request="aaaaa"), path=PATH) == (202, {"state": "sent"})   # the repeat
-    assert len(reader.bodies) == 7
+    assert len(reader.bodies) == 8
 
 
 async def test_an_old_no_and_a_prompt_that_is_not_there(console, monkeypatch) -> None:  # noqa: F811

@@ -2263,8 +2263,7 @@ does not, and the person had to go to the terminal. The full text is
 
 #### The console's route for a permission prompt's answer
 
-**Built in the console's server** (0.132.0, #1380; the page, the bridge's messages and the host's handling of a
-verdict are not). The routes, most keys and most states are the coordinator's of 2026-12-23, as are [the bodies between the other parts](#settled-before-building-the-signed-permission-verdict).
+**Built in the console's server** (0.132.0, #1380). The routes, most keys and most states are the coordinator's of 2026-12-23, as are [the bodies between the other parts](#settled-before-building-the-signed-permission-verdict).
 Added while the contract was written, and confirmed: the row's `closed`, the `prompt_ref` in the request, both limits counted for each `behavior`, the `outcome` beside `confirmed`, and `refused`.
 *Settled* (bus post n1:ai-agent-bus-dev:36308): `proof` before `body`, where the repeat is looked up, the ten seconds, and `{}` under `not_offered`. Rows and answers as data: the part `route` of
 [`permission-prompt.json`](../../tests/vectors/permission-prompt.json).

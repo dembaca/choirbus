@@ -2375,11 +2375,11 @@ The rule that an operator reads the guest channels of agents that trust them onl
     login's anchor as its owner. The text is plain text: line breaks kept, every other control or direction
     character as a visible mark. The page shows each prompt under the asks with the chip "for you", the agent,
     the home, its age and "answer in the DM or the terminal; it may already be answered there"; the Asks number
-    in the top bar counts the open ones. **The page has no button yet**: a verdict is still the DM's or the
-    terminal's (RT-6.13).
+    in the top bar counts the open ones. A verdict from the DM or the terminal
+    counts as before (RT-6.13).
 
     **The server's side of an answer with the passkey** (0.132.0, #1380; it shows nothing new until the bridge
-    writes text messages and the host takes a verdict, both not built). The server also reads the messages
+    writes text messages, and a verdict counts only once the host takes it). The server also reads the messages
     `<prompt>.<owner token>.<agent>~<request id>~<part>` of the same consumer, strictly and judged one by one
     (`tests/vectors/permission-prompt.json`), keeps at most 4096 of them per login (the oldest go first), and lists
     the prompts of the record and of these messages, each once: a text message says the prompt is open whatever

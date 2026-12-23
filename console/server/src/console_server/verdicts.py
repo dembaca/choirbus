@@ -67,8 +67,8 @@ class Request:
     @property
     def signed(self) -> str:
         """The ten seconds count for each proof, so a new gesture after a refused one goes at
-        once; a no has none, and counts for the prompt."""
-        return self.choice if self.proof else ""
+        once; a no counts for its prompt, which ``prompt_ref`` names."""
+        return self.choice
 
 
 def prompt_ref(salt: str) -> str:
@@ -125,10 +125,10 @@ def _object(raw: bytes) -> dict[str, Any]:
 
 
 def _check_proof(doc: dict[str, Any]) -> None:
-    """A yes has a proof, a no has none (``null`` is a matter of form, ``_check_forms``)."""
+    """A yes has the key ``proof``, a no has not, whatever else is wrong with the keys."""
     behavior = doc.get("behavior")
     missing = behavior == "allow" and "proof" not in doc
-    surplus = behavior == "deny" and doc.get("proof") is not None
+    surplus = behavior == "deny" and "proof" in doc
     if missing or surplus:
         raise Proof("an allow takes a proof, a deny none")
 
@@ -148,7 +148,7 @@ def decode_request(raw: bytes) -> Request:
     """Strict: exactly the keys above in their form; Proof, or BadRequest (TooBig)."""
     doc = _object(raw)
     _check_proof(doc)
-    if len(raw) > DENY_MAX and doc.get("behavior") != "allow":
+    if len(raw) > DENY_MAX and doc.get("behavior") == "deny":
         raise TooBig("the body is larger than 512 bytes")
     _check_forms(doc)
     return Request(agent=doc["agent"], request=doc["request"], behavior=doc["behavior"],

@@ -248,7 +248,7 @@ login's error. The bridge's two buckets have their own configuration
 | `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` | buckets | the bridge's state and the people's events it carried | the bridge (the login service makes them when missing) | the bridge | | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) |
 | `$SYS.REQ.USER.AUTH` | none | the auth callout's requests | the NATS server | the login service's callout user (account `AUTH`), which answers each once | | [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) |
 
-**Planned (#1380); since 0.132.0 the console's server reads the first and publishes the second, nothing writes or takes them yet:** a second subject form in the stream `PROMPTS`,
+**Planned (#1380); since 0.132.0 the console's server reads the first and publishes the second, the bridge and the host do not yet:** a second subject form in the stream `PROMPTS`,
 `<prompt>.<owner>.<agent>~<request id>~<part>` (the whole text of an open permission prompt, from the bridge to the
 owner's console logins), and a second body kind, `verdict`, on `<bus>.ans.<home>.<anchor>`. Neither needs a new right,
 stream or limit: [the signed permission verdict (the amendment of 2026-12-23 to
@@ -350,7 +350,7 @@ route updates this table.
 | Logins waiting for the person, and where they end their own agents' logins (`/v1/join-pending`) | own | own | no more than their group |
 | Agents and its graph (`/v1/fleet`, `/v1/groups`, `/v1/graph`) | own sphere | all the login may read | no more than their group |
 | Asks and Progress (`/v1/asks`, `/v1/goals`, `/v1/prompts`) | own sphere | all the login may read | no more than their group |
-| Answer a permission prompt: a yes signed with a passkey, or a no (`/v1/prompts/answer`, since 0.132.0; the page's buttons are not built yet) | prompts of their own agents, where their login has the right | prompts of their own agents, where their login has the right | no more than their group |
+| Answer a permission prompt: a yes signed with a passkey, or a no (`/v1/prompts/answer`, since 0.132.0) | prompts of their own agents, where their login has the right | prompts of their own agents, where their login has the right | no more than their group |
 | Theft notices and their "Seen" (`/v1/notices`) | own | own | no more than their group |
 | Answer an ask, signed with a passkey where one is registered (`/v1/asks/answer`) | asks they may answer, in homes of their sphere where their login has the right | asks they may answer | no more than their group |
 | Threads and "Chat with agent" (`/v1/threads/…`) | no | yes | no more than their group |

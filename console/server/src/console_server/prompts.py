@@ -400,7 +400,7 @@ def _row(listed: Mapping[str, Any], text: Joined | None, offered: bool) -> dict[
     return {
         "text": visible(listed.get("text", "")), "cut": bool(listed.get("cut")),
         "asked": listed.get("asked", t.asked), "state": state,
-        "closed": t.closed or listed.get("closed", 0),
+        "closed": listed.get("closed", 0) if text is None else t.closed,
         "where": "answer in the DM or the terminal; it may already be answered there",
         "tool": t.tool, "allow": t.allow, "salt": t.salt, "call": t.call,
         "description": t.description, "answerable": offered and t.signable,
