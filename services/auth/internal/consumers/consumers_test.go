@@ -682,6 +682,39 @@ func TestThePromptsStreamDefinition(t *testing.T) {
 	}
 }
 
+// #1380 (RT-6.43): on the server, a prompt's text subjects <prompt>.<owner>.<agent>~<id>~<part>
+// keep a message of their own beside the record, a later one replaces its own subject's alone,
+// and the filter of a login takes them for its own anchor's token only.
+func TestAPromptsTextSubjectsFallUnderTheOwnersFilterOnly(t *testing.T) {
+	m, _, _ := startedLab(t)
+	js, err := m.nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, part1, part2 := "prompt.ann~k.agent-x", "prompt.ann~k.agent-x~abcde~1", "prompt.ann~k.agent-x~abcde~2"
+	for _, msg := range [][2]string{{record, "record"}, {part1, "text"}, {part2, "text"},
+		{"prompt.ann.agent-x~abcde~1", "another"}, {"prompt.bob~k.agent-x~abcde~1", "another"}, {part1, "closed"}} {
+		if err := m.nc.Publish(msg[0], []byte(msg[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	si, err := js.StreamInfo(PromptsStream, &nats.StreamInfoRequest{SubjectsFilter: PersonPromptsFilter("prompt", "ann.k")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]uint64{record: 1, part1: 1, part2: 1}; !maps.Equal(si.State.Subjects, want) {
+		t.Fatalf("under the owner's filter %v, want %v", si.State.Subjects, want)
+	}
+	for subject, want := range map[string]string{record: "record", part1: "closed", part2: "text"} {
+		if got, err := js.GetLastMsg(PromptsStream, subject); err != nil || string(got.Data) != want {
+			t.Errorf("%s: %v %v, want %q", subject, got, err, want)
+		}
+	}
+}
+
 // The PROMPTS prefix must differ from every other one.
 func TestThePromptsPrefixMustDiffer(t *testing.T) {
 	for _, p := range []string{"bus", "presence", "stats", "goals", "req", "askcards", "trust", DeliverPrefix, "a.b", "a*"} {
