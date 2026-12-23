@@ -73,16 +73,26 @@ func checkSegment(s string) error {
 		return fmt.Errorf("%w: an empty segment", ErrPath)
 	case n > MaxSegmentRunes:
 		return fmt.Errorf("%w: a segment longer than %d characters", ErrPath, MaxSegmentRunes)
-	case s[0] == ' ' || s[len(s)-1] == ' ':
-		return fmt.Errorf("%w: a space at a segment's start or end", ErrPath)
-	case strings.Contains(s, "  "):
-		return fmt.Errorf("%w: two spaces in a row", ErrPath)
-	case s == "." || s == "..":
-		return fmt.Errorf("%w: a segment \".\" or \"..\" (read in a URL, it would name another group)", ErrPath)
+	}
+	if err := checkSpacesAndDots(s); err != nil {
+		return err
 	}
 	if i := strings.IndexFunc(s, notSegmentRune); i >= 0 {
 		r, _ := utf8.DecodeRuneInString(s[i:])
 		return fmt.Errorf("%w: the character %U is not allowed", ErrPath, r)
+	}
+	return nil
+}
+
+// checkSpacesAndDots is a non-empty segment's rule for spaces and dots.
+func checkSpacesAndDots(s string) error {
+	switch {
+	case strings.HasPrefix(s, " "), strings.HasSuffix(s, " "):
+		return fmt.Errorf("%w: a space at a segment's start or end", ErrPath)
+	case strings.Contains(s, "  "):
+		return fmt.Errorf("%w: two spaces in a row", ErrPath)
+	case s == ".", s == "..":
+		return fmt.Errorf("%w: a segment \".\" or \"..\" (read in a URL, it would name another group)", ErrPath)
 	}
 	return nil
 }

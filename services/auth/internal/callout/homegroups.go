@@ -135,8 +135,13 @@ func (c *claims) of(login, sub string, now time.Time) ([]string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	got, ok := c.by[login]
-	if !ok || got.sub != sub || got.until <= now.Unix() {
+	if !ok || !got.liveFor(sub, now) {
 		return nil, false
 	}
 	return got.claim, true
+}
+
+// liveFor says whether the credential was issued to sub and still lives.
+func (c claimed) liveFor(sub string, now time.Time) bool {
+	return c.sub == sub && c.until > now.Unix()
 }
