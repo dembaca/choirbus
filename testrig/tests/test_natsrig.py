@@ -613,7 +613,7 @@ async def test_the_port_retry_is_the_first_starts_alone(tmp_path, monkeypatch):
             return 1
 
     popen = []
-    monkeypatch.setattr(natsrig.subprocess, "Popen", lambda *a, **k: popen.append(Dead()) or popen[-1])
+    monkeypatch.setattr(natsrig.natsproc, "popen", lambda *a, **k: popen.append(Dead()) or popen[-1])
 
     async def not_listening() -> bool:
         return False

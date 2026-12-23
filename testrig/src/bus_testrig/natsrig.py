@@ -59,7 +59,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import proc
+from . import natsproc, proc
 from .bus import MCP, REPO, BusProcess, McpError, _arrivals, _open_inbox
 from .proxy import BYTE_KINDS, NATS_FAULTS, ByteProxy, ReconcileFailure
 from .runner import Run
@@ -354,8 +354,8 @@ class NatsServer:
 
     async def start(self) -> None:
         for attempt in (0, 1):
-            self.proc = subprocess.Popen([self.binary, "-c", str(self.conf)],
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.proc = natsproc.popen([self.binary, "-c", str(self.conf)],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             deadline = time.monotonic() + SERVER_START_SEC
             while time.monotonic() < deadline:
                 if self.proc.poll() is not None:

@@ -1585,7 +1585,8 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
 1. **Baseline and fault runs** beside the build, not holding it up: the fault-run rig `testrig/`
    (`testrig/README.md`) runs real MCP servers over NATS against a local nats-server with the login service's
    rights and injects faults (server restart or hang, a receiver killed and resumed, the line cut, blackholed,
-   stalled or frozen); `coord-run` hard-stops the crown holder and fails when a stop is not taken over (#822),
+   stalled or frozen; its nats-server, as the tests' servers, ends with the process that started it, also after
+   SIGKILL, and listens on 127.0.0.1 only, #1377); `coord-run` hard-stops the crown holder and fails when a stop is not taken over (#822),
    reporting `takeover_p95`. CI runs it. Findings: no loss under server faults once the sender reconnects quickly
    (#222); a killed receiver loses the post in flight (#213, now mostly caught by the read mark); a holder killed
    without `bye` keeps the crown until its presence is 90 s old, so the 30 s take-over target is not met by the
@@ -9470,7 +9471,8 @@ fault. A count of people signed in does not exist either (`choirbus_console_sess
 sessions), so the console tile has none. The console judges its own readiness and pin itself and NATS
 by its own connection; it gets no right on NATS's own statistics, only a read right on the status
 records. A tile with no report also puts a grey mark on the Stats tab (the owner accepted the view
-with that mark on 2026-12-23; the rest of this decision is still proposed). The records need new NATS
+with that mark on 2026-12-23, ask
+`n1:ai-agent-bus-dev:32972`; the rest of this decision is still proposed). The records need new NATS
 rights (section 8.3) and the tiles a line in "Console functions by role".
 
 **Alternatives:** the Prometheus client library (point 4); a token or TLS on every page (point 3); the
