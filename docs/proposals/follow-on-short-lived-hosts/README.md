@@ -132,7 +132,7 @@ handed over by another way than the console, as the settings' fingerprint is
    Keycloak must agree.
 4. **A short term.** An exported pin carries a term of its own, shorter than the 90 days of
    a pin confirmed at a terminal, because a removal does not reach it. A mounted file is
-   preferred to an image for the same reason, and the operator guide says so.
+   preferred to an image for the same reason, and the setup guide says so.
 
 The presence flag `pinned` (RT-6.54 step 8) would say which kind of pin a host holds, so the
 console's page shows a person where their follow counts by a provided key.

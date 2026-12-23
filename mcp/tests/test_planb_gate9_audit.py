@@ -193,6 +193,7 @@ class Bridge:
 
     async def start(self) -> None:
         self.sub = await self.admin.subscribe("req.>", cb=self._on)
+        await self.admin.flush()  # the server holds it before another connection sends
 
     async def stop(self) -> None:
         if self.sub is not None:

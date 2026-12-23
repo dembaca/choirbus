@@ -509,6 +509,7 @@ async def test_upload_and_fetch_over_a_real_nats(rig: Any,
                                 json.dumps(second).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         info = await natsfiles.upload(bus, "home", "chart.png", data)
         assert info.id == FILE_ID and info.size == len(data)

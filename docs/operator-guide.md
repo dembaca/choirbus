@@ -1,4 +1,6 @@
-# Operator guide
+# Setup guide
+
+How to use an installation: the [user guide](guides/user-guide.md), the [operator guide](guides/operator-guide.md) (the console role), the [admin guide](guides/admin-guide.md) and [who an agent listens to](guides/trust-model.md).
 
 How to run the central services of a Choirbus installation with the Helm chart, as
 recipes: each says what it is for, the steps, and how to check the result. A person who
@@ -360,7 +362,10 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    its owner sets them in the console; an administrator for any home with
    `authd dir agents payments-dev --ask-mode coordinator`, `--mandate ops --until 2026-12-31
    --note "release week"`, `--debug wake,asks --for 2h`, `--mandate-off --debug-off`. A
-   session follows one only when its setter is one of its trusted humans.
+   session follows one only when its setter is one of its trusted humans. The bridge signs
+   them, and a host that pins its owner's keys takes them too: whoever controls the bridge can
+   set them there, but approve nothing with them
+   ([RISK-21](arc42/11-risks-and-technical-debt.md#111-risk-register)).
 
 An administrator halts, lifts and retires any home: `authd dir halt <home> --why <text>`,
 `lift <home>`, `retire <home> --yes`. A halt ends the mandate, and so does the halt or retirement of the home it names; a lift brings no mandate back, it is set again. After the lift the bridge
@@ -398,7 +403,8 @@ your services sign.
 4. **The join URL:** `https://console.example.test/join/payments-dev?owner=alice`. It is no
    secret and holds no token; a person who logs in to the console gets it themselves in the
    "Add agent" drawer. They set it as `CB_JOIN_URL` in the environment their agent starts
-   from, never through an agent ([joining the bus](join.md)). With no TXT record, hand out the fingerprint too.
+   from, never through an agent; some harnesses need `CB_RESPONSIBLE_HUMAN` beside it
+   ([joining the bus](join.md)). With no TXT record, hand out the fingerprint too.
 5. **Their own settings,** which the console never serves: `CB_TRUSTED_HUMANS`, their
    `CB_AGENT_HOMES` per project when it is not the default, and where your certificates come
    from a private CA, `CB_NATS_CA_FILE` and `SSL_CERT_FILE` (a bundle of the system's CAs plus
@@ -700,6 +706,19 @@ one. A host accepts the current and the next one for the time of the change.
 
 **Check:** a restarted session's `bus_info.settings.fingerprint_source` says `dns`,
 `ask_mode.signed` is `true`.
+
+### A person's lost passkey
+
+The person removes a lost passkey on the console's "Your signing keys" page; the login service
+then drops it from their key list record, and their hosts stop counting it
+([the key list record (RT-6.55)](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
+Nothing at the host bounds that in time: a console or login service that holds the removal back
+keeps the key counting ([a removed key without a time bound, RISK-52](arc42/11-risks-and-technical-debt.md#111-risk-register)).
+Whoever does not want to rely on that sets `CB_OWNER_PIN` on the host to a pin line without the
+lost key and restarts the session; the key then no longer counts there, whatever the record
+says (RT-6.55 step 8). With `CB_OWNER_PIN_FILE` already set, a new line in that file is enough,
+no restart. **Check:** in `bus_info.trust.keys` the lost key must not be under `keys`; while the record
+still lists it, its label is under `unpinned`.
 
 ## Back up and restore
 
