@@ -3160,7 +3160,8 @@ class NatsBus:
         position while nobody listens) and let the handlers of what came already finish, at most
         DRAIN_SEC. Without the send lock, since a handler may send. The drains still under way are
         returned: they are cancelled only once the connection is closed, as a cancelled flush
-        ends its read loop."""
+        ends its read loop. The answer to a request still under way (requests.request) is no feed:
+        nobody keeps it for the next connection."""
         subs = getattr(self._nc, "_subs", None) if self._connected else None
         if not isinstance(subs, dict) or not subs:
             return []
@@ -3171,8 +3172,11 @@ class NatsBus:
             except Exception as exc:  # noqa: BLE001 — the connection closes anyway
                 log.debug("nats bus: a feed was not drained: %s", type(exc).__name__)
 
-        _done, left = await asyncio.wait([asyncio.create_task(drain(s)) for s in list(subs.values())],
-                                         timeout=DRAIN_SEC)
+        answers = f"{DELIVER}.{self.name}.req."
+        feeds = [s for s in list(subs.values()) if not str(getattr(s, "subject", "")).startswith(answers)]
+        if not feeds:
+            return []
+        _done, left = await asyncio.wait([asyncio.create_task(drain(s)) for s in feeds], timeout=DRAIN_SEC)
         if left:
             log.warning("nats bus: %d feeds still busy after %.0f s: the renewal goes on without them",
                         len(left), DRAIN_SEC)
@@ -3374,8 +3378,16 @@ class NatsBus:
             if exp <= max(self._server_now, ack.time):  # past its time: as if it never came
                 log.warning("nats bus: ignored an expired channel record (seq %d)", ack.stream_seq)
             else:
+                self._keep_home_id(chans)
                 self._chan_record = (ack.stream_seq, ack.time, chans)
                 self._chan_event.set()
+
+    def _keep_home_id(self, chans: dict[str, str]) -> None:
+        """A home in use stays when its chat id goes (its owner turned Mattermost off for it): still
+        granted, it keeps the id of the record before, by which the session knows it (RT-6.10 step 8)."""
+        home = self._s.home
+        if chans.get(home) == "" and self._chan_record is not None:
+            chans[home] = self._chan_record[2].get(home, "")
 
     def closed_homes(self) -> tuple[ClosedHome, ...]:
         """The homes of this agent the login service closed (RT-6.50 step 8), from its newest
@@ -4676,8 +4688,7 @@ class NatsBus:
         if judged == self._home_judged:
             return
         self._home_judged = judged
-        # Granted without a chat id: not there yet, but a home already in use stays (its id is kept).
-        if record[2].get(home) or (home in record[2] and self._home_grant == HOME_GRANTED):
+        if record[2].get(home):  # granted without a chat id: not there yet (_keep_home_id)
             verdict = HOME_GRANTED
         else:
             closed = any(h.channel == home for h in self.closed_homes())

@@ -170,6 +170,8 @@ async def test_a_missing_home_is_left_out_and_named_and_the_lobby_stays() -> Non
 async def test_the_text_never_says_whether_the_home_exists_or_whose_it_is() -> None:
     text = natsbus.home_missing_text("no-such-home")
     assert text.replace("no-such-home", "home") == natsbus.home_missing_text("home")
+    longest = "h" * 64  # the directory's limit of a name; the hook API cuts no reason of these
+    assert max(len(f(longest)) for f in (natsbus.home_missing_text, natsbus.home_no_chat_text)) <= hookapi.REASON_MAX
     assert "Homes page" in text and "granted channels" in text
 
 
@@ -219,10 +221,9 @@ LOBBY_POSTS: list[tuple[str, str, str, dict[str, Any]]] = [
 ]
 
 
-async def _judged(monkeypatch: pytest.MonkeyPatch, away: bool, where: str) -> dict[str, Any]:
-    """Each post in `where` as the agent gets it: the event's items, and whether it wakes it as
-    the home's crown holder. The mandate and the follow would cover every post they are asked about."""
-    chat = Chat(away)
+def _stand_ins(monkeypatch: pytest.MonkeyPatch, chat: Any) -> list[str]:
+    """`chat`'s session with another holder of the crown, a foreign agent, and a mandate and a
+    follow that would cover every post they are asked about; the ids of those posts."""
     seen: list[str] = []
 
     async def covers(_client: Any, posts: list[Any], now: float | None = None) -> dict[str, tuple[str, str]]:
@@ -241,6 +242,14 @@ async def _judged(monkeypatch: pytest.MonkeyPatch, away: bool, where: str) -> di
     monkeypatch.setattr(gate.lease, "roster", roster)
     monkeypatch.setattr(gate, "_coord", None)
     monkeypatch.setattr(server, "_get_client", lambda: chat)
+    return seen
+
+
+async def _judged(monkeypatch: pytest.MonkeyPatch, away: bool, where: str) -> dict[str, Any]:
+    """Each post in `where` as the agent gets it: the event's items, and whether it wakes it as
+    the home's crown holder (_stand_ins)."""
+    chat = Chat(away)
+    seen = _stand_ins(monkeypatch, chat)
     out: dict[str, Any] = {}
     routes = await lease.routes(chat)
     for n, (what, user, message, props) in enumerate(LOBBY_POSTS):
@@ -544,6 +553,8 @@ async def test_losing_the_home_drops_what_waited_and_its_return_sends_nothing(wo
     assert w.port.home_id == WORK
     asks.add(w.name, "n1:home:5", "dembaca", "", title="Merge PR 5?", at=time.time() - 7200)
     asks.enqueue(w.name, "dembaca", {"need": "Merge PR 6?", "who": "dembaca", "kind": "approval"})
+    asks.add(w.name, "n1:home:6", "agent-coord", "", title="Which way?", question="dembaca", at=time.time() - 7200)
+    assert [q[0] for q in asks.questions_open(w.name)] == ["n1:home:6"]
     session_file.state_dir().mkdir(parents=True, exist_ok=True)
     before = [await w.sent(c) for c in ALL3]
     await w.renew(*AWAY)
@@ -551,6 +562,7 @@ async def test_losing_the_home_drops_what_waited_and_its_return_sends_nothing(wo
     assert lost["granted"] == "false" and "Merge PR 6?" in lost["post"]["message"]
     assert WHY in lost["post"]["message"] and w.port.home_id == "" and asks.queued(w.name) == []
     assert await homes.lobby_ids(w.client) == {LOBBY_ID}  # type: ignore[arg-type]
+    assert asks.questions_open(w.name) == []  # no fallback of the question to its human (RT-6.25 step 6)
     await remind.tick(w.client, w.name)
     assert WHY in _refusal(await server.post_message("x"))
     await w.renew(*AWAY)  # the next credential says the same: no second event
@@ -561,6 +573,42 @@ async def test_losing_the_home_drops_what_waited_and_its_return_sends_nothing(wo
     assert await remind.tick(w.client, w.name) is None  # no reminder of its own for the old ask
     await asyncio.sleep(0.3)
     assert [await w.sent(c) for c in ALL3] == before
+
+
+async def test_a_reminder_under_way_when_the_home_goes_is_the_last_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """remind.hold while a tick runs: the tick writes its state after it and keeps what was held."""
+    asks.add(ME, "n1:home:5", "dembaca", "", title="Merge PR 5?", at=time.time() - 7200)
+
+    async def unanswered(_client: Any, uid: str, *_a: Any) -> tuple[bool, str]:
+        remind.hold(uid)  # the home goes while the tick reads the ask's thread
+        return False, "Merge PR 5?"
+
+    monkeypatch.setattr(remind, "_answered", unanswered)
+    chat = Chat(False)
+    await remind._tick(chat, ME, time.time())  # type: ignore[arg-type]
+    sent = len(chat.posted)
+    assert await remind._tick(chat, ME, time.time() + 6 * 3600) is None  # type: ignore[arg-type]
+    assert len(chat.posted) == sent
+
+
+async def test_a_home_in_use_stays_when_its_chat_id_goes(world: World) -> None:
+    """Its owner turned Mattermost off for it: the session keeps the home by the id it had, and posts
+    there and in the lobby go out, also after another channel of the session was halted."""
+    w = world
+    await w.start(*ALL3)
+    w.no_chat = True
+    await w.renew(*ALL3)
+    await _posts_go_out(w)
+    w.closed = [CLOSED | {"channel": "guest"}]
+    await w.renew("home", "lobby")
+    await until(lambda: w.port._shut() == {"guest"}, what="the halt of the guest channel")
+    await _posts_go_out(w)
+    assert w.port.home_id == WORK and w.port.home_away() == "" and not w.inbox.waits(homeaccess.KIND)
+
+
+async def _posts_go_out(w: World) -> None:
+    for where, args in (("home", {}), ("lobby", {"channel_id": "~lobby"})):
+        assert json.loads(await server.post_message("still here", **args))["id"].startswith(f"n1:{where}:")
 
 
 async def test_the_turn_end_counts_the_event_and_asks_for_no_sign_off_without_the_home(world: World) -> None:
@@ -603,6 +651,39 @@ async def test_a_crown_claimed_before_the_loss_moves_behind_at_the_return(world:
     await w.events()
     await until(lambda: bus.claim_info("home").get(w.name, old)[0] > old[0], what="the claim made anew")
     assert bus.claim_info("home")[w.name][0] > old[0]
+
+
+@pytest.mark.parametrize("breaks", ["raises", "is never seen"])
+async def test_a_claim_that_fails_at_the_return_is_made_again_before_the_crown_counts(
+        world: World, monkeypatch: pytest.MonkeyPatch, breaks: str) -> None:
+    """The connection breaks just when the home is back: the old claim would still stand in front, so
+    the crown is not this session's and the agent is not told until the claim is made anew."""
+    monkeypatch.setattr(nats_port, "HOME_RETRY_SEC", 0.05)
+    w = world
+    await w.start(*ALL3)
+    bus: Any = w.port._bus
+    await w.port.claim("home")
+    await until(lambda: w.name in bus.claim_info("home"), what="the own claim")
+    old = bus.claim_info("home")[w.name]
+    await w.renew(*AWAY)
+    await w.events()
+    claim, tries, mended = w.port.claim, [], asyncio.Event()
+
+    async def broken(home: str, **kw: Any) -> None:
+        tries.append(home)
+        if mended.is_set():
+            await claim(home, **kw)
+        elif breaks == "raises":
+            raise NatsBusError("the connection is closed")
+
+    monkeypatch.setattr(w.port, "claim", broken)
+    await w.renew(*ALL3)
+    await until(lambda: len(tries) >= 2, what="a second try")
+    away = w.port.crown_away()
+    assert away is not None and "has just come back" in away.why and not w.inbox.waits(homeaccess.KIND)
+    mended.set()
+    assert (await w.events())[0]["granted"] == "true"
+    assert bus.claim_info("home")[w.name][0] > old[0] and w.port.crown_away() is None
 
 
 async def test_a_halted_home_goes_the_same_way_with_its_own_words(world: World) -> None:

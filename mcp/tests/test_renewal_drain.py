@@ -60,6 +60,23 @@ async def _slow_bob(r: Rig, wait: float, got: list[str]) -> NatsBus:
     return bus
 
 
+async def test_the_answer_of_a_request_under_way_is_not_drained(rig: Rig) -> None:  # noqa: F811
+    """A request to the bridge waits on a subscription of its own (requests.request): the drain ends
+    the feeds and leaves it, so an answer that comes before the close still arrives."""
+    bus = await _slow_bob(rig, 0, [])
+    got: list[bytes] = []
+
+    async def on_answer(msg: Any) -> None:
+        got.append(msg.data)
+
+    nc: Any = bus._nc
+    await nc.subscribe(f"deliver.{bus.name}.req.r1", cb=on_answer)
+    assert await bus._drain_feeds() == []
+    assert [s.subject for s in nc._subs.values()] == [f"deliver.{bus.name}.req.r1"]
+    await rig.admin.publish(f"deliver.{bus.name}.req.r1", b"answer")
+    await until(lambda: got == [b"answer"], what="the answer")
+
+
 def _renew(bus: NatsBus) -> None:
     """What _renew_after does when the credential is about to expire."""
     bus._planned = True

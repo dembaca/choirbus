@@ -742,6 +742,7 @@ def _since_from_read_mark(uid: str, channels: set[str]) -> dict[str, tuple[int, 
 
 
 HOME_GRANT_WAIT_SEC = 10.0  # ... and for the verdict on an own home that record does not name (RT-6.10 step 8)
+HOME_RETRY_SEC, HOME_RETRY_MAX_SEC = 1.0, 30.0  # between two tries to work off its return (_home_worked_off)
 CHANNEL_RECORD_WAIT_SEC = 20.0  # how long resolve waits for the credential's channel record (piece 1)
 
 
@@ -1262,15 +1263,10 @@ class NatsPort:
         """RT-6.10 step 8, RT-6.50 step 8: the own home came or went without a restart. Its id, the
         inbox's channel lists, the start stage and the crown follow; then the server's on_home."""
         async with self._home_lock:
-            now = self._home_grant()
-            if not now or now == self._home_was:
+            now = await self._home_worked_off()
+            if not now:
                 return
             here = now == natsbus.HOME_GRANTED
-            await self._until_connected()
-            try:
-                await (self._home_came() if here else self._home_went())
-            except Exception as exc:  # noqa: BLE001 — each read asks again; the change counts
-                log.warning("nats: the own home's change was not worked off whole: %s", _describe(exc))
             self._home_was = now
             self.check_homes()
             self._tell_channels("home_access")
@@ -1279,6 +1275,24 @@ class NatsPort:
                     await self.on_home(here, self.home_away())
                 except Exception as exc:  # noqa: BLE001 — the home's state is right all the same
                     log.warning("nats: the own home's change was not told: %s", type(exc).__name__)
+
+    async def _home_worked_off(self) -> str:
+        """The verdict this session has followed now, '' for none new. A return that fails (the
+        connection broke) is tried again, by the verdict of then: until it went through, the old claim
+        may still stand in front, so crown_away holds and the agent is not told."""
+        wait = HOME_RETRY_SEC
+        while (now := self._home_grant()) and now != self._home_was:
+            await self._until_connected()
+            try:
+                await (self._home_came() if now == natsbus.HOME_GRANTED else self._home_went())
+                return now
+            except Exception as exc:  # noqa: BLE001 — tried again, or each read asks again
+                log.warning("nats: the own home's change was not worked off whole: %s", _describe(exc))
+            if now != natsbus.HOME_GRANTED:
+                return now
+            await asyncio.sleep(wait)
+            wait = min(wait * 2, HOME_RETRY_MAX_SEC)
+        return ""
 
     async def _until_connected(self) -> None:
         """The verdict comes while the new connection is still being set up: wait for its end, a
@@ -1299,10 +1313,14 @@ class NatsPort:
         stream for a day and would take the crown back from whoever holds it now: it is made anew,
         behind the others, before the view counts (crown_away)."""
         self._people_miss.pop(self._s.home, None)
-        self.home_id = (await self.resolve()).get(self._s.home, "")
+        cid = (await self.resolve()).get(self._s.home, "")
         bus = self._require()
-        if bus.claim_info(self._s.home).get(bus.name) is not None:
+        old = bus.claim_info(self._s.home).get(bus.name)
+        if old is not None:
             await self.claim(self._s.home)
+            if bus.claim_info(self._s.home).get(bus.name) == old:  # sent, but no copy came back
+                raise NatsPortError(f"the crown claim for ~{self._s.home} was not seen made anew")
+        self.home_id = cid
 
     def ungranted(self) -> list[dict[str, Any]]:
         """The session's channels (home, guests, lobby) listed for NATS that the credential does

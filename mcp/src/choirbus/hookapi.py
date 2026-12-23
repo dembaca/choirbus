@@ -1526,6 +1526,7 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
 # with the own latest post they were read at: an idle session's wake checks
 # read them again only once the agent posted or OWN_TTL_SEC passed.
 OWN_TTL_SEC = 300
+REASON_MAX = 600  # of a reason shown to the person: two long home names fit (natsbus.home_no_chat_text)
 _own_cache: dict[tuple[int, str], tuple[str, float, list[dict[str, Any]]]] = {}
 
 
@@ -1773,7 +1774,7 @@ async def _bus_line(server: Any, *, joining: bool = False) -> dict[str, Any]:
     return {"on_bus": on, **({"home": got["home"]} if on and got.get("home") else {}),
             **({"name": got["nats_name"]} if on and got.get("nats_name") else {}),
             # on the bus with a reason: only without its home (RT-6.10 step 8)
-            **({"reason": str(got.get("reason", ""))[:300]} if not on or got.get("reason") else {}),
+            **({"reason": str(got.get("reason", ""))[:REASON_MAX]} if not on or got.get("reason") else {}),
             **({"joining": True} if joining and not on else {})}
 
 
