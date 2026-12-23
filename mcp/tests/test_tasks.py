@@ -808,7 +808,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1382 (0.132.0): runtime-claude-code.md: with pinned keys only the no to a permission prompt counts (RT-6.13 step 10).
 # #1405 (0.132.0): SKILL.md: a post's `foreign_console_answers` is a hint, never approval (RT-6.11 step 8).
 # #1379 (0.132.0): SKILL.md and ask_human's docstring: a restart, a bare go-ahead, `class_set` (RT-6.11 step 9).
-_MODEL_TEXT_SHA256 = "9a83783f9e9e7b87a3f6570667eddd3c9ab782f7236c890fb8c1754a084f941e"
+_MODEL_TEXT_SHA256 = "864b7434913291819058e26d93b89d9102808825bae512690bee71c4a74395d3"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

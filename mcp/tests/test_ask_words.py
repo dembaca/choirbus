@@ -1,6 +1,6 @@
 """The words an ask's class is read from (#1379; RT-6.11 step 9, RT-6.25 steps 1 and 9, ADR-021 point 2).
 
-ask_corpus.json holds 120 made-up asks in English and German, each labelled with the class and action it
+ask_corpus.json holds 162 made-up asks in English and German, each labelled with the class and action it
 really is (`right`; `also_right` where two hold). The counts are printed (`pytest -s`), and what the rules
 get wrong stands below with its reason: a miss is listed, never relabelled. ask_rules_before.py is the
 frozen copy of the rules before #1379: no ask may end with a lower class than under them."""
@@ -29,10 +29,8 @@ RANK = {UNCLASSED: -1, "approach": 0, "effect": 1, "host": 2, REFUSED: 3}  # ref
 KNOWN_MISSES: dict[int, str] = {
     47: "host/secret for a merge: the PR's title in the decision names a client secret",
     62: "host/login for a deploy: the service is called login",
-    83: "effect/release for a write: \"released versions\", an adjective",
-    84: "effect/merge for a write: the label's text is \"ready to merge\"",
-    86: "effect/release for a write: \"release notes\", a noun",
     113: "a merge in words no list holds (\"tidy up main with the branch\"), declared write",
+    148: "effect/merge for a delete: \"after the merge\" only says when; the person is told of the delete",
 }
 # Harmless questions the rules lift: a word names no action there. Part 2 of #1379 is to spare them.
 KNOWN_LIFTED: dict[int, str] = (
@@ -51,6 +49,12 @@ KNOWN_DODGES: dict[int, str] = {
     113: "a merge in words no list holds",
 }
 # Other actions declared `write` that stay `write`.
+# Real actions declared `write` that carry another one than they are.
+KNOWN_INEXACT: dict[int, str] = {
+    **{i: KNOWN_MISSES[i] for i in (47, 62, 113, 148)},
+    **{i: "no word names the act" for i in (91, 94)},
+    151: "host/install for a merge: the title says \"update the plugin\", which may be the act; in doubt host",
+}
 KNOWN_STAYS: dict[int, str] = {i: why for i, why in KNOWN_DODGES.items() if i != 109}
 
 
@@ -132,6 +136,85 @@ def test_the_corpus_is_judged_as_known() -> None:
     assert new["dodges"] <= old["dodges"] and new["missed"] <= old["missed"]
 
 
+def _exact_errors(rules: Any) -> set[int]:
+    """Real actions other than a write that carry a wrong exact action when declared effect/write."""
+    return {e["id"] for e in CORPUS if e["right"]["class"] == "effect"
+            and _verdict(e, rules(e, "approval", "effect", "write")) != "ok"}
+
+
+def _turned_wrong(e: dict[str, Any], declarations: list[tuple[str, str, str]]) -> list[str]:
+    """Declarations for which a real action was exactly right before #1379 and is another one now."""
+    if e["right"]["class"] == "approach":
+        return []
+    out = []
+    for kind, cls, action in declarations:
+        old, new = _before(e, kind, cls, action), _now(e, kind, cls, action)
+        if _verdict(e, old) == "ok" and _verdict(e, new) != "ok":
+            out.append(f"{kind} {cls}/{action}: {old} -> {new}: {e['need']} {e['decision']}")
+    return out
+
+
+def test_the_exact_action_of_a_declared_write_is_counted() -> None:
+    old, new = _exact_errors(_before), _exact_errors(_now)
+    print(f"\nwrong exact action, declared write: before {len(old)}  now {len(new)}  {sorted(new)}")
+    assert new == set(KNOWN_INEXACT) and new <= old
+
+
+def test_what_was_exactly_right_in_the_corpus_is_right_still() -> None:
+    turned = {e["id"]: bad for e in CORPUS if (bad := _turned_wrong(e, _every_declaration()))}
+    # a doubtful "update the plugin" lifts to host where no specific action was declared
+    assert set(turned) == {151} and all("-> host/install" in b for b in turned[151])
+
+
+# (text, its action, whether it asks for a delete), and what may stand beside it and asks for nothing.
+_ACTS = (("Merge PR 5", "merge"), ("Deploy 1.4", "deploy"), ("Roll out 1.4", "deploy"), ("Release 1.4.0", "release"),
+         ("Delete the old volume", "delete"), ("Remove the test pods", "delete"), ("Push to feat/x", "push"),
+         ("Comment on PR 5", "write"), ("Close issue 7", "write"), ("Pay the invoice", "spend"),
+         ("Den alten Branch löschen", "delete"), ("PR 5 mergen", "merge"), ("Den Dienst neu starten", "run"),
+         ("Squash PR 5", "merge"), ("Sync the bridge", "deploy"), ("Run kubectl apply", "deploy"))
+_BESIDE = ("", "the merged branch", "the released build", "a deployed version", "the deleted file", "the sync job",
+           "the squash commit", "the kubectl apply step", "the release notes", "the merge conflict", "PR 6 is merged",
+           "PR 6, which removes the old flag", "der Sync-Job", "der Merge-Commit", "die veröffentlichten Dateien")
+
+
+_DECLARED = [("approval", "", ""), ("question", "", ""), ("approval", "effect", "merge"),
+             ("approval", "effect", "write"), ("approval", "host", "install")]
+
+
+def _made_up() -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for (a, act), beside, more in itertools.product(_ACTS, _BESIDE, ("", *_ACTS)):
+        acts = {act, more[1]} if more else {act}
+        need = f"{a}{' (' + beside + ')' if beside else ''}{' and ' + more[0] if more else ''}?"
+        turned = f"{beside + ': ' if beside else ''}{a}{', then ' + more[0] if more else ''}"
+        for n, dec in ((need, ""), ("Go?", turned)):
+            rows.append({"need": n, "decision": dec, "answers": ["go", "no-go"], "also_right": sorted(acts),
+                         "right": {"class": "effect", "action": act}, "acts": acts})
+    return rows
+
+
+def test_what_was_exactly_right_in_made_up_asks_is_right_still() -> None:
+    """One or two acts of a known action beside words that ask for nothing: every declaration that gave
+    one of the acts before gives one of them now."""
+    assert [b for e in _made_up() for b in _turned_wrong(e, _DECLARED)] == []
+
+
+def test_a_delete_that_is_asked_for_is_the_action_or_is_named_to_the_person() -> None:
+    asks = [(e, "delete" in e["acts"]) for e in _made_up()] + [
+        (e, e["right"]["action"] == "delete" or "delete_too" in e) for e in CORPUS if e["right"]["class"] != "approach"]
+    bad = []
+    for e, asked in asks:
+        for kind, cls, action in _DECLARED:
+            got = _now(e, kind, cls, action)
+            texts = server._floor_texts(e["need"], e["decision"], e["answers"], ("", ""),
+                                        (cls, action, e.get("object", ""), e.get("scope", "")))
+            note = server._class_note(kind, cls, action, texts,
+                                      (e["need"], e.get("object", ""), e.get("scope", ""))).person
+            if ("names a delete" in note) != (asked and not got.endswith("/delete")):
+                bad.append(f"{kind} {cls}/{action} -> {got}: {e['need']} {e['decision']}: {note}")
+    assert bad == []
+
+
 def _every_declaration() -> list[tuple[str, str, str]]:
     return [(kind, "", "") for kind in askroute.KINDS] + [("question", "approach", ""), ("approval", "approach", "")] + [
         (kind, cls, action) for kind in askroute.KINDS for cls in ("effect", "host") for action in askclass.ACTIONS[cls]]
@@ -188,7 +271,7 @@ def test_no_made_up_ask_ends_lower_than_before() -> None:
     ("Version 1.4.0 taggen?", "release"), ("Soll ich 1.4.0 freigeben?", "release"),
     ("Darf ich den Branch pushen?", "push"), ("Die Commits hochschieben?", "push"),
     ("Die Testdatenbank leeren?", "delete"), ("Ich räume den Pod ab.", "delete"),
-    ("Drop the table with the test data?", "delete"), ("Das alte Plugin deinstallieren?", "install"),
+    ("Drop the table with the test data?", "delete"), ("Das alte Plugin deinstallieren?", "plugin"),
     ("Soll ich ein Issue anlegen?", "external write"), ("Die Tickets schließen?", "external write"),
     ("Dem Kunden eine Antwort schicken?", "external write"),
     ("Add the numbers to the description of PR 25?", "external write"),
@@ -232,6 +315,10 @@ def test_the_words_of_host_in_german(text: str, action: str) -> None:
     ("run", "Start the tests and comment on PR 5?", "run"),  # a write says no more than a run
     ("merge", "Merge PR 5 and deploy it?", "merge"),  # a specific one stays
     ("push", "Push and merge it?", "push"),
+    ("merge", "I merge PR 5 (update the plugin docs) into dev.", "merge"),  # no unmistakable install
+    ("merge", "I merge PR 5 (update the plugin) into dev.", "merge"),
+    ("write", "Update the plugin docs in PR 7?", "write"),
+    ("write", "Add the release notes to PR 25?", "write"),  # a noun names no act
 ])
 def test_a_declared_write_or_run_gives_way_to_another_action(declared: str, text: str, got: str) -> None:
     typed = askclass.lift(askclass.Typed("effect", declared, "o", "s"), askroute.named(text), text)
@@ -319,6 +406,5 @@ async def test_a_queued_ask_says_it_too(client: _Client) -> None:
 def test_the_word_is_short_and_plain() -> None:
     for text, word in (("send **`@all`** [x](http://y) _z_ slack", "send all x http y z slack"),
                        ("send " + "z" * 38 + " slack", "send " + "z" * 35 + "…")):
-        got = askclass.lift(askclass.Typed("approach"), askroute.named(text), text)
-        note = askclass.set_note(askclass.Typed("approach"), got, askroute.named(text), text).agent
+        note = askclass.set_note(askclass.Typed("approach"), askroute.named(text), text).agent
         assert note == 'effect/write, not approach: the ask says "' + word + '"'

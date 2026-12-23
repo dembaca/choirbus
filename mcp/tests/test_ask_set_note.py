@@ -127,19 +127,70 @@ def test_the_word_in_the_note_is_short_and_plain() -> None:
     for text in ("send **`@all`** [x](//y) ~t :+1: _z_ slack", "send " + "z" * 38 + " slack"):
         named = askroute.named(text)
         declared = askclass.Typed("approach")
-        note = askclass.set_note(declared, askclass.lift(declared, named, text), named, text).person
+        note = askclass.set_note(declared, named, text).person
         word = note.split('"')[1]
         assert len(word) <= askclass.WORD_MAX + 1 and not set(word) & set("@`*_[]<>~:/#|\\\n")
         assert note.count('"') == 2 and len(note) < 200
 
 
-async def test_a_signature_binds_the_note(client: _Client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+DELETE = 'The ask also names a delete ("delete its branch"), which stands only in its text; the ask\'s action is merge.'
+
+
+@pytest.mark.parametrize("kw,line", [
+    ({"ask_class": "effect", "action": "merge"}, DELETE),
+    (WRITE, f"{MERGE} {DELETE}"),
+    ({"kind": "question"}, 'Class and action set by the server: effect, merge (from "Merge" in the ask; '
+                           f"the agent said approach, no action). {DELETE}"),
+    ({}, DELETE)])
+async def test_a_second_act_that_deletes_is_named(client: _Client, kw: dict[str, str], line: str) -> None:
+    """A specific declared action, a weak one, a lifted question and an approval without a class (#1379)."""
+    await _ask("Merge PR 27 and delete its branch?", context="Ready.", **kw)
+    assert _context(client.posted[0]) == f"{line}\n\nReady."
+    assert json.loads(natsbus.ask_card_bytes_v3(_open()))["context"].startswith(line)
+
+
+@pytest.mark.parametrize("need,kw", [
+    ("Delete the branch?", {}), ("Merge PR 27 (keeps the deleted rows)?", {"ask_class": "effect", "action": "merge"}),
+    ("Merge PR 27, which removes the old flag?", {}), ("Delete the merged branch?", WRITE | {"action": "delete"})])
+async def test_no_line_where_the_action_is_the_delete_or_none_is_asked_for(
+        client: _Client, need: str, kw: dict[str, str]) -> None:
+    await _ask(need, context="Ready.", **kw)
+    assert _context(client.posted[0]) == "Ready."
+
+
+@pytest.mark.parametrize("kw", [
+    {"need": "PR 27 is green. I also delete the branch. Go?", "decision": "I merge PR 27."},
+    {"need": "Merge PR 27?", "object": "PR 27, then delete the branch"},
+    {"need": "Merge PR 27?", "scope": "PR 27; den Branch löschen"}])
+async def test_a_delete_beside_the_question_or_in_the_object_is_named_too(client: _Client, kw: dict[str, str]) -> None:
+    await _ask(ask_class="effect", action="merge", **kw)
+    assert _context(client.posted[0]).startswith('The ask also names a delete ("')
+
+
+async def test_a_queued_ask_names_the_delete_too(client: _Client) -> None:
+    await _ask("Which color?", kind="question")
+    assert (await _ask("Merge PR 27 and delete its branch?", ask_class="effect", action="merge"))["queued"]
+    client.post_id = "c" * 26
+    await server._post_queued(client, await server.identity.self_me(client), "dembaca", {ASK})
+    assert _context(client.posted[-1]) == DELETE
+
+
+def test_the_words_of_the_delete_are_short_and_plain() -> None:
+    note = server._class_note("approval", "effect", "merge", (
+        "Merge PR 5 and delete **`@all`** [x](//y) ~t :+1: _z_ " + "w" * 60 + "?",), ()).person
+    words = note.split('"')[1]
+    assert note.count('"') == 2 and len(words) <= askclass.WORD_MAX + 1 and not set(words) & set("@`*_[]<>~:/#|\\\n")
+
+
+@pytest.mark.parametrize("need,said", [("Merge PR 27?", MERGE), ("Merge PR 27 and delete its branch?", DELETE)])
+async def test_a_signature_binds_the_note(client: _Client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                               need: str, said: str) -> None:
     """From ask_human's own card through the digest and the host's check: a yes signed over the card with
     the note approves; one signed over the same card without it does not."""
-    await _ask("Merge PR 27?", context="Ready.", **WRITE)
+    await _ask(need, context="Ready.", **WRITE)
     card = asks.card(BOT, ASK)
     ask = _open()
-    assert card["context"] == f"{MERGE}\n\nReady."
+    assert card["context"].startswith(MERGE) and card["context"].endswith(f"{said}\n\nReady.")
     typed = {"class": ask.cls, "action": ask.action, "object": ask.object, "scope": ask.scope}
     w = _world(monkeypatch, tmp_path, typed)
     asks.resolve(ME, ASK_ID)

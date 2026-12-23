@@ -3342,7 +3342,7 @@ async def ask_human(
     argument, an unknown one is refused); more go to context. For a decision:
     context — the situation; recommendation — what you would do and why;
     decision — written out, which a 👍 approves as it stands. These three are
-    markdown: more than a few sentences as short lines or a list. where: PR,
+    markdown: long ones as short lines or a list. where: PR,
     thread or host; PRs and issues as markdown links. blocking: true if you
     cannot go on without it. answers: 2–4 plain texts,
     no emojis (the server adds 👍 = first, the go, and 👎, or 1️⃣–4️⃣; an
@@ -3353,8 +3353,8 @@ async def ask_human(
     One question per ask: several in need and context are refused (an answer
     often settles the next). A further ask while one to that human is open is
     queued, up to 5 (queue_full above): {queued: true, position, behind}; it is
-    posted, routed then, when the open one is answered or resolved, and an
-    ask_posted event tells you. Ask the most important question first.
+    posted, routed then, when the open one is answered or resolved (event
+    ask_posted). Ask the most important first.
 
     In a channel session end the turn: the answer arrives as a tag (RT-6.11).
     Otherwise it comes through wait_for_events: a reply, or {kind: reaction,
@@ -3365,18 +3365,16 @@ async def ask_human(
     settled, call resolve_ask. Mention humans nowhere else; write their name
     without @.
 
-    kind: question (approach, order, who does X) or approval (default); the
-    floor reads decision, answers and need's questions (all of need without a
-    decision; behind a bare "go ahead?" context and recommendation too): a merge,
-    deploy, release, install, delete, push, external write, spending or restart
-    there makes it an approval. In ask mode coordinator a question
-    goes to your 👑, whose answer is advice (RT-6.25). only_human: only the human can answer
-    (their own settings or action): it goes to them, never via the 👑.
+    kind: question (approach, order, who does X) or approval (default); a merge,
+    deploy, release, install, delete, push, external write, spending or restart in
+    decision, answers or need's questions (all of need without a decision; behind a bare
+    "go ahead?" context and recommendation too) makes it an approval. In ask mode
+    coordinator a question goes to your 👑: advice (RT-6.25). only_human: only the
+    human can answer (their settings or action), never the 👑.
 
-    ask_class (RT-6.11): effect or host with action, object, scope (a refusal names the actions);
-    approach for a question. The server lifts it, never lowers, and sets another action the ask
-    names over a declared write or run: class_set says what and by which word. Where keys are
-    pinned only a signed answer approves effect or host.
+    ask_class (RT-6.11): effect or host with action, object, scope (a refusal names them);
+    approach for a question. The server only lifts it; an action the ask names replaces a
+    declared write or run (class_set). With pinned keys effect and host need a signed answer.
     """
     _done_typing()
     if bad := _ask_args_bad(root_id, dict(need=need, context=context, recommendation=recommendation,
@@ -3408,7 +3406,7 @@ async def ask_human(
     # RT-6.25: the server's floor decides the class, then the mode whom it goes to.
     texts = _floor_texts(need, decision, answer_list, (context, recommendation), (ask_class, action, object, scope))
     effective, floored = askroute.classify(kind, *texts)
-    note = _class_note(kind, ask_class, action, texts)
+    note = _class_note(kind, ask_class, action, texts, (need, object, scope))
     if hint := _approval_hint(effective, answer_list):
         return _unposted(hint, note)
     if shape := _ask_shape(need, context, recommendation, decision, where, answer_list, note.person):
@@ -3735,17 +3733,22 @@ def _floor_texts(need: str, decision: str, answers: list[str], described: tuple[
     return (*texts, obj, scope) if weak else texts
 
 
-def _class_note(kind: str, declared: str, action: str, texts: tuple[str, ...]) -> askclass.SetNote:
-    """RT-6.11 step 9: what the agent and the person are told when the server set another class or action than it
-    declared (a question without a class is an approach), and the ask's word that did; empty for nothing
-    set, nothing declared, or a declaration that is refused."""
+def _class_note(kind: str, declared: str, action: str, texts: tuple[str, ...],
+                beside: tuple[str, ...]) -> askclass.SetNote:
+    """RT-6.11 step 9: what the agent and the person are told when the server set another class or action
+    than declared (a question without a class is an approach), and the ask's word that did; empty for
+    nothing set, nothing declared, or a declaration that is refused. The person is also told of a delete
+    the ask asks for beside its action, whatever was declared: `beside`, the whole need, the object and the
+    scope, is read for it too, since a line too many costs little and a hidden delete does not."""
     cls, action = declared.strip().lower(), action.strip().lower()
     if not cls and kind.strip().lower() == askroute.QUESTION:
         cls = "approach"
-    if not askclass.known(cls, action):
+    if cls and not askclass.known(cls, action):
         return askclass.SetNote()
-    base, named = askclass.Typed(cls, action), askroute.named(*texts)
-    return askclass.set_note(base, askclass.lift(base, named, *texts), named, *texts)
+    base, named = askclass.Typed(cls or "approach", action), askroute.named(*texts)
+    note = askclass.set_note(base, named, *texts) if cls else askclass.SetNote()
+    delete = askclass.delete_note(askroute.delete_asked(*texts, *beside), askclass.lift(base, named, *texts).action)
+    return askclass.SetNote(note.agent, " ".join(p for p in (note.person, delete) if p))
 
 
 def _class_out(kind: str, effective: str, floored: str | None, note: askclass.SetNote) -> dict[str, str]:

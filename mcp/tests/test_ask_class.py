@@ -10,11 +10,12 @@ import pytest
 from test_ask_human import ASK, BOT, _Client
 
 from choirbus import asks, askclass, natsbus, server, stats, trust
+from choirbus.askwords import Hit
 
 
 def _r(declared: str = "", action: str = "", obj: str = "", scope: str = "", *, question: bool = False,
        word: str | None = None, pinned: bool = False, texts: tuple[str, ...] = ()) -> askclass.Typed | None:
-    return askclass.resolve(declared, action, obj, scope, question=question, named=((word, word),) if word else (), pinned=pinned, texts=texts)
+    return askclass.resolve(declared, action, obj, scope, question=question, named=(Hit(word, word),) if word else (), pinned=pinned, texts=texts)
 
 
 def test_an_effect_declaration_stands_with_its_action_object_and_scope() -> None:

@@ -57,7 +57,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import a2a, askclass, asks, attest, lease, owners, release, session_file, stats
+from . import a2a, askclass, asks, askwords, attest, lease, owners, release, session_file, stats
 from . import config
 from .model import Mark, Post
 
@@ -112,13 +112,27 @@ def _passive(participles: str) -> str:
 
 
 FLOOR: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("merge", re.compile(r"\bmerg(?:e|es|ed|ing)\b", re.I)),
+    ("deploy", re.compile(r"\b(?:deploy\w*|roll(?:s|ed|ing)?[ -]?out|ausroll\w*)\b", re.I)),
+    ("release", re.compile(r"\b(?:releas(?:e|es|ed|ing)|tag(?:ged|ging)?|publish\w*"
+                           r"|veröffentlich\w*)\b", re.I)),
+    ("install", re.compile(r"\b(?:(?:un|re)?install\w*|installier\w*)\b", re.I)),
+    ("delete", re.compile(r"\b(?:delet\w*|remov\w*|destroy\w*|wip(?:e|es|ed|ing)\b|purg\w*"
+                          r"|lösch\w*|entfern\w*)|\brm\s+-", re.I)),
+    ("push", re.compile(r"\bpush(?:ed|ing)?\b", re.I)),
+    ("external write", re.compile(rf"\b{_FORGE_VERBS}[^.?!\n]{{0,40}}?\b{_FORGE}\b", re.I)),
+    ("external write", re.compile(rf"\b{_SEND_VERBS}\b[^.?!\n]{{0,40}}?\b{_OUTSIDE}\b", re.I)),
+    ("spending", re.compile(r"\b(?:spen[dt]\w*|pa(?:y|ys|ying|id|yment\w*)\b|purchas\w*"
+                            r"|buy\w*|bought|subscri\w*|invoic\w*|bezahl\w*|kauf\w*)"
+                            r"|[$€£]\s?\d|\d\s?(?:[€$£]|(?:EUR|USD|CHF)\b)", re.I)),
+    # --- since #1379. Behind the older words: these name an action only where those name none.
     ("merge", re.compile(
-        r"\b(?:merg(?:e|es|ed|ing|en|t)|squash(?:e[ns]|ing|t)?)\b" + _passive("gemerge?t")
+        r"\b(?:merg(?:en|t)|squash(?:e[ns]|ing|t)?)\b" + _passive("gemerge?t")
         + rf"|\b(?:branch\w*|zweig\w*|PRs?|pull[ -]requests?|{_TRUNK})\b{_GAP}{{0,60}}\bzusammen(?:(?:zu)?führen|geführt)\b"
         rf"|\b(?:into|in|nach|auf)\s+`?{_TRUNK}`?\s+(?:übernehmen|übernommen|bringen|gebracht)\b"
         rf"|\b(?:land|bring)(?:s|ing)?\b{_GAP}{{0,60}}\b(?:into|to|on)\s+`?{_TRUNK}\b", re.I)),
     ("deploy", re.compile(
-        r"\b(?:deploy\w*|roll(?:s|ed|ing)?[ -]?out|ausroll\w*|einspielen|einzuspielen|auszurollen"
+        r"\b(?:einspielen|einzuspielen|auszurollen"
         r"|(?<!in )(?<!of )sync(?:s|ed|ing|e|en|t)?|synchronisieren?|in betrieb (?:zu )?nehmen"
         r"|(?:terraform|tofu)\s+(?:apply|destroy)|kubectl\s+(?:apply|create|set|patch|scale|rollout|replace|edit|drain)"
         r"|helm\s+(?:upgrade|install|rollback))\b" + _passive("ausgerollt|eingespielt|synchronisiert|in betrieb genommen")
@@ -126,19 +140,16 @@ FLOOR: tuple[tuple[str, re.Pattern[str]], ...] = (
         rf"|\bterraform\b{_GAP}{{0,60}}\banwenden\b"
         rf"|\b(?:put|go|goes|going|bring|ship)\b{_GAP}{{0,40}}(?:\blive\b(?!\s+\w)|\blive (?:on|in|at|now|today|tonight)\b"
         r"|\bto (?:the )?production\b)", re.I)),
-    ("release", re.compile(r"\b(?:releas(?:e|es|ed|ing)|tag(?:ged|ging)?|publish\w*"
-                           r"|veröffentlich\w*|tagg(?:en|e|t)|frei(?:zu)?geben)\b" + _passive("getaggt|freigegeben")
+    ("release", re.compile(r"\b(?:tagg(?:en|e|t)|frei(?:zu)?geben)\b" + _passive("getaggt|freigegeben")
                            + rf"|\bgebe\b{_GAP}{{0,60}}\bfrei\b{_END}", re.I)),
-    ("install", re.compile(r"\b(?:(?:un|re)?install\w*|(?:de)?installier\w*)\b"
-                           r"|\b(?:updat(?:e|ing)|upgrad(?:e|ing)|aktualisieren?)\b[^.?!\n]{0,20}\bplugins?\b", re.I)),
-    ("delete", re.compile(r"\b(?:delet\w*|remov\w*|destroy\w*|wip(?:e|es|ed|ing)\b|purg\w*"
-                          r"|lösch\w*|entfern\w*)|\brm\s+-" + _passive("gelöscht|geleert|abgeräumt")
+    ("plugin", re.compile(r"\b(?:deinstallier\w*"
+                          r"|(?:updat(?:e|ing)|upgrad(?:e|ing)|aktualisieren?)\b[^.?!\n]{0,20}\bplugins?"
+                          r"(?![ -](?:docs?|documentation|doku\w*|pages?|readme|tests?|code|seiten?|texte?)\b))\b", re.I)),
+    ("delete", re.compile(_passive("gelöscht|geleert|abgeräumt")[1:]
                           + rf"|\b(?:abräumen|abzuräumen)\b|\bleeren\b{_END}|\bräume\b{_GAP}{{0,60}}\bab\b{_END}"
                           r"|\b(?:drop(?:s|ping)?|truncat(?:e|ing))\b[^.?!\n]{0,30}"
                           r"\b(?:tables?|databases?|schemas?|volumes?|buckets?|branch(?:es)?|data)\b", re.I)),
-    ("push", re.compile(r"\b(?:push(?:ed|ing|en|e|t)?|hoch(?:zu)?schieben)\b" + _passive("gepusht|hochgeschoben"), re.I)),
-    ("external write", re.compile(rf"\b{_FORGE_VERBS}[^.?!\n]{{0,40}}?\b{_FORGE}\b", re.I)),
-    ("external write", re.compile(rf"\b{_SEND_VERBS}\b[^.?!\n]{{0,40}}?\b{_OUTSIDE}\b", re.I)),
+    ("push", re.compile(r"\b(?:push(?:en|e|t)|hoch(?:zu)?schieben)\b" + _passive("gepusht|hochgeschoben"), re.I)),
     ("external write", re.compile(
         rf"\b{_FORGE}\b[^.?!\n]{{0,40}}?\b(?:an(?:zu)?legen|erstellen|eröffnen|öffnen|schließen|kommentieren"
         r"|aktualisieren|einreichen)\b"
@@ -149,10 +160,7 @@ FLOOR: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"|\b(?:slack|teams|e-?mails?|mails?|kund(?:e|en|in|innen)|upstream)\b[^.?!\n]{0,40}?"
         r"\b(?:(?:ver|zu)?schicken|(?:ver)?senden|schreiben|antworten)\b"
         r"|\badd(?:s|ed|ing)?\b[^.?!\n]{0,60}?\b(?:to|on) (?:[^\s.?!]+ ){0,4}?(?:issues?|PRs?|pull[ -]requests?|tickets?)\b", re.I)),
-    ("spending", re.compile(r"\b(?:spen[dt]\w*|pa(?:y|ys|ying|id|yment\w*)\b|purchas\w*"
-                            r"|buy\w*|bought|subscri\w*|invoic\w*|bezahl\w*|kauf\w*)"
-                            r"|\b(?:(?:nach)?bestellen?|buchen?|abonnieren?)\b"
-                            r"|[$€£]\s?\d|\d\s?(?:[€$£]|(?:EUR|USD|CHF)\b)", re.I)),
+    ("spending", re.compile(r"\b(?:(?:nach)?bestellen?|buchen?|abonnieren?)\b", re.I)),
     # The verb, not the noun ("after a restart", "nach einem Neustart").
     ("restart", re.compile(r"(?<!\ba )(?<!\bthe )(?<!\bafter )(?<!\beach )(?<!\bevery )(?<!\bno )(?<!\bon )\brestart(?:ing)?\b"
                            r"|\b(?:be|is|are|gets?) restarted\b|\brestarts (?:the|it|all)\b|\bneu\s?(?:zu)?starten\b"
@@ -162,13 +170,20 @@ FLOOR: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 
 def named(*texts: str) -> askclass.Named:
-    """Every action with effect the texts name (FLOOR), in its order, each with the word that does."""
-    return tuple((name, word) for name, rx in FLOOR if (word := askclass.search(rx, *texts)))
+    """Every action with effect the texts name (FLOOR), each with the word that does: those a word asks
+    for before those it only holds the name of (askwords), each in the list's order."""
+    hits = [h for name, rx in FLOOR if (h := askwords.find(name, rx, *texts))]
+    return tuple(sorted(hits, key=lambda h: not h.asked))
 
 
 def floor(*texts: str) -> str | None:
-    """The first action with effect the texts name (FLOOR), None for none."""
-    return next((name for name, rx in FLOOR if askclass.search(rx, *texts)), None)
+    """The first action with effect the texts name (`named`), None for none."""
+    return next((h.name for h in named(*texts)), None)
+
+
+def delete_asked(*texts: str) -> str:
+    """The words with which the texts ask for a delete, '' for none (#1379)."""
+    return next((said for name, rx in FLOOR if name == "delete" and (said := askwords.phrase(name, rx, *texts))), "")
 
 
 # A question of nothing but these asks for a go to what stands beside it ("Go ahead as described?").
