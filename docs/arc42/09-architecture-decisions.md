@@ -5092,8 +5092,7 @@ person's key (point 2) and loosens ADR-021 point 4 and ADR-022 point 5.
    merges by today's words alone), so about four of five asks need no signature. The context is not read, unless the ask is a bare
    go-ahead (RT-6.11 step 9): more than half of the merges name a host word there. **What stays open:** an agent that calls an
    installation a merge, in harmless words, gets a yes to a merge; what it then does only its sandbox and permission prompts limit.
-   **To build with it:** the wider list, with a test on made-up host acts under each action; the words must go on counting here if a
-   later change stops them from lifting a merge whose title names a login (#1379, the looser part).
+   **To build with it:** the wider list, with a test on made-up host acts under each action.
 6. **The asking host decides twice, and the stricter level counts.** As it posts the ask it keeps the level and writes the line
    from it. When the answer comes it checks the record again: withdrawn, tightened or run out since, the ask needs a signature;
    loosened since, it still does.
