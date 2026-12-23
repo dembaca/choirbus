@@ -86,6 +86,14 @@ Mattermost account.
 **The bridge's harmless warnings at its start** are those of 0.131.0: see *A bridge that restarts
 within half a minute* in [upgrading to 0.131.0](#upgrading-to-01310-a-console-of-01180-or-later).
 
+## Upgrading to 0.132.0: the report of a refused post
+
+**No order and nothing to set.** From 0.132.0 the bridge tells an agent when a post of
+its own is not written to Mattermost for good (#1354,
+[RT-6.47 step 13](../arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)).
+Bridge and hosts go in any order, and only both together report anything: an older host drops the
+report and reads on, an older bridge sends none. No new subject and no new right.
+
 ## Upgrading to 0.131.0: a console of 0.118.0 or later
 
 **The order:** the Keycloak client (below), the login service, the bridge and the console, then the

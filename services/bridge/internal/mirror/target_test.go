@@ -333,6 +333,42 @@ func TestARefusedReplyIsRecordedWithItsReason(t *testing.T) {
 	}
 }
 
+// #1435: a post id the agent names itself must not tell it that the post exists
+// elsewhere: unknown, deleted, unreadable and another channel's give one reason
+// and code, whatever kind of post the other channel holds; the log keeps the case.
+func TestAPostThatIsNotHereGetsOneReason(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		target Target
+		err    error
+		logged string
+	}{
+		"unknown":               {err: statusErr(404), logged: "not readable"},
+		"no right to read":      {err: statusErr(403), logged: "not readable"},
+		"another post":          {target: Target{ID: personNote, ChannelID: "chan"}, logged: "another post came back"},
+		"deleted":               {target: Target{ID: personPost, ChannelID: "chan", DeleteAt: 1}, logged: "deleted"},
+		"other channel":         {target: Target{ID: personPost, ChannelID: "elsewhere"}, logged: "a post of another channel"},
+		"other channel webhook": {target: Target{ID: personPost, ChannelID: "elsewhere", Webhook: true}, logged: "a post of another channel"},
+		"other channel system":  {target: Target{ID: personPost, ChannelID: "elsewhere", Type: "system_join_channel"}, logged: "a post of another channel"},
+		"other channel bot":     {target: Target{ID: personPost, ChannelID: "elsewhere", AuthorBot: true}, logged: "a post of another channel"},
+	} {
+		m, _, _, tg, logs := targetMirror(t)
+		tg.posts = map[string]Target{personPost: tc.target}
+		tg.err = tc.err
+		got, ok, err := m.target(ctx, "chan", "agent-a", "", personPost)
+		if err != nil || ok {
+			t.Errorf("%s: not refused: %v %v", name, ok, err)
+		}
+		want := [2]string{whyNoTarget, CodeTargetUnreadable}
+		if told := [2]string{got.Why, got.Code}; told != want {
+			t.Errorf("%s: the agent is told %q", name, told)
+		}
+		if !strings.Contains(logs.String(), tc.logged) {
+			t.Errorf("%s: log %q", name, logs.String())
+		}
+	}
+}
+
 // #1304: a reply Mattermost itself refuses (the thread deleted between the
 // check and the write) is recorded with its reason too.
 func TestAReplyMattermostRefusesIsRecordedWithItsReason(t *testing.T) {
@@ -366,5 +402,25 @@ func TestAWrittenReplyIsRecordedWithoutAReason(t *testing.T) {
 	}
 	if cp.PostID == "" || cp.Why != "" {
 		t.Fatalf("%+v", cp)
+	}
+}
+
+// A 401 on the read of the named post says the bridge's token is invalid, nothing about
+// the post: the message is tried again, as a write is. A 403 is final (#1354).
+func TestA401ReadingTheNamedPostIsRetriedAndA403IsNot(t *testing.T) {
+	for status, retried := range map[int]bool{401: true, 403: false} {
+		m, sink, st, tg, _ := targetMirror(t)
+		tg.err = statusErr(status)
+		err := m.Handle(context.Background(), channel, "agent-a", 7,
+			message.Msg{Kind: message.Post, Text: "on it", MMRoot: personPost})
+		if got := err != nil; got != retried {
+			t.Fatalf("%d: %v", status, err)
+		}
+		if moved := st.pos == 7; moved == retried {
+			t.Fatalf("%d: position %d", status, st.pos)
+		}
+		if len(sink.posts) != 0 {
+			t.Fatalf("%d: %d posts", status, len(sink.posts))
+		}
 	}
 }
