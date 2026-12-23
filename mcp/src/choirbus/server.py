@@ -3439,17 +3439,16 @@ async def ask_human(
     settled, call resolve_ask. Mention humans nowhere else; write their name
     without @.
 
-    kind: question (approach, order, who does X) or approval (default); a merge,
-    deploy, release, install, delete, push, external write, spending, restart or stop in
+    kind: question (approach, order, who does X) or approval (default); merge,
+    deploy, release, install, delete, push, external write, spending or restart in
     decision, answers or need's questions (all of need without a decision; behind a bare
     "go ahead?" context and recommendation too) makes it an approval. In ask mode
     coordinator a question goes to your 👑: advice (RT-6.25). only_human: only the
     human can answer (their settings or action), never the 👑.
 
-    ask_class (RT-6.11): effect or host with action, object, scope (a refusal names them);
-    approach for a question. The server only lifts it; an action the ask names replaces a
-    declared write or run (class_set). A merge's object: only the PR ("PR 5"). With pinned
-    keys effect and host need a signed answer.
+    ask_class (RT-6.11): effect or host with action, object (a merge: only "PR 5"), scope (a
+    refusal names them); approach: a question. The server only lifts it; an action the ask
+    names replaces write or run (class_set). With pinned keys effect and host need a signature.
     """
     _done_typing()
     if bad := _ask_args_bad(root_id, dict(need=need, context=context, recommendation=recommendation,

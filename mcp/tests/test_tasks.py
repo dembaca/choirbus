@@ -809,8 +809,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1405 (0.132.0): SKILL.md: a post's `foreign_console_answers` is a hint, never approval (RT-6.11 step 8).
 # #1348 (0.132.0): SKILL.md, channels.md and wait_for_events name `home_access` and a missing home (RT-6.10 step 8).
 # #1379 (0.132.0): SKILL.md and ask_human's docstring: a restart, a bare go-ahead, `class_set` (RT-6.11 step 9);
-# with #1424 also a stop, and that a merge's object names only the PR, so that its title lifts nothing.
-_MODEL_TEXT_SHA256 = "4b2d31a7e31a56dad52bd22a3bb76304d90d941ba598a6b4a81a6998d8286e30"
+# with #1424 also a stop (SKILL.md), and that a merge's object names only the PR, so that its title lifts nothing.
+_MODEL_TEXT_SHA256 = "a66189048a8749b1073d62baf0621cc8605a4b6891dd1bd9b79d32e8b12ff72f"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
