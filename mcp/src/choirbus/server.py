@@ -3563,7 +3563,8 @@ async def ask_human(
     coord = route.pop("to", "")
     target = coord or who
     pending = asks.open_to(me.id, target)
-    approval = _approval_class((ask_class, action, object, scope), typed, texts, (need, decision, *answer_list))
+    approval = _approval_class((ask_class, action, object, scope), typed, texts,
+                               (need, decision, where, *answer_list))
     if pending:
         # The human answers one question at a time, each in a word (RT-6.11);
         # the 👑 too (RT-6.25 step 3): a further ask waits its turn.
@@ -3945,7 +3946,8 @@ def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
 def _approval_class(declared: tuple[str, str, str, str], typed: askclass.Typed | None, read: tuple[str, ...],
                     said: tuple[str, ...]) -> str:
     """RT-6.11 step 12: the approval class of an ask_human call, from what the agent declared, what the server
-    made of it, the texts it read (_floor_texts) and the need, the decision and the answers."""
+    made of it, the texts it read (_floor_texts) and what else the ask says: the need, the decision, where
+    and the answers."""
     cls, action, obj, scope = declared
     return approvalclass.classify(askclass.Typed(cls.strip().lower(), action.strip().lower(), obj, scope),
                                   typed, read, said)
@@ -4497,7 +4499,8 @@ def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any
 async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[str, Any]) -> None:
     """RT-6.52, RT-6.11 step 12: an unsigned answer that approves nothing is marked so (_mark_unsigned),
     unless the owner's signed setting says it is enough (waiver.at_answer): then `signature_waived` names
-    the approval class, the level and the setting's number, and the item is never `signed`."""
+    the approval class, the level and the setting's number, and the item is never `signed`. The mark says
+    that no signature is needed, not that the answer is a yes: a reply may say no in words."""
     if not _may_approve(uid, root, cls, item) or not _unsigned_approval(uid, root, event.kind, item):
         return
     got = await waiver.at_answer(uid, waiver.Answer(root, event.post.user_id, event.kind, item))

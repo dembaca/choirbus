@@ -164,7 +164,7 @@ async def at_answer(uid: str, answer: Answer) -> Verdict:
     got = Waiver(posted.approval, approvalclass.stricter(posted.level, now.level), now.iat)
     if not _counts(uid, answer, got.level):
         return Verdict(hint=REACTION_HINT, sign=False)
-    log.info("ask %s: approved without a signature by the owner's %s: %s; it went out at level %s, setting %d",
+    log.info("ask %s: an answer that needs no signature, the owner's %s: %s; it went out at level %s, setting %d",
              answer.root, answer.item.get("via") or answer.kind, got, posted.level, posted.record)
     return Verdict(got)
 

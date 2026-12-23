@@ -94,7 +94,7 @@ def _no_home() -> str:
 _home: Callable[[], str] = _no_home
 _lock = threading.Lock()
 _kept: dict[str, dict[str, pinning.Checked]] = {}  # anchor -> digest -> a record from that person's own subject
-_dropped = -1  # the highest `iat` of a record that had to go before the pins could say whose it was (_drop)
+_dropped = -1  # the highest `iat` of a record that went before the pins could say whose it was (_drop, _missed)
 _known: tuple[str, int] = ("", 0)  # the owner and the highest `iat` known as signed by them (Level.signed)
 
 
@@ -124,10 +124,12 @@ def offer(raw: bytes, *, sender: str = "", now: float | None = None) -> bool:
     c = _parse(raw)
     if c is None:
         return False
+    at = int(time.time() if now is None else now)
     try:
-        if _keep(c, sender, int(time.time() if now is None else now)):
+        if _keep(c, sender, at):
             _look(now, 0.0)
     except Exception as exc:  # noqa: BLE001 — the carrier's other records go on; `current` judges again
+        _missed(c, at)
         log.info("signed approvals: a record was not judged as it came: %s", type(exc).__name__)
     return True
 
@@ -189,6 +191,18 @@ def _drop(mine: dict[str, pinning.Checked], state: trust.State, now: int) -> Non
     if iat <= now + signedobj.SKEW_SEC and not _signed(mine[gone], state, now):
         _dropped = max(_dropped, iat)
     del mine[gone]
+
+
+def _missed(c: pinning.Checked, now: int) -> None:
+    """A record that came while the pins could not be read is not kept, and it may be the owner's withdrawal:
+    nothing older than it counts then, as for one that had to go (_drop), until it comes again, a newer one
+    is signed or the server starts anew. Not one of the future; one from another's subject never gets here
+    (_keep refuses it before it reads the pins)."""
+    global _dropped
+    iat = int(c.obj["iat"])
+    if iat <= now + signedobj.SKEW_SEC:
+        with _lock:
+            _dropped = max(_dropped, iat)
 
 
 def _signed(c: pinning.Checked, state: trust.State, now: int) -> bool:

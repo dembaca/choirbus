@@ -440,6 +440,30 @@ def test_what_went_before_the_owners_keys_were_read_lets_no_older_one_count(host
     assert _now().level == "host"
 
 
+def test_a_withdrawal_that_came_while_the_pins_could_not_be_read_is_not_lost(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing older counts until it comes again or a newer one is signed. One of the future, or on another
+    person's subject, does not do that, and the handler never raises."""
+    def broken() -> trust.State:
+        raise OSError("the trust store is busy")
+
+    def unread(raw: bytes, sender: str = ME) -> None:
+        with monkeypatch.context() as m:
+            m.setattr(trust, "load", broken)
+            _offer(raw, sender=sender)
+
+    _offer(_record("none"))
+    unread(_record("all", 5), sender=ANN)
+    unread(_record("all", 5), sender="")
+    unread(_record("all", 60 + signedobj.SKEW_SEC + 1))
+    assert _now().level == "none"
+    unread(_record("all", 5))
+    assert _now().level == "all" and "could not check" in _now().why
+    _offer(_record("none"))                                     # the older one again
+    assert _now().level == "all"
+    _offer(_record("host", 10))                                 # signed again
+    assert _now().level == "host"
+
+
 @pytest.mark.parametrize("raw", [b"", b"[]", b"not json", b'"x"', bytes(9000), b'{"object":1,"proofs":[]}',
                                  _raw(_obj()), _record()[:-20], signedobj.canonical({"object": signedobj.b64u(b"[1]"), "proofs": {}})])
 def test_what_is_no_setting_is_not_taken(raw: bytes) -> None:

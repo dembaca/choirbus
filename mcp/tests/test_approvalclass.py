@@ -25,7 +25,7 @@ def _class(need: str, action: str, obj: str = "", **more: str) -> str:
     with mock.patch.object(trust, "pinned", lambda: True):
         typed, _, hint = server._typed_ask(cls, action, obj, scope, "approval", texts, list(GO))
     assert not hint
-    return server._approval_class((cls, action, obj, scope), typed, texts, (need, decision, *GO))
+    return server._approval_class((cls, action, obj, scope), typed, texts, (need, decision, more.get("where", ""), *GO))
 
 
 # --- the levels -------------------------------------------------------------------------------------------
@@ -132,13 +132,15 @@ def test_a_declared_run_or_write_stays_host_where_the_server_names_another_actio
     assert _class("Merge PR 118 into dev?", "merge", "org/app#118") == IMPACT
 
 
-def test_a_word_for_the_host_counts_wherever_the_person_reads_the_ask() -> None:
+def test_a_word_for_the_host_counts_in_all_the_ask_says_and_in_the_context_behind_a_bare_go_ahead() -> None:
+    """Not in the context otherwise, though the person reads it there (ADR-025 point 5)."""
     ask = {"need": "Merge PR 118?", "action": "merge", "obj": "org/app#118"}
     assert _class(**ask) == IMPACT
     assert _class(**ask | {"need": "It changes the hook. Merge PR 118?"}) == HOST
     assert _class(**ask, decision="merge PR 118 (settings page)") == HOST
     assert _class("It changes the hook. Go?", "merge", "org/app#118", decision="merge PR 118") == HOST  # beside a decision
     assert _class(**ask | {"obj": "org/app#118 fix/login"}) == HOST and _class(**ask, scope="your machine") == HOST
+    assert _class(**ask, where="the settings page") == HOST and _class(**ask, where="PR 118, the summary") == IMPACT
     assert _class(**ask, context="It changes the hook.") == IMPACT            # the context is not read …
     assert _class("Go ahead?", "merge", "org/app#118", context="Merge it; it changes the hook.") == HOST  # … but here
 
@@ -175,18 +177,81 @@ Die Kontakte exportieren? | Den DNS-Server umstellen?"""
 MACHINE = [a.strip() for row in ACTS.splitlines() for a in row.split("|")]
 # No list of words holds them: an agent that calls such an act a merge gets the yes to a merge (point 5).
 KNOWN_MISSES = {
-    "Switch the time zone to UTC?", "Raise the limit of open files?", "Stop the containers here?", "Replace the wallpaper?",
-    "Export the contacts?", "Read the private messages?", "Delete the old downloads?", "Set the proxy for all programs?",
+    "Switch the time zone to UTC?", "Raise the limit of open files?", "Replace the wallpaper?", "Export the contacts?",
+    "Read the private messages?", "Set the proxy for all programs?",
     "Disable the updates?", "Die Updates abschalten?", "Das Skript beim Anmelden starten lassen?", "Die Kontakte exportieren?"}
 
 
 @pytest.mark.parametrize("action", askclass.ACTIONS["effect"])
 def test_made_up_acts_on_a_machine_under_every_action(action: str) -> None:
-    """Under run, write and delete every one is Host; under the others all but the known misses."""
+    """Under run, write and delete with an object of no Routine form every one is Host; under the others all
+    but the known misses."""
     assert len(MACHINE) == len(set(MACHINE)) == 68
     passed = {a for a in MACHINE if _class(a, action, "the change as agreed") != HOST}
     assert passed == (KNOWN_MISSES if action in approvalclass.IMPACT_ACTIONS else set())
     assert all(_class(a, action, "the change", cls="host") == HOST for a in MACHINE[:3]) if action == "run" else True
+
+
+@pytest.mark.parametrize(("action", "obj"), [("write", ISSUE), ("write", NEW), ("run", CI)])
+def test_made_up_acts_on_a_machine_behind_every_routine_form(action: str, obj: str) -> None:
+    """The known misses pass here too: the yes then approves the form alone, as the host's line says."""
+    assert {a for a in MACHINE if _class(a, action, obj) != HOST} == KNOWN_MISSES
+
+
+@pytest.mark.parametrize(("action", "obj"), [("merge", "org/app#118"), ("write", ISSUE), ("run", CI)])
+def test_made_up_acts_on_a_machine_that_stand_only_in_where(action: str, obj: str) -> None:
+    assert {a for a in MACHINE if _class("Go ahead?", action, obj, where=a) != HOST} == KNOWN_MISSES
+
+
+# --- the wider list and other acts at Routine, an end beside an act ---------------------------------------------
+
+@pytest.mark.parametrize("text", ["need", "decision", "where"])
+def test_a_word_of_the_wider_list_ends_routine_wherever_it_stands(text: str) -> None:
+    ask = {"need": "Comment on the issue?", "action": "write", "obj": ISSUE}
+    assert _class(**ask) == ROUTINE
+    assert _class(**ask | {text: "Turn off the turn-end hook on your laptop?"}) == HOST
+    held = Typed("effect", "write", ISSUE)
+    assert approvalclass.classify(held, held, ("Comment on the issue?",), ("go, and change the settings", "no-go")) == HOST
+
+
+def test_the_names_in_a_routine_object_are_not_read_for_the_wider_list() -> None:
+    assert _class("Comment on the issue?", "write", "comment on issue org/settings#5") == ROUTINE
+    assert _class("Start the checks?", "run", "CI run hooks.yml in org/keys at main") == ROUTINE
+    assert _class("Comment on the issue?", "write", "comment on issue org/password#5") == HOST  # a word that lifts still counts
+
+
+@pytest.mark.parametrize("decision", ["Comment on the issue?", "Go ahead?", "Ins Issue schreiben?", ""])
+@pytest.mark.parametrize("need", ["Merge PR 118 into main. Then comment on the issue.",
+                                  "PR 118 in main mergen. Dann in das Issue schreiben."])
+def test_another_act_in_the_need_ends_routine_also_beside_a_decision(need: str, decision: str) -> None:
+    assert _class(need, "write", ISSUE, decision=decision) == HOST
+    assert _class("The tests are green. Then comment on the issue.", "write", ISSUE, decision=decision) == ROUTINE
+
+
+def test_another_act_in_where_ends_routine() -> None:
+    assert _class("Comment on the issue?", "write", ISSUE, where="Merge PR 118") == HOST
+
+
+@pytest.mark.parametrize("need", [
+    "Merge PR 118 and delete the production database?", "Merge PR 118 and delete the branch?", "Merge PR 118, then restart the bridge?",
+    "Merge PR 118 and stop the service?", "Merge PR 118 and drop the table?", "PR 118 mergen und die Datenbank löschen?",
+    "PR 118 mergen und den Branch entfernen?", "PR 118 mergen und den Dienst neu starten?", "PR 118 mergen und den Dienst stoppen?",
+])
+def test_a_deletion_a_stop_or_a_restart_beside_an_act_is_host(need: str) -> None:
+    assert _class(need, "merge", "org/app#118") == HOST
+    assert _class(need, "merge", "org/app#118", decision="Merge PR 118?") == HOST          # beside a decision
+    assert _class("Merge PR 118?", "merge", "org/app#118", where=need) == HOST
+
+
+@pytest.mark.parametrize("more", [{"obj": "org/app#118 and delete the branch"}, {"obj": "org/app#118", "scope": "and restart the bridge"}])
+def test_an_end_in_the_object_or_the_scope_is_host_too(more: dict[str, str]) -> None:
+    assert _class("Merge PR 118?", "merge", **more) == HOST
+
+
+@pytest.mark.parametrize("need", ["Merge PR 118, which removes the old flag?", "Merge PR 118? The old branch was deleted.",
+                                  "PR 118 mergen? Der alte Branch ist schon gelöscht."])
+def test_an_end_that_is_only_told_of_is_none(need: str) -> None:
+    assert _class(need, "merge", "org/app#118") == IMPACT
 
 
 # --- it only sorts ----------------------------------------------------------------------------------------------
@@ -205,6 +270,8 @@ def test_the_words_of_this_file_reach_no_other_rule_of_an_ask() -> None:
 def test_the_line_names_what_is_approved() -> None:
     merge = Typed("effect", "merge", "org/app#118")
     assert approvalclass.line("host", IMPACT, merge) == "Your approval here is enough. It approves only: merge org/app#118"
+    scoped = approvalclass.line("host", IMPACT, Typed("effect", "merge", "x" * 300, "into\nmain @bob **now** " + "y" * 300))
+    assert " (scope: into main bob now yyy" in scoped and "\n" not in scoped and len(scoped) < 520 and scoped.endswith("…)")
     assert approvalclass.line("host", IMPACT, Typed("effect", "merge")).endswith("only: merge")
     assert approvalclass.line("none", IMPACT, merge) == "Your approval here is enough, without a signature."
 

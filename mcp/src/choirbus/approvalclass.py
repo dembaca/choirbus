@@ -7,9 +7,13 @@ refused or named otherwise because of a word in this file.
 
 - **Routine** is a closed list of an action and its whole object, `scope` empty (`_FORMS`): filing or
   commenting on an issue, starting a CI run. Another act or a word for the host in the ask ends it.
-- **Impact** is an `effect` ask with an action of IMPACT_ACTIONS and no word for the host, neither one that
-  lifts an ask to `host` nor one of the wider list `_WIDER`, which only sorts here.
+- **Impact** is an `effect` ask with an action of IMPACT_ACTIONS that asks for no deletion, stop or restart
+  beside it and holds no word for the host.
 - **Host** is everything else, and every doubt.
+
+A word for the host is one that lifts an ask to `host` or one of the wider list `_WIDER`, which only sorts
+here. Everything the ask itself says is read for it, `where` too; not the context and the recommendation,
+but behind a bare go-ahead (askroute.bare_go).
 
 The words prove nothing: an agent may call an installation a merge in harmless words, and the yes then
 approves a merge. Pure functions; the host's two decisions with them are in `waiver.py`.
@@ -41,6 +45,9 @@ _FORMS: dict[str, re.Pattern[str]] = {
 }
 # What the server's list of acts (askroute.FLOOR) calls the act of a form itself: any other hit is another act.
 _OWN_ACT: dict[str, frozenset[str]] = {"write": frozenset({"external write"}), "run": frozenset()}
+
+# Under `run` and `delete`, so Host, also when an ask with another action asks for one beside it.
+_ENDS = frozenset({"delete", "stop", "restart"})
 
 # --- Host: the words (point 5) --------------------------------------------------------------------------
 # The names in askroute.FLOOR that lift an ask to `host`, also where the word only holds the name.
@@ -95,17 +102,20 @@ def classify(declared: askclass.Typed, held: askclass.Typed | None, read: tuple[
     every = _variants((*read, *said, declared.object, declared.scope, held.object, held.scope))
     if every is None or _lifts(every):
         return HOST
-    if _routine(declared, held) and not _other_act(held.action, _variants(read)):
-        return ROUTINE
-    return IMPACT if _impact(declared, held) and not _wider(every) else HOST
+    if _routine(declared, held):
+        return ROUTINE if _only_the_form(held, (*read, *said)) else HOST
+    return IMPACT if _impact(declared, held) and not (_wider(every) or _ends(every)) else HOST
 
 
 def line(level: str, approval: str, held: askclass.Typed) -> str:
     """What the host writes at an ask whose unsigned approval is enough (point 6). A Routine object names
-    its act itself ("comment on issue …"); before an Impact one stands its action."""
+    its act itself ("comment on issue …"); before an Impact one stands its action, behind it the scope, which
+    the ask shows nowhere else."""
     if level == OFF:
         return "Your approval here is enough, without a signature."
     what = shown(held.object if approval == ROUTINE else f"{held.action} {held.object}")
+    if scope := shown(held.scope):
+        what += f" (scope: {scope})"  # bounded by itself, so that a long object cuts none of it
     return f"Your approval here is enough. It approves only: {what}"
 
 
@@ -137,6 +147,13 @@ def _impact(declared: askclass.Typed, held: askclass.Typed) -> bool:
 Texts = tuple[tuple[str, ...], ...]
 
 
+def _only_the_form(held: askclass.Typed, texts: tuple[str, ...]) -> bool:
+    """Whether the texts name no other act and hold no word of the wider list. The object, a fixed form of
+    nothing but names ("comment on issue org/settings#5"), is not read for the wider list."""
+    beside = _variants(t for t in texts if t != held.object)
+    return not _other_act(held.action, _variants(texts)) and beside is not None and not _wider(beside)
+
+
 def _other_act(action: str, read: Texts | None) -> bool:
     """Whether the texts name another act than the form's own, asked for or only by its name."""
     own = _OWN_ACT[action]
@@ -154,6 +171,13 @@ def _lifts(every: Texts) -> bool:
 def _wider(every: Texts) -> bool:
     """Whether a word of the wider list stands there, which only sorts Host from Impact."""
     return any(rx.search(t) for rx in _WIDER for texts in every for t in texts)
+
+
+def _ends(every: Texts) -> bool:
+    """Whether the texts ask for a deletion, a stop or a restart; one only told of ("the deleted file", "which
+    removes the old flag") is none (askwords)."""
+    hits = (askwords.find(name, rx, *texts) for name, rx in askroute.FLOOR if name in _ENDS for texts in every)
+    return any(h is not None and h.asked for h in hits)
 
 
 def _variants(texts: Iterable[str]) -> Texts | None:

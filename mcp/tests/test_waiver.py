@@ -379,6 +379,26 @@ async def test_a_queued_ask_is_judged_as_it_is_posted(host: Host, monkeypatch: p
     assert host.answer_line() == PLAIN and third not in asks.unsigned_enough(ME)  # its class is not known: Host
 
 
+async def test_where_counts_for_the_approval_class_alone(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As the ask is posted and in the queue; the ask's class, its action and what is refused stay as they were."""
+    host.setting("host")
+    monkeypatch.setattr(server, "_get_inbox", lambda: host.inbox)
+    go = IMPACT | {"need": "Go ahead?"}
+    first = await host.ask(**go, where="sudo softwareupdate on your laptop")
+    assert host.answer_line() == PLAIN and "x_ask_signed" in host.fake.sent[-1][4] and first not in asks.unsigned_enough(ME)
+    assert (host.out["class"], host.out["action"]) == ("effect", "merge") and "class_set" not in host.out
+    await server.ask_human(**go, where="the settings page", answers=GO, human=OWNER)
+    await server.ask_human(**go, where="PR 118", scope="into dev", answers=GO, human=OWNER)
+    assert [e["approval"] for e in asks.queued(ME)] == ["host", "impact"]
+    asks.resolve(ME, first)
+    client = server._get_client()
+    second = await server._post_queued(client, await server.identity.self_me(client), OWNER)
+    assert host.answer_line() == PLAIN
+    asks.resolve(ME, str(second))
+    await server._post_queued(client, await server.identity.self_me(client), OWNER)
+    assert host.answer_line().endswith(ENOUGH + "merge org/app#118 (scope: into dev)")
+
+
 async def test_the_open_asks_for_which_an_unsigned_approval_is_enough(host: Host) -> None:
     host.setting("host")
     first = await host.ask(**IMPACT)

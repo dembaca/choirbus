@@ -5213,6 +5213,18 @@ the host tells them apart.
   the agent is told why.
 - **What the agent sees** is a mark of its own, `signature_waived`, with the approval class, the level and the record's number; such
   an answer is never shown as signed.
+- **The wider list ends Routine too,** as the words that lift to `host` do. The object is not read for it, since its form holds
+  nothing but names (a repository `settings`).
+- **"Another action" is looked for in the whole need,** also beside a `decision`, and in the decision, the answers and `where`: a
+  merge asked for beside a comment on an issue makes the ask Host.
+- **A deletion, a stop or a restart asked for beside the declared action makes the ask Host,** in English and German and also for
+  the merged branch, since point 5 has every deletion and every other command signed; one the ask only tells of does not.
+- **`where` is read like the need** for this class, since the person reads it at the ask; it changes no other class of the ask.
+- **The host's line names the scope** of an Impact ask behind its object, since the ask shows the scope nowhere else.
+- **`signature_waived` says that no signature is needed, not that the answer is a yes:** at "Off" a no in words carries it too, and
+  its words decide.
+- **A record that comes while the pins cannot be read** may be a withdrawal: nothing older than it counts until it comes again, a
+  newer one is signed or the server starts anew.
 - **The open asks in the presence** (point 11) are at most 16, the newest, by the same judgement as the level beside them; when the
   presence gets too long they go first. A malformed list costs only itself on the way to the page, never the level or the number.
 
