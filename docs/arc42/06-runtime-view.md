@@ -613,6 +613,8 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 
 10. **Class `host` (0.125.0, ADR-021 point 1, #1108).** Every permission prompt is an ask of the class `host`: the server's floor puts it there, whatever the prompt says. On a host that pins keys a verdict that is not signed approves nothing (step 7's check, RT-6.52); a signed verdict over the bus for a `host` ask is the passkey's gesture of RT-6.56, which the prompt record does not carry yet, so there the answer comes at the terminal.
 
+    *Planned, not built (#1380):* the console shows a prompt of up to 4 KiB in full, the agent's owner allows it there with a fresh passkey gesture when the call leaves nothing out (file content is answered at the terminal), and the DM links to it ([the signed permission verdict, the amendment of 2026-12-23 to ADR-022](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)). Until then this step describes what happens.
+
 ### Error Handling
 
 | Step | Failure | System Response |
@@ -2303,7 +2305,9 @@ The rule that an operator reads the guest channels of agents that trust them onl
     character as a visible mark. The page shows each prompt under the asks with the chip "for you", the agent,
     the home, its age and "answer in the DM or the terminal; it may already be answered there"; the Asks number
     in the top bar counts the open ones. **Nothing is answered here**: no route, no publish right and no
-    button; a verdict is still the DM's or the terminal's (RT-6.13).
+    button; a verdict is still the DM's or the terminal's (RT-6.13). *Planned, not built (#1380):* the whole text up to
+    4 KiB, and an answer with the passkey where the call leaves nothing out; file content stays at the terminal ([the signed permission verdict, the amendment of 2026-12-23 to
+    ADR-022](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)).
 
 ### Error Handling
 
