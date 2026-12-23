@@ -224,25 +224,36 @@ function endsPara(line: string, depth: number): boolean {
     (depth < MAX_DEPTH && interruptsPara(line))
 }
 
-/** A table line's cells, or null when it has no `|` that splits it. A `\\|` is a `|`
- * in its cell; a `\\\\` stays a pair, so the `|` after it splits. The `|` a line may
+/** A table line's cells, or null when it has no `|` that splits it. The `|` a line may
  * start and end with make no cell. */
 function cellsOf(line: string): string[] | null {
-  const cells: string[] = []
-  let cell = ""
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]
-    if (c === "|") {
-      cells.push(cell.trim())
-      cell = ""
-    } else if (c === "\\" && (line[i + 1] === "|" || line[i + 1] === "\\")) {
-      cell += line[++i] === "|" ? "|" : "\\\\"
-    } else cell += c
-  }
-  if (cells.length === 0) return null
-  cells.push(cell.trim())
+  const cells = splitAtPipes(line)
+  if (cells.length === 1) return null
   if (cells[cells.length - 1] === "") cells.pop()
   return cells[0] === "" ? cells.slice(1) : cells
+}
+
+/** The line's parts between the `|` that split it, trimmed. A `\|` is a `|` in its
+ * part; a `\\` stays a pair, so the `|` after it splits. */
+function splitAtPipes(line: string): string[] {
+  const parts: string[] = []
+  let part = ""
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (c === "\\" && escapesInCell(line[i + 1])) {
+      part += line[++i] === "|" ? "|" : "\\\\"
+    } else if (c === "|") {
+      parts.push(part.trim())
+      part = ""
+    } else part += c
+  }
+  parts.push(part.trim())
+  return parts
+}
+
+/** Whether a backslash before `ch` is read as a pair while a row is split. */
+function escapesInCell(ch: string | undefined): boolean {
+  return ch === "|" || ch === "\\"
 }
 
 const DELIMITER = /^:?-+:?$/
@@ -368,11 +379,16 @@ function continueItem(lines: string[], j: number, head: Marker, col: number, ite
     item.push(line.slice(Math.min(ind, col)))
     return j + 1
   }
-  const lazy = !isBlank(item[item.length - 1]) && markerOf(line) === null && fenceOf(line) === null &&
-    headingOf(line) === null && !tableAt(lines, j)
+  const lazy = !isBlank(item[item.length - 1]) && continuesText(lines, j)
   if (!lazy) return j
   item.push(line.trim())
   return j + 1
+}
+
+/** Whether an unindented line j goes on the item's text: it starts no block of its own. */
+function continuesText(lines: string[], j: number): boolean {
+  const line = lines[j]
+  return markerOf(line) === null && fenceOf(line) === null && headingOf(line) === null && !tableAt(lines, j)
 }
 
 function staysInList(line: string, head: Marker, inner: number): boolean {
