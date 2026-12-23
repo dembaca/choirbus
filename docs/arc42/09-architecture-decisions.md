@@ -2264,7 +2264,7 @@ does not, and the person had to go to the terminal. The full text is
 #### The console's route for a permission prompt's answer
 
 **Not built** (#1380). The routes, most keys and most states are the coordinator's of 2026-12-23, as are [the bodies between the other parts](#settled-before-building-the-signed-permission-verdict).
-Added while the contract was written: the row's `closed`, the `prompt_ref` in the request, the ten seconds counted for each `behavior`, the `outcome` beside `confirmed`, and `refused`.
+Added while the contract was written: the row's `closed`, the `prompt_ref` in the request, both limits counted for each `behavior`, the `outcome` beside `confirmed`, and `refused`.
 
 `GET /v1/prompts` lists the prompts of the record and those of the text messages, each prompt once. A row keeps today's keys and gains these, always present:
 
@@ -2293,7 +2293,7 @@ The server adds `v` and `kind`, publishes the rest unchanged, and takes the home
 | 409 | `not_offered` | The row is not whole, or `allow` is not `signed` |
 | 409 | `agent_gone`, `agent_release` | The agent is not reachable; its release is older than 0.132.0 or unknown |
 | 403 | `login_stale`, `no_right` | The login's answer right ended; it has none in that home. With `login`, the path of a new login, as for an ask |
-| 429 | `rate` | More than six a minute for each person, or one in ten seconds for each person, prompt and `behavior` (so a no never waits for a yes) |
+| 429 | `rate` | More than six a minute for each person and `behavior`, or one in ten seconds for each person, prompt and `behavior`: a no never waits for a yes |
 | 503 | `unavailable` | Nothing reached the agent, or that cannot be told; try again |
 | 200 | `confirmed` | The prompt closed within 5 seconds, with its `outcome` (`null` for none), which may be another's answer |
 | 200 | `refused` | The host refused the signature within 5 seconds: a text message newer than the publish carries `last` |
