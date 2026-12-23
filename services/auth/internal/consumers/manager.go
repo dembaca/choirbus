@@ -1157,10 +1157,17 @@ func (m *Manager) start(ctx context.Context, cfg *nats.ConsumerConfig, last uint
 	if err != nil {
 		return fmt.Errorf("stream %s: %w", BusStream, err)
 	}
-	if last >= si.State.LastSeq {
-		return nil // nothing after it yet (or a sequence past the last): from the next message on
+	if last > si.State.LastSeq {
+		return nil // another stream's sequence (BUS made anew): from the next message on
 	}
 	seq := last + 1
+	if last == si.State.LastSeq {
+		// Nothing after it yet. Not "new messages": a post stored between this
+		// read and the consumer's creation would be before its start and never
+		// delivered (#1351). The server takes a sequence that is still to come.
+		cfg.DeliverPolicy, cfg.OptStartSeq = nats.DeliverByStartSequencePolicy, seq
+		return nil
+	}
 	if seq < si.State.FirstSeq {
 		seq = si.State.FirstSeq
 	}
