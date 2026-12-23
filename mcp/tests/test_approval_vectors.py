@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -124,13 +125,23 @@ SALT, SALT_2 = bytes(range(16)), bytes(range(16, 32))
 CALL, SAYS = '{"command":"rm -rf build"}', "Remove the build folder"
 
 
-def _digest_case(why: str, call: str | bytes, description: str | bytes = "", *, salt: bytes = SALT, move: int = 0,
-                 call_size: int | None = None, rule: str = "ok") -> dict[str, Any]:
+@dataclass(frozen=True)
+class _How:
+    """What a digest case does other than usual: the salt, the border moved or set, the rule that refuses it."""
+
+    salt: bytes = SALT
+    move: int = 0
+    call_size: int | None = None
+    rule: str = "ok"
+
+
+def _digest_case(why: str, call: str | bytes, description: str | bytes = "", **how: Any) -> dict[str, Any]:
+    h = _How(**how)
     a, b = (x.encode() if isinstance(x, str) else x for x in (call, description))
-    size = len(a) + move if call_size is None else call_size
-    case = {"why": why, "salt": b64u(salt), "data": b64u(a + b), "call_size": size, "rule": rule}
-    if rule == "ok":  # by hand: the salt, the length in 4 bytes big-endian, the call, the description
-        case["digest"] = hashlib.sha256(salt + size.to_bytes(4, "big") + a + b).hexdigest()
+    size = len(a) + h.move if h.call_size is None else h.call_size
+    case = {"why": why, "salt": b64u(h.salt), "data": b64u(a + b), "call_size": size, "rule": h.rule}
+    if h.rule == "ok":  # by hand: the salt, the length in 4 bytes big-endian, the call, the description
+        case["digest"] = hashlib.sha256(h.salt + size.to_bytes(4, "big") + a + b).hexdigest()
     return case
 
 

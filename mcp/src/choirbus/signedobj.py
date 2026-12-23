@@ -153,11 +153,15 @@ def prompt_digest(salt: bytes, call: str, description: str) -> str:
     return digest(salt + len(first).to_bytes(4, "big") + first + second)
 
 
+def _is_border(size: object, end: int) -> bool:
+    return isinstance(size, int) and not isinstance(size, bool) and 0 <= size <= end
+
+
 def split_prompt(data: bytes, call_size: int) -> tuple[str, str]:
     """(call, description) of a prompt's bytes as they travel, one after the other: the call is the
     first `call_size` bytes (the same amendment, point 4). Refused: a border outside the bytes, and
     one that leaves either part no valid UTF-8, as one inside a character does."""
-    if isinstance(call_size, bool) or not isinstance(call_size, int) or not 0 <= call_size <= len(data):
+    if not _is_border(call_size, len(data)):
         raise SignedObjectError("call-size", "the call's size does not fit the bytes")
     try:
         return data[:call_size].decode("utf-8"), data[call_size:].decode("utf-8")

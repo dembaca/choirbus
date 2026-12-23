@@ -30,10 +30,12 @@ export async function promptDigest(salt: Bytes, call: string, description: strin
   return digest(all)
 }
 
+const isBorder = (size: number, end: number): boolean => Number.isInteger(size) && size >= 0 && size <= end
+
 /** [call, description] of a prompt's bytes as they travel, one after the other: the call is the first `callSize`
  * bytes. Refused: a border outside the bytes or inside a character, and bytes that are no UTF-8. */
 export function splitPrompt(data: Bytes, callSize: number): [string, string] {
-  if (!Number.isInteger(callSize) || callSize < 0 || callSize > data.length) {
+  if (!isBorder(callSize, data.length)) {
     throw new SignedObjectError("call-size", "the call's size does not fit the bytes")
   }
   // ignoreBOM keeps a byte order mark in the text; without it the page would draw and hash fewer bytes

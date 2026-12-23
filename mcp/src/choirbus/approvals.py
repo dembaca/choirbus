@@ -357,9 +357,8 @@ class NonceStore:
 def _check_prompt(obj: Mapping[str, Any], prompt: OpenPrompt | None) -> OpenPrompt:
     if prompt is None:
         raise _refuse("prompt", "the prompt is not open in this process")
-    same = (obj["home"] == prompt.home and obj["agent"] == prompt.agent and obj["request"] == prompt.request
-            and obj["tool"] == prompt.tool and hmac.compare_digest(obj["digest"].encode(), prompt.digest.encode()))
-    if not same:
+    names = all(obj[name] == getattr(prompt, name) for name in ("home", "agent", "request", "tool"))
+    if not (names and hmac.compare_digest(obj["digest"].encode(), prompt.digest.encode())):
         raise _refuse("prompt", "the verdict is not for this prompt and its text")
     if prompt.offered is not True:
         raise _refuse("not-offered", "the prompt was not whole or not offered for a signature")
