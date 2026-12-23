@@ -43,6 +43,16 @@ PINNED = Asked(OWNER, OWNER, _state(_pin()), NOW)
 UNPINNED = Asked(OWNER, OWNER, trust.UNPINNED, NOW)
 
 
+def _taken_by_the_contract(body: Obj, sent: Offer) -> None:
+    """The contract's reader takes the request as the host means it; the digest is of the texts in it."""
+    taken, dropped = read_prompt(json.dumps(body, ensure_ascii=False).encode())
+    bad_tool = promptoffer.TOOL in sent.reasons
+    assert (dropped, taken["allow"]) == (("tool", "terminal") if bad_tool else (None, sent.allow))
+    assert (body["tool"], taken["call"], taken["description"]) == (sent.tool, sent.call, sent.description)
+    if sent.call is not None:
+        assert sent.digest == signedobj.prompt_digest(signedobj.unb64u(body["salt"]), body["call"], body["description"])
+
+
 def make(tool: Any, preview: Any, description: Any = "d", asked: Asked = PINNED) -> Offer:
     """The offer, with what must hold of any: the request made of it is one the contract takes without a word,
     its digest is of the texts that travel, and with a signature both are there and nothing speaks against it."""
@@ -51,17 +61,11 @@ def make(tool: Any, preview: Any, description: Any = "d", asked: Asked = PINNED)
                                          "description": description}, asked))
     payload, sent = promptoffer.request(BASE, got)
     body = json.loads(requests._body("0" * 16, "permission", payload))["payload"]
-    bad_tool = promptoffer.TOOL in got.reasons
-    if bad_tool and sent.allow == "plain":
-        assert body == BASE  # today's request
-        return sent
-    taken, dropped = read_prompt(json.dumps(body, ensure_ascii=False).encode())
-    assert dropped == ("tool" if bad_tool else None)
-    assert taken["allow"] == ("terminal" if bad_tool else sent.allow) and sent.tool == body["tool"]
-    assert (taken["call"], taken["description"]) == (sent.call, sent.description)
+    if sent.keys():
+        _taken_by_the_contract(body, sent)
+    else:
+        assert body == BASE and sent.allow == "plain" and promptoffer.TOOL in sent.reasons  # today's request
     assert (sent.call is None) is (sent.description is None) is (sent.digest == "") and len(sent.salt) == 16
-    if sent.call is not None:
-        assert sent.digest == signedobj.prompt_digest(signedobj.unb64u(body["salt"]), body["call"], body["description"])
     assert (sent.allow == "signed") is (asked.pins.pinned and not sent.reasons)
     assert sent.allow != "signed" or (sent.call not in (None, "{}") and json.loads(sent.call) is not None)
     return sent
