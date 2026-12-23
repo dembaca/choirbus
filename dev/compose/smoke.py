@@ -1808,6 +1808,19 @@ def _owner_pin() -> str:
     return ownerpin.encode(ownerpin.OwnerPin("hu:smoke-19", "localhost", CONSOLE, (("ES256", key),)))
 
 
+def _check_sign_line(row: str, ask_class: str, post: dict) -> None:
+    """An effect's copy carries the signature line and the link; another class's has neither."""
+    lines = [ln for ln in post["message"].splitlines() if SIGN_LINE in ln]
+    if ask_class != "effect":
+        check(row, not lines, f"{ask_class} (control): no signature line", post["message"])
+        return
+    check(row, len(lines) == 1 and f"{CONSOLE}/?" in lines[0] and "view=asks" in lines[0],
+          "effect: the copy carries the signature line and the console's link", post["message"])
+    props = sorted(post.get("props") or {})
+    check(row, not any(k.endswith("ask_signed") for k in props), "effect: ask_signed is not a prop of the Mattermost post",
+          props)
+
+
 async def _ask_copy(row: str, a: Agent, ask_class: str, **ask: str) -> None:
     """One ask of `ask_class` and its copy in Mattermost: with the signature line or without."""
     token = f"smoke-19-{ask_class}-{int(time.time())}"
@@ -1817,17 +1830,9 @@ async def _ask_copy(row: str, a: Agent, ask_class: str, **ask: str) -> None:
     if not check(row, isinstance(got, dict) and bool(got.get("ask")), f"{ask_class}: ask_human returns an ask id", got):
         return
     post = await _mm_copy(HOME_CH, token)
-    if post is not None:
-        lines = [ln for ln in post["message"].splitlines() if SIGN_LINE in ln]
-        if ask_class == "effect":
-            check(row, len(lines) == 1 and f"{CONSOLE}/?" in lines[0] and "view=asks" in lines[0],
-                  "effect: the copy carries the signature line and the console's link", post["message"])
-            check(row, not any(k.endswith("ask_signed") for k in (post.get("props") or {})),
-                  "effect: ask_signed is not a prop of the Mattermost post", sorted(post.get("props") or {}))
-        else:
-            check(row, not lines, f"{ask_class} (control): no signature line", post["message"])
-    else:
-        bad(row, f"{ask_class}: the ask's copy is in Mattermost")
+    if check(row, post is not None, f"{ask_class}: the ask's copy is in Mattermost"):
+        assert post is not None
+        _check_sign_line(row, ask_class, post)
     await a.call("resolve_ask", post_id=got["ask"])
 
 
