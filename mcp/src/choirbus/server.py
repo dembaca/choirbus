@@ -1822,8 +1822,8 @@ LOGIN_HOW = ("approve the NATS login: bus_info's login says where and for how lo
 
 
 ALONE_HOW = ("tell your human what the reason says: once the home's owner has settled it on the console's Homes "
-             "page, the session comes on the bus by itself; a guest channel (CB_AGENT_HOMES) or a lobby (the console's settings or "
-             "CB_AGENT_LOBBY) is theirs to set, never yours")
+             "page, the session comes on the bus by itself; a guest channel (CB_AGENT_HOMES) or a lobby (the "
+             "console's settings or CB_AGENT_LOBBY) is theirs to set or have granted, never yours, and takes a restart")
 
 
 def _off_how(client: BusClient | None = None) -> str:

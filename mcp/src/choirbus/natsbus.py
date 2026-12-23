@@ -1898,8 +1898,11 @@ HOME_GRANTED, HOME_CLOSED, HOME_MISSING = "granted", "closed", "missing"
 
 
 # A session whose home is away and that has no other channel (RT-6.10 step 8): no lobby is assumed (#1326).
-ALONE = ("until then this session is off the bus, since it has no other channel (no guest channel, no lobby); "
-         "the home comes by itself, without a restart")
+# "None granted", not "no lobby": one may be configured. The ids of a guest channel or the lobby are read
+# at the start and when the home comes or goes (NatsPort.resolve), so one granted alone later is not seen.
+NONE_GRANTED = "guest channel or lobby: none granted that it can use"
+ALONE = (f"until then this session is off the bus, since it has no other channel ({NONE_GRANTED}); the home comes "
+         "by itself, without a restart; a guest channel or lobby granted later comes with it or with a restart")
 
 
 def _meanwhile(home: str, alone: bool) -> str:

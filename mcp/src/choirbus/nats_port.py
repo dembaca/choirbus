@@ -1244,7 +1244,7 @@ class NatsPort:
             return "" if self.others() else self.home_away()
         if not (self._record_late and self._asks_home_alone()) or held():
             return ""
-        return ("the login service has not let this session in; the likely cause: it has no guest channel and no "
+        return ("the login service has not let this session in; the likely cause: it asks for no guest channel and no "
                 f"lobby, so it gets in only with its home ~{self._s.home}, and access to that is missing: its owner "
                 "can add your person on the console's Homes page; the session keeps trying, without a restart")
 
@@ -1424,9 +1424,10 @@ class NatsPort:
                    if own["channel"] in (bus.channel_ids() or {}) else
                    "its owner can add you on the console's Homes page (or correct the name in CB_AGENT_HOMES)")
             startstage.report("home", own["why"], hostsettings.with_nats_hint(
-                f"{can}; until then the session " + ("runs only in its granted channels" if self.others() else
-                                                     "is off the bus (no guest channel, no lobby)")
-                + ", and the home comes by itself"))
+                f"{can}; until then the session " + (
+                    "runs only in its granted channels, and the home comes by itself" if self.others() else
+                    f"is off the bus ({natsbus.NONE_GRANTED}); the home comes by itself, a guest channel or lobby "
+                    "granted later with it or a restart")))
         elif missing:
             startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
                               "granted; make or join it on the console's Homes page, or take it out "
@@ -5619,8 +5620,8 @@ def _tell_retry(exc: BaseException, home_alone: bool = False) -> None:
     are the log's alone. `home_alone`: the session asks for its home and nothing else, so a person
     without access to it is refused the login itself (RT-6.10 step 8)."""
     if isinstance(exc, _RecordLate):
-        step = ("ask the home's owner to add your person on the console's Homes page (with no guest channel and no "
-                "lobby the session gets in only with its home), else check the login (bus_info's login)"
+        step = ("if the login waits or failed (bus_info's login), settle that; else ask the home's owner to add your "
+                "person on the console's Homes page (the session asks for no guest channel and no lobby)"
                 if home_alone else "check the login (bus_info's login) and that the home's owner added you")
         startstage.report("nats", f"the bus did not start: {_describe(exc)}",
                           hostsettings.with_nats_hint(f"{step}; the session keeps trying"))

@@ -9133,8 +9133,9 @@ channels, says what is missing and who can fix it, and takes the home with the c
 it. What the old rule was for is kept by refusals: everything meant for the home is refused with the
 reason and goes nowhere else, nothing queued goes out by itself later, no crown is held, and a post in
 the lobby counts for no more than before. A home without a Mattermost channel yet is treated alike.
-A session with no other channel either (no lobby is assumed since #1326) is off the bus with the reason, and
-still takes the home by itself: there is nothing it could run in.
+A session with no other channel either (none granted; no lobby is assumed since #1326) is off the bus with the
+reason, and still takes the home by itself: there is nothing it could run in. A guest channel or lobby granted
+to it later comes only with the home or a restart (#1423).
 
 **Alternatives:**
 

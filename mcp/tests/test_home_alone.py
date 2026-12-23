@@ -76,10 +76,12 @@ def test_with_a_guest_the_session_is_on_the_bus(session: Any) -> None:
     assert port.started and port.alone() == "" and ELSEWHERE in port.home_missing()
 
 
-def test_a_guest_granted_after_the_ids_were_read_is_no_channel_yet(session: Any) -> None:
-    """The ids are read once: until they are read again that guest takes no post, so it is not said."""
+async def test_a_guest_granted_after_the_ids_were_read_is_no_channel_yet(session: Any) -> None:
+    """The ids are read at the start and when the home comes or goes: until then that guest takes no post,
+    so it is not said (RT-6.10 step 8, *The limit*; #1423)."""
     port = _port(("guest",), {"home": "", "guest": GUEST_ID})
-    port._up, port._ids = True, {}
+    port._up, port._ids, port._ids_shut = True, {}, port._shut()
+    assert await port.resolve() == {}  # not read again, although the credential grants the guest now
     assert not port.started and OFF in port.alone()
 
 
@@ -97,11 +99,15 @@ def test_without_any_channel_the_session_is_off_the_bus(session: Any, ids: dict[
     client = session(port)
     assert not port.started and port.failure is None  # it runs on, to see the home come
     why = port.alone()
-    assert says in why and OFF in why and "no guest channel, no lobby" in why and ELSEWHERE not in why
+    assert says in why and OFF in why and ELSEWHERE not in why
+    assert "none granted" in why and "no lobby" not in why  # one may be configured, and not granted
     assert "without a restart" in why
+    assert "a guest channel or lobby granted later" in why and "a restart" in why.split("granted later")[1]
     assert not server._on_the_bus(client) and server._status_conn(client) == ("off", "home")
     port.check_homes()
-    assert ELSEWHERE not in startstage.line() and "off the bus" in startstage.line()
+    line = startstage.line()
+    assert ELSEWHERE not in line and "off the bus" in line and "none granted" in line and "no lobby" not in line
+    assert "granted later" in line and "restart" in line.split("granted later")[1]  # whole, not cut
 
 
 async def test_bus_info_and_the_join_say_it(session: Any) -> None:
@@ -157,7 +163,8 @@ async def test_a_refused_login_with_the_home_alone_names_the_likely_cause(sessio
     why = port.alone()
     assert bool(why) is alone
     if alone:
-        assert "no guest channel and no lobby" in why and "Homes page" in why and "keeps trying" in why
+        assert "asks for no guest channel and no lobby" in why and "Homes page" in why and "keeps trying" in why
+        assert "if the login waits or failed" in line  # the report stays while the next try waits for one
         assert server._off_bus_reason(client, RuntimeError("x")) == why
         assert "never you" in server._off_how(client)
     assert server._status_conn(client)[0] == "connecting"
