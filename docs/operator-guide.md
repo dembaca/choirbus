@@ -135,7 +135,15 @@ client and the groups.
    `CB_AUTH_MEMBER_GROUP` must name a real group, not a role: the start says so when the realm
    has no group at its path, and the bridge then adds no group people (`groups_unread`).
    Without the realm client the start warns, the groups still grant at each credential, and the
-   bridge adds nobody through them.
+   bridge adds nobody through them. A member group too large to read within the bridge's 2 s
+   (about 15000 people at 60 ms a page) is read on in the background for up to 30 s: the
+   first answer says `groups_unread`, the next ones have the people. Leaving a group takes
+   effect at the next issue: for an agent after about 19 min, for the open console's reading
+   after about 10 to 15 min, on the Manage page after 4.5 min. A group deleted in Keycloak and
+   created again with the same path gets the home again: the home names the path, so delete
+   the group from the home too. A home's group record that cannot be read grants nothing
+   through groups for that home only (logged with the home's name); `authd dir group add` or
+   `rm` replaces it.
 
 **Check:** log in with the device flow as a member and decode the access token: `aud` names
 the client, `groups` names the member group, `preferred_username` is the username, and a

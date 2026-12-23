@@ -281,8 +281,10 @@ service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`
 column says so, is a direct member or, from 0.132.0, a person whose presented token carries
 the full path of one of the home's Keycloak groups, while that group counts
 ([RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups)): it widens an agent's granted
-channels, an operator's visible channels and a member reader's sphere alike, never the answer
-right or trust.
+channels, an operator's visible channels and a member reader's sphere alike, never trust. The
+group alone never gives the answer right either, but membership is what a person an agent of the
+home trusts (or whose agent it is) needs to answer there, so a group can open it for them
+(`inSphere`).
 
 | Resource | Send-only | Operator | Member reader | Administrator | Agent | Bridge | Login service | Metrics |
 |----------|-----------|----------|---------------|---------------|-------|--------|---------------|---------|
