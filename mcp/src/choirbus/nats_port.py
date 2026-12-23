@@ -2629,7 +2629,8 @@ class NatsPort:
         try:
             if got is None:
                 raise bridge_requests.RequestError("the post's own copy has no stream sequence")
-            result = await natsfiles.copy(copy_bus, name, got[1], file_ids)
+            result = await (natsfiles.copy_reply if mm_root else natsfiles.copy)(
+                copy_bus, name, got[1], file_ids)
         except bridge_requests.RequestError as exc:
             # The post is on the bus: sending it again would post it twice.
             result = {"copy_error": str(exc)[:200],
@@ -2656,7 +2657,26 @@ class NatsPort:
             wire |= ask_wire(props, message, self._s.props_prefix)
         else:
             wire |= debug_wire(props, self._s.props_prefix)
-        return await self._send(bus, name, message, wire, mm_root=root_id)
+        return await self._with_mirror_note(
+            bus, name, await self._send(bus, name, message, wire, mm_root=root_id))
+
+    async def _with_mirror_note(self, bus: BusLike, name: str, post: Post) -> Post:
+        """#1304: ask the bridge whether it wrote the reply to Mattermost, and say so when it
+        refused (`mirror_refused`, shown beside the post by the tool): the post is on the bus
+        either way, so nobody posts it again. Only to a bridge whose fresh signal names piece 8
+        (it answers the ``copy`` op); a bridge that is away, older or silent changes nothing."""
+        got = parse_post_id(post.id)
+        if got is None or FILES_PIECE not in bus.bridge_pieces(name):
+            return post
+        try:
+            asked: Any = bus  # the real bus; the port's BusLike is its narrower view
+            note = await natsfiles.mirror_refusal(asked, name, got[1])
+        except Exception as exc:  # noqa: BLE001 - an advisory note: the reply is sent, whatever fails here
+            log.debug("nats: the bridge's word on the reply %s was not read: %s", post.id, exc)
+            return post
+        if not note:
+            return post
+        return dataclasses.replace(post, raw=MappingProxyType({**post.raw, "file_copy": note}))
 
     def _carries_replies(self, bus: BusLike, name: str) -> None:
         if REPLY_PIECE not in bus.bridge_pieces(name):
