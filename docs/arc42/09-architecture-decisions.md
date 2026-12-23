@@ -49,7 +49,7 @@ code does today and point here where a decision will change them.
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
 | ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; the host's dialog built in 0.131.0, on both MCP revisions from #1302 | — |
-| ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); not built; who enters a group decided by the owner 2026-12-23 | #1328 |
+| ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23 | #1328 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -1827,7 +1827,7 @@ that front end: it is the operators' view of the bus itself.
      Claude Code, OpenCode, Cursor, Codex, pi, else "other".
 
 6. **The agents list** (the start page since 2026-11-28, #283; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
-   step 11). One row per agent, grouped by Home, Repo, Owner, Status or None; a group header folds it and shows its
+   step 11). One row per agent, grouped by Home, Repo, Owner, Status, Version or None; a group header folds it and shows its
    state bar, "n of m reachable", the asks for the operator and today's tokens. A scope switch picks Mine (agents
    whose fresh attestation names the operator as owner, the default), Trusting me (plus others' agents that trust
    the operator) or Everyone (all the operator may see). The panel "At a glance" has the tiles Reachable, Working
@@ -1840,6 +1840,9 @@ that front end: it is the operators' view of the bus itself.
      `for_me` for the operator (one rule, `Fleet.asks`), null until the login's own record gives the anchor.
    - **Grouped by home,** a guest of a channel is listed there too, after its own agents, with a door-and-arrow mark
      and never counted (the owner's choice of 2026-12-14).
+   - **Grouped by version** (#1409), one group per version the presence states, oldest first and compared by number,
+     "Version unknown" (none stated) at the top; where the console pins a verified release, an older group says
+     "older than v<x.y.z>". The order is by version alone, an ask for the operator does not move a group.
    - **In Everyone,** groups start folded except those that need the operator, and, grouped by home, repo or
      owner, groups with nobody reachable and no open ask fold into one row ("22 quiet homes").
    - **The order holds under the pointer** (#367, a click hit the wrong agent): while the pointer is over the list
@@ -3163,8 +3166,17 @@ anchors stay and have to be named, not denied.
      "trust", "settings", as in "the release keys" or "a key question") lift
      nothing on their own; the agent's declared class and action decide there.
    - **A lift carries its action.** The word that lifted names the action (the
-     floor's "merge" is the action `merge`, "install" is `install`). The
-     object and scope stay the agent's.
+     floor's "merge" is the action `merge`, "install" is `install`). A word
+     that asks for an act names the action before one that only holds its name
+     ("delete the merged branch" is a `delete`, since 0.132.0). The object and
+     scope stay the agent's.
+   - **Within `effect`, a declared `write` or `run` gives way** to another
+     action the ask names (since 0.132.0, #1379): of 242 real asks for another
+     action, 223 would have kept a declared `write`, so a person would have
+     signed a write for a merge; with the rule 6 do. A specific declared action stays (RT-6.11
+     step 9). Whatever the server set in place of the declared class or
+     action, the person reads it in the ask before answering, and so they do
+     a delete the ask asks for beside its one typed action.
    - **A permission prompt is classed by its tool and input.** A prompt for a
      tool the owner listed at the host as a write outside (a comment in an
      issue tracker, say) is `effect`. Every other prompt is `host`: a shell
@@ -9116,7 +9128,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
 
 ## ADR-043: Keycloak groups as members of a home
 
-**Status:** Accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:33288); not built. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
+**Status:** Accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:33288); the login service's part (the cut's steps 2 and 3) built for 0.132.0 ([RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups)), the console's Manage page not yet. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
 (point 4) was decided by the owner on 2026-12-23: the home's owner, from the operator's list (thread n1:ai-agent-bus-dev:32486, relayed in n1:ai-agent-bus-dev:32498); that it comes in 0.132.0 likewise (thread n1:ai-agent-bus-dev:32402, relayed in n1:ai-agent-bus-dev:32413). The other points, drafted in this ADR and the coordinator's review, the owner accepted with the ADR (same ask). The freshness figures of point 6 come from a test against Keycloak
 26.4.2, the version the repo pins (`dev/compose/compose.yml`, `.github/workflows/keycloak.yml`).
 
@@ -9188,7 +9200,7 @@ narrower than `view-users` reads a group's members.
    - **A path for homes** has rules of its own, not `token.CheckGroup`'s, which refuses any white space while LDAP
      groups often hold spaces. A path starts with `/` and has 1 to 8 segments split by `/`. A segment is 1 to
      100 characters of Unicode letters, digits, marks, the space U+0020 and the punctuation `-_.,'()&+@#`, in
-     NFC, with no space at its start or end and no two spaces in a row. There is no escaping: a group whose name
+     NFC, with no space at its start or end, no two spaces in a row, and neither `.` nor `..`. There is no escaping: a group whose name
      holds `/`, `~`, a control or another white-space character cannot be named. The whole path is at most 255
      bytes. A claim is compared byte for byte with the stored path, after the same check; a claim that fails the
      check matches nothing.
@@ -9296,8 +9308,9 @@ narrower than `view-users` reads a group's members.
    who is also in `Members` keeps the home.
 10. **Leaving the Mattermost channel:** for now the bridge removes nobody, as under ADR-016. A person who left
     the group, or was removed from the members, keeps reading the channel's mirror until someone removes them
-    by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) names them as no
-    longer members, so the owner sees it. Removing the bridge's own group additions is a later decision of its
+    by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) is to name them as no
+    longer members, so the owner sees it; not built yet (#1429): today the report names only who is missing
+    from the channel (`Added`, `Missing`). Removing the bridge's own group additions is a later decision of its
     own: it needs the bridge to note whom it added through which group, and to never remove on a failed or
     empty read.
 11. **The groups are a record of their own, `homegroups.<home>`**, in `KV_BUS_DIRECTORY`: the home's name, its

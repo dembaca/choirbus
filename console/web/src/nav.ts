@@ -62,7 +62,7 @@ export function followPlace(home: string): Place {
  * drops both from the address (searchOf). */
 export type DeepLink = { group: GroupBy; open?: string }
 
-const GROUPINGS: readonly string[] = ["home", "repo", "owner", "status", "none"]
+const GROUPINGS: readonly string[] = ["home", "repo", "owner", "status", "version", "none"]
 
 export function deepLinkOf(search: string): DeepLink | null {
   const q = new URLSearchParams(search)

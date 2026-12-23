@@ -52,7 +52,7 @@ export const DEFAULT_PREFS: Prefs = {
   goalsBy: "home", goalsFolded: {}, goalSections: {}, asksBy: "home", asksFolded: {}, asksState: "open",
 }
 
-const BYS: readonly string[] = ["home", "repo", "owner", "status", "none"]
+const BYS: readonly string[] = ["home", "repo", "owner", "status", "version", "none"]
 const SCOPES: readonly string[] = ["mine", "trusting", "everyone"]
 const GOAL_BYS: readonly string[] = ["home", "repo", "owner", "none"]
 const RANGE_KEYS: readonly string[] = ["24h", "7d", "30d", "90d", "12m"]

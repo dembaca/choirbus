@@ -5,14 +5,33 @@ before 0.5.0 are described in the git history.
 
 ## 0.132.0
 
+Needs: 0.132.0 on every login service
 Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed any more.
+
+### Added
+
+- **The console's Agents page groups by version (#1409):** "Version" beside Home, Repo, Owner and Status, kept per person and usable in a deep link (`?group=version`). One group per version an agent's presence states, oldest first and compared by number, those that state none as "Version unknown" at the top; where the console pins a verified release, a group older than it says "older than v<x.y.z>", so the agents that need an update or a restart stand out ([RT-6.43 step 11](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
 ### Breaking
 
 - **`CB_NATS_HOMES` is no longer read, and no lobby name is assumed (#1326):** a session's channels are its home, its guests and a configured lobby, all over NATS. `CB_AGENT_LOBBY` unset means no lobby (before: `agents`), and `bus_info` says so in `lobby_note`; without `CB_AGENT_HOMES` the configured lobby stays the home, and without both the start refuses with `the session has no home`. So a host that had only `CB_NATS_HOMES=agents`, with no lobby and no home set and no `?home=` in its join URL, cannot get on the bus, and an installation that lists its lobby only in `console.serve.natsHomes` and serves no lobby loses it. A `CB_NATS_HOMES` still set is logged once and ignored; `MM_NATS_HOMES` set alone refuses the start. The console's `CB_CONSOLE_SERVE_NATS_HOMES` stays, for hosts before 0.132.0. The operator's steps are in the [upgrade notes](docs/operator-guide/upgrade-notes.md).
 
+### Added
+
+- **A home's Keycloak groups ([RT-6.61](docs/arc42/06-runtime-view.md#661-a-homes-keycloak-groups), ADR-043, #1328):** a home's owner names Keycloak groups by full path from a list the operator allows (`CB_AUTH_HOME_GROUPS_FILE`, `CB_AUTH_HOME_GROUP_PARENT`), through `/v1/homes/<home>/groups` or an administrator's `authd dir group add|rm`. A direct member of such a group whose token carries its path gets the home with a member's rights at each credential, never trust; the group alone never gives the answer right, but a person an agent of the home trusts answers there once a group makes them a member. The bridge's members answer adds the group people also in `CB_AUTH_MEMBER_GROUP`, or says `groups_unread` with the direct members when a group is not read within the request's 2 s. Such a read goes on in the background and fills the 60 s cache, which the owner's view of the home's groups uses when opened again within that minute; the bridge's member sync, which asks a home every 15 min, adds the direct members of such an answer, removes nobody, and asks that home again every 10 s, up to 6 times, so a group read within the 30 s reaches the channel from the cache; one still unread is logged once (`the home's Keycloak groups stayed unread`), and the home is asked every 15 min again. Leaving a group takes effect for an agent after about 19 min, for the open console after 10 to 15 min, on the Manage page after 4.5 min; a group deleted and created again with the same path gets the home again. A login service before 0.132.0 refuses group members, so every replica needs 0.132.0. The console's page follows.
+- **Every agent in a home reads a console answer at the ask ([RT-6.11 step 8](docs/arc42/06-runtime-view.md#611-asking-a-human), #1405):** an ask of another agent that was answered in the operator console carries `foreign_console_answers` in `get_thread`, `list_recent` and an event's post. A hint with only the sender checked (not the card, not a signature), never an approval; it wakes nobody.
+
 ### Changed
 
+- **An ask's class is read from more words ([RT-6.11 step 9](docs/arc42/06-runtime-view.md#611-asking-a-human), [RT-6.25 step 1](docs/arc42/06-runtime-view.md#625-ask-routing-modes), [ADR-021](docs/arc42/09-architecture-decisions.md#adr-021-the-classes-of-what-an-agent-asks-a-human-for), #1379):** only stricter, no ask gets a lower class than before.
+  - The German verbs count (*mergen*, *ausrollen*, *löschen*, *Issue anlegen*, *neu starten* and others), and so do *squash*, *sync*, `kubectl apply`, `terraform apply`, `helm upgrade` and a restart: a question that names one is an approval, and on a host that pins keys its yes needs a signature. A few more harmless questions become approvals too.
+  - An ask declared `write` or `run` that asks for another action gets that action, so a person no longer signs a "write" for a merge; for these two `object` and `scope` are read as well. Any other declared action stays.
+  - A word that asks for an act names the action before one that only holds its name: "Delete the merged branch" is a delete, not a merge, and "Add the release notes to PR 25" stays a write.
+  - "Update the plugin" is an install on the host, but it does not turn a declared merge or another specific action into one.
+  - A delete beside another action is always named to the person: `The ask also names a delete ("delete its branch"), which stands only in its text; the ask's action is merge.`
+  - "Go ahead as described?" is judged by its context and recommendation.
+  - `ask_human` tells the agent in `class_set` which class and action the server set in place of the declared ones, and by which word of the ask; a refusal that follows from it names the word too.
+  - The person reads it before answering: the ask's context then begins with a line of the server's own, `Action set by the server: merge (from "merge" in the ask; the agent said write).`, in the post, its copy in Mattermost and the console. The line is part of what a signed approval covers; no console or bridge needs an update for it.
 - **The console's "Add agent" drawer and the `/join` page ask for `CB_RESPONSIBLE_HUMAN` only where the harness needs it ([RT-6.51 step 11](docs/arc42/06-runtime-view.md#651-joining-with-one-url), #1370):** Cursor, Codex and Vibe have a tab of their own.
 
 ### Fixed
