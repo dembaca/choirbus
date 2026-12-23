@@ -96,7 +96,7 @@ describe("RT-6.54 step 8: what her own agents in a home state", () => {
     const html = renderToStaticMarkup(<OtherHomes api={{} as never} me={me} names={{ "sub-alice": "alice" }} member={[HOME]}
       agents={[a("a1", "projekt-x", true, false)]} open="projekt-x" />)
     expect(html).toContain("1 of 1 on a host with your key pinned, 0 of 1 accepting its coordinator&#x27;s tasks.")
-    expect(html).toContain("Accept tasks from the coordinator")                          // the form is open
+    expect(html).toContain('aria-label="Accept tasks from in projekt-x"')                          // the form is open
     vi.unstubAllGlobals()
   })
 })

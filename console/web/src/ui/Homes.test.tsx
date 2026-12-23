@@ -111,7 +111,7 @@ describe("the Homes page", () => {
     expect(renderToStaticMarkup(row(home({ purpose: "the shop's checkout" })))).toContain("the shop&#x27;s checkout")
     expect(html).not.toContain("homes-dot--on")
     expect(html).toContain(">Coordinator first<")
-    expect(html).toMatch(/aria-label="Coordinator".*<\/svg> of ops<\/span>.*>until 2026-12-20</)
+    expect(html).toMatch(/aria-label="Coordinator">👑<\/span> of ops<\/span>.*>until 2026-12-20</)
     expect(html).toContain("homes-chip--ok")
     expect(html).not.toContain("agent")
   })
@@ -371,9 +371,9 @@ describe("Coordination Settings and Debug", () => {
   it("shows the current settings, who set them and when", () => {
     const html = both(home({ agents: set }))
     expect(html).toContain('Ask mode: Coordinator first (<span title="2026-12-08T09:00:00Z">set by andreas.dembach 2026-12-08</span>)')
-    expect(html).toContain('Accept tasks from: 👑 of ops until 2026-12-20, ship it (<span title="2026-12-08T09:05:00Z">set by dion 2026-12-08</span>)')
+    expect(html).toContain('Accept tasks from: <span role="img" aria-label="Coordinator">👑</span> of ops until 2026-12-20, ship it (<span title="2026-12-08T09:05:00Z">set by dion 2026-12-08</span>)')
     expect(html).toContain('Debug: wake, asks until 2026-12-08T10:00:00Z (<span title="2026-12-08T09:00:00Z">set by dion 2026-12-08</span>)')
-    expect(html).not.toContain("End mandate")
+    expect(html).toContain("End mandate")
     expect(html).not.toContain("<details open")               // Debug is folded until asked for
   })
   it("shows no debug once it has run out, and nothing set for a bare home", () => {
@@ -382,6 +382,7 @@ describe("Coordination Settings and Debug", () => {
     const bare = both(home())
     expect(bare).toContain("Ask mode: not set")
     expect(bare).toContain("Accept tasks from: Coordinator")
+    expect(bare).not.toContain("End mandate")
   })
   it("posts each save", () => {
     const r = run(home({ agents: set }), { mode: "direct", mHome: " web ", until: "2027-01-01", note: " n ", cats: ["crown"], forSec: 14400 })
@@ -495,7 +496,7 @@ describe("an ended mandate stays on the card, marked (#1264, RT-6.26 step 3)", (
     const html = renderToStaticMarkup(tree)
     expect(html).toContain("homes-mandate--expired")
     expect(html).toContain("expired 2020-01-01")
-    expect(html).toContain("</svg> of ops</span>")
+    expect(html).toContain("👑</span> of ops</span>")
     expect(html).not.toContain(">until 2020-01-01<")             // the record stays as it is
     ;(button(tree, `Remove the mandate of ${h.name}`).props.onClick as () => void)()
     expect(sent).toEqual([{ act: "agents", home: h.name, mandate: null }])

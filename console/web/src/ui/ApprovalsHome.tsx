@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { APPROVAL_LEVELS } from "../trust/signedobj"
-import { LEVEL_NAMES, levelIn, statedText } from "./approvalsState"
+import { LEVEL_NAMES, levelIn, levelShown, statedText } from "./approvalsState"
 import type { Approvals } from "./useApprovals"
 
 const COLUMN = "Signed approvals"
@@ -15,16 +15,23 @@ export function SignPair({ a }: { a: Approvals }) {
   )
 }
 
-/** A home row's "Signed approvals": what the person's agents there state, and old → new where the unsigned
- * pick would change the home's level (RT-6.52 step 1c). */
+const UNKNOWN_TIP = "Unknown here: no agent of yours there states a level"
+
+/** A home row's "Signed approvals": the level in force, grey where it is the default and bold where the home has
+ * its own, "—" where the console does not know it; old → new where the unsigned pick would change it (RT-6.52
+ * step 1c). */
 export function ApprovalsCell({ a, home }: { a: Approvals; home: string }) {
   const to = levelIn(a.draft, home)
   const moves = a.pending && to !== levelIn(a.base, home)
-  const stated = statedText(a.mine, home, a.now)
+  const shown = levelShown(statedText(a.mine, home, a.now), home, a.held, a.base)
+  const text = shown?.text ?? "—"
   return (
     <div className="home-row__cell">
       <span className="home-row__label">{COLUMN}</span>
-      <span className="home-row__value">{moves ? <strong>{stated} → {LEVEL_NAMES[to]}</strong> : stated}</span>
+      {moves
+        ? <span className="home-row__value"><strong>{text} → {LEVEL_NAMES[to]}</strong></span>
+        : <span className={`home-row__value ${shown?.own ? "home-row__value--own" : "home-row__value--default"}`}
+            title={shown ? undefined : UNKNOWN_TIP}>{text}</span>}
     </div>
   )
 }

@@ -7,7 +7,7 @@ import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../t
 import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf } from "./approvalsSign"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
-import { boxState, holding, newerElsewhere, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
+import { boxState, holding, levelShown, newerElsewhere, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
 import { OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
 import { settlesPick, useApprovals, type Approvals } from "./useApprovals"
 
@@ -69,7 +69,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(html).toMatch(/aria-pressed="true">All but routine</)
     expect(html.match(/data-signed="false"/g)).toHaveLength(1)
     expect(html).toContain("until ")
-    expect(html).toContain(">Renew<")
+    expect(html).toContain('aria-label="Renew"')
     const late = box(NOW + 20 * 86400)
     expect(late).toMatch(/aria-pressed="true">All</)
     expect(late).not.toContain("Renew")
@@ -148,7 +148,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(newerElsewhere(saved(), same)).toBe(false)
     expect(newerElsewhere(saved(), later)).toBe(true)
     expect(newerElsewhere(saved(), [agent("shop"), { ...agent("acme"), approvals: { level: "all" } }])).toBe(false)
-    expect(box(NOW, same)).toContain(">Renew<")
+    expect(box(NOW, same)).toContain('aria-label="Renew"')
     const html = box(NOW, later)
     expect(html).toMatch(/aria-pressed="true">All</)
     expect(html).not.toContain("Renew")
@@ -304,5 +304,16 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     vi.mocked(sign).mockRejectedValueOnce(new DOMException("cancelled", "NotAllowedError"))
     await expect(run(api())).rejects.toThrow("cancelled")
     expect(loadApprovals("ann")).toBeNull()
+  })
+})
+
+describe("the level in force in a home's row (#1496)", () => {
+  const base = { def: "most" as const, homes: { shop: "host" as const } }
+  it("takes what agents state, else the record where the home took it, else nothing", () => {
+    expect(levelShown("All", "shop", null, base)).toEqual({ text: "All", own: true })
+    expect(levelShown("—", "shop", { took: ["shop"] }, base)).toEqual({ text: "Host only", own: true })
+    expect(levelShown("—", "acme", { took: ["acme"] }, base)).toEqual({ text: "All but routine", own: false })
+    expect(levelShown("—", "acme", { took: ["shop"] }, base)).toBeNull()
+    expect(levelShown("—", "acme", null, base)).toBeNull()
   })
 })

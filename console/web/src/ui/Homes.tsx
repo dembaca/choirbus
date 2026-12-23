@@ -8,7 +8,7 @@ import { useApprovals } from "./useApprovals"
 import { useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
-import { BotIcon, CrownIcon, PencilIcon, TrashIcon } from "./icons"
+import { BotIcon, Crown, PencilIcon, TrashIcon } from "./icons"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -161,7 +161,7 @@ function AskModeSetting({ h, a, d, set, onAct }: SettingProps) {
 function MandateNow({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
   return (
     <>
-      <span className="homes-setting__now">Accept tasks from: {m ? <>👑 of {mandateText(m)} (<SetBy who={m} />)</> : "Coordinator"}</span>
+      <span className="homes-setting__now">Accept tasks from: {m ? <><Crown /> of {mandateText(m)} (<SetBy who={m} />)</> : "Coordinator"}</span>
       <MandateMark m={m} now={now} />
     </>
   )
@@ -214,7 +214,7 @@ function MandateSetting({ h, a, d, set, onAct, now, homes }: SettingProps & { no
   const { mHome, until, note } = mandateTyped(a, d)
   const mandate = mandateToSave(a, d)
   return (
-    <div className="homes-setting">
+    <div className="homes-setting homes-mandate-setting">
       <MandateNow m={a?.mandate} now={now} />
       <div className="homes-field">
         <TasksSelect h={h} value={mHome.trim()} homes={homes} onPick={(v) => { set({ mHome: v }) }} />
@@ -224,6 +224,10 @@ function MandateSetting({ h, a, d, set, onAct, now, homes }: SettingProps & { no
           value={note} onChange={(e) => { set({ note: e.target.value }) }} />
         <button type="button" disabled={mandate === undefined} aria-label={`Save the mandate of ${h}`}
           onClick={() => { if (mandate !== undefined) onAct({ act: "agents", home: h, mandate }) }}>Save</button>
+        {a?.mandate && (
+          <button type="button" aria-label={`End the mandate of ${h}`}
+            onClick={() => { onAct({ act: "agents", home: h, mandate: null }) }}>End mandate</button>
+        )}
       </div>
     </div>
   )
@@ -274,8 +278,8 @@ export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; ho
       <h3 className="homes-add__title">Coordination Settings</h3>
       <div className="homes-coord">
         <AskModeSetting {...s} />
-        <MandateSetting {...s} now={p.now ?? Date.now()} homes={p.homes ?? NO_TASK_HOMES} />
         {p.signing}
+        <MandateSetting {...s} now={p.now ?? Date.now()} homes={p.homes ?? NO_TASK_HOMES} />
       </div>
     </section>
   )
@@ -527,7 +531,7 @@ function TasksCell(p: CellProps) {
   return (
     <div className="home-row__cell">
       <span className="home-row__label">Tasks from</span>
-      <span className="home-row__value">{m ? <span><CrownIcon label="Coordinator" /> of {m.home}</span> : "Coordinator"}</span>
+      <span className="home-row__value">{m ? <span><Crown /> of {m.home}</span> : "Coordinator"}</span>
       {dated && <span className="home-row__note">until {m.until}</span>}
       <MandateMark m={m} now={p.now} />
       <MandateActs {...p} />

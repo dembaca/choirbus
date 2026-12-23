@@ -6,6 +6,7 @@ import { TrustRefused } from "../api/types"
 import { loads, parse, unb64u } from "../trust/signedobj"
 import type { Operator } from "../api/types"
 import {
+  conditionsSet,
   FOLLOW_DEFAULT, followEnded, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followLook, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
 } from "./TrustFollow"
 
@@ -214,5 +215,14 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     const left = renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-bob": "bob" }} member={[moved]} />)
     expect(left).not.toContain("Accept from bob")
     expect(left).toContain(">new owner<")   // the row still says why it is off
+  })
+})
+
+describe("the follow's folded conditions (#1496)", () => {
+  it("stand open as soon as one differs from a new follow's", () => {
+    expect(conditionsSet({ ...FOLLOW_DEFAULT, on: true })).toBe(false)
+    for (const patch of [{ whose: "any" as const }, { sandboxed: false }, { repo: "github.com/acme/*" }, { hosts: "lt4" }]) {
+      expect(conditionsSet({ ...FOLLOW_DEFAULT, on: true, ...patch })).toBe(true)
+    }
   })
 })

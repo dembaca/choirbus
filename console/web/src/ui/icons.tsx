@@ -91,15 +91,26 @@ export function SpeechBubbleIcon({ size = 14, label = "Thread" }: { size?: numbe
 }
 
 /** A row's actions as marks; decorative, the button carries the name and the tooltip. */
-function RowIcon({ d }: { d: string }) {
+function RowIcon({ d, size = 16 }: { d: string; size?: number }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
       strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={d} />
     </svg>
   )
 }
-/** A bot's face: "Add agent". */
-export const BotIcon = () => <RowIcon d="M12 4v4M5 8h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM9 13v.01M15 13v.01M10 16h4M2 12v3M22 12v3" />
-export const PencilIcon = () => <RowIcon d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />
-export const TrashIcon = () => <RowIcon d="M4 7h16M10 3h4M6 7l1 13h10l1-13M10 11v5M14 11v5" />
+/** A bot's face with a plus: "Add agent". */
+export const BotIcon = () => <RowIcon d="M5 9h9a2.5 2.5 0 0 1 2.5 2.5v6A2.5 2.5 0 0 1 14 20H5a2.5 2.5 0 0 1-2.5-2.5v-6A2.5 2.5 0 0 1 5 9zM9.5 3.3a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4zM9.5 5.7V9M7 13.5v2M12 13.5v2M20 3.5v6M17 6.5h6" />
+export const PencilIcon = () => <RowIcon d="M4 20l1-4L16.5 4.5l3 3L8 19l-4 1zM14.5 6.5l3 3" />
+export const TrashIcon = () => <RowIcon d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v6M14 11v6" />
+/** A passkey's badge. */
+export const KeyIcon = () => <RowIcon size={14} d="M8 11a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM11 12l9-9M16 7l3 3" />
+/** A badge's "Remove", and "Cancel". */
+export const CrossIcon = () => <RowIcon size={12} d="M5 5l14 14M19 5L5 19" />
+export const RenewIcon = () => <RowIcon size={14} d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
+/** An approval class: a pencil where it needs a signature, struck through where it does not. */
+export const SignIcon = ({ signed }: { signed: boolean }) =>
+  <RowIcon d={`M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4${signed ? "" : "M3 3l18 18"}`} />
+
+/** The coordinator of another home, in its row and under "Edit" alike. */
+export const Crown = () => <span role="img" aria-label="Coordinator">👑</span>
