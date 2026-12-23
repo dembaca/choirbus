@@ -25,7 +25,7 @@ from test_planb_piece1 import _record
 from test_planb_piece6 import _att
 from test_planb_piece7 import Carrier, _world
 
-from choirbus import channel, compose, lease, natsbus, permission, requests, server, session_file
+from choirbus import channel, compose, lease, natsbus, permission, requests, server, session_file, stats
 from choirbus.nats_port import NatsPort, NatsPortError
 from choirbus.natsbus import Attestation, NatsSettings, PersonMessage
 
@@ -389,6 +389,7 @@ def real_log(world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Wo
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     session_file.state_dir().mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(permission, "note", _REAL_NOTE)
+    monkeypatch.setattr(stats, "_uid", ME)  # the log's key (identity.settle sets it)
     return world
 
 

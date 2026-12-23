@@ -270,6 +270,7 @@ SECRET_REQUEST = REQUEST | {
 
 @pytest.fixture
 def logged(relay, monkeypatch):
+    monkeypatch.setattr("choirbus.stats._uid", BOT)  # the log's key (identity.settle sets it)
     return relay
 
 
