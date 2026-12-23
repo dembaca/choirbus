@@ -40,10 +40,13 @@ const isNames = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) =
 const isTimes = (v: unknown): boolean =>
   v !== null && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "number")
 
+const isSetting = (v: Partial<SavedApprovals>): boolean => isLevel(v.default) && Array.isArray(v.homes)
+  && v.homes.length <= APPROVAL_HOMES_MAX && v.homes.every(isHome)
+const isDelivery = (v: Partial<SavedApprovals>): boolean =>
+  typeof v.envelope === "string" && isNames(v.took) && isNames(v.failed) && isTimes(v.old)
+
 function isSaved(v: Partial<SavedApprovals> | null): v is SavedApprovals {
-  return v !== null && isLevel(v.default) && Array.isArray(v.homes) && v.homes.length <= APPROVAL_HOMES_MAX
-    && v.homes.every(isHome) && [v.until, v.iat, v.exp].every((x) => typeof x === "number")
-    && typeof v.envelope === "string" && isNames(v.took) && isNames(v.failed) && isTimes(v.old)
+  return v !== null && [v.until, v.iat, v.exp].every((x) => typeof x === "number") && isSetting(v) && isDelivery(v)
 }
 
 export function loadApprovals(anchor: string): SavedApprovals | null {

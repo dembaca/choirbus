@@ -94,12 +94,16 @@ function signNew(props: Signing, level: ApprovalLevel, last: SavedApprovals | nu
 type Wanted = ApprovalLevel | "renew" | "again"
 
 function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Promise<SignResult> | Note | null {
-  if (wanted !== "renew" && wanted !== "again") return signNew(props, wanted, last)
-  if (wanted === "again" && last !== null && nowSec() < last.exp) {
-    return sendAgain({ api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props) })
-  }
-  const level = wanted === "again" ? holding(last, nowSec())?.default ?? "all" : holding(last, nowSec())?.default
+  if (wanted === "again") return startAgain(props, last)
+  if (wanted !== "renew") return signNew(props, wanted, last)
+  const level = holding(last, nowSec())?.default
   return level === undefined ? null : signNew(props, level, last) // null: nothing left to renew
+}
+
+/** "Send again": the last record to the homes that lack it, as it is while it may be sent, after that signed anew. */
+function startAgain(props: Signing, last: SavedApprovals | null): Promise<SignResult> | Note {
+  if (last === null || nowSec() >= last.exp) return signNew(props, holding(last, nowSec())?.default ?? "all", last)
+  return sendAgain({ api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props) })
 }
 
 /** One signing or sending at a time. Read from storage at the click, so a tab that was left open never signs

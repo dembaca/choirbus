@@ -24,6 +24,14 @@ export interface SignResult { saved: SavedApprovals | null; problem: string | nu
 
 const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
 
+/** One send: null where the home took it, else what refused it. */
+async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uint8Array) {
+  try { await send(home, raw); return null } catch (e: unknown) {
+    const state = e instanceof TrustRefused ? e.state : ""
+    return { state, why: failureText(e), login: state === "login_stale" ? (e as TrustRefused).login : null }
+  }
+}
+
 /** Sends `record` to `homes` and notes, home by home, who has it and who does not. A refusal from a home
  * without an agent of theirs is no failure; such a home stays listed only while it runs an earlier record. An
  * old login ends the round: every home not reached yet lacks the record too. */
@@ -31,26 +39,26 @@ async function deliver(api: ConsoleApi, record: SavedApprovals, homes: string[],
   const send = sender(api)
   const raw = new TextEncoder().encode(record.envelope)
   const took = new Set(record.took), failed = new Set(record.failed), old = { ...record.old }
-  let why = "", login: string | null = null
+  let why: string | null = null, login: string | null = null
   for (const [i, home] of homes.entries()) {
-    try {
-      await send(home, raw)
+    const no = await refusalOf(send, home, raw)
+    if (no === null) {
       took.add(home)
       failed.delete(home)
       delete old[home]
-    } catch (e: unknown) {
-      const state = e instanceof TrustRefused ? e.state : ""
-      if (state === "refused" && !required.includes(home)) { failed.delete(home); continue }
+    } else if (no.state === "refused" && !required.includes(home)) {
+      failed.delete(home)
+    } else {
       failed.add(home)
-      why = failureText(e)
-      if (state === "login_stale") {
-        login = (e as TrustRefused).login
+      why = no.why
+      if (no.state === "login_stale") {
+        login = no.login
         for (const rest of homes.slice(i + 1)) if (!took.has(rest)) failed.add(rest)
         break
       }
     }
   }
-  return { record: { ...record, took: [...took], failed: [...failed], old }, problem: why || null, login }
+  return { record: { ...record, took: [...took], failed: [...failed], old }, problem: why, login }
 }
 
 /** A record no home has, none lacks and none failed for is not worth keeping. */
