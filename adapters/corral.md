@@ -50,7 +50,7 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
   `CORRAL_AGENT`, not from what the session is, and the message's "the plugin is missing"
   is wrong for a session that had no relay on purpose (#429). Removing the block stops it;
   the relay notice itself went with plan B piece 14d step 3.
-- **The sandbox gets neither the console's settings nor `CB_NATS_HOMES` and the
+- **The sandbox gets neither the console's settings nor the
   `CB_LOGIN_*` values:** `bus_info` shows no `over_nats`, and the session gets no bus: in
   a sandbox the server registers no bot, and `session_start` refuses (RT-6.18 step 13).
   With the settings, it runs over NATS without a bot (every plan B piece is on from 0.118.0).

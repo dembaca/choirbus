@@ -163,11 +163,20 @@ export interface JoinPendingEntry {
   at: number
 }
 
+/** Where a person ends all their agents' logins (#1378): the Applications page of their Keycloak
+ * account and the agents' client id there, both from the console's own served settings. */
+export interface AgentLogins {
+  page: string
+  client_id: string
+}
+
 /** The waiting logins of the person in the session, and where "Sign in" goes: the console's own
  * login page for devices (`<CB_LOGIN_ISSUER>/device`), null when the console serves no issuer. */
 export interface JoinPending {
   entries: JoinPendingEntry[]
   sign_in: string | null
+  /** Null when the console serves no issuer or no client id; absent before 0.132.0. */
+  agent_logins?: AgentLogins | null
 }
 
 /** One of her own agents that holds a credential now, `GET /v1/my-agents` (#927): the name

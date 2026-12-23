@@ -116,10 +116,10 @@ async def _remember(port: ChatPort, bot_id: str, channel_id: str, post: Post) ->
 
 
 def client_from_env() -> BusClient:
-    """The session's chat port the environment names (CB_NATS_HOMES, CB_NATS_URL, CB_AGENT_HOMES,
+    """The session's chat port the environment names (CB_NATS_URL, CB_AGENT_HOMES,
     CB_AGENT_LOBBY, the login's CB_LOGIN_*): the NATS port (nats_port.py, RT-6.36), wrapped so
     that its posts are kept as the bus's own (#255). Raises BusRuntimeError, with the reason, when
-    the session has no NATS home to run on (CB_NATS_HOMES, the login, CB_NATS_URL), and while the
+    the session has no NATS home to run on (no home, the login, CB_NATS_URL), and while the
     served settings keep the session off the bus (RT-6.48)."""
     from . import hostsettings
 
@@ -142,21 +142,53 @@ def _channel_list(value: str) -> list[str]:
 
 def channel_names_from_env(environ: Mapping[str, str] | None = None) -> ChannelNames:
     """The session's channels as configured: the home (the first CB_AGENT_HOMES entry, else the
-    lobby), the lobby (CB_AGENT_LOBBY, `agents` by default), the project channel (the first
-    entry) and the guests (the others)."""
+    lobby), the lobby (CB_AGENT_LOBBY; none when unset, no name is assumed since 0.132.0, #1326),
+    the project channel (the first entry) and the guests (the others). Without either the home is
+    empty: the session has no channel to run on."""
     from .nats_port import ChannelNames
 
-    lobby = env("CB_AGENT_LOBBY", "agents", environ=environ).strip().lstrip("~").strip() or "agents"
+    lobby = configured_lobby(environ)
     listed = _channel_list(env("CB_AGENT_HOMES", environ=environ))
     project = listed[0] if listed else ""
     return ChannelNames(project or lobby, lobby, project, tuple(listed[1:]))
 
 
-def nats_homes_from_env(environ: Mapping[str, str] | None = None) -> frozenset[str]:
-    """CB_NATS_HOMES: the home channels switched to NATS, comma or space separated
-    (a leading ~ is dropped), lower case; empty when unset."""
-    raw = env("CB_NATS_HOMES", environ=environ)
-    return frozenset(n.lstrip("~").lower() for n in re.split(r"[,\s]+", raw) if n.lstrip("~"))
+def configured_lobby(environ: Mapping[str, str] | None = None) -> str:
+    """CB_AGENT_LOBBY, trimmed of blanks and a leading ~; "" when unset: no lobby (#1326), and ""
+    when it is no channel name of the bus: the session starts without one (lobby_problem)."""
+    return "" if lobby_problem(environ) else _lobby_value(environ)
+
+
+def _lobby_value(environ: Mapping[str, str] | None) -> str:
+    return env("CB_AGENT_LOBBY", environ=environ).strip().lstrip("~").strip()
+
+
+LOBBY_INVALID = ("no lobby: CB_AGENT_LOBBY is not a channel name (lower case a-z, 0-9, _ and -, "
+                 "at most 64), so this session runs with its home and guests alone (#1326)")
+
+
+def lobby_problem(environ: Mapping[str, str] | None = None) -> str:
+    """Why the configured lobby is left out, or "": the setting is named, never its value."""
+    from .natsbus import CHANNEL_RE
+
+    value = _lobby_value(environ)
+    return "" if not value or CHANNEL_RE.fullmatch(value.lower()) else LOBBY_INVALID
+
+
+# Since 0.132.0 (#1326) every home runs over NATS and no list is asked: a CB_NATS_HOMES a host
+# still sets (a console before that release serves it) is read by nothing, and said once.
+NATS_HOMES_IGNORED = ("CB_NATS_HOMES is set, but this release reads it no more: every channel of "
+                      "the session runs over NATS (#1326)")
+_nats_homes_said = False
+
+
+def say_nats_homes_ignored(environ: Mapping[str, str] | None = None) -> None:
+    """One log line when CB_NATS_HOMES is set, at most once per process."""
+    global _nats_homes_said
+    if _nats_homes_said or not env("CB_NATS_HOMES", environ=environ).strip():
+        return
+    _nats_homes_said = True
+    log.info(NATS_HOMES_IGNORED)
 
 
 def session_channels(client: Any) -> list[str]:
@@ -169,15 +201,11 @@ def session_channels(client: Any) -> list[str]:
     return list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n and n.strip()))
 
 
-def all_channels_listed(client: Any, environ: Mapping[str, str] | None = None) -> bool:
-    """A NATS side (compose built a NatsPort) and every channel of the session listed in
-    CB_NATS_HOMES: the session can be on the bus (ADR-032). Only a pre-filter, read from the
-    host's settings: whether it is on the bus takes its NATS login."""
-    if nats_port_of(client) is None:
-        return False
-    listed = nats_homes_from_env(environ)
-    chans = session_channels(client)
-    return bool(chans) and all(c in listed for c in chans)
+def has_nats_side(client: Any) -> bool:
+    """A NATS side (compose built a NatsPort) with a home: the session can be on the bus
+    (ADR-032). Whether it is on the bus takes its NATS login; since 0.132.0 no list of channels
+    is asked (#1326)."""
+    return nats_port_of(client) is not None and bool(session_channels(client))
 
 
 def nats_settings_from_env(home: str, lobby: str = "",
@@ -190,10 +218,8 @@ def nats_settings_from_env(home: str, lobby: str = "",
     CB_PROPS_PREFIX. None
     without a URL; raises ValueError for a URL or prefix that is not allowed.
 
-    The hello asks the login service for a guest or the lobby too only when CB_NATS_HOMES
-    lists it, the opt-in for "this channel runs over NATS" (plan B piece 12, RT-6.22 step 7):
-    only a channel the credential grants brings its plan B switch, which then decides. With
-    CB_NATS_HOMES naming the home alone the hello is the one before piece 12. A guest that is
+    The hello asks the login service for every guest and the lobby too (plan B piece 12,
+    RT-6.22 step 7; since 0.132.0 no CB_NATS_HOMES decides, #1326). A guest that is
     no channel name of the bus, the home or the lobby is not asked for, nor any past
     natsbus.MAX_GUESTS; the login service grants only the channels the directory makes the
     human a member of."""
@@ -205,13 +231,12 @@ def nats_settings_from_env(home: str, lobby: str = "",
     urls = tuple(u for u in re.split(r"[,\s]+", get("CB_NATS_URL")) if u)
     if not urls:
         return None
-    listed = nats_homes_from_env(environ)
     asked = tuple(dict.fromkeys(
         g for g in (n.strip().lstrip("~").lower() for n in guests)
-        if g and g not in (home, lobby) and g in listed and CHANNEL_RE.fullmatch(g)))[:MAX_GUESTS]
+        if g and g not in (home, lobby) and CHANNEL_RE.fullmatch(g)))[:MAX_GUESTS]
     external = _external_urls()
     return NatsSettings(servers=urls, home=home, guests=asked, external=external,
-                        lobby=bool(lobby) and lobby != home and lobby in listed,
+                        lobby=bool(lobby) and lobby != home,
                         lobby_channel=lobby or "lobby",
                         props_prefix=a2a.user_prefix(environ), tls_ca_file=get("CB_NATS_CA_FILE") or None,
                         ws_proxies=nats_proxies((*urls, *external), environ),
@@ -258,29 +283,30 @@ def nats_proxy_info(environ: Mapping[str, str] | None = None) -> list[str]:
 
 
 def _nats_port() -> BusClient:
-    """The session's NATS port, when CB_NATS_HOMES names its home. Without a home, the login
-    (CB_LOGIN_*) or a usable CB_NATS_URL there is no bus to run on and no Mattermost to fall
-    back to (ADR-032): BusRuntimeError with the reason, which bus_info and the start line show;
-    the lease keeps it as why the home has no crown (lease.use_nats)."""
-    homes = nats_homes_from_env()
+    """The session's NATS port. Without a home, the login (CB_LOGIN_*) or a usable CB_NATS_URL
+    there is no bus to run on and no Mattermost to fall back to (ADR-032): BusRuntimeError with
+    the reason, which bus_info and the start line show; the lease keeps it as why the home has no
+    crown (lease.use_nats). Every channel runs over NATS (#1326): no list is asked."""
+    say_nats_homes_ignored()
+    if problem := lobby_problem():
+        log.warning("%s", problem)
     names = channel_names_from_env()
-    if not homes:
-        lease.use_nats("", None)
-        raise BusRuntimeError("CB_NATS_HOMES names no home: set it to the channels of this session, "
-                              "or join a console (/choirbus:join)")
     home = names.work.lower()
-    if home not in homes:
-        log.info("CB_NATS_HOMES names no home of this session (%s)", home)
+    if not home:
         lease.use_nats("", None)
-        lease.left_out(home, homes)
-        raise BusRuntimeError("CB_NATS_HOMES does not name the home of this session")
+        if problem:  # a BusError's text is a literal (test_bus_error.py), so two of them
+            raise BusRuntimeError("the session has no home: the join URL names no ?home=, the console serves "
+                                  "no home, CB_AGENT_HOMES is empty, and CB_AGENT_LOBBY is not a channel "
+                                  "name (lower case a-z, 0-9, _ and -, at most 64) (#1326)")
+        raise BusRuntimeError("the session has no home: the join URL names no ?home=, the console "
+                              "serves no home and no lobby, and CB_AGENT_HOMES is empty (#1326)")
     from . import login
     from .nats_port import DEFAULT_MEMORY, NatsPort
 
     def refuse(why: str) -> None:
         """The home is named but has no NATS side: no crown and no election (RT-6.38 step 6);
         the lease keeps `why`, the log the home. The caller raises the error with its literal text."""
-        log.error("CB_NATS_HOMES names ~%s, but %s: no bus, no crown and no election (RT-6.38)", home, why)
+        log.error("the home ~%s runs over NATS, but %s: no bus, no crown and no election (RT-6.38)", home, why)
         lease.use_nats(home, None, why)
 
     if login.settings_from_env() is None:

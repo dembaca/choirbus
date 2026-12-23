@@ -270,7 +270,7 @@ never reads the file.
 | `CB_CONSOLE_WEB_DIR` | the built browser app (`console/web/dist`) |
 | `CB_CONSOLE_SESSION_SEC` | session lifetime, default 8 h |
 | `CB_CONSOLE_LOGIN_OFF` | **tests and the mock only** (loopback): no login, the operator is a stand-in |
-| `CB_CONSOLE_SERVE_LOGIN_ISSUER`, `…_LOGIN_CLIENT_ID`, `…_NATS_URL`, `…_RECORDS_URL`, `…_RECORD_SIGNERS`, `…_MM_CHAT_URL`, `…_MM_TEAM`, `…_MM_CHANNEL`, `…_MM_PROJECT_CHANNEL`, `…_NATS_HOMES`, `…_MM_BRIDGE_BOT` | what `GET /settings/v1` serves to a person's host, under the host's own names (`CB_LOGIN_ISSUER` … `CB_MM_BRIDGE_BOT`, the keys as `CB_RECORD_SIGNERS`); each optional, unset is left out, none set serves an empty settings object; never the console's own issuer, client or NATS address. Checked at the start: the three web addresses `https://`, the NATS address `tls://`, no user, query or fragment, every key entry a key, no blank, backslash, control, format (a bidi mark, a zero-width space) or lone surrogate character ([RT-6.48](../../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)) |
+| `CB_CONSOLE_SERVE_LOGIN_ISSUER`, `…_LOGIN_CLIENT_ID`, `…_NATS_URL`, `…_RECORDS_URL`, `…_RECORD_SIGNERS`, `…_MM_CHAT_URL`, `…_MM_TEAM`, `…_MM_CHANNEL`, `…_MM_PROJECT_CHANNEL`, `…_NATS_HOMES`, `…_MM_BRIDGE_BOT` | what `GET /settings/v1` serves to a person's host, under the host's own names (`CB_LOGIN_ISSUER` … `CB_MM_BRIDGE_BOT`, the keys as `CB_RECORD_SIGNERS`); each optional, unset is left out, none set serves an empty settings object; never the console's own issuer, client or NATS address. `…_NATS_HOMES` is still in the list only for hosts before 0.132.0, which run a channel over NATS only when it is listed there. Checked at the start: the three web addresses `https://`, the NATS address `tls://`, no user, query or fragment, every key entry a key, no blank, backslash, control, format (a bidi mark, a zero-width space) or lone surrogate character ([RT-6.48](../../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)) |
 | `CB_CONSOLE_TRUSTED_PROXIES` | IPs or CIDRs of the proxies whose `X-Forwarded-For` gives `/settings/v1` a per-client bucket (20 a minute) beside the global 300 a minute; unset: the global bucket alone |
 | `CB_CONSOLE_PIN_TAG`, `CB_CONSOLE_PIN_COMMIT` | the pinned release, `v<x.y.z>` and its 40-hex commit, both or neither |
 | `CB_CONSOLE_PIN_TAG_FILE` | the tag object's bytes (`git cat-file tag v<x.y.z>`), its SSH signature checked once at the start |
@@ -281,7 +281,7 @@ never reads the file.
 `console-settings-fingerprint <console address>` (a console script of this package)
 fetches `/settings/v1` as a host will and prints the six fingerprinted values and their
 fingerprint for the operator's hand-out; the values prove nothing alone until compared
-with the services' own configuration ([the operator guide](../../docs/operator-guide.md#served-settings-and-the-fingerprint-hand-out)).
+with the services' own configuration ([the setup guide](../../docs/operator-guide.md#served-settings-and-the-fingerprint-hand-out)).
 
 `GET /marketplace.json`, beside `/settings/v1` and under the same rate bound (one
 bucket for both), is Claude Code's marketplace built once at the start from the same
@@ -289,7 +289,7 @@ verified pin: one plugin `choirbus`, source `github` with the pin's tag as `ref`
 commit as `sha`, no `version`. A pin not verified, or one before v0.111.0, answers 503
 with a fixed text, never an older pin; without `CB_CONSOLE_MARKETPLACE_REPO` the path
 answers 404 ([RT-6.48](../../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)
-steps 15 to 17; [the operator guide](../../docs/operator-guide.md#serving-claude-codes-marketplace)).
+steps 15 to 17; [the setup guide](../../docs/operator-guide.md#serving-claude-codes-marketplace)).
 
 ## The Keycloak client of the console's own (the lab's part)
 
