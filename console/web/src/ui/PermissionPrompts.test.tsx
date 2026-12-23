@@ -15,9 +15,9 @@ import { placeOfSearch, searchOf } from "../nav"
 import { PasskeyError, sign } from "../trust/passkey"
 import { loads, unb64u, type Json } from "../trust/signedobj"
 import { Drawn, pieces } from "./Drawn"
-import { allowProof, answerPrompt, CHANGED, failedOf, GONE, listIsOld, NOTE, NOTE_HASH, NOTE_SHORT, offerOf, openPrompts, PermissionPrompts,
-  saidOf, shownSaid, whereOf } from "./PermissionPrompts"
+import { allowProof, answerPrompt, CHANGED, NOTE, NOTE_HASH, NOTE_SHORT, offerOf, openPrompts, PermissionPrompts, whereOf } from "./PermissionPrompts"
 import { changedSince, LOCK_MS, ordered, ShiftLock, signatureOf, type Shown } from "./promptGuards"
+import { failedOf, GONE, listIsOld, saidOf, shownSaid } from "./promptSaid"
 
 // RT-6.13 and RT-6.43 step 15, ADR-022's amendment of 2026-12-23 (#1380): the permission prompts on the
 // Asks page, whole, allowed with the passkey or denied; held to tests/vectors/permission-prompt.json.

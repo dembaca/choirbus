@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from "react"
-import { AnswerRefused, type ConsoleApi, type Operator, type PermissionPrompt, type PromptOutcome, type PromptSent } from "../api/types"
+import type { ConsoleApi, Operator, PermissionPrompt, PromptSent } from "../api/types"
 import { since } from "../clock"
-import { PasskeyError } from "../trust/passkey"
 import { unb64u, type Bytes } from "../trust/signedobj"
 import { PROMPT_MAX_BYTES, PROMPT_SALT_BYTES, promptRef, verdictProof } from "../trust/verdict"
 import { holdKeyRepeat } from "./Asks"
 import { HostKeyPick, useHostKey, useSigner, type Picker } from "./AskSign"
 import { Drawn, outsideAscii } from "./Drawn"
 import { changedSince, ordered, ShiftLock, shownFor, signatureOf } from "./promptGuards"
+import { failedOf, GONE, listIsOld, outcomeWord, saidOf, shownSaid, UNCONFIRMED_MS, type Said } from "./promptSaid"
 import "./PermissionPrompts.css"
 
 // The permission prompts on the Asks page (RT-6.13, RT-6.43 step 15; ADR-022's amendment of 2026-12-23,
@@ -28,8 +28,6 @@ export const NOTE = "Line breaks arrive here as spaces. What is sent or run may 
 export const NOTE_SHORT = "Line breaks show as spaces."
 export const NOTE_HASH = "What follows # may still run."
 export const CHANGED = "Changed. Answer at the terminal."
-export const UNCONFIRMED_MS = 10_000
-export const GONE = "No open prompt with this id for you. It may be answered or expired; look at the terminal."
 
 const ID = /^[a-km-z]{5}$/
 const TOOL = /^[A-Za-z0-9_.:-]{1,128}$/
@@ -64,10 +62,6 @@ export function offerOf(p: PermissionPrompt): Offer | null {
   if (salt === null || call === null || description === null) return null
   return signableText(call, description) ? { tool: tool!, salt, call, description } : null
 }
-
-const OUTCOME: Record<PromptOutcome, string> = {
-  allowed: "allowed", denied: "denied", lapsed: "lapsed", terminal: "answered at the terminal" }
-const outcomeWord = (o: PromptOutcome | null): string => (o === null ? "closed" : OUTCOME[o])
 
 function stateWord(p: PermissionPrompt): string {
   return p.state === "closed" ? outcomeWord(p.outcome) : p.state
@@ -104,63 +98,10 @@ export async function answerPrompt(by: Answerer, p: PermissionPrompt, behavior: 
   return by.api.answerPrompt({ ...head, behavior, proof: await allowProof(by, p, o) })
 }
 
-/** What the row says after a click, and whether the buttons may be used again. `waits`: sent, with no word
- * back; `stale`: the row carried a refusal already when this answer went out. */
-export interface Said { text: string; again: boolean; login?: string; waits?: boolean; stale?: boolean }
-
-const HOST_REFUSED = "The host refused the signature."
-
-export function saidOf(sent: PromptSent, behavior: "allow" | "deny"): Said {
-  if (sent.state === "confirmed") return { text: cap(outcomeWord(sent.outcome)), again: false }
-  if (sent.state === "refused") return { text: HOST_REFUSED, again: true }
-  return { text: behavior === "allow" ? "Sent; it applies unless the terminal answered first." : "Sent, not confirmed.",
-           again: false, waits: true }
-}
-
-/** A refusal that reaches the row after "sent" replaces it and gives the buttons back. */
-export function shownSaid(said: Said | null, p: PermissionPrompt): Said | null {
-  const later = said?.waits === true && !said.stale && p.last === "refused"
-  return later ? { text: HOST_REFUSED, again: true } : said
-}
-
-const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
-
-const AT_TERMINAL = "Answer at the terminal."
-const RELOAD = "Not sent. Reload the page."
-const REFUSED: Record<string, Said> = {
-  unknown: { text: GONE, again: false },
-  not_offered: { text: AT_TERMINAL, again: false },
-  agent_gone: { text: `The agent is not reachable. ${AT_TERMINAL}`, again: true },
-  agent_release: { text: AT_TERMINAL, again: false },
-  no_right: { text: `You may not answer in this home. ${AT_TERMINAL}`, again: true },
-  not_operator: { text: `You may not answer here. ${AT_TERMINAL}`, again: false },
-  login_stale: { text: "Your login is too old.", again: true },
-  cross_site: { text: RELOAD, again: true },
-  media_type: { text: RELOAD, again: true },
-  body: { text: RELOAD, again: true },
-  proof: { text: RELOAD, again: true },
-  rate: { text: "Too fast. Wait a moment.", again: true },
-  unavailable: { text: "Not sent. Try again.", again: true },
-}
-const LIST_IS_OLD = ["unknown", "not_offered"]
-
-export function failedOf(error: unknown): Said {
-  if (error instanceof AnswerRefused) {
-    const said = REFUSED[error.state] ?? { text: "Not sent. Try again.", again: true }
-    return error.login === null ? said : { ...said, login: error.login }
-  }
-  if (error instanceof PasskeyError || (error as { name?: string }).name === "NotAllowedError") {
-    return { text: "Not signed. Nothing was sent.", again: true }
-  }
-  // fetch's own failure ("Failed to fetch"): the request may or may not have arrived
-  if (error instanceof TypeError) return { text: "No word from the console. Try again.", again: true }
-  return { text: error instanceof Error ? error.message : String(error), again: true }
-}
-
-/** Whether the list the page holds is behind the server's. */
-export const listIsOld = (error: unknown): boolean => error instanceof AnswerRefused && LIST_IS_OLD.includes(error.state)
-
 export interface Focus { agent: string; id: string }
+
+const namedBy = (focus: Focus | null, p: PermissionPrompt): boolean =>
+  focus !== null && p.id === focus.id && p.agent === focus.agent
 
 /** The list under the Asks page's heading; nothing when there is none. `focus` is the prompt a DM's link
  * names: it only says which row to show, never what is signed. */
@@ -175,8 +116,39 @@ export function PermissionPrompts({ prompts, api, operator = null, onAnswered = 
   onClearFocus?: () => void
   nowMs?: number
 }) {
-  const isFocus = (p: PermissionPrompt) => focus !== null && p.id === focus.id && p.agent === focus.agent
+  const isFocus = (p: PermissionPrompt) => namedBy(focus, p)
   const gone = focus !== null && loaded && !prompts.some(isFocus)
+  const anchor = operator?.anchor ?? ""
+  const { rows, changed, keys, locked, shifted } = useRows(prompts, api, operator, gone)
+  const scrolled = useRef(new Set<string>())
+  if (prompts.length === 0 && !gone) return null
+  return (<>
+    {gone && <Gone onClearFocus={onClearFocus} />}
+    {prompts.length > 0 && (
+      <section className="panel prompts" aria-label="Permission prompts">
+        <ul className="asks__list">
+          {rows.map((p, i) => (
+            <Prompt key={`${p.agent}/${p.id}`} p={p} api={api} anchor={anchor} keys={keys}
+              changed={changed[i]!} locked={locked} onAnswered={onAnswered} onShift={shifted}
+              focused={isFocus(p)} scrolled={scrolled.current} nowMs={nowMs} />
+          ))}
+        </ul>
+      </section>
+    )}
+  </>)
+}
+
+function Gone({ onClearFocus }: { onClearFocus: () => void }) {
+  return (
+    <div className="asks__missing" role="status">
+      <span>{GONE}</span>
+      <button type="button" className="linkish asks__missing-all" onClick={onClearFocus}>Show all asks</button>
+    </div>
+  )
+}
+
+/** The rows in their order, which of them changed their text, the passkey that signs and the lock. */
+function useRows(prompts: readonly PermissionPrompt[], api: ConsoleApi, operator: Operator | null, gone: boolean) {
   const rows = ordered(prompts)
   const shown = shownFor(api)
   const changed = rows.map((p) => changedSince(shown, p))
@@ -185,27 +157,7 @@ export function PermissionPrompts({ prompts, api, operator = null, onAnswered = 
   const keys = useHostKey(signer, rows.some((p, i) => !changed[i] && offerOf(p) !== null))
   const [shifts, setShifts] = useState(0)   // a row's own line came or went
   const locked = useShiftLock(signatureOf(rows, gone, shifts, keys.pick?.keys.length ?? 0, ...changed))
-  const scrolled = useRef(new Set<string>())
-  if (prompts.length === 0 && !gone) return null
-  return (<>
-    {gone && (
-      <div className="asks__missing" role="status">
-        <span>{GONE}</span>
-        <button type="button" className="linkish asks__missing-all" onClick={onClearFocus}>Show all asks</button>
-      </div>
-    )}
-    {prompts.length > 0 && (
-      <section className="panel prompts" aria-label="Permission prompts">
-        <ul className="asks__list">
-          {rows.map((p, i) => (
-            <Prompt key={`${p.agent}/${p.id}`} p={p} api={api} anchor={operator?.anchor ?? ""} keys={keys}
-              changed={changed[i]!} locked={locked} onAnswered={onAnswered} onShift={() => { setShifts((n) => n + 1) }}
-              focused={isFocus(p)} scrolled={scrolled.current} nowMs={nowMs} />
-          ))}
-        </ul>
-      </section>
-    )}
-  </>)
+  return { rows, changed, keys, locked, shifted: () => { setShifts((n) => n + 1) } }
 }
 
 /** True for a second after the list changed (ShiftLock), so no click lands on a row that just moved. */
@@ -326,26 +278,35 @@ function Cut({ p }: { p: PermissionPrompt }) {
   </>)
 }
 
-/** One click at a time on one prompt, and what it came to. Without a confirmation the buttons come back
- * after ten seconds, and the list is read again. */
-function useAnswer({ p, api, anchor, keys, onAnswered, onShift }: RowProps) {
-  const [busy, setBusy] = useState(false)
-  const [kept, setSaid] = useState<Said | null>(null)
-  const said = shownSaid(kept, p)
+/** The status line. A line that came or went moves the rows below; after a click it takes the focus, as
+ * after an ask's answer, the buttons being disabled then. */
+function useStatusLine(kept: Said | null, said: Said | null, onShift: () => void) {
   const status = useRef<HTMLParagraphElement | null>(null)
-  // a line that came or went moves the rows below it
   useEffect(() => {
     if (said !== null) onShift()
   }, [said?.text])
-  // as after an ask's answer: the new line is announced and takes the focus, the buttons being disabled
   useEffect(() => {
     if (kept !== null) status.current?.focus()
   }, [kept?.text])
+  return status
+}
+
+/** Without a confirmation the buttons come back after ten seconds, and the list is read again. */
+function useComeBack(kept: Said | null, setSaid: (said: Said) => void, onAnswered: () => void) {
   useEffect(() => {
     if (kept?.waits !== true || kept.again) return
     const timer = setTimeout(() => { setSaid({ ...kept, again: true }); onAnswered() }, UNCONFIRMED_MS)
     return () => { clearTimeout(timer) }
   }, [kept])
+}
+
+/** One click at a time on one prompt, and what it came to. */
+function useAnswer({ p, api, anchor, keys, onAnswered, onShift }: RowProps) {
+  const [busy, setBusy] = useState(false)
+  const [kept, setSaid] = useState<Said | null>(null)
+  const said = shownSaid(kept, p)
+  const status = useStatusLine(kept, said, onShift)
+  useComeBack(kept, setSaid, onAnswered)
   async function answer(behavior: "allow" | "deny") {
     setBusy(true)
     setSaid(null)
