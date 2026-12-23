@@ -1,18 +1,23 @@
 """The server follows its Claude Code session to a new session id (RT-6.60, ADR-038 point 8 as
-amended on 2026-12-21).
+amended on 2026-12-21 and 2026-12-23).
 
-After `/clear` or an interactive `/resume` Claude Code keeps this MCP server process but gives the
-conversation a new session id, which the server's environment does not learn; after `--continue`
-(or `--resume` without an id) a fresh server may start under the launch's own id while the hooks
-carry the continued one. Either way the hooks would find no endpoint file under their id. Claude
-Code's `mcp_tool` hooks call the hidden tool `rebind` over this server's own stdio connection
-(the proof that the caller is the Claude Code process that started it):
+After `/clear`, an in-session `/resume` or `/branch` Claude Code keeps this MCP server process but
+gives the conversation a new session id, which the server's environment does not learn. Then the
+hooks would find no endpoint file under their id. Claude Code's `mcp_tool` hooks call the hidden
+tool `rebind_session` over this server's own stdio connection (the proof that the caller is the
+Claude Code process that started it):
 
-- after `/clear` or `/resume` (`source` `clear` or `resume`), armed by the old id: the
-  `SessionEnd` hook, which still finds the server, arms it (`arm`, POST /v1/rebind/arm) for one
-  call within ARM_SEC;
-- at every prompt (`source` `prompt`), unarmed, only while the server is not bound: the first
-  prompt's call with the server's own id binds it, and one with another id moves it once.
+- after `/clear` (`source` `clear`, at SessionStart), armed by the old id: the `SessionEnd` hook,
+  which still finds the server, arms it (`arm`, POST /v1/rebind/arm) for one call within ARM_SEC;
+- after `/resume` or `/branch` at the next prompt (`source` `prompt`), armed the same way, but
+  until that prompt: at a resume's SessionStart no hook calls, since a launch with `--resume` or
+  `--continue` has that source too, before the server is connected, and Claude Code would show the
+  hook as failed (#1422);
+- at a prompt unarmed only while the server is not bound: the first prompt's call with the
+  server's own id binds it, and one with another id moves it once. It is the safety net for a
+  server that started under another id than the conversation's (`--continue`).
+
+Every such call uses the arming up, also one that moves nothing (`use_arming`).
 
 The agent's name stays the process's: its kept part (the nonce) is copied to the new id, and the
 old id's file and lock stay, so a later `--resume` of the old conversation gets a name of its own
@@ -21,6 +26,7 @@ while this server runs (RT-6.36)."""
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import time
@@ -34,23 +40,52 @@ log = logging.getLogger(__name__)
 ARM_SEC = 30.0
 ARMED = frozenset({"clear", "resume"})
 PROMPT = "prompt"
+RESUME = "resume"  # SessionEnd's reason for `/resume` and `/branch`: armed until the next prompt
 # Claude Code's session ids are UUIDs; anything else is no id (a hook that substituted nothing).
 _SID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{7,63}")
 
 _armed_until = 0.0
+_armed_resume = False
 _bound = False
 
 
 def reset() -> None:
     """Tests: unarmed and unbound."""
-    global _armed_until, _bound
-    _armed_until, _bound = 0.0, False
+    global _bound
+    _disarm()
+    _bound = False
 
 
-def arm(now: float | None = None) -> None:
-    """The SessionEnd hook saw `/clear` or `/resume` under this server's id: one rebind may follow."""
-    global _armed_until
+def arm(reason: str = "", now: float | None = None) -> float | None:
+    """The SessionEnd hook saw the conversation end under this server's id, for `reason`: one
+    rebind may follow. For a resume until the next prompt (None), which a person may type much
+    later; else within ARM_SEC (returned), also for a hook before 0.132.0, which names no reason.
+    A later arming replaces an earlier one."""
+    global _armed_until, _armed_resume
+    _armed_resume = reason == RESUME
+    if _armed_resume:
+        _armed_until = math.inf
+        return None
     _armed_until = (time.monotonic() if now is None else now) + ARM_SEC
+    return ARM_SEC
+
+
+def _disarm() -> None:
+    global _armed_until, _armed_resume
+    _armed_until, _armed_resume = 0.0, False
+
+
+def use_arming(source: str, client: str) -> str:
+    """A call of Claude Code's hooks uses the arming up, whatever comes of it: a move, a refusal,
+    the server's own id or no id. So one arming never moves the server twice, and none outlives
+    the next prompt. `/clear`'s own call comes before the new conversation's first prompt, so a
+    prompt closes an arming for `/clear` too. What the conversation came from, as `line` and
+    `context` name it: "" at a prompt that follows no resume."""
+    if client != CLAUDE_CODE or source not in ARMED | {PROMPT}:
+        return ""
+    came = source if source in ARMED else RESUME if _armed_resume else ""
+    _disarm()
+    return came
 
 
 def bound() -> bool:
@@ -77,7 +112,7 @@ def check(new: str, source: str, client: str, now: float | None = None) -> str:
     if source in ARMED:
         return "" if (time.monotonic() if now is None else now) <= _armed_until else "not armed"
     if source == PROMPT:
-        return "already bound" if _bound else ""
+        return "already bound" if _bound and not _armed_resume else ""
     return "unknown source"
 
 
@@ -105,7 +140,7 @@ def move(new: str, *, rekey: Callable[[], None] | None = None,
     """Make `new` this server's session id: the kept part of the name copied to it, then the
     environment, then the endpoint file (`rekey`, new first, old gone), the status line's file
     (`status_moved(old path)`) and the start report moved. The caller ran check and taken."""
-    global _bound, _armed_until
+    global _bound
     old_nonce = session_file.keyed_path("nonce")
     old_stage = startstage.path()
     old_status = session_file.keyed_path("status").with_suffix(".json")
@@ -117,14 +152,15 @@ def move(new: str, *, rekey: Callable[[], None] | None = None,
     if status_moved is not None:
         status_moved(old_status)
     _move_file(old_stage, startstage.path())
-    _bound, _armed_until = True, 0.0
+    _disarm()
+    _bound = True
 
 
 def note_bound(*, probe: bool = False) -> None:
     """A call with the server's own id, or a hook API request that found the server under it
     (hookapi): from now on a prompt's call with another id is refused. `probe`: the request was
     another server's start check (hookapi.PROBE_HEADER), which found this one through the
-    workspace's file, so it binds nothing: a `--continue` server stays unbound."""
+    workspace's file, so it binds nothing: a server no hook has found stays unbound."""
     global _bound
     if not probe:
         _bound = True
@@ -141,18 +177,24 @@ def _move_file(old: Path, new: Path) -> None:
         log.info("rebind: %s not moved: %s", old.name, type(exc).__name__)
 
 
-def line(source: str, open_ids: list[str]) -> str:
-    """The fyi line in the HELLO thread: the model may not have posted an IDLE before `/clear`."""
+def line(source: str, open_ids: list[str] | None) -> str:
+    """The fyi line in the HELLO thread: the model may not have posted an IDLE before `/clear`.
+    None: the TASKs could not be read."""
     what = "context cleared" if source == "clear" else "conversation resumed"
+    if open_ids is None:
+        return f"{what} · open TASKs not read"
     return f"{what} · open: {', '.join(open_ids) or '–'}"
 
 
-def context(source: str, hello: str, rows: list[dict[str, object]]) -> str:
-    """The new conversation's context (SessionStart's additionalContext): what it took over."""
+def context(source: str, hello: str, rows: list[dict[str, object]] | None) -> str:
+    """The new conversation's context (the hook's additionalContext): what it took over. `rows`
+    None: the TASKs could not be read (in time)."""
     what = "after /clear" if source == "clear" else "after /resume"
     head = (f"Choirbus (RT-6.60): {what} this conversation keeps the running bus session: your agent "
             f"name, your crown status and your HELLO thread{f' {hello}' if hello else ''}.")
-    if rows:
+    if rows is None:
+        head += " Your open TASKs could not be read; look for them with list_recent."
+    elif rows:
         tasks = "; ".join(f"{r.get('task')} \"{r.get('title', '')}\" ({r.get('state', '')})" for r in rows)
         head += f" Open TASKs assigned to you, each a thread root: {tasks}. Read each with get_thread."
     else:

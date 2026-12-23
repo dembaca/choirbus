@@ -20,7 +20,7 @@ cb_read_hook_input            # drains the payload: its session id, and whether 
 [[ -z "$CB_ENV_ERR" ]] || exit 0   # names that differ or an old one alone (#169): logged, the hook stays out
 # The hook has 5 s (hooks.json); every call to the server fits in 4.
 cb_env_set CB_BUS_DEADLINE MM_BUS_DEADLINE "$(( $(date +%s) + 4 ))"
-cb_wait_rebind || true        # the first prompt after --continue: the server's move to this id (RT-6.60)
+cb_wait_rebind || true        # the first prompt after /resume: the server's move to this id (RT-6.60)
 # /choirbus:join (#772), and /choirbus:me, :status and :roster (RT-6.58): a prompt that is exactly the command is answered here, to the person
 # alone, and blocked: no turn starts, so the status stays as it is.
 typed="$(jq -r '.prompt // "" | gsub("^[[:space:]]+|[[:space:]]+$"; "")' <<<"$CB_HOOK_INPUT" 2>/dev/null)" || typed=""
