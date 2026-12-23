@@ -148,10 +148,13 @@ client and the groups.
    members only, with `groups_unread`. The read goes on in the background for up to 30 s and
    fills a cache that holds 60 s: the owner's view of the home's groups, opened again within
    that minute, has the people (an agent's login reads no group at all: its token's claim
-   grants). The bridge's member sync asks a home only every 15 min, after the cache has expired,
-   so it does not get the people of such a group until the bridge's part of ADR-043, still to
-   come for 0.132.0, asks again soon after a `groups_unread`. The bound today: a member group
-   whose pages read within the 2 s (about 15000 people at 60 ms a page). Leaving a group takes
+   grants). The bridge's member sync asks a home every 15 min, after the cache has expired; after
+   a `groups_unread` it adds the direct members, removes nobody, and asks that home again every
+   10 s, up to 6 times, so a group read within the 30 s reaches the channel from the cache
+   within about 40 s. Still unread after that, the bridge logs `the home's Keycloak groups
+   stayed unread` once and asks every 15 min again, retrying after each `groups_unread`. The
+   bound: a member group whose pages read within the 30 s (50000 people at most, under 0.3 s a
+   page). Leaving a group takes
    effect at the next issue: for an agent after about 19 min, for the open console's reading
    after about 10 to 15 min, on the Manage page after 4.5 min. A group deleted in Keycloak and
    created again with the same path gets the home again: the home names the path, so delete
