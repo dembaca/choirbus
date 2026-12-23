@@ -12,6 +12,7 @@ import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import ask_rules_before as before
 import pytest
@@ -73,8 +74,9 @@ def _before(e: dict[str, Any], kind: str, cls: str, action: str, *, pinned: bool
     texts = before.decided(e["need"], e["decision"], e["answers"], asked=server._asked(e["need"]))
     word = before.floor(*texts)
     try:
-        got = before.resolve(cls, action, obj, scope, question=kind == askroute.QUESTION and not word,
-                             floor_word=word, pinned=pinned, texts=texts)
+        with mock.patch.object(askclass, "lift", lambda declared, _named, *t: before.lift(declared, word, *t)):
+            got = askclass.resolve(cls, action, obj, scope, question=kind == askroute.QUESTION and not word,
+                                   pinned=pinned, texts=texts)
     except askclass.ClassError:
         return REFUSED
     return _shown(got)

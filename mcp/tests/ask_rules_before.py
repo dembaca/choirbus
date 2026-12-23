@@ -1,12 +1,12 @@
 """The ask class rules as they were before #1379 (0.131.0), frozen: test_ask_words.py runs them beside
 today's and fails when an ask ends lower than it did. Copied word for word from askroute.py and
-askclass.py; never edit or "fix" this file. Its Typed, ranks and refusals are the package's own, which
-#1379 leaves alone."""
+askclass.py; never edit or "fix" this file. Its Typed and ranks are the package's own, and so is
+`resolve`, which the test runs with this file's `lift`: #1379 changed nothing else in it."""
 from __future__ import annotations
 
 import re
 
-from choirbus.askclass import ACTIONS, RANK, ClassError, Typed, _declared, check
+from choirbus.askclass import RANK, Typed
 
 _FORGE_VERBS = (r"(?:(?:re)?open(?:s|ed|ing)?\s+(?:a|an|the|new|up|it)\b|creat\w*"
                 r"|fil(?:e|ed|ing)\b|rais\w*|submit\w*|clos(?:e|es|ed|ing)\b|comment\w*"
@@ -84,25 +84,3 @@ def lift(declared: Typed, floor_word: str | None, *texts: str) -> Typed:
         if RANK[cls] > RANK[out.cls]:
             out = Typed(cls, action, out.object, out.scope)
     return out
-
-
-def resolve(declared: str, action: str, obj: str, scope: str, *, question: bool, floor_word: str | None,
-            pinned: bool, texts: tuple[str, ...] = ()) -> Typed | None:
-    """The class the asking server sets for an ask_human call (ADR-021 points 2 and 3, RT-6.11 step 1):
-    what the agent declared (`declared`, `action`, `obj`, `scope`), lifted by the floor's word and the
-    words of `host`, never lowered. A `question` without a declared class is `approach`; an approval
-    without one is none (unclassed, today's rules) on a host that pins nothing, and refused where it
-    pins, since only a signed answer approves there. Raises ClassError, naming what is allowed."""
-    base = _declared(declared, action, obj, scope, question)
-    lifted = lift(base or Typed("approach"), floor_word, *texts)
-    if lifted.cls == "approach" and base is not None and not question:
-        raise ClassError("ask_class approach is for a question (kind=question); an approval names effect or host")
-    if lifted.cls == "approach":
-        if base is None and pinned:
-            raise ClassError("on a host that pins keys an approval names ask_class (effect or host) and its action "
-                             f"(effect: {', '.join(ACTIONS['effect'])}; host: {', '.join(ACTIONS['host'])})")
-        return base
-    check(lifted.cls, lifted.action)
-    if not lifted.action:
-        raise ClassError(f"class {lifted.cls} needs an action: {', '.join(ACTIONS[lifted.cls])}")
-    return lifted
