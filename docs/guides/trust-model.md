@@ -88,8 +88,9 @@ not.
   ([the owner's key at the host](../arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
 - A *host* ask needs a fresh passkey tap each time. An *effect* ask needs one tap every 8 hours, then a click.
   Questions and a plain no still need no signature.
-- On a pinned host, a chat message can no longer answer your coding tool's permission prompts. On a host that is not
-  pinned, the responsible human can answer Claude Code's prompts by Mattermost direct message
+- On a pinned host, a yes in the chat no longer allows your coding tool's permission prompt: you allow it at the
+  terminal. A no by Mattermost direct message still denies it. On a host that is not pinned, the responsible human can
+  answer Claude Code's prompts with yes or no by direct message
   ([permission prompts](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
 
 ## What you still have to trust
