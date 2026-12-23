@@ -3646,6 +3646,25 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     return out
 
 
+async def _forwarded_card(client: ChatPort, uid: str, question: str, title: str,
+                          note: str) -> tuple[str, str, str]:
+    """RT-6.25 step 6, #1357: the forwarded ask's context, recommendation and decision: the
+    question's own, with `note` (why the human is asked) before its context. Mentions are turned
+    plain again. A decision the floor or the host words would lift to an approval is left out
+    (ask_human never sends one to the 👑, but the lists may have grown since). When all of it no
+    longer fits the full card (_card_too_long), the context goes, then everything but the note."""
+    kept = asks.card(uid, question)
+    context, rec, dec = [(await _unmention(client, kept[k]))[0]
+                         for k in ("context", "recommendation", "decision")]
+    if askclass.lift(askclass.Typed("approach"), askroute.floor(dec), dec).cls != "approach":
+        dec = ""
+    answers = asks.answers_of(uid, question)
+    for parts in ((f"{note}\n\n{context}".strip(), rec, dec), (note, rec, dec)):
+        if not _card_too_long(title, *parts, f"ask {question}", answers):
+            return parts
+    return note, "", ""
+
+
 async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> str:
     """RT-6.25 step 6: the 👑 left the question unanswered: ask the human
     once, linked both ways; close the question (✅) and tell the agent. The
@@ -3654,11 +3673,13 @@ async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> st
     me = await identity.self_me(client)
     title = asks.titles(me.id).get(question) or "A question for the coordinator"
     wait = askroute.wait_sec() // 60
+    context, recommendation, decision = await _forwarded_card(
+        client, me.id, question, title,
+        f"Asked the {CROWN} {coord} first (ask mode coordinator): no answer within {wait} min. "
+        "The question has it in full.")
     out = await _post_ask(
-        client, me, to=human, head=title, need=title,
-        context=(f"Asked the {CROWN} {coord} first (ask mode coordinator): no answer within "
-                 f"{wait} min. The question has it in full."),
-        recommendation="", decision="", where=f"ask {question}",
+        client, me, to=human, head=title, need=title, context=context,
+        recommendation=recommendation, decision=decision, where=f"ask {question}",
         blocking=asks.questions(me.id).get(question, "").endswith(" 1"),
         # #1352: only a question goes to a 👑, so it stays one for the human: class approach,
         # which takes no signature, with its alternatives.
