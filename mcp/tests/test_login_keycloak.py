@@ -4,7 +4,9 @@ sets it), and with it, no docker or a container that does not start is a failure
 
 Image pinned exactly, realm from tests/keycloak/realm.json (public client `agent-bus`, the device
 grant and, since ADR-040, the authorization code to a loopback redirect (PKCE optional at the client,
-the host always sends S256), consent required, audience and group mappers; users alice and mallory; device code
+the host always sends S256), consent required, audience and group mappers; users alice and mallory, and nora without the realm
+role offline_access (imported users get no default roles); client `agent-bus-noroles` without the
+`roles` scope (#1317); device code
 lifespan 10 s). Run: `uv run --directory mcp pytest -q -m keycloak`.
 """
 
@@ -34,7 +36,7 @@ pytestmark = pytest.mark.keycloak
 
 IMAGE = "quay.io/keycloak/keycloak:26.4.2"
 REALM = Path(__file__).parent / "keycloak" / "realm.json"
-PASSWORDS = {"alice": "alice-test-pw", "mallory": "mallory-test-pw"}
+PASSWORDS = {"alice": "alice-test-pw", "mallory": "mallory-test-pw", "nora": "nora-test-pw"}
 CLIENT = "agent-bus"
 
 
@@ -411,11 +413,11 @@ def _sid(token: str) -> str:
 SSO = "agent-bus-sso"
 
 
-async def _refresh(issuer: str, token: str) -> httpx.Response:
+async def _refresh(issuer: str, token: str, client_id: str = SSO) -> httpx.Response:
     async with httpx.AsyncClient() as client:
         meta = (await client.get(f"{issuer}/.well-known/openid-configuration")).json()
         return await client.post(meta["token_endpoint"], data={
-            "grant_type": "refresh_token", "refresh_token": token, "client_id": SSO})
+            "grant_type": "refresh_token", "refresh_token": token, "client_id": client_id})
 
 
 async def _two_stores_one_browser(issuer: str, tmp_path: Path, http: httpx.AsyncClient
@@ -713,3 +715,165 @@ async def test_the_device_login_stays_without_pkce(issuer):
         resp = await client.post(f"{issuer}/protocol/openid-connect/auth/device",
                                  data={"client_id": CLIENT, "scope": "openid offline_access"})
     assert resp.status_code == 200 and resp.json()["device_code"], resp.text
+
+
+# #1317: what the revocation of a refused token ends. Each approver's browser is signed in to the
+# realm first (the console's sign-in, the standard flow's client): only then do the device approvals
+# in it join one Keycloak session. A second browser, signed in too, is the contrast.
+
+LOOPBACK = "http://127.0.0.1:49152/callback"
+
+
+async def _signed_in_browser(issuer: str, http: httpx.AsyncClient, user: str, *, keep: bool = False
+                             ) -> tuple[_Browser, str]:
+    """A browser signed in to the realm as `user` (the console's sign-in, as in
+    `_two_stores_one_browser`), and with `keep` the refresh token of an online sign-in of the same
+    client in that browser session (no offline_access asked), else ""."""
+    browser = _Browser(http)
+    await _sign_in(browser, _authorize_url(issuer, LOOPBACK, _pkce()[1], "console", SSO), LOOPBACK, user)
+    if not keep:
+        return browser, ""
+    verifier, challenge = _pkce()
+    url = _authorize_url(issuer, LOOPBACK, challenge, "online", SSO).replace("+offline_access", "")
+    back, _ = await _sign_in(browser, url, LOOPBACK, user)
+    resp = await _exchange(issuer, _code_of(back), LOOPBACK, verifier, client=SSO)
+    assert resp.status_code == 200, resp.text
+    return browser, resp.json()["refresh_token"]
+
+
+async def _own_logins(issuer: str, browser: _Browser, user: str, client: str, n: int = 2) -> list[str]:
+    """`n` good logins of `user`'s own agents, approved in `browser`: their refresh tokens."""
+    tokens = []
+    for _ in range(n):
+        store = keystore.Ephemeral()
+        await make(issuer, store, user, Human(user, browser=browser), client=client).access_token()
+        token = stored(store, issuer, human=user, client=client)
+        assert token
+        tokens.append(token)
+    return tokens
+
+
+async def _codes(issuer: str, tokens: list[str], client: str) -> list[int]:
+    return [(await _refresh(issuer, t, client)).status_code for t in tokens]
+
+
+@pytest.mark.parametrize("client", [CLIENT, SSO])
+async def test_a_wrong_human_revocation_ends_the_approvers_other_logins_of_the_browser_session(issuer, client):
+    """#1317 case a: alice approves, in her signed-in browser, a login that waits for mallory
+    (`WrongHuman`). Its revocation ends alice's own logins of that browser session; that of her
+    other browser keeps refreshing."""
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, _ = await _signed_in_browser(issuer, http, "alice")
+        mine = await _own_logins(issuer, browser, "alice", client)
+        other, _ = await _signed_in_browser(issuer, http, "alice")
+        elsewhere = await _own_logins(issuer, other, "alice", client, 1)
+        rec = Recorder()
+        lg = make(issuer, keystore.Ephemeral(), "mallory", Human("alice", browser=browser), client=client,
+                  http=httpx.AsyncClient(transport=rec))
+        with pytest.raises(login.WrongHuman):
+            await lg.access_token()
+    assert len(rec.revoked) == 1
+    assert {_sid(t) for t in mine} == {_sid(rec.revoked[0])} != {_sid(elsewhere[0])}
+    assert await _codes(issuer, mine, client) == [400, 400]
+    assert await _codes(issuer, elsewhere, client) == [200]
+
+
+async def test_an_approver_without_the_role_gets_no_token_so_nothing_is_revoked(issuer):
+    """#1317 case b, a person without the realm role: Keycloak itself issues no offline token to nora
+    (`not_allowed`), so the host gets nothing to refuse or revoke (`NoRole` is never reached), and her
+    sign-ins of the client in that browser session and in another one keep refreshing."""
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, console = await _signed_in_browser(issuer, http, "nora", keep=True)
+        _, other_console = await _signed_in_browser(issuer, http, "nora", keep=True)
+        rec = Recorder()
+        lg = make(issuer, keystore.Ephemeral(), "nora", Human("nora", browser=browser), client=SSO,
+                  http=httpx.AsyncClient(transport=rec))
+        with pytest.raises(login.LoginError, match="not_allowed") as refused:
+            await lg.access_token()
+    assert not isinstance(refused.value, login.NoRole)
+    assert rec.revoked == []
+    assert await _codes(issuer, [console, other_console], SSO) == [200, 200]
+
+
+# A client whose tokens carry no realm roles (no `roles` scope): every token of it is refused with
+# `NoRole`, so a person has no good login of it; what its revocation can reach is their logins of
+# other clients in the same browser session.
+NOROLES = "agent-bus-noroles"
+
+
+async def test_a_no_role_revocation_leaves_the_approvers_logins_of_another_client_in_the_browser_session(issuer):
+    """#1317 case b, a token without the realm role: alice approves, in her signed-in browser, a login
+    of a client without the `roles` scope (`NoRole`). Its revocation is sent, in the same Keycloak
+    session as her own logins of `agent-bus-sso`, which keep refreshing, as does that of her other browser."""
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, _ = await _signed_in_browser(issuer, http, "alice")
+        mine = await _own_logins(issuer, browser, "alice", SSO)
+        other, _ = await _signed_in_browser(issuer, http, "alice")
+        elsewhere = await _own_logins(issuer, other, "alice", SSO, 1)
+        rec = Recorder()
+        lg = make(issuer, keystore.Ephemeral(), "alice", Human("alice", browser=browser), client=NOROLES,
+                  http=httpx.AsyncClient(transport=rec))
+        with pytest.raises(login.NoRole):
+            await lg.access_token()
+    assert len(rec.revoked) == 1
+    assert {_sid(t) for t in mine} == {_sid(rec.revoked[0])} != {_sid(elsewhere[0])}
+    assert await _codes(issuer, mine + elsewhere, SSO) == [200, 200, 200]
+    assert (await _refresh(issuer, rec.revoked[0], NOROLES)).status_code == 400
+
+
+@pytest.mark.parametrize("after", ["held", "rotated"])
+async def test_a_dialog_code_while_a_login_is_held_is_refused_and_revokes_nothing(issuer, tmp_path, monkeypatch,
+                                                                                  after):
+    """#1317 case c: the dialog's sign-in (`take_code`), in the same signed-in browser, while the
+    login holds a token or after a rotate: refused, and nothing is revoked, so alice's other logins
+    of that browser session, and of another one, keep refreshing."""
+    monkeypatch.setenv("CORRAL_SANDBOX", "1")
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, _ = await _signed_in_browser(issuer, http, "alice")
+        rec = Recorder()
+        first = make(issuer, keystore.HostFile(tmp_path / "one"), "alice", Human("alice", browser=browser),
+                     nkey="host", client=SSO, http=httpx.AsyncClient(transport=rec))
+        await first.access_token()
+        mine = await _own_logins(issuer, browser, "alice", SSO)
+        other, _ = await _signed_in_browser(issuer, http, "alice")
+        elsewhere = await _own_logins(issuer, other, "alice", SSO, 1)
+        if after == "rotated":
+            assert await first.rotate() == login.ROTATED
+            while first._rotate_tasks:
+                await asyncio.gather(*first._rotate_tasks, return_exceptions=True)
+        verifier, challenge = _pkce()
+        back, _ = await _sign_in(browser, _authorize_url(issuer, LOOPBACK, challenge, "dialog", SSO), LOOPBACK,
+                                 "alice")
+        with pytest.raises(login.LoginError) as refused:
+            await first.take_code(_code_of(back), LOOPBACK, verifier)
+    assert str(refused.value) == (login.ROTATED_RESTART if after == "rotated" else "already signed in")
+    assert rec.revoked == []
+    assert len({_sid(t) for t in mine}) == 1
+    assert await _codes(issuer, mine + elsewhere, SSO) == [200, 200, 200]
+
+
+async def test_the_lifetimes_a_refused_token_would_have_if_only_dropped(issuer):
+    """#1317: a refused refresh token is an offline one with no `exp`, so it lasts as long as its
+    offline session: the realm's idle timeout (30 days here, no maximum); its access token 300 s."""
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, _ = await _signed_in_browser(issuer, http, "alice")
+        rec = Recorder()
+        lg = make(issuer, keystore.Ephemeral(), "mallory", Human("alice", browser=browser), client=SSO,
+                  http=httpx.AsyncClient(transport=rec))
+        with pytest.raises(login.WrongHuman):
+            await lg.access_token()
+        base = issuer.rsplit("/realms/", 1)[0]
+        admin = (await http.post(f"{base}/realms/master/protocol/openid-connect/token", data={
+            "grant_type": "password", "client_id": "admin-cli", "username": "admin",
+            "password": "admin-test-only"})).json()["access_token"]
+        realm = (await http.get(f"{base}/admin/realms/bus", headers={"Authorization": f"Bearer {admin}"})).json()
+    claims = login.payload_of(rec.revoked[0])
+    print(f"#1317 lifetimes: refresh typ={claims.get('typ')} exp={claims.get('exp')} "
+          f"offlineSessionIdleTimeout={realm.get('offlineSessionIdleTimeout')} "
+          f"offlineSessionMaxLifespanEnabled={realm.get('offlineSessionMaxLifespanEnabled')} "
+          f"offlineSessionMaxLifespan={realm.get('offlineSessionMaxLifespan')} "
+          f"accessTokenLifespan={realm.get('accessTokenLifespan')}", flush=True)
+    assert claims.get("typ") == "Offline" and "exp" not in claims
+    assert realm["offlineSessionIdleTimeout"] == 30 * 24 * 3600
+    assert realm["offlineSessionMaxLifespanEnabled"] is False
+    assert realm["accessTokenLifespan"] == 300
