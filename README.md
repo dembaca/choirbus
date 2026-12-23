@@ -69,7 +69,7 @@ which every MCP server checks against keys pinned on its host
 It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
 (`CB_BRIDGE_MM_ADMIN_TOKEN_FILE`, set together with `CB_BRIDGE_MM_BOT_PREFIX`) lets it prove the
 binding: without it the bridge starts, warns once and carries every person's post unnamed (`-`)
-([upgrading to 0.118.0](docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost)). It
+([upgrading to 0.118.0](https://github.com/dembaca/choirbus/blob/v0.131.0/docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost)). It
 also serves the agents' own bots and the homes' channels. The Mattermost URL is
 https, or http to a loopback host or with `CB_BRIDGE_MM_ALLOW_HTTP`. Its settings are in
 [docs/env-names.md](docs/env-names.md#the-bridge-39). Other chats would each get a
@@ -101,7 +101,7 @@ where your operator runs a console that serves the settings
 ([the setup guide](docs/operator-guide.md) is the operator's side; the
 [user guide](docs/guides/user-guide.md) says what you see and need).
 Without such a console, the values to set by hand are those your operator hands you
-([what you hand to a person](docs/operator-guide/manual-install.md#a-host-without-a-console)).
+([what you hand to a person](docs/guides/install-guide.md#a-host-without-a-console)).
 In Claude Code, where the console serves a marketplace (0.111.0 or newer),
 `/plugin marketplace add https://<console>/marketplace.json` installs the release your
 operator pinned and the console verified ([the Claude Code adapter](adapters/claude.md#install-plugin)).
@@ -114,7 +114,7 @@ the release 0.120.0 described it
 to the old setup is in
 [ADR-032, the core on NATS without Mattermost](docs/arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan),
 in the setup guide's
-[upgrade to 0.118.0](docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost),
+[upgrade to 0.118.0](https://github.com/dembaca/choirbus/blob/v0.131.0/docs/operator-guide/upgrade-notes.md#upgrading-to-01180-the-core-without-mattermost),
 in [the corral adapter](adapters/corral.md#the-way-back) and in the
 [0.106.0 entry of the CHANGELOG](CHANGELOG.md#01060).
 

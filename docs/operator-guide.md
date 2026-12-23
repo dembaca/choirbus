@@ -1,6 +1,6 @@
 # Setup guide
 
-How to use an installation: the [user guide](guides/user-guide.md), the [operator guide](guides/operator-guide.md) (the console role), the [admin guide](guides/admin-guide.md) and [who an agent listens to](guides/trust-model.md).
+How to install and upgrade: the [install guide](guides/install-guide.md) and the [upgrading guide](guides/upgrading-guide.md). How to use an installation: the [user guide](guides/user-guide.md), the [operator guide](guides/operator-guide.md) (the console role), the [admin guide](guides/admin-guide.md) and [who an agent listens to](guides/trust-model.md).
 
 How to run the central services of a Choirbus installation with the Helm chart, as
 recipes: each says what it is for, the steps, and how to check the result. A person who
@@ -8,10 +8,10 @@ wants an agent on the bus does none of this; their side is [joining the bus](joi
 
 What the parts do is described once, in the architecture docs ([docs/arc42](arc42/)), and
 linked from here. Every setting is listed with its component in
-[docs/env-names.md](env-names.md). Two appendices hold what most installations no longer
-need: [installing without the chart](operator-guide/manual-install.md) and
-[notes for updates from older releases](operator-guide/upgrade-notes.md). The repository
-owner's release setup is in [releasing](releasing.md).
+[docs/env-names.md](env-names.md). Installing without the chart is in the
+[install guide](guides/install-guide.md), updating from older releases in the
+[upgrading guide](guides/upgrading-guide.md). The repository owner's release setup is in
+[releasing](releasing.md).
 
 Example names are made up: `chat.example.test` (Mattermost), `auth.example.test`
 (Keycloak), `nats.example.test`, `console.example.test` (also the bridge's records, under
@@ -38,7 +38,7 @@ Helm release `choirbus` in the namespace `choirbus`.
   so a skew between them shortens or lengthens the wait by as much. Keep it well under a second
   (NTP keeps it in milliseconds): a clock behind takes away the room the 10 s leave for a slow
   line, one ahead delays the posts after a reconnect
-  ([keep the clocks in step](operator-guide/upgrade-notes.md#upgrading-to-01320-the-lobby-is-set-not-assumed)).
+  ([keep the clocks in step](guides/upgrading-guide.md#upgrading-to-01320-the-lobby-is-set-not-assumed)).
 
 What runs, each as exactly one instance:
 
@@ -283,7 +283,7 @@ running from a release you checked.
    | `nats.keys.serviceUser`, `.jsUser`, `.issuer`, `.xkey` (`.metricsUser`) | the public keys |
    | `nats.tls.secretName` | NATS's certificate; it names `<release>-nats` (the services' address) and the name agents use |
    | `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false` |
-   | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222 (`nats.expose.port` sets another, e.g. 443 for agents behind a firewall that lets only 443 out; the pod and the network policies stay on 4222, and `console.serve.natsUrl` names that port), never an HTTP Ingress (behind an HTTPS gateway instead: `nats.websocket`, [NATS behind an HTTPS gateway](#nats-behind-an-https-gateway-websocket)). The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](operator-guide/manual-install.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys), *Before NATS faces the internet*) |
+   | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222 (`nats.expose.port` sets another, e.g. 443 for agents behind a firewall that lets only 443 out; the pod and the network policies stay on 4222, and `console.serve.natsUrl` names that port), never an HTTP Ingress (behind an HTTPS gateway instead: `nats.websocket`, [NATS behind an HTTPS gateway](#nats-behind-an-https-gateway-websocket)). The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](guides/install-guide.md#before-nats-faces-the-internet)) |
    | `auth.natsUrl` | defaults to the bundled server; the account is `BUS` |
    | `auth.keycloak.issuer`, `.jwksUrl` (`…/protocol/openid-connect/certs`), `.clientId` | the realm and the bus's client |
    | `auth.memberGroup` and the other groups | *Prepare Keycloak*, step 4 |
@@ -587,7 +587,7 @@ disabled), and `authd dir show` no longer lists them.
 1. **Read the CHANGELOG** from your release to the new one. Each `Needs:` line says what must
    be in place first
    ([RT-6.30](arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)); a
-   release with steps of its own has a section in [the upgrade notes](operator-guide/upgrade-notes.md).
+   release with steps of its own has a section in [the upgrading guide](guides/upgrading-guide.md).
 2. **Check the release** as in *Install with the chart*, step 1.
 3. **`helm upgrade choirbus oci://ghcr.io/dembaca/charts/choirbus --version <new> -n choirbus
    -f values.yaml`.** It replaces images and settings together, and keeps the order the
@@ -1091,7 +1091,7 @@ console:
 ### A NATS of your own
 
 `nats.bundled: false` renders no NATS. The server must be **dedicated to the bus**, set up as
-[the appendix](operator-guide/manual-install.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys)
+[the install guide](guides/install-guide.md#nats-jetstream-tls-the-auth-callout-and-the-static-keys)
 says, from [`nats-server.example.conf`](../services/auth/nats-server.example.conf); NATS's
 operator and JWT mode is not supported. The NATS resources and every credential's rights are
 listed in [Section 8.3](arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).

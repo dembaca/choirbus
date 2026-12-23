@@ -20,7 +20,9 @@
 // base64 in parts of at most 700 KiB. The piece serves what the MCP side's
 // files.kind decides: an image's preview when it has one, else the original
 // png/jpeg/gif/webp up to 5 MB; a text file's first 80 KB (files.TEXT_MAX*4);
-// anything else metadata only, no bytes.
+// a PDF or an Office file (OOXML) up to 8 MB, only when the get asks for it
+// with "document": true (documents.go), which goes past the scaffold's workers
+// and has a longer deadline of its own; anything else metadata only, no bytes.
 //
 // Both ops check the agent's announced membership of the channel
 // (presence.MemberFresh, RT-6.37), and answer in the same words — before any read, so the answer
@@ -503,90 +505,131 @@ func (h *Handler) check(p payload) (data []byte, name string, err error) {
 // with the agent's own bot — the post's channel must be that same channel,
 // or the answer is the membership's own words, telling nothing about files
 // of channels the agent may not read (the review of #286) — and the metadata
-// and the bytes answered in parts.
+// and the bytes answered in parts. A get that asks for a document's bytes
+// passes the same checks; only its deadline and what it serves differ.
 func (h *Handler) get(ctx context.Context, agent string, p payload) ([]requests.Reply, error) {
 	// The sweep of the open transfers runs on both ops' entries, so no
 	// ticker is needed.
 	h.dropStale()
-	// The checks first, before any read: a channel that is not the agent's
-	// is refused.
-	if h.Presence == nil || !h.Presence.MemberFresh(p.Channel, agent) {
-		return nil, errNotChannel
+	if err := h.mayGet(agent, p.Channel); err != nil {
+		return nil, err
 	}
-	if h.Bots == nil {
-		return nil, errors.New("the bridge has no bots for the agents; a file read needs the agent's own")
-	}
-	if h.People == nil || !h.People.CaughtUp() {
-		return nil, errors.New("the bridge's account records are not read yet; ask again")
-	}
-	ctx, cancel := context.WithTimeout(ctx, h.requestDeadline())
+	ctx, cancel := context.WithTimeout(ctx, h.getDeadline(p.Document))
 	defer cancel()
 	bot, err := h.Bots.Client(ctx, agent, p.Channel)
 	if err != nil {
 		return nil, fmt.Errorf("the agent's bot: %w", err)
 	}
-	cid, err := h.channelID(ctx, bot, p.Channel)
+	info, post, err := h.attached(ctx, bot, p)
 	if err != nil {
 		return nil, err
 	}
-	// The info and its post are read with the agent's own bot, whose access
-	// is the file's gate.
-	info, err := bot.FileInfo(ctx, p.ID)
-	if err != nil {
-		return nil, fmt.Errorf("the file %s: %w", p.ID, err)
-	}
-	if info.PostID == "" {
-		return nil, errors.New("the file is attached to no post: its channel cannot be checked")
-	}
-	post, err := bot.PostByID(ctx, info.PostID)
-	if err != nil {
-		return nil, fmt.Errorf("the file's post: %w", err)
-	}
-	if post.ChannelID != cid {
-		// A file of another channel: refused in the membership's own words,
-		// telling nothing about that channel.
-		return nil, errNotChannel
-	}
-	fid := info.ID
-	if fid == "" {
-		fid = p.ID
-	}
 	username, anchor, rec, isBot := h.person(ctx, bot, info.UserID)
 	kind := kindOf(info)
-	var data []byte
-	switch kind {
-	case "image":
-		// Mirroring the MCP side's fetch: a preview whenever there is one,
-		// else the original in a format shown as a picture, up to 5 MB —
-		// anything else the reader notes from the metadata alone. The read
-		// takes one byte more than the limit, so an image past it (a preview
-		// can be) is served as no bytes — the metadata alone, never a
-		// truncated picture that reads as a good one (round 2 of the
-		// review of #286).
-		if imageFormat(info) != "" && (info.HasPreviewImage || info.Size <= ImageMax) {
-			raw, rerr := bot.FileBytes(ctx, fid, info.HasPreviewImage, ImageMax+1)
-			if rerr != nil {
-				return nil, fmt.Errorf("the file's bytes: %w", rerr)
-			}
-			if int64(len(raw)) <= ImageMax {
-				data = raw
-			}
-		}
-	case "text":
-		// The read takes the 80 KB served and no more: the rest of a long
-		// text file is never buffered (the review of #286).
-		if data, err = bot.FileBytes(ctx, fid, false, textBytes); err != nil {
-			return nil, fmt.Errorf("the file's bytes: %w", err)
-		}
+	data, err := h.bytesOf(ctx, bot, info, p.Document)
+	if err != nil {
+		return nil, fmt.Errorf("the file's bytes: %w", err)
 	}
 	sum := sha256.Sum256(data)
-	meta := metadata{V: 1, ID: fid, Name: info.Name, Extension: strings.ToLower(info.Extension),
+	meta := metadata{V: 1, ID: info.ID, Name: info.Name, Extension: strings.ToLower(info.Extension),
 		Size: info.Size, MimeType: info.MimeType, Width: info.Width, Height: info.Height,
 		PostID: info.PostID, Channel: p.Channel, ChannelID: post.ChannelID,
 		Author: info.UserID, AuthorName: username, Anchor: anchor, Account: rec,
 		Bot: isBot, Kind: kind, Length: len(data),
 		SHA256: hex.EncodeToString(sum[:]), Preview: info.HasPreviewImage}
 	return h.parts(meta, data)
+}
+
+// mayGet is the checks before any read: a channel that is not the agent's is
+// refused, and nothing is read without the agents' bots and the account records.
+func (h *Handler) mayGet(agent, channel string) error {
+	if h.Presence == nil || !h.Presence.MemberFresh(channel, agent) {
+		return errNotChannel
+	}
+	if h.Bots == nil {
+		return errors.New("the bridge has no bots for the agents; a file read needs the agent's own")
+	}
+	if h.People == nil || !h.People.CaughtUp() {
+		return errors.New("the bridge's account records are not read yet; ask again")
+	}
+	return nil
+}
+
+// getDeadline is one get's deadline: a document's bytes take longer than the
+// checks, an image or a text file keep the short one.
+func (h *Handler) getDeadline(document bool) time.Duration {
+	if document {
+		return DocumentDeadline
+	}
+	return h.requestDeadline()
+}
+
+// attached reads the file's info and its post with the agent's own bot, whose
+// access is the file's gate, and refuses a file of no post or of another
+// channel before any of its bytes is read.
+func (h *Handler) attached(ctx context.Context, bot *mm.Client, p payload) (mm.FileInfo, mm.Post, error) {
+	cid, err := h.channelID(ctx, bot, p.Channel)
+	if err != nil {
+		return mm.FileInfo{}, mm.Post{}, err
+	}
+	info, err := bot.FileInfo(ctx, p.ID)
+	if err != nil {
+		return info, mm.Post{}, fmt.Errorf("the file %s: %w", p.ID, err)
+	}
+	if info.PostID == "" {
+		return info, mm.Post{}, errors.New("the file is attached to no post: its channel cannot be checked")
+	}
+	post, err := bot.PostByID(ctx, info.PostID)
+	if err != nil {
+		return info, post, fmt.Errorf("the file's post: %w", err)
+	}
+	if post.ChannelID != cid {
+		// A file of another channel: refused in the membership's own words,
+		// telling nothing about that channel.
+		return info, post, errNotChannel
+	}
+	return info, post, nil
+}
+
+// bytesOf is what the answer serves of the file, nil for its metadata alone.
+func (h *Handler) bytesOf(ctx context.Context, bot *mm.Client, info mm.FileInfo, document bool) ([]byte, error) {
+	switch kindOf(info) {
+	case "image":
+		return imageBytes(ctx, bot, info)
+	case "text":
+		// The read takes the 80 KB served and no more: the rest of a long
+		// text file is never buffered (the review of #286).
+		return bot.FileBytes(ctx, info.ID, false, textBytes)
+	}
+	if document && isDocument(info) {
+		return documentBytes(ctx, bot, info)
+	}
+	return nil, nil
+}
+
+// imageBytes mirrors the MCP side's fetch: a preview whenever there is one,
+// else the original in a format shown as a picture, up to 5 MB — anything
+// else the reader notes from the metadata alone.
+func imageBytes(ctx context.Context, bot *mm.Client, info mm.FileInfo) ([]byte, error) {
+	if imageFormat(info) == "" {
+		return nil, nil
+	}
+	if !info.HasPreviewImage && info.Size > ImageMax {
+		return nil, nil
+	}
+	return wholeOrNone(ctx, bot, info, ImageMax)
+}
+
+// wholeOrNone reads an image or a document, a preview where there is one, and
+// takes one byte more than the limit: a file past it, whatever its info said,
+// is served as no bytes — the metadata alone, never a truncated file that
+// reads as a good one (round 2 of the review of #286).
+func wholeOrNone(ctx context.Context, bot *mm.Client, info mm.FileInfo, limit int64) ([]byte, error) {
+	raw, err := bot.FileBytes(ctx, info.ID, info.HasPreviewImage, limit+1)
+	if err != nil || int64(len(raw)) > limit {
+		return nil, err
+	}
+	return raw, nil
 }
 
 // parts is the download's answer: the metadata, then the bytes as parts of at
@@ -698,6 +741,9 @@ type payload struct {
 	ID      string `json:"id"`
 	Seq     int64  `json:"seq"`   // copy: the agent's post on the BUS stream
 	Brief   bool   `json:"brief"` // copy: a post without files, so wait briefly (#1304)
+	// Document asks a get for the bytes of a PDF or an Office file (documents.go);
+	// without it such a file answers its metadata alone, as before 0.132.0.
+	Document bool `json:"document"`
 }
 
 // decode reads the payload strictly, as the history read does: one object,
@@ -716,29 +762,22 @@ func decode(raw json.RawMessage) (payload, error) {
 	if err := dec.Decode(&after); !errors.Is(err, io.EOF) {
 		return p, errors.New("the file request's payload: data after the object")
 	}
-	switch p.Op {
-	case "put", "get", "copy":
-	default:
-		return p, fmt.Errorf("the file request's op %q is not put, get or copy", p.Op)
-	}
-	if !channelRE.MatchString(p.Channel) {
-		return p, fmt.Errorf("channel %q is no channel token", p.Channel)
-	}
-	return p, checkOp(p)
+	return p, p.check(len(raw))
 }
 
-// checkOp checks the keys that belong to one op.
-func checkOp(p payload) error {
-	if p.Op == "put" {
-		if p.Part < 1 {
-			return errors.New("the upload's parts start at 1")
-		}
-		if !sumRE.MatchString(p.SHA256) {
-			return errors.New("the upload names no sha256 of the whole file")
-		}
+// check is the rules of the payload's op; size is the payload's as it came.
+func (p payload) check(size int) error {
+	rules := map[string]func() error{"put": p.checkPut, "copy": p.checkCopy,
+		"get": func() error { return p.checkGet(size) }}
+	rule, ok := rules[p.Op]
+	if !ok {
+		return fmt.Errorf("the file request's op %q is not put, get or copy", p.Op)
 	}
-	if p.Op == "copy" && p.Seq < 1 {
-		return errors.New("the copy names no sequence of the agent's post")
+	if !channelRE.MatchString(p.Channel) {
+		return fmt.Errorf("channel %q is no channel token", p.Channel)
+	}
+	if err := rule(); err != nil {
+		return err
 	}
 	if p.Op != "copy" && p.Seq != 0 {
 		return errors.New("a sequence goes with the copy op only")
@@ -746,8 +785,35 @@ func checkOp(p payload) error {
 	if p.Op != "copy" && p.Brief {
 		return errors.New("brief goes with the copy op only")
 	}
-	if p.Op == "get" && !fileIDRE.MatchString(p.ID) {
+	if p.Op != "get" && p.Document {
+		return errors.New("a document goes with the get op only")
+	}
+	return nil
+}
+
+func (p payload) checkPut() error {
+	if p.Part < 1 {
+		return errors.New("the upload's parts start at 1")
+	}
+	if !sumRE.MatchString(p.SHA256) {
+		return errors.New("the upload names no sha256 of the whole file")
+	}
+	return nil
+}
+
+func (p payload) checkCopy() error {
+	if p.Seq < 1 {
+		return errors.New("the copy names no sequence of the agent's post")
+	}
+	return nil
+}
+
+func (p payload) checkGet(size int) error {
+	if !fileIDRE.MatchString(p.ID) {
 		return fmt.Errorf("the file id %q is no file id", p.ID)
+	}
+	if p.Document && size > documentAsk {
+		return errors.New("the document's get is larger than it may be")
 	}
 	return nil
 }
