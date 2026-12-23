@@ -8,7 +8,7 @@ vi.mock("../trust/passkey", () => ({
 import { loads, unb64u, OWNER_KEY_LIFE, type Json } from "../trust/signedobj"
 import { mockApi } from "../api/mock"
 import { KeysRefused } from "../api/types"
-import { CONSOLE_ONLY_TEXT, envelopeFor, FRESH_TEXT, isMovable, keysFailure, YourKeys } from "./YourKeys"
+import { envelopeFor, FRESH_TEXT, isMovable, keysFailure, YourKeys } from "./YourKeys"
 
 const FRESH = { cred: "Zmw", pub: "cHVi", alg: "ES256" as const, label: "phone" }
 const LISTED = { credential_id: "b2xk", alg: "ES256" as const, public_key: "cHVi", label: "laptop", added: 1 }
@@ -18,27 +18,19 @@ const parts = (b64: string) => {
 }
 
 describe("RT-6.55 Your Passkeys", () => {
-  it("renders the page with only the way to add a first key, and says what a key changes", () => {
+  it("renders the page with only the way to add a passkey, and no explanatory line", () => {
     const html = renderToStaticMarkup(<YourKeys api={mockApi()} anchor="ann" />)
     expect(html).toContain("Your Passkeys")
-    expect(html).toContain("Add your first key")
-    // dembaca's text of 2026-12-21: no paragraph about who can read the list
-    expect(html).not.toContain("Every agent of the bus can read the list")
-    // a key on the list: a host takes only signed answers (RT-6.55)
-    expect(CONSOLE_ONLY_TEXT).toContain("given here in the console are signed")
-    expect(CONSOLE_ONLY_TEXT).toContain("no longer approves anything")
-    expect(html).toContain("no longer approves anything")
-    // without a key no pin line, no removed count, no lost-device note
-    expect(html).not.toContain("CB_OWNER_PIN")
-    expect(html).not.toContain("If you lose a device")
+    expect(html).toContain("Add passkey")
+    expect(html).not.toContain("<p")
+    expect(html).not.toContain("CB_OWNER_PIN") // without a key no pin line
   })
 
   it("a login older than 10 minutes shows the fresh-login hint where the add button was", () => {
     const html = renderToStaticMarkup(<YourKeys api={mockApi()} anchor="ann" loginStale freshLogin="/login?fresh=1" />)
     expect(html).toContain(FRESH_TEXT)
     expect(html).toContain('href="/login?fresh=1"')
-    expect(html).not.toContain("Add your first key")
-    expect(html).not.toContain("Add key")
+    expect(html).not.toContain("Add passkey")
   })
 
   it("says what each refusal of the login service means for the person", () => {
