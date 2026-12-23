@@ -553,10 +553,12 @@ def _how_to_answer(rid: str, pinned: bool) -> str:
             "The terminal can answer too; the first answer wins.")
 
 
-def unsigned_yes(rid: str) -> str:
-    """The line under a prompt whose yes did not count on a host that pins keys (RT-6.13 step 10)."""
+def unsigned_yes(rid: str, *, pinned: bool = True) -> str:
+    """The line under a prompt whose yes did not count on a host that pins keys (RT-6.13 step 10), or
+    that pinned them when the prompt went out and no longer does (`pinned` false, #1397)."""
     # a new message: the bridge carries a post once, so an edited `yes` is not read again
-    return (f"A yes here does not count: this host pins your key. Allow it at the terminal, or deny it by "
+    why = "this host pins your key" if pinned else "this host pinned keys when it sent this prompt"
+    return (f"A yes here does not count: {why}. Allow it at the terminal, or deny it by "
             f"sending `no {rid}` as a new message; it applies unless the terminal answered first.")
 
 
@@ -587,6 +589,7 @@ class Pending:
     to: str = ""
     name: str = ""
     told: bool = False  # the line that an unsigned yes does not count is out (RT-6.13 step 10)
+    pinned: bool = False  # the host pinned keys when the prompt went out: no unsigned yes ever counts (#1397)
 
 
 class Relay:
@@ -600,9 +603,10 @@ class Relay:
         for rid in [r for r, p in self.pending.items() if now - p.at > MAX_AGE_SEC]:
             del self.pending[rid]
 
-    def add(self, request_id: str, post_id: str, tool: str, *, to: str = "", name: str = "") -> None:
+    def add(self, request_id: str, post_id: str, tool: str, *, to: str = "", name: str = "",
+            pinned: bool = False) -> None:
         self._expire()
-        self.pending[request_id] = Pending(post_id, tool, time.time(), to, name)
+        self.pending[request_id] = Pending(post_id, tool, time.time(), to, name, pinned=pinned)
 
     def get(self, request_id: str) -> Pending | None:
         self._expire()
