@@ -4005,11 +4005,18 @@ async def rebind_session(session_id: str = "", source: str = "") -> str:
         return "{}"
 
 
+# The prompt's `mcp_tool` hook has 5 s (hooks.json), and Claude Code drops the answer of a later
+# one: what the hand-over reads and posts at a prompt ends before.
+REBIND_PROMPT_SEC = 3.0
+
+
 async def _rebind(new: str, source: str) -> dict[str, Any]:
     """RT-6.60: Claude Code's `mcp_tool` hook gave this server its conversation's session id
-    (rebind.py). Refused or already this id: {} and nothing moves. Moved after /clear or
-    /resume: a line in the HELLO thread and the new conversation's context."""
+    (rebind.py). Refused or already this id: {} and nothing moves; the arming is used up either
+    way. Moved after /clear, /resume or /branch: a line in the HELLO thread and the new
+    conversation's context."""
     why = rebind.check(new, source, _client_kind)
+    came = rebind.use_arming(source, _client_kind)
     if why == "same":
         rebind.note_bound()
         return {}
@@ -4021,23 +4028,34 @@ async def _rebind(new: str, source: str) -> dict[str, Any]:
     old = session_file.session_id()
     rebind.move(new, rekey=_hook_api.rekey if _hook_api else None, status_moved=_status_file.moved)
     log.info("rebound (%s): session %s → %s", source, _key16(old), _key16(new))
-    if source not in rebind.ARMED:
-        return {}
-    client = await _bus_client()
-    if client is None:
-        return {}
-    hello, rows = await _rebind_state(client)
-    await lease.hello_line(client, rebind.line(source, [str(r.get("task")) for r in rows]))
-    return {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                   "additionalContext": rebind.context(source, hello, rows)}}
+    return await _rebind_handover(came, at_prompt=source == rebind.PROMPT) if came else {}
+
+
+async def _rebind_handover(came: str, *, at_prompt: bool) -> dict[str, Any]:
+    """RT-6.60 step 6, after the move: the HELLO line and the answer to the hook that called,
+    under its own event name (Claude Code drops another). At a prompt within REBIND_PROMPT_SEC."""
+    hello, rows = "", None
+    try:
+        async with asyncio.timeout(REBIND_PROMPT_SEC if at_prompt else None):
+            client = await _bus_client()
+            if client is None:
+                return {}
+            hello, rows = await _rebind_state(client)
+            ids = None if rows is None else [str(r.get("task")) for r in rows]
+            await lease.hello_line(client, rebind.line(came, ids))
+    except TimeoutError:
+        log.info("rebind: the hand-over took longer than %s s", REBIND_PROMPT_SEC)
+    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit" if at_prompt else "SessionStart",
+                                   "additionalContext": rebind.context(came, hello, rows)}}
 
 
 def _key16(sid: str) -> str:
     return hashlib.sha1(sid.encode()).hexdigest()[:16] if sid else "-"
 
 
-async def _rebind_state(client: ChatPort) -> tuple[str, list[dict[str, Any]]]:
-    """The HELLO thread's root and the open TASKs this agent took (tasks.build's `agent`)."""
+async def _rebind_state(client: ChatPort) -> tuple[str, list[dict[str, Any]] | None]:
+    """The HELLO thread's root and the open TASKs this agent took (tasks.build's `agent`); None
+    where they could not be read."""
     try:
         me = await identity.self_me(client)
         posts, names = await _work_posts(client)
@@ -4047,7 +4065,7 @@ async def _rebind_state(client: ChatPort) -> tuple[str, list[dict[str, Any]]]:
         return str(ownpost.read(me.id).get("HELLO") or ""), rows
     except Exception as exc:  # noqa: BLE001 — the line and the context go without the tasks
         log.info("rebind: open tasks not read: %s", exc)
-        return "", []
+        return "", None
 
 
 @tool()

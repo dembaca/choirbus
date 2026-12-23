@@ -607,11 +607,12 @@ cb_bus_moved_server() {
   printf '%s' "$found"
 }
 
-# cb_wait_rebind: at the first prompt after `--continue` the prompt's mcp_tool hook hands the
-# server this session's id while the prompt hook runs beside it (RT-6.60 step 3): when no file
-# names this session but a live Claude Code server of this workspace runs under another id,
-# wait up to 0.6 s for the move. A session with its server, or with none in the workspace,
-# waits not at all; one beside another session's server waits 0.6 s per prompt.
+# cb_wait_rebind: at the first prompt after an in-session `/resume` or `/branch` (and after a
+# `--continue` whose server started under another id) the prompt's mcp_tool hook hands the server
+# this session's id while the prompt hook runs beside it (RT-6.60 step 4): when no file names this
+# session but a live Claude Code server of this workspace runs under another id, wait up to 0.6 s
+# for the move. A session with its server, or with none in the workspace, waits not at all; one
+# beside another session's server waits 0.6 s per prompt.
 cb_wait_rebind() {
   local ws _
   cb_bus_file >/dev/null 2>&1 && return 0
