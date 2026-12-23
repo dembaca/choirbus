@@ -100,7 +100,10 @@ def _entries(key: str, below: list[str]) -> list[str]:
     inline = key.partition(":")[2].strip()
     if inline:
         return [inline]
-    items = itertools.takewhile(lambda line: _indent(line) > _indent(key), below)
+    # YAML allows the items at the key's own indent.
+    items = itertools.takewhile(
+        lambda line: _indent(line) > _indent(key) or (_indent(line) == _indent(key) and line.lstrip().startswith("- ")),
+        below)
     return [line.strip()[2:].strip().strip("\"'") for line in items if line.strip().startswith("- ")]
 
 
@@ -110,6 +113,11 @@ def _published(compose: str) -> list[str]:
     lines = [line for line in bare if line.strip() and not line.lstrip().startswith("#")]
     return [entry for i, line in enumerate(lines) if line.strip().startswith("ports:")
             for entry in _entries(line, lines[i + 1:])]
+
+
+def test_a_ports_list_at_the_keys_indent_is_read() -> None:
+    compose = "  a:\n    ports:\n    - 0.0.0.0:1:1\n    - '127.0.0.1:2:2'\n    image: x\n"
+    assert _published(compose) == ["0.0.0.0:1:1", "127.0.0.1:2:2"]
 
 
 def test_compose_publishes_on_loopback_only() -> None:
