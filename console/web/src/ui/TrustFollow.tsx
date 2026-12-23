@@ -79,7 +79,7 @@ export function followText(s: SavedFollow | undefined, ownerAnchor: string | und
   return `followed until ${new Date(s.until * 1000).toISOString().slice(0, 10)}`
 }
 
-export const FOLLOW_NOTE = "Counts only on hosts that hold your keys (the list on \"Your signing keys\", or CB_OWNER_PIN where it is set), and each host checks the record itself: "
+export const FOLLOW_NOTE = "Counts only on hosts that hold your keys (the list on \"Your Passkeys\", or CB_OWNER_PIN where it is set), and each host checks the record itself: "
   + "this page shows what you signed in this browser, not what a host holds. A followed crown gives your agents tasks in your name, never an approval. "
   + "A record lasts 90 days: save again to renew it."
 export const REPO_NOTE = "The repo pattern is compared with the whole git remote as host/path (github.com/acme/* for every repo of acme, github.com/acme/app for one); * stands for any run of characters. A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
@@ -90,7 +90,7 @@ export const saveLabel = (c: FollowChoice): string => c.on ? "Save with passkey"
 /** The passkey a follow is signed with and its relying party id, or why none can sign. */
 export interface FollowSigner { key: string | null; rp: string; why: string | null }
 
-export const NO_PASSKEY = "No passkey of yours is listed, so nothing can be signed here: add one under \"Your signing keys\" first."
+export const NO_PASSKEY = "No passkey of yours is listed, so nothing can be signed here: add one under \"Your Passkeys\" first."
 export const LIST_UNREAD = "Your key list could not be read, and this browser holds no passkey of yours: reload the page to try again."
 
 /** The signer from the login service's key list (RT-6.55), as the Asks page takes it: the key this browser
@@ -103,7 +103,7 @@ export function followSignerOf(view: Pick<KeysView, "rp_id" | "keys"> | null, st
   return { key, rp: view.rp_id || here, why: key === null ? NO_PASSKEY : null }
 }
 
-/** Reads the key list now: a key removed on "Your signing keys" no longer signs a follow. */
+/** Reads the key list now: a key removed on "Your Passkeys" no longer signs a follow. */
 export async function readFollowSigner(api: ConsoleApi, anchor: string, here: string): Promise<FollowSigner> {
   const stored = loadKey(anchor)?.cred ?? null
   try { return followSignerOf(await api.keysList(), stored, here) } catch { return followSignerOf(null, stored, here) }
