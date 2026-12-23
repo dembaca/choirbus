@@ -691,38 +691,54 @@ class Login:
         # lab: three Keycloak links in two minutes for what the human saw as one
         # agent).
         await self._io(self._load_cooldown, human)
-        # Loaded only now: another process may have refreshed meanwhile,
-        # and its stored token is the one to use, never the old one.
-        refresh = await self._io(self._stored_refresh, human)
-        if refresh:
-            try:
-                await self._refresh(refresh, human)
-                await self._io(self._clear_cooldown, human)
-                return self._tokens.access
-            except _InvalidGrant:
-                log.info("login: the refresh token is no longer valid, asking for a new approval")
-                # Only the refused one: a dialog's sign-in may be stored by now (#1365).
-                await self._io(self._drop_refresh, human, refresh)
-        wait = self._cooldown_until - self._now()
-        if wait > 0:
-            # The first error, where this process saw it: "failed" alone hides
-            # whether Keycloak was down or no DM could go out.
-            cause = f" ({self._cooldown_cause})" if self._cooldown_cause else ""
-            raise CoolingDown(f"the last approval {self._cooldown_why}{cause}; "
-                              f"a new one starts in {int(wait) + 1} s")
+        if (token := await self._from_stored(human)) is not None:
+            return token
+        self._refuse_while_cooling()
         try:
             await self._approve(human)
         except LoginError as exc:
-            # Any failure, not only a denial: else every call would
-            # send a new DM and leave a new session open in Keycloak.
-            if self._cooldown_until <= self._now():
-                if isinstance(exc, NoRole):
-                    await self._io(self._cool_down, "lacked the realm role", human, "", exc)
-                else:
-                    await self._io(self._cool_down, "failed", human, str(exc), exc)
+            await self._cool_down_after(human, exc)
             raise
         await self._io(self._clear_cooldown, human)
         return self._tokens.access
+
+    async def _from_stored(self, human: str) -> str | None:
+        """The stored refresh token's access token; None for none, or one Keycloak refuses."""
+        # Loaded only now: another process may have refreshed meanwhile,
+        # and its stored token is the one to use, never the old one.
+        refresh = await self._io(self._stored_refresh, human)
+        if not refresh:
+            return None
+        try:
+            await self._refresh(refresh, human)
+            await self._io(self._clear_cooldown, human)
+            return self._tokens.access
+        except _InvalidGrant:
+            log.info("login: the refresh token is no longer valid, asking for a new approval")
+            # Only the refused one: a dialog's sign-in may be stored by now (#1365).
+            await self._io(self._drop_refresh, human, refresh)
+            return None
+
+    def _refuse_while_cooling(self) -> None:
+        """CoolingDown while the host's cooldown runs."""
+        wait = self._cooldown_until - self._now()
+        if wait <= 0:
+            return
+        # The first error, where this process saw it: "failed" alone hides
+        # whether Keycloak was down or no DM could go out.
+        cause = f" ({self._cooldown_cause})" if self._cooldown_cause else ""
+        raise CoolingDown(f"the last approval {self._cooldown_why}{cause}; "
+                          f"a new one starts in {int(wait) + 1} s")
+
+    async def _cool_down_after(self, human: str, exc: LoginError) -> None:
+        """A failed approval's cooldown. Any failure, not only a denial: else every call would
+        send a new DM and leave a new session open in Keycloak."""
+        if self._cooldown_until > self._now():
+            return
+        if isinstance(exc, NoRole):
+            await self._io(self._cool_down, "lacked the realm role", human, "", exc)
+        else:
+            await self._io(self._cool_down, "failed", human, str(exc), exc)
 
     async def _kept_or_handed(self, human: str) -> str | None:
         """A login that needs no approval: after `rotate` the one in memory, else the dialog's
@@ -794,18 +810,31 @@ class Login:
             if follow and time.monotonic() >= next_read:
                 next_read = time.monotonic() + APPROVAL_MARK_READ_SEC
                 deadline = max(deadline, await self._io(self._follow_mark, follow))
-            if follow and self._handoff is not None:  # the person signed in here (#1365)
-                if time.monotonic() >= self._give_way_at:
-                    return None
-            elif time.monotonic() >= deadline:
-                # Never refresh or approve without the lock: two processes would ask twice,
-                # and the later refresh would drop the other's token (#427).
-                raise LoginError(
-                    f"the store's lock for {entry} is held by another process of this user "
-                    f"after {wait:g} s (an approval waiting for the device, or a "
-                    f"server that did not end); the login stops, the next reconnect tries again")
+            end, gives_way = self._wait_end(follow, deadline)
+            if time.monotonic() >= end:
+                self._unless_giving_way(gives_way, entry, wait)
+                return None
             await asyncio.sleep(LOCK_POLL_SEC)
         return handle
+
+    def _wait_end(self, follow: str, deadline: float) -> tuple[float, bool]:
+        """When `_wait_or_follow` stops waiting, and whether it then gives way to the dialog's
+        token (a login's wait with one to take in) or fails."""
+        if follow and self._handoff is not None:  # the person signed in here (#1365)
+            return self._give_way_at, True
+        return deadline, False
+
+    @staticmethod
+    def _unless_giving_way(gives_way: bool, entry: str, wait: float) -> None:
+        """A wait that is over and does not give way stops the login."""
+        if gives_way:
+            return
+        # Never refresh or approve without the lock: two processes would ask twice,
+        # and the later refresh would drop the other's token (#427).
+        raise LoginError(
+            f"the store's lock for {entry} is held by another process of this user "
+            f"after {wait:g} s (an approval waiting for the device, or a "
+            f"server that did not end); the login stops, the next reconnect tries again")
 
     @staticmethod
     async def _io(fn: Callable[..., _T], *args: Any) -> _T:
@@ -1324,33 +1353,13 @@ class Login:
         and the wall time the request went out: the lifetime counts from there,
         never from the answer, so a slow answer only shortens it. `used` is the refresh token a
         refresh sent: the stored entry is removed for another person only while it holds that."""
-        access, refresh = body.get("access_token"), body.get("refresh_token")
-        if not isinstance(access, str) or not access:
-            raise LoginError("the token response has no access token")
-        if not isinstance(refresh, str) or not refresh:
-            raise LoginError("the token response has no refresh token (is the offline_access scope allowed?)")
+        access, refresh = self._tokens_of(body)
         claims = payload_of(access)
         who = claims.get("preferred_username")
         if not human or not isinstance(who, str) or who.casefold() != human.casefold():
-            await self._revoke(refresh)
-            self._tokens = _Tokens()
-            if used:  # an approval or the dialog used none: what is stored by now is not theirs (#1365)
-                await self._io(self._drop_refresh, human, used)
-            log.error("login refused: the approving person is not the responsible human; tokens dropped")
-            if self._notifier is not None:
-                try:
-                    await self._notifier.refused()
-                except Exception as exc:  # noqa: BLE001
-                    log.warning("login: the human was not told (%s)", type(exc).__name__)
-            raise WrongHuman("the approving person is not the responsible human")
+            await self._refuse_person(refresh, human, used)
         try:
-            if (foreign := self._not_ours(claims)) is not None:
-                raise foreign
-            access_info = claims.get("realm_access")
-            roles = access_info.get("roles") if isinstance(access_info, dict) else None
-            if not isinstance(roles, list) or ROLE not in roles:
-                raise NoRole(f"the access token does not carry the realm role {ROLE}")
-            lifetime = _lifetime(body, claims, sent[1])
+            lifetime = self._checked_lifetime(body, claims, sent[1])
         except LoginError:
             # Never stored, so never used: revoked, or its session stays open in Keycloak.
             await self._revoke(refresh)
@@ -1359,6 +1368,44 @@ class Login:
         self._tokens = _Tokens(access=access, expires_at=sent[0] + lifetime,
                                wall_until=sent[1] + lifetime)
         self._user = who
+
+    @staticmethod
+    def _tokens_of(body: dict[str, Any]) -> tuple[str, str]:
+        """A token response's access and refresh token; LoginError when one is missing."""
+        access, refresh = body.get("access_token"), body.get("refresh_token")
+        if not isinstance(access, str) or not access:
+            raise LoginError("the token response has no access token")
+        if not isinstance(refresh, str) or not refresh:
+            raise LoginError("the token response has no refresh token (is the offline_access scope allowed?)")
+        return access, refresh
+
+    async def _refuse_person(self, refresh: str, human: str, used: str) -> NoReturn:
+        """Another person's token response: revoked, the login dropped, the human told."""
+        await self._revoke(refresh)
+        self._tokens = _Tokens()
+        if used:  # an approval or the dialog used none: what is stored by now is not theirs (#1365)
+            await self._io(self._drop_refresh, human, used)
+        log.error("login refused: the approving person is not the responsible human; tokens dropped")
+        await self._tell_refused()
+        raise WrongHuman("the approving person is not the responsible human")
+
+    async def _tell_refused(self) -> None:
+        if self._notifier is None:
+            return
+        try:
+            await self._notifier.refused()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("login: the human was not told (%s)", type(exc).__name__)
+
+    def _checked_lifetime(self, body: dict[str, Any], claims: dict[str, Any], wall: float) -> float:
+        """The lifetime of a token of this issuer and client with the realm role; else LoginError."""
+        if (foreign := self._not_ours(claims)) is not None:
+            raise foreign
+        access_info = claims.get("realm_access")
+        roles = access_info.get("roles") if isinstance(access_info, dict) else None
+        if not isinstance(roles, list) or ROLE not in roles:
+            raise NoRole(f"the access token does not carry the realm role {ROLE}")
+        return _lifetime(body, claims, wall)
 
     async def _keep_refresh(self, refresh: str, human: str) -> None:
         """The new refresh token: stored, or after `rotate` kept in memory only (RT-6.34 step 10)."""
