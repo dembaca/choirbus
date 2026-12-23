@@ -339,6 +339,7 @@ const ROW_KEYS = ["agent", "name", "home", "id", "text", "cut", "asked", "state"
 const ANSWERS = ["401 null", "403 cross_site", "403 not_operator", "403 login_stale", "403 no_right", "404 unknown", "409 proof",
   "409 not_offered", "409 agent_gone", "409 agent_release", "413 body", "400 body", "415 media_type", "429 rate", "503 unavailable",
   "200 confirmed", "200 refused", "202 sent"]
+const BESIDE: Record<string, string[]> = { login_stale: ["login"], no_right: ["login"], confirmed: ["outcome"] }
 const said = (status: number, state: unknown): string => `${status} ${String(state)}`
 
 const newEnough = (release: string | null): boolean => {
@@ -361,13 +362,14 @@ describe("RT-6.43 a permission prompt's row and the answer to it (shared vectors
     expect(built.digest).toBe(await promptDigest(saltOf(row.salt), row.call ?? "", row.description ?? ""))
   })
 
-  it.each(named(V.route.posts))("answer: %s", async (_why, c) => {
-    const state = c.answer === null ? null : c.answer.state
+  it.each(named(V.route.posts))("answer: %s", (_why, c) => {
+    const { state = null, ...beside } = c.answer ?? {}
     expect(ANSWERS).toContain(said(c.status, state))
-    expect(c.answer !== null && has(c.answer, "login")).toBe(state === "login_stale" || state === "no_right")
-    expect(c.answer !== null && has(c.answer, "outcome")).toBe(state === "confirmed")
-    if (c.publishes === null) return
-    const sent = readVerdict(utf8(c.publishes))
+    expect(Object.keys(beside)).toEqual(BESIDE[String(state)] ?? [])
+  })
+
+  it.each(named(V.route.posts.filter((c) => c.publishes !== null)))("what goes to the host: %s", async (_why, c) => {
+    const sent = readVerdict(utf8(c.publishes ?? ""))
     expect(sent).toEqual({ v: 1, kind: "verdict", ...readObject(utf8(c.body), 8192) })
     const row = V.route.rows.find((r) => r.why === (c.given.row ?? V.route.default.row))?.row
     expect([sent.agent, sent.request, row?.answerable]).toEqual([row?.agent, row?.id, true])
