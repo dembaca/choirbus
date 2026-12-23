@@ -103,9 +103,18 @@ _ROTATED_KEY = ("Host key rotated for this console only: its key and any stored 
                 "or outside corral); other consoles' keys on this machine stay")
 # #1315: nothing is revoked at Keycloak. A revocation ends the client's place in the whole Keycloak
 # session, so every login approved in that browser session ended with it, other stores' and hosts'.
+# How a person ends all their agents' logins (#1317, #1378), word for word as the console says it: only
+# the application's Remove access does; before Keycloak 26.5 a sign-out under the account page's sessions
+# leaves the agents' offline logins running.
+END_LOGINS = ("open your Keycloak account page, Applications, there the application with your agents' "
+              "client ID (your operator knows it), and choose Remove access. This ends them on every "
+              "machine; each agent then needs a new approval.")
+# The sign-out after it, for the next approval: in a browser still signed in, that joins the same
+# Keycloak session, which the login service refuses for 30 minutes once it was used as a copy.
+SIGN_OUT_FIRST = ("Before you approve, sign out of that page or use a private window: in the same browser "
+                  "session the bus may refuse the new login for up to 30 minutes.")
 _REVOKE_HINT = ("The old login is not revoked at Keycloak and stays valid until it runs out: if the key was "
-                "copied, end its Keycloak session too (account page, Sessions), which also ends the logins of "
-                "your other agents approved in that browser session; each then asks for a new approval.")
+                "copied, end all your agents' logins: " + END_LOGINS)
 _ROTATED_REST = (" Running agents keep the old key until they restart: restart every agent of this console on "
                  "this machine, this one too (in Claude Code /mcp, the choirbus server, reconnect is enough); "
                  "each starts with a new key, the first asks for a new approval. "
