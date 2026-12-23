@@ -11,6 +11,7 @@ without pins nothing of this is asked. A permission prompt is no ask and never c
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -56,6 +57,20 @@ class Verdict:
 NO_WAIVER = Verdict()
 
 
+@dataclass(frozen=True)
+class Answer:
+    """An unsigned answer to the open ask `root`: who gave it, the event's kind and the agent's item."""
+
+    root: str
+    author: str
+    kind: str
+    item: Mapping[str, Any]
+
+
+# `kept`'s form, exactly.
+_KEPT = re.compile(rf"({'|'.join(approvalclass.CLASSES)}) ({'|'.join(approvalclass.LEVELS)}) ([0-9]{{1,20}})")
+
+
 def _owner() -> str:
     """The author id of this host's pinned owner while their pin holds, "" without one."""
     people = list(trust.trusted())
@@ -81,18 +96,28 @@ def _stands_in(post_id: str) -> str:
     return where[0] if where else ""
 
 
+def _in_home(now: approvallevel.Level, channel: str) -> bool:
+    """Whether `channel` is the home the level holds for; never without a home that is certain."""
+    return bool(now.home) and now.home == channel
+
+
 # --- as the ask goes out ----------------------------------------------------------------------------------
 
 async def at_post(client: Any, to: str, typed: Typed | None, approval: str) -> Waiver | None:
     """Whether the ask about to be posted to `to` in the home needs no signature; None: it does, or this
     host pins no keys. `approval` is approvalclass.classify's word; an unknown one is Host."""
-    if typed is None or typed.cls not in ("effect", "host") or not trust.pinned() or not _asks_owner(client, to):
+    if not _wants_signature(typed) or not _asks_owner(client, to):
         return None
     approval = approval if approval in approvalclass.CLASSES else approvalclass.HOST
     got = await approvallevel.current()
-    if not got.home or got.home != _home(client) or not approvalclass.enough(got.level, approval):
-        return None
-    return Waiver(approval, got.level, got.iat)
+    if _in_home(got, _home(client)) and approvalclass.enough(got.level, approval):
+        return Waiver(approval, got.level, got.iat)
+    return None
+
+
+def _wants_signature(typed: Typed | None) -> bool:
+    """An ask that needs a signature unless the setting says otherwise: a classed approval on a host with pins."""
+    return typed is not None and typed.cls in ("effect", "host") and trust.pinned()
 
 
 def line(got: Waiver | None, typed: Typed | None) -> str:
@@ -113,45 +138,58 @@ def kept(got: Waiver | None, post_id: str) -> str:
 
 def _read(value: str) -> Waiver | None:
     """`kept` back; None for anything that is not exactly its form."""
-    parts = value.split(" ")
-    if len(parts) != 3 or parts[0] not in approvalclass.CLASSES or parts[1] not in approvalclass.LEVELS \
-            or not (parts[2].isascii() and parts[2].isdigit()):
-        return None
-    return Waiver(parts[0], parts[1], int(parts[2]))
+    got = _KEPT.fullmatch(value)
+    return Waiver(got[1], got[2], int(got[3])) if got else None
 
 
 # --- as an answer comes -------------------------------------------------------------------------------------
 
-async def at_answer(uid: str, root: str, author: str, kind: str, item: Mapping[str, Any]) -> Verdict:
-    """Whether the unsigned answer `item` to the open ask `root`, which a host with pins refuses, counts all
-    the same. The caller has established that it is a trusted human's and that it asks for a signature
+async def at_answer(uid: str, answer: Answer) -> Verdict:
+    """Whether the unsigned `answer`, which a host with pins refuses, counts all the same. The caller has established that it is a trusted human's and that it asks for a signature
     (server._unsigned_approval)."""
-    posted = _read(asks.unsigned_enough(uid).get(root, ""))
-    if posted is None or author != _owner() or item.get("expired"):
+    posted = _read(asks.unsigned_enough(uid).get(answer.root, ""))
+    if posted is None or not _owners_in_time(answer):
         return NO_WAIVER
     now = await approvallevel.current()
-    if not now.home or now.home != _stands_in(root):
-        return Verdict(hint=STRICTER_HINT.format(why=now.why or "the ask does not stand in this session's home"))
-    level = approvalclass.stricter(posted.level, now.level)
-    if not approvalclass.enough(level, posted.approval):
-        return Verdict(hint=STRICTER_HINT.format(why=now.why or f"the signed setting now says {now.level!r}"))
-    if not (_reacted(kind, item) or (level == approvalclass.OFF and _replied(uid, root, kind, item))):
+    why = _refusal(posted, now, answer.root)
+    if why:
+        return Verdict(hint=STRICTER_HINT.format(why=why))
+    got = Waiver(posted.approval, approvalclass.stricter(posted.level, now.level), now.iat)
+    if not _counts(uid, answer, got.level):
         return Verdict(hint=REACTION_HINT, sign=False)
-    got = Waiver(posted.approval, level, now.iat)
     log.info("ask %s: approved without a signature by the owner's %s: %s; it went out at level %s, setting %d",
-             root, item.get("via") or kind, got, posted.level, posted.record)
+             answer.root, answer.item.get("via") or answer.kind, got, posted.level, posted.record)
     return Verdict(got)
 
 
-def _reacted(kind: str, item: Mapping[str, Any]) -> bool:
+def _owners_in_time(answer: Answer) -> bool:
+    return answer.author == _owner() and not answer.item.get("expired")
+
+
+def _refusal(posted: Waiver, now: approvallevel.Level, root: str) -> str:
+    """Why the ask `root`, which went out needing no signature, needs one `now`; "" when it still needs none:
+    in the home the level holds for, and the stricter of the two levels lets its class through."""
+    if not _in_home(now, _stands_in(root)):
+        return now.why or "the ask does not stand in this session's home"
+    if not approvalclass.enough(approvalclass.stricter(posted.level, now.level), posted.approval):
+        return now.why or f"the signed setting now says {now.level!r}"
+    return ""
+
+
+def _counts(uid: str, answer: Answer, level: str) -> bool:
+    """Whether the answer has a form that counts at `level`: the yes on the ask itself, or at `none` a reply."""
+    return _reacted(answer) or (level == approvalclass.OFF and _replied(uid, answer))
+
+
+def _reacted(answer: Answer) -> bool:
     """The yes on the ask itself: the bridge's reaction, or the console's answer, which comes as one."""
-    return kind == "reaction" and item.get("answer") == "yes"
+    return answer.kind == "reaction" and answer.item.get("answer") == "yes"
 
 
-def _replied(uid: str, root: str, kind: str, item: Mapping[str, Any]) -> bool:
+def _replied(uid: str, answer: Answer) -> bool:
     """A reply in the thread of this one ask, in the home."""
-    return kind not in ("reaction", "dm") and not item.get("guest") and not item.get("lobby") \
-        and asks.in_thread(uid, root) == [root]
+    return answer.kind not in ("reaction", "dm") and not answer.item.get("guest") and not answer.item.get("lobby") \
+        and asks.in_thread(uid, answer.root) == [answer.root]
 
 
 # --- for the presence --------------------------------------------------------------------------------------
@@ -160,11 +198,7 @@ def open_asks(uid: str, now: approvallevel.Level, at: float | None = None) -> li
     """The post ids of this session's open asks for which an unsigned approval is enough at `now`
     (approvallevel.current's answer), oldest first: not answered yet, younger than 24 h, in the home."""
     when = time.time() if at is None else at
-    out = []
-    waiting = {pid: asked for pid, asked, _human, _root in asks.waiting(uid)}
-    for pid, value in asks.unsigned_enough(uid).items():
-        got = _read(value)
-        if got and pid in waiting and when - waiting[pid] < asks.APPROVAL_SEC and now.home == _stands_in(pid) \
-                and approvalclass.enough(approvalclass.stricter(got.level, now.level), got.approval):
-            out.append(pid)
-    return sorted(out, key=waiting.__getitem__)
+    waiting = sorted((asked, pid) for pid, asked, _human, _root in asks.waiting(uid))
+    kept_ones = asks.unsigned_enough(uid)
+    posted = {pid: _read(kept_ones.get(pid, "")) for asked, pid in waiting if when - asked < asks.APPROVAL_SEC}
+    return [pid for pid, got in posted.items() if got is not None and not _refusal(got, now, pid)]

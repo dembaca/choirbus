@@ -32,6 +32,10 @@ async def host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncIterator
     await h.inbox.close()
 
 
+def _yes(ident: str) -> waiver.Answer:
+    return waiver.Answer(ident, person_id(OWNER), "reaction", {"answer": "yes"})
+
+
 def _refused(item: dict[str, Any], hint: str = SIGN) -> bool:
     """As an unsigned yes on any pinned host: not the agent's go, and never shown as one."""
     assert item["unsigned"] is True and item["not_approver"] is True and hint in item["unsigned_hint"], item
@@ -52,11 +56,16 @@ async def test_each_level_lets_through_its_classes_alone(host: Host, level: str,
     line = OFF if level == "none" else ENOUGH + (ask["object"] if first == 1 else f"{ask['action']} {ask['object']}")
     assert host.answer_line() == (f"{PLAIN}\n{line}" if loose else PLAIN)
     item = await host.react(ident)
-    if not loose:
+    if loose:
+        _waived(ident, item, f"{['routine', 'impact', 'host'][first - 1]} at level {level}, setting {number}")
+    else:
         assert _refused(item)
-        return
+
+
+def _waived(ident: str, item: dict[str, Any], mark: str) -> None:
+    """The agent's go, marked as one without a signature, never as a signed one; the ask waits no longer."""
     assert counts(item) and item["chosen"] == "go" and "signed" not in item
-    assert item["signature_waived"] == f"{['routine', 'impact', 'host'][first - 1]} at level {level}, setting {number}"
+    assert item["signature_waived"] == mark
     tag = channel.notification(item)["meta"]
     assert tag["signature_waived"] == item["signature_waived"] and "signed" not in tag and "unsigned" not in tag
     assert asks.waiting(ME) == [] and asks.held_asks(ME) == {} and asks.chosen_answers(ME)[ident] == "go"
@@ -146,10 +155,16 @@ async def test_a_file_without_the_line_needs_a_signature(host: Host) -> None:
     text = asks._path(ME).read_text()
     (line,) = [x for x in text.splitlines() if x.startswith("UNSIGNED=")]
     for other in ("", f"UNSIGNED={ident} impact\n", f"UNSIGNED={ident} impact later 5\n", f"UNSIGNED={ident} other none 5\n",
-                  f"UNSIGNED={ident} impact none x\n", f"UNSIGNED={ident} impact none 5 6\n"):
+                  f"UNSIGNED={ident} impact none x\n", f"UNSIGNED={ident} impact none 5 6\n",
+                  f"UNSIGNED={ident} impact most 5\n"):                    # a level that never let its class through
         session_file.write_private(asks._path(ME), text.replace(line + "\n", other))
-        assert (await waiver.at_answer(ME, ident, person_id(OWNER), "reaction", {"answer": "yes"})).waiver is None, other
+        assert (await waiver.at_answer(ME, _yes(ident))).waiver is None, other
     assert _refused(await host.react(ident))
+
+
+def test_without_a_certain_home_no_ask_stands_in_it() -> None:
+    nowhere = approvallevel.Level("none")
+    assert not waiver._in_home(nowhere, "") and not waiver._in_home(nowhere, "home")
 
 
 @pytest.mark.parametrize("what", ["lost", "denied", "no home", "another home"])
@@ -224,7 +239,7 @@ async def test_a_resolved_ask_takes_no_answer(host: Host) -> None:
     ident = await host.ask(**IMPACT)
     asks.resolve(ME, ident)
     assert "UNSIGNED=" not in (asks._path(ME).read_text() if asks._path(ME).exists() else "")
-    assert (await waiver.at_answer(ME, ident, person_id(OWNER), "reaction", {"answer": "yes"})).waiver is None
+    assert (await waiver.at_answer(ME, _yes(ident))).waiver is None
     assert "signature_waived" not in await host.reply(ident)
 
 

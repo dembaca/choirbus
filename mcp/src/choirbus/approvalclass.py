@@ -97,10 +97,7 @@ def classify(declared: askclass.Typed, held: askclass.Typed | None, read: tuple[
         return HOST
     if _routine(declared, held) and not _other_act(held.action, _variants(read)):
         return ROUTINE
-    if held.action in IMPACT_ACTIONS and declared.action not in askclass.WEAK \
-            and not any(rx.search(t) for rx in _WIDER for texts in every for t in texts):
-        return IMPACT
-    return HOST
+    return IMPACT if _impact(declared, held) and not _wider(every) else HOST
 
 
 def line(level: str, approval: str, held: askclass.Typed) -> str:
@@ -132,6 +129,11 @@ def _routine(declared: askclass.Typed, held: askclass.Typed) -> bool:
     return form is not None and declared == held and not held.scope and form.fullmatch(held.object) is not None
 
 
+def _impact(declared: askclass.Typed, held: askclass.Typed) -> bool:
+    """One of the listed actions, which the server did not put in place of a declared `write` or `run`."""
+    return held.action in IMPACT_ACTIONS and declared.action not in askclass.WEAK
+
+
 Texts = tuple[tuple[str, ...], ...]
 
 
@@ -149,6 +151,11 @@ def _lifts(every: Texts) -> bool:
     return any(askwords.find(name, rx, *texts) for name, rx in rules for texts in every)
 
 
+def _wider(every: Texts) -> bool:
+    """Whether a word of the wider list stands there, which only sorts Host from Impact."""
+    return any(rx.search(t) for rx in _WIDER for texts in every for t in texts)
+
+
 def _variants(texts: Iterable[str]) -> Texts | None:
     """The texts as the word lists read them: as they stand, without markup and `_`, and without accents, so
     that `**`, an invisible character or an accent inside a word hides none. None for a letter of another
@@ -156,9 +163,11 @@ def _variants(texts: Iterable[str]) -> Texts | None:
     plain = tuple(_plain(t) for t in texts if t.strip())
     bare = tuple(re.sub(r"[*`~\\]", "", t).replace("_", " ") for t in plain)
     folded = tuple(_fold(t) for t in bare)
-    if any(c.isalpha() and not c.isascii() and c.lower() not in _LATIN for t in folded for c in t):
-        return None
-    return plain, bare, folded
+    return None if any(map(_foreign, "".join(folded))) else (plain, bare, folded)
+
+
+def _foreign(c: str) -> bool:
+    return c.isalpha() and not c.isascii() and c.lower() not in _LATIN
 
 
 def _plain(text: str) -> str:

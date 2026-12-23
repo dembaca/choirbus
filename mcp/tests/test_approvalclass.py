@@ -16,10 +16,12 @@ GO = ("go", "no-go")
 ISSUE, NEW, CI = "comment on issue org/app#5", "new issue in org/app", "CI run checks.yml in org/app at main"
 
 
-def _class(need: str, action: str, obj: str = "", scope: str = "", *, cls: str = "effect", decision: str = "",
-           context: str = "", recommendation: str = "") -> str:
-    """The approval class ask_human gives an ask on a host that pins keys, by its own steps."""
-    texts = server._floor_texts(need, decision, list(GO), (context, recommendation), (cls, action, obj, scope))
+def _class(need: str, action: str, obj: str = "", scope: str = "", **more: str) -> str:
+    """The approval class ask_human gives an ask on a host that pins keys, by its own steps; `more` is its
+    `cls` and other texts."""
+    cls, decision = more.get("cls", "effect"), more.get("decision", "")
+    behind = (more.get("context", ""), more.get("recommendation", ""))
+    texts = server._floor_texts(need, decision, list(GO), behind, (cls, action, obj, scope))
     with mock.patch.object(trust, "pinned", lambda: True):
         typed, _, hint = server._typed_ask(cls, action, obj, scope, "approval", texts, list(GO))
     assert not hint

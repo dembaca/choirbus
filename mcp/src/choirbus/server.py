@@ -4461,6 +4461,11 @@ WAS_PINNED_HINT = ("this host pinned keys when this ask went out and pins none n
                    "with resolve_ask and ask anew, or let the person give the go at your terminal")
 
 
+def _may_approve(uid: str, root: str, cls: str, item: dict[str, Any]) -> bool:
+    """A trusted human's answer to an ask that is not already one that approves nothing (RT-6.42 step 9)."""
+    return bool(uid and root) and cls == gate.TRUSTED and not item.get("not_approver")
+
+
 def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any],
                    verdict: waiver.Verdict = waiver.NO_WAIVER) -> None:
     """RT-6.52: on a pinned host a trusted human's answer that is not signed approves nothing
@@ -4470,8 +4475,7 @@ def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any
     ask open for a signature: nothing here could check one, so the hint says to ask anew. `verdict`: the
     better hint for an ask that went out needing no signature (RT-6.11 step 12), and no note to sign
     where none is missing."""
-    if uid and root and cls == gate.TRUSTED and not item.get("not_approver") \
-            and _unsigned_approval(uid, root, kind, item):
+    if _may_approve(uid, root, cls, item) and _unsigned_approval(uid, root, kind, item):
         item["not_approver"] = True
         if not trust.pinned():
             item["unsigned_hint"] = WAS_PINNED_HINT
@@ -4486,10 +4490,9 @@ async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[
     """RT-6.52, RT-6.11 step 12: an unsigned answer that approves nothing is marked so (_mark_unsigned),
     unless the owner's signed setting says it is enough (waiver.at_answer): then `signature_waived` names
     the approval class, the level and the setting's number, and the item is never `signed`."""
-    if not (uid and root and cls == gate.TRUSTED and not item.get("not_approver")
-            and _unsigned_approval(uid, root, event.kind, item)):
+    if not _may_approve(uid, root, cls, item) or not _unsigned_approval(uid, root, event.kind, item):
         return
-    got = await waiver.at_answer(uid, root, event.post.user_id, event.kind, item)
+    got = await waiver.at_answer(uid, waiver.Answer(root, event.post.user_id, event.kind, item))
     if got.waiver is not None:
         item["signature_waived"] = str(got.waiver)
         return
