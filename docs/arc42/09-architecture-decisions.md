@@ -5106,6 +5106,10 @@ the host tells them apart.
    locked:** `all`.
    **To withdraw,** the person signs `all`, a newer record. It counts on arrival; after a start or a lost connection nothing is
    relaxed until the carrier was read to its end. Held back, it is bounded by `until`.
+   **Known limit:** the login service lets a person send only to a home where an agent of theirs runs (RT-6.52 step 10a). A home
+   without one keeps the older record on the carrier. An agent that starts there later, on a host that acted on the older record
+   and never saw the newer one, follows the older until its `until`. The page names each home the newest did not reach and sends
+   it again.
 3. **The home is the one the login service attests for the session;** the ask must stand in it, and its words never name it.
    The signer must be the host's pinned owner. In a guest channel the other home's bridge would vouch for the yes, hence the
    signature there.
