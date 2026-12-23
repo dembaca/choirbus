@@ -7,15 +7,18 @@ durable consumers keep their position while nobody listens."""
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
+import re
+from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
 from test_natsbus import Rig, _api, _login_service, rig, until  # noqa: F401 — the live fixture
 
 from choirbus import natsbus
-from choirbus.natsbus import Event, NatsBus, NatsSettings, PersonEvent
+from choirbus.natsbus import BUS_STREAM, Event, NatsBus, NatsSettings, PersonEvent, parse_ack
 
 ANCHOR = "a~b"
 
@@ -32,15 +35,68 @@ async def _people_consumer(r: Rig, name: str) -> None:
     await _api(r.admin, f"$JS.API.CONSUMER.CREATE.BUS.{name}_hu_home", {"stream_name": "BUS", "config": cfg})
 
 
-async def _slow_bob(r: Rig, wait: float, got: list[str]) -> NatsBus:
+_TEXT = re.compile(rb'"text"\s*:\s*"([ap]\d+)"')
+
+
+def _text(data: bytes) -> str:
+    m = _TEXT.search(data)
+    return m.group(1).decode() if m else ""
+
+
+@dataclass
+class _Trace:
+    """What reached bob's bus, for a failure's report (#1446): each raw delivery from the
+    connection (text -> (connection number, stream seq, consumer seq)), the consumer sequences
+    in order of arrival per kind, and the texts whose handler began."""
+    conns: list[Any] = field(default_factory=list)  # the connections themselves: an id() is reused
+    raw: dict[str, list[tuple[int, int, int]]] = field(default_factory=dict)
+    cseqs: dict[str, list[tuple[int, int]]] = field(default_factory=lambda: {"a": [], "p": []})
+    entered: set[str] = field(default_factory=set)
+
+    def conn(self, bus: NatsBus) -> int:
+        nc = bus._nc
+        for i, known in enumerate(self.conns):
+            if known is nc:
+                return i
+        self.conns.append(nc)
+        return len(self.conns) - 1
+
+    def install(self, bus: NatsBus) -> None:
+        on_deliver, on_person = bus._on_deliver, bus._on_person_deliver
+
+        def note(kind: str, reply: str | None, data: bytes) -> None:
+            ack = parse_ack(reply)
+            if ack is None:
+                return
+            c = self.conn(bus)
+            self.raw.setdefault(_text(data), []).append((c, ack.stream_seq, ack.consumer_seq))
+            self.cseqs[kind].append((c, ack.consumer_seq))
+
+        async def deliver(where: str, subject: str, reply: str | None, data: bytes) -> None:
+            note("a", reply, data)
+            await on_deliver(where, subject, reply, data)
+
+        async def person(channel: str, subject: str, reply: str | None, data: bytes) -> None:
+            note("p", reply, data)
+            await on_person(channel, subject, reply, data)
+
+        bus._on_deliver = deliver  # type: ignore[method-assign]
+        bus._on_person_deliver = person  # type: ignore[method-assign]
+
+
+async def _slow_bob(r: Rig, wait: float, got: list[str], trace: _Trace | None = None) -> NatsBus:
     """bob's bus with handlers that take `wait` seconds for each post, an agent's or a person's."""
     login, name = r.logins["bob"], r.names["bob"]
 
     async def on_event(ev: Event) -> None:
+        if trace is not None:
+            trace.entered.add(ev.message.text)
         await asyncio.sleep(wait)
         got.append(ev.message.text)
 
     async def on_person(ev: PersonEvent) -> None:
+        if trace is not None:
+            trace.entered.add(ev.message.text)
         await asyncio.sleep(wait)
         got.append(ev.message.text)
 
@@ -55,6 +111,8 @@ async def _slow_bob(r: Rig, wait: float, got: list[str]) -> NatsBus:
     bus = NatsBus(NatsSettings(servers=(r.url,), home="home"), login, "bob", on_event, on_person=on_person,
                   heartbeat_sec=0.2)
     ref.append(bus)
+    if trace is not None:
+        trace.install(bus)
     await bus.start()
     r.buses.append(bus)
     return bus
@@ -136,10 +194,66 @@ async def test_the_durable_consumers_keep_their_position_while_the_renewal_is_aw
     assert sorted(got) == ["a0", "p0"]
 
 
+async def _stream_seqs(r: Rig) -> dict[str, tuple[int, str]]:
+    """Every post's text in the BUS stream -> (stream seq, subject)."""
+    info = await _api(r.admin, f"$JS.API.STREAM.INFO.{BUS_STREAM}")
+    out: dict[str, tuple[int, str]] = {}
+    for seq in range(int(info["state"]["first_seq"]), int(info["state"]["last_seq"]) + 1):
+        resp = await r.admin.request(f"$JS.API.STREAM.MSG.GET.{BUS_STREAM}", json.dumps({"seq": seq}).encode(),
+                                     timeout=5)
+        msg = json.loads(resp.data).get("message")
+        if msg:
+            out.setdefault(_text(base64.b64decode(msg.get("data", ""))), (seq, msg["subject"]))
+    return out
+
+
+def _holes(seqs: list[tuple[int, int]]) -> list[str]:
+    """The consumer sequences that never reached the bus: (connection, after, before)."""
+    out = []
+    for (c0, s0), (c1, s1) in zip(seqs, seqs[1:], strict=False):
+        if s1 > s0 + 1:
+            out.append(f"conn {c0}->{c1}: {s0 + 1}..{s1 - 1}")
+    return out
+
+
+async def _explain(r: Rig, trace: _Trace, sent: list[str], got: list[str], said: str) -> str:
+    """A failure's report (#1446): for each missing post whether it is in the stream, how far its
+    consumer got, whether it reached the bus and its handler; then, after 60 s more, which came
+    late and which never."""
+    name = r.names["bob"]
+    missing = [t for t in sent if t not in set(got)]
+    stream = await _stream_seqs(r)
+    consumers = {}
+    for kind, c in (("a", f"{name}_ch_home"), ("p", f"{name}_hu_home")):
+        i = await _api(r.admin, f"$JS.API.CONSUMER.INFO.{BUS_STREAM}.{c}")
+        consumers[kind] = i
+    lines = [f"{said}; {len(missing)} missing; {len(trace.conns)} connections"]
+    for kind, i in consumers.items():
+        lines.append(f"consumer {kind}: delivered={i['delivered']} ack_floor={i['ack_floor']} "
+                     f"num_ack_pending={i.get('num_ack_pending')} num_redelivered={i.get('num_redelivered')} "
+                     f"num_pending={i.get('num_pending')} consumer-seq holes={_holes(trace.cseqs[kind])}")
+    for t in missing:
+        seq, subject = stream.get(t, (0, ""))
+        pos = int(consumers[t[0]]["delivered"]["stream_seq"])
+        lines.append(f"  {t}: stream seq {seq or 'NOT IN STREAM'} {subject}; consumer past it: {seq <= pos}; "
+                     f"raw deliveries (conn, sseq, cseq): {trace.raw.get(t, [])}; "
+                     f"handler began: {t in trace.entered}")
+    try:
+        await until(lambda: all(t in got for t in missing), timeout=60)
+    except AssertionError:
+        pass
+    late = [t for t in missing if t in got]
+    lines.append(f"after 60 s more: late {late}; never {[t for t in missing if t not in got]}")
+    return "\n".join(lines)
+
+
 async def test_many_renewals_under_load_lose_and_repeat_nothing(rig: Rig) -> None:  # noqa: F811
+    """RT-6.36 step 2: six planned renewals while agents and people post lose and repeat nothing.
+    A failure says, for each missing post, how far it came (#1446)."""
     alice, _ = await rig.agent("alice")
     got: list[str] = []
-    bob = await _slow_bob(rig, 0.004, got)
+    trace = _Trace()
+    bob = await _slow_bob(rig, 0.004, got, trace)
     sent: list[str] = []
     stop = asyncio.Event()
 
@@ -161,7 +275,11 @@ async def test_many_renewals_under_load_lose_and_repeat_nothing(rig: Rig) -> Non
     stop.set()
     await talker
     await rig.admin.flush()
-    await until(lambda: len(got) >= len(sent), timeout=20, what=f"{len(got)} of {len(sent)}")
+    said = f"{len(got)} of {len(sent)}"
+    try:
+        await until(lambda: len(got) >= len(sent), timeout=20, what=said)
+    except AssertionError:
+        raise AssertionError(await _explain(rig, trace, sent, got, f"timed out: {said}")) from None
     await asyncio.sleep(0.2)
     for kind in "ap":
         assert [t for t in got if t[0] == kind] == [t for t in sent if t[0] == kind]
