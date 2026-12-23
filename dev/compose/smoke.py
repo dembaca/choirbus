@@ -35,7 +35,8 @@ from pathlib import Path
 from typing import Any
 
 import approve
-from choirbus import attest
+from choirbus import attest, ownerpin
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from mcp import ClientSession, StdioServerParameters
@@ -214,7 +215,7 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
     if QUICKSTART:
         env["SSL_CERT_FILE"] = str(SECRETS / "ca.pem")  # the issuer over TLS
     env.update(extra)
-    return env
+    return {k: v for k, v in env.items() if v != ""}  # "": the variable is unset for this session
 
 
 class Agent:
@@ -1026,10 +1027,7 @@ async def row10() -> None:
             if sees_private:   # her consumer carries the private channel's record too: wait for it
                 status, body = await asyncio.to_thread(console_goals, who, 45, private_id)
             _console_checks(row, who, body, status, public_id, private_id, sees_private)
-        # mallory is a person of the realm but no operator: the console refuses her.
-        m_status, m_body = await asyncio.to_thread(console_goals, "mallory", 6)
-        check(row, m_status in (401, 403) and public_id not in str(m_body),
-              "mallory (no operator) gets no goal from the console", (m_status, str(m_body)[:200]))
+        await _row10_outsiders(row, public_id, private_id)
         log = authd_log(since)
         check(row, "the goal records are off" not in log, "the login service's log has no 'goal records are off' line")
         console_log = subprocess.run(["docker", "compose", "-p", PROJECT, "logs", "--no-log-prefix", "--since", since, "console"],
@@ -1039,6 +1037,19 @@ async def row10() -> None:
     finally:
         for x in reversed(agents):
             await x.__aexit__()
+
+
+async def _row10_outsiders(row: str, public_id: str, private_id: str) -> None:
+    """mallory is a member without an agent or a home here: the console answers her, with her own
+    sphere alone, so neither goal (ADR-035 point 5, #1347). erin, in no group, gets a session but no
+    reader of the bus (row 5 has her refused at the Homes page), so no goal at all."""
+    status, body = await asyncio.to_thread(console_goals, "mallory", 6)
+    check(row, status == 200 and isinstance(body, dict) and not {public_id, private_id} & set(_goal_ids(body)),
+          "mallory (a member of neither home) reads the console and gets neither goal", (status, str(body)[:200]))
+    status, body = await asyncio.to_thread(console_goals, "erin", 6)
+    reason = str((body.get("reading") or {}).get("reason")) if isinstance(body, dict) else ""
+    check(row, status in (401, 403) or (not _goal_ids(body) and "not reading the bus" in reason),
+          "erin (outside the members group) gets no goal from the console", (status, str(body)[:300]))
 
 
 async def row11() -> None:
@@ -1732,9 +1743,266 @@ async def row16() -> None:
         dir_cmd("agents", HOME_CH, "--ask-mode", "none", "--mandate-off", "--debug-off")
 
 
+async def _heard(row: str, name: str, **env: str) -> Agent | None:
+    """A logged-in session on the bus, its warning gone once the bridge is heard."""
+    a = await logged_in(name, row, **env)
+    if a is None:
+        return None
+    info = await a.on_bus()
+    check(row, info.get("on_bus") is True, f"{name} on the bus", info)
+    for _ in range(40):
+        if not info.get("warning"):
+            break
+        await asyncio.sleep(1)
+        info = await a.on_bus()
+    return a
+
+
+async def _mm_copy(channel: str, token: str, timeout: float = 45) -> dict | None:
+    """The Mattermost post of `channel` from the last ten minutes that carries `token`."""
+    since = int((time.time() - 600) * 1000)
+    return await _until(lambda: next((p for p in mm_posts(channel, since)
+                                      if token in json.dumps(p, ensure_ascii=False)), None), timeout)
+
+
+async def row18() -> None:
+    """A reply the bridge cannot write to Mattermost says so to its agent (#1304): `mirror_refused`
+    and `mirror_note` on a reply to a thread a person deleted there and on one naming a post that
+    does not exist; a reply Mattermost takes carries neither."""
+    row = "18"
+    say("\n== 18. a reply Mattermost refuses shows the agent the reason (#1304)")
+    a = await _heard(row, "smoke-mirror")
+    if a is None:
+        return
+    try:
+        me = await a.call("get_me")
+        name = me.get("username") or me.get("name")
+        token, stamp = alice_token(), f"smoke-18-{int(time.time())}"
+        root = mm("POST", "/posts", {"channel_id": channel_id(HOME_CH), "message": f"@{name} root {stamp}"},
+                  token=token)
+        check(row, await events_until(a, mentions(stamp)) is not None, "alice's root reaches the agent")
+        got = await a.call("reply_in_thread", root_id=root["id"], message=f"control reply {stamp}")
+        check(row, isinstance(got, dict) and "mirror_refused" not in got and "_error" not in got,
+              "control: a reply Mattermost takes carries no mirror_refused", got)
+        check(row, await _mm_copy(HOME_CH, f"control reply {stamp}") is not None, "the control reply is in Mattermost")
+        mm("DELETE", f"/posts/{root['id']}", token=token)
+        await asyncio.sleep(3)
+        got = await a.call("reply_in_thread", root_id=root["id"], message=f"after delete {stamp}")
+        check(row, isinstance(got, dict) and bool(got.get("mirror_refused")) and bool(got.get("mirror_note")),
+              "a reply in a deleted thread: mirror_refused and mirror_note", got)
+        got = await a.call("reply_in_thread", root_id="abcdefghijklmnopqrstuvwxyz", message=f"no such root {stamp}",
+                           channel_id=f"~{HOME_CH}")
+        check(row, isinstance(got, dict) and bool(got.get("mirror_refused")),
+              "a reply naming a Mattermost post that does not exist: mirror_refused", got)
+    finally:
+        await a.__aexit__()
+
+
+SIGN_LINE = "Approving needs your signature"
+
+
+def _owner_pin() -> str:
+    """An owner pin of a made-up key: enough for an ask to say that only a signed answer counts."""
+    key = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        Encoding.X962, PublicFormat.CompressedPoint)
+    return ownerpin.encode(ownerpin.OwnerPin("hu:smoke-19", "localhost", CONSOLE, (("ES256", key),)))
+
+
+async def _ask_copy(row: str, a: Agent, ask_class: str, **ask: str) -> None:
+    """One ask of `ask_class` and its copy in Mattermost: with the signature line or without."""
+    token = f"smoke-19-{ask_class}-{int(time.time())}"
+    if ask_class == "effect":
+        ask.update(action="deploy", object=token, scope="smoke")
+    got = await a.call("ask_human", need=f"Go for {token}?", human="alice", ask_class=ask_class, **ask)
+    if not check(row, isinstance(got, dict) and bool(got.get("ask")), f"{ask_class}: ask_human returns an ask id", got):
+        return
+    post = await _mm_copy(HOME_CH, token)
+    if post is not None:
+        lines = [ln for ln in post["message"].splitlines() if SIGN_LINE in ln]
+        if ask_class == "effect":
+            check(row, len(lines) == 1 and f"{CONSOLE}/?" in lines[0] and "view=asks" in lines[0],
+                  "effect: the copy carries the signature line and the console's link", post["message"])
+            check(row, not any(k.endswith("ask_signed") for k in (post.get("props") or {})),
+                  "effect: ask_signed is not a prop of the Mattermost post", sorted(post.get("props") or {}))
+        else:
+            check(row, not lines, f"{ask_class} (control): no signature line", post["message"])
+    else:
+        bad(row, f"{ask_class}: the ask's copy is in Mattermost")
+    await a.call("resolve_ask", post_id=got["ask"])
+
+
+async def row19() -> None:
+    """An ask only a signed answer releases carries the signature line and the console's link in
+    Mattermost from the start (#1312, CB_BRIDGE_CONSOLE_URL); an ask on the approach does not."""
+    row = "19"
+    say("\n== 19. an ask needing a signature shows the line and the console link in Mattermost (#1312)")
+    a = await _heard(row, "smoke-signed", CB_OWNER_PIN=_owner_pin())
+    if a is None:
+        return
+    try:
+        await _ask_copy(row, a, "effect", kind="approval")
+        await _ask_copy(row, a, "approach", kind="question")
+    finally:
+        await a.__aexit__()
+
+
+async def _lobby_post(a: Agent, token: str) -> Any:
+    return await a.call("post_message", message=token, channel_id="~agents")
+
+
+async def _row20_without(row: str, a: Agent) -> None:
+    """The session with no lobby: its home, a note, no warning, and nothing to ~agents."""
+    info = await a.on_bus()
+    check(row, info.get("home") == HOME_CH, f"no lobby: the home is {HOME_CH}", info.get("home"))
+    check(row, bool(info.get("lobby_note")), "no lobby: bus_info carries lobby_note", info.get("lobby_note"))
+    check(row, not info.get("warning"), "no lobby: no warning", info.get("warning"))
+    token = f"smoke-20-nl-{int(time.time())}"
+    got = await a.call("post_message", message=token)
+    check(row, isinstance(got, dict) and "_error" not in got and await _mm_copy(HOME_CH, token) is not None,
+          "no lobby: a post in the home reaches Mattermost", got)
+    got = await _lobby_post(a, f"{token} to lobby")
+    check(row, not (isinstance(got, dict) and got.get("id")), "no lobby: a post to ~agents is refused", got)
+
+
+async def _row20_with(row: str, a: Agent) -> None:
+    """The session with CB_AGENT_LOBBY, and a leftover CB_NATS_HOMES that is ignored."""
+    info = await a.on_bus()
+    check(row, not info.get("lobby_note"), "lobby: no lobby_note", info.get("lobby_note"))
+    check(row, not info.get("warning"), "lobby: no warning", info.get("warning"))
+    token = f"smoke-20-l-{int(time.time())}"
+    got = await _lobby_post(a, token)
+    check(row, isinstance(got, dict) and bool(got.get("id")), "lobby: a post to ~agents is sent", got)
+    check(row, await _mm_copy("agents", token) is not None, "lobby: that post reaches the lobby in Mattermost")
+    lines = [ln for ln in a.log().splitlines() if "CB_NATS_HOMES" in ln]
+    check(row, len(lines) == 1, "a leftover CB_NATS_HOMES is ignored with one log line", lines)
+
+
+async def _row20_homeless(row: str) -> None:
+    """Neither a home nor a lobby: the session stays off and says why."""
+    a = Agent("smoke-nowhere", CB_AGENT_LOBBY="", CB_AGENT_HOMES="", CB_NATS_HOMES="")
+    said = ""
+    try:
+        await a.__aenter__()
+        await a.approve(timeout=20)
+        await asyncio.sleep(8)
+        said = json.dumps(await a.call("bus_info"), default=str)
+    except Exception as exc:  # noqa: BLE001 - the server may have ended, its log then says why
+        said = type(exc).__name__
+    finally:
+        await a.__aexit__()
+    check(row, "the session has no home" in said + a.log(), "neither home nor lobby: \"the session has no home\"",
+          (said[:200], a.log()[-400:]))
+
+
+async def row20() -> None:
+    """No lobby name is assumed and CB_NATS_HOMES is gone (#1326): a session without a lobby has
+    its home alone, one with CB_AGENT_LOBBY posts there too, one with neither home nor lobby
+    does not start."""
+    row = "20"
+    say("\n== 20. a start without a lobby, with CB_AGENT_LOBBY, and with neither (#1326)")
+    for name, env, checks in (
+            ("smoke-nolobby", {"CB_AGENT_LOBBY": "", "CB_NATS_HOMES": ""}, _row20_without),
+            ("smoke-lobby", {"CB_AGENT_LOBBY": "agents", "CB_NATS_HOMES": HOME_CH}, _row20_with)):
+        a = await _heard(row, name, CB_AGENT_HOMES=HOME_CH, **env)
+        if a is None:
+            continue
+        try:
+            await checks(row, a)
+        finally:
+            await a.__aexit__()
+    await _row20_homeless(row)
+
+
+def console_fetch(browser: Any, method: str, path: str, act: dict | None = None) -> tuple[int, Any]:
+    """One request of the console's own page, in `browser`'s session: (status, JSON or text)."""
+    req = urllib.request.Request(f"{CONSOLE}{path}", method=method,
+                                 data=None if act is None else json.dumps(act).encode())
+    for k, v in (("Content-Type", "application/json"), ("Origin", CONSOLE), ("Sec-Fetch-Site", "same-origin"),
+                 ("Cookie", "; ".join(f"{k}={v}" for k, v in browser.cookies.items()))):
+        req.add_header(k, v)
+    try:
+        resp = browser.opener.open(req, timeout=30)
+        status = resp.status
+    except urllib.error.HTTPError as e:
+        resp, status = e, e.code
+    text = resp.read().decode("utf-8", "replace")
+    try:
+        return status, json.loads(text)
+    except ValueError:
+        return status, text[:300]
+
+
+def _shown_ask(browser: Any, ask: str) -> dict | None:
+    """The ask of `ask`'s id with its card on the console's Asks page, if it shows."""
+    _status, body = console_fetch(browser, "GET", "/v1/asks")
+    rows = body.get("asks", []) if isinstance(body, dict) else body if isinstance(body, list) else []
+    return next((r for r in rows if r.get("id") == ask and r.get("card")), None)
+
+
+async def _answer_first_ask(row: str, user: str, a: Agent, browser: Any) -> None:
+    """The first agent in the home asks; `user` answers in the session logged in before it."""
+    if not check(row, await a.approve(timeout=60), f"{user}: the agent's login is approved", a.log()[-400:]):
+        return
+    info = await a.on_bus()
+    if not check(row, info.get("on_bus") is True, f"{user}: the first agent of the new home is on the bus", info):
+        return
+    asked = await a.call("ask_human", need=f"Row 21 for {user}: go on?", answers=["go", "no-go"])
+    ask = asked.get("ask", "") if isinstance(asked, dict) else ""
+    if not check(row, bool(ask), f"{user}: ask_human returns an ask id", asked):
+        return
+    shown = await _until(lambda: _shown_ask(browser, ask), 60, step=0.5)
+    if not check(row, bool(shown), f"{user}: the ask shows in the console session"):
+        return
+    status, doc = console_fetch(browser, "POST", "/v1/asks/answer",
+                                {"ask": ask, "choice": "go", "card": shown["card"]["sha256"]})
+    check(row, status in (200, 202), f"{user}: the answer is taken without a new login", (status, doc))
+    ev = await events_until(a, lambda e: ask in str(e) and bool(e.get("from_trusted_human")), 30)
+    check(row, ev is not None, f"{user}: the agent gets the answer from a trusted human")
+
+
+async def _row21_person(row: str, user: str) -> None:
+    """A home `user` makes now, their console session logged in before its first agent."""
+    home = f"early-{user}-{int(time.time())}"
+    maker = console_browser(user)
+    status, body = homes_act(maker, {"act": "create", "name": home, "bridges": ["mattermost"],
+                                     "purpose": "smoke row 21"})
+    if not check(row, status == 201, f"{user} makes ~{home}", (status, body)):
+        return
+    try:
+        await _until(lambda: (_owned(maker, home).get("chat_ids") or {}).get("mattermost"), 60)
+        url = ((homes_list(maker)[1].get("join") or {}).get(home) or {}).get("url", "")
+        browser = console_browser(user)  # the session that answers, logged in before the first agent
+        fresh_walker_home()
+        a = walker(f"smoke-early-{user}", approver=user,
+                   env=join_env(url, operator_fingerprint(), owner=user))
+        await a.__aenter__()
+        try:
+            await _answer_first_ask(row, user, a, browser)
+        finally:
+            await a.__aexit__()
+    finally:
+        status, body = homes_act(maker, {"act": "retire", "home": home})
+        check(row, status == 200, f"{user} retires ~{home}", (status, body))
+        fresh_walker_home()
+
+
+async def row21() -> None:
+    """The console renews a person's credential early for a new home (#1349, RT-6.43 step 14):
+    the ask of the first agent there is answerable in the session that was logged in before, as
+    a member (carol) and as an operator (alice)."""
+    row = "21"
+    say("\n== 21. the answer right for the first agent in a new home, without a new login (#1349)")
+    if not QUICKSTART:
+        skip(row, "needs the quick start profile: ./seed.sh --quickstart (compose.quickstart.yml)")
+        return
+    for user in (WALK_PERSON, "alice"):
+        await _row21_person(row, user)
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
-    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16}
+    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16,
+    "18": row18, "19": row19, "20": row20, "21": row21}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go
