@@ -31,6 +31,11 @@ Helm release `choirbus` in the namespace `choirbus`.
   same name, except with NATS on 443: then NATS needs an address of its own.
 - **Certificates** for NATS and the login service's admin API: your own Secrets, or
   cert-manager.
+- **Synchronized clocks** (NTP) on the nodes that run NATS and the login service. From 0.132.0,
+  after an agent's connection was lost, its new consumers wait 10 s before they deliver
+  ([RT-6.35 step 3a](arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
+  The login service sets that time by its own clock, and the NATS server reads it by its clock,
+  so a skew between them shortens or lengthens the wait by as much.
 
 What runs, each as exactly one instance:
 

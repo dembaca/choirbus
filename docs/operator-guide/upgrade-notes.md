@@ -25,6 +25,17 @@ home`. A host that had only `CB_NATS_HOMES=agents` is such a session.
   (`CB_CONSOLE_SERVE_NATS_HOMES`) too: they run a channel over NATS only when it is listed there.
 - A host without a console sets `CB_AGENT_LOBBY` to that name itself.
 
+**The login service before the hosts** (#1395). From 0.132.0, a host that reconnects after a lost
+connection reads its follows, goals and key lists again, which the login service of 0.132.0 replays
+at that login. Until the replay is in, the host counts no follow record it had kept. Against an
+older login service, which replays nothing, the host keeps counting the record it had, so a follow
+that ended while the connection was down may still count. That grants nothing beyond the follow
+that was once given. Still, update the login service first, then the hosts.
+
+**Keep the clocks in step.** The pause after a lost connection (10 s, #1363) is set by the login
+service's clock and read by the NATS server's
+([what you need](../operator-guide.md#what-you-need)).
+
 ## Upgrading to 0.131.0: a console of 0.118.0 or later
 
 **The order:** the Keycloak client (below), the login service, the bridge and the console, then the
