@@ -5386,8 +5386,9 @@ class NatsPort:
 # service's and stays in its log (a host is told none: it would help a thief of a session too).
 _REFUSED_WHY = ("the bus did not start: NATS refused this session's login and gives the host no reason. "
                 "The login service's log has it.")
-_REFUSED_STEP = ("one known cause: a login used from two networks in turn is blocked for a while (30 min "
-                 "by default), and a new approval does not help then; the session keeps trying")
+_REFUSED_STEP = ("known causes: you have no access yet (ask the home's owner to add you, or your operator), "
+                 "or the login was used from two networks in turn and is blocked for a while (30 min by "
+                 "default; a new approval does not help). The session keeps trying")
 
 
 def _tell_retry(exc: BaseException, *, refused: bool = False) -> None:

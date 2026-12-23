@@ -105,7 +105,7 @@ PROVEN = {
         # 0.131.0 (RT-6.50 step 8): natsbus takes a denied trust subject as it takes a denied goals one
         # (`feed_refused`, `_tell_carrier`) and follow.py knows the denial (`carrier`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again;
-        # #1316 (0.131.0): natsbus marks a login NATS refused (`nats_refused`, `login_refused`), which this walk
+        # #1316 (0.132.0): natsbus marks a login NATS refused (`nats_refused`, `login_refused`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
         "d5f145d01902c294b6e6e83441d4434f1d73fa95188782380a93583af2436d59",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":

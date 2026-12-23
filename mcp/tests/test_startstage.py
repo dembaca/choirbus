@@ -195,6 +195,7 @@ def test_nats_a_refused_login_is_named_as_the_cause_until_a_connect_succeeds() -
     row = _rows()[0]
     assert "NATS refused this session's login" in row["why"] and "channel record" not in row["why"]
     assert "30 min by default" in row["step"] and "new approval does not help" in row["step"]
+    assert "you have no access yet" in row["step"] and "or your operator" in row["step"]
     assert len(row["step"]) < startstage.MAX_TEXT  # nothing cut off
     startstage.clear("nats")
     nats_port._tell_retry(late, refused=False)
