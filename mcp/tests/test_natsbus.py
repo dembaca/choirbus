@@ -1306,9 +1306,12 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
+        # nats-py waits reconnect_time_wait (2 s) before it retries a server that does not
+        # listen yet, which every rig paid at its start (#1484).
         for _ in range(100):
             try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
+                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
+                                    reconnect_time_wait=0.1)
                 break
             except Exception:
                 await asyncio.sleep(0.1)
@@ -1358,7 +1361,8 @@ async def wss_rig(tmp_path: Path) -> AsyncIterator[tuple[Rig, Path]]:
         url = f"nats://127.0.0.1:{port}"
         for _ in range(100):
             try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
+                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
+                                    reconnect_time_wait=0.1)
                 break
             except Exception:
                 await asyncio.sleep(0.1)
@@ -3653,7 +3657,8 @@ async def test_a_connect_over_the_servers_control_line_live(tmp_path: Path) -> N
         for _ in range(100):
             nc = NatsClient()
             try:
-                await nc.connect(url, token=token, allow_reconnect=False, connect_timeout=2)
+                await nc.connect(url, token=token, allow_reconnect=False, connect_timeout=2,
+                                 reconnect_time_wait=0.1)
                 return nc
             except (OSError, nats.errors.NoServersError):  # not listening yet
                 await asyncio.sleep(0.1)
