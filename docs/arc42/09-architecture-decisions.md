@@ -9368,9 +9368,15 @@ narrower than `view-users` reads a group's members.
    who is also in `Members` keeps the home.
 10. **Leaving the Mattermost channel:** for now the bridge removes nobody, as under ADR-016. A person who left
     the group, or was removed from the members, keeps reading the channel's mirror until someone removes them
-    by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) is to name them as no
-    longer members, so the owner sees it; not built yet (#1429): today the report names only who is missing
-    from the channel (`Added`, `Missing`). Removing the bridge's own group additions is a later decision of its
+    by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) names them, since 0.132.0
+    (#1429): after a full read of the home's people (no `groups_unread`, not empty) the bridge reads the
+    channel's members with the admin token and reports those bound to a person who is not of the home as
+    `not_of_home` (at most 100: exactly 100 means 100 or more), counts the accounts bound to no person, no
+    bus identity, as `unbound` (bots not counted; a removed identity lands there), with `members_read`; a
+    failed read or one past its bound says not read, never nobody. It
+    says *not of the home*, not *left*, since in a channel given by `chat-id` someone may never have belonged
+    ([RT-6.50](06-runtime-view.md#650-a-persons-own-homes) step 12). The console's part, showing them with the
+    home's Keycloak groups card, is still to come. Removing the bridge's own group additions is a later decision of its
     own: it needs the bridge to note whom it added through which group, and to never remove on a failed or
     empty read.
 11. **The groups are a record of their own, `homegroups.<home>`**, in `KV_BUS_DIRECTORY`: the home's name, its

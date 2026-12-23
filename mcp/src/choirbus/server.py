@@ -3473,7 +3473,7 @@ async def ask_human(
     without @.
 
     kind: question (approach, order, who does X) or approval (default); a merge,
-    deploy, release, install, delete, push, external write, spending or restart in
+    deploy, release, install, delete, push, external write, spending, restart or stop in
     decision, answers or need's questions (all of need without a decision; behind a bare
     "go ahead?" context and recommendation too) makes it an approval. In ask mode
     coordinator a question goes to your 👑: advice (RT-6.25). only_human: only the
