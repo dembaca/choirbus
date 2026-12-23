@@ -128,7 +128,7 @@ const FRESH_LOGIN = "/login?fresh=1"
 const FRESH_GATE: LoginGate = { stale: false, href: FRESH_LOGIN }
 
 /** The gate for this page: open until the server refused an answer as `login_stale` (then
- * the refusal's own path). `/v1/me`'s fresh-login window is the Your signing keys page's alone. A
+ * the refusal's own path). `/v1/me`'s fresh-login window is the Your Passkeys page's alone. A
  * fresh login loads the page again, which reads `/v1/me`. */
 function useLoginGate(operator: Operator | null): [LoginGate, (href: string | null) => void] {
   const [refused, setRefused] = useState<string | null>(null)

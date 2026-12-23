@@ -463,6 +463,20 @@ async def test_each_act_goes_to_its_one_route(secure: Console) -> None:
     assert [(m, p, im) for m, p, _a, im, _b in authd.calls] == [
         ("GET", "/v1/directory/channels/dev", ""),
         ("PATCH", "/v1/directory/channels/dev/members", '"7"')]
+    # a member without a resolved name leaves by id, over the same route and revision
+    authd.calls.clear()
+    status, _doc = await post(secure, "/v1/homes/act",
+                              {"act": "members", "home": "dev", "remove": ["f:ldap-1:gone"]},
+                              cookie, origin=site)
+    assert status == 200
+    assert json.loads(authd.calls[1][4]) == {"remove": ["f:ldap-1:gone"]}
+    # only the owner keeps members: the login service's refusal comes through
+    authd.answers[("PATCH", "/v1/directory/channels/dev/members")] = (
+        403, {"error": "only the channel's owner keeps its members"}, {})
+    status, doc = await post(secure, "/v1/homes/act",
+                             {"act": "members", "home": "dev", "remove": ["sub-mal"]},
+                             cookie, origin=site)
+    assert (status, doc) == (403, {"error": "only the channel's owner keeps its members"})
 
 
 async def test_an_act_is_checked_before_it_leaves(secure: Console) -> None:
@@ -475,6 +489,11 @@ async def test_an_act_is_checked_before_it_leaves(secure: Console) -> None:
                  {"act": "handover", "home": "dev"},
                  {"act": "handover", "home": "dev", "to": "a b"},
                  {"act": "members", "home": "dev"},
+                 {"act": "members", "home": "dev", "remove": []},
+                 {"act": "members", "home": "dev", "remove": "sub-mal"},
+                 {"act": "members", "home": "dev", "remove": ["a b"]},
+                 {"act": "members", "home": "dev", "remove": ["x" * 256]},
+                 {"act": "members", "home": "dev", "add": ["sub-mal"]},       # no adding by id
                  {"act": "halt", "home": "dev", "why": "x" * 201},
                  {"act": "purpose", "home": "dev"},
                  {"act": "purpose", "home": "dev", "purpose": None},
