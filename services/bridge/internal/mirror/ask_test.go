@@ -437,6 +437,22 @@ func TestAMentionOfAPersonOutsideTheHomeIsLoggedNotChanged(t *testing.T) {
 	}
 }
 
+// What the asking server set in the agent's place stands first in the ask's context
+// (RT-6.11 step 9, #1379): a copy cut to fit still says it, word for word.
+func TestACutCardKeepsWhatTheServerSet(t *testing.T) {
+	note := `Action set by the server: merge (from \"merge\" in the ask; the agent said write).`
+	got, err := Card(`[{"color":"#e8a317","fallback":"f","title":"Q?","fields":[{"title":"Context","value":"` +
+		note + `\n\n` + strings.Repeat("c", MaxCard) + `","short":false}]}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := got[0].(map[string]any)["fields"].([]any)[0].(map[string]any)["value"].(string)
+	want := `Action set by the server: merge (from "merge" in the ask; the agent said write).` + "\n\nc"
+	if !strings.HasPrefix(v, want) || !strings.HasSuffix(v, cutMark) {
+		t.Fatalf("the cut context: %.200s", v)
+	}
+}
+
 // A card too long for MaxCard is cut to fit, never left out (#621): first the debug
 // card after it goes, then its longest texts are cut and marked.
 func TestATooLongCardIsCutToFitNotLeftOut(t *testing.T) {

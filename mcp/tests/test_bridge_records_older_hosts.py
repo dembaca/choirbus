@@ -121,7 +121,10 @@ PROVEN = {
         # #1397 (0.132.0): ownerkeys compares the attested owner with the host's own login, which natsbus
         # binds (`_own_login`) and this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1350 with #1397 (0.132.0): both changes above together in this walk; the tags pass again
-        "dbdaae98486ee573df81cee2bdbca6bfdd85208c5b6bdbbf05c788e5e9f448aa",
+        # #1348 (0.132.0): natsbus drains its feeds before a planned renewal, judges the own home
+        # (`home_grant`), renews sooner while it is missing and says so; no reader of a bridge record changed: the
+        # tags pass again
+        "e7713e340393b061078efcbf3294b4b6ec697454dd77f631049383a3af680a0f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

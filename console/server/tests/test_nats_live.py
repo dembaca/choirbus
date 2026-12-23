@@ -30,6 +30,7 @@ import time
 from datetime import datetime, timezone
 
 import pytest
+from bus_testrig import natsproc
 from nats.aio.client import Client as NatsClient
 
 from console_server import auth, config, notices
@@ -141,7 +142,7 @@ async def rig(tmp_path):
         + person_user(good.public_key, f"deliver.person.{good.login}.>") + ","
         + person_user(wrong.public_key, f"deliver.person.{good.login}.>")
         + "] } }\n")
-    proc = subprocess.Popen([binary, "-c", str(conf)],
+    proc = natsproc.popen([binary, "-c", str(conf)],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     admin = NatsClient()
     try:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,17 +98,39 @@ func TestPeople(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = nc.Flush()
-	got, err := l.People(ctx, "web-app")
-	if err != nil || !reflect.DeepEqual(got, []string{"a1", "a2", "a3"}) {
-		t.Fatalf("got %v %v", got, err)
+	for _, c := range []struct {
+		reply string
+		want  PeopleAnswer
+		fails bool
+	}{
+		{reply: reply, want: PeopleAnswer{Anchors: []string{"a1", "a2", "a3"}}},
+		{reply: `{"v":1,"channel":"other","owner":"a1"}`, fails: true}, // another channel
+		{reply: `{"v":1,"channel":"web-app","owner":"","members":[]}`},
+	} {
+		reply = c.reply
+		got, err := l.People(ctx, "web-app")
+		if (err != nil) != c.fails || !samePeople(got, c.want) {
+			t.Fatalf("%s: got %+v %v", c.reply, got, err)
+		}
 	}
-	reply = `{"v":1,"channel":"other","owner":"a1"}`
-	if _, err := l.People(ctx, "web-app"); err == nil {
-		t.Fatal("another channel accepted")
+}
+
+// samePeople compares two answers, an empty list of anchors alike to none.
+func samePeople(got, want PeopleAnswer) bool {
+	return slices.Equal(got.Anchors, want.Anchors) && got.GroupsUnread == want.GroupsUnread
+}
+
+// RT-6.61 step 7: an answer whose groups were not read in time says so, with the direct members.
+func TestPeopleReadsGroupsUnread(t *testing.T) {
+	l, nc := loginRig(t)
+	reply := `{"v":1,"channel":"web-app","owner":"a1","members":["a2"],"groups_unread":true}`
+	if _, err := nc.Subscribe("bridge.members.mattermost.web-app", func(m *nats.Msg) { _ = m.Respond([]byte(reply)) }); err != nil {
+		t.Fatal(err)
 	}
-	reply = `{"v":1,"channel":"web-app","owner":"","members":[]}`
-	if got, err := l.People(ctx, "web-app"); err != nil || len(got) != 0 {
-		t.Fatalf("got %v %v", got, err)
+	_ = nc.Flush()
+	got, err := l.People(context.Background(), "web-app")
+	if err != nil || !reflect.DeepEqual(got, PeopleAnswer{Anchors: []string{"a1", "a2"}, GroupsUnread: true}) {
+		t.Fatalf("got %+v %v", got, err)
 	}
 }
 

@@ -30,7 +30,7 @@ from . import config
 from . import (
     __version__, a2a, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, files, gate,
     hookapi,
-    follow, hellocard, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
+    follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, rebind,
     identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, tasks, trust,
     unanswered, unread, usage, workspace_project,
@@ -41,7 +41,7 @@ from .compose import BusClient
 from .homes import guest_ids
 from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
 from .model import Answer, Mark, Post, Refused
-from .nats_port import NatsPortError
+from .nats_port import NatsPort, NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
 from . import jointool, sandbox, secret_scan
@@ -522,6 +522,7 @@ def wire_nats(port: Any) -> None:
     port.card_source = _presence_card
     port.ask_source = _open_asks
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
+    port.on_home = _home_access  # RT-6.10 step 8
     port.on_permission = _permission_answer  # plan B piece 10: the verdict over NATS (RT-6.13)
     asks.on_change = port.asks_changed
     port.hint_source = askhint.BOOK.items  # #1265, RT-6.11 step 11
@@ -994,6 +995,29 @@ def _crown_moved_event(text: str, fields: dict[str, Any]) -> None:
 
 
 crownmove.sink = _crown_moved_event
+
+
+def _home_access_waits() -> bool:
+    return _inbox is not None and _inbox.waits(homeaccess.KIND)
+
+
+homeaccess.waiting = _home_access_waits
+
+
+async def _home_access(here: bool, why: str) -> None:
+    """RT-6.10 step 8: the login service grants the session its home now, or no longer (NatsPort.on_home):
+    what waited for the home is dropped, not kept for its return, and the agent gets one event."""
+    client = _get_client()
+    uid, home = (await identity.self_me(client)).id, client.work_channel_name
+    dropped = homeaccess.drop_waiting(uid)  # at the return too: one queued as the home went
+    text = (homeaccess.back_text(home, homeaccess.open_titles(uid), dropped) if here
+            else homeaccess.lost_text(why, dropped))
+    _get_inbox().notify(homeaccess.KIND, text, {"home": home, "granted": "true" if here else "false"})
+    if here:
+        await lease.command(client, "tick")
+        _in_background(_auto_hello(client))  # RT-6.14 step 12: the one the start could not post
+    else:
+        await lease.home_lost(client)
 
 
 def _crown_ctx_event(text: str, fields: dict[str, Any]) -> None:
@@ -1631,14 +1655,14 @@ def _person_line() -> dict[str, str]:
 
 
 def _own_home_reason(client: BusClient | None) -> dict[str, Any]:
-    """#825: once per bus, tells the person which channel the credential did not grant. The
-    session's own home among them keeps the session off the bus: on_bus False, `reason` its text
-    (a guest or the lobby not granted is only told)."""
+    """RT-6.10 step 8: tells the person which channel the credential did not grant (#825). The
+    session's own home among them leaves the session on the bus, in its other channels: `reason`
+    says what is missing (a guest or the lobby not granted is only told)."""
     port = compose.nats_port_of(client) if client is not None else None
     if port is None:
         return {}
     port.check_homes()
-    return {"on_bus": False, "reason": why} if (why := port.home_refused()) else {}
+    return {"reason": why} if (why := port.home_missing()) else {}
 
 
 def _on_the_bus(client: BusClient) -> bool:
@@ -1651,8 +1675,39 @@ def _on_the_bus(client: BusClient) -> bool:
 
 # #1326: a session with a home and no configured lobby runs without one; said once in bus_info, a
 # hint, so nobody looks for a lobby after the update (since 0.132.0 no name `agents` is assumed).
-NO_LOBBY_NOTE = ("no lobby: the console serves none and CB_AGENT_LOBBY is unset, so this session "
-                 "runs with its home and guests alone (#1326)")
+NO_LOBBY = "no lobby: the console serves none and CB_AGENT_LOBBY is unset"
+NO_LOBBY_NOTE = f"{NO_LOBBY}, so this session runs with its home and guests alone (#1326)"
+
+
+def _alone(client: BusClient) -> str:
+    """Why the session has no channel at all and is off the bus (NatsPort.alone, RT-6.10 step 8), else '';
+    '' too while the login waits or failed, since that has to be settled first and says so itself."""
+    port = compose.nats_port_of(client)
+    return port.alone() if port is not None and not login.held() else ""
+
+
+def _port_without_home(client: BusClient) -> NatsPort | None:
+    """The session's port while its home is away, or while it is off the bus for want of any channel
+    (RT-6.10 step 8), else None."""
+    port = compose.nats_port_of(client)
+    if port is None:
+        return None
+    return port if port.home_away() or port.alone() else None
+
+
+def _lobby_note(client: BusClient) -> dict[str, str]:
+    """bus_info's `lobby_note` without a configured lobby (#1326), nothing with one. While the home is
+    away (RT-6.10 step 8) it names the channels there are, and who may set a lobby."""
+    if client.channel_name:
+        return {}
+    bad, port = compose.lobby_problem(), _port_without_home(client)
+    if port is None:
+        return {"lobby_note": bad or NO_LOBBY_NOTE}
+    guests = ", ".join(f"~{ch}" for ch in port.others())
+    has = f"runs in its guest channels alone ({guests})" if guests else "has no channel at all"
+    return {"lobby_note": f"{compose.LOBBY_NO_NAME if bad else NO_LOBBY}, so until its home is there this session "
+                          f"{has}; a lobby comes from the console's settings or CB_AGENT_LOBBY, which your human "
+                          "sets, never you (#1326)"}
 
 
 async def _no_bot_info(client: BusClient) -> dict[str, Any]:
@@ -1674,7 +1729,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         "announced": _announced(identity.nats_name(client) or ""),  # #665
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
-        **({} if client.channel_name else {"lobby_note": compose.lobby_problem() or NO_LOBBY_NOTE}),  # #1326: a hint
+        **_lobby_note(client),  # #1326: a hint
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         **_closed_line(),  # RT-6.50 step 8: halted or retired homes
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
@@ -1766,6 +1821,11 @@ LOGIN_HOW = ("approve the NATS login: bus_info's login says where and for how lo
              "a session whose every channel runs over NATS needs nothing else, no bot")
 
 
+ALONE_HOW = ("tell your human what the reason says: once the home's owner has settled it on the console's Homes "
+             "page, the session comes on the bus by itself; a guest channel (CB_AGENT_HOMES) or a lobby (the "
+             "console's settings or CB_AGENT_LOBBY) is theirs to set or have granted, never yours, and takes a restart")
+
+
 def _off_how(client: BusClient | None = None) -> str:
     """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
     while the NATS login is awaited the login's (#637), the sandbox's, else how a session
@@ -1775,7 +1835,7 @@ def _off_how(client: BusClient | None = None) -> str:
     if hostsettings.gate():
         return hostsettings.HOW
     if client is not None and compose.has_nats_side(client):
-        return LOGIN_HOW
+        return ALONE_HOW if _alone(client) else LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
     return ("give the session a home (a join URL with ?home=, or CB_AGENT_HOMES) and join a "
@@ -1834,12 +1894,14 @@ def _status_off_why() -> str:
 
 def _status_conn(client: BusClient) -> tuple[str, str | None]:
     """conn and why of a session with a client: online on the bus, else off for a failed login,
-    else connecting (why "login" while the login waits for a person). A home left out of
-    CB_NATS_HOMES (why "home") is gone since 0.132.0 (#1326)."""
+    else connecting (why "login" while the login waits for a person). Off with why "home": on NATS,
+    but its home is away and it has no other channel (RT-6.10 step 8)."""
     if lease.has_left():
         return "off", "left"  # RT-6.59: the session left with /choirbus:leave
     if _on_the_bus(client):
         return "online", None
+    if _alone(client) and lease.home_away():
+        return "off", "home"
     state = login_info()["state"]
     if state in ("error", "cooling"):
         return "off", "login"
@@ -1886,7 +1948,7 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
     if compose.has_nats_side(client):
-        return _login_wait_reason()
+        return str(login_info()["reason"]) if login.held() else _alone(client) or _login_wait_reason()
     return reason
 
 
@@ -1986,6 +2048,7 @@ async def bus_info_dict() -> dict[str, Any]:
         "reason": _off_bus_reason(client, exc),
         "login": login_info(for_model=True),
         "how": _off_how(client),
+        **(_lobby_note(client) if client is not None and _port_without_home(client) else {}),
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
         **_cli_line(),  # #673: the shell clients' folder
         "release": release.info(VERSION),
@@ -1994,7 +2057,6 @@ async def bus_info_dict() -> dict[str, Any]:
         **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
                           sandbox.old_host_warning(), attest.keys_warning()),
-        **_own_home_reason(client),
     }
 
 
@@ -2058,6 +2120,8 @@ async def _channel_arg(client: ChatPort, value: str) -> tuple[str, str]:
     for c in own:
         if c["name"].lower() == want:
             return c["id"], ""
+    if want == client.work_channel_name.strip().lstrip("~").lower() and (why := lease.home_away()):
+        return "", why  # RT-6.10 step 8
     yours = ", ".join(f"{c['name']} ({c['role']})" for c in own)
     return "", f'unknown channel "{value.lstrip("~")}": yours are {yours}'
 
@@ -2190,25 +2254,26 @@ def _asked(need: str) -> str:
 
 
 def _ask_shape(need: str, context: str, recommendation: str, decision: str, where: str,
-               answers: list[str]) -> str:
+               answers: list[str], note: str = "") -> str:
     """Why an ask's shape is refused, '' when it passes: more than one question (RT-6.11), or
     too long for its full card (_card_too_long, #667 part 2)."""
     if _questions(f"{need} {context}") > 1:
         return ("one question per ask: ask the most important one now, wait for the "
                 "answer, then the next — it may settle the rest")
-    return _card_too_long(need, context, recommendation, decision, where, answers)
+    return _card_too_long(need, context, recommendation, decision, where, answers, note)
 
 
 def _card_too_long(need: str, context: str, recommendation: str, decision: str, where: str,
-                   answers: list[str]) -> str:
+                   answers: list[str], note: str = "") -> str:
     """Why an ask is too long for its full card (#667 part 2), '' when it fits: its texts
     together over natsbus.ASK_CARD_TEXT_MAX characters, counted as written (before spaces are
     collapsed, so the asks file, which keeps each part up to that bound as written, never cuts
     what the card shows: review of #667 part 2); an answer over ASK_ANSWER_MAX (the card keeps
     answers by the record's rule, which cuts a longer one); or its card, encoded with the
     longest id a home can give, over ASK_CARD_MAX_BYTES (text of three bytes a character, CJK,
-    passes the first and not the last). Checked before an ask is posted or queued."""
-    head, ctx = _title_and_context(need, context)
+    passes the first and not the last). `note`, the server's own line, counts too. Checked before
+    an ask is posted or queued."""
+    head, ctx = _title_and_context(need, context, note)
     if long := next((a for a in answers if len(" ".join(a.split())) > natsbus.ASK_ANSWER_MAX), ""):
         return (f"answers: {long[:40]!r}… is over {natsbus.ASK_ANSWER_MAX} characters: keep each "
                 "answer short, the detail goes into context")
@@ -2225,11 +2290,13 @@ def _card_too_long(need: str, context: str, recommendation: str, decision: str, 
     return ""
 
 
-def _title_and_context(need: str, context: str) -> tuple[str, str]:
+def _title_and_context(need: str, context: str, note: str = "") -> tuple[str, str]:
     """The bold title of an ask and its context, with the rest of `need` as the
-    first paragraph (RT-6.11 step 1); for the direct and the queued post alike."""
+    first paragraph (RT-6.11 step 1); for the direct and the queued post alike.
+    `note`, what the server set in the agent's place (RT-6.11 step 9), stands before
+    all of it: a text too long for a reader is cut at its end."""
     head, rest = _headline(need)
-    return head, f"{rest}\n\n{context}" if rest and context.strip() else rest or context
+    return head, "\n\n".join(p for p in (note, rest, context) if p.strip())
 
 
 # What in an ask holds no question of its own (RT-6.11 step 1): a code span or
@@ -2626,6 +2693,8 @@ async def announce(
     """
     if role not in ("coordinator", "member"):
         return _refused("announce", 'role must be "coordinator" or "member"')
+    if away := lease.home_away():
+        return _refused("announce", away)  # RT-6.10 step 8; an auto-HELLO follows once the home is back
     global _announce_called
     _announce_called = True  # before any await: an auto-HELLO that wakes now posts none (RT-6.14 step 12)
     client = _get_client()
@@ -3190,13 +3259,21 @@ async def _take_files(client: ChatPort, files: list[str] | None, channel_id: str
         target = channel_id or (await client.post_channel_id(root_id) if root_id
                                 else await client.work_channel_id())
     except Exception as exc:  # noqa: BLE001 — the channel is unknown: no file goes out
-        return [], f"files: the post's channel is unknown ({type(exc).__name__})"
+        return [], lease.home_away() or f"files: the post's channel is unknown ({type(exc).__name__})"
     return attach.take(files, target)
 
 
 def _file_ids(ups: list[attach.Upload]) -> dict[str, Any]:
     """client.post's file_ids, only when the post carries files."""
     return {"file_ids": [u.file_id for u in ups]} if ups else {}
+
+
+def _attach_target_bad(channel: str, to: str) -> str:
+    """Why attach has no one place to upload to, else '': two named, or the home, which is away
+    (RT-6.10 step 8)."""
+    if channel.strip() and to.strip():
+        return "channel or to, one of them"
+    return "" if channel.strip() or to.strip() else lease.home_away()
 
 
 @tool(name="attach")
@@ -3228,8 +3305,8 @@ async def attach_text(name: str = "", text: str = "", path: str = "", channel: s
         if len(data) > attach.TEXT_MAX:
             return _refused("attach", f"text over {attach.TEXT_MAX // 1024} KB: copy the file "
                                       "into the outbox (bus_info names it) and use path")
-    if channel.strip() and to.strip():
-        return _refused("attach", "channel or to, one of them")
+    if bad := _attach_target_bad(channel, to):
+        return _refused("attach", bad)
     cid, bad = await _channel_arg(client, channel)
     if bad:
         return _refused("attach", bad)
@@ -3339,7 +3416,7 @@ async def ask_human(
     argument, an unknown one is refused); more go to context. For a decision:
     context — the situation; recommendation — what you would do and why;
     decision — written out, which a 👍 approves as it stands. These three are
-    markdown: more than a few sentences as short lines or a list. where: PR,
+    markdown: long ones as short lines or a list. where: PR,
     thread or host; PRs and issues as markdown links. blocking: true if you
     cannot go on without it. answers: 2–4 plain texts,
     no emojis (the server adds 👍 = first, the go, and 👎, or 1️⃣–4️⃣; an
@@ -3350,8 +3427,8 @@ async def ask_human(
     One question per ask: several in need and context are refused (an answer
     often settles the next). A further ask while one to that human is open is
     queued, up to 5 (queue_full above): {queued: true, position, behind}; it is
-    posted, routed then, when the open one is answered or resolved, and an
-    ask_posted event tells you. Ask the most important question first.
+    posted, routed then, when the open one is answered or resolved (event
+    ask_posted). Ask the most important first.
 
     In a channel session end the turn: the answer arrives as a tag (RT-6.11).
     Otherwise it comes through wait_for_events: a reply, or {kind: reaction,
@@ -3362,16 +3439,16 @@ async def ask_human(
     settled, call resolve_ask. Mention humans nowhere else; write their name
     without @.
 
-    kind: question (approach, order, who does X) or approval (default); the
-    floor reads decision, answers and need's questions (all of need without a
-    decision): a merge, deploy, release, install, delete, push, external write
-    or spending there makes it an approval. In ask mode coordinator a question
-    goes to your 👑, whose answer is advice (RT-6.25). only_human: only the human can answer
-    (their own settings or action): it goes to them, never via the 👑.
+    kind: question (approach, order, who does X) or approval (default); a merge,
+    deploy, release, install, delete, push, external write, spending or restart in
+    decision, answers or need's questions (all of need without a decision; behind a bare
+    "go ahead?" context and recommendation too) makes it an approval. In ask mode
+    coordinator a question goes to your 👑: advice (RT-6.25). only_human: only the
+    human can answer (their settings or action), never the 👑.
 
-    ask_class (RT-6.11): effect or host with action, object, scope (a refusal names the actions);
-    approach for a question. The server lifts it, never lowers. Where keys are pinned only a
-    signed answer approves effect or host.
+    ask_class (RT-6.11): effect or host with action, object, scope (a refusal names them);
+    approach for a question. The server only lifts it; an action the ask names replaces a
+    declared write or run (class_set). With pinned keys effect and host need a signed answer.
     """
     _done_typing()
     if bad := _ask_args_bad(root_id, dict(need=need, context=context, recommendation=recommendation,
@@ -3401,17 +3478,16 @@ async def ask_human(
         return _refused("ask_human", f"human: {who!r} is not one person's username; pass the "
                                      "username of the one human to ask, without @ (never channel, here or all)")
     # RT-6.25: the server's floor decides the class, then the mode whom it goes to.
-    effective, floored = askroute.classify(
-        kind, *askroute.decided(need, decision, answer_list, asked=_asked(need)))
+    texts = _floor_texts(need, decision, answer_list, (context, recommendation), (ask_class, action, object, scope))
+    effective, floored = askroute.classify(kind, *texts)
+    note = _class_note(kind, ask_class, action, texts, (need, object, scope))
     if hint := _approval_hint(effective, answer_list):
-        return _out("ask_human", {"posted": False, "hint": hint})
-    if shape := _ask_shape(need, context, recommendation, decision, where, answer_list):
+        return _unposted(hint, note)
+    if shape := _ask_shape(need, context, recommendation, decision, where, answer_list, note.person):
         return _out("ask_human", {"posted": False, "hint": shape})
-    typed, effective, hint = _typed_ask(ask_class, action, object, scope, effective,
-                                        askroute.decided(need, decision, answer_list, asked=_asked(need)),
-                                        answer_list)
+    typed, effective, hint = _typed_ask(ask_class, action, object, scope, effective, texts, answer_list)
     if hint:
-        return _out("ask_human", {"posted": False, "hint": hint})
+        return _unposted(hint, note)
     route = await _ask_route(client, me, effective, only_human)
     coord = route.pop("to", "")
     target = coord or who
@@ -3435,18 +3511,14 @@ async def ask_human(
             "need": need, "context": context, "recommendation": recommendation,
             "decision": decision, "where": where, "blocking": blocking,
             "answers": answer_list, "who": who, "link": root_id, "kind": effective,
-            "only_human": only_human, "typed": _typed_dict(typed)})
+            "only_human": only_human, "typed": _typed_dict(typed), "note": note.person})
         out = {"posted": False, "queued": True, "id": qid, "position": position, "behind": behind,
                **({"answers": answer_list} if answer_list else {}),
                "hint": f"{target} still has your ask {behind} open: this one is posted when it is "
                        "answered or resolved; you get an ask_posted event; resolve_ask "
-                       f"{qid} withdraws it", "kind": effective}
-        if effective != kind.strip().lower():
-            out["kind_declared"] = kind
-        if floored:
-            out["floor"] = floored
+                       f"{qid} withdraws it", "kind": effective, **_class_out(kind, effective, floored, note)}
         return _out("ask_human", _with_unmentioned(out | route, everyone, ask=True))
-    head, context = _title_and_context(need, context)
+    head, context = _title_and_context(need, context, note.person)
     out = await _post_ask(client, me, to=target, head=head, need=need, context=context,
                           recommendation=recommendation, decision=decision, where=where,
                           blocking=blocking, answers=answer_list, root_id=root_id,
@@ -3455,11 +3527,7 @@ async def ask_human(
     out |= {k: v for k, v in _typed_dict(typed).items() if k in ("class", "action") and v}
     if answer_list:
         out["answers"] = answer_list  # what was posted, by position
-    if effective != kind.strip().lower():
-        out["kind_declared"] = kind
-    if floored:
-        out["floor"] = floored  # an action with effect: an approval, for a human
-    out |= route
+    out |= _class_out(kind, effective, floored, note) | route
     if coord:
         out["advice"] = (f"the {CROWN}'s answer is advice, never approval; none in "
                          f"{askroute.wait_sec() // 60} min: your server asks {who}")
@@ -3532,7 +3600,7 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
                 "need", "context", "recommendation", "decision", "where")]
             answers = [(await _unmention(client, a))[0]
                        for a in asks.normalize_answers(e["answers"])]
-            head, context = _title_and_context(need, ctx)
+            head, context = _title_and_context(need, ctx, e.get("note", ""))
             out = await _post_ask(
                 client, me, to=target, head=head, need=need, context=context,
                 recommendation=rec, decision=dec, where=where,
@@ -3656,7 +3724,7 @@ async def _forwarded_card(client: ChatPort, uid: str, question: str, title: str,
     kept = asks.card(uid, question)
     context, rec, dec = [(await _unmention(client, kept[k]))[0]
                          for k in ("context", "recommendation", "decision")]
-    if askclass.lift(askclass.Typed("approach"), askroute.floor(dec), dec).cls != "approach":
+    if askclass.lift(askclass.Typed("approach"), askroute.named(dec), dec).cls != "approach":
         dec = ""
     answers = asks.answers_of(uid, question)
     for parts in ((f"{note}\n\n{context}".strip(), rec, dec), (note, rec, dec)):
@@ -3727,6 +3795,46 @@ def _answers_hint(answer_list: list[str]) -> str:
     return ""
 
 
+def _floor_texts(need: str, decision: str, answers: list[str], described: tuple[str, str],
+                 typed: tuple[str, str, str, str]) -> tuple[str, ...]:
+    """What the server reads an ask's class from (askroute.decided). `described` is the context and the
+    recommendation, `typed` the class, action, object and scope the agent declared: object and scope
+    count beside a declared `write` or `run`, which says little (#1379); beside a specific action they
+    name its thing (a branch `fix/login`), not another act."""
+    cls, action, obj, scope = typed
+    texts = askroute.decided(need, decision, answers, asked=_asked(need), described=described)
+    weak = cls.strip().lower() == "effect" and action.strip().lower() in askclass.WEAK
+    return (*texts, obj, scope) if weak else texts
+
+
+def _class_note(kind: str, declared: str, action: str, texts: tuple[str, ...],
+                beside: tuple[str, ...]) -> askclass.SetNote:
+    """RT-6.11 step 9: what the agent and the person are told when the server set another class or action
+    than declared (a question without a class is an approach), and the ask's word that did; empty for
+    nothing set, nothing declared, or a declaration that is refused. The person is also told of a delete
+    the ask asks for beside its action, whatever was declared: `beside`, the whole need, the object and the
+    scope, is read for it too, since a line too many costs little and a hidden delete does not."""
+    cls, action = declared.strip().lower(), action.strip().lower()
+    if not cls and kind.strip().lower() == askroute.QUESTION:
+        cls = "approach"
+    if cls and not askclass.known(cls, action):
+        return askclass.SetNote()
+    base, named = askclass.Typed(cls or "approach", action), askroute.named(*texts)
+    note = askclass.set_note(base, named, *texts) if cls else askclass.SetNote()
+    delete = askclass.delete_note(askroute.delete_asked(*texts, *beside), askclass.lift(base, named, *texts).action)
+    return askclass.SetNote(note.agent, " ".join(p for p in (note.person, delete) if p))
+
+
+def _class_out(kind: str, effective: str, floored: str | None, note: askclass.SetNote) -> dict[str, str]:
+    """What the server's words changed, for ask_human's result (RT-6.11 step 9, RT-6.25 step 1)."""
+    return ({"kind_declared": kind} if effective != kind.strip().lower() else {}) \
+        | ({"floor": floored} if floored else {}) | ({"class_set": note.agent} if note.agent else {})
+
+
+def _unposted(hint: str, note: askclass.SetNote) -> str:
+    return _out("ask_human", {"posted": False, "hint": f"{hint}. The server set {note.agent}" if note.agent else hint})
+
+
 def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
                decided: tuple[str, ...], answer_list: list[str]) -> tuple[askclass.Typed | None, str, str]:
     """RT-6.11 step 1 (ADR-021): the class the server sets for an ask_human call, from what the agent
@@ -3734,7 +3842,7 @@ def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
     kind was declared) and, when it is refused, the hint for the agent naming what is allowed."""
     try:
         typed = askclass.resolve(declared, action, obj, scope, question=effective == askroute.QUESTION,
-                                 floor_word=askroute.floor(*decided), pinned=trust.pinned(), texts=decided)
+                                 named=askroute.named(*decided), pinned=trust.pinned(), texts=decided)
     except askclass.ClassError as exc:
         return None, effective, str(exc)
     if typed and typed.cls != "approach" and (declared.strip() or trust.pinned()) \
@@ -3759,14 +3867,33 @@ def _typed_of(entry: Mapping[str, Any]) -> askclass.Typed | None:
 
 
 def _ask_args_bad(root_id: str, texts: dict[str, Any]) -> str:
-    """Why ask_human's arguments are refused (tool-call markup in a text, a bad root id), else ''."""
-    return _remnant(texts, _ASK_ARGS) or _bad_id(post=root_id)
+    """Why ask_human's arguments are refused (tool-call markup in a text, a bad root id, or
+    the home is away: an ask, its record and its queue are the home's, RT-6.10 step 8), else ''."""
+    return _remnant(texts, _ASK_ARGS) or _bad_id(post=root_id) or lease.home_away()
 
 
 async def _withdraw_queued(post_id: str) -> str:
     me = await identity.self_me(_get_client())
     return _out("resolve_ask", {"ask": post_id, "queued": True,
                                 "was_open": asks.claim(me.id, post_id) is not None})
+
+
+async def _resolve_note(client: ChatPort, uid: str, post_id: str, note: str) -> str:
+    """resolve_ask's note as a reply to the ask. Why it was not sent, else '': the home is away
+    (RT-6.10 step 8), and the note goes nowhere else."""
+    if away := lease.home_away():
+        return away
+    note, _ = await _unmention(client, note)
+    stats.record("post", chars=len(note), w=a2a.ASK)
+    with unanswered.server_line():  # resolving answered the thread, the note adds nothing
+        # An ask is always in the home (RT-6.11), and it is closed by now, so the reply
+        # path would no longer know it as this session's own (#471): name the home.
+        await client.post(lease.with_crown(note, uid,
+                                           here=await lease.crown_here(client, uid, root_id=post_id)),
+                          channel_id=await client.work_channel_id(),
+                          root_id=post_id,
+                          props=a2a.props(note))
+    return ""
 
 
 @tool()
@@ -3809,21 +3936,12 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
             await _post_queued(client, me, target)
         except Exception as exc:  # noqa: BLE001 — the heartbeat tries again
             log.info("queued ask to %s not posted: %s", target, exc)
-    if note:
-        note, _ = await _unmention(client, note)
-        stats.record("post", chars=len(note), w=a2a.ASK)
-        with unanswered.server_line():  # resolving answered the thread, the note adds nothing
-            # An ask is always in the home (RT-6.11), and it is closed by now, so the reply
-            # path would no longer know it as this session's own (#471): name the home.
-            await client.post(lease.with_crown(note, me.id,
-                                               here=await lease.crown_here(client, me.id, root_id=post_id)),
-                              channel_id=await client.work_channel_id(),
-                              root_id=post_id,
-                              props=a2a.props(note))
+    away = await _resolve_note(client, me.id, post_id, note) if note else ""
     return _out("resolve_ask", {"ask": post_id, "was_open": was_open,
                                 # #651: another agent's ask, closed by the ✅ (tasks.resolved)
                                 **({} if own else {"own": False}),
-                                **({"mark_not_set": mark_not_set} if mark_not_set else {})})
+                                **({"mark_not_set": mark_not_set} if mark_not_set else {}),
+                                **({"note_not_sent": away} if away else {})})
 
 
 @tool(meta={"ui": {"visibility": ["app"]}})
@@ -3907,6 +4025,8 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
             log.info("overview: %s", exc)
             return _refused("coordinator", f"cannot list your channels: {_why(exc)}")
     if action in ("tasks", "roster"):
+        if away := lease.home_away():
+            return _refused("coordinator", away)
         client = _get_client()
         posts, names = await _work_posts(client)
         if action == "tasks":
@@ -3961,6 +4081,14 @@ async def _goal_read(client: ChatPort, rec: dict[str, Any] | None) -> dict[str, 
     return out
 
 
+def _goal_call_bad(client: ChatPort, action: str, name: str) -> str:
+    if action not in ("read", "write"):
+        return "action is read or write"
+    if not name or not hasattr(client, "goal_record"):
+        return "the goal record needs a home over NATS (RT-6.46)"
+    return lease.home_away() if lease.is_nats_home(name) else ""  # RT-6.10 step 8
+
+
 @tool()
 async def goal(action: str = "read", home: str = "", goals: list[dict[str, Any]] | None = None) -> str:
     """The home's goal record (RT-6.46): `read` gives the record the bus delivered,
@@ -3969,12 +4097,10 @@ async def goal(action: str = "read", home: str = "", goals: list[dict[str, Any]]
     data: no task and no waiting step comes from it. `home` defaults to this session's home."""
     client = _get_client()
     name = home.strip().lower() if home else (client.nats_home() if hasattr(client, "nats_home") else "")
-    if action not in ("read", "write"):
-        return _refused("goal", "action is read or write")
-    if not name or not hasattr(client, "goal_record"):
-        return _refused("goal", "the goal record needs a home over NATS (RT-6.46)")
+    if bad := _goal_call_bad(client, action, name):
+        return _refused("goal", bad)
     if action == "read":
-        return _out("goal", {"home": name, **await _goal_read(client, client.goal_record(name))})
+        return _out("goal", {"home": name, **await _goal_read(client, client.goal_record(name))})  # type: ignore[attr-defined]
     if not goals or not all(isinstance(g, dict) for g in goals):
         return _refused("goal", "write needs goals: a non-empty list of goal objects")
     if bad := _remnant({"goals": goals}, ("action", "home", "goals")):
@@ -4075,7 +4201,7 @@ async def wait_for_events(
     followed + followed_by (a followed crown's task, no approval; RT-6.54),
     gated, expired, departed, intent (fyi: needs no answer; only when set),
     for_crown (yours only as the crown holder: answer or route it; RT-6.6), for_circle (a person
-    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; a hint to hand over; RT-6.6 step 16), post} with a
+    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; a hint to hand over; RT-6.6 step 16), kind home_access (home, granted; RT-6.10 step 8), post} with a
     slim post {id, root_id, channel, author, at, message, files, reactions, ask_card;
     cut, ending with where the rest is; raw=true: all} (empty list on
     timeout; raw=true for the full post and channel JSON). from_trusted_human is true only for posts by a trusted human
