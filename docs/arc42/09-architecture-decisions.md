@@ -9116,7 +9116,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
 ## ADR-043: Keycloak groups as members of a home
 
 **Status:** Proposed 2026-12-23; not built. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
-(point 4) was decided by the owner on 2026-12-23: the home's owner, from the operator's list. The freshness figures of point 6 come from a test against Keycloak
+(point 4) was decided by the owner on 2026-12-23: the home's owner, from the operator's list (thread n1:ai-agent-bus-dev:32486, relayed in n1:ai-agent-bus-dev:32498); that it comes in 0.132.0 likewise (thread n1:ai-agent-bus-dev:32402, relayed in n1:ai-agent-bus-dev:32413). The other points are proposed (this ADR's draft and the coordinator's review), for the owner to accept. The freshness figures of point 6 come from a test against Keycloak
 26.4.2, the version the repo pins (`dev/compose/compose.yml`, `.github/workflows/keycloak.yml`).
 
 **Context** (checked against `dev` at 0.131.0):
@@ -9177,7 +9177,7 @@ narrower than `view-users` reads a group's members.
    point 2), the home's Mattermost channel through the bridge. Nothing more: see point 8. A group gives the home
    only to people who are also in the bus's member group (`CB_AUTH_MEMBER_GROUP`). Agents and the console check
    that at every credential already (`callout.Service.admitted`); the bridge's answer checks it too (point 7).
-2. **Full paths only** (decided). A home names a group by its full path (`/teams/alpha`, a top-level group as
+2. **Full paths only** (proposed). A home names a group by its full path (`/teams/alpha`, a top-level group as
    `/x`). Only a claim with that exact string counts, compared by a function of its own (for example
    `token.InPathGroup`), not by `token.InGroup`, which also takes a top-level group's short name. A short name,
    a client role or a realm role never counts.
@@ -9207,7 +9207,7 @@ narrower than `view-users` reads a group's members.
    bus's member group (`CB_AUTH_MEMBER_GROUP`), the administrators' (`CB_AUTH_DIRECTORY_ADMIN_GROUP`), the
    approvers' (`CB_AUTH_APPROVER_GROUP`) and the operators' (`CB_AUTH_OPERATOR_GROUP`). The login service refuses to start when a
    listed group or the parent is one of them or holds one of them.
-4. **The home's owner enters the groups** (decided by the owner, 2026-12-23).
+4. **The home's owner enters the groups** (decided by the owner, 2026-12-23, thread n1:ai-agent-bus-dev:32486).
    - **The owner** picks groups from the allowed list of point 3 on the Manage page, and removes them there.
      The login service checks the list when it writes the record, not only the console: a group that is not
      allowed is refused with 400 and nothing changes.
@@ -9232,7 +9232,7 @@ narrower than `view-users` reads a group's members.
    - **A halt or a retirement:** the groups count only while the home record is open. Every read of them
      reads the home record first, and a halted or retired home grants nothing to anyone (`Memberships`,
      `Sphere`). A lifted halt counts them again; a retirement ends them for good.
-5. **Access only from the token's claim** (decided). An agent's credential and a member's console credential
+5. **Access only from the token's claim** (proposed). An agent's credential and a member's console credential
    grant the home when the token presented at that issue carries the group (`granted` and `Sphere` take the
    token's groups). So do the person's own Manage page calls. No admin API read and no stored state ever
    grants access.
@@ -9255,7 +9255,7 @@ narrower than `view-users` reads a group's members.
      their end. An admin logout of the user does **not** end an agent's login: the offline session survives
      it. Only disabling the user, or removing them from the group or from the bus's member group, stops their
      agents.
-7. **People with no login at hand go through the realm client** (decided). The bridge adds a group's people
+7. **People with no login at hand go through the realm client** (proposed). The bridge adds a group's people
    and the owner sees who belongs, through `view-users` on the existing realm client: no new client, no new
    role. The login service expands the groups in its `bridge.members.mattermost.<home>` answer
    (`directory.Store.MembersOf`): the owner and the direct members as today, then each group's members by `sub`
@@ -9268,7 +9268,7 @@ narrower than `view-users` reads a group's members.
    anchor and no bound account, so the bridge cannot add them anyway. The Manage page lists, for each
    person, whether they belong directly, through which group, or both. Reads are cached briefly (for example
    60 s) and bounded per group, like `directory.MaxMembers`.
-   - **Fail closed** (decided): a read that fails changes nothing, and it does not take the direct members down
+   - **Fail closed** (proposed): a read that fails changes nothing, and it does not take the direct members down
      with it. Today an error answer stops `homes.Keeper.join` before it adds anyone (`People` fails, so the
      pass returns), so the answer must not be an error. Instead it carries the owner and the direct members as
      today, no group people, and a field `groups_unread: true`. An older bridge decodes the answer leniently
@@ -9291,7 +9291,7 @@ narrower than `view-users` reads a group's members.
    `services/auth/internal/callout`, a person in a home only through a group is granted the home but is in no
    agent's attestation and gets no answer subject for an agent that does not trust them; and in `mcp/tests/`,
    such a person's post in that home is not `from_trusted_human`.
-9. **A direct member stays a member** (decided). Leaving a group removes only what the group gave: someone
+9. **A direct member stays a member** (proposed). Leaving a group removes only what the group gave: someone
    who is also in `Members` keeps the home.
 10. **Leaving the Mattermost channel:** for now the bridge removes nobody, as under ADR-016. A person who left
     the group, or was removed from the members, keeps reading the channel's mirror until someone removes them
