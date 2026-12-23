@@ -9112,6 +9112,8 @@ chart has no scrape object, alert rule or dashboard.
    | `choirbus_bridge_connected` | gauge; `to` = nats, mattermost | the connection from `cmd/bridged/main.go`: `connect`; `internal/mmws/mmws.go`: `Reader.Up` |
    | `choirbus_bridge_homes_stuck` | gauge | `cmd/bridged/health.go`: `health.stuckOn` |
    | `choirbus_bridge_oldest_undelivered_seconds` (oldest bus post being retried; not the way from Mattermost to the bus) | gauge | `internal/reader/reader.go`: `Reader.retry` |
+   | `choirbus_bridge_posts_waiting` (bus posts not yet copied to Mattermost) | gauge | `internal/reader/filters.go`: the consumer info `FilterCheck.filters` already reads; sum of `num_pending` and `num_ack_pending`, asked every 30 s instead of hourly (about 30 lines, no new NATS right) |
+   | `choirbus_bridge_last_copy_timestamp_seconds` (absent until the first copy since the start) | gauge | `internal/reader/reader.go`: `Reader.one`, after `Mirror.Handle` succeeds (about 10 lines) |
    | `choirbus_console_ready` | gauge | `console_server/app.py`: the check behind `/healthz` |
    | `choirbus_console_release_pin_verified` (absent without a pin) | gauge | `console_server/telemetry.py`: `render`, from `pin.py`: `load` |
    | `choirbus_bus_asks_oldest_age_seconds` (shown, no alert) | gauge | `telemetry.py`: `render`, from `fleet.py`: `Fleet.asks` |
@@ -9174,13 +9176,22 @@ chart has no scrape object, alert rule or dashboard.
    component and a few curves.
 
 **Part 2, service health on the Stats page.** Not a tab or page of its own: the console's existing
-Stats page shows operators four tiles (login service, NATS, bridge, console), each green, red or
-**no report** (the service stopped writing), with since when and why. The login service and the bridge
-write a small status record to NATS at an interval from the **same values** they export, nothing is
-counted a second time: login service `keycloak_up`, live agents, blocked sessions and logins issued and
-refused since the last record; bridge both connections, stuck homes and the oldest undelivered post.
-The console takes its own readiness and pin from itself and judges NATS by its own connection; it gets
-no new right to read NATS's statistics. The records need new NATS rights (section 8.3) and the tiles a
+Stats page shows operators four tiles, each with a state (OK, fault or **no report**, when the service
+stopped writing), since when, the reason of a fault and two numbers. The login service and the bridge
+write this as a small status record to NATS at an interval, from the **same values** they export;
+each also keeps the time and reason of its last change of state.
+
+| Tile | Two numbers | From |
+| --- | --- | --- |
+| Login service | logins and refusals in the last hour | the increments of `choirbus_auth_logins_total`, also kept in a one-hour window in the service (about 30 lines) |
+| NATS | connections; storage used in % | the console reads the exporter's page: `gnatsd_varz_connections`, and the streams' `jetstream_stream_total_bytes` against `jetstream_server_max_storage`; without the exporter both show n/a |
+| Bridge | posts waiting; since the last copy | the two bridge metrics above |
+| Console | sign-ins held; age of its data | `choirbus_console_sessions_open` (sessions, not people); the last delivery to the viewing session's reader (not recorded yet, about 5 lines) |
+
+The console judges its own readiness and pin itself and NATS by its own connection. It gets no new
+NATS right for this, only a NetworkPolicy rule to the exporter. "Since the last copy" grows on a quiet
+night, so it is shown and never alerted on. A tile with no report also puts a grey mark on the Stats
+tab (recommended; the owner decides). The records need new NATS rights (section 8.3) and the tiles a
 line in "Console functions by role".
 
 **Alternatives:** the Prometheus client library (point 4); a token or TLS on every page (point 3); the
