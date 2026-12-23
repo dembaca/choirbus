@@ -8,14 +8,14 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fakes import WORK
 from test_home_access import World
 from test_home_verdict import SmallBus, _directory
 from test_homestate import HOME as CLOSED
-from test_natsbus import Rig, _unit_bus, until
+from test_natsbus import Rig, _login_service, _unit_bus, until
 from test_planb_piece12 import GUEST_ID, IDS, LOBBY_ID, _history, rig  # noqa: F401 — the live fixture
 from test_planb_piece5b import Bridge, _post
 
@@ -34,8 +34,15 @@ class Late(World):
     beside: dict[str, str] = {}
     no_ids: tuple[str, ...] = ()  # granted, but the directory holds no chat id for them
     history: Callable[[dict[str, Any]], Any] = staticmethod(_history)  # the bridge's, for people's posts
+    between: Callable[[], Any] | None = None  # what happens once the consumers are made, before the records
 
     async def _login(self, call: int) -> None:
+        """World's, the records first; with `between` in the login service's own order: the consumers, then
+        the records, both before it answers the login."""
+        if self.between is not None:
+            bus: Any = self.port._bus
+            await _login_service(self.rig.admin, self.name, list(self.granted), bus.since())
+            await self.between()
         for ch in ("guest", "lobby"):
             if ch not in self.granted:
                 for kind in ("ch", "hu"):
@@ -269,6 +276,36 @@ async def test_a_post_on_its_way_at_the_loss_does_not_move_the_read_mark_back(
     watermark.advance(w.name, lane, "", back + 1000)
     watermark.hold(w.name, lane, back + 500, "m" * 26 if person else "n1:guest:9")
     assert watermark.read(w.name)[lane] == (("-" if person else "n1:guest:8"), back + 499)
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["renewal", "lost connection"])
+async def test_a_post_between_the_consumers_and_the_record_comes_once(make: Any, lost: bool) -> None:
+    """The login service makes the consumers first and writes the records then: what is said in between
+    is of after the grant, and on the new connection it comes before the record that names its channel."""
+    w = make()
+    await w.start("home", "lobby")
+    await w.bob_says("guest", f"{await w.me()} before the grant")
+    w.between = lambda: w.bob_says("guest", f"{me} between")
+    me, bus = await w.me(), cast(Any, w.port._bus)
+    on_presence = bus._on_presence
+
+    async def later(msg: Any) -> None:
+        """The records are read after the post: they come from another stream."""
+        await asyncio.sleep(0.2)
+        await on_presence(msg)
+
+    bus._on_presence = later
+    if lost:
+        w.granted, old = ("home", "guest", "lobby"), bus._nc
+        bus._wake.set()  # not planned: the supervisor takes it as a loss
+        await until(lambda: bus._nc is not old and bus.connected and bus.synced, timeout=15, what="the new connection")
+    else:
+        await w.renew("home", "guest", "lobby")
+    assert await w.heard() == [f"{me} between"]
+    w.between, bus._on_presence = None, on_presence
+    await w.renew("home", "guest", "lobby")
+    await w.bob_says("guest", f"{me} later")
+    assert await w.heard() == [f"{me} later"]
 
 
 async def test_a_persons_old_post_is_not_new_either(make: Any) -> None:
