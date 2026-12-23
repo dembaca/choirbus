@@ -50,6 +50,8 @@ describe("the theft notice (RT-6.34)", () => {
     expect(html).toContain("choose Remove access")
     expect(html).toContain("on every machine; each agent then needs a new approval")
     expect(html).toContain("up to 15 more minutes")
+    // the login service refuses the copied Keycloak session, which an approval in the same browser joins
+    expect(html).toContain("Before you approve, sign out of that page or use a private window: in the same browser session the bus may refuse the new login for up to 30 minutes.")
     expect(html).not.toContain("Sessions")
   })
 

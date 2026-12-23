@@ -334,7 +334,7 @@ route updates this table.
 | --- | --- | --- | --- |
 | Manage: own homes, the homes of other people, offers, adding an agent (`/v1/homes`, `/v1/homes/act`, `/v1/my-agents`) | yes | yes | no more than their group |
 | Manage: own signing keys, the pin line (`/v1/keys`, `/v1/keys/act`) and follow records | yes | yes | no more than their group |
-| Logins waiting for the person (`/v1/join-pending`) | own | own | no more than their group |
+| Logins waiting for the person, and where they end their own agents' logins (`/v1/join-pending`) | own | own | no more than their group |
 | Agents and its graph (`/v1/fleet`, `/v1/groups`, `/v1/graph`) | own sphere | all the login may read | no more than their group |
 | Asks and Progress (`/v1/asks`, `/v1/goals`, `/v1/prompts`) | own sphere | all the login may read | no more than their group |
 | Theft notices and their "Seen" (`/v1/notices`) | own | own | no more than their group |

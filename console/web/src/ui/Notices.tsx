@@ -46,7 +46,9 @@ export function noticeText(n: TheftNotice): string {
 
 /** How a person ends all their agents' logins (#1378), under a copied notice. Only the application's
  * Remove access does: before Keycloak 26.5 a sign-out under Device activity leaves the agents'
- * offline logins running. The address and the client id are the console's own served settings,
+ * offline logins running. The sign-out comes after it, for the next approval: in a browser still
+ * signed in that joins the same Keycloak session, which the login service refuses for 30 minutes
+ * once it was used as a copy. The address and the client id are the console's own served settings,
  * never an agent's words; without them the page is named in words. */
 function EndLogins({ at }: { at: AgentLogins | null | undefined }) {
   return (
@@ -55,7 +57,8 @@ function EndLogins({ at }: { at: AgentLogins | null | undefined }) {
         ? <><a href={at.page} target="_blank" rel="noopener noreferrer">your Keycloak account page, Applications</a>, there the application with the client ID <code>{at.client_id}</code>,</>
         : <>your Keycloak account page, Applications, there the application with your agents' client ID (your operator knows it),</>
       } and choose Remove access. This ends them on every machine; each agent then needs a new approval.
-      Credentials already issued work for up to 15 more minutes.
+      Before you approve, sign out of that page or use a private window: in the same browser session the
+      bus may refuse the new login for up to 30 minutes. Credentials already issued work for up to 15 more minutes.
     </span>
   )
 }

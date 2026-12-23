@@ -144,13 +144,26 @@ This ends the logins of all your agents, on every machine; each then needs a new
 Credentials already issued work for up to 15 more minutes, and an access token copied before can
 fetch one last credential until it runs out (minutes, your realm's setting).
 
+**Before you approve again, sign out of that page or use a private window:** in a browser still
+signed in, the new login joins the old Keycloak session, which the bus refuses for up to 30 minutes
+when it was used as a copy ([RT-6.34](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
+
 For a copied host key first type `/choirbus:join rotate` in a session of every console on that
 machine, then end the logins, then restart its agents: a new approval on the old key would leave
 the copy useful.
 
 *Device activity* on the same page is no substitute. Before Keycloak 26.5 signing out there ends no
 agent login; from 26.5 on, signing out one session ends only the logins approved in that browser
-session. Run against Keycloak 26.4.2 and 26.8.1, with the calls the page makes.
+session.
+
+**Where *Remove access* is missing or refused** (a realm that restricts the account page), your
+operator does the same in the Keycloak admin console: your user, *Consents*, *Revoke* on the
+agents' client, also where the realm asks for no consent. There *Logout all sessions* is the weaker
+way (a token refreshed in that very second works on), and *Sign out* on one session ends no agent
+login.
+
+Run against Keycloak 26.4.2 and 26.8.1 with the calls the pages make; the change in 26.5 is read from
+Keycloak's source.
 
 ## The limits that stay
 

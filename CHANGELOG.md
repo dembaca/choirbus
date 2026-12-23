@@ -13,7 +13,7 @@ Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed an
 
 ### Fixed
 
-- **After a suspected theft the console names the page that ends your agents' logins ([end all your agents' logins](docs/join.md#end-all-your-agents-logins), #1378):** the notice of a copied login or host key pointed to the *Sessions* of the Keycloak account page, where a sign-out ends no agent login before Keycloak 26.5. It now says *Applications*, the application with the agents' client ID, *Remove access*, which ends the logins of all your agents on every machine, and links there where the console serves `CB_LOGIN_ISSUER` and `CB_LOGIN_CLIENT_ID` (`GET /v1/join-pending` answers `agent_logins`). The website and the upgrade notes say the same.
+- **After a suspected theft the console names the page that ends your agents' logins ([end all your agents' logins](docs/join.md#end-all-your-agents-logins), #1378):** the notice of a copied login or host key pointed to the *Sessions* of the Keycloak account page, where a sign-out ends no agent login before Keycloak 26.5. It now says *Applications*, the application with the agents' client ID, *Remove access*, which ends the logins of all your agents on every machine, and to sign out of that page before the next approval, which the bus may otherwise refuse for up to 30 minutes; it links there where the console serves `CB_LOGIN_ISSUER` and `CB_LOGIN_CLIENT_ID` (`GET /v1/join-pending` answers `agent_logins`). The website and the upgrade notes say the same.
 
 ## 0.131.0
 

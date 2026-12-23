@@ -486,6 +486,33 @@ async def test_remove_access_ends_all_the_agents_logins_signing_out_does_not(iss
     assert [(await _refresh(issuer, t)).status_code for t in tokens] == [400 if ended else 200] * 3
 
 
+async def test_after_remove_access_only_a_sign_out_gives_the_next_approval_a_new_session(issuer):
+    """#1378: the login service refuses a copied Keycloak session (`sid`) for 30 minutes (theft.Guard).
+    In a browser still signed in, the next approval joins that same session; after the account
+    page's sign-out it gets a new one, so the hint says to sign out before approving."""
+    account, redirect = "account-console", f"{issuer}/account/"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser = _Browser(http)
+        verifier, challenge = _pkce()
+        url = _authorize_url(issuer, redirect, challenge, "a", account).replace("+offline_access", "")
+        back, _ = await _sign_in(browser, url, redirect, "alice")
+        page = (await _exchange(issuer, _code_of(back), redirect, verifier, client=account)).json()
+
+        async def approve() -> str:
+            store = keystore.Ephemeral()
+            await make(issuer, store, "alice", Human("alice", browser=browser)).access_token()
+            return _sid(stored(store, issuer))
+
+        copied = await approve()
+        done = await http.delete(f"{issuer}/account/applications/{CLIENT}/consent", headers={
+            "Authorization": f"Bearer {page['access_token']}", "Accept": "application/json"})
+        assert done.status_code == 204, done.text
+        assert await approve() == copied
+        await browser.go("GET", f"{issuer}/protocol/openid-connect/logout?" + urlencode({
+            "client_id": account, "post_logout_redirect_uri": redirect, "id_token_hint": page["id_token"]}))
+        assert await approve() != copied
+
+
 @pytest.mark.parametrize("nkey", ["ephemeral", "host"])
 async def test_both_nkey_stores_with_a_real_login(issuer, tmp_path, nkey):
     files = keystore.HostFile(tmp_path / "login")
