@@ -3,6 +3,19 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.132.0
+
+Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed any more.
+
+### Breaking
+
+- **`CB_NATS_HOMES` is no longer read, and no lobby name is assumed (#1326):** a session's channels are its home, its guests and a configured lobby, all over NATS. `CB_AGENT_LOBBY` unset means no lobby (before: `agents`), and `bus_info` says so in `lobby_note`; without `CB_AGENT_HOMES` the configured lobby stays the home, and without both the start refuses with `the session has no home`. So a host that had only `CB_NATS_HOMES=agents`, with no lobby and no home set and no `?home=` in its join URL, cannot get on the bus, and an installation that lists its lobby only in `console.serve.natsHomes` and serves no lobby loses it. A `CB_NATS_HOMES` still set is logged once and ignored; `MM_NATS_HOMES` set alone refuses the start. The console's `CB_CONSOLE_SERVE_NATS_HOMES` stays, for hosts before 0.132.0. The operator's steps are in the [upgrade notes](docs/operator-guide/upgrade-notes.md).
+
+### Fixed
+
+- **After a lost connection no post, DM, person's post or answer is lost any more ([RT-6.35 step 3a](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), #1363):** while a host's old connection is dead but the server still counts it alive (a sleeping laptop, a WLAN change), a post went to the dead socket and counted as delivered, and a consumer made anew at the next login sent its replay there too. Now the hello says `lost` (also when a scheduled renewal finds its connection dead, never before a connection has stood), the login service makes the restarted consumers, but never presence, paused for 10 s until the new connection has subscribed, the people's consumer restarts from `@hu.<channel>` within one process, a channel without a cursor starts after the newest post handed over, and a person's event older than 60 s comes marked replayed. An older login service ignores `lost` and the new since key; an older host keeps the old loss.
+- **A post stored while an agent's consumer is made anew is delivered ([RT-6.35 step 3](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), #1351):** at every credential the login service makes a channel's consumer anew after the last post the agent has seen. When that was the newest post of all channels, the consumer began with "new messages", and a post stored between the look at the stream and the consumer's creation was lost without a trace. It now begins at the next sequence, which may still be to come.
+
 ## 0.131.0
 
 Needs: a console of 0.118.0 or later.

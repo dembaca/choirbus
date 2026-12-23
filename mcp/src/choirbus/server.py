@@ -245,7 +245,7 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     # for it (RT-6.34). Where the owner came from CB_JOIN_URL's ?owner= alone, it starts once the
     # client named itself (_login_after_name, RT-6.51 step 5).
     logging_in = _start_login()
-    # A home that runs over NATS (CB_NATS_HOMES, RT-6.36): its bus starts when the login is ready.
+    # Every home runs over NATS (RT-6.36, #1326): its bus starts when the login is ready.
     _start_nats()
     # The status line's file (RT-6.10 step 3): the bus at a glance, every 5 s when it changed.
     status = asyncio.create_task(statusfile.run(_status_fields, _status_file))
@@ -368,7 +368,7 @@ async def _nats_start() -> None:
         # RT-6.18 step 13: the session's key and its open login asks are settled at the server's
         # start, since nobody calls session_start for a corral session; session_start does it when
         # it comes first.
-        if compose.all_channels_listed(client):
+        if compose.has_nats_side(client):
             identity.settle(client)
         if client is not None and port is not None:
             _arrive(client)
@@ -663,7 +663,7 @@ def _instructions() -> str:
            "its posts in Mattermost (only through a bridge's copies); reach them with ask_human "
            "(RT-6.36). A post's shown_as is its "
            "NATS sender's bot, to show and to DM (to=), never an identity. "
-           if compose.nats_homes_from_env() else "")
+           if config.env("CB_NATS_URL").strip() else "")  # #1326: no CB_NATS_HOMES decides
         + ("No Mattermost bot (ADR-032): session_start only answers no_bot, or why the session "
            "is off. ")
         # RT-6.48 step 10: only where a console serves the settings, so no other variant pays for it.
@@ -1502,7 +1502,7 @@ async def session_start(
         raise
     # RT-6.10 step 8: settled at the server's start, or here when this comes first; since 0.118.0
     # every session with a NATS side holds no bot.
-    if compose.all_channels_listed(client):
+    if compose.has_nats_side(client):
         identity.settle(client)
         return _out("session_start", {"registered": False, "no_bot": identity.NO_BOT_STATE})
     return _out("session_start", {"registered": False, "refused": NO_REGISTRATION})
@@ -1510,8 +1510,8 @@ async def session_start(
 
 # ADR-032 (0.118.0, #831): what session_start says to a session that is not on the bus over NATS.
 NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a session runs over "
-                   "NATS alone, so each of its channels must be listed in CB_NATS_HOMES and its "
-                   "NATS login must hold; bus_info says why it is off the bus")
+                   "NATS alone, so it needs a home and its NATS login must hold; bus_info says "
+                   "why it is off the bus")
 
 
 @tool()
@@ -1649,6 +1649,12 @@ def _on_the_bus(client: BusClient) -> bool:
     return bool(identity.key_now(client)) and (port is None or port.started)
 
 
+# #1326: a session with a home and no configured lobby runs without one; said once in bus_info, a
+# hint, so nobody looks for a lobby after the update (since 0.132.0 no name `agents` is assumed).
+NO_LOBBY_NOTE = ("no lobby: the console serves none and CB_AGENT_LOBBY is unset, so this session "
+                 "runs with its home and guests alone (#1326)")
+
+
 async def _no_bot_info(client: BusClient) -> dict[str, Any]:
     """bus_info of a session on NATS (RT-6.18 step 13): the NATS name the session is known by, why its
     state is not keyed by that name (session_file.latch_refused) and why its heartbeat does not
@@ -1668,6 +1674,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         "announced": _announced(identity.nats_name(client) or ""),  # #665
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
+        **({} if client.channel_name else {"lobby_note": compose.lobby_problem() or NO_LOBBY_NOTE}),  # #1326: a hint
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         **_closed_line(),  # RT-6.50 step 8: halted or retired homes
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
@@ -1767,11 +1774,11 @@ def _off_how(client: BusClient | None = None) -> str:
         return STALE_HOW
     if hostsettings.gate():
         return hostsettings.HOW
-    if client is not None and compose.all_channels_listed(client):
+    if client is not None and compose.has_nats_side(client):
         return LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
-    return ("list the session's channels in CB_AGENT_HOMES and CB_NATS_HOMES and join a "
+    return ("give the session a home (a join URL with ?home=, or CB_AGENT_HOMES) and join a "
             "console (/choirbus:join); no Mattermost bot registers since 0.118.0 (ADR-032)")
 
 
@@ -1826,14 +1833,13 @@ def _status_off_why() -> str:
 
 
 def _status_conn(client: BusClient) -> tuple[str, str | None]:
-    """conn and why of a session with a client: online on the bus, else off for a home left
-    out or a failed login, else connecting (why "login" while the login waits for a person)."""
+    """conn and why of a session with a client: online on the bus, else off for a failed login,
+    else connecting (why "login" while the login waits for a person). A home left out of
+    CB_NATS_HOMES (why "home") is gone since 0.132.0 (#1326)."""
     if lease.has_left():
         return "off", "left"  # RT-6.59: the session left with /choirbus:leave
     if _on_the_bus(client):
         return "online", None
-    if lease.left_out_note():
-        return "off", "home"
     state = login_info()["state"]
     if state in ("error", "cooling"):
         return "off", "login"
@@ -1870,8 +1876,8 @@ async def _status_fields() -> dict[str, Any]:
 
 def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     """Why a session is not on the bus (#427, #527 row 9): the MCP handshake the NATS bus's
-    start waits for, the NATS login it waits for (or why none runs, #1275), or a home left out
-    of CB_NATS_HOMES; without a client, the error's own text."""
+    start waits for, the NATS login it waits for (or why none runs, #1275); without a client,
+    the error's own text."""
     reason = str(exc)
     if client is None:
         return reason
@@ -1879,10 +1885,8 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
         return "left with /choirbus:leave; /choirbus:join brings it back"  # RT-6.59
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
-    if compose.all_channels_listed(client):
+    if compose.has_nats_side(client):
         return _login_wait_reason()
-    if left_out := lease.left_out_note():
-        return left_out  # the home is not in CB_NATS_HOMES: no NATS login starts (#261)
     return reason
 
 
@@ -1971,7 +1975,7 @@ async def bus_info_dict() -> dict[str, Any]:
     # On the bus once the credential's channel record came: until then (a login the service refused
     # or holds connects and waits for it, RT-6.48 step 20) bus_info is the quick off-bus answer, with
     # the start stage's report in for_person, never a wait for the bus's reads.
-    if client is not None and compose.all_channels_listed(client) and _on_the_bus(client):
+    if client is not None and compose.has_nats_side(client) and _on_the_bus(client):
         return await _no_bot_info(client)
     if exc is None:  # a client with no NATS side: it is not on the bus (ADR-032)
         exc = RuntimeError(NO_REGISTRATION)

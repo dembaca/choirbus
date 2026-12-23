@@ -354,7 +354,10 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    its owner sets them in the console; an administrator for any home with
    `authd dir agents payments-dev --ask-mode coordinator`, `--mandate ops --until 2026-12-31
    --note "release week"`, `--debug wake,asks --for 2h`, `--mandate-off --debug-off`. A
-   session follows one only when its setter is one of its trusted humans.
+   session follows one only when its setter is one of its trusted humans. The bridge signs
+   them, and a host that pins its owner's keys takes them too: whoever controls the bridge can
+   set them there, but approve nothing with them
+   ([RISK-21](arc42/11-risks-and-technical-debt.md#111-risk-register)).
 
 An administrator halts, lifts and retires any home: `authd dir halt <home> --why <text>`,
 `lift <home>`, `retire <home> --yes`. A halt ends the mandate, and so does the halt or retirement of the home it names; a lift brings no mandate back, it is set again. After the lift the bridge
@@ -426,9 +429,9 @@ from your TXT record or the one its person set by hand
    | `recordSigners` | `CB_RECORD_SIGNERS` | the entry `bridge-keygen` printed |
    | `mmChatUrl` | `CB_MM_CHAT_URL` | `https://chat.example.test` (hosts ignore it; the fingerprint covers it) |
    | `mmTeam` | `CB_MM_TEAM` | `example-team` |
-   | `agentLobby` | `CB_AGENT_LOBBY` | `agents` |
+   | `agentLobby` | `CB_AGENT_LOBBY` | `agents`; the same name as `auth.lobby`. Unset, a host from 0.132.0 runs without a lobby and assumes no name (`bus_info`'s `lobby_note` says so); two installations in one Mattermost team need different names |
    | `agentHomes` | `CB_AGENT_HOMES` | the installation's default home |
-   | `natsHomes` | `CB_NATS_HOMES` | `payments-dev,agents` |
+   | `natsHomes` | `CB_NATS_HOMES` | only for hosts before 0.132.0, which run a channel over NATS only when it is listed here, the lobby included: `payments-dev,agents`. A host from 0.132.0 ignores it (#1326) |
    | `mmBridgeBot` | `CB_MM_BRIDGE_BOT` | `bus-bridge` |
 
    A bad value stops the console's start and names it: web addresses `https://`, NATS
@@ -694,6 +697,19 @@ one. A host accepts the current and the next one for the time of the change.
 
 **Check:** a restarted session's `bus_info.settings.fingerprint_source` says `dns`,
 `ask_mode.signed` is `true`.
+
+### A person's lost passkey
+
+The person removes a lost passkey on the console's "Your signing keys" page; the login service
+then drops it from their key list record, and their hosts stop counting it
+([the key list record (RT-6.55)](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
+Nothing at the host bounds that in time: a console or login service that holds the removal back
+keeps the key counting ([a removed key without a time bound, RISK-52](arc42/11-risks-and-technical-debt.md#111-risk-register)).
+Whoever does not want to rely on that sets `CB_OWNER_PIN` on the host to a pin line without the
+lost key and restarts the session; the key then no longer counts there, whatever the record
+says (RT-6.55 step 8). With `CB_OWNER_PIN_FILE` already set, a new line in that file is enough,
+no restart. **Check:** in `bus_info.trust.keys` the lost key must not be under `keys`; while the record
+still lists it, its label is under `unpinned`.
 
 ## Back up and restore
 

@@ -378,12 +378,6 @@ def test_the_settings_come_from_the_environment(tmp_path: Any) -> None:
         compose.nats_settings_from_env("home", environ={"CB_NATS_URL": "nats://nats.example:4222"})
 
 
-def test_the_homes_are_a_list_of_names() -> None:
-    assert compose.nats_homes_from_env({"CB_NATS_HOMES": "Home, ~proj  other"}) == {"home", "proj", "other"}
-    assert compose.nats_homes_from_env({}) == frozenset()
-    assert compose.nats_homes_from_env({"CB_NATS_HOMES": " , "}) == frozenset()
-
-
 @pytest.fixture
 def chat_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CB_MM_CHAT_URL", "https://chat.example")

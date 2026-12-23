@@ -46,7 +46,7 @@ from .proxy import KINDS, NATS_FAULTS, ProxyFault
 #: choices, so that `--transport mattermost` gets that sentence rather than "invalid choice".
 TRANSPORTS = ("nats",)
 NO_MATTERMOST = ("the server has no Mattermost path since 0.118.0 (ADR-032): a session "
-                 "without CB_NATS_HOMES refuses every tool, so the rig runs over NATS only "
+                 "without a NATS side refuses every tool, so the rig runs over NATS only "
                  "(--transport nats)")
 
 # The exit codes: 0 a run whose numbers can be compared, 1 a run that measured
