@@ -18,7 +18,7 @@ import pytest
 from test_bus_info import _NoBotClient
 from test_join_dialog import CodeScript
 from test_join_dialog import mk as dialog_mk
-from test_login import ISSUER, Script, put, stored
+from test_login import ISSUER, Script, _login_env, put, stored
 
 from choirbus import compose, hookapi, identity, keystore, login, loginwait, pendingpost, server
 
@@ -69,13 +69,14 @@ class _How:
     """With `gate` the approval polls only once it is set."""
     gate: asyncio.Event | None = None
     notifier: _Quiet | pendingpost.Announced | None = None
+    nkey_store: str = "ephemeral"
 
 
 def _session(store, script, clock=None, how=None):
     """One agent's login on the shared store."""
     clock, how = clock or Clock(), how or _How()
     sleep = (lambda s: how.gate.wait()) if how.gate else (lambda s: asyncio.sleep(0))
-    return login.Login(login.Settings(ISSUER, "agent-bus"), store=store, human=lambda: "alice",
+    return login.Login(login.Settings(ISSUER, "agent-bus", how.nkey_store), store=store, human=lambda: "alice",
                        http=httpx.AsyncClient(transport=httpx.MockTransport(script)),
                        notifier=how.notifier or _Quiet(), sleep=sleep, now=clock.now, wall=clock.wall)
 
@@ -373,3 +374,151 @@ async def test_rotate_takes_turns_with_a_sign_in_stored_without_the_lock(monkeyp
     await signin
     assert await rotate == login.ROTATED
     assert stored(store) is None
+
+
+async def _capped_session_that_rotates(store, script, clock):
+    lg = _session(store, script, clock, _How(nkey_store="host"))
+    for _ in range(3):
+        await _expire(lg, clock)
+    assert await lg.rotate() == login.ROTATED
+    return lg
+
+
+async def test_the_session_that_rotated_says_how_to_get_back(monkeypatch, tmp_path):
+    """After a rotate this session starts no approval: it says to restart or reconnect, never
+    that /choirbus:join requests one, and the rotate clears the expired count."""
+    store, script, clock = keystore.Ephemeral(), Script(device_errors=("expired_token",) * 3), Clock()
+    lg = await _capped_session_that_rotates(store, script, clock)
+    assert store.load(TRIES) is None
+    lines, info, _ = await _told(monkeypatch, tmp_path, lg)
+    assert info["login"]["reason"] == info["reason"] == login.ROTATED_RESTART
+    assert f"Reason: {login.ROTATED_RESTART}\n" in lines
+    with pytest.raises(login.LoginError):
+        await lg.access_token()
+    _, info, _ = await _told(monkeypatch, tmp_path, lg)
+    assert info["login"]["reason"] == login.ROTATED_RESTART and script.device_requests == 3
+
+
+async def test_a_rotated_session_is_not_capped_by_another_sessions_expiries(monkeypatch, tmp_path):
+    store, script = keystore.Ephemeral(), Script()
+    lg = _session(store, script, how=_How(nkey_store="host"))
+    await lg.rotate()
+    with pytest.raises(login.LoginError):
+        await lg.access_token()
+    store.save(TRIES, "3")
+    _, info, _ = await _told(monkeypatch, tmp_path, lg)
+    assert info["login"]["reason"] == login.ROTATED_RESTART and script.device_requests == 0
+
+
+async def test_a_broken_count_does_not_lock_the_login(tmp_path):
+    store, script = keystore.HostFile(tmp_path / "login"), Script()
+    store.save(TRIES, "1")
+    (tmp_path / "login" / TRIES).write_bytes(b"\xff\xfe")
+    await _session(store, script).access_token()
+    assert script.device_requests == 1 and store.load(TRIES) is None
+
+
+async def test_the_watch_refreshes_nothing_while_another_holds_the_lock():
+    """#427: two processes refreshing one token would drop the other's."""
+    store, script = keystore.Ephemeral(), Script()
+    put(store, "refresh-secret-0")
+    store.try_lock(ENTRY)
+    lg = _session(store, script)
+    with pytest.raises(login.HeldElsewhere):
+        await lg.pick_up()
+    assert script.refreshed == []
+
+
+async def test_start_starts_the_look_into_the_store(monkeypatch, tmp_path):
+    looked = asyncio.Event()
+
+    async def pick_up(self):
+        looked.set()
+
+    _login_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(login, "STORE_READ_SEC", 0.01)
+    monkeypatch.setattr(login.Login, "pick_up", pick_up)
+    try:
+        login.start(lambda: asyncio.sleep(0, None))
+        await asyncio.wait_for(looked.wait(), 2)
+    finally:
+        login.stop()
+
+
+async def test_an_approval_by_the_wrong_person_does_not_count_as_expired():
+    store, script = keystore.Ephemeral(), Script(user="mallory", device_errors=())
+    with pytest.raises(login.WrongHuman):
+        await _session(store, script).access_token()
+    assert store.load(TRIES) is None
+
+
+async def test_a_console_answer_as_the_approval_ends_leaves_no_who():
+    """The row is accepted while the approval settles: the write lands after the removal."""
+    writing, go = threading.Event(), threading.Event()
+
+    class Slow(keystore.Ephemeral):
+        def save(self, name, value):
+            if name == WHO and '"listed": true' in value:
+                writing.set()
+                go.wait(5)
+            super().save(name, value)
+
+    class Listing(_Quiet):
+        task = None
+
+        def on_listed(self, listed):
+            self.listed = listed
+
+        async def waiting(self, grant):
+            self.task = asyncio.create_task(self.listed())
+            await asyncio.to_thread(writing.wait, 5)
+
+        async def settled(self, outcome):
+            self.task.cancel()  # as pendingpost.Announced ends its announcement
+
+    store = Slow()
+    await _session(store, Script(device_errors=()), how=_How(notifier=Listing())).access_token()
+    go.set()
+    await _until(lambda: writing.is_set() and store.load(WHO) is None)
+    await asyncio.sleep(0.1)
+    assert store.load(WHO) is None
+
+
+async def test_a_holder_left_without_its_mark_is_removed_too():
+    store, script = keystore.Ephemeral(), Script()
+    put(store, "refresh-secret-0")
+    store.save(WHO, "{}")
+    await _session(store, script).access_token()
+    assert store.load(WHO) is None
+
+
+async def test_after_a_cooling_refusal_no_token_is_claimed():
+    store, script, clock = keystore.Ephemeral(), Script(), Clock()
+    lg = _session(store, script, clock)
+    await lg.access_token()
+    script.invalid_grant = True
+    clock.offset = 3600.0
+    store.save(keystore.cooldown_entry(ISSUER, "agent-bus", "alice"), f"{clock.wall() + 30} expired")
+    with pytest.raises(login.CoolingDown):
+        await lg.access_token()
+    clock.offset = 7200.0
+    assert lg.state().state != "token"
+
+
+async def test_the_count_goes_even_when_the_cooldown_cannot_be_removed():
+    class Stuck(keystore.Ephemeral):
+        def delete(self, name):
+            if name.startswith("cool_"):
+                raise OSError("stuck")
+            super().delete(name)
+
+    store = Stuck()
+    store.save(TRIES, "2")
+    await _session(store, Script()).access_token()
+    assert store.load(TRIES) is None
+
+
+def test_no_empty_parentheses_for_an_unknown_holder():
+    text = loginwait.waiting_text(loginwait.Who(time.time() + 60, "", "other"))
+    assert text.startswith("Login approval waiting in another session until ")
+    assert "(bus, other)" in loginwait.waiting_text(loginwait.Who(time.time() + 60, "bus", "other"))

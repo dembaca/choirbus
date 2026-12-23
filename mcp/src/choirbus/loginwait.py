@@ -45,9 +45,10 @@ def waiting_text(who: Who | None) -> str:
     """The line about another session's approval; without a readable `who_` the general one."""
     if who is None:
         return HELD_TEXT
-    where = ", ".join(part for part in (who.project, who.harness) if part)
+    named = (who.project, who.harness) != ("", "other")
+    where = f" ({', '.join(filter(None, (who.project, who.harness)))})" if named else ""
     listed = ' Listed in the console under "Waiting to join".' if who.listed else ""
-    return (f"Login approval waiting in another session ({where}) until "
+    return (f"Login approval waiting in another session{where} until "
             f"{time.strftime('%H:%M', time.localtime(who.until))}.{listed} Approve it with the code "
             "that session shows; this agent then logs in by itself.")
 
@@ -96,7 +97,7 @@ def expired(store: keystore.KeyStore, entry: str) -> int:
     """How many approvals expired since the last login that worked."""
     try:
         raw = store.load(entry) or ""
-    except (keystore.KeyStoreError, OSError):
+    except (keystore.KeyStoreError, OSError, ValueError):  # ValueError: not text
         return 0
     return int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 4 else 0
 

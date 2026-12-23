@@ -239,6 +239,11 @@ class ApprovalCapped(LoginError):
     """Too many approvals expired unanswered: none starts by itself (#1310)."""
 
 
+class Rotated(LoginError):
+    """This session rotated the host key and holds no login any more: only a restart helps, and
+    its message, shown whole, says so (#1310)."""
+
+
 class _Unreachable(LoginError):
     """Keycloak did not answer (network error); a poll tries again."""
 
@@ -652,6 +657,7 @@ class Login:
         try:
             token = await self._access_token()
         except CoolingDown:
+            self._ok = False  # no token in hand
             if isinstance(self._last_error, HeldElsewhere):  # no one holds it any more
                 self._last_error = None
             raise
@@ -798,7 +804,7 @@ class Login:
                 return self._tokens.access
             except _InvalidGrant:
                 self._kept = ""
-        raise LoginError(ROTATED_RESTART)
+        raise Rotated(ROTATED_RESTART)
 
     def _fresh(self) -> bool:
         t = self._tokens
@@ -1176,11 +1182,11 @@ class Login:
         self._mark_until = 0.0
         if not human:
             return
-        try:
-            self._store.delete(self._store_name(keystore.cooldown_entry, human))
-            self._store.delete(self._store_name(keystore.tries_entry, human))
-        except (keystore.KeyStoreError, OSError) as exc:
-            log.warning("login cooldown not cleared: %s", type(exc).__name__)
+        for entry in (keystore.cooldown_entry, keystore.tries_entry):  # one failing keeps no other
+            try:
+                self._store.delete(self._store_name(entry, human))
+            except (keystore.KeyStoreError, OSError) as exc:
+                log.warning("login cooldown not cleared: %s", type(exc).__name__)
 
     # --- one approval for every session on the store (#1260, RT-6.34 step 10) ---
     def _approval_name(self, human: str) -> str:
@@ -1205,28 +1211,38 @@ class Login:
             return
         entry = self._store_name(keystore.who_entry, human)
 
+        async def write() -> None:
+            if self._pending is None:
+                return
+            await self._io(loginwait.mark_listed, self._store, entry, who)
+            if self._pending is None:  # the approval ended under the write: nothing to name
+                await self._io(self._clear_approval, human)
+
         async def listed() -> None:
-            if self._pending is not None:
-                await self._io(loginwait.mark_listed, self._store, entry, who)
+            # shielded: the announcement is cancelled as the approval settles, the write is not
+            await asyncio.shield(self._keep(write()))
 
         on_listed(listed)
 
     def _clear_approval(self, human: str) -> None:
         try:
+            self._store.delete(self._store_name(keystore.who_entry, human))  # never left alone
             self._store.delete(self._approval_name(human))
-            self._store.delete(self._store_name(keystore.who_entry, human))
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login: the approval mark was not removed (%s)", type(exc).__name__)
 
     def _drop_stale_mark(self, human: str) -> None:
-        """Under the entry's lock: a mark there is one a killed process left (the live approver
-        holds the lock and removes its own), so it goes; read first, so a refresh without a mark
-        writes nothing."""
+        """Under the entry's lock: a mark or a holder's name there is one a killed process left
+        (the live approver holds the lock and removes its own), so it goes; read first, so a
+        refresh without one writes nothing."""
+        names = (self._approval_name(human), self._store_name(keystore.who_entry, human))
         try:
-            if self._store.load(self._approval_name(human)) is None:
+            if all(self._store.load(name) is None for name in names):
                 return
         except (keystore.KeyStoreError, OSError):
             return
+        except ValueError:  # not text: removed like a stale one
+            pass
         log.info("login: a stale approval mark of an ended process is removed")
         self._clear_approval(human)
 
@@ -1605,6 +1621,8 @@ class Login:
 
     def _ended_state(self) -> LoginState:
         """`state()` with nothing under way and no token: never "under way" once a request ended."""
+        if isinstance(self._last_error, Rotated):  # before the cap: no approval starts here at all
+            return LoginState("error", error=self._last_error, note=ROTATED_RESTART)
         if self._capped:
             return LoginState("error", error=self._last_error, note=loginwait.CAPPED_TEXT)
         if self._last_error is not None:
@@ -1654,9 +1672,9 @@ class Login:
         return ""
 
     async def _stopped_by_the_cap(self) -> bool:
-        """Without a token, with a person, and too many approvals expired."""
+        """Without a token, with a person, not rotated, and too many approvals expired."""
         human = self._human().strip()
-        if self._ok or not human:
+        if self._ok or not human or self._kept is not None:  # after `rotate` none starts here
             return False
         return await self._io(self._expired, human) >= loginwait.EXPIRED_MAX
 
@@ -1697,7 +1715,8 @@ class Login:
             return ROTATE_SLOW
 
     def _keep(self, coro: Coroutine[Any, Any, _T]) -> asyncio.Task[_T]:
-        """A task of the rotation, held in `_rotate_tasks` until it is done."""
+        """A task held in `_rotate_tasks` until it is done (a rotation's, or the holder's name
+        written as its console row is accepted), cancelled with the login."""
         task = asyncio.create_task(coro)
         self._rotate_tasks.add(task)
         task.add_done_callback(self._rotate_tasks.discard)
@@ -1716,12 +1735,20 @@ class Login:
             async with lock, self._storing:
                 self._rotate_at.append(now)  # counted once a removal is attempted
                 failed = await self._remove_held(human)
+                self._after_rotate()
         except LoginError as exc:  # the lock held by another process (an approval waiting)
             log.warning("rotate: %s", exc)
             return ROTATE_BUSY
         if failed:
             return ROTATE_FAILED
         return ROTATED
+
+    def _after_rotate(self) -> None:
+        """This session starts no approval any more: no cap, no cooldown to wait out, and without
+        a token or a kept login it says at once how to get back (#1310)."""
+        self._capped, self._asked, self._cooldown_until = False, False, 0.0
+        if not self._kept and not self._ok:
+            self._last_error = Rotated(ROTATED_RESTART)
 
     async def _remove_held(self, human: str) -> int:
         """Under the entry's lock: the stored refresh token is read before it goes and kept in memory,
@@ -1744,12 +1771,7 @@ class Login:
             failed += 1
             log.warning("rotate: the nkey seed not removed: %s",
                         type(exc).__name__ if isinstance(exc, OSError) else exc)
-        names = [self._entry(human)] if human else []
-        removals: list[tuple[keystore.KeyStore, str]] = [(self._store, name) for name in names]
-        if not keystore.under_corral():
-            old = keystore.HostFile(session_file.host_state_dir() / "login")
-            removals += [(old, name) for name in names]
-        for store, name in removals:
+        for store, name in self._rotated_entries(human):
             try:
                 store.delete(name)
             except (keystore.KeyStoreError, OSError) as exc:
@@ -1757,6 +1779,17 @@ class Login:
                 log.warning("rotate: %s not removed: %s", name,
                             type(exc).__name__ if isinstance(exc, OSError) else exc)
         return failed
+
+    def _rotated_entries(self, human: str) -> list[tuple[keystore.KeyStore, str]]:
+        """What a rotate removes of the person: the refresh entry here and in the earlier store,
+        and the count of expired approvals, since its answer promises a new approval (#1310)."""
+        if not human:
+            return []
+        entry = self._entry(human)
+        removals = [(self._store, entry), (self._store, self._store_name(keystore.tries_entry, human))]
+        if not keystore.under_corral():
+            removals.append((keystore.HostFile(session_file.host_state_dir() / "login"), entry))
+        return removals
 
     def cancel(self) -> None:
         """The server stops: a request `again` started ends with it, so do the store's watch and a
