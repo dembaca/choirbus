@@ -62,8 +62,8 @@ class Freezer:
         await asyncio.gather(pipe(reader, up_w), pipe(up_r, writer))
 
 
-@pytest.mark.xfail(strict=True, reason="#1401: the console's presence consumer is kept across a lost "
-                                       "connection; its fix needs the login service (see the PR)")
+@pytest.mark.xfail(strict=True, reason="#1491: the console's presence consumer is kept across a lost "
+                                       "connection; a new login key after a gap fixes it")
 async def test_a_claim_sent_to_a_dead_connection_reaches_the_console_after_the_reconnect(rig) -> None:  # noqa: F811
     """agent-one holds the crown; while the console's connection is dead but counted alive,
     agent-one releases (claims anew, behind agent-two). After the console reconnected it must name
