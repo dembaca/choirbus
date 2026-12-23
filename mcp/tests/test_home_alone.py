@@ -17,7 +17,7 @@ from test_planb_piece12 import GUEST_ID, IDS, _history, rig  # noqa: F401 — th
 from test_planb_piece5b import Bridge
 
 from choirbus import compose, hookapi, identity, lease, natsbus, nats_port, server, startstage
-from choirbus.nats_port import NatsPort, NatsPortRefusal
+from choirbus.nats_port import NatsPort, NatsPortError
 from choirbus.natsbus import NatsSettings
 
 NO_CHAT = "your home ~home has no Mattermost channel yet"
@@ -129,7 +129,7 @@ async def test_nothing_goes_out_by_dm_either(session: Any) -> None:
     assert await port.dm("bob", "x") == ""  # left to the relay, which refuses it
     with pytest.raises(ValueError, match=OFF):
         await port.dm_relay("bob", "x")
-    with pytest.raises(NatsPortRefusal, match=OFF):
+    with pytest.raises(NatsPortError, match=OFF):
         await port.permission_prompt("abcde", "anchor", "dembaca", "x")
 
 

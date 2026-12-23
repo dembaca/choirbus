@@ -5453,7 +5453,7 @@ class NatsPort:
         from . import requests
 
         if why := self.alone():
-            raise NatsPortRefusal(f"the prompt stays in the terminal: {why}")
+            raise NatsPortError(f"the prompt stays in the terminal: {why}")
         if not self.permission_bridge():
             raise NatsPortError("no fresh word from the bridge says it relays permission prompts "
                                 f"in ~{self._s.home} (plan B piece 10): the prompt stays in the terminal")

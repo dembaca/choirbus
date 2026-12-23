@@ -29,7 +29,7 @@ class Chat(FakeChat):
                          names={HUMAN: "dembaca", STRANGER: "mallory", PEER: "peer", FOREIGN: "other"},
                          agents={PEER, FOREIGN}, people={HUMAN: "dembaca", STRANGER: "mallory"},
                          trusted={HUMAN: "dembaca"}, descriptions={ME: "a worker"})
-        self.away = away
+        self.away, self.guests = away, set[str]()
         self.work_channel_name, self.channel_name = "home", "lobby"
 
     async def work_channel_id(self) -> str:
@@ -44,7 +44,7 @@ class Chat(FakeChat):
         return LOBBY_ID
 
     async def guest_channel_ids(self) -> set[str]:
-        return set()
+        return self.guests
 
     def forget_guests(self) -> None: ...
 
@@ -86,10 +86,12 @@ def _stand_ins(monkeypatch: pytest.MonkeyPatch, chat: Any) -> list[str]:
     return seen
 
 
-async def _judged(monkeypatch: pytest.MonkeyPatch, away: bool, where: str) -> dict[str, Any]:
+async def _judged(monkeypatch: pytest.MonkeyPatch, away: bool, where: str, guest: str = "") -> dict[str, Any]:
     """Each post in `where` as the agent gets it: the event's items, and whether it wakes it as
-    the home's crown holder (_stand_ins)."""
+    the home's crown holder (_stand_ins). `guest`: a session with that guest channel and no lobby."""
     chat = Chat(away)
+    if guest:
+        chat.channel_name, chat.guests = "", {guest}
     seen = _stand_ins(monkeypatch, chat)
     out: dict[str, Any] = {}
     routes = await lease.routes(chat)
@@ -135,6 +137,15 @@ async def test_in_the_lobby_nothing_counts_more_while_the_home_is_missing(monkey
     # the comparison sees a difference where there is one: the same posts in the home are the home's
     home = await _judged(monkeypatch, False, WORK)
     assert home["judged"] and home != there
+
+
+async def test_in_a_guest_channel_nothing_counts_more_without_home_and_lobby(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same with a guest channel and no lobby configured (#1326)."""
+    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
+    guest = "g" * 26
+    there = await _judged(monkeypatch, False, guest, guest)
+    assert await _judged(monkeypatch, True, guest, guest) == there
+    assert await _judged(monkeypatch, False, WORK, guest) != there  # the home's posts do count more
 
 
 SWITCHES = ("ask-mode coordinator", "`ask-mode coordinator`", "mandate: \U0001F451 of ~hub")
