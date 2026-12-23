@@ -180,7 +180,7 @@ func run(log *slog.Logger) error {
 			PostLinks: postLinks,
 			// RT-6.42 step 14: a console answer noted in the ask's thread, naming
 			// the person by the login service's account records.
-			Owners: accounts, Usernames: client, Answers: kv, Notes: client, Reports: reportsTo(nc, cfg.BusPrefix, botID)}
+			Owners: accounts, Usernames: client, Answers: kv, Notes: client, Reports: reportsTo(nc, cfg.BusPrefix, botID)})
 		if bots != nil {
 			mr.Bots = bots
 		}
