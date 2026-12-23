@@ -710,7 +710,8 @@ async def test_a_renewals_record_on_the_old_connection_is_not_lost(rig) -> None:
 
         async def busy(subject, cb):
             async def later(msg) -> None:
-                if old and len(conns) > 1 and msg.subject == r.record_subject:
+                renewing = old and len(conns) > 1
+                if renewing and msg.subject == r.record_subject:
                     arrived.set()
                     await asyncio.sleep(0.5)    # the close comes first
                 await cb(msg)
