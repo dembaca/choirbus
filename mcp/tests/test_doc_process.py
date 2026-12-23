@@ -123,7 +123,8 @@ def test_on_linux_one_large_allocation_fails_at_once():
 
 
 def test_the_reader_writes_no_file_and_has_its_seconds(tmp_path):
-    got = _limited(f"print(resource.getrlimit(resource.RLIMIT_CPU)[1])\nopen({str(tmp_path / 'f')!r}, 'w').write('x')")
+    got = _limited(f"print(resource.getrlimit(resource.RLIMIT_CPU)[1])\n"
+                   f"with open({str(tmp_path / 'f')!r}, 'w') as f: f.write('x')")
     assert got.stdout.strip() == str(doctext.CPU_SEC)
     assert "File too large" in got.stderr and (tmp_path / "f").read_text() == ""
 
