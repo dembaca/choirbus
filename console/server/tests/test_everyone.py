@@ -322,14 +322,20 @@ async def test_the_homes_list_is_the_persons_own_with_add_agents(secure: Console
     authd.answers[("GET", "/v1/homes")] = (200, {
         "owned": [{"name": "dev", "owner": "sub-pat", "members": ["sub-pat"]},
                   {"name": "old", "owner": "sub-pat", "retired": {"by": "sub-pat"}}],
-        "offered": [], "member": [{"name": "team", "owner": "sub-eve", "state": "active"}],
+        "offered": [], "member": [{"name": "team", "owner": "sub-eve", "state": "active"},
+                                  {"name": "paused", "owner": "sub-eve", "state": "halted"},
+                                  {"name": "gone", "owner": "sub-eve", "state": "retired"}],
         "names": {"sub-pat": "pat", "sub-eve": "eve"}}, {})
     status, _h, body = await get(secure, "/v1/homes", cookie=cookie)
     doc = json.loads(body)
     assert status == 200 and doc["names"] == {"sub-pat": "pat", "sub-eve": "eve"}
-    # #927: the homes she belongs to pass as the login service answers, and get no join (not hers)
-    assert doc["member"] == [{"name": "team", "owner": "sub-eve", "state": "active"}]
-    assert "team" not in doc["join"]
+    # #927: the homes she belongs to pass as the login service answers
+    assert [h["name"] for h in doc["member"]] == ["team", "paused", "gone"]
+    # they get a join too, a retired one none; ?owner= is who joins (pat), never the home's owner (eve)
+    assert sorted(doc["join"]) == ["dev", "paused", "team"]
+    assert doc["join"]["team"]["url"] == "https://console.example/bus/join/team?owner=pat"
+    lines = "\n".join(doc["join"]["team"]["commands"]).replace("'", "")
+    assert "export CB_RESPONSIBLE_HUMAN=pat" in lines and "eve" not in lines
     assert doc["join"]["dev"]["url"] == "https://console.example/bus/join/dev?owner=pat"
     assert doc["join"]["dev"]["record"] == "_choirbus.console.example"
     assert "old" not in doc["join"]                       # a retired home adds no agents

@@ -66,6 +66,28 @@ home, not the Mattermost channel**:
 - A group of more than 1000 people adds nobody to the channel and is named as `too_large` in the owner's view.
   The other groups still add theirs, and meanwhile the report names no one as not of the home.
 
+**A longer CONNECT** (#1447). The chart raises `nats.limits.maxControlLine` from 4096 to 16384, so a person
+with many groups or app roles gets on the bus ([RISK-53](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
+
+1. With the chart: nothing to do, unless your values set `nats.limits.maxControlLine`; then set 16384 there. With
+   a NATS of your own, set `max_control_line: 16384`.
+2. Optional, only for a person whose token still exceeds 16384 (very many app roles): switch off *Full scope
+   allowed* on the bus's client ([setup](../operator-guide.md#prepare-keycloak)).
+   - **Before you switch it off**, assign every role the bus reads to the client's dedicated scope (Clients → the
+     bus's client → Client scopes → its dedicated scope → Scope → Assign role): `offline_access`, and each client
+     role that `auth.memberGroup` (`CB_AUTH_MEMBER_GROUP`) or `auth.operatorGroup` (`CB_AUTH_OPERATOR_GROUP`)
+     comes from, and, where set, `auth.approverGroup` (`CB_AUTH_APPROVER_GROUP`) and `auth.directoryAdminGroup`
+     (`CB_AUTH_DIRECTORY_ADMIN_GROUP`). Groups from the group mapper need nothing.
+   - **Check before you walk away:** Client scopes → Evaluate, pick a member, look at the generated access token. It
+     must still carry `offline_access` and every role or group above.
+   - **If a role is missing meanwhile:** Keycloak still refreshes the login, but without the role, so the login
+     service refuses the connect (`not a member of the bus's group`). The host keeps its login and tries again
+     every 30 s. Once the role is assigned, the next refresh carries it again. The session then comes back by
+     itself within the access token's lifespan (5 minutes by default) and 30 s, with no new approval. Measured on
+     Keycloak 26.4.2.
+3. To check: `bus_info` of a host still over the limit says that the login is too large for the bus server. It tries
+   again every 5 minutes, no restart needed.
+
 **Report of a refused post** (#1354): nothing to set, no order and no new right. The bridge tells an agent when its post is not
 written to Mattermost for good, only when both bridge and host run 0.132.0
 ([RT-6.47 step 13](../arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)).

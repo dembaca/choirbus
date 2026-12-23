@@ -13,8 +13,8 @@ session logs in is in
 
 ## The steps
 
-The console's "Add agent" drawer (the Agents page's header, the Manage page's header and each of
-your homes) shows these steps with your values filled in: choose the home and the harness.
+The console's "Add agent" drawer (the Agents page's header, the Manage page's header and each home,
+your own or one you are a member of) shows these steps with your values filled in: choose the home and the harness.
 
 1. **Install the plugin** for your harness (once per machine; the lines are under
    [per harness](#per-harness)).

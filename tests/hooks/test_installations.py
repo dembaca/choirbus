@@ -251,3 +251,33 @@ def test_join_shows_the_failed_starts_of_the_shells_console_only(world):
                        cwd=env["CB_WORKSPACE"], capture_output=True, text=True, timeout=30)
     out = r.stdout + r.stderr
     assert "mine" in out and "unnamed" in out and "theirs" not in out, out
+
+
+@pytest.mark.parametrize("unset", ["first", "second", "both"])
+def test_a_server_without_its_login_settings_is_told_apart_by_its_console(world, monkeypatch, unset):
+    """A server whose console's settings failed has no login settings, so no CB_INSTALL: the
+    console tells the installations apart. A shell that names none reaches neither."""
+    serve, env, _, state = world
+    issuer = os.environ["CB_LOGIN_ISSUER"]
+
+    def serve_as(console: str, configured: bool):
+        monkeypatch.setenv("CB_LOGIN_ISSUER", issuer if configured else "")
+        return serve(console)
+
+    a = serve_as(A, unset == "second")
+    b = serve_as(B, unset == "first")
+    assert f"CB_BUS_KEY={a.key}" in next(state.glob("endpoint-*.env")).read_text()
+    assert len(list(state.glob("*.clash"))) == 1
+    assert "console-b.example.org" in b.warning()
+    ok, why = found(env)
+    assert not ok and "console-a.example.org:443" in why and "console-b.example.org:443" in why
+    assert found(env, CB_JOIN_URL=A + "/join")[0]
+    assert not found(env, CB_JOIN_URL=B + "/join")[0]
+
+
+def test_one_installation_under_two_console_addresses_is_no_clash(world, monkeypatch):
+    serve, _, _, state = world
+    monkeypatch.setattr(hookapi.session_file, "install", lambda: "0123456789abcdef")
+    serve(A)
+    serve(B)
+    assert not list(state.glob("*.clash"))
