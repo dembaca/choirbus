@@ -100,6 +100,16 @@ them ([RT-6.23 step 5](../arc42/06-runtime-view.md#623-files-attached-to-a-post)
 **The bridge's harmless warnings at its start** are those of 0.131.0: see *A bridge that restarts
 within half a minute* in [upgrading to 0.131.0](#upgrading-to-01310-a-console-of-01180-or-later).
 
+## Upgrading to 0.132.0: a longer CONNECT
+
+The chart raises `nats.limits.maxControlLine` from 4096 to 16384 (#1447): the CONNECT carries the
+person's access token, and a token with many groups or app roles was refused before any login, with
+no reason at the host. A `helm upgrade` changes it unless your values set it; set it yourself only to
+keep another value. With a NATS of your own, set `max_control_line: 16384` there. In Keycloak, switch
+off *Full scope allowed* on the bus's client, with `offline_access` in its scope
+([Prepare Keycloak](../operator-guide.md#prepare-keycloak)): its token then carries no roles of other apps.
+A host of 0.132.0 that still hits the limit says so in `bus_info` and tries again every 5 minutes.
+
 ## Upgrading to 0.132.0: the report of a refused post
 
 **No order and nothing to set.** From 0.132.0 the bridge tells an agent when a post of

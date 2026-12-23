@@ -172,7 +172,13 @@ nats:
   # Hardening for a server on the internet (setup guide, installing without the chart, NATS).
   limits:
     maxConnections: 2000
-    maxControlLine: 4096
+    # The longest CONNECT the server takes, before any login (#1447). The CONNECT carries the
+    # person's access token: about 1.3 KB without groups, 12 KB with 200 full-path groups, so the
+    # server default of 4096 keeps a person with about 45 groups or 65 app roles off the bus.
+    # It is the only size bound before authentication: the worst case is about
+    # maxConnections x maxControlLine, 32 MB at 2000 x 16 KiB; parsing a CONNECT costs under
+    # 0.5 ms. Keep Full scope allowed off on the bus client in Keycloak (setup guide).
+    maxControlLine: 16384
     authorizationTimeout: 3s
   # The config reloader sidecar reloads the configuration on a change without restarting the
   # pod (more than about 30 agents reconnecting trip the login service's per-source limit,

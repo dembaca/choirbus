@@ -60,8 +60,11 @@ is not supported.
 
 **Before NATS faces the internet.** Every connect becomes a request to the one login service:
 
-- Limit connections per source address in front of NATS, and set `max_connections`, a small
+- Limit connections per source address in front of NATS, and set `max_connections`,
   `max_control_line` and `authorization.timeout` on the listener that faces the internet.
+  `max_control_line` bounds the CONNECT, which carries the person's access token: the chart's
+  16384 holds a token with about 250 full-path groups; the server default of 4096 keeps a person
+  with about 45 of them off the bus (#1447, RISK-53 in the [risk register](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
 - Reach no static user from outside: keep them on an inner listener, so the callout is the only
   way in.
 - The login service limits its callout per source itself, 1 a second with a burst of 30 per IPv4

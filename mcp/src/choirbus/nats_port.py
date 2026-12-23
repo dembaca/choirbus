@@ -1161,13 +1161,15 @@ class NatsPort:
                     startstage.report("nats", f"the bus did not start: {_describe(exc)}",
                                       hostsettings.with_nats_hint("check the bus URL and your network, then restart the session"))
                     raise
+                too_large = getattr(self._bus, "too_large", False)
                 _tell_retry(exc, self._asks_home_alone(),
-                            refused=getattr(self._bus, "login_refused", False))
+                            refused=getattr(self._bus, "login_refused", False), too_large=too_large)
                 self._bus = None
                 self._up = False
+                wait = _start_wait(delay, too_large)
                 log.warning("nats: the home %s did not start (%s), trying again in %.0f s",
-                            ", ".join(self._homes), _describe(exc), delay)
-                await asyncio.sleep(delay)
+                            ", ".join(self._homes), _describe(exc), wait)
+                await asyncio.sleep(wait)
                 delay = min(delay * 2, START_RETRY_MAX_SEC)
 
     def _asks(self) -> list[natsbus.OpenAsk]:
@@ -5705,13 +5707,24 @@ _REFUSED_STEP = ("known causes: you have no access yet (ask the home's owner to 
                  "default; a new approval does not help). The session keeps trying")
 
 
-def _tell_retry(exc: BaseException, home_alone: bool = False, *, refused: bool = False) -> None:
+def _start_wait(delay: float, too_large: bool) -> float:
+    """The pause before a failed start is tried again: `delay`, but about five minutes where the
+    CONNECT was over the server's max_control_line, which a try soon would send again (#1447)."""
+    return max(delay, natsbus.CONTROL_LINE_RETRY_SEC) if too_large else delay
+
+
+def _tell_retry(exc: BaseException, home_alone: bool = False, *, refused: bool = False,
+                too_large: bool = False) -> None:
     """A start that is tried again: a late channel record is told to the person (start stage
-    `nats`), with the refused login as its cause where NATS refused the connect (#1316), else
-    as a login to check (#880); other retries are the log's alone. `home_alone`: the session asks
-    for its home and nothing else, so a person without access to it is refused the login itself
-    (RT-6.10 step 8)."""
+    `nats`), with the cause where the connect said one: a CONNECT over the server's
+    max_control_line (#1447, RT-6.48 step 20), a login NATS refused (#1316); else as a login to
+    check (#880); other retries are the log's alone. `home_alone`: the session asks for its home
+    and nothing else, so a person without access to it is refused the login itself (RT-6.10 step 8)."""
     if not isinstance(exc, _RecordLate):
+        return
+    if too_large:
+        startstage.report("nats", f"the bus did not start: {natsbus.CONTROL_LINE_WHY}",
+                          hostsettings.with_nats_hint(natsbus.CONTROL_LINE_STEP))
         return
     if refused:
         startstage.report("nats", _REFUSED_WHY, hostsettings.with_nats_hint(_REFUSED_STEP))

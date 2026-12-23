@@ -289,7 +289,12 @@ awk -v ops="$OPS_USER" '
 # The WebSocket listener the HTTPS gateway passes /nats to (gateway.Caddyfile, smoke row
 # 12, #660): plain inside the compose network, its port not published; agents' credentials
 # allow it (the login service, #658), a person's do not.
+# max_control_line: the chart's value (deploy/helm/choirbus/values.yaml, #1447), so a token with
+# many groups gets on the bus here too.
 cat >> "$CONF" <<'WS'
+
+# The longest CONNECT, which carries the access token: the chart's nats.limits.maxControlLine (#1447)
+max_control_line: 16384
 
 # The NATS WebSocket listener behind the stack's HTTPS gateway (dev/compose/seed.sh, #660)
 websocket {
