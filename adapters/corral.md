@@ -98,7 +98,7 @@ providers:
   env:
     passthrough:
       - CB_JOIN_URL              # the console's join URL (RT-6.51), set in your shell on the host
-      - CB_RESPONSIBLE_HUMAN     # where the join URL names no ?owner=, or the login's code passes the model (OpenCode or pi without a UI)
+      - CB_RESPONSIBLE_HUMAN     # where the join URL names no ?owner=, or the login's code passes the model (Cursor, Codex, Vibe, a cloud session, OpenCode or pi without a UI)
       - CB_SETTINGS_FINGERPRINT  # only to have the console's settings checked (RT-6.48)
       - CB_OWNER_PIN             # only for a fixed set of your passkeys (RT-6.55)
       - CB_TRUSTED_HUMANS        # who may approve beside the owner
