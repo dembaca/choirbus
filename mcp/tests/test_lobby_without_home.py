@@ -64,12 +64,19 @@ LOBBY_POSTS: list[tuple[str, str, str, dict[str, Any]]] = [
 
 def _stand_ins(monkeypatch: pytest.MonkeyPatch, chat: Any) -> list[str]:
     """`chat`'s session with another holder of the crown, a foreign agent, and a mandate and a
-    follow that would cover every post they are asked about; the ids of those posts."""
+    follow that would cover every post they are asked about, and a follow that could not be judged yet
+    for another (RT-6.54 step 4a); the ids of those posts."""
     seen: list[str] = []
 
     async def covers(_client: Any, posts: list[Any], now: float | None = None) -> dict[str, tuple[str, str]]:
         seen.extend(p.id for p in posts)
         return {p.id: ("m" * 26, "dembaca") for p in posts}
+
+    async def follows(client: Any, posts: list[Any], now: float | None = None,
+                      unsure: dict[str, dict[str, str]] | None = None) -> dict[str, tuple[str, str]]:
+        if unsure is not None:
+            unsure.update({p.id: {"follow_pending": "the trust carrier is not read"} for p in posts})
+        return await covers(client, posts, now)
 
     async def foreign(_client: Any, ids: Any) -> dict[str, str]:
         return {FOREIGN: "someone"} if FOREIGN in ids else {}
@@ -78,7 +85,7 @@ def _stand_ins(monkeypatch: pytest.MonkeyPatch, chat: Any) -> list[str]:
         return [RosterEntry("agent-coord", crown=True), RosterEntry("agent-me")]
 
     monkeypatch.setattr(mandate, "judge", covers)
-    monkeypatch.setattr(follow, "judge", covers)
+    monkeypatch.setattr(follow, "judge", follows)
     monkeypatch.setattr(server.owners, "foreign", foreign)
     monkeypatch.setattr(gate.lease, "roster", roster)
     monkeypatch.setattr(gate, "_coord", None)
@@ -130,7 +137,7 @@ async def test_in_the_lobby_nothing_counts_more_while_the_home_is_missing(monkey
             continue
         assert all(got["lobby"]), what
         for item in got["items"]:
-            assert not {"mandated", "followed", "for_crown", "for_circle"} & item.keys(), what
+            assert not {"mandated", "followed", "follow_pending", "not_followed", "for_crown", "for_circle"} & item.keys(), what
             assert item["from_trusted_human"] == ("trusted human" in what), what
     assert away["another owner's TASK naming me"]["items"][0]["foreign"]
     assert away["a stranger naming me"]["items"] == [] or away["a stranger naming me"]["gated"][0]

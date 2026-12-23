@@ -96,13 +96,18 @@ def test_without_any_channel_the_session_is_off_the_bus(session: Any, ids: dict[
                                                         says: str) -> None:
     port = _port(guests, ids)
     port._up = True
-    client = session(port)
     assert not port.started and port.failure is None  # it runs on, to see the home come
     why = port.alone()
     assert says in why and OFF in why and ELSEWHERE not in why
     assert "none granted" in why and "no lobby" not in why  # one may be configured, and not granted
     assert "without a restart" in why
     assert "a guest channel or lobby granted later" in why and "a restart" in why.split("granted later")[1]
+
+
+def test_the_status_line_and_the_start_report_say_it_too(session: Any) -> None:
+    port = _port(("guest",), {"home": "", "guest": ""})
+    port._up = True
+    client = session(port)
     assert not server._on_the_bus(client) and server._status_conn(client) == ("off", "home")
     port.check_homes()
     line = startstage.line()
@@ -185,12 +190,13 @@ HELD = [(login.LoginState("waiting", by="link", left=60), "waiting for the devic
         (login.LoginState("error", error=login.LoginError("x")), "the last login failed", ("off", "login"))]
 
 
-@pytest.mark.parametrize(("snap", "says", "conn"), HELD)
+@pytest.mark.parametrize("held", HELD)
 @pytest.mark.parametrize("ids", [None, {"home": ""}])  # the start gave up once; on NATS without any channel
 async def test_a_login_that_waits_or_failed_is_the_reason(
-        session: Any, monkeypatch: pytest.MonkeyPatch, ids: dict[str, str] | None, snap: login.LoginState, says: str,
-        conn: tuple[str, str]) -> None:
+        session: Any, monkeypatch: pytest.MonkeyPatch, ids: dict[str, str] | None,
+        held: tuple[login.LoginState, str, tuple[str, str]]) -> None:
     """The home's owner cannot help while the login itself is held: its own reason comes first."""
+    snap, says, conn = held
     port = _port((), ids, natsbus.HOME_MISSING if ids else "")
     port._record_late, port._up = ids is None, ids is not None
     client = session(port)

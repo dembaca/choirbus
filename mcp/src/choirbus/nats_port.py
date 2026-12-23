@@ -1242,7 +1242,8 @@ class NatsPort:
 
         if self._granted_ids() is not None:
             return "" if self.others() else self.home_away()
-        if not (self._record_late and self._asks_home_alone()) or held():
+        guess = self._record_late and self._asks_home_alone()
+        if not guess or held():
             return ""
         return ("the login service has not let this session in; the likely cause: it asks for no guest channel and no "
                 f"lobby, so it gets in only with its home ~{self._s.home}, and access to that is missing: its owner "
