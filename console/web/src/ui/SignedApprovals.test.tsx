@@ -5,7 +5,7 @@ import { TrustRefused, type HomesAnswer, type Operator } from "../api/types"
 import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf } from "./approvalsSign"
-import { boxState, holding, OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
+import { boxState, holding, OffDialog, OFF_QUESTION, OFF_WARNING, settlesPick, SignedApprovals } from "./SignedApprovals"
 
 vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
@@ -72,6 +72,13 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(OFF_WARNING).toBe("Be aware that anyone with access to your Mattermost account can approve as you without a second authentication factor.")
     expect(html).toContain(OFF_QUESTION)
     expect(html).toContain(OFF_WARNING)
+  })
+
+  it("keeps a level picked and not signed over a \"Send again\"", () => {
+    expect(settlesPick("again")).toBe(false)
+    expect(["all", "most", "host", "none", "renew"].map((w) => settlesPick(w as never))).not.toContain(false)
+    // the record sent again is the one signed before, so the pick is still a change after it
+    expect(boxState(saved({ failed: ["shop"] }), "host", NOW)).toMatchObject({ base: "most", level: "host", pending: true })
   })
 
   it("reads a stored setting only in the record's shape", () => {

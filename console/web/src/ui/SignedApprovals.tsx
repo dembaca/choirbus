@@ -93,6 +93,10 @@ function signNew(props: Signing, level: ApprovalLevel, last: SavedApprovals | nu
  * record to the homes that lack it: as it is while it may be sent, after that signed anew). */
 type Wanted = ApprovalLevel | "renew" | "again"
 
+/** Whether a kept record settles the level picked on the page: not after "Send again", which sends what was
+ * signed before and leaves a pick that is not signed yet. */
+export const settlesPick = (wanted: Wanted): boolean => wanted !== "again"
+
 function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Promise<SignResult> | Note | null {
   if (wanted === "again") return startAgain(props, last)
   if (wanted !== "renew") return signNew(props, wanted, last)
@@ -112,13 +116,13 @@ function useSigning(props: Signing, setSaved: (s: SavedApprovals | null) => void
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
 
-  const run = async (job: Promise<SignResult>): Promise<void> => {
+  const run = async (job: Promise<SignResult>, settled: () => void): Promise<void> => {
     setBusy(true)
     setNote(null)
     try {
       const got = await job
       // once kept, the record counts as signed; the homes that lack it stay listed with "Send again"
-      if (got.saved) { setSaved(got.saved); done() }
+      if (got.saved) { setSaved(got.saved); settled() }
       setNote(got.problem === null ? null : { text: got.problem, login: got.login })
     } catch (e: unknown) { setNote({ text: failureText(e), login: null }) }
     setBusy(false)
@@ -130,7 +134,7 @@ function useSigning(props: Signing, setSaved: (s: SavedApprovals | null) => void
     const last = loadApprovals(props.me.anchor ?? "")
     const job = start(props, wanted, last)
     if (job === null) setSaved(last)
-    else if (job instanceof Promise) void run(job)
+    else if (job instanceof Promise) void run(job, settlesPick(wanted) ? done : () => {})
     else setNote(job)
   }
   return { busy, note, sign, clear: () => { setNote(null) } }
