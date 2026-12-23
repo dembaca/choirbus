@@ -19,8 +19,9 @@ type Lane struct {
 	Slots int // the requests answered at once, over all agents
 	// Wait is how long a request waits for a slot before it is told busy.
 	Wait time.Duration
-	// Deadline is the whole request's, the wait for its slot included: the
-	// context of its piece ends then.
+	// Deadline is the whole request's, the wait for its slot and the sending of
+	// its parts included: the context of its piece ends then, and parts that
+	// are not out by then stay unsent, also when NATS is gone.
 	Deadline time.Duration
 }
 
@@ -112,12 +113,12 @@ func (r *runner) detour(ctx context.Context, j job) {
 }
 
 // laned waits for a slot and answers; the slot is free again once the last part
-// is published, not when the piece returned it.
+// is published or given up, not when the piece returned it.
 func (r *runner) laned(ctx context.Context, j job) {
 	ctx, cancel := context.WithTimeout(ctx, r.lane.Deadline)
 	defer cancel()
 	if !r.lane.slot(ctx) {
-		r.sendAnswer(j.agent, busyTo(j.req, busyLane))
+		r.sendAnswer(ctx, j.agent, busyTo(j.req, busyLane))
 		return
 	}
 	defer func() { <-r.lane.slots }()

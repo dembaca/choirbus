@@ -74,6 +74,9 @@ const (
 // writes a line every 10 s, not one per message.
 const warnEvery = 10 * time.Second
 
+// flushMax is how long one answer may wait for the server's word that it came.
+const flushMax = 10 * time.Second
+
 // subscribeRetry is how long Run waits before it tries a refused <Prefix>.>
 // again: the rights are fixed by hand in the server's configuration, so a
 // minute is soon enough, and one Error line a minute says requests stay
@@ -391,65 +394,62 @@ func (r *runner) work(ctx context.Context) {
 // that cannot be answered is logged and left unanswered: the agent's request
 // then fails, never a wrong answer. A piece's parts go out in order, numbered
 // 1..n with `last` on the last, so a caller that reads until `last` has the
-// whole answer; an error is one part, the last.
+// whole answer; an error is one part, the last. After a part that did not go
+// out, or once ctx has ended, the rest is given up: the caller cannot use an
+// answer with a hole, and its parts hold memory and a lane's slot.
 func (r *runner) answer(ctx context.Context, j job) {
 	a := Answer{V: 1, Request: j.req.Request, Kind: j.req.Kind, Part: 1, Last: true}
-	switch piece := r.h.Handlers[j.req.Kind]; {
-	case piece == nil:
-		// The scaffold: one answer, so part 1 is the last.
-		a.Error = notBuilt
-	default:
-		parts, err := piece(ctx, j.agent, j.req)
-		if err != nil {
-			a.Error = clipN(err.Error(), answerErrorRunes)
-			var coded Coder
-			if errors.As(err, &coded) {
-				a.Code = coded.Code()
-			}
-			break
+	parts, err := r.ask(ctx, j)
+	if err != nil {
+		a.Error = clipN(err.Error(), answerErrorRunes)
+		var coded Coder
+		if errors.As(err, &coded) {
+			a.Code = coded.Code()
 		}
-		if len(parts) == 0 {
-			a.Error = "the piece answered nothing"
-			break
-		}
-		for i, part := range parts {
-			a.Result, a.Part, a.Last = part.Result, i+1, i == len(parts)-1
-			r.sendAnswer(j.agent, a)
-		}
+		r.sendAnswer(ctx, j.agent, a)
 		return
 	}
-	r.sendAnswer(j.agent, a)
+	for i, part := range parts {
+		a.Result, a.Part, a.Last = part.Result, i+1, i == len(parts)-1
+		if ctx.Err() != nil || !r.sendAnswer(ctx, j.agent, a) {
+			r.log.Debug("requests: the rest of an answer is given up", "agent", clip(j.agent),
+				"part", a.Part, "of", len(parts))
+			return
+		}
+	}
+}
+
+// ask runs the request's piece; no answer at all is an error.
+func (r *runner) ask(ctx context.Context, j job) ([]Reply, error) {
+	piece := r.h.Handlers[j.req.Kind]
+	if piece == nil { // the scaffold
+		return nil, errors.New(notBuilt)
+	}
+	parts, err := piece(ctx, j.agent, j.req)
+	if err == nil && len(parts) == 0 {
+		err = errors.New("the piece answered nothing")
+	}
+	return parts, err
 }
 
 // sendAnswer publishes one answer for agent and flush-checks it: the publish is
 // buffered, so only the flush's round trip says whether the server took it, and
-// an answer that cannot go out must not look answered. A permanent refusal of
-// the answer subject sets Failure, so /healthz names a bridge that cannot
-// answer, and the run goes on: the rest of the bridge must not go down with it.
-// Any other async error is only debug, since the connection's last error may be
-// another subject's.
-func (r *runner) sendAnswer(agent string, a Answer) {
-	body, err := json.Marshal(a)
-	if err != nil {
-		r.log.Warn("requests: answer", "agent", clip(agent), "error", clip(err.Error()))
-		return
-	}
+// an answer that cannot go out must not look answered: false then. A permanent
+// refusal of the answer subject sets Failure, so /healthz names a bridge that
+// cannot answer, and the run goes on: the rest of the bridge must not go down
+// with it. Any other async error is only debug, since the connection's last
+// error may be another subject's.
+func (r *runner) sendAnswer(ctx context.Context, agent string, a Answer) bool {
 	subject := "deliver." + agent + ".req." + a.Request
-	if err := r.nc.Publish(subject, body); err != nil {
+	if err := r.publish(ctx, subject, a); err != nil {
 		if r.throttle("answer:" + subject) {
 			r.log.Warn("requests: answer", "subject", clip(subject), "error", clip(err.Error()))
 		}
-		return
+		return false
 	}
-	if err := r.nc.Flush(); err != nil {
-		if r.throttle("answer:" + subject) {
-			r.log.Warn("requests: answer", "subject", clip(subject), "error", clip(err.Error()))
-		}
-		return
-	}
-	err = r.nc.LastError()
+	err := r.nc.LastError()
 	if err == nil {
-		return
+		return true
 	}
 	action, refused, ok := violation(err)
 	if ok && action == "publish" && refused == subject {
@@ -458,9 +458,29 @@ func (r *runner) sendAnswer(agent string, a Answer) {
 			r.log.Error("requests: the answer subject is refused; the bridge keeps running, the agent gets no answer",
 				"subject", clip(subject), "error", clip(err.Error()))
 		}
-		return
+		return false
 	}
 	r.log.Debug("requests: answer", "subject", clip(subject), "error", clip(err.Error()))
+	return true
+}
+
+// publish sends one answer and waits until the server has it: at most flushMax,
+// and no longer than ctx where that has a deadline (a lane's). Without one the
+// run's end does not cut the wait short.
+func (r *runner) publish(ctx context.Context, subject string, a Answer) error {
+	body, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	if err := r.nc.Publish(subject, body); err != nil {
+		return err
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return r.nc.FlushTimeout(flushMax)
+	}
+	ctx, cancel := context.WithTimeout(ctx, flushMax)
+	defer cancel()
+	return r.nc.FlushWithContext(ctx)
 }
 
 // allow takes one token from the agent's bucket: burstFactor*rate requests at
@@ -592,7 +612,7 @@ func (r *runner) busyJob(agent string, a Answer) {
 	case r.busyCh <- struct{}{}:
 		go func() {
 			defer func() { <-r.busyCh }()
-			r.sendAnswer(agent, a)
+			r.sendAnswer(context.Background(), agent, a)
 		}()
 	default:
 		if r.throttle("busy:" + agent) {
@@ -611,7 +631,7 @@ func (r *runner) busyAnswer(m *nats.Msg, agent, kind string) {
 	if err := json.Unmarshal(m.Data, &envelope); err != nil || !requestRE.MatchString(envelope.Request) {
 		return
 	}
-	r.sendAnswer(agent, Answer{V: 1, Request: envelope.Request, Kind: kind, Part: 1, Last: true,
+	r.sendAnswer(context.Background(), agent, Answer{V: 1, Request: envelope.Request, Kind: kind, Part: 1, Last: true,
 		Error: "busy: too many requests, ask again"})
 }
 
