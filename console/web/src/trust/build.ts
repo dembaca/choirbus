@@ -1,5 +1,6 @@
 // The objects the Manage page signs: the person's keys on the login service's key list (RT-6.55: the
-// first one, another device's) and the follow record (ADR-030 point 3, RT-6.54). Built here, checked by
+// first one, another device's) and the follow record (ADR-030 point 3, RT-6.54); and the `chat-approvals`
+// record (#1379), which no page sends and no host acts on yet. Built here, checked by
 // `checkObject` before anyone is asked for a gesture, signed by the person's own passkey and sent as an
 // envelope its reader judges again from its bytes. From 0.130.0 the page builds no `owner-key` and no
 // `key-removed` (ADR-038): no host takes a key from its carrier, and a key leaves the list on "Your Passkeys".
@@ -73,5 +74,18 @@ export function followEnvelope(i: FollowIn): Promise<Bytes> {
   return signed("follow", {
     ...owner(i), home: i.home, persons: [...i.persons], owner: i.anyOwner ? "any" : "named",
     sandboxed: i.sandboxed ? "yes" : "no", repo: i.repo, hosts: [...i.hosts], until: i.until,
+  }, i.rp, i.signerKey)
+}
+
+export type ChatApprovalsIn = {
+  signer: string; signerKey: string; default: string; homes: { home: string; level: string }[]
+  now: number; until: number; rp: string
+}
+
+/** A `chat-approvals` (ADR-025's amendment of 2026-12-23, point 2; #1379): which approvals of the person's agents
+ * need a signature, for all homes and per home. One record holds the whole setting. No page calls it yet. */
+export function chatApprovalsEnvelope(i: ChatApprovalsIn): Promise<Bytes> {
+  return signed("chat-approvals", {
+    ...owner(i), default: i.default, homes: i.homes.map(({ home, level }) => ({ home, level })), until: i.until,
   }, i.rp, i.signerKey)
 }

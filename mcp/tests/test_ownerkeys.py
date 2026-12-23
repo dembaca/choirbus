@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_pinning import ANN, ANN_PC, BOB_PC, NOW, ORIGIN, OWN, OWN_PHONE, OWNER, RP, Dev, _key_added
+from test_pinning import ANN, ANN_PC, BOB_PC, NOW, ORIGIN, OWN, OWN_PHONE, OWNER, RP, Dev, _chat_approvals_obj, _key_added, _signed
 
 from choirbus import config, keystore, natsbus, ownerkeys, ownerpin, pinning, signedobj, trust
 from choirbus.signedobj import SignedObjectError as Refused
@@ -179,6 +179,20 @@ def test_a_key_new_on_the_server_follows_at_once_and_approves_only_with_a_verifi
     _see(_rec(_entry(OWN), _entry(OWN_PHONE), _entry(THIRD, _chain(THIRD, ANN_PC)),
               _entry(Dev.make("owner-watch"), _chain(OWN_PHONE, OWN)), iat=NOW + 9), seq=3)
     assert _state_now().pins[0].approves == frozenset({OWN.cred})            # a chain for another key proves nothing for it
+
+
+def test_a_chat_approvals_record_neither_signs_a_key_in_nor_passes_for_a_key_list(host: Path) -> None:
+    """#1379: well signed by the owner's counting key, in the place of a `key-added` and as the record itself."""
+    chat = _signed(_chat_approvals_obj(), OWN)
+    envelope = pinning.make_envelope(dict(chat.obj), dict(chat.proofs))
+    _see(_rec(_entry(OWN)))
+    before = _state_now()
+    for raw in (envelope, chat.raw):
+        with pytest.raises(Refused):
+            _see(raw, seq=2)
+    assert _state_now() == before
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE, b64u(envelope)), iat=NOW + 5), seq=3)
+    assert _state_now().pins[0].approves == frozenset({OWN.cred})            # the phone follows, it approves nothing
 
 
 def test_a_key_signed_in_by_a_counting_key_approves_and_keeps_it_when_the_signer_is_removed(host: Path) -> None:

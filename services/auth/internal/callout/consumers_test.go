@@ -313,7 +313,8 @@ func TestALoginMakesTheConsumers(t *testing.T) {
 		if w.stream == "PRESENCE" && cfg.DeliverPolicy != nats.DeliverLastPerSubjectPolicy {
 			t.Errorf("presence delivers %v", cfg.DeliverPolicy)
 		}
-		if w.stream == "BUS" && cfg.DeliverPolicy != nats.DeliverNewPolicy {
+		// #1446: a lane starts by sequence at the stream's next message, so its start is in its configuration
+		if w.stream == "BUS" && cfg.DeliverPolicy != nats.DeliverByStartSequencePolicy {
 			t.Errorf("%s delivers %v", w.name, cfg.DeliverPolicy)
 		}
 	}
@@ -489,7 +490,7 @@ func TestSinceIsIgnoredForAChannelNotInTheCredential(t *testing.T) {
 	if c.info("BUS", a.name+"_ch_secret") != nil || c.info("BUS", a.name+"_ch_elsewhere") != nil {
 		t.Error("a consumer exists for a channel outside the credential")
 	}
-	if ci := c.info("BUS", a.name+"_ch_home"); ci.Config.DeliverPolicy != nats.DeliverNewPolicy {
+	if ci := c.info("BUS", a.name+"_ch_home"); ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy {
 		t.Errorf("home: %v", ci.Config.DeliverPolicy)
 	}
 	got := take(c.listen(a, "deliver."+a.name+".ch.home"), 500*time.Millisecond)

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
-  type Bytes, ALGS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, checkSignedTimes, checkWindow,
+  type Bytes, type ChatApprovals, ALGS, APPROVAL_LEVELS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, chatApprovalLevel, checkSignedTimes, checkWindow,
   digest, encode, fromHex, ownerKeyMac, parse, unb64u, verifyAssertion, verifyOwnerKeyMac,
 } from "./signedobj"
 
@@ -84,7 +84,7 @@ describe("the objects", () => {
     expect(new Set(Object.keys(LIFE))).toEqual(new Set(KINDS))
   })
   it("knows the three kinds of a person's own key and the follow record, and none that invited another person", () => {
-    expect([...KINDS].sort()).toEqual(["follow", "key-added", "key-removed", "owner-key"])
+    expect([...KINDS].sort()).toEqual(["chat-approvals", "follow", "key-added", "key-removed", "owner-key"])
     const gone = VECTORS.bad_objects.filter((c) => String(c.why).endsWith("no kind since 0.123.0"))
     expect(gone).toHaveLength(5)
     for (const c of gone) expect(() => parse(text(c.raw))).toThrow(/kind/)
@@ -170,5 +170,18 @@ describe("what the review of #961 found (names of Object, holes, the browser's l
     expect(await ruleOf(() => canonical(new Uint8Array(2)))).toBe("encoding")
     expect(await ruleOf(() => canonical(new Date(0)))).toBe("encoding")
     expect(await ruleOf(() => canonical(new Map()))).toBe("encoding")
+  })
+})
+
+describe("the level a chat-approvals record gives a home (#1379)", () => {
+  for (const c of VECTORS.approval_levels) {
+    it(c.why, () => {
+      const [kind, obj] = parse(text(c.bytes))
+      expect(kind).toBe("chat-approvals")
+      expect(chatApprovalLevel(obj as unknown as ChatApprovals, c.home)).toBe(c.level)
+    })
+  }
+  it("the vectors give every level", () => {
+    expect(new Set(VECTORS.approval_levels.map((c) => c.level))).toEqual(new Set(APPROVAL_LEVELS))
   })
 })
