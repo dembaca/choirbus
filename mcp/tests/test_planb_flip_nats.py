@@ -235,6 +235,7 @@ async def test_an_ask_over_nats_is_answered_by_a_trusted_persons_reply_and_react
     async def keep(m: Any) -> None:
         seen.append(m)
     sub = await rig.admin.subscribe(f"bus.ch.{HOME}.{rig.names['alice']}", cb=keep)
+    await rig.admin.flush()  # the subscription is the server's before another connection publishes
     out = json.loads(await server.ask_human(need="Merge #42?", decision="merge #42 into main",
                                             human=PEOPLE, answers=["go", "no-go"]))
     ask = str(out["ask"])
