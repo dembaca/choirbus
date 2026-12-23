@@ -495,10 +495,14 @@ export function mockGraph(all: AgentCard[], scope: Scope): GraphData {
   return { nodes, edges }
 }
 
+// The groupings that are one field of the card, and the label of an empty one (groups._FIELDS).
+const MOCK_FIELDS: Partial<Record<GroupBy, ["home" | "project" | "for", string]>> = {
+  home: ["home", "no home"], repo: ["project", "no repo"], owner: ["for", "no owner"],
+}
+
 function mockKey(c: AgentCard, by: GroupBy): [string, string] {
-  if (by === "home") return [c.home, c.home || "no home"]
-  if (by === "repo") return [c.project, c.project || "no repo"]
-  if (by === "owner") return [c.for, c.for || "no owner"]
+  const field = MOCK_FIELDS[by]
+  if (field) return [c[field[0]], c[field[0]] || field[1]]
   if (by === "version") return [c.version, c.version ? `v${c.version}` : "Version unknown"]
   if (by === "status") return [statusOf(c.state), statusOf(c.state)[0].toUpperCase() + statusOf(c.state).slice(1)]
   return ["all", "All agents"]
