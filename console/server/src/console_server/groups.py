@@ -1,20 +1,23 @@
 """The agents list's groups and the "At a glance" panel (#283), counted here, so the
 browser no longer counts over every presence card.
 
-``/v1/groups?by=home|repo|owner|status|none&scope=mine|trusting|everyone`` (RT-6.43 step 11): the
+``/v1/groups?by=home|repo|owner|status|version|none&scope=mine|trusting|everyone`` (RT-6.43 step 11): the
 agents of the scope grouped by one key, each group with its members' names (the
 browser draws the rows from the fleet stream's cards), the state counts, how many
 are reachable and working, the open asks for the operator, and the sum of today's
 tokens. Per-agent numbers stay visible only for own or trusted agents (ADR-015
 point 15): a group's token sum covers those of its agents the operator may see
-that state a count and says how many that are (``tokensAgents`` of ``total``). Without the
+that state a count and says how many that are (``tokensAgents`` of ``total``). Grouped by
+version (#1409) the groups go oldest first, those of no stated version before all, and one older
+than the release the console pins and verified names it (``olderThan``, note_older). Without the
 operator's anchor nothing is "mine", no ask is "for you" and no tokens are summed.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Collection, Mapping
 
-BY = ("home", "repo", "owner", "status", "none")
+BY = ("home", "repo", "owner", "status", "version", "none")
 SCOPES = ("mine", "trusting", "everyone")
 
 # The state words by status group (the card's word is Fleet.state_of's, ADR-015 point 5):
@@ -38,6 +41,18 @@ def status_of(state: str) -> str:
         if state in words:
             return group
     return "other"
+
+
+_VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(-.+)?")
+
+
+def version_key(version: str) -> tuple[int, int, int, int]:
+    """Orders versions by their numbers, a `-dev` build before its release; "" (none
+    stated) or an unreadable word before every version."""
+    m = _VERSION.fullmatch(version)
+    if m is None:
+        return (-1, 0, 0, 0)
+    return (int(m[1]), int(m[2]), int(m[3]), 0 if m[4] else 1)
 
 
 def _counts(cards: list[dict[str, Any]]) -> dict[str, int]:
@@ -115,15 +130,19 @@ def _glance_asks(open_asks: list[dict[str, Any]]) -> dict[str, int]:
     }
 
 
+# The groupings that are one field of the card, and the label of an empty one.
+_FIELDS = {"home": ("home", "no home"), "repo": ("project", "no repo"),
+           "owner": ("for", "no owner")}
+
+
 def _key(card: dict[str, Any], by: str) -> tuple[str, str]:
     """(key, label) of a card's group."""
-    if by == "home":
-        return card["home"], card["home"] or "no home"
-    if by == "repo":
-        return card["project"], card["project"] or "no repo"
-    if by == "owner":
-        who = card["for"]
-        return who, who or "no owner"
+    if by in _FIELDS:
+        field, empty = _FIELDS[by]
+        return card[field], card[field] or empty
+    if by == "version":
+        v = card["version"]
+        return v, f"v{v}" if v else "Version unknown"
     if by == "status":
         g = status_of(card["state"])
         return g, g.capitalize()
@@ -161,6 +180,26 @@ def _group_rows(shown: list[dict[str, Any]], by: str, open_asks: list[dict[str, 
             for key, (label, members) in keyed.items()]
 
 
+def _order(group: dict[str, Any], by: str) -> Any:
+    """Where a group stands: by status and by version in that order alone, else the groups
+    with an ask for the operator first, then by name."""
+    if by == "status":
+        return STATUS_ORDER.index(group["key"])
+    if by == "version":
+        return version_key(group["key"])
+    return group["asksForYou"] == 0, group["label"].lower()
+
+
+def note_older(answer: dict[str, Any], release: str | None) -> None:
+    """Grouped by version with a verified pinned `release`: each group of a stated version
+    older than it names it (``olderThan``); nothing without a pin (#1409)."""
+    if answer["by"] != "version" or release is None:
+        return
+    for group in answer["groups"]:
+        if group["key"] and version_key(group["key"]) < version_key(release):
+            group["olderThan"] = release
+
+
 def scope_agents(scope: str, own: Collection[str],
                  own_or_trusted: Collection[str]) -> set[str] | None:
     """The agent names a scope lets through, or None for "everyone": one rule for the
@@ -188,11 +227,7 @@ def groups(cards: list[dict[str, Any]], asks: list[dict[str, Any]],
     seen = set(own_or_trusted)
     shown = [c for c in cards if allowed is None or c["name"] in allowed]
     out = _group_rows(shown, by, open_asks, tokens, seen, tokens_eq)
-    if by == "status":
-        out.sort(key=lambda g: STATUS_ORDER.index(g["key"]))
-    else:
-        # the groups with an ask for the operator first, then by name
-        out.sort(key=lambda g: (g["asksForYou"] == 0, g["label"].lower()))
+    out.sort(key=lambda g: _order(g, by))
     mine_cards = [c for c in cards if c["name"] in set(own)]
     return {"by": by, "scope": scope, "groups": out,
             "glance": {"mine": _numbers(mine_cards, open_asks, tokens, seen, tokens_eq),
