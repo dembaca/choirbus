@@ -1280,7 +1280,8 @@ class NatsPort:
         if sec < outage.NEUTRAL_SEC:
             return ""
         said = f"no connection to the bus for {int(sec // 60)} min; the server keeps trying"
-        if sec < outage.CAUSE_SEC or not refused or self.others():
+        refused_long = refused and sec >= outage.CAUSE_SEC
+        if not refused_long or self.others():
             return said
         return (f"{said}. The login is refused, likely because either access to your home ~{self._s.home}, this "
                 "session's only channel, was removed (its owner can add your person again on the console's Homes "
