@@ -51,7 +51,7 @@ def quick(monkeypatch):
     monkeypatch.setattr(login, "ROTATE_LOCK_WAIT_SEC", 0.05)
     identity.reset()
     monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
 
 
 class Clock:
