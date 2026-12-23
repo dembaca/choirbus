@@ -27,11 +27,20 @@ def _person_post(n: int) -> bytes:
     return json.dumps({"v": 1, "kind": "post", "mm": f"{n:026d}", "name": "anna", "text": f"p{n}"}).encode()
 
 
-async def _people_consumer(r: Rig, name: str) -> None:
-    """`<name>_hu_home` as the login service makes it (consumers/manager.go): new posts, no ack."""
-    cfg = {"durable_name": f"{name}_hu_home", "deliver_subject": f"deliver.{name}.hu.home", "ack_policy": "none",
-           "deliver_policy": "new", "filter_subjects": ["bus.ans.home.*", "bus.hu.home.*"],
-           "inactive_threshold": 3_600_000_000_000, "metadata": {"agent": name}}
+async def _people_consumer(r: Rig, name: str, since: dict[str, Any] | None = None) -> None:
+    """`<name>_hu_home` as the login service makes it (consumers/manager.go): new posts, no ack; with
+    the hello's people cursor (`@hu.home`, SinceHu) made anew one message after it, at every login,
+    a renewal's too (ensureConsumer, start)."""
+    cfg: dict[str, Any] = {
+        "durable_name": f"{name}_hu_home", "deliver_subject": f"deliver.{name}.hu.home", "ack_policy": "none",
+        "deliver_policy": "new", "filter_subjects": ["bus.ans.home.*", "bus.hu.home.*"],
+        "inactive_threshold": 3_600_000_000_000, "metadata": {"agent": name}}
+    cursor = (since or {}).get(natsbus.HU_SINCE + "home")
+    if cursor:
+        seq = cursor[0] if isinstance(cursor, tuple) else cursor
+        cfg["deliver_policy"], cfg["opt_start_seq"] = "by_start_sequence", seq + 1
+        r_ = await r.admin.request(f"$JS.API.CONSUMER.DELETE.BUS.{name}_hu_home", b"", timeout=5)
+        assert json.loads(r_.data).get("error", {}).get("err_code") in (None, 10014), r_.data
     await _api(r.admin, f"$JS.API.CONSUMER.CREATE.BUS.{name}_hu_home", {"stream_name": "BUS", "config": cfg})
 
 
@@ -103,9 +112,9 @@ async def _slow_bob(r: Rig, wait: float, got: list[str], trace: _Trace | None = 
     ref: list[NatsBus] = []
 
     async def at_login(call: int) -> None:  # what the login service does at each login
-        since = ref[0].since() if ref else {}
+        since = ref[0]._hello_since() if ref else {}  # what the host's hello carries, people's cursor too
         await _login_service(r.admin, name, ["home"], since)
-        await _people_consumer(r, name)
+        await _people_consumer(r, name, since)
 
     login.hook = at_login
     bus = NatsBus(NatsSettings(servers=(r.url,), home="home"), login, "bob", on_event, on_person=on_person,
