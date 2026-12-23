@@ -24,10 +24,10 @@ describe("RT-6.55 the Manage page's keys: the key list only (ADR-038)", () => {
     expect(keysHomes(undefined, ["a"], "ann")).toEqual([])
   })
 
-  it("shows \"Your signing keys\" and none of the host steps: no key at a host, no other key, no lost key, no host command", () => {
+  it("shows \"Your Passkeys\" and none of the host steps: no key at a host, no other key, no lost key, no host command", () => {
     for (const v of ["0.125.0", "0.123.0"]) {
       const html = renderToStaticMarkup(<TrustPanel api={mockApi()} me={me} cards={[card("a", v)]} homes={["a"]} />)
-      expect(html).toContain("Your signing keys")
+      expect(html).toContain("Your Passkeys")
       for (const t of ["Your key at a host", "Add another key", "Remove a lost key", "choirbus-trust", "Code from the host",
         "invite a person", "Accept an invitation", "People your agents trust"]) expect(html).not.toContain(t)
     }
@@ -44,17 +44,17 @@ describe("RT-6.55 the Manage page's keys: the key list only (ADR-038)", () => {
     const noAnchor = { ...me, anchor: undefined, username: "ann-login" }
     const html = renderToStaticMarkup(<TrustPanel api={mockApi()} me={noAnchor} cards={[card("a", "0.130.0", "ann-login")]} homes={["a"]} />)
     expect(html).toContain("anchor is not known yet")
-    expect(html).not.toContain("Your signing keys")
+    expect(html).not.toContain("Your Passkeys")
   })
 
   it("shows the section without a flag to everyone with a home, also outside the operators group, and to nobody without one", () => {
     const data = { owned: [{ name: "a" }], offered: [], names: {}, join: {} } as never
     const show = (who: Operator, d: unknown = data) => renderToStaticMarkup(<TrustSection api={mockApi()} me={who} cards={[card("a", "0.130.0")]} data={d as never} />)
     expect("trustOn" in trust).toBe(false) // `?trust=1` and localStorage["cb.trust"] are gone
-    expect(show(me)).toContain("Your signing keys")
+    expect(show(me)).toContain("Your Passkeys")
     const outside = renderToStaticMarkup(<TrustSection api={mockApi()} me={{ ...me, operator: false }} cards={undefined}
       data={{ owned: [], member: [{ name: "web" }], offered: [], names: {}, join: {} } as never} />)
-    expect(outside).toContain("Your signing keys")
+    expect(outside).toContain("Your Passkeys")
     expect(outside).not.toContain("No agent of yours runs") // such a person sees no agent cards
     expect(show(me, null)).toBe("")
     expect(show(me, { owned: [], offered: [], names: {}, join: {} })).toBe("")

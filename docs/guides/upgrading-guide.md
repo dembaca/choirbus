@@ -247,7 +247,7 @@ Best done before the hosts update:
 1. **Join:** set `CB_JOIN_URL` (and for some harnesses `CB_RESPONSIBLE_HUMAN`; the console's "Add agent" drawer
    shows it) in each project's environment, where the agent cannot write it. `join.json` is no longer read.
 2. **Pin:** a `trust.json` pin moves to the key list record at its first use. For a fixed set of keys, first copy
-   the console's `cbpin1-…` line from "Your signing keys" into `CB_OWNER_PIN`. While `trust.json` or
+   the console's `cbpin1-…` line from "Your Passkeys" into `CB_OWNER_PIN`. While `trust.json` or
    `trust.pinned` is there and nothing else pins the host yet, the host trusts nobody; `CB_OWNER_PIN` bridges
    that. With a key list record an unsigned 👍 in Mattermost approves nothing: answer on the console's Asks page.
 3. **Fingerprint:** `join.fingerprint-required` is gone, so a `tls-only` from DNS is followed. To keep the

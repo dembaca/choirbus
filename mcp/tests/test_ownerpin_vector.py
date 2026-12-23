@@ -1,4 +1,4 @@
-"""RT-6.55 step 8: the owner's fixed pin line, held to the vector the console's page "Your signing keys" is held
+"""RT-6.55 step 8: the owner's fixed pin line, held to the vector the console's page "Your Passkeys" is held
 to as well (tests/vectors/pin-line.json, console/web/src/trust/pinline.test.ts): the same key list gives
 the same line in Python and TypeScript."""
 from __future__ import annotations

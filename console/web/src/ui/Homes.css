@@ -111,15 +111,36 @@
   background: var(--surface-2); border-radius: var(--radius); font-size: 12px;
 }
 
-.homes-agents {
+.homes-section {
   border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 10px; min-width: 0;
 }
+.homes-members { border-top: 0; padding-top: 0; align-items: flex-start; }
+.home-row__main[data-row] { cursor: pointer; }
+/* four and a half rows of 32 px chips and 8 px gaps: the half row says there is more */
+.homes-people {
+  list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; max-height: 176px; overflow-y: auto;
+}
+.homes-person {
+  display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; max-width: 100%;
+  border-radius: 999px; background: var(--idle-bg); color: var(--ink); white-space: nowrap;
+}
+.homes-person span { overflow: hidden; text-overflow: ellipsis; }
+.homes-person:has(button) { padding-right: 2px; }
+.homes .homes-person__x {
+  flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--muted); font-size: 16px; line-height: 1;
+}
+.homes-coord { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; }
+.homes-debug { display: block; }
+.homes-debug summary { cursor: pointer; }
+.homes-debug summary h3 { display: inline; }
+.homes-debug .homes-setting { margin-top: 10px; }
 .homes-setting { display: flex; flex-direction: column; gap: 6px; }
 .homes-setting__now { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .homes select, .homes input[type="date"] {
   padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink);
 }
-.homes-agents label { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; }
+.homes-debug label { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; }
 
 /* The follow of another person's crown (RT-6.54): the note under the card's head and the conditions. */
 .homes-card__note { padding: 0 16px 10px; }
@@ -128,7 +149,7 @@
   display: flex; flex-direction: column; gap: 8px; min-width: 0;
 }
 .homes-follow legend { padding: 0 4px; color: var(--muted); font-size: 12px; }
-/* "Your signing keys": the keys row by row, each with its Remove, and the way to add one below them, in one box */
+/* "Your Passkeys": the keys row by row, each with its Remove, and the way to add one below them, in one box */
 .keys-box {
   border: 1px solid var(--border, rgba(127, 127, 127, 0.3)); border-radius: var(--radius);
   padding: 8px 12px; display: flex; flex-direction: column; gap: 8px;

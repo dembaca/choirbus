@@ -9,7 +9,7 @@ export const ENV_TEXT = "Run it in the terminal you start the agent from, or put
   + "(this project only) or ~/.zshrc (every project of yours on this machine). Not a secret: it names this "
   + "console, the home and you, and grants nothing."
 export const CHECK_TEXT = "To have it checked, set the two commented lines too: the fingerprint from your operator "
-  + "(never from this page), your pin from the page \"Your signing keys\" (the cbpin1-… line). They protect only where "
+  + "(never from this page), your pin from the page \"Your Passkeys\" (the cbpin1-… line). They protect only where "
   + "the agent cannot change them: not in the project's .envrc or .claude/settings.json, and without a sandbox "
   + "not in ~/.zshrc either; under corral, in its global configuration's fixed environment."
 
@@ -72,7 +72,7 @@ export function linesFor(tab: TabId, entry: JoinEntry, owner: string): string[] 
 export function joinBlock(tab: TabId, entry: JoinEntry, owner: string): string {
   return [...linesFor(tab, entry, owner),
     "# export CB_SETTINGS_FINGERPRINT='<from your operator>'",
-    "# export CB_OWNER_PIN='<the cbpin1-… line of \"Your signing keys\">'"].join("\n")
+    "# export CB_OWNER_PIN='<the cbpin1-… line of \"Your Passkeys\">'"].join("\n")
 }
 
 /** Both values for a cloud agent's settings or an MCP server's `env`: NAME=value, no export. */
@@ -174,7 +174,7 @@ function BothValues({ me, entry }: { me: Operator; entry: JoinEntry }) {
       <Copyable label="Copy the environment settings" text={cloudBlock(entry, me.username)} />
       {note(BOTH_TEXT)}
       {note("To have it checked, add CB_SETTINGS_FINGERPRINT (from your operator) and CB_OWNER_PIN "
-        + "(the cbpin1-… line of the page \"Your signing keys\").")}
+        + "(the cbpin1-… line of the page \"Your Passkeys\").")}
     </>
   )
 }
