@@ -354,7 +354,10 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    its owner sets them in the console; an administrator for any home with
    `authd dir agents payments-dev --ask-mode coordinator`, `--mandate ops --until 2026-12-31
    --note "release week"`, `--debug wake,asks --for 2h`, `--mandate-off --debug-off`. A
-   session follows one only when its setter is one of its trusted humans.
+   session follows one only when its setter is one of its trusted humans. The bridge signs
+   them, and a host that pins its owner's keys takes them too: whoever controls the bridge can
+   set them there, but approve nothing with them
+   ([RISK-21](arc42/11-risks-and-technical-debt.md#111-risk-register)).
 
 An administrator halts, lifts and retires any home: `authd dir halt <home> --why <text>`,
 `lift <home>`, `retire <home> --yes`. A halt ends the mandate, and so does the halt or retirement of the home it names; a lift brings no mandate back, it is set again. After the lift the bridge
