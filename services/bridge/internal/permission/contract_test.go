@@ -1,10 +1,9 @@
 package permission
 
 // The contract between the host, the bridge, the console and its page about one permission prompt (RT-6.13, ADR-022's
-// amendment of 2026-12-23, #1380), as the shared vectors of tests/vectors/permission-prompt.json. Nothing in the bridge
-// speaks it yet. The strict reader here is this test's own, the twin of the ones in
-// mcp/tests/test_permission_prompt_vectors.py and console/web/src/trust/promptVectors.test.ts; the bridge's own code is
-// held to the same file when it is built. Three things encoding/json does silently and the contract does not take: a key
+// amendment of 2026-12-23, #1380), as the shared vectors of tests/vectors/permission-prompt.json. The strict reader
+// here is this test's own, the twin of the ones in mcp/tests/test_permission_prompt_vectors.py and
+// console/web/src/trust/promptVectors.test.ts; the bridge's own code is held to the same file in texts_test.go. Three things encoding/json does silently and the contract does not take: a key
 // in another case, the last of two equal keys, and U+FFFD for an unpaired surrogate or a byte that is no UTF-8.
 
 import (
