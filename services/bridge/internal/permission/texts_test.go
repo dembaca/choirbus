@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
@@ -597,6 +599,40 @@ func TestRT613TheLogLineForADroppedTextHoldsNoText(t *testing.T) {
 	for _, s := range []string{"secretcall", "secretdescription", vSalt} {
 		if strings.Contains(out, s) {
 			t.Fatalf("the log holds %q: %q", s, out)
+		}
+	}
+}
+
+// RT-6.13: after each case of the vectors' outcomes, what the bridge's own code writes for the host's
+// note reads as the page's row: closed with the note's outcome (or none), or open with `last`.
+func TestRT613ContractTheBridgeWritesWhatEachOutcomeSays(t *testing.T) {
+	for _, c := range vectors(t).Outcomes.Cases {
+		if c.Note == nil || c.When == "The bridge restarts" { // that one has forgotten the prompt
+			continue
+		}
+		r := vectorRig(t)
+		r.must(t, signedReq(`{"command":"rm -rf build"}`, "Remove the build folder"))
+		r.h.Publish(context.Background())
+		note := map[string]any{"text": "x"}
+		maps.Copy(note, c.Note)
+		r.must(t, vNote(note))
+		r.h.Publish(context.Background())
+		got := join(t, r.texts(t), r.now.Unix())
+		state := map[string]string{"whole": "open", "closed": "closed"}[got.State]
+		same(t, c.When, []any{&state, got.Last, got.Outcome}, []any{c.Page.State, c.Page.Last, c.Page.Outcome})
+	}
+}
+
+// RT-6.13: every no of the vectors' denies, whatever the host makes of its prompt_ref, is a verdict the
+// bridge skips: it never carries, judges or changes one.
+func TestRT613ContractTheBridgeSkipsEveryDeny(t *testing.T) {
+	cases := vectors(t).PromptRefs.Denies.Cases
+	if len(cases) == 0 {
+		t.Fatal("no denies")
+	}
+	for _, c := range cases {
+		if _, reason := mirror.DecodeAnswer(c.raw(t)); reason != mirror.ReasonVerdict {
+			t.Errorf("%s: %q", c.Why, reason)
 		}
 	}
 }
