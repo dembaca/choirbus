@@ -112,16 +112,18 @@ def text_fault(obj: Obj) -> str | None:
         return "offer" if obj["allow"] == "signed" else None
     if len(given) == 1:
         return "pair"
+    empty = ("", "{}") if obj["allow"] == "signed" else ("",)
+    return size_fault(given) or ("empty-call" if given[0] in empty else None)
+
+
+def size_fault(given: list[Any]) -> str | None:
     if not all(isinstance(t, str) for t in given):
         return "type"
     try:
         size = sum(len(t.encode()) for t in given)
     except UnicodeEncodeError:
         return "encoding"
-    if size > signedobj.PROMPT_MAX_BYTES:
-        return "text-size"
-    empty = ("", "{}") if obj["allow"] == "signed" else ("",)
-    return "empty-call" if given[0] in empty else None
+    return "text-size" if size > signedobj.PROMPT_MAX_BYTES else None
 
 
 def read_prompt(raw: bytes) -> tuple[Obj, str | None]:
@@ -160,8 +162,9 @@ def read_note(raw: bytes) -> tuple[bool, str | None]:
 def read_subject(subject: str) -> tuple[str, str, str, int]:
     """(the owner's anchor, agent, request id, part)."""
     m = re.fullmatch(r"prompt\.([^.]+)\.([^.~]+)~([a-km-z]{5})~([12])", subject)
-    if m is None or not natsbus.owner_of_token(m[1]) or not natsbus.agent_ok(m[2]):
+    if m is None:
         raise Bad("subject")
+    need(natsbus.owner_of_token(m[1]) and natsbus.agent_ok(m[2]), "subject")
     return natsbus.owner_of_token(m[1]), m[2], m[3], int(m[4])
 
 
@@ -203,10 +206,9 @@ def read_message(subject: str, raw: bytes) -> tuple[int, Obj]:
 SAME = ("parts", "salt", "tool", "allow", "asked", "size", "call_size")
 
 
-def join(messages: list[Obj], now: int) -> Obj:
-    """What the messages of one prompt, in the stream's order, are together."""
-    out = {"state": "none", "signable": False, "call": None, "description": None, "last": None, "outcome": None}
-    held: dict[int, Obj] = {}  # the newest of each part, in the stream's order
+def newest(messages: list[Obj], now: int) -> dict[int, Obj]:
+    """The newest message of each part that counts, in the stream's order."""
+    held: dict[int, Obj] = {}
     for m in messages:
         try:
             part, obj = read_message(m["subject"], raw_of(m))
@@ -215,6 +217,13 @@ def join(messages: list[Obj], now: int) -> Obj:
         if obj["exp"] > now and now - m["stored"] <= LIFE:
             held.pop(part, None)
             held[part] = obj
+    return held
+
+
+def join(messages: list[Obj], now: int) -> Obj:
+    """What the messages of one prompt, in the stream's order, are together."""
+    out = {"state": "none", "signable": False, "call": None, "description": None, "last": None, "outcome": None}
+    held = newest(messages, now)
     ends = [o for o in held.values() if o["kind"] == "closed"]
     if ends:
         return out | {"state": "closed", "outcome": ends[-1].get("outcome")}
@@ -223,9 +232,14 @@ def join(messages: list[Obj], now: int) -> Obj:
     return out | join_texts([held[n] for n in sorted(held)])
 
 
+def agree(parts: list[Obj]) -> bool:
+    """Whether these are all parts of one prompt."""
+    return len(parts) == parts[0]["parts"] and len({tuple(p.get(k) for k in SAME) for p in parts}) == 1
+
+
 def join_texts(parts: list[Obj]) -> Obj:
     first = parts[0]
-    if len(parts) != first["parts"] or any(p.get(k) != first.get(k) for p in parts for k in SAME):
+    if not agree(parts):
         return {"state": "cut"}
     if not first["size"]:
         return {"state": "withheld"}

@@ -79,9 +79,8 @@ def _taken(obj: Obj, dropped: str | None) -> Obj:
             "call": obj["call"] if whole else None, "description": obj["description"] if whole else None}
 
 
-def _prompt(why: str, change: Obj | None = None, *, dropped: str | None = None, base: Obj = NEW,
-            ascii_only: bool = False) -> Obj:
-    obj = changed(base, change or {})
+def _prompt(why: str, change: Obj | None = None, *, dropped: str | None = None, ascii_only: bool = False) -> Obj:
+    obj = changed(NEW, change or {})
     case = {"why": why, "rule": "ok", "body": dump(obj, ascii_only=ascii_only), "taken": _taken(obj, dropped)}
     if dropped:
         case["dropped"] = dropped
@@ -99,7 +98,8 @@ def _good_prompts() -> list[Obj]:
     exact = {"call": '{"body":"' + "ü" * 1500 + '"}', "description": "é" * 542 + "x"}
     assert len((exact["call"] + exact["description"]).encode()) == TEXT_BYTES
     return [
-        p("a request without the new keys, as every host before 0.132.0 sends it", base=OLD),
+        p("a request without the new keys, as every host before 0.132.0 sends it",
+          {"tool": GONE, "salt": GONE, "allow": GONE} | NO_TEXT),
         p("signed, with the call and its description"),
         p("signed, the description empty", {"description": ""}),
         p("plain, with the call and its description", {"allow": "plain"}),
@@ -226,21 +226,21 @@ LONG = '{"body":"' + "x" * 2038 + '🚀 done"}'  # byte 2048 lies inside the roc
 LONG_SAYS = "Schreibt Grüße 🎉"
 
 
-def _message(why: str, body: Obj, rule: str = "ok", part: int | str = 1, **sub: Any) -> Obj:
-    return {"why": why, "rule": rule, "subject": subject(part, **sub), "body": dump(body)}
+def _message(why: str, body: Obj, rule: str = "ok", part: int = 1) -> Obj:
+    return {"why": why, "rule": rule, "subject": subject(part), "body": dump(body)}
 
 
 def _good_messages() -> list[Obj]:
     m = _message
     first, second = texts(LONG, LONG_SAYS)
-    agent, late = "a" * 128, 9_999_990_000
+    late = 9_999_990_000
     big = texts("x" * 4096, "", tool="t" * 128, asked=late, iat=late, exp=late + LIFE, last="refused", allow="terminal")
     assert len(dump(big[0]).encode()) < MESSAGE_BYTES
     return [
         m("a prompt in one message", texts()[0]),
         m("the first of two messages, 2048 bytes, cut inside a character", first),
         m("the second of two, the rest", second, part=2),
-        m("the largest message there is", big[0], agent=agent),
+        m("the largest message there is", big[0]) | {"subject": subject(agent="a" * 128)},
         m("after a refused signature", texts(last="refused")[0]),
         m("plain", texts(allow="plain")[0]),
         m("terminal, the call with a size in it", texts(FILE_CALL, allow="terminal", tool="Write")[0]),

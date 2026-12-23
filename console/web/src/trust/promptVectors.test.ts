@@ -103,14 +103,18 @@ function textFault(o: Obj): string {
   const given = ["call", "description"].filter((k) => has(o, k)).map((k) => o[k])
   if (given.length === 0) return o.allow === "signed" ? "offer" : ""
   if (given.length === 1) return "pair"
-  if (!given.every((t) => typeof t === "string")) return "type"
-  if (given.some((t) => /\p{Cs}/u.test(t))) return "encoding"
-  if (utf8(given.join("")).length > PROMPT_MAX_BYTES) return "text-size"
-  return given[0] === "" || (o.allow === "signed" && given[0] === "{}") ? "empty-call" : ""
+  const empty = o.allow === "signed" ? ["", "{}"] : [""]
+  return sizeFault(given) || (empty.includes(String(given[0])) ? "empty-call" : "")
 }
 
-function readPrompt(raw: Bytes): { taken: Taken; dropped: string } {
-  const o = readObject(raw, 65536)
+function sizeFault(given: Json[]): string {
+  if (!given.every((t) => typeof t === "string")) return "type"
+  if (given.some((t) => /\p{Cs}/u.test(t))) return "encoding"
+  return utf8(given.join("")).length > PROMPT_MAX_BYTES ? "text-size" : ""
+}
+
+/** Checks what a prompt's request held before this design, and says whether it has the new keys. */
+function readHead(o: Obj): boolean {
   oneOf(o.op, ["prompt", "note"], "op")
   const isNew = ["tool", "salt", "allow", "call", "description"].some((k) => has(o, k))
   keys(o, `op channel id to name text${isNew ? " tool salt allow" : ""}`, isNew ? "call description" : "")
@@ -119,7 +123,12 @@ function readPrompt(raw: Bytes): { taken: Taken; dropped: string } {
   need(matches(o.to, ANCHOR), "to")
   need(typeof o.name === "string" && o.name !== "", "name")
   need(typeof o.text === "string" && o.text.trim() !== "", "text")
-  if (!isNew) return { taken: { allow: null, tool: null, call: null, description: null }, dropped: "" }
+  return isNew
+}
+
+function readPrompt(raw: Bytes): { taken: Taken; dropped: string } {
+  const o = readObject(raw, 65536)
+  if (!readHead(o)) return { taken: { allow: null, tool: null, call: null, description: null }, dropped: "" }
   saltOf(o.salt)
   oneOf(o.allow, ALLOW, "allow")
   const fault = textFault(o)
@@ -183,9 +192,12 @@ function readMessage(subject: string, raw: Bytes): { part: number; o: Obj; exp: 
 const NOTHING: Joined = { state: "none", signable: false, call: null, description: null, last: null, outcome: null }
 const SAME = ["parts", "salt", "tool", "allow", "asked", "size", "call_size"]
 
+const agree = ([first, ...rest]: Obj[]): boolean =>
+  first.parts === rest.length + 1 && rest.every((p) => SAME.every((k) => p[k] === first[k]))
+
 function joinTexts(parts: Obj[]): Joined {
   const [first] = parts
-  if (parts.length !== first.parts || parts.some((p) => SAME.some((k) => p[k] !== first[k]))) return { ...NOTHING, state: "cut" }
+  if (!agree(parts)) return { ...NOTHING, state: "cut" }
   if (first.size === 0) return { ...NOTHING, state: "withheld" }
   const data = Uint8Array.from(parts.flatMap((p) => Array.from(unb64u(p.data))))
   try {

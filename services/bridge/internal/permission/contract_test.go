@@ -14,14 +14,12 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"io"
 	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
@@ -176,17 +174,19 @@ func readObject(raw []byte, bound int) fields {
 		need(!dup, "duplicate-key")
 		var v json.RawMessage
 		need(dec.Decode(&v) == nil, "json")
-		if v[0] == '-' || v[0] >= '0' && v[0] <= '9' {
-			n, err := strconv.ParseInt(string(v), 10, 64)
-			need(vecIntRE.Match(v) && err == nil && n < 1<<53 && n > -1<<53, "number")
+		if strings.IndexByte("-0123456789", v[0]) >= 0 {
+			checkInt(string(v))
 		}
 		out[key] = v
 	}
-	_, err = dec.Token()
-	need(err == nil, "json")
-	_, err = dec.Token()
-	need(err == io.EOF, "json")
-	return out
+	return out // json.Valid has said that nothing but the object is there
+}
+
+// checkInt refuses a number literal that is no integer of at most 2^53 - 1 in size.
+func checkInt(literal string) {
+	need(vecIntRE.MatchString(literal), "number")
+	n, err := strconv.ParseInt(literal, 10, 64)
+	need(err == nil && max(n, -n) < 1<<53, "number")
 }
 
 func (f fields) has(k string) bool { _, ok := f[k]; return ok }
@@ -244,55 +244,43 @@ func (f fields) salt() []byte {
 	return salt
 }
 
-// surrogateRE finds a string's \u escapes, each escaped backslash first, so that `\\ud800` is no escape.
-var surrogateRE = regexp.MustCompile(`\\\\|\\u[0-9a-fA-F]{4}`)
+// The \u escapes of a JSON string: a pair is one character, half of one is none.
+var (
+	escapedRE = regexp.MustCompile(`\\\\`)
+	pairRE    = regexp.MustCompile(`(?i)\\ud[89ab][0-9a-f]{2}\\ud[c-f][0-9a-f]{2}`)
+	halfRE    = regexp.MustCompile(`(?i)\\ud[89a-f][0-9a-f]{2}`)
+)
 
 // loneSurrogate says whether a JSON string holds half of a pair, which encoding/json reads as U+FFFD.
 func loneSurrogate(raw json.RawMessage) bool {
-	var high rune
-	end := -1
-	for _, at := range surrogateRE.FindAllIndex(raw, -1) {
-		if high != 0 && at[0] != end {
-			return true
-		}
-		n, _ := strconv.ParseUint(strings.TrimPrefix(string(raw[at[0]:at[1]]), `\u`), 16, 32)
-		r := rune(n)
-		switch {
-		case high != 0:
-			if utf16.DecodeRune(high, r) == utf8.RuneError {
-				return true
-			}
-			high = 0
-		case r >= 0xd800 && r < 0xdc00:
-			high, end = r, at[1]
-		case utf16.IsSurrogate(r):
-			return true
-		}
-	}
-	return high != 0
+	rest := escapedRE.ReplaceAll(raw, []byte("x")) // `\\ud800` is a backslash and four letters
+	return halfRE.Match(pairRE.ReplaceAll(rest, []byte("x")))
 }
 
 // textFault is why a prompt with the new keys counts as terminal, its text dropped; "" for no reason.
 func textFault(f fields, allow string) string {
-	if !f.has("call") && !f.has("description") {
-		if allow == "signed" {
-			return "offer"
-		}
-		return ""
-	}
-	if !f.has("call") || !f.has("description") {
+	switch hasCall := f.has("call"); {
+	case hasCall != f.has("description"):
 		return "pair"
+	case hasCall:
+		return callFault(f, allow)
+	case allow == "signed":
+		return "offer"
 	}
+	return ""
+}
+
+func callFault(f fields, allow string) string {
 	call, ok1 := f.str("call")
 	description, ok2 := f.str("description")
 	switch {
-	case !ok1 || !ok2:
+	case !ok1, !ok2:
 		return "type"
-	case loneSurrogate(f["call"]) || loneSurrogate(f["description"]):
+	case loneSurrogate(f["call"]), loneSurrogate(f["description"]):
 		return "encoding"
 	case len(call)+len(description) > 4096:
 		return "text-size"
-	case call == "" || allow == "signed" && call == "{}":
+	case call == "", allow+call == "signed{}":
 		return "empty-call"
 	}
 	return ""
@@ -300,10 +288,10 @@ func textFault(f fields, allow string) string {
 
 func ptr(s string) *string { return &s }
 
-func readPrompt(raw []byte) (taken vecTaken, dropped string) {
-	f := readObject(raw, 64<<10)
+// readHead checks what a prompt's request held before this design, and says whether it has the new keys.
+func readHead(f fields) (isNew bool) {
 	f.oneOf("op", []string{"prompt", "note"})
-	isNew := slices.ContainsFunc([]string{"tool", "salt", "allow", "call", "description"}, f.has)
+	isNew = slices.ContainsFunc([]string{"tool", "salt", "allow", "call", "description"}, f.has)
 	if isNew {
 		f.keys("op channel id to name text tool salt allow", "call description")
 	} else {
@@ -316,7 +304,12 @@ func readPrompt(raw []byte) (taken vecTaken, dropped string) {
 	need(name != "", "name")
 	dm, _ := f.str("text")
 	need(strings.TrimSpace(dm) != "", "text")
-	if !isNew {
+	return isNew
+}
+
+func readPrompt(raw []byte) (taken vecTaken, dropped string) {
+	f := readObject(raw, 64<<10)
+	if !readHead(f) {
 		return vecTaken{}, ""
 	}
 	f.salt()
@@ -379,12 +372,23 @@ func (m *message) readText() {
 	need(!f.has("tool") || f.match("tool", vecToolRE) != "", "tool")
 	allow := f.oneOf("allow", allows)
 	f.number("asked")
+	m.readData()
+	need(allow == "terminal" || f.has("tool"), "offer")
+	need(allow != "signed" || m.size > 0, "offer")
+	if f.has("last") {
+		f.oneOf("last", []string{"refused"})
+	}
+}
+
+// readData checks the sizes and takes this part's bytes.
+func (m *message) readData() {
+	f := m.f
 	parts := f.number("parts")
 	m.size, m.border = f.number("size"), f.number("call_size")
 	need(m.size <= 4096, "text-size")
 	need(m.border <= m.size, "call-size")
 	need(m.border > 0 || m.size == 0, "empty-call")
-	need(parts == 1 && m.size <= 2048 || parts == 2 && m.size > 2048, "parts")
+	need(parts == 1+min(1, max(0, m.size-2048)), "parts")
 	need(int64(m.part) <= parts, "part")
 	m.data = f.bytes("data")
 	want := min(m.size, 2048)
@@ -392,11 +396,6 @@ func (m *message) readText() {
 		want = m.size - 2048
 	}
 	need(int64(len(m.data)) == want, "data-size")
-	need(allow == "terminal" || f.has("tool"), "offer")
-	need(allow != "signed" || m.size > 0, "offer")
-	if f.has("last") {
-		f.oneOf("last", []string{"refused"})
-	}
 }
 
 func readMessage(subject string, raw []byte) message {
@@ -428,21 +427,27 @@ type joined struct {
 	Outcome     *string `json:"outcome"`
 }
 
+// newest is the newest message of each part that counts, in the stream's order.
+func newest(t *testing.T, list []vecBody, now int64) []message {
+	t.Helper()
+	var held []message
+	for _, b := range list {
+		var m message
+		taken := ruleOf(func() { m = readMessage(b.Subject, b.raw(t)) }) == "ok"
+		if fresh := m.exp > now && now-b.Stored <= 1800; taken && fresh {
+			held = append(slices.DeleteFunc(held, func(o message) bool { return o.part == m.part }), m)
+		}
+	}
+	return held
+}
+
 // join is what the messages of one prompt, in the stream's order, are together.
 func join(t *testing.T, list []vecBody, now int64) joined {
 	t.Helper()
-	var held []message // the newest of each part, in the stream's order
-	for _, b := range list {
-		var m message
-		if ruleOf(func() { m = readMessage(b.Subject, b.raw(t)) }) != "ok" || m.exp <= now || now-b.Stored > 1800 {
-			continue
-		}
-		held = append(slices.DeleteFunc(held, func(o message) bool { return o.part == m.part }), m)
-	}
-	for _, m := range slices.Backward(held) {
-		if m.closed {
-			return joined{State: "closed", Outcome: m.outcome}
-		}
+	held := newest(t, list, now)
+	ends := slices.DeleteFunc(slices.Clone(held), func(m message) bool { return !m.closed })
+	if len(ends) > 0 {
+		return joined{State: "closed", Outcome: ends[len(ends)-1].outcome}
 	}
 	if len(held) == 0 {
 		return joined{State: "none"}
@@ -451,19 +456,24 @@ func join(t *testing.T, list []vecBody, now int64) joined {
 	return joinTexts(held)
 }
 
-func joinTexts(held []message) joined {
+// agree says whether these are all parts of one prompt.
+func agree(held []message) bool {
 	first := held[0].f
-	if int64(len(held)) != first.number("parts") {
+	for _, k := range []string{"parts", "salt", "tool", "allow", "asked", "size", "call_size"} {
+		if slices.ContainsFunc(held, func(m message) bool { return !bytes.Equal(m.f[k], first[k]) }) {
+			return false
+		}
+	}
+	return int64(len(held)) == first.number("parts")
+}
+
+func joinTexts(held []message) joined {
+	if !agree(held) {
 		return joined{State: "cut"}
 	}
 	var data []byte
 	var last *string
 	for _, m := range held {
-		for _, k := range []string{"salt", "tool", "allow", "asked", "size", "call_size"} {
-			if !bytes.Equal(m.f[k], first[k]) {
-				return joined{State: "cut"}
-			}
-		}
 		if s, ok := m.f.str("last"); ok {
 			last = &s
 		}
@@ -476,7 +486,7 @@ func joinTexts(held []message) joined {
 	if !utf8.Valid(call) || !utf8.Valid(description) {
 		return joined{State: "cut"}
 	}
-	allow, _ := first.str("allow")
+	allow, _ := held[0].f.str("allow")
 	return joined{State: "whole", Signable: allow == "signed" && string(call) != "{}", Call: ptr(string(call)),
 		Description: ptr(string(description)), Last: last}
 }
@@ -505,11 +515,18 @@ func digestOf(salt []byte, call, description string) string {
 // same compares two values by their JSON, so a nil equals a nil and a text its like.
 func same(t *testing.T, why string, got, want any) {
 	t.Helper()
-	g, err1 := json.Marshal(got)
-	w, err2 := json.Marshal(want)
-	if err1 != nil || err2 != nil || !bytes.Equal(g, w) {
+	if g, w := asJSON(t, got), asJSON(t, want); g != w {
 		t.Errorf("%s:\n got %.300s\nwant %.300s", why, g, w)
 	}
+}
+
+func asJSON(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }
 
 // --- the tests ----------------------------------------------------------------
@@ -530,7 +547,10 @@ func TestContractRequestsAreTakenAsTheVectorsSay(t *testing.T) {
 			same(t, c.Why, digestOf(readObject(raw, 64<<10).salt(), *taken.Call, *taken.Description), c.Digest)
 		}
 	}
-	for _, c := range f.Requests.Notes {
+}
+
+func TestContractNotesAreTakenAsTheVectorsSay(t *testing.T) {
+	for _, c := range vectors(t).Requests.Notes {
 		var closes bool
 		var outcome *string
 		same(t, c.Why, ruleOf(func() { closes, outcome = readNote(c.raw(t)) }), c.Rule)
@@ -570,6 +590,13 @@ func TestContractVerdictsAreJudgedAndAreNoAnswers(t *testing.T) {
 		if _, reason := mirror.DecodeAnswer(raw); reason == "" {
 			t.Errorf("%s: the bridge would note it as an answer", c.Why)
 		}
+	}
+}
+
+func TestContractAPromptsNameIsTheHashOfItsSalt(t *testing.T) {
+	f := vectors(t)
+	if len(f.PromptRefs.Cases) < 3 {
+		t.Fatalf("%d names", len(f.PromptRefs.Cases))
 	}
 	for _, c := range f.PromptRefs.Cases {
 		salt, err := base64.RawURLEncoding.Strict().DecodeString(c.Salt)
