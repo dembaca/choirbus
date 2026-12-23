@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from choirbus.natsbus import (ASK_CARD_MAX_BYTES, OpenAsk, ask_card_bytes_v2, ask_card_sha256,
-                              ask_card_sha256_v2)
+from choirbus.natsbus import (ASK_CARD_MAX_BYTES, OpenAsk, ask_card_bytes_v2, ask_card_bytes_v3,
+                              ask_card_sha256, ask_card_sha256_v2, ask_card_sha256_v3)
 
 from console_server import askcards
 from console_server.askcards import CardBook
@@ -184,6 +184,19 @@ def test_a_card_shows_the_whole_wording_and_the_v2_hash() -> None:
     assert c["decision"] == whole.decision and len(c["decision"]) > 3000
     assert c["sha256"] == ask_card_sha256_v2(whole)
     assert c["console_answer"] is True
+
+
+def test_a_card_shows_what_the_asking_server_set() -> None:
+    """RT-6.11 step 9 (#1379): the line stands first in the context, also where the record cut the
+    ask, and the hash the row hands for the signature covers it."""
+    note = 'Action set by the server: merge (from "merge" in the ask; the agent said write).'
+    kw = {"cls": "effect", "action": "merge", "object": "o/r#118", "scope": "PR 118"}
+    whole = long_ask(context=f"{note}\n\n{LONG}", **kw)
+    fleet, book = setup(record=whole)
+    assert Feed(book)(subject(), ask_card_bytes_v3(whole))
+    c = row_of(fleet)["card"]
+    assert c["full"] is True and c["context"].startswith(f"{note}\n\n") and c["action"] == "merge"
+    assert c["sha256"] == ask_card_sha256_v3(whole) != ask_card_sha256_v3(long_ask(context=LONG, **kw))
 
 
 def test_a_card_shows_the_whole_title_too() -> None:
