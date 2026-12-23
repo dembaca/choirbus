@@ -102,6 +102,7 @@ _replays = False
 # server's start, the last lost connection and the last denial the carrier was seen from its first
 # message (`_from_first`) to its end (`_through`), whether a replay was proved before or not.
 _from_first = _through = False
+_gaps = 0  # how often lost() or a denial set those two back: what a message in its processing compares (reading())
 # The refusals that say something about this host, not about the record: its pins are missing or
 # unusable, or the signing credential is not (yet) one of the owner's pinned keys.
 HOST_SIDE = frozenset({"not-pinned", "signer-key"})
@@ -114,7 +115,8 @@ _noted: dict[tuple[str, ...], None] = {}  # insertion order = age
 
 def reset() -> None:
     """Forget everything (tests, and a server that starts anew reads the carrier again)."""
-    global _caught_up, _delivered, _denied, _replays, _from_first, _through
+    global _caught_up, _delivered, _denied, _replays, _from_first, _through, _gaps
+    _gaps += 1  # never set back: a number taken before must not fit again
     _kept.clear()
     _suspended.clear()
     _judged.clear()
@@ -141,15 +143,26 @@ def _record(c: pinning.Checked, state: trust.State, now: int) -> Record:
                   obj["iat"], min(obj["until"], int(pin.until)), c.digest)
 
 
-def delivered(pending: int, *, first: bool = False) -> None:
+def reading() -> int:
+    """Which reading of the carrier is under way: another number after each lost connection and denial.
+    A message's handler takes it before it processes the message and gives it to `delivered`."""
+    return _gaps
+
+
+def delivered(pending: int, *, first: bool = False, since: int | None = None) -> None:
     """A delivery of the trust consumer with JetStream's count of what it still has to deliver:
     at zero the carrier has caught up, and the kept records count from then on. `first`: it is the
-    consumer's first message, which only `carrier_unread` asks for."""
+    consumer's first message, which only `carrier_unread` asks for. `since`: `reading()` as the message
+    came. With a loss or a denial meanwhile it is one of the old connection: for `carrier_unread` it is
+    then neither the first message nor the end. A follow takes it as before."""
     global _caught_up, _delivered, _from_first, _through
     _delivered = True
-    _from_first = _from_first or first
     if pending == 0:
         _caught_up = True
+    if since is not None and since != _gaps:
+        return
+    _from_first = _from_first or first
+    if pending == 0:
         _through = _from_first
 
 
@@ -168,8 +181,9 @@ def lost() -> None:
     at the next login is through (pending 0). Without that proof all stays as it is: an older
     login service replays nothing, and the follow would stay off until a restart. A scheduled
     renewal is no loss: there the kept record counts on."""
-    global _caught_up, _from_first, _through
+    global _caught_up, _from_first, _through, _gaps
     _from_first = _through = False
+    _gaps += 1
     if _replays:
         _caught_up = False
 
@@ -180,10 +194,11 @@ def carrier(readable: bool, *, home: bool = True) -> None:
     after it until the replay is through, where one is sure to come: the `home` itself was not
     granted, so its consumer went and is made anew with it (#1348), or a replay was seen (replayed).
     Set back at the denial, since the replay may come before the next connection is told readable."""
-    global _caught_up, _denied, _from_first, _through
+    global _caught_up, _denied, _from_first, _through, _gaps
     _denied = not readable
     if _denied:
         _from_first = _through = False
+        _gaps += 1
     replay_comes = _replays or not home
     if _denied and replay_comes:
         _caught_up = False

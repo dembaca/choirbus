@@ -165,8 +165,11 @@ def _keep(c: pinning.Checked, sender: str, now: int) -> bool:
 def _drop(mine: dict[str, pinning.Checked], state: trust.State, now: int) -> None:
     """One record goes: one the owner's keys did not sign before one they did, then the oldest. So forged
     ones with high numbers push out no withdrawal before it is stored. One that did not verify may still
-    be the owner's (the key list is not read yet): nothing older than it counts then (`_judge`). One of the
-    future is not: it could not count, and it would keep what the owner signs now from counting."""
+    be the owner's (the key list is not read yet, or a key just added does not stand in it): nothing older
+    than it counts then (`_judge`), whether the owner's keys are read or not. So a forged one that has to
+    go does the same: whoever holds only the owner's console login can bring this host to `all` until the
+    owner signs anew or the server starts again, never to a looser level. One of the future does not count
+    here: it could not hold, and it would keep what the owner signs now from counting."""
     global _dropped
     gone = min(mine, key=lambda d: (_signed(mine[d], state, now), int(mine[d].obj["iat"])))
     iat = int(mine[gone].obj["iat"])

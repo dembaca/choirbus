@@ -4210,6 +4210,7 @@ class NatsBus:
             return
         if ack.consumer_seq == 1 and self._later_login:
             follow.replayed()  # made anew at a later login: this login service replays (#1350)
+        since = follow.reading()  # a connection lost while this message is judged ends its reading
         data = bytes(msg.data)
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
@@ -4217,7 +4218,7 @@ class NatsBus:
             taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(_take_trust_object, data, sender)
         finally:
             # after the record itself: the last one of a replay counts with it
-            follow.delivered(ack.pending, first=ack.consumer_seq == 1)
+            follow.delivered(ack.pending, first=ack.consumer_seq == 1, since=since)
         if not taken:
             log.debug("nats bus: a trust object of no kind this host reads dropped (seq %d)", ack.stream_seq)
 

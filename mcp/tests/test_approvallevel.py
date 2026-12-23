@@ -16,7 +16,7 @@ import pytest
 from test_follow import _deliver, _obj, _raw, world  # noqa: F401 — the pinned host, for every test here
 from test_pinning import ANN_PC, DAY, NOW, OWN, OWN_PHONE, _chat_approvals_obj, _pin, _state, _times
 
-from choirbus import approvallevel, follow, keystore, ownerkeys, pinning, server, signedobj, trust
+from choirbus import approvallevel, follow, keystore, natsbus, ownerkeys, pinning, server, signedobj, trust
 from choirbus.approvallevel import Level
 
 ME, ANN = "owner", "ann"  # anchors as a subject's token spells them
@@ -338,6 +338,30 @@ def test_a_denied_carrier_is_all_until_it_was_read_anew() -> None:
     follow.carrier(True)
     assert _now().level == "all"
     follow.delivered(0, first=True)
+    assert _now().level == "none"
+
+
+@pytest.mark.parametrize("gap", ["lost", "denied", "none"])
+def test_a_message_of_the_old_connection_never_ends_the_reading_after_a_loss(
+        gap: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The connection goes while the carrier's only message is judged in its thread: it is neither the first
+    nor the last of the reading that follows. The follow takes it as ever."""
+    take = natsbus._take_trust_object
+
+    def meanwhile(*a: Any) -> bool:
+        if gap == "lost":
+            follow.lost()
+        elif gap == "denied":
+            follow.carrier(False)
+            follow.carrier(True)
+        return take(*a)
+
+    monkeypatch.setattr(natsbus, "_take_trust_object", meanwhile)
+    _deliver(_record("none"), 1, pending=0, subject=f"trust.{HOME}.{ME}")
+    assert follow._caught_up and follow._delivered
+    assert _now().level == ("none" if gap == "none" else "all")
+    monkeypatch.setattr(natsbus, "_take_trust_object", take)
+    _deliver(_record("none"), 1, pending=0, subject=f"trust.{HOME}.{ME}")   # the new connection's replay
     assert _now().level == "none"
 
 
