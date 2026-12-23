@@ -157,7 +157,6 @@
 }
 .keys-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .keys-list__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.keys-console-only { font-weight: 600; }
 /* #1264: retired homes folded under "Retired" at the end of the list */
 .homes-retired { list-style: none; padding: 8px 16px; border-top: 1px solid var(--line); }
 .homes-retired summary { cursor: pointer; color: var(--muted, #667); font-size: 13px; }
@@ -167,12 +166,14 @@
 
 /* "Default Settings" (#1379) */
 .approvals { position: relative; }
-.approvals-body { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; padding: 12px 16px; border-top: 1px solid var(--line); }
-.approvals-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.approvals-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 40px; padding: 12px 16px; border-top: 1px solid var(--line); }
+/* a heading above what it names; the two stand side by side where they fit */
+.approvals-row { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
 .approvals-levels { display: flex; flex-wrap: wrap; gap: 2px; margin: 0; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
 .approvals-levels button { border: 0; background: transparent; }
 .approvals-levels button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
 .approvals-body > .approvals-row:last-child { flex: 1 1 380px; }
+.approvals-ends { color: var(--ask-text); }
 .approvals-moves { font-weight: 600; }
 .approvals-classes { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; }
 .approvals-classes li[data-signed="false"] { color: var(--muted); }

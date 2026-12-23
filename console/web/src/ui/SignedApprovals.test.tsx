@@ -64,15 +64,28 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
 
   it("shows what this browser signed, its end and Renew; after the end All holds again", () => {
     storage()
-    saveApprovals("ann", saved())
+    saveApprovals("ann", saved({ until: NOW + 20 * 86400, exp: NOW + 20 * 86400 }))
     const html = box()
     expect(html).toMatch(/aria-pressed="true">All but routine</)
     expect(html.match(/data-signed="false"/g)).toHaveLength(1)
     expect(html).toContain("until ")
     expect(html).toContain(">Renew<")
-    const late = box(NOW + 100)
+    const late = box(NOW + 20 * 86400)
     expect(late).toMatch(/aria-pressed="true">All</)
     expect(late).not.toContain("Renew")
+  })
+
+  it("says in the last 5 days how many are left, and nothing where All holds (#1493)", () => {
+    storage()
+    const day = 86400
+    saveApprovals("ann", saved({ until: NOW + 6 * day, exp: NOW + 6 * day }))
+    expect(box()).toContain("until ")
+    expect(box()).not.toContain("ends in")
+    expect(box(NOW + day)).toContain("ends in 5 days")
+    expect(box(NOW + 3 * day)).toContain("ends in 3 days")
+    expect(box(NOW + 6 * day - 100)).toContain("ends in 1 day<")
+    saveApprovals("ann", saved({ default: "all", until: NOW + day, exp: NOW + day }))
+    expect(box()).not.toContain("ends in")
   })
 
   it("keeps a change pending until signed, and asks only on the way to Off", () => {
