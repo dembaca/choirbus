@@ -1,11 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server"
+import type { ReactNode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
-import { TrustRefused, type HomesAnswer, type Operator } from "../api/types"
+import { TrustRefused, type HomesAnswer, type MyAgent, type Operator } from "../api/types"
 import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf } from "./approvalsSign"
-import { boxState, holding, OffDialog, OFF_QUESTION, OFF_WARNING, settlesPick, SignedApprovals } from "./SignedApprovals"
+import { ApprovalsCell, ApprovalsSelect, MemberApprovals } from "./ApprovalsHome"
+import { boxState, holding, newerElsewhere, NO_PICKS, pairInRow, statedText, type Picks } from "./approvalsState"
+import { OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
+import { settlesPick, useApprovals, type Approvals } from "./useApprovals"
 
 vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
@@ -29,8 +33,17 @@ function storage(): void {
 }
 afterEach(() => { vi.unstubAllGlobals() })
 
-const box = (now = NOW): string =>
-  renderToStaticMarkup(<SignedApprovals api={mockApi()} me={me} data={data} now={now * 1000} />)
+function Page({ now, mine, open, show }: {
+  now: number; mine: readonly MyAgent[] | null | undefined; open: string | null; show?: (a: Approvals) => ReactNode
+}) {
+  const a = useApprovals({ api: mockApi(), me, data, mine, now: now * 1000 })
+  return <>{show ? show(a) : <SignedApprovals a={a} api={mockApi()} me={me} data={data} open={open} />}</>
+}
+const box = (now = NOW, mine: readonly MyAgent[] | null = null): string =>
+  renderToStaticMarkup(<Page now={now} mine={mine} open={null} />)
+const agent = (home: string, approvals?: MyAgent["approvals"]): MyAgent =>
+  ({ name: `${home}-${approvals?.level ?? "old"}`, home, last_login: 0, ...(approvals ? { approvals } : {}) })
+const picks = (def: Picks["def"], homes: Picks["homes"] = {}): Picks => ({ def, homes })
 
 describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
   it("shows All, every class signed and nothing to renew where this browser signed nothing", () => {
@@ -59,13 +72,14 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
   })
 
   it("keeps a change pending until signed, and asks only on the way to Off", () => {
-    expect(boxState(saved(), "host", NOW)).toMatchObject({ base: "most", level: "host", pending: true, asks: false })
-    expect(boxState(saved(), "none", NOW)).toMatchObject({ pending: true, asks: true })
-    expect(boxState(saved({ default: "none" }), "none", NOW)).toMatchObject({ pending: false, asks: false })
-    expect(boxState(saved(), "most", NOW).pending).toBe(false)
+    const at = (s: SavedApprovals | null, p: Picks) => boxState(s, p, NOW, false)
+    expect(at(saved(), picks("host"))).toMatchObject({ base: { def: "most" }, draft: { def: "host" }, pending: true, asks: false })
+    expect(at(saved(), picks("none"))).toMatchObject({ pending: true, asks: true })
+    expect(at(saved({ default: "none" }), picks("none"))).toMatchObject({ pending: false, asks: false })
+    expect(at(saved(), picks("most")).pending).toBe(false)
     // nothing known here: "All" can still be signed, to withdraw what another browser signed
-    expect(boxState(null, "all", NOW)).toMatchObject({ base: "all", pending: true })
-    expect(boxState(null, null, NOW).pending).toBe(false)
+    expect(at(null, picks("all"))).toMatchObject({ base: { def: "all" }, pending: true })
+    expect(at(null, NO_PICKS).pending).toBe(false)
     expect(holding(saved(), NOW + 100)).toBeNull()
     const html = renderToStaticMarkup(<OffDialog onCancel={() => {}} onConfirm={() => {}} />)
     expect(OFF_QUESTION).toBe("Turn signing off?")
@@ -74,11 +88,62 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(html).toContain(OFF_WARNING)
   })
 
+  it("holds a level per home, following the default until it has its own", () => {
+    const own = saved({ homes: [{ home: "shop", level: "host" }] })
+    const at = (p: Picks) => boxState(own, p, NOW, false)
+    expect(at(picks(null, { shop: "" }))).toMatchObject({ draft: { def: "most", homes: {} }, pending: true, asks: false })
+    expect(at(picks(null, { shop: "host" })).pending).toBe(false)
+    expect(at(picks(null, { acme: "none" }))).toMatchObject({ draft: { homes: { shop: "host", acme: "none" } }, asks: true })
+    // the change stands in the open home's forms; a changed default keeps it in the box
+    expect(pairInRow(at(picks(null, { acme: "host" })), "acme")).toBe(true)
+    expect(pairInRow(at(picks(null, { acme: "host" })), "shop")).toBe(false)
+    expect(pairInRow(at(picks("all", { acme: "host" })), "acme")).toBe(false)
+  })
+
+  it("shows All and no Renew once an agent states a newer number than this browser signed", () => {
+    storage()
+    saveApprovals("ann", saved({ homes: [{ home: "shop", level: "none" }], failed: ["shop"] }))
+    const same = [agent("shop", { level: "most", until: NOW + 100, iat: NOW })]
+    const later = [agent("shop", { level: "most", until: NOW + 100, iat: NOW + 1 })]
+    expect(newerElsewhere(saved(), same)).toBe(false)
+    expect(newerElsewhere(saved(), later)).toBe(true)
+    expect(newerElsewhere(saved(), [agent("shop"), { ...agent("acme"), approvals: { level: "all" } }])).toBe(false)
+    expect(box(NOW, same)).toContain(">Renew<")
+    const html = box(NOW, later)
+    expect(html).toMatch(/aria-pressed="true">All</)
+    expect(html).not.toContain("Renew")
+    expect(html).not.toContain("Send again")
+    expect(html).not.toContain("until ")
+    // nothing this browser holds is carried into what gets signed next
+    expect(boxState(saved({ homes: [{ home: "shop", level: "none" }] }), picks("host"), NOW, true).draft).toEqual({ def: "host", homes: {} })
+  })
+
+  it("says in each row what the agents there state, an ended level as All, and a dash for none", () => {
+    const mine = [agent("shop", { level: "host", until: NOW + 100 }), agent("shop", { level: "all" }), agent("shop"),
+      agent("acme", { level: "none", until: NOW })]
+    expect(statedText(mine, "shop", NOW)).toBe("Host only, All")
+    expect(statedText(mine, "acme", NOW)).toBe("All")
+    expect(statedText(mine, "other", NOW)).toBe("—")
+    expect(statedText(undefined, "shop", NOW)).toBe("—")
+  })
+
+  it("draws a row's cell and select from the same state, for an own home and another's", () => {
+    storage()
+    saveApprovals("ann", saved({ homes: [{ home: "shop", level: "host" }] }))
+    const html = renderToStaticMarkup(<Page now={NOW} mine={[agent("shop", { level: "host", until: NOW + 100 })]} open="shop"
+      show={(a) => <><ApprovalsCell a={a} home="shop" /><ApprovalsSelect a={a} home="shop" open="shop" /><MemberApprovals a={a} home="acme" /></>} />)
+    expect(html).toContain("Signed approvals")
+    expect(html).toContain(">Host only</span>")
+    expect(html).toMatch(/<option value="host" selected="">Host only</)
+    expect(html).toContain('aria-label="Edit acme"')
+    expect(html).not.toContain(">Sign<") // nothing picked
+  })
+
   it("keeps a level picked and not signed over a \"Send again\"", () => {
     expect(settlesPick("again")).toBe(false)
-    expect(["all", "most", "host", "none", "renew"].map((w) => settlesPick(w as never))).not.toContain(false)
+    expect((["picked", "off", "renew"] as const).map(settlesPick)).toEqual([true, true, true])
     // the record sent again is the one signed before, so the pick is still a change after it
-    expect(boxState(saved({ failed: ["shop"] }), "host", NOW)).toMatchObject({ base: "most", level: "host", pending: true })
+    expect(boxState(saved({ failed: ["shop"] }), picks("host"), NOW, false)).toMatchObject({ draft: { def: "host" }, pending: true })
   })
 
   it("reads a stored setting only in the record's shape", () => {

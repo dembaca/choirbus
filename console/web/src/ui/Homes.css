@@ -176,6 +176,9 @@
 .approvals-classes li[data-signed="false"] { color: var(--muted); }
 .approvals-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .approvals-missing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line); color: var(--ask-text); }
+.approvals-home select { font: inherit; }
+.approvals-member { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 0 16px 10px; }
+.approvals-member > section { flex-basis: 100%; }
 .approvals-scrim { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 24, .45); }
 .approvals-ask { max-width: 420px; padding: 16px; background: var(--surface); border-radius: 8px; box-shadow: var(--shadow); }
 .approvals-ask h3 { margin: 0 0 8px; font-size: 15px; }

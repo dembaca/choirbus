@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import type { ConsoleApi, KeysView, MemberHome, MyAgent, Operator } from "../api/types"
 import { followEnvelope } from "../trust/build"
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
@@ -226,7 +226,7 @@ export function agentsText(agents: readonly MyAgent[] | null | undefined, home: 
     + `${of(known.filter((a) => a.follows).length)} following the crown.`
 }
 
-export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent }: {
+export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent, approvals }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
   /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
   agents?: readonly MyAgent[] | null
@@ -234,10 +234,12 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
   open?: string
   /** Opens the "Add an agent" drawer with this home (RT-6.50 step 11). */
   onAddAgent?: (home: string) => void
+  /** A live row's signed approvals, below its line. */
+  approvals?: (home: string) => ReactNode
 }) {
   // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
   // before it would show "requests only" with the switch off, one click from signing an end by mistake
-  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} />
+  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} approvals={approvals} />
 }
 
 /** The row's "Add agent": none for a retired home or where the page cannot open the drawer. */
@@ -246,9 +248,10 @@ function AddHere({ home, onAddAgent }: { home: MemberHome; onAddAgent?: (home: s
   return <button type="button" aria-label={`Add agent to ${home.name}`} onClick={() => { onAddAgent(home.name) }}>Add agent</button>
 }
 
-function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent }: {
+function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, approvals }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
+  approvals?: (home: string) => ReactNode
 }) {
   const anchor = me?.anchor ?? ""
   const [open, setOpen] = useState<string | null>(first ?? null)
@@ -298,6 +301,7 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent }
                 </span>
               </div>
               {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
+              {m.state !== "retired" && approvals?.(m.name)}
               {can && open === m.name && (
                 <FollowForm api={api} anchor={anchor} home={m} ownerName={owner} saved={saved[m.name]}
                   onSaved={(s) => { setSaved((was) => ({ ...was, [m.name]: s })) }} />
