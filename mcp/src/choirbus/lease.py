@@ -1470,6 +1470,17 @@ async def _rows(client: ChatPort, channel_id: str, name: str = "") -> list[dict[
     return rows
 
 
+def _bridge_bots(rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """The NATS rows' bridge bots (their `username`, the bridge's signed bot record in this home,
+    NatsPort.owned_link) -> the agent's NATS name: the only authors of an agent's copies (#1307)."""
+    out: dict[str, str] = {}
+    for r in rows:
+        bot, agent = str(r.get("username") or ""), str(r.get("id") or "")
+        if r.get("nats") and bot and agent and bot != agent:
+            out[bot] = agent
+    return out
+
+
 def _note_agent_names(rows: Sequence[Mapping[str, Any]]) -> None:
     """RT-6.6 step 5: every name the NATS roster shows an agent by (its NATS name, the bridge's
     bot of it, its readable name) and the bridge's bot prefix, for tasks.mentions: a person's
@@ -1479,8 +1490,7 @@ def _note_agent_names(rows: Sequence[Mapping[str, Any]]) -> None:
     try:
         names = {str(n): str(r["id"]) for r in rows if r.get("id")
                  for n in (r["id"], r.get("username"), *(r.get("names") or ())) if n}
-        bots = {str(r["username"]): str(r["id"]) for r in rows
-                if r.get("nats") and r.get("id") and r.get("username") and r["username"] != r["id"]}
+        bots = _bridge_bots(rows)
         prefix_of = getattr(_nats_source, "bot_prefix_of", None)
         prefix = prefix_of(_nats_home) if callable(prefix_of) else ""
         tasks.note_agents(names, [prefix] if isinstance(prefix, str) and prefix else [], bots)
