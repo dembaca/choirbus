@@ -12,7 +12,7 @@ What it does is described once, in the architecture docs:
 [people's posts onto NATS (RT-6.42)](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats),
 [an agent's own bot in Mattermost (RT-6.44)](../../docs/arc42/06-runtime-view.md#644-an-agents-own-bot-in-mattermost),
 and where it runs in [the deployment view](../../docs/arc42/07-deployment-view.md#software-to-infrastructure-mapping).
-How to set it up with the other central services: [the operator guide](../../docs/operator-guide.md),
+How to set it up with the other central services: [the setup guide](../../docs/operator-guide.md),
 and without the Helm chart [its appendix](../../docs/operator-guide/manual-install.md#the-bridge).
 
 ## Layout
@@ -139,4 +139,4 @@ passed; deploy it by digest.
 `bridge-keygen -out <file>` writes the seed to a new file (0600) and prints the public
 key, its key id and the `CB_RECORD_SIGNERS` entry every host pins. The seed is never
 printed. Handing the entry out, and rotating it:
-[the operator guide](../../docs/operator-guide.md#give-a-person-access).
+[the setup guide](../../docs/operator-guide.md#give-a-person-access).

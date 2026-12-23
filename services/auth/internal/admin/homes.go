@@ -295,26 +295,13 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		h.storeError(w, err)
 		return
 	}
-	owned, offered := []directory.Channel{}, []directory.Channel{}
-	member := []memberHome{}
-	now := h.cfg.Now()
-	for _, c := range chs {
-		switch {
-		case c.Owner == id.Subject:
-			// a retired home leaves the owner's list once its term, the time it still counts at
-			// the limit (homesHeld), is over; until then it shows, so the person sees what counts
-			if c.Retired == nil || now.Sub(c.Retired.At) < h.cfg.HomesRetiredTerm {
-				owned = append(owned, c)
-			}
-		case c.Retired != nil:
-			// a retired home is in no other person's list (ADR-032 point 6): its offer cannot be
-			// accepted and a membership of it cannot be removed any more (members.go)
-		case c.Offer != nil && c.Offer.To == id.Subject:
-			offered = append(offered, c)
-		case slices.Contains(c.Members, id.Subject):
-			member = append(member, memberHome{Name: c.Name, Owner: c.Owner, State: homeState(c)})
-		}
+	// the homes the caller's token's groups give (ADR-043 point 5, RT-6.61): from its claim only
+	via, err := h.store.GroupHomes(r.Context(), chs, directory.Who{Sub: id.Subject, Claim: id.HomeClaim})
+	if err != nil {
+		h.storeError(w, err)
+		return
 	}
+	owned, offered, member := h.sortHomes(chs, id.Subject, via)
 	// A member's row names only the owner (#927): the other members, the halt's and the
 	// retirement's people are not hers to read here, so those records go in no lookup.
 	known := slices.Concat(owned, offered)
@@ -345,6 +332,41 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		out["anchor"] = anchor
 	}
 	reply(w, http.StatusOK, out)
+}
+
+// appendMember adds the row of a home the caller belongs to, directly or through the groups, and
+// nothing for one they do not.
+func appendMember(rows []memberHome, c directory.Channel, sub string, groups []string) []memberHome {
+	direct := slices.Contains(c.Members, sub)
+	if !direct && groups == nil {
+		return rows
+	}
+	return append(rows, memberHome{Name: c.Name, Owner: c.Owner, State: homeState(c), Direct: direct, Groups: groups})
+}
+
+// sortHomes sorts the homes into the caller's own, those offered to them and those they belong to,
+// directly or through the groups via gives (ADR-043 point 9: a direct member stays one).
+func (h *handler) sortHomes(chs []directory.Channel, sub string, via map[string][]string) (owned, offered []directory.Channel, member []memberHome) {
+	owned, offered, member = []directory.Channel{}, []directory.Channel{}, []memberHome{}
+	now := h.cfg.Now()
+	for _, c := range chs {
+		switch {
+		case c.Owner == sub:
+			// a retired home leaves the owner's list once its term, the time it still counts at
+			// the limit (homesHeld), is over; until then it shows, so the person sees what counts
+			if c.Retired == nil || now.Sub(c.Retired.At) < h.cfg.HomesRetiredTerm {
+				owned = append(owned, c)
+			}
+		case c.Retired != nil:
+			// a retired home is in no other person's list (ADR-032 point 6): its offer cannot be
+			// accepted and a membership of it cannot be removed any more (members.go)
+		case c.Offer != nil && c.Offer.To == sub:
+			offered = append(offered, c)
+		default:
+			member = appendMember(member, c, sub, via[c.Name])
+		}
+	}
+	return owned, offered, member
 }
 
 // anchorToken is the caller's own anchor as one subject token ("." becomes "~", as the callout's
@@ -460,6 +482,10 @@ type memberHome struct {
 	Owner       string `json:"owner"`
 	OwnerAnchor string `json:"owner_anchor,omitempty"`
 	State       string `json:"state"`
+	// Direct: in the home's members; Groups: the home's groups, by path, through which the
+	// caller's token belongs to it now (ADR-043 points 5 and 9). A direct member stays one.
+	Direct bool     `json:"direct"`
+	Groups []string `json:"groups,omitempty"`
 }
 
 // namesOf maps every `sub` the records name (owner, members, the halt's,

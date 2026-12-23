@@ -15,7 +15,7 @@ runs' numbers compare directly. See [The NATS transport](#the-nats-transport)
 below.
 
 **NATS only.** Since 0.118.0 the server has no Mattermost path (ADR-032): a session
-without `CB_NATS_HOMES` refuses every tool. The rig's Mattermost transport, which ran
+without a NATS side (`CB_NATS_URL` and a login) refuses every tool. The rig's Mattermost transport, which ran
 the servers against the Mattermost stand-in (`stub.MattermostStub`) through the frame
 proxy (`proxy.GatewayProxy`), went with it: `--transport` takes `nats` alone, the
 default, and `--transport mattermost` exits 2. The stand-in still answers the HTTP
@@ -236,11 +236,12 @@ connection. A run whose agent still had no consumers at its last connection
 exits 1, and aborted CONNECTs a later one cured are counted and printed.
 
 Isolation: each run gets its own 0700 temporary directory, its own JetStream
-store and an ephemeral port, and the host's `CB_*`/`MM_*` are stripped. A rig
-killed with SIGKILL leaves its nats-server and session processes behind (they
-are no process group of the rig's own), but they hold no shared port or store,
-so the next run is unaffected. `pgrep -fl 'bus-testrig-'` lists them (the
-nats-server's conf path and the sessions' state directories name it) and
+store and an ephemeral port, and the host's `CB_*`/`MM_*` are stripped. The
+nats-server ends with the rig, also when the rig is killed with SIGKILL
+(`natsproc.py`, which the bus's and the console's tests start theirs with, too;
+#1377). Session processes such a kill leaves behind are no process group of the
+rig's own, but they hold no shared port or store, so the next run is unaffected:
+`pgrep -fl 'bus-testrig-'` lists them (their state directories name it) and
 `pkill -f 'bus-testrig-'` stops them; a stray one costs a process, not a run. If
 another process takes the probed port before the first start, the server starts
 again on a fresh one; a restart keeps its port, since the clients hold it, and
@@ -322,9 +323,10 @@ CI (`.github/workflows/testrig.yml`): the `harness` job runs `--fault all --coun
 10`, one hard stop and, with `CB_PLANB_TEST=2`, a cut of 20 posts on every PR; the
 `full-nats` job runs 100 messages per fault, hard stops of the coordinator and, with
 `CB_PLANB_TEST=2`, every fault with 100 messages again and one cut of 120 s (longer
-than a presence stays fresh, 90 s), nightly and by hand (`workflow_dispatch`). The
-stops are 50 nightly; by hand the input `stops` picks 5 (a release branch's
-consolidated run) or 50 (a change to the crown or presence timers). `coord-run`
+than a presence stays fresh, 90 s), only by dispatch (`workflow_dispatch`): by hand, and
+every night on `dev` by `.github/workflows/nightly-dev.yml` on `main` when `dev` moved
+(ADR-039 point 5). The input `stops` picks 50 (every night, and a change to the crown or
+presence timers) or 5 (`dev`'s run before a release). `coord-run`
 fails when any stop was not taken over (fewer take-overs than stops); ADR-014's 30 s at
 the 95th percentile is reported in the summary, not a failure.
 
@@ -344,6 +346,7 @@ testrig/
     proc.py             the operating-system faults, and where they cannot be produced
     runner.py           a run's bookkeeping, the percentiles, the report, the summary
     natsrig.py          the NATS transport: nats-server, the login service's part, the run
+    natsproc.py         starts a nats-server that ends with its process, on 127.0.0.1 only (also the tests')
     natsserver.py       the shim a NATS-home session runs (a stand-in login)
     coord.py            hard stops of the coordinator and the take-over
   scripts/ci_fault_check.py  the CI check that a fault changes the numbers

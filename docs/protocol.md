@@ -165,7 +165,7 @@ card and the card's question after the mention, and keeps that one mention when 
 username is an active person's account; the three props never reach Mattermost. An ask that only a
 signed answer releases (a class of effect or host on a host that pins keys, RT-6.56) adds a fourth, `ask_signed` =
 `"1"` (0.132.0, [#1312](https://github.com/dembaca/choirbus/issues/1312)): the bridge ends the copy's text with a line
-holding the link to the ask in the console, and the prop does not reach Mattermost either (a bridge before 0.132.0 copies
+holding the link to the ask in the console, offers no 👍 on the copy's card, and the prop does not reach Mattermost either (a bridge before 0.132.0 copies
 it into the post's hidden props and writes no line). A post
 that is no ask carries its debug card, if any, as `debug_card`, JSON text of the one grey
 card, which the bridge posts under its copy

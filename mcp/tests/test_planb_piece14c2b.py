@@ -285,7 +285,7 @@ async def test_bus_info_without_a_bot_shows_the_homes_records(bl: BotLess, monke
     import json
     monkeypatch.setattr(server, "_get_client", lambda: bl.port)
     monkeypatch.setattr(server, "_hello", {})  # an earlier test's announce stays in the module
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
     info = json.loads(await server.bus_info())
     assert "bot" not in info
     for key in ("ask_mode", "mandate", "debug"):

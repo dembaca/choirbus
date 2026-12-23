@@ -605,7 +605,9 @@ func AskLink(console, ask, agent string) string {
 }
 
 // askText is an ask's text as the copy shows it: the question on the first line (questionLine)
-// and, for an ask only a signed answer releases, the line with the console's link (#1312).
+// and, for an ask only a signed answer releases, the line with the console's link (#1312). With
+// that line the copy's cards, changed in place, offer no answer that would not count
+// (signedAnswer).
 func (m *Mirror) askText(ctx context.Context, sender string, seq uint64, msg message.Msg,
 	text string, cards []any) string {
 	text = m.questionLine(msg, text, cards)
@@ -617,8 +619,29 @@ func (m *Mirror) askText(ctx context.Context, sender string, seq uint64, msg mes
 		return text
 	}
 	m.markHinted(ctx, seq)
+	plain := m.plainNo(msg)
+	signedAnswer(cards, plain)
 	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
-	return text + "\n\n" + SignedLine(AskLink(m.Console, id, sender), m.plainNo(msg))
+	return text + "\n\n" + SignedLine(AskLink(m.Console, id, sender), plain)
+}
+
+// signedAnswer rewrites the Answer field of the copy of an ask only a signed answer releases:
+// no 👍, only the 👎 where it refuses unsigned (plainNo) and where to sign. Only the copy's cards
+// (cleanCards' own maps): the ask on NATS keeps its card, whose hash the host and console take.
+func signedAnswer(cards []any, plainNo bool) {
+	value := "sign on the console, link above"
+	if plainNo {
+		value = "👎 = no-go · yes: " + value
+	}
+	for _, c := range cards {
+		a, _ := c.(map[string]any)
+		fields, _ := a["fields"].([]any)
+		for _, f := range fields {
+			if field, ok := f.(map[string]any); ok && field["title"] == "Answer" {
+				field["value"] = value
+			}
+		}
+	}
 }
 
 // sayNoConsole logs once that no ask gets a link line.

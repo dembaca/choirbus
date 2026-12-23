@@ -34,14 +34,14 @@ func FilterSubject(prefix, kind, home string) string {
 	return homeSubject(prefix, kind, home, "*")
 }
 
-// Filters are the three filters of a home's consumer, in the operator guide's
+// Filters are the three filters of a home's consumer, in the setup guide's
 // order.
 func Filters(prefix, home string) []string {
 	return []string{FilterSubject(prefix, KindChat, home), FilterSubject(prefix, KindPerson, home),
 		FilterSubject(prefix, KindAnswer, home)}
 }
 
-// EditCommand is the operator guide's command that gives a home's consumer
+// EditCommand is the setup guide's command that gives a home's consumer
 // all three filters; the edit replaces the list, so it names each.
 func EditCommand(stream, prefix, home string) string {
 	var b strings.Builder

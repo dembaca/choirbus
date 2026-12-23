@@ -162,6 +162,7 @@ def test_only_requests_of_this_session_count(tmp_path):
 
 @pytest.fixture
 def state(tmp_path, monkeypatch):
+    monkeypatch.setattr(stats, "_uid", "b" * 26)  # the counters' key (identity.settle sets it)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     monkeypatch.delenv("CB_MM_STATS_CHANNEL", raising=False)
     return tmp_path

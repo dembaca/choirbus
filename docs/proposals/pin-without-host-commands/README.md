@@ -336,7 +336,7 @@ ADR-020's table the console's and login service's rows for hosts without a fixed
 rewritten around the record, the memory and the pin; RT-6.54 step 3 reads "the keys that count";
 RT-6.48 step 14 names the two variables as never served. Registering keys and reading them at a host
 get a new scenario, the next free number in section 6 (6.55 today; its id is written only once the scenario exists), referenced from the code, `SKILL.md`
-and its tests. The operator guide, the corral adapter and the website's security answers and quick
+and its tests. The setup guide, the corral adapter and the website's security answers and quick
 start follow. `CB_OWNER_PIN` and `CB_OWNER_PIN_FILE` get their rows in the environment names page
 (`docs/env-names.md`) and in `mcp/src/choirbus/config.py` in the pull request that makes the server
 read them, not before, since the docs check demands that the code reads a name the page lists.

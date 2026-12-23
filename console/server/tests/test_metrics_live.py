@@ -18,6 +18,7 @@ import time
 
 import nkeys
 import pytest
+from bus_testrig import natsproc
 
 from console_server import config
 from console_server.metrics_service import MetricsService
@@ -72,7 +73,7 @@ authorization {{
   ]
 }}
 """)
-    proc = subprocess.Popen(
+    proc = natsproc.popen(
         [NATS_SERVER, "-c", str(conf)],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(tmp_path))
     port = None
@@ -214,7 +215,7 @@ async def test_the_reading_survives_a_server_restart(live_nats, tmp_path) -> Non
         conf2 = tmp_path / "nats-restart.conf"
         conf2.write_text((tmp_path / "nats.conf").read_text().replace(
             "listen: 127.0.0.1:-1", f"listen: 127.0.0.1:{port}"))
-        proc2 = subprocess.Popen(
+        proc2 = natsproc.popen(
             [NATS_SERVER, "-c", str(conf2)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(tmp_path))
         try:

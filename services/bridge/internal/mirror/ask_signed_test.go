@@ -107,3 +107,51 @@ func TestTheRefusalWithoutASignatureIsSaidOnlyWhereItHolds(t *testing.T) {
 		}
 	}
 }
+
+// answerValue is the Answer field of the copy's card.
+func answerValue(t *testing.T, sink *fakeSink) any {
+	t.Helper()
+	cards, _ := sink.posts[0].props["attachments"].([]any)
+	if len(cards) != 1 {
+		t.Fatalf("no card: %+v", sink.posts[0].props)
+	}
+	return cards[0].(map[string]any)["fields"].([]any)[2].(map[string]any)["value"]
+}
+
+func signedCopyAnswer(t *testing.T, console string, extra map[string]any) any {
+	t.Helper()
+	m, sink, _, _ := signedMirror(t)
+	m.Console = console
+	msg := askMsg("🙋 @dembaca", map[string]any{"x_ask_signed": "1"})
+	for k, v := range extra {
+		msg.Props[k] = v
+	}
+	if err := m.Handle(context.Background(), channel, "agent-a", 7, msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.Props["x_ask_card"] != askCardJSON {
+		t.Fatalf("the ask's own card changed: %v", msg.Props["x_ask_card"])
+	}
+	return answerValue(t, sink)
+}
+
+func TestASignedOnlyAsksCardOffersOnlyTheRefusalAndTheConsole(t *testing.T) {
+	got := signedCopyAnswer(t, "https://console.example", nil)
+	if want := "👎 = no-go · yes: sign on the console, link above"; got != want {
+		t.Fatalf("Answer %q, want %q", got, want)
+	}
+}
+
+func TestASignedOnlyAskWithOwnAnswersPointsOnlyToTheConsole(t *testing.T) {
+	got := signedCopyAnswer(t, "https://console.example", map[string]any{"x_ask_answers": `["merge now","wait"]`})
+	if want := "sign on the console, link above"; got != want {
+		t.Fatalf("Answer %q, want %q", got, want)
+	}
+}
+
+func TestWithoutAConsoleAddressTheCardStaysAsItIs(t *testing.T) {
+	got := signedCopyAnswer(t, "", nil)
+	if want := "👍 = go · 👎 = no-go · or reply in this thread"; got != want {
+		t.Fatalf("Answer %q, want %q", got, want)
+	}
+}

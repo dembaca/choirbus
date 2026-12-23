@@ -13,8 +13,17 @@ export const CHECK_TEXT = "To have it checked, set the two commented lines too: 
   + "the agent cannot change them: not in the project's .envrc or .claude/settings.json, and without a sandbox "
   + "not in ~/.zshrc either; under corral, in its global configuration's fixed environment."
 
-export type TabId = "claude" | "opencode" | "pi" | "cloud"
-const TABS: [TabId, string][] = [["claude", "Claude Code"], ["opencode", "OpenCode"], ["pi", "pi"], ["cloud", "Cloud agent"]]
+export const BOTH_TEXT = "Set both: here the login's link and code reach you through the model, so the URL's ?owner= "
+  + "alone does not count, and without CB_RESPONSIBLE_HUMAN the session stays off the bus."
+
+export type TabId = "claude" | "opencode" | "pi" | "mcp" | "cloud"
+const TABS: [TabId, string][] = [["claude", "Claude Code"], ["opencode", "OpenCode"], ["pi", "pi"],
+  ["mcp", "Cursor, Codex, Vibe"], ["cloud", "Cloud agent"]]
+
+/** The tabs whose harness shows the login's link and code to the person outside the model, so the
+ * join URL's `?owner=` names the owner alone; OpenCode and pi only with a UI (NO_UI). The host
+ * decides: `keeps_code_out` in mcp/src/choirbus/hostjoin.py (RT-6.51 step 5). */
+const URL_ALONE: ReadonlySet<TabId> = new Set<TabId>(["claude", "opencode", "pi"])
 
 /** One place to add agents to: the default home (key "") or an own home. */
 export interface Choice { key: string; label: string; channel: string | null; entry: JoinEntry }
@@ -41,14 +50,21 @@ export function envLines(entry: JoinEntry, owner: string): string[] {
   return [`export CB_JOIN_URL=${shellQuote(entry.url)}`, `export CB_RESPONSIBLE_HUMAN=${shellQuote(owner)}`]
 }
 
+/** The lines one harness needs: the join URL alone where its `?owner=` counts, else the owner's line too. */
+export function linesFor(tab: TabId, entry: JoinEntry, owner: string): string[] {
+  const lines = envLines(entry, owner)
+  if (!URL_ALONE.has(tab) || !/[?&]owner=/.test(entry.url)) return lines
+  return lines.filter((l) => !l.startsWith("export CB_RESPONSIBLE_HUMAN="))
+}
+
 /** Step 2's block for a terminal: the join and, commented, the two values that check it. */
-export function joinBlock(entry: JoinEntry, owner: string): string {
-  return [...envLines(entry, owner),
+export function joinBlock(tab: TabId, entry: JoinEntry, owner: string): string {
+  return [...linesFor(tab, entry, owner),
     "# export CB_SETTINGS_FINGERPRINT='<from your operator>'",
     "# export CB_OWNER_PIN='<the cbpin1-… line of \"Your signing keys\">'"].join("\n")
 }
 
-/** The same values for a cloud agent's environment settings: NAME=value, no export. */
+/** Both values for a cloud agent's settings or an MCP server's `env`: NAME=value, no export. */
 export function cloudBlock(entry: JoinEntry, owner: string): string {
   return envLines(entry, owner).map((l) => l.replace(/^export /, "").replace(/='(.*)'$/, "=$1")).join("\n")
 }
@@ -92,7 +108,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   )
 }
 
-const note = (text: string) => <p className="addagent__note">{text}</p>
+const note = (text: ReactNode) => <p className="addagent__note">{text}</p>
 const noV = (release: string | null | undefined) => release ? release.replace(/^v/, "") : null
 
 const at = (v: string | null) => v ? `@${v}` : ""
@@ -104,47 +120,101 @@ function claudeInstall(me: Operator): string {
   return `claude plugin marketplace add ${mp || "dembaca/choirbus"} && claude plugin install choirbus@${name}`
 }
 
+/** The tabs whose steps run in a terminal. */
+type TerminalTab = Exclude<TabId, "mcp" | "cloud">
+
 /** Step 1's command for a terminal, per harness (the pinned release's version where there is one). */
-const INSTALL: Record<Exclude<TabId, "cloud">, (me: Operator, v: string | null) => string> = {
+const INSTALL: Record<TerminalTab, (me: Operator, v: string | null) => string> = {
   claude: (me) => claudeInstall(me),
   opencode: (_me, v) => `opencode plugin add @choirbus/opencode${at(v)}`,
   pi: (_me, v) => `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi${at(v)} && \\\n`
     + "  ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts",
 }
 
-/** Step 1's command for a terminal, per harness; null for a cloud agent. */
-export function installCommand(tab: TabId, me: Operator): string | null {
-  return tab === "cloud" ? null : INSTALL[tab](me, noV(me.join?.release))
+/** Step 1's command for a terminal, per harness. */
+export function installCommand(tab: TerminalTab, me: Operator): string {
+  return INSTALL[tab](me, noV(me.join?.release))
 }
 
-const START: Record<Exclude<TabId, "cloud">, [string, string]> = {
+/** Where OpenCode and pi have no UI that shows the login: the cases `keeps_code_out` names. */
+const NO_UI: Partial<Record<TabId, ReactNode>> = {
+  opencode: <>without OpenCode&apos;s terminal UI (<code>opencode run</code>, the desktop app, a cloud session)</>,
+  pi: <>without pi&apos;s UI (print or RPC mode, a cloud session)</>,
+}
+
+/** OpenCode's and pi's sentence for the case without a UI, with the second line filled in. */
+function noUiNote(tab: TabId, owner: string): ReactNode {
+  const where = NO_UI[tab]
+  return where && note(<>Both lines are needed {where}: add <code>export CB_RESPONSIBLE_HUMAN={shellQuote(owner)}</code>.
+    There the login&apos;s link and code reach you through the model, and with the URL alone the session stays off the bus.</>)
+}
+
+const START: Record<TerminalTab, [string, string]> = {
   claude: ["claude", "/choirbus:join"], opencode: ["opencode", "/choirbus-join"], pi: ["pi", "/choirbus-join"],
+}
+
+const ADAPTERS = "https://github.com/dembaca/choirbus/blob/main/adapters"
+const adapter = (page: string, label: string) => <a href={`${ADAPTERS}/${page}.md`} target="_blank" rel="noreferrer">{label}</a>
+
+/** Both values as NAME=value, why both are needed, and the two that check the join. */
+function BothValues({ me, entry }: { me: Operator; entry: JoinEntry }) {
+  return (
+    <>
+      <Copyable label="Copy the environment settings" text={cloudBlock(entry, me.username)} />
+      {note(BOTH_TEXT)}
+      {note("To have it checked, add CB_SETTINGS_FINGERPRINT (from your operator) and CB_OWNER_PIN "
+        + "(the cbpin1-… line of the page \"Your signing keys\").")}
+    </>
+  )
+}
+
+/** A cloud agent: both values in its environment settings, then the join. */
+function CloudSteps({ me, entry }: { me: Operator; entry: JoinEntry }) {
+  return (
+    <ol className="addagent__steps">
+      <Step n={1} title="Set these in the agent's environment settings (yours, not the agent's)">
+        <BothValues me={me} entry={entry} />
+      </Step>
+      <Step n={2} title="Start the agent and type /choirbus:join">
+        {note("It shows the login's link and code: open the link, enter the code, approve.")}
+      </Step>
+    </ol>
+  )
+}
+
+/** Cursor, Codex and Vibe: no plugin and no command; the MCP server's block carries the values. */
+function McpSteps({ me, entry }: { me: Operator; entry: JoinEntry }) {
+  return (
+    <ol className="addagent__steps">
+      <Step n={1} title="Add the MCP server (once per machine)">
+        {note(<>Its block is on the page of your harness: {adapter("cursor", "Cursor")}, {adapter("codex", "Codex")}
+          {" or "}{adapter("vibe", "Vibe")}. Cursor and Codex are not yet tested end to end.</>)}
+      </Step>
+      <Step n={2} title="Set these in the env of that block">
+        <BothValues me={me} entry={entry} />
+        {note("Write them in the block's own form (JSON or TOML), in your global configuration, never in a file "
+          + "of the project: an agent can write that.")}
+      </Step>
+      <Step n={3} title="Start the agent in the project and ask it for the bus login">
+        {note("It shows the login's link and code: open the link, enter the code, approve. Approve only a login you just started.")}
+      </Step>
+    </ol>
+  )
 }
 
 /** The steps of one harness's tab: install, set the join, start. */
 export function TabBody({ tab, me, entry }: { tab: TabId; me: Operator; entry: JoinEntry }) {
-  if (tab === "cloud") {
-    return (
-      <ol className="addagent__steps">
-        <Step n={1} title="Set these in the agent's environment settings (yours, not the agent's)">
-          <Copyable label="Copy the environment settings" text={cloudBlock(entry, me.username)} />
-          {note("To have it checked, add CB_SETTINGS_FINGERPRINT (from your operator) and CB_OWNER_PIN "
-            + "(the cbpin1-… line of the page \"Your signing keys\").")}
-        </Step>
-        <Step n={2} title="Start the agent and type /choirbus:join">
-          {note("It shows the login's link and code: open the link, enter the code, approve.")}
-        </Step>
-      </ol>
-    )
-  }
+  if (tab === "cloud") return <CloudSteps me={me} entry={entry} />
+  if (tab === "mcp") return <McpSteps me={me} entry={entry} />
   const [cmd, join] = START[tab]
   return (
     <ol className="addagent__steps">
       <Step n={1} title="Install the plugin (once per machine)">
-        <Copyable label="Copy the install command" text={installCommand(tab, me) ?? ""} />
+        <Copyable label="Copy the install command" text={installCommand(tab, me)} />
       </Step>
       <Step n={2} title="Set the join">
-        <Copyable label="Copy the join" text={joinBlock(entry, me.username)} />
+        <Copyable label="Copy the join" text={joinBlock(tab, entry, me.username)} />
+        {noUiNote(tab, me.username)}
         {note(ENV_TEXT)}
         {note(CHECK_TEXT)}
       </Step>
