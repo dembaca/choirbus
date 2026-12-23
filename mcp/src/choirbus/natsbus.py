@@ -4899,7 +4899,7 @@ class NatsBus:
         if judged == self._home_judged:
             return
         self._home_judged = judged
-        if record[2].get(home):  # granted without a chat id: not there yet (_keep_home_id)
+        if record[2].get(home):  # granted without a chat id: not there yet (_keep_ids)
             verdict = HOME_GRANTED
         else:
             closed = any(h.channel == home for h in self.closed_homes())
