@@ -39,6 +39,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 )
 
 // DefaultBucket is the bucket's name when the configuration names none.
@@ -164,6 +166,9 @@ type Store struct {
 	// expect: the configuration says the import has run; a missing mark is
 	// an error, not "not yet".
 	expect bool
+	// allowed and people: a home's Keycloak groups (ADR-043, UseHomeGroups); nil: none count.
+	allowed *homegroups.Allowed
+	people  GroupReader
 }
 
 // keyRE is one safe key token for a `sub`: what a KV key allows, minus the
@@ -462,24 +467,40 @@ func (s *Store) PutChannel(ctx context.Context, c Channel, rev uint64) (uint64, 
 // member, or the channel is public. A channel the directory does not know is
 // no; a read that fails is an error, never a no (unknown is not "no").
 func (s *Store) Memberships(ctx context.Context, sub string, channels []string) (map[string]bool, error) {
-	if err := checkKey(sub); err != nil {
+	return s.MembershipsOf(ctx, Who{Sub: sub}, channels)
+}
+
+// MembershipsOf is Memberships for who as one token presents them: a home's group in the token's
+// claim makes a reader too, while it counts (ADR-043 points 1 and 5, RT-6.61).
+func (s *Store) MembershipsOf(ctx context.Context, who Who, channels []string) (map[string]bool, error) {
+	if err := checkKey(who.Sub); err != nil {
 		return nil, err
 	}
 	out := make(map[string]bool, len(channels))
 	for _, name := range channels {
-		if checkChannel(name) != nil {
-			out[name] = false
-			continue
-		}
-		c, _, ok, err := s.Channel(ctx, name)
+		ok, err := s.reads(ctx, name, who)
 		if err != nil {
 			return nil, err
 		}
-		// A halted or retired home grants nothing to anyone, public or not, from
-		// the next credential (ADR-023 point 5, RT-6.50 step 8).
-		out[name] = ok && c.Halt == nil && c.Retired == nil && (c.Public || slices.Contains(c.Members, sub))
+		out[name] = ok
 	}
 	return out, nil
+}
+
+// reads says whether who reads the channel name. A halted or retired home grants nothing to
+// anyone, public or not, from the next credential (ADR-023 point 5, RT-6.50 step 8).
+func (s *Store) reads(ctx context.Context, name string, who Who) (bool, error) {
+	if checkChannel(name) != nil {
+		return false, nil
+	}
+	c, _, ok, err := s.Channel(ctx, name)
+	if err != nil || !ok || c.Halt != nil || c.Retired != nil {
+		return false, err
+	}
+	if c.Public || slices.Contains(c.Members, who.Sub) {
+		return true, nil
+	}
+	return s.viaGroup(ctx, c, who)
 }
 
 // ClosedHome is a halted or retired channel (RT-6.50 step 8): what the

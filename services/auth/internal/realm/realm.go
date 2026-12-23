@@ -159,25 +159,35 @@ func scrub(err error) error {
 
 // status asks GET <admin base>/users/<sub> and returns the status code.
 func (c *Client) status(ctx context.Context, sub string) (int, error) {
+	code, _, err := c.get(ctx, "/users/"+url.PathEscape(sub), "realm user")
+	return code, err
+}
+
+// get asks GET <admin base><path> with the service account's token and returns the status code and
+// the body (at most maxBody). what names the read in an error; an error never holds a header.
+func (c *Client) get(ctx context.Context, path, what string) (int, []byte, error) {
 	tok, err := c.accessToken(ctx)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.adminBase+"/users/"+url.PathEscape(sub), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.adminBase+path, nil)
 	if err != nil {
-		return 0, errors.New("realm user: bad request")
+		return 0, nil, errors.New(what + ": bad request")
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("realm user: %w", scrub(err))
+		return 0, nil, fmt.Errorf("%s: %w", what, scrub(err))
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBody))
-	return resp.StatusCode, nil
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return 0, nil, fmt.Errorf("%s: %w", what, scrub(err))
+	}
+	return resp.StatusCode, body, nil
 }
 
 // Exists reports whether the realm has the user: 200 yes (a disabled user

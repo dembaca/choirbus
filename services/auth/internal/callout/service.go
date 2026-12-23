@@ -28,6 +28,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 	"github.com/dembaca/choirbus/services/auth/internal/theft"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
@@ -185,6 +186,7 @@ func (s *Service) admitted(ctx context.Context, id token.Identity) error {
 	if !token.InGroup(id.Groups, s.cfg.MemberGroup) {
 		return ErrNotMember
 	}
+	s.hintShortNames(id)
 	return s.braked(ctx, id)
 }
 
@@ -291,6 +293,8 @@ type Service struct {
 	notices    map[string]time.Time // notice key -> when it was published
 	persons    personHooks          // the console's path (person.go); unset: none issued
 	members    memberSync           // the members' presence consumers after a new agent (memberrefresh.go)
+	groups     *homegroups.Allowed  // the operator's allowed home groups (ADR-043); nil: none (homegroups.go)
+	hints      homegroups.Hints     // the short-name warning, once an hour per identity
 }
 
 // SetAnchors sets where anchors come from. nil (the default) takes the
@@ -695,7 +699,7 @@ var ErrNoHome = errors.New("login: no home granted; ask the home's owner to add 
 
 // granted is grant, refusing a login that gets no channel (ErrNoHome).
 func (s *Service) granted(ctx context.Context, id token.Identity, h Hello) (channels, refused []string, err error) {
-	if channels, refused, err = s.grant(ctx, id.Owner, id.Subject, h); err == nil && len(channels) == 0 {
+	if channels, refused, err = s.grant(ctx, id, h); err == nil && len(channels) == 0 {
 		err = ErrNoHome
 	}
 	return channels, refused, err
@@ -708,7 +712,8 @@ func (s *Service) granted(ctx context.Context, id token.Identity, h Hello) (chan
 // others are granted; a lookup that fails refuses the whole request, since a
 // partial credential would look whole. refused are the well-formed channels
 // the lookup said no to, for the home state record (RT-6.50 step 8).
-func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) (granted, refused []string, err error) {
+func (s *Service) grant(ctx context.Context, id token.Identity, h Hello) (granted, refused []string, err error) {
+	owner := id.Owner
 	refuse := func(ch, why string) {
 		s.log.Info("auth callout", "event", "channel refused", "owner", owner,
 			"channel", fmt.Sprintf("%.64q", ch), "reason", why)
@@ -749,12 +754,7 @@ func (s *Service) grant(ctx context.Context, owner, sub string, h Hello) (grante
 		ask = append(ask, ch)
 	}
 	if len(ask) > 0 {
-		var member map[string]bool
-		if ic, ok := s.channels.(IdentityChannels); ok {
-			member, err = ic.MembershipsFor(ctx, owner, sub, ask)
-		} else {
-			member, err = s.channels.Memberships(ctx, owner, ask)
-		}
+		member, err := s.memberships(ctx, id, ask)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: membership: %v", token.ErrDirectory, err)
 		}

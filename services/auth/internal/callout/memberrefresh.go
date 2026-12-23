@@ -58,6 +58,7 @@ type memberSync struct {
 	running bool
 	wait    time.Duration // 0: memberRefreshWait; tests shorten both
 	gap     time.Duration
+	claims  claims // the member logins' group claims, while home groups are allowed (RT-6.61)
 }
 
 // known says whether the agent was indexed here with this owner, home and channels and its record
@@ -129,10 +130,16 @@ func (s *Service) memberPasses() {
 
 // refreshMember makes one login's consumer anew; it says whether it did, and only logs why not.
 func (s *Service) refreshMember(ctx context.Context, mr MemberRefresher, sd PersonSphere, ml consumers.MemberLogin) bool {
+	who, ok := s.refreshWho(ml)
+	if !ok {
+		s.log.Debug("auth callout", "event", "member refresh", "person", ml.Person,
+			"reason", "home groups are allowed and this replica holds no live claim of the login: left to its renewal")
+		return false
+	}
 	ctx, cancel := context.WithTimeout(ctx, memberRefreshEach)
 	defer cancel()
 	read := func(ctx context.Context) (consumers.MemberSphere, error) {
-		sp, err := sd.Sphere(ctx, ml.Sub)
+		sp, err := sphereOf(ctx, sd, who)
 		return memberSphere(sp), err
 	}
 	ok, err := mr.RefreshMember(ctx, ml.Person, ml.Login, read)
@@ -169,4 +176,17 @@ func (s *Service) refreshMembers() {
 		level = slog.LevelInfo
 	}
 	s.log.Log(ctx, level, "auth callout", "event", "member refresh", "logins", len(logins), "made anew", made)
+}
+
+// refreshWho is the member as the refresh reads their sphere: without home groups by the `sub`
+// alone, as before; with them only with the claim of the live credential this replica issued
+// (claims), since a sphere read without it would drop the homes of their groups, and one read
+// with a stored claim would grant from stored state (ADR-043 point 5). false: leave it to the
+// login's renewal.
+func (s *Service) refreshWho(ml consumers.MemberLogin) (directory.Who, bool) {
+	if !s.groups.On() {
+		return directory.Who{Sub: ml.Sub}, true
+	}
+	claim, ok := s.members.claims.of(ml.Login, s.now())
+	return directory.Who{Sub: ml.Sub, Claim: claim}, ok
 }
