@@ -9,6 +9,7 @@ package callout
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -128,23 +129,30 @@ func (s *Service) memberPasses() {
 	}
 }
 
+// errNoLiveClaim: home groups are allowed and this replica holds no live claim of the login.
+var errNoLiveClaim = errors.New("home groups are allowed and this replica holds no live claim of the login: left to its renewal")
+
 // refreshMember makes one login's consumer anew; it says whether it did, and only logs why not.
+// The login's claim is read inside the person's lock (in read), so a login noted while the
+// refresh waited for it is the one the sphere is read with.
 func (s *Service) refreshMember(ctx context.Context, mr MemberRefresher, sd PersonSphere, ml consumers.MemberLogin) bool {
-	who, ok := s.refreshWho(ml)
-	if !ok {
-		s.log.Debug("auth callout", "event", "member refresh", "person", ml.Person,
-			"reason", "home groups are allowed and this replica holds no live claim of the login: left to its renewal")
-		return false
-	}
 	ctx, cancel := context.WithTimeout(ctx, memberRefreshEach)
 	defer cancel()
 	read := func(ctx context.Context) (consumers.MemberSphere, error) {
+		who, ok := s.refreshWho(ml)
+		if !ok {
+			return consumers.MemberSphere{}, errNoLiveClaim
+		}
 		sp, err := sphereOf(ctx, sd, who)
 		return memberSphere(sp), err
 	}
 	ok, err := mr.RefreshMember(ctx, ml.Person, ml.Login, read)
+	level := slog.LevelWarn
+	if errors.Is(err, errNoLiveClaim) {
+		level = slog.LevelDebug
+	}
 	if err != nil {
-		s.log.Warn("auth callout", "event", "member refresh", "person", ml.Person, "reason", err.Error())
+		s.log.Log(ctx, level, "auth callout", "event", "member refresh", "person", ml.Person, "reason", err.Error())
 	}
 	return ok
 }
