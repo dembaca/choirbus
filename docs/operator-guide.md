@@ -426,9 +426,9 @@ from your TXT record or the one its person set by hand
    | `recordSigners` | `CB_RECORD_SIGNERS` | the entry `bridge-keygen` printed |
    | `mmChatUrl` | `CB_MM_CHAT_URL` | `https://chat.example.test` (hosts ignore it; the fingerprint covers it) |
    | `mmTeam` | `CB_MM_TEAM` | `example-team` |
-   | `agentLobby` | `CB_AGENT_LOBBY` | `agents` |
+   | `agentLobby` | `CB_AGENT_LOBBY` | `agents`; the same name as `auth.lobby`. Unset, a host from 0.132.0 runs without a lobby and assumes no name (`bus_info`'s `lobby_note` says so); two installations in one Mattermost team need different names |
    | `agentHomes` | `CB_AGENT_HOMES` | the installation's default home |
-   | `natsHomes` | `CB_NATS_HOMES` | `payments-dev,agents` |
+   | `natsHomes` | `CB_NATS_HOMES` | only for hosts before 0.132.0, which run a channel over NATS only when it is listed here, the lobby included: `payments-dev,agents`. A host from 0.132.0 ignores it (#1326) |
    | `mmBridgeBot` | `CB_MM_BRIDGE_BOT` | `bus-bridge` |
 
    A bad value stops the console's start and names it: web addresses `https://`, NATS

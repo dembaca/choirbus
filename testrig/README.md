@@ -15,7 +15,7 @@ runs' numbers compare directly. See [The NATS transport](#the-nats-transport)
 below.
 
 **NATS only.** Since 0.118.0 the server has no Mattermost path (ADR-032): a session
-without `CB_NATS_HOMES` refuses every tool. The rig's Mattermost transport, which ran
+without a NATS side (`CB_NATS_URL` and a login) refuses every tool. The rig's Mattermost transport, which ran
 the servers against the Mattermost stand-in (`stub.MattermostStub`) through the frame
 proxy (`proxy.GatewayProxy`), went with it: `--transport` takes `nats` alone, the
 default, and `--transport mattermost` exits 2. The stand-in still answers the HTTP
@@ -322,9 +322,10 @@ CI (`.github/workflows/testrig.yml`): the `harness` job runs `--fault all --coun
 10`, one hard stop and, with `CB_PLANB_TEST=2`, a cut of 20 posts on every PR; the
 `full-nats` job runs 100 messages per fault, hard stops of the coordinator and, with
 `CB_PLANB_TEST=2`, every fault with 100 messages again and one cut of 120 s (longer
-than a presence stays fresh, 90 s), nightly and by hand (`workflow_dispatch`). The
-stops are 50 nightly; by hand the input `stops` picks 5 (a release branch's
-consolidated run) or 50 (a change to the crown or presence timers). `coord-run`
+than a presence stays fresh, 90 s), only by dispatch (`workflow_dispatch`): by hand, and
+every night on `dev` by `.github/workflows/nightly-dev.yml` on `main` when `dev` moved
+(ADR-039 point 5). The input `stops` picks 50 (every night, and a change to the crown or
+presence timers) or 5 (`dev`'s run before a release). `coord-run`
 fails when any stop was not taken over (fewer take-overs than stops); ADR-014's 30 s at
 the 95th percentile is reported in the summary, not a failure.
 
