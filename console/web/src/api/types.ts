@@ -496,7 +496,7 @@ export interface ThreadPage {
 }
 
 /** How the agents list groups its rows (#283): the server groups and counts. */
-export type GroupBy = "home" | "repo" | "owner" | "status" | "none"
+export type GroupBy = "home" | "repo" | "owner" | "status" | "version" | "none"
 
 /** Whose agents the list shows: the operator's own, those that name the
  * operator as owner or trusted ("trusting me"), or everyone's. */
@@ -539,6 +539,9 @@ export interface Group extends GroupNumbers {
   /** Home grouping only: the agents that visit this channel beside their own home,
    * listed after its own agents and never counted in the group's numbers. */
   guests?: string[]
+  /** Version grouping only, with a verified pinned release: that release, on a group
+   * older than it (#1409). */
+  olderThan?: string
 }
 
 /** The panel's ask tiles, whoever owns the asking agent: the open asks that

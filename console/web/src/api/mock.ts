@@ -495,26 +495,37 @@ export function mockGraph(all: AgentCard[], scope: Scope): GraphData {
   return { nodes, edges }
 }
 
+function mockKey(c: AgentCard, by: GroupBy): [string, string] {
+  if (by === "home") return [c.home, c.home || "no home"]
+  if (by === "repo") return [c.project, c.project || "no repo"]
+  if (by === "owner") return [c.for, c.for || "no owner"]
+  if (by === "version") return [c.version, c.version ? `v${c.version}` : "Version unknown"]
+  if (by === "status") return [statusOf(c.state), statusOf(c.state)[0].toUpperCase() + statusOf(c.state).slice(1)]
+  return ["all", "All agents"]
+}
+
+const STATUS_ORDER = ["waiting", "working", "listening", "idle", "offline", "other"]
+
+/** The server's order of the groups (groups._order). */
+function mockOrder(by: GroupBy): (a: Group, b: Group) => number {
+  if (by === "status") return (a, b) => STATUS_ORDER.indexOf(a.key) - STATUS_ORDER.indexOf(b.key)
+  if (by === "version") return (a, b) => a.key.localeCompare(b.key, "en", { numeric: true })
+  return (a, b) => Number(a.asksForYou === 0) - Number(b.asksForYou === 0) || a.label.localeCompare(b.label)
+}
+
 export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow[],
                            by: GroupBy, scope: Scope): GroupsAnswer {
   const own = (c: AgentCard) => c.for === "dion"
   const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dion")
   const open = asksNow.filter((a) => a.end !== "answered")
   const shown = all.filter(scope === "mine" ? own : scope === "trusting" ? seeable : () => true)
-  const keyOf = (c: AgentCard): [string, string] =>
-    by === "home" ? [c.home, c.home || "no home"]
-      : by === "repo" ? [c.project, c.project || "no repo"]
-      : by === "owner" ? [c.for, c.for || "no owner"]
-      : by === "status" ? [statusOf(c.state), statusOf(c.state)[0].toUpperCase() + statusOf(c.state).slice(1)]
-      : ["all", "All agents"]
   const keyed = new Map<string, { label: string; members: AgentCard[] }>()
   for (const c of shown) {
-    const [key, label] = keyOf(c)
+    const [key, label] = mockKey(c, by)
     const g = keyed.get(key) ?? { label, members: [] }
     g.members.push(c)
     keyed.set(key, g)
   }
-  const order = ["waiting", "working", "listening", "idle", "offline", "other"]
   const visiting = new Map<string, string[]>()
   if (by === "home") {
     for (const c of shown) for (const ch of c.guests) visiting.set(ch, [...(visiting.get(ch) ?? []), c.name])
@@ -524,9 +535,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
     key, label: g.label, agents: g.members.map((c) => c.name).sort(),
     ...(by === "home" ? { guests: (visiting.get(key) ?? []).sort() } : {}),
     ...numbers(g.members, open, rows, seeable),
-  })).sort((a, b) => by === "status"
-    ? order.indexOf(a.key) - order.indexOf(b.key)
-    : Number(a.asksForYou === 0) - Number(b.asksForYou === 0) || a.label.localeCompare(b.label))
+  })).sort(mockOrder(by))
   return { by, scope, groups, glance: {
     mine: numbers(all.filter(own), open, rows, seeable),
     flock: numbers(all, open, rows, seeable),

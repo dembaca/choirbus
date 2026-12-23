@@ -7,6 +7,10 @@ before 0.5.0 are described in the git history.
 
 Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed any more.
 
+### Added
+
+- **The console's Agents page groups by version (#1409):** "Version" beside Home, Repo, Owner and Status, kept per person and usable in a deep link (`?group=version`). One group per version an agent's presence states, oldest first and compared by number, those that state none as "Version unknown" at the top; where the console pins a verified release, a group older than it says "older than v<x.y.z>", so the agents that need an update or a restart stand out ([RT-6.43 step 11](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
 ### Breaking
 
 - **`CB_NATS_HOMES` is no longer read, and no lobby name is assumed (#1326):** a session's channels are its home, its guests and a configured lobby, all over NATS. `CB_AGENT_LOBBY` unset means no lobby (before: `agents`), and `bus_info` says so in `lobby_note`; without `CB_AGENT_HOMES` the configured lobby stays the home, and without both the start refuses with `the session has no home`. So a host that had only `CB_NATS_HOMES=agents`, with no lobby and no home set and no `?home=` in its join URL, cannot get on the bus, and an installation that lists its lobby only in `console.serve.natsHomes` and serves no lobby loses it. A `CB_NATS_HOMES` still set is logged once and ignored; `MM_NATS_HOMES` set alone refuses the start. The console's `CB_CONSOLE_SERVE_NATS_HOMES` stays, for hosts before 0.132.0. The operator's steps are in the [upgrade notes](docs/operator-guide/upgrade-notes.md).

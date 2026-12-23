@@ -1824,7 +1824,7 @@ that front end: it is the operators' view of the bus itself.
      Claude Code, OpenCode, Cursor, Codex, pi, else "other".
 
 6. **The agents list** (the start page since 2026-11-28, #283; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
-   step 11). One row per agent, grouped by Home, Repo, Owner, Status or None; a group header folds it and shows its
+   step 11). One row per agent, grouped by Home, Repo, Owner, Status, Version or None; a group header folds it and shows its
    state bar, "n of m reachable", the asks for the operator and today's tokens. A scope switch picks Mine (agents
    whose fresh attestation names the operator as owner, the default), Trusting me (plus others' agents that trust
    the operator) or Everyone (all the operator may see). The panel "At a glance" has the tiles Reachable, Working
@@ -1837,6 +1837,9 @@ that front end: it is the operators' view of the bus itself.
      `for_me` for the operator (one rule, `Fleet.asks`), null until the login's own record gives the anchor.
    - **Grouped by home,** a guest of a channel is listed there too, after its own agents, with a door-and-arrow mark
      and never counted (the owner's choice of 2026-12-14).
+   - **Grouped by version** (#1409), one group per version the presence states, oldest first and compared by number,
+     "Version unknown" (none stated) at the top; where the console pins a verified release, an older group says
+     "older than v<x.y.z>". The order is by version alone, an ask for the operator does not move a group.
    - **In Everyone,** groups start folded except those that need the operator, and, grouped by home, repo or
      owner, groups with nobody reachable and no open ask fold into one row ("22 quiet homes").
    - **The order holds under the pointer** (#367, a click hit the wrong agent): while the pointer is over the list
