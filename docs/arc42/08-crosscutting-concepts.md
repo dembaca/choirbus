@@ -248,9 +248,11 @@ login's error. The bridge's two buckets have their own configuration
 | `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` | buckets | the bridge's state and the people's events it carried | the bridge (the login service makes them when missing) | the bridge | | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) |
 | `$SYS.REQ.USER.AUTH` | none | the auth callout's requests | the NATS server | the login service's callout user (account `AUTH`), which answers each once | | [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) |
 
-**Planned, not built (#1380):** a second subject form in the stream `PROMPTS`,
+**Planned, in part built (#1380):** a second subject form in the stream `PROMPTS`,
 `<prompt>.<owner>.<agent>~<request id>~<part>` (the whole text of an open permission prompt, from the bridge to the
-owner's console logins), and a second body kind, `verdict`, on `<bus>.ans.<home>.<anchor>`. Neither needs a new right,
+owner's console logins), and a second body kind, `verdict`, on `<bus>.ans.<home>.<anchor>`. The bridge writes the
+first and skips the second ([RT-6.13 step 10](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
+dormant until it announces piece 14; its existing `pub <prompt>.*.*` covers the subject. Neither needs a new right,
 stream or limit: [the signed permission verdict (the amendment of 2026-12-23 to
 ADR-022)](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds).
 
