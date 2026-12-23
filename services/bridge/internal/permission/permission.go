@@ -220,10 +220,11 @@ func (h *Handler) warn(k, msg string, args ...any) {
 
 // Piece answers one permission request of agent (the subject's last token).
 func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request) ([]requests.Reply, error) {
-	p, o, outcome, closeSent, err := readRequest(req.Payload)
+	r, err := readRequest(req.Payload)
 	if err != nil {
 		return nil, err
 	}
+	p := r.payload
 	if !h.Homes.Has(p.Channel) {
 		return nil, fmt.Errorf("the bridge serves no home %q", p.Channel)
 	}
@@ -238,15 +239,15 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		return nil, err
 	}
 	if p.Op == "prompt" {
-		if p.Close != nil || closeSent {
+		if r.hasClose {
 			return nil, errors.New("a prompt has no close")
 		}
-		return h.prompt(ctx, agent, p, o, att)
+		return h.prompt(ctx, agent, r, att)
 	}
 	if p.To != nil || p.Name != nil {
 		return nil, errors.New("a note has no to or name")
 	}
-	return h.note(ctx, agent, p, outcome)
+	return h.note(ctx, agent, r)
 }
 
 // attested is the agent's fresh attestation, once it states channel as the
@@ -289,7 +290,8 @@ func result(v any) ([]requests.Reply, error) {
 	return []requests.Reply{{Result: out}}, nil
 }
 
-func (h *Handler) prompt(ctx context.Context, agent string, p payload, o *offer, att presence.Attestation) ([]requests.Reply, error) {
+func (h *Handler) prompt(ctx context.Context, agent string, r request, att presence.Attestation) ([]requests.Reply, error) {
+	p, o := r.payload, r.offer
 	body, err := text(p.Text, MaxPromptText)
 	if err != nil {
 		return nil, err
@@ -333,7 +335,7 @@ func (h *Handler) prompt(ctx context.Context, agent string, p payload, o *offer,
 	if !own {
 		body = "From agent `" + agent + "`:\n\n" + body
 	}
-	body = h.withAnswerLine(agent, p, o, to == att.Owner, body)
+	body += h.answerLine(agent, r, to == att.Owner)
 	post, createAt, dm, err := h.send(ctx, poster, account, body)
 	if err != nil {
 		h.forget(k, pr)
@@ -466,7 +468,8 @@ func (h *Handler) expireLocked() {
 	}
 }
 
-func (h *Handler) note(ctx context.Context, agent string, p payload, outcome string) ([]requests.Reply, error) {
+func (h *Handler) note(ctx context.Context, agent string, r request) ([]requests.Reply, error) {
+	p, outcome := r.payload, r.outcome
 	body, err := text(p.Text, MaxNoteText)
 	if err != nil {
 		return nil, err

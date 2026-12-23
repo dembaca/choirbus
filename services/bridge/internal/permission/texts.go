@@ -124,6 +124,17 @@ func (h *Handler) closeTextsLocked(k key, p *prompt, outcome string) {
 
 // textsDueLocked is the closing messages, then the text messages that changed or are due again; h.mu is held.
 func (h *Handler) textsDueLocked(now time.Time) []recordOut {
+	list := h.closingsDueLocked(now)
+	for k, p := range h.open {
+		if o, ok := h.openTextsLocked(k, p, now); ok {
+			list = append(list, o)
+		}
+	}
+	return list
+}
+
+// closingsDueLocked overwrites every part of each closed prompt's text; h.mu is held.
+func (h *Handler) closingsDueLocked(now time.Time) []recordOut {
 	var list []recordOut
 	for k, c := range h.closing {
 		tok, ok := ownerToken(c.owner)
@@ -131,33 +142,38 @@ func (h *Handler) textsDueLocked(now time.Time) []recordOut {
 			delete(h.closing, k)
 			continue
 		}
-		o := recordOut{agent: k.agent}
-		for part := 1; part <= c.parts; part++ {
-			o.msgs = append(o.msgs, outMsg{h.textSubject(tok, k, part), closedBody(c, now)})
-		}
-		o.sent = func() {
+		o := recordOut{agent: k.agent, sent: func() {
 			if h.closing[k] == c {
 				delete(h.closing, k)
 			}
+		}}
+		for part := 1; part <= c.parts; part++ {
+			o.msgs = append(o.msgs, outMsg{h.textSubject(tok, k, part), closedBody(c, now)})
 		}
-		list = append(list, o)
-	}
-	for k, p := range h.open {
-		if !h.hasTexts(p) || !(p.textsDirty || now.Sub(p.textsAt) >= RefreshEvery) {
-			continue
-		}
-		tok, ok := ownerToken(p.owner)
-		if !ok {
-			continue
-		}
-		o := recordOut{agent: k.agent}
-		for i, b := range textMsgs(p, now) {
-			o.msgs = append(o.msgs, outMsg{h.textSubject(tok, k, i+1), b})
-		}
-		o.sent = func() { p.textsDirty, p.textsAt = false, now }
 		list = append(list, o)
 	}
 	return list
+}
+
+// textsDue says whether an open prompt's text messages changed or are due again.
+func textsDue(p *prompt, now time.Time) bool {
+	return p.textsDirty || now.Sub(p.textsAt) >= RefreshEvery
+}
+
+// openTextsLocked is an open prompt's text messages when they are due; h.mu is held.
+func (h *Handler) openTextsLocked(k key, p *prompt, now time.Time) (recordOut, bool) {
+	if !h.hasTexts(p) || !textsDue(p, now) {
+		return recordOut{}, false
+	}
+	tok, ok := ownerToken(p.owner)
+	if !ok {
+		return recordOut{}, false
+	}
+	o := recordOut{agent: k.agent, sent: func() { p.textsDirty, p.textsAt = false, now }}
+	for i, b := range textMsgs(p, now) {
+		o.msgs = append(o.msgs, outMsg{h.textSubject(tok, k, i+1), b})
+	}
+	return o, true
 }
 
 // refusedLocked takes a note's outcome refused: the messages get `last`, and it says whether the line
@@ -180,46 +196,60 @@ func (h *Handler) logDropped(agent, id string, o *offer) {
 	}
 }
 
-// withAnswerLine is a prompt's DM with the bridge's line on how to answer, for a request with the new
-// keys; a request without them keeps the host's text, which has its own.
-func (h *Handler) withAnswerLine(agent string, p payload, o *offer, toOwner bool, body string) string {
-	if o == nil {
-		return body
+// answerLine is the bridge's line on how to answer, after the DM's text, for a request with the new
+// keys; "" for a request without them, whose text has the host's own.
+func (h *Handler) answerLine(agent string, r request, toOwner bool) string {
+	if r.offer == nil {
+		return ""
 	}
-	h.logDropped(agent, p.ID, o)
-	return body + "\n\n" + h.howToAnswer(agent, p.ID, o, toOwner, p.Text)
+	h.logDropped(agent, r.ID, r.offer)
+	return "\n\n" + howToAnswer(r.ID, r.offer, h.consoleLink(agent, r.ID, toOwner), r.Text)
 }
+
+// consoleLink is the prompt on the console's Asks page: for the owner alone, and only where the bridge
+// knows the console and writes the text messages, without which there is nothing to sign.
+func (h *Handler) consoleLink(agent, id string, toOwner bool) string {
+	if !toOwner || !h.linksOn() {
+		return ""
+	}
+	return mirror.PromptLink(h.Console, agent, id)
+}
+
+func (h *Handler) linksOn() bool { return h.Console != "" && h.recordsOn() }
 
 // sizeShownRE finds a value the host's DM shows as its size (permission.preview).
 var sizeShownRE = regexp.MustCompile(`‹[^›]*\d+ (chars|items)[^›]*›`)
 
 // howToAnswer is the DM's line on how to answer, by allow (point 12), added after the link guard and the
-// defused mentions so its own link stays whole. Only `plain` invites a yes in the DM; a link goes only
-// to the owner, and only where the bridge knows the console and writes the text messages.
-func (h *Handler) howToAnswer(agent, id string, o *offer, toOwner bool, dmText string) string {
-	link := ""
-	if toOwner && h.Console != "" && h.recordsOn() { // without the text messages there is nothing to sign
-
-		link = mirror.PromptLink(h.Console, agent, id)
-	}
-	no := "To deny it: `no " + id + "` or 👎 here."
+// defused mentions so its own link stays whole. Only `plain` invites a yes in the DM; without a link
+// (link "") `signed` is answered as `terminal`.
+func howToAnswer(id string, o *offer, link, dmText string) string {
 	switch {
-	case o.allow == allowPlain && link != "":
-		return plainLine(id) + "\nRead it in the console: " + link
 	case o.allow == allowPlain:
-		return plainLine(id)
+		return plainLine(id, link)
 	case o.allow == allowSigned && link != "":
-		line := "To allow it, sign in the console: " + link + ", or answer at the terminal. " + no
-		if sizeShownRE.MatchString(dmText) {
-			line += " The console shows the whole call."
-		}
-		return line
+		return signedLine(id, link, sizeShownRE.MatchString(dmText))
 	}
-	return "To allow it, answer at the terminal; a yes here does not count. " + no
+	return "To allow it, answer at the terminal; a yes here does not count. " + denyHere(id)
 }
 
-// plainLine is today's line of a host that pins no key, where a yes in the DM counts.
-func plainLine(id string) string {
-	return "Reply `yes " + id + "` or `no " + id + "`, or 👍 / 👎 on this post. " +
+func denyHere(id string) string { return "To deny it: `no " + id + "` or 👎 here." }
+
+func signedLine(id, link string, sizeShown bool) string {
+	line := "To allow it, sign in the console: " + link + ", or answer at the terminal. " + denyHere(id)
+	if sizeShown {
+		line += " The console shows the whole call."
+	}
+	return line
+}
+
+// plainLine is today's line of a host that pins no key, where a yes in the DM counts, and the link
+// to read the prompt in the console.
+func plainLine(id, link string) string {
+	line := "Reply `yes " + id + "` or `no " + id + "`, or 👍 / 👎 on this post. " +
 		"The terminal can answer too; the first answer wins."
+	if link != "" {
+		line += "\nRead it in the console: " + link
+	}
+	return line
 }

@@ -136,26 +136,30 @@ func TestRT613ContractTheBridgeTakesTheRequestsAsTheVectorsSay(t *testing.T) {
 		}
 		same(t, c.Why, dropped, c.Dropped)
 		r.h.Publish(context.Background())
-		msgs := r.texts(t)
-		for _, m := range msgs {
-			if rule := ruleOf(func() { readMessage(m.Subject, []byte(*m.Body)) }); rule != "ok" {
-				t.Errorf("%s: the bridge wrote a message the vectors refuse (%s): %s", c.Why, rule, *m.Body)
-			}
-		}
-		if pr.offer == nil {
-			if len(msgs) != 0 {
-				t.Errorf("%s: text messages for an old request", c.Why)
-			}
-			continue
-		}
-		got := join(t, msgs, r.now.Unix())
-		want := joined{State: "withheld"}
-		if c.Taken.Call != nil {
-			want = joined{State: "whole", Signable: *c.Taken.Allow == "signed" && *c.Taken.Call != "{}",
-				Call: c.Taken.Call, Description: c.Taken.Description}
-		}
-		same(t, c.Why, got, want)
+		r.textsReadAs(t, c.Why, c.Taken)
 	}
+}
+
+// textsReadAs checks the text messages published against what the vectors say the bridge takes: each
+// one passes their reader, and together they are that text, or withheld; none for an old request.
+func (r *rig) textsReadAs(t *testing.T, why string, taken vecTaken) {
+	t.Helper()
+	msgs := r.texts(t)
+	for _, m := range msgs {
+		if rule := ruleOf(func() { readMessage(m.Subject, []byte(*m.Body)) }); rule != "ok" {
+			t.Errorf("%s: the bridge wrote a message the vectors refuse (%s): %s", why, rule, *m.Body)
+		}
+	}
+	want := joined{State: "none"}
+	switch {
+	case taken.Allow == nil:
+	case taken.Call == nil:
+		want = joined{State: "withheld"}
+	default:
+		want = joined{State: "whole", Signable: *taken.Allow == "signed" && *taken.Call != "{}",
+			Call: taken.Call, Description: taken.Description}
+	}
+	same(t, why, join(t, msgs, r.now.Unix()), want)
 }
 
 // RT-6.13: the notes of the vectors are refused or taken as they say; a closing one overwrites the text
@@ -215,9 +219,9 @@ func sameBodies(t *testing.T, why string, got, want []vecBody) {
 }
 
 // RT-6.13: the text is split at exactly 2048 bytes: 2048 are one message, 2049 two, and 4096 two of
-// 2048; the largest message the bridge can write, with a tool's name and an agent's of 128 characters,
+// 2048. The largest message the bridge can write, with a tool's name and an agent's of 128 characters,
 // stays under the stream's 4096 bytes.
-func TestRT613TheTextIsSplitAt2048BytesAndTheLargestMessageFits(t *testing.T) {
+func TestRT613TheTextIsSplitAt2048Bytes(t *testing.T) {
 	for _, n := range []int{2048, 2049, 4096} {
 		r := vectorRig(t)
 		call := `{"a":"` + strings.Repeat("x", n-len(`{"a":""}`)) + `"}`
@@ -232,6 +236,9 @@ func TestRT613TheTextIsSplitAt2048BytesAndTheLargestMessageFits(t *testing.T) {
 			t.Fatalf("%d bytes: %+v", n, got)
 		}
 	}
+}
+
+func TestRT613TheLargestMessageFits(t *testing.T) {
 	r := vectorRig(t)
 	agent := strings.Repeat("a", 128)
 	r.h.Now = func() time.Time { return time.Unix(9_999_990_000, 0) }
@@ -303,32 +310,36 @@ func TestRT613ClosingOverwritesEveryPartOfTheText(t *testing.T) {
 		}
 		c.end(r)
 		r.h.Publish(context.Background())
-		all := r.texts(t)
-		latest := map[string]string{}
-		for _, m := range all {
-			latest[m.Subject] = *m.Body
-		}
-		if len(latest) != 2 {
-			t.Fatalf("%s: %v", c.why, latest)
-		}
-		for s, body := range latest {
-			m := readMessage(s, []byte(body))
-			if !m.closed || asJSON(t, m.outcome) != asJSON(t, c.want) || strings.Contains(body, "data") {
-				t.Fatalf("%s: %s %s", c.why, s, body)
-			}
-		}
-		same(t, c.why, join(t, all, r.now.Unix()), joined{State: "closed", Outcome: c.want})
-		if len(r.h.closing) != 0 {
-			t.Fatalf("%s: a closing kept after it was written", c.why)
-		}
-		// written once: nothing more after another round
-		n := len(r.pub.subj)
-		r.now = r.now.Add(RefreshEvery)
-		r.h.Publish(context.Background())
-		for _, s := range r.pub.subj[n:] {
-			if strings.Contains(s, "~"+rid+"~") {
-				t.Fatalf("%s: written again on %s", c.why, s)
-			}
+		r.everyPartClosed(t, c.why, c.want)
+	}
+}
+
+// everyPartClosed checks that the newest message of both parts is `closed` with outcome, and that
+// nothing is written again.
+func (r *rig) everyPartClosed(t *testing.T, why string, outcome *string) {
+	t.Helper()
+	all := r.texts(t)
+	latest := map[string]string{}
+	for _, m := range all {
+		latest[m.Subject] = *m.Body
+	}
+	if len(latest) != 2 {
+		t.Fatalf("%s: %v", why, latest)
+	}
+	for s, body := range latest {
+		m := readMessage(s, []byte(body))
+		same(t, why, []any{m.closed, m.outcome, strings.Contains(body, "data")}, []any{true, outcome, false})
+	}
+	same(t, why, join(t, all, r.now.Unix()), joined{State: "closed", Outcome: outcome})
+	if len(r.h.closing) != 0 {
+		t.Fatalf("%s: a closing kept after it was written", why)
+	}
+	n := len(r.pub.subj)
+	r.now = r.now.Add(RefreshEvery)
+	r.h.Publish(context.Background())
+	for _, s := range r.pub.subj[n:] {
+		if strings.Contains(s, "~"+rid+"~") {
+			t.Fatalf("%s: written again on %s", why, s)
 		}
 	}
 }
@@ -435,7 +446,7 @@ func TestRT613RuleInDoubtOnlyTheTerminal(t *testing.T) {
 	r := vectorRig(t)
 	r.h.Console = ""
 	r.must(t, signedReq(`{"command":"ls"}`, "list"))
-	want := "To allow it, answer at the terminal; a yes here does not count. To deny it: `no abcde` or 👎 here."
+	want := terminalLine
 	if dm := r.dm(t); !strings.HasSuffix(dm, "\n\n"+want) {
 		t.Fatalf("%q", dm)
 	}
@@ -447,6 +458,13 @@ func TestRT613RuleInDoubtOnlyTheTerminal(t *testing.T) {
 		", or answer at the terminal. To deny it: `no abcde` or 👎 here. The console shows the whole call.") {
 		t.Fatalf("%q", dm)
 	}
+}
+
+const terminalLine = "To allow it, answer at the terminal; a yes here does not count. To deny it: `no abcde` or 👎 here."
+
+// The coordinator's rule 2, the refusals: an unknown allow, a bad salt and the new keys apart refuse
+// the request, and nothing is posted.
+func TestRT613RuleInDoubtTheRequestIsRefused(t *testing.T) {
 	for why, extra := range map[string]map[string]any{
 		"an unknown allow":     {"tool": "Bash", "salt": vSalt, "allow": "always"},
 		"a salt of 15 bytes":   {"tool": "Bash", "salt": "AAECAwQFBgcICQoLDA0O", "allow": "terminal"},
@@ -460,6 +478,13 @@ func TestRT613RuleInDoubtOnlyTheTerminal(t *testing.T) {
 			t.Fatalf("%s: taken", why)
 		}
 	}
+}
+
+// The coordinator's rule 2, the fallbacks: a call without a description and a null call or description
+// make the prompt terminal with the DM still out and the text withheld; a null tool makes it terminal
+// with the text handed on without a tool.
+func TestRT613RuleInDoubtTheTerminalAnswers(t *testing.T) {
+	want := terminalLine
 	for why, extra := range map[string]map[string]any{
 		"call without description": {"tool": "Bash", "salt": vSalt, "allow": "signed", "call": "{}"},
 		"null as the call":         {"tool": "Bash", "salt": vSalt, "allow": "signed", "call": nil, "description": "d"},
@@ -477,7 +502,7 @@ func TestRT613RuleInDoubtOnlyTheTerminal(t *testing.T) {
 		}
 	}
 	// a null tool is a name outside the form: terminal, the console gets the text without a tool
-	r = vectorRig(t)
+	r := vectorRig(t)
 	r.must(t, vReq("ann.k", map[string]any{"tool": nil, "salt": vSalt, "allow": "signed", "call": `{"a":1}`, "description": "d"}))
 	if o := r.h.open[key{vAgent, rid}].offer; o.allow != "terminal" || o.tool != "" || o.dropped != "tool" ||
 		!strings.HasSuffix(r.dm(t), want) {

@@ -175,14 +175,8 @@ var (
 // the signature, the note names the choice alone, and a body whose proof the
 // host refuses makes a note too many, never one too few.
 func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
-	if len(data) > MaxProofAnswer {
-		return ConsoleAnswer{}, "answer too big"
-	}
-	if !utf8.Valid(data) {
-		return ConsoleAnswer{}, "body is not UTF-8"
-	}
-	if isVerdict(data) {
-		return ConsoleAnswer{}, ReasonVerdict
+	if reason := bodyReason(data); reason != "" {
+		return ConsoleAnswer{}, reason
 	}
 	fields, reason := answerFields(data)
 	if reason != "" {
@@ -215,6 +209,20 @@ func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
 // amendment of 2026-12-23, point 7): the console sends it to the asking host, which checks it; the
 // bridge neither copies, judges nor carries it, and skips it without a warning.
 const ReasonVerdict = "a permission verdict"
+
+// bodyReason is why a body is no answer before its keys are read: its size, its encoding, or a
+// permission verdict; "" for none.
+func bodyReason(data []byte) string {
+	switch {
+	case len(data) > MaxProofAnswer:
+		return "answer too big"
+	case !utf8.Valid(data):
+		return "body is not UTF-8"
+	case isVerdict(data):
+		return ReasonVerdict
+	}
+	return ""
+}
 
 // isVerdict says whether a body is a JSON object whose kind is verdict.
 func isVerdict(data []byte) bool {
@@ -350,9 +358,6 @@ func (m *Mirror) ConsoleAnswer(ctx context.Context, channelID func(context.Conte
 		return m.save(ctx, seq, seen)
 	}
 	a, reason := m.answerOf(token, data)
-	if reason == ReasonVerdict { // the host's line under the prompt is the note
-		return m.save(ctx, seq, Post{})
-	}
 	if reason != "" {
 		m.answerDrops.warn(m, reason)
 		return m.save(ctx, seq, Post{})
@@ -868,13 +873,17 @@ func (l *noteLimit) giveBack(token string) {
 	}
 }
 
-// answerDropLog logs a dropped console answer once a minute per reason.
+// answerDropLog logs a dropped console answer once a minute per reason; a permission verdict, no
+// answer at all, gets no line.
 type answerDropLog struct {
 	mu sync.Mutex
 	at map[string]time.Time
 }
 
 func (d *answerDropLog) warn(m *Mirror, reason string) {
+	if reason == ReasonVerdict { // no answer at all: the host's line under the prompt is the note
+		return
+	}
 	d.mu.Lock()
 	now := time.Now()
 	if last, ok := d.at[reason]; ok && now.Sub(last) < time.Minute {
