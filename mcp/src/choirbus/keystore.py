@@ -119,6 +119,16 @@ def owner_keys_entry(issuer: str, client_id: str) -> str:
     return "owner_keys_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
 
 
+def chat_approvals_entry(issuer: str, client_id: str, owner: str) -> str:
+    """The entry that remembers a person's newest signed setting of which approvals need a signature
+    (#1379, RT-6.52 step 12): its name carries a hash of the issuer, the client and the owner's anchor,
+    byte for byte, so each owner at each installation has one. A file of the file store, as the memory
+    of the owner's keys is, also where a keychain keeps the login's secrets: it holds none."""
+    raw = "\0".join((issuer.rstrip("/"), client_id, owner))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+    return "chat_approvals_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
 def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make: Callable[[], str]) -> str:
     """The installation's seed from its own entry (#1266, RT-6.34 step 4), under that entry's lock.
     An entry never written takes the shared `NKEY_SEED` over once, so an installation keeps the
