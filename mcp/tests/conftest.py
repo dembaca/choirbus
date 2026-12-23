@@ -356,6 +356,16 @@ TEST_INSTALLATION = ("https://kc.example.test/realms/bus", "agent-bus")
 
 
 @pytest.fixture(autouse=True)
+def _signed_approvals_forgotten() -> Iterator[None]:
+    """The signed approvals records and the bound home of one test never reach the next (RT-6.52 step 12)."""
+    from choirbus import approvallevel
+
+    approvallevel.reset()
+    yield
+    approvallevel.reset()
+
+
+@pytest.fixture(autouse=True)
 def _owner_keys_forgotten() -> Iterator[None]:
     """The key list records and the bound owner of one test never reach the next (RT-6.55)."""
     from choirbus import ownerkeys

@@ -30,7 +30,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, gate,
+    __version__, a2a, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, rebind,
@@ -1817,10 +1817,12 @@ async def _home_records(client: BusClient, uid: str) -> dict[str, Any]:
     client cannot read says so in its `why`, never fails bus_info."""
     out: dict[str, Any] = {}
     reads = (("ask_mode", lambda: askroute.info(client, uid)), ("mandate", lambda: mandate.info(client)),
-             ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)))
+             ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)),
+             ("signed_approvals", approvallevel.info))  # RT-6.52 step 12: None on a host without pins
     for key, read in reads:
         try:
-            out[key] = await read()
+            if (got := await read()) is not None:
+                out[key] = got
         except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
             out[key] = {"why": f"not read: {_cause_text(exc)[:200]}"}
     try:
