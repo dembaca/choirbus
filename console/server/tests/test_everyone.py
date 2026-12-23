@@ -368,7 +368,7 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
         # RT-6.54 step 8: the two follow flags pass as two booleans, both or neither
         {"name": "agent-a", "home": "dev", "last_login": 1790000000, "alias": "pat-bus-ab12",
          "follows": False, "pinned": True,
-         "approvals": {"level": "host", "until": 1790500000, "iat": 1790000000}},  # RT-6.52 step 13
+         "approvals": {"level": "host", "until": 1790500000, "iat": 1790000000, "asks": ["n1:dev:7"]}},  # RT-6.52 step 13
         {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}]}
     method, path, bearer, _m, _b = authd.calls[-1]
     assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")
@@ -389,6 +389,18 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
 def test_the_level_an_agent_states_passes_only_whole(said: object, want: bool) -> None:
     """RT-6.52 step 13: a statement with one malformed part is left out, never repaired."""
     assert app._approvals_field({"approvals": said}) == ({"approvals": said} if want else {})
+
+
+@pytest.mark.parametrize(("asks", "want"), [
+    (["n1:home:1", "n1:my-home_2:20"], True), ([f"n1:{'h' * 64}:{10**17 + n}" for n in range(16)], True),
+    ([f"n1:home:{n}" for n in range(1, 18)], False), (["n1:home:1", "n1:home:1"], False), ([], False), (None, False),
+    ("n1:home:1", False), ({"n1:home:1": 1}, False), (["n1:home:1", 7], False), ([["n1:home:1"]], False), ([{}], False),
+    (["n1:home:0"], False), (["n1:@dm:1"], False), (["n1:Home:1"], False), (["n1:home:1\n"], False), ([" n1:home:1"], False),
+    (["n1:home:1234567890123456789"], False), (["<b>n1:home:1</b>"], False)])
+def test_a_malformed_list_of_asks_costs_only_itself(asks: object, want: bool) -> None:
+    """RT-6.52 step 13: the level and the number beside it protect a page that is behind, so they stay."""
+    level = {"level": "host", "until": 9, "iat": 7}
+    assert app._approvals_field({"approvals": {**level, "asks": asks}}) == {"approvals": {**level, **({"asks": asks} if want else {})}}
 
 
 async def test_an_older_login_service_without_the_route_is_no_outage(secure: Console) -> None:

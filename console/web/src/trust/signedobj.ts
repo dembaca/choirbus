@@ -8,7 +8,7 @@
 // bytes a person signs (`encode`), to refuse what it would never send (`parse`), and to check
 // what it is shown (a MAC, an assertion) before it publishes anything. Three kinds for the
 // person's own key, the follow record (ADR-030, RT-6.54) and `chat-approvals`, which approvals need a
-// signature (ADR-025's amendment of 2026-12-23, #1379; no host acts on it yet): the kinds that invited other
+// signature (ADR-025's amendment of 2026-12-23, #1379): the kinds that invited other
 // persons left with 0.123.0, and with them the code key and its WebAssembly module (Argon2id).
 
 export const V = 1

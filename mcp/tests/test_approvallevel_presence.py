@@ -229,7 +229,7 @@ def test_a_full_card_never_sheds_the_statement(monkeypatch: pytest.MonkeyPatch) 
 
 @pytest.mark.parametrize("tag", ("today", *OLDER_HOSTS, *RENAMED_HOSTS, "v0.130.0", "v0.131.0"))
 def test_every_host_reads_a_presence_that_states_the_level(tag: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An older host reads what it knows and ignores the new key, also with the ask ids that may come later."""
+    """An older host reads what it knows and ignores the new key, also with the ids of the open asks."""
     old: ModuleType = natsbus
     if tag != "today":
         source = tag_source(tag, "natsbus")

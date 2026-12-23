@@ -130,7 +130,9 @@ async def test_with_keys_pinned_the_record_is_the_mandate_and_a_pinned_post_coun
     chat.descriptions |= {HOLDER_NAME: MINE}
     view = lease.CrownView(me=ME_NAME, holder=HOLDER_NAME)
     monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", view))
-    m, why = await mandate.current(chat, NOW)
+    # The real time, not NOW (set at import): the record's iat is taken now, which
+    # in a long run is further past NOW than the clock skew allows (#1484).
+    m, why = await mandate.current(chat)
     assert why == "" and m is not None
     assert (m.source, m.home, m.home_id, m.by, m.post) == (
         "registrar", "agents", WORK, "dembaca", f"registrar-{NOW_MS - 60_000}")
