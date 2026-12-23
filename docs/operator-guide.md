@@ -140,9 +140,15 @@ client and the groups.
    `CB_AUTH_MEMBER_GROUP` must name a real group, not a role: the start says so when the realm
    has no group at its path, and the bridge then adds no group people (`groups_unread`).
    Without the realm client the start warns, the groups still grant at each credential, and the
-   bridge adds nobody through them. A member group too large to read within the bridge's 2 s
-   (about 15000 people at 60 ms a page) is read on in the background for up to 30 s: the
-   first answer says `groups_unread`, the next ones have the people. Leaving a group takes
+   bridge adds nobody through them. The bridge's members request reads a home's groups and the
+   member group within 2 s; a group not read in that time makes the answer carry the direct
+   members only, with `groups_unread`. The read goes on in the background for up to 30 s and
+   fills a cache that holds 60 s: the owner's view of the home's groups, opened again within
+   that minute, has the people (an agent's login reads no group at all: its token's claim
+   grants). The bridge's member sync asks a home only every 15 min, after the cache has expired,
+   so it does not get the people of such a group until the bridge's part of ADR-043, still to
+   come for 0.132.0, asks again soon after a `groups_unread`. The bound today: a member group
+   whose pages read within the 2 s (about 15000 people at 60 ms a page). Leaving a group takes
    effect at the next issue: for an agent after about 19 min, for the open console's reading
    after about 10 to 15 min, on the Manage page after 4.5 min. A group deleted in Keycloak and
    created again with the same path gets the home again: the home names the path, so delete
