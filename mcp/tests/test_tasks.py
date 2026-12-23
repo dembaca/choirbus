@@ -803,7 +803,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1265 (0.131.0): UNSIGNED_HINT, the instructions and SKILL.md: not again where the bridge's link already stands (RT-6.11 step 11).
 # ADR-040 (0.131.0): the tool `join`'s docstring and commands/join.md (call it when the hook offers the dialog).
 # #1313 (0.131.0): commands/me.md, roster.md and status.md point to jq, /choirbus:join and /mcp, no script.
-_MODEL_TEXT_SHA256 = "026cb1754c138e72d690fb9c70b77fcbebab95dd52144fe80ea0ddc1c6f4058d"
+# #1326 (0.132.0): no CB_NATS_HOMES: SKILL.md's contract (a lobby alone is a home), the instructions'
+# over_nats sentence by CB_NATS_URL, NO_REGISTRATION and the sandbox refusal without the list.
+_MODEL_TEXT_SHA256 = "e1e4d9fa5a675ffd882b6f9d64de32606bdfb767d9431e9f119e23b65407c395"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
