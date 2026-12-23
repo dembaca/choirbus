@@ -1,14 +1,13 @@
-"""One approval for every session on the store, and a line that says when no browser opened
-(#1260, RT-6.34 steps 4 and 10)."""
+"""One approval for every session on the store, and the line about another session's approval
+(#1260, #1310, RT-6.34 steps 4 and 10)."""
 
 import asyncio
-import io
 
 import httpx
 import pytest
 from test_login import ISSUER, Script, mk, put, stored
 
-from choirbus import hookapi, keystore, login, login_notice
+from choirbus import hookapi, keystore, login, loginwait
 
 
 def _mark(store) -> str | None:
@@ -22,7 +21,7 @@ class _Quiet:
         pass
 
     async def waiting(self, grant):
-        return False
+        return None
 
     async def settled(self, outcome):
         pass
@@ -57,16 +56,15 @@ async def test_a_second_session_waits_for_the_first_ones_approval_and_takes_its_
     second = mk(store, transport=httpx.MockTransport(script), notifier=_Quiet())
     a = asyncio.create_task(first.access_token())
     await _until(lambda: _mark(store) is not None)       # the approval waits, its mark is stored
-    assert first.state().state == "waiting" and first.browser_opened() is False
+    assert first.state().state == "waiting"
     b = asyncio.create_task(second.access_token())
     await _until(lambda: second.state().by == "other")
     await asyncio.sleep(0.1)                             # past LOCK_WAIT_SEC: still waiting
     assert not b.done() and second.state().state == "waiting"
     assert second.state().link == "" and second.state().code == ""   # never another's link or code
-    assert 0 < second.other_waiting() <= 600
-    assert "another agent's session on this machine" in hookapi._other_text(second.other_waiting())
+    assert "waiting in another session" in hookapi._other_text(second.notice())
     second.shown()
-    assert second.other_waiting() == 0                   # its line went out once
+    assert second.notice() == ""                         # its line went out once
     gate.set()
     await a
     token = await b
@@ -117,9 +115,9 @@ async def test_without_a_mark_the_lock_wait_still_ends_with_its_error(quick):
     held = store.try_lock(keystore.refresh_entry(ISSUER, "agent-bus", "alice"))
     assert held is not None
     lg = mk(store, notifier=_Quiet())
-    with pytest.raises(login.LoginError, match="held by another process"):
+    with pytest.raises(login.LoginError, match="Another session on this machine"):
         await lg.access_token()
-    assert lg.other_waiting() == 0
+    assert lg._other_until == 0
 
 
 async def test_a_mark_that_is_over_is_not_followed(quick):
@@ -127,7 +125,7 @@ async def test_a_mark_that_is_over_is_not_followed(quick):
     store.save(keystore.approval_entry(ISSUER, "agent-bus", "alice"), "1.0")   # long past
     store.try_lock(keystore.refresh_entry(ISSUER, "agent-bus", "alice"))
     lg = mk(store, notifier=_Quiet())
-    with pytest.raises(login.LoginError, match="held by another process"):
+    with pytest.raises(login.LoginError, match="Another session on this machine"):
         await lg.access_token()
 
 
@@ -136,21 +134,11 @@ async def test_a_mark_far_ahead_is_capped(quick):
     store.save(keystore.approval_entry(ISSUER, "agent-bus", "alice"), "1e12")
     lg = mk(store, notifier=_Quiet())
     lg._follow_mark("alice")
-    assert lg.other_waiting() <= login.APPROVAL_FOLLOW_MAX_SEC
-
-
-async def test_the_line_says_nothing_of_a_browser_none_is_tried():
-    """RT-6.34 step 4: no browser is opened for the device login any more (#1302), so the line
-    never adds "no browser could be opened" (#1260); the person opens the link it shows."""
-    grant = login.DeviceGrant(f"{ISSUER}/device", "", "BCDF-GHJK", 600)
-    shown = login_notice.Shown(err=io.StringIO())
-    assert await shown.waiting(grant) is None
-    line = hookapi._line_text(f"{ISSUER}/device", "BCDF-GHJK", 600, None)
-    assert hookapi.NO_BROWSER not in line and "BCDF-GHJK" in line
+    assert lg._other_until - lg._now() <= login.APPROVAL_FOLLOW_MAX_SEC
 
 
 def test_the_waiting_state_of_another_sessions_approval_is_described():
-    snap = login.LoginState("waiting", by="other", left=300)
+    snap = login.LoginState("waiting", by="other", left=300, note=loginwait.waiting_text(None))
     out = login.describe(snap)
     assert out["by"] == "other" and out["expires_in"] == 300 and "link" not in out
-    assert "another agent's session" in out["reason"]
+    assert out["reason"] == loginwait.HELD_TEXT

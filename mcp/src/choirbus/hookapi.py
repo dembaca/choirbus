@@ -1409,9 +1409,9 @@ def login_line() -> str:
         return ""
     line = running.pending_line()
     if line is None:
-        return _other_text(running.other_waiting())
+        return _other_text(running.notice())
     link, code, expires_in = line
-    return _line_text(link, code, expires_in, running.browser_opened())
+    return _line_text(link, code, expires_in)
 
 
 def theft_fields(*, start: bool = False) -> dict[str, Any]:
@@ -1426,30 +1426,19 @@ def theft_fields(*, start: bool = False) -> dict[str, Any]:
     return {"theft": "\n".join(t.line() for t in due), "theft_keys": [t.key for t in due]}
 
 
-def _line_text(link: str, code: str, expires_in: int, opened: bool | None = None) -> str:
+def _line_text(link: str, code: str, expires_in: int) -> str:
     """The one wording of the terminal line (#198), for the turn end and for the
-    start hooks that ask `/v1/login`; it says so when no browser could be opened (#1260: no
-    desktop, or a sandbox such as corral's that refuses it), so the person opens the link."""
+    start hooks that ask `/v1/login`."""
     from . import login as login_mod
 
-    text = (f"Bus login: open {link}, log in and type the code {code} shown here; "
+    return (f"Bus login: open {link}, log in and type the code {code} shown here; "
             f"the code is good for {login_mod.span_text(expires_in)}.")
-    return text + NO_BROWSER if opened is False else text
 
 
-# #1260: appended to the line when the server could not open the desktop's browser.
-NO_BROWSER = " No browser could be opened here: open the link yourself."
-# #1260 (RT-6.34 step 10): this session waits for an approval another session on the same store
-# started; never a link or a code, which only that session holds.
-OTHER_LINE = ("Bus login: another agent's session on this machine waits for your login approval; "
-              "confirm it there with the code that session shows (its window, or /choirbus:join "
-              "in it). This agent takes the same login once it is approved, within {span}.")
-
-
-def _other_text(left: int) -> str:
-    from . import login as login_mod
-
-    return OTHER_LINE.format(span=login_mod.span_text(left)) if left > 0 else ""
+def _other_text(note: str) -> str:
+    """The line about an approval this session does not show itself (#1310): another session's, or
+    that none starts by itself; never a link or a code."""
+    return f"Bus login: {note}" if note else ""
 
 
 async def turn_end(client: ChatPort, query: Mapping[str, str],
@@ -1637,12 +1626,11 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
     extra = {**({"notes": notes} if notes else {}), **theft_fields(start=query.get("start") == "1")}
     if line is None:
         # #1260: another session's approval this one waits for: the line only, no link or code
-        other = _other_text(running.other_waiting()) if running is not None else ""
+        other = _other_text(running.notice()) if running is not None else ""
         return 200, {**({"line": other, "other": True} if other else {}), **extra}
     link, code, expires_in = line
-    opened = running.browser_opened() if running is not None else None
     return 200, {"link": link, "user_code": code, "expires_in": expires_in,
-                 "line": _line_text(link, code, expires_in, opened), **extra}
+                 "line": _line_text(link, code, expires_in), **extra}
 
 
 PROMPT_JOIN = "choirbus: not on the bus \u00b7 type /choirbus:join"
@@ -1734,12 +1722,16 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
     from . import jointool, stats
+    from . import login as login_mod
 
     back = await server.rejoin()  # RT-6.59 step 4: after /choirbus:leave this brings the session back
     start = startstage.current()
+    # #1310: after too many expired approvals only the person's /choirbus:join asks for one
+    running = login_mod.current()
+    why = await running.ask_if_capped() if running is not None else ""
     # ADR-040: the hook hands `/choirbus:join` to the tool `join` and its dialog
     dialog = jointool.offered(stats.client_name() or "")
-    return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {}),
+    return 200, {**_for_the_person(server.login_info(why)), **({"start": start} if start else {}),
                  **({"dialog": True} if dialog else {}), "bus": await _bus_line(server, joining=back)}
 
 

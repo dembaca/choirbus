@@ -1044,11 +1044,8 @@ class WaitingLogin:
     def pending_line(self) -> tuple[str, str, int] | None:
         return None if self.shown_calls else (self.link, self.code, 600)
 
-    def other_waiting(self) -> int:  # #1260: no other session's approval here
-        return 0
-
-    def browser_opened(self) -> bool | None:
-        return None
+    def notice(self) -> str:  # #1310: no other session's approval here
+        return ""
 
     def shown(self) -> None:
         self.shown_calls += 1

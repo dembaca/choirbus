@@ -1894,8 +1894,8 @@ def _login_wait_reason() -> str:
     while a ?owner= join waits for the client's name, that; with none running, the login stage's
     reason (login.start's refusal), else that no login runs. Never "waiting for the NATS login"
     with no login to wait for."""
-    if login.current() is not None:
-        return LOGIN_WAIT_REASON
+    if (running := login.current()) is not None:
+        return running.state().note or LOGIN_WAIT_REASON  # #1310: another session's approval, or none
     if _awaits_name():
         return NAME_WAIT_WHY  # also the stage's text, once SETTLE_SEC passed
     stage = next((e for e in startstage.current() if e["stage"] == "login"), None)

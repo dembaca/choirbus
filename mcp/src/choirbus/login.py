@@ -60,7 +60,7 @@ from urllib.parse import SplitResult, unquote_plus, urlsplit
 import httpx
 import nkeys
 
-from . import keystore, owners, session_file, startstage
+from . import keystore, loginwait, owners, session_file, startstage
 from .config import env
 from .sandbox import corral_sandbox
 
@@ -150,6 +150,10 @@ APPROVAL_FOLLOW_SLACK_SEC = 30.0
 APPROVAL_FOLLOW_MAX_SEC = 900.0
 # How often the waiting process reads the approval mark again (a keychain read is a subprocess).
 APPROVAL_MARK_READ_SEC = 3.0
+# #1310: how often a waiting session reads the store for a login another session fetched.
+STORE_READ_SEC = 60.0
+# #1310: how long `/choirbus:join`'s own request for an approval waits for it to show its code.
+ASK_SHOW_SEC = 1.5
 # The route's whole answer: the lock wait above plus the store's own calls (the key, the stored
 # login, the removals; a keychain answers each through a subprocess). Past it the person gets
 # ROTATE_SLOW and the work goes on in this server, its end in the log.
@@ -224,6 +228,14 @@ class NotifyError(LoginError):
 
 class CoolingDown(LoginError):
     """No new approval yet: the cooldown runs (RT-6.34 step 10)."""
+
+
+class HeldElsewhere(LoginError):
+    """Another process of this store holds the login's lock: its message is the person's (#1310)."""
+
+
+class ApprovalCapped(LoginError):
+    """Too many approvals expired unanswered: none starts by itself (#1310)."""
 
 
 class _Unreachable(LoginError):
@@ -416,9 +428,8 @@ class Notifier(Protocol):
         """At the start of the login: settle an ask an earlier session left open."""
         ...
 
-    async def waiting(self, grant: DeviceGrant) -> bool | None:
-        """The approval link and code to the human, at this machine. Raises NotifyError.
-        Whether a browser opened for it (#1260), None when the notifier cannot say."""
+    async def waiting(self, grant: DeviceGrant) -> None:
+        """Tell the human about a waiting approval."""
         ...
 
     async def settled(self, outcome: str) -> None:
@@ -439,7 +450,7 @@ class LoginState:
     `by` is "link": the device link at this machine (the DM that once made it "approval" is gone, 0.118.0);
     `left` its seconds, `link` and `code` only when they pass `pending_line`'s
     check), `cooling` (no approval before `again_in` s; `why` one of COOLDOWN_WHY, `declines` in a
-    row), `error` (the last failure), `starting` (a request is under way, or none ended yet) or
+    row), `error` (the last failure, or nothing under way), `starting` (a request is under way, or none ended yet) or
     `none` (no login in this session, `describe(None)`). `error` is the exception behind a
     cooldown or an error, for the caller's cause rule (`server._cause_text`), never shown raw."""
     state: str
@@ -454,6 +465,7 @@ class LoginState:
     # `token`: who the token's person is, its `preferred_username` as checked (#772: the "logged in
     # as" line of /choirbus:join, for the person's terminal through the hook API)
     user: str = ""
+    note: str = ""  # #1310: the whole reason, in place of the state's own
 
 
 @dataclass(frozen=True)
@@ -550,13 +562,18 @@ class Login:
         self._pending_until = 0.0
         self._pending_by = ""  # "link": how the human was told (RT-6.34 step 9)
         self._shown = False
-        # #1260: whether the desktop's browser opened for the waiting grant (None: not known yet,
-        # or a notifier that does not say); the terminal line says so when it did not.
-        self._browser: bool | None = None
         # #1260: another process's approval this one waits for (its end on the `now` clock; 0:
-        # none), and whether the line about it went out (`shown`).
+        # none) and who holds it (#1310); `_told` is the last such line the terminal got.
         self._other_until = 0.0
-        self._other_shown = False
+        self._other_who: loginwait.Who | None = None
+        self._told = ""
+        # #1310: too many approvals expired; the person asked for one; a token request ended.
+        self._capped = False
+        self._asked = False
+        self._ended = False
+        self._seed_mark: loginwait.SeedMark | None = None
+        self._read_at = 0.0  # when a waiting approval next looks for a stored login
+        self._watch: asyncio.Task[None] | None = None
         # RT-6.34 step 9: what the last token request ended in, for `state()`.
         self._ok = False
         self._user = ""  # the last accepted token's preferred_username (#772)
@@ -616,7 +633,9 @@ class Login:
         seed stays here."""
         with self._nkey_guard:  # one key, whichever thread asks first
             if self._nkey is None:
-                self._nkey = nkeys.from_seed(self._device_seed().encode("ascii"))
+                seed = self._device_seed()
+                self._seed_mark = loginwait.SeedMark(self._nkey_store, self._seed_entry(), seed)
+                self._nkey = nkeys.from_seed(seed.encode("ascii"))
         kp = self._nkey
 
         def sign(nonce: bytes) -> bytes:
@@ -635,12 +654,15 @@ class Login:
         try:
             token = await self._access_token()
         except CoolingDown:
+            if isinstance(self._last_error, HeldElsewhere):  # no one holds it any more
+                self._last_error = None
             raise
         except Exception as exc:
             self._ok, self._last_error = False, exc
             raise
         finally:
             self._busy -= 1
+            self._ended = True
         self._ok, self._last_error = True, None
         return token
 
@@ -685,6 +707,7 @@ class Login:
         # store is empty now, and an approval would bind a new login to the old key.
         if (token := await self._kept_or_handed(human)) is not None:
             return token
+        await self._refuse_rotated_key()
         # The mark on the host, whoever left it: a cooldown another process set
         # while this one was running counts too, so it is read before every
         # decision to start an approval, not once per object (measured in the
@@ -693,6 +716,7 @@ class Login:
         await self._io(self._load_cooldown, human)
         if (token := await self._from_stored(human)) is not None:
             return token
+        await self._refuse_while_capped(human)
         self._refuse_while_cooling()
         try:
             await self._approve(human)
@@ -714,10 +738,36 @@ class Login:
             await self._io(self._clear_cooldown, human)
             return self._tokens.access
         except _InvalidGrant:
-            log.info("login: the refresh token is no longer valid, asking for a new approval")
+            log.info("login: the refresh token is no longer valid, dropped")
             # Only the refused one: a dialog's sign-in may be stored by now (#1365).
             await self._io(self._drop_refresh, human, refresh)
             return None
+
+    async def _refuse_rotated_key(self) -> None:
+        """A key another session rotated since this one loaded it takes no stored login and asks
+        for no new one: either would bind a new login to the old key (#1310, RT-6.34 step 10)."""
+        if await self._key_rotated():
+            raise LoginError(ROTATED_RESTART)
+
+    async def _key_rotated(self) -> bool:
+        return self._seed_mark is not None and await self._io(self._seed_mark.rotated)
+
+    async def _refuse_while_capped(self, human: str) -> None:
+        """ApprovalCapped once too many approvals expired, unless the person asked for this one."""
+        asked, self._asked = self._asked, False
+        self._capped = await self._io(self._expired, human) >= loginwait.EXPIRED_MAX
+        if self._capped and not asked:
+            raise ApprovalCapped(loginwait.CAPPED_TEXT)
+
+    def _expired(self, human: str) -> int:
+        return loginwait.expired(self._store, self._store_name(keystore.tries_entry, human))
+
+    def _count_expired(self, human: str) -> None:
+        count = loginwait.count_expired(self._store, self._store_name(keystore.tries_entry, human))
+        self._capped = count >= loginwait.EXPIRED_MAX
+
+    def _store_name(self, name: Callable[[str, str, str], str], human: str) -> str:
+        return name(self.settings.issuer, self.settings.client_id, human)
 
     def _refuse_while_cooling(self) -> None:
         """CoolingDown while the host's cooldown runs."""
@@ -831,10 +881,9 @@ class Login:
             return
         # Never refresh or approve without the lock: two processes would ask twice,
         # and the later refresh would drop the other's token (#427).
-        raise LoginError(
-            f"the store's lock for {entry} is held by another process of this user "
-            f"after {wait:g} s (an approval waiting for the device, or a "
-            f"server that did not end); the login stops, the next reconnect tries again")
+        log.warning("login: the store's lock for %s is held by another process of this user after "
+                    "%g s; the login stops, the next reconnect tries again", entry, wait)
+        raise HeldElsewhere(loginwait.HELD_TEXT)
 
     @staticmethod
     async def _io(fn: Callable[..., _T], *args: Any) -> _T:
@@ -981,7 +1030,6 @@ class Login:
             user_code=code,
             expires_in=_int(body.get("expires_in"), 600))
         self._pending, self._shown, self._pending_by = grant, False, "link"
-        self._browser = None
         self._pending_until = self._now() + grant.expires_in
         interval = max(1, _int(body.get("interval"), DEFAULT_INTERVAL_SEC))
         deadline = self._now() + grant.expires_in
@@ -989,10 +1037,10 @@ class Login:
         try:
             # #1260: the other sessions on this store wait for this approval instead of giving
             # up; inside the try, so the finally removes the mark whatever ends the approval
-            await self._io(self._mark_approval, human, grant.expires_in)
+            who = await self._io(self._mark_approval, human, grant.expires_in)
+            self._tell_when_listed(human, who)
             try:
-                opened = await self._notifier.waiting(grant)
-                self._browser = opened if isinstance(opened, bool) else None
+                await self._notifier.waiting(grant)
             except NotifyError:
                 raise
             except Exception as exc:  # noqa: BLE001 - nothing was delivered: fail closed
@@ -1004,6 +1052,7 @@ class Login:
             raise
         except ApprovalExpired as exc:
             outcome = "expired"
+            await self._io(self._count_expired, human)
             await self._io(self._cool_down, "expired", human, "", exc)
             raise
         except WrongHuman as exc:
@@ -1012,7 +1061,6 @@ class Login:
             raise
         finally:
             self._pending, self._pending_until, self._pending_by = None, 0.0, ""
-            self._browser = None
             await self._io(self._clear_approval, human)
             await self._settle(outcome)
 
@@ -1023,10 +1071,9 @@ class Login:
 
     def shown(self) -> None:
         """The line went out (a hook's notice or a plugin's): never a second one. Also the line
-        about another process's approval (#1260), which this process waits for."""
+        about another session's approval, or that none starts by itself (`notice`)."""
         self._shown = True
-        if self._other_until:
-            self._other_shown = True
+        self._told = self._line_note()
 
     def pending_line(self) -> tuple[str, str, int] | None:
         """The waiting approval as (link, code, seconds left) for a terminal (#198),
@@ -1135,14 +1182,15 @@ class Login:
         self._cooldown_why = ""
         self._cooldown_cause = ""
         self._cooldown_exc = None
+        self._capped, self._told = False, ""
         self._declines = 0  # an approval (or a refresh that works) ends the declines in a row
         self._mark_seen = 0.0
         self._mark_until = 0.0
         if not human:
             return
         try:
-            self._store.delete(keystore.cooldown_entry(
-                self.settings.issuer, self.settings.client_id, human))
+            self._store.delete(self._store_name(keystore.cooldown_entry, human))
+            self._store.delete(self._store_name(keystore.tries_entry, human))
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login cooldown not cleared: %s", type(exc).__name__)
 
@@ -1150,17 +1198,35 @@ class Login:
     def _approval_name(self, human: str) -> str:
         return keystore.approval_entry(self.settings.issuer, self.settings.client_id, human)
 
-    def _mark_approval(self, human: str, span: int) -> None:
+    def _mark_approval(self, human: str, span: int) -> loginwait.Who:
         """While this process's device approval waits (it holds the entry's lock), the store
-        says until when: a wall-clock deadline only, never the link or the code."""
+        says until when (`wait_`, a bare wall-clock deadline) and who waits (`who_`, #1310):
+        never the link or the code."""
+        who = loginwait.here(self._wall() + span)
         try:
-            self._store.save(self._approval_name(human), f"{self._wall() + span}")
+            self._store.save(self._approval_name(human), f"{who.until}")
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login: the approval mark was not stored (%s)", type(exc).__name__)
+        loginwait.save_who(self._store, self._store_name(keystore.who_entry, human), who)
+        return who
+
+    def _tell_when_listed(self, human: str, who: loginwait.Who) -> None:
+        """The console's row accepted (pendingpost.Announced): the other sessions may name it."""
+        on_listed = getattr(self._notifier, "on_listed", None)
+        if on_listed is None:
+            return
+        entry = self._store_name(keystore.who_entry, human)
+
+        async def listed() -> None:
+            if self._pending is not None:
+                await self._io(loginwait.mark_listed, self._store, entry, who)
+
+        on_listed(listed)
 
     def _clear_approval(self, human: str) -> None:
         try:
             self._store.delete(self._approval_name(human))
+            self._store.delete(self._store_name(keystore.who_entry, human))
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login: the approval mark was not removed (%s)", type(exc).__name__)
 
@@ -1180,7 +1246,7 @@ class Login:
         """Another process's approval mark, read while its holder has the lock: the monotonic
         deadline to wait for (its end plus APPROVAL_FOLLOW_SLACK_SEC, capped), 0.0 when none
         waits, the mark is over or cannot be read. Sets what `state()` and the terminal line
-        say about it; a new wait shows its line again."""
+        say about it, with its holder where `who_` names the same end (#1310)."""
         try:
             raw = self._store.load(self._approval_name(human))
             until = float(raw) if raw else 0.0
@@ -1190,21 +1256,58 @@ class Login:
         if left <= 0:
             self._other_until = 0.0
             return 0.0
-        if self._other_until <= 0:
-            self._other_shown = False
+        self._other_who = loginwait.load_who(self._store, self._store_name(keystore.who_entry, human),
+                                             until, self._wall() + APPROVAL_FOLLOW_MAX_SEC)
         self._other_until = self._now() + left
         return time.monotonic() + left + APPROVAL_FOLLOW_SLACK_SEC
 
-    def other_waiting(self) -> int:
-        """Seconds left of another process's approval this one waits for, for the terminal's
-        line (#1260); 0 when none waits or its line went out (`shown`)."""
-        left = int(self._other_until - self._now()) if self._other_until else 0
-        return 0 if self._other_shown or left <= 0 else left
+    def notice(self) -> str:
+        """The terminal's line about an approval this process does not show itself (#1310):
+        another session's, a holder that says nothing, or too many expired; '' when there is
+        none or it went out (`shown`)."""
+        note = self._line_note()
+        return "" if note in (self._told, loginwait.IDLE_TEXT) else note
 
-    def browser_opened(self) -> bool | None:
-        """Whether the desktop's browser opened for the waiting grant (#1260): False where it
-        could not (no desktop, or a sandbox that refuses it), None while not known."""
-        return self._browser if self._pending is not None else None
+    def _line_note(self) -> str:
+        """`state()`'s note as the terminal shows it: without a cooldown's running seconds, which
+        would make it a new line at every turn."""
+        snap = self.state()
+        return loginwait.CAPPED_TEXT if snap.state == "cooling" and snap.note else snap.note
+
+    # --- a login another session fetched (#1310) ---
+    async def watch_store(self) -> None:
+        """While this session has no token and asks for none, read the store now and then."""
+        while True:
+            await asyncio.sleep(STORE_READ_SEC)
+            try:
+                await self.pick_up()
+            except LoginError as exc:
+                log.info("login: the stored login was not taken (%s)", exc)
+            except Exception as exc:  # noqa: BLE001 - the next read tries again
+                log.warning("login: the stored login was not taken (%s)", type(exc).__name__)
+
+    def watch(self) -> None:
+        self._watch = asyncio.create_task(self.watch_store())
+
+    async def pick_up(self) -> None:
+        """A login stored since this session's last attempt: refreshed under the entry's lock.
+        Never an approval, and no request to Keycloak while the store holds none."""
+        if self._ok or self._busy or self._kept is not None:
+            return
+        human = self._human().strip()
+        if not human or not await self._io(self._stored_refresh, human):
+            return
+        async with self._lock, self._file_lock(self._entry(human), ROTATE_LOCK_WAIT_SEC):
+            if await self._adopt_stored(human):
+                await self._io(self._clear_cooldown, human)
+                self._ok, self._last_error = True, None
+                log.warning("login: ready")
+
+    async def _adopt_stored(self, human: str) -> bool:
+        """Whether a login in the store was taken, under the entry's lock. Not after a rotate."""
+        if self._kept is not None or await self._key_rotated():
+            return False
+        return await self._from_stored(human) is not None
 
     async def _settle(self, outcome: str) -> None:
         if self._notifier is None:
@@ -1217,10 +1320,10 @@ class Login:
     async def _poll(self, token_url: str, device_code: str, interval: int, deadline: float,
                     human: str) -> str:
         delay = interval
+        self._read_at = self._now() + STORE_READ_SEC
         while True:
             await self._nap(delay)
-            if self._handoff is not None:  # ADR-040: the dialog's sign-in ends this approval
-                await self._take_handoff(human)
+            if await self._signed_in_elsewhere(human):
                 return "approved"
             if self._now() > deadline:
                 raise ApprovalExpired("the device code expired")
@@ -1248,6 +1351,24 @@ class Login:
                 delay = interval
             elif code != "authorization_pending":
                 _poll_failed(code, body, resp)
+
+    async def _signed_in_elsewhere(self, human: str) -> bool:
+        """A login that ends the waiting approval: the dialog's sign-in (ADR-040), else, read
+        every STORE_READ_SEC, one another session stored (#1310); a failure of the latter leaves
+        the approval waiting."""
+        if self._handoff is not None:
+            await self._take_handoff(human)
+            return True
+        if self._now() < self._read_at:
+            return False
+        self._read_at = self._now() + STORE_READ_SEC
+        try:
+            return await self._adopt_stored(human)
+        except WrongHuman:
+            raise
+        except LoginError as exc:
+            log.info("login: the stored login was not taken (%s)", exc)
+            return False
 
     async def _refresh(self, refresh_token: str, human: str) -> None:
         endpoints = await self._discover()
@@ -1467,7 +1588,8 @@ class Login:
             return LoginState("waiting", by=self._pending_by or "link",
                               left=int(self._pending_until - now), link=link, code=code)
         if self._other_until > now:
-            return LoginState("waiting", by="other", left=int(self._other_until - now))
+            return LoginState("waiting", by="other", left=int(self._other_until - now),
+                              note=loginwait.waiting_text(self._other_who))
         return None
 
     def state(self) -> LoginState:
@@ -1477,16 +1599,26 @@ class Login:
         now = self._now()
         if (waiting := self._waiting_state(now)) is not None:
             return waiting
-        wait = self._cooldown_until - now
-        if wait > 0:
-            return LoginState("cooling", why=self._cooldown_why or "failed", again_in=int(wait) + 1,
-                              declines=self._declines, error=self._cooldown_exc)
+        if (wait := self._cooldown_until - now) > 0:
+            seconds = int(wait) + 1
+            return LoginState("cooling", why=self._cooldown_why or "failed", again_in=seconds,
+                              declines=self._declines, error=self._cooldown_exc,
+                              note=loginwait.capped_cooling(seconds) if self._capped else "")
         if self._busy:
             return LoginState("starting")
         if self._ok:
             return LoginState("token", user=self._user)
+        return self._ended_state()
+
+    def _ended_state(self) -> LoginState:
+        """`state()` with nothing under way and no token: never "under way" once a request ended."""
+        if self._capped:
+            return LoginState("error", error=self._last_error, note=loginwait.CAPPED_TEXT)
         if self._last_error is not None:
-            return LoginState("error", error=self._last_error)
+            held = isinstance(self._last_error, HeldElsewhere)
+            return LoginState("error", error=self._last_error, note=loginwait.HELD_TEXT if held else "")
+        if self._ended:
+            return LoginState("error", note=loginwait.IDLE_TEXT)
         return LoginState("starting")
 
     def again(self) -> str:
@@ -1502,15 +1634,31 @@ class Login:
         if len(self._again_at) >= AGAIN_MAX:
             return AGAIN_CAP_REASON
         self._again_at.append(now)
+        self._asked = True  # the person's: not held back by the expired approvals (#1310)
         self._busy += 1  # "starting" from now on, not only once the task runs
 
         async def attempt() -> None:
             try:
                 await self._attempt()
             finally:
+                self._asked = False  # spent, also when the attempt ended before the cap's check
                 self._busy -= 1
 
         self._again_task = asyncio.create_task(attempt())
+        return ""
+
+    async def ask_if_capped(self) -> str:
+        """`/choirbus:join` while no approval starts by itself (#1310): the person asked, so one
+        starts (`again`), and the answer waits a moment for its code. `again`'s result."""
+        human = self._human().strip()
+        if self._ok or not human or await self._io(self._expired, human) < loginwait.EXPIRED_MAX:
+            return ""
+        self._capped = True
+        if why := self.again():
+            return why
+        until = time.monotonic() + ASK_SHOW_SEC
+        while self._busy and self._pending is None and time.monotonic() < until:
+            await asyncio.sleep(0.05)
         return ""
 
     async def rotate(self) -> str:
@@ -1608,7 +1756,11 @@ class Login:
         return failed
 
     def cancel(self) -> None:
-        """The server stops: a request `again` started ends with it, and so do a rotation's tasks."""
+        """The server stops: a request `again` started ends with it, so do the store's watch and a
+        rotation's tasks."""
+        if self._watch is not None:
+            self._watch.cancel()
+            self._watch = None
         if self._again_task is not None:
             self._again_task.cancel()
             self._again_task = None
@@ -1940,9 +2092,6 @@ _REASONS = {
 }
 _WAITING = {
     "link": "waiting for the device login: the link and the code are at this machine",
-    # #1260: another agent's session on the same store started it; this one takes its login
-    "other": ("waiting for the device login another agent's session on this machine started: "
-              "confirm it with the code that session shows; this agent then takes the same login"),
 }
 
 
@@ -1962,7 +2111,7 @@ def describe(snap: LoginState | None, cause_text: Callable[[BaseException], str]
     when given, replaces the state's own (AGAIN_CAP_REASON)."""
     if snap is None:
         return {"state": "none", "reason": reason or NONE_REASON}
-    out: dict[str, Any] = {"state": snap.state, "reason": reason or _reason(snap, cause_text)}
+    out: dict[str, Any] = {"state": snap.state, "reason": reason or _noted_reason(snap, cause_text)}
     if snap.state == "waiting":
         out["by"] = snap.by
         if snap.link and snap.code:
@@ -1971,6 +2120,10 @@ def describe(snap: LoginState | None, cause_text: Callable[[BaseException], str]
     if snap.again_in:
         out["again_in"] = snap.again_in
     return out
+
+
+def _noted_reason(snap: LoginState, cause_text: Callable[[BaseException], str] | None) -> str:
+    return snap.note or _reason(snap, cause_text)
 
 
 def _reason(snap: LoginState, cause_text: Callable[[BaseException], str] | None) -> str:
@@ -2006,9 +2159,9 @@ class Running(Protocol):
 
     def pending_line(self) -> tuple[str, str, int] | None: ...
 
-    def other_waiting(self) -> int: ...
+    def notice(self) -> str: ...
 
-    def browser_opened(self) -> bool | None: ...
+    async def ask_if_capped(self) -> str: ...
 
     def shown(self) -> None: ...
 
@@ -2063,6 +2216,7 @@ def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[
     # under corral the host's state directory is not reachable.
     _current = Login(settings, store=default_store(), notifier=notifier, migrate=not corral_sandbox())
     _task = asyncio.create_task(_current.run())
+    _current.watch()
     return _task
 
 

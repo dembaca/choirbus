@@ -56,7 +56,7 @@ _no_route: set[str] = set()
 Post = Callable[[str, dict[str, Any]], Awaitable[tuple[int, dict[str, Any], float]]]
 
 
-def _text(value: str) -> str:
+def clean(value: str) -> str:
     """A host or project name as the console takes it: printable, at most 64 characters."""
     cleaned = "".join(ch for ch in value if ch.isprintable()).strip()[:64]
     return cleaned or "?"
@@ -78,8 +78,8 @@ def body(who: Waiting) -> dict[str, Any] | None:
     owner, home = who.owner.strip().lower(), who.home.strip().lstrip("~").lower()
     if not _OWNER.fullmatch(owner) or not _HOME.fullmatch(home):
         return None
-    return {"v": 1, "owner": owner, "home": home, "host": _text(who.host or socket.gethostname().split(".")[0]),
-            "project": _text(who.project), "harness": who.harness if who.harness in HARNESSES else "other"}
+    return {"v": 1, "owner": owner, "home": home, "host": clean(who.host or socket.gethostname().split(".")[0]),
+            "project": clean(who.project), "harness": who.harness if who.harness in HARNESSES else "other"}
 
 
 def _post_sync(url: str, payload: dict[str, Any], environ: Mapping[str, str]) -> tuple[int, dict[str, Any], float]:
@@ -110,7 +110,9 @@ class Announcer:
     then ends it, best effort."""
 
     def __init__(self, console: str, create: dict[str, Any], post: Post,
-                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                 accepted: Callable[[], Awaitable[None]] | None = None) -> None:
+        self._accepted = accepted
         self._console = console.rstrip("/")
         self._url = self._console + PATH
         self._create = create
@@ -131,6 +133,8 @@ class Announcer:
 
     async def _announce(self) -> None:
         renew = await self._open()
+        if renew and self._accepted is not None:
+            await self._accepted()
         while renew:
             await self._sleep(renew)
             try:
@@ -234,12 +238,17 @@ class Announced:
         self._environ = environ
         self._post = post or poster(environ)
         self._task: asyncio.Task[None] | None = None
+        self._accepted: Callable[[], Awaitable[None]] | None = None
+
+    def on_listed(self, accepted: Callable[[], Awaitable[None]]) -> None:
+        """Called once the console accepts the next approval's row (#1310)."""
+        self._accepted = accepted
 
     async def start(self) -> None:
         await self._inner.start()
 
-    async def waiting(self, grant: Any) -> bool | None:
-        shown: bool | None = await self._inner.waiting(grant)
+    async def waiting(self, grant: Any) -> None:
+        await self._inner.waiting(grant)
         if self._task is None or self._task.done():
             try:
                 made = create_body(self._environ)
@@ -247,8 +256,8 @@ class Announced:
                 log.info("join pending: no body (%s)", type(exc).__name__)
                 made = None
             if made:
-                self._task = asyncio.create_task(Announcer(made[0], made[1], self._post).run())
-        return shown
+                self._task = asyncio.create_task(Announcer(made[0], made[1], self._post,
+                                                          accepted=self._accepted).run())
 
     async def _stop(self) -> None:
         """Cancel the announcement: its end is sent in the background, the login goes on at once."""

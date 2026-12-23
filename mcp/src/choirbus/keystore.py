@@ -273,6 +273,17 @@ def approval_entry(issuer: str, client_id: str, human: str) -> str:
     return "wait_" + refresh_entry(issuer, client_id, human)[len("refresh_"):]
 
 
+def who_entry(issuer: str, client_id: str, human: str) -> str:
+    """Beside `wait_` (#1310): which session holds the approval (project, harness, its end), never
+    a link, a code or a session id."""
+    return "who_" + refresh_entry(issuer, client_id, human)[len("refresh_"):]
+
+
+def tries_entry(issuer: str, client_id: str, human: str) -> str:
+    """How many of one person's approvals expired unanswered since the last login (#1310)."""
+    return "tries_" + refresh_entry(issuer, client_id, human)[len("refresh_"):]
+
+
 class KeyStoreError(Exception):
     """A stored value that must not be read or written; the message names the
     entry and the reason, never a value."""

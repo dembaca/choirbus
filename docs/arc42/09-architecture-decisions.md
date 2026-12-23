@@ -8685,6 +8685,15 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      `/choirbus:join` again, or `/mcp`'s reconnect, and after a declined dialog only
      `/choirbus:join`, which shows the device login's link and code.
 
+9. **Amendment 2026-12-23 (#1310): a login that waits elsewhere, and a cap.** The holder of a
+   device approval names itself in the store (`who_`: end, project, harness; no link, code or
+   session id), so another session says who waits instead of naming a lock; after 3 expired
+   approvals on a store none starts by itself and only `/choirbus:join` requests one; a waiting
+   session takes a login it finds in the store; a session whose host key another one rotated takes
+   none ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) step 10). The login service,
+   its theft guard and the console's route are unchanged, and the test rig's stand-in login
+   follows the protocol.
+
 **Alternatives:**
 
 - **A credential of the bus's own, approved with a passkey** (this ADR's first draft): left out by
