@@ -159,13 +159,21 @@ func scrub(err error) error {
 
 // status asks GET <admin base>/users/<sub> and returns the status code.
 func (c *Client) status(ctx context.Context, sub string) (int, error) {
-	code, _, err := c.get(ctx, "/users/"+url.PathEscape(sub), "realm user")
+	code, _, err := c.get(ctx, adminRead{path: "/users/" + url.PathEscape(sub), what: "realm user"})
 	return code, err
 }
 
+// adminRead is one GET of the admin API: the path below the admin base, and what names the read
+// in an error.
+type adminRead struct {
+	path string
+	what string
+}
+
 // get asks GET <admin base><path> with the service account's token and returns the status code and
-// the body (at most maxBody). what names the read in an error; an error never holds a header.
-func (c *Client) get(ctx context.Context, path, what string) (int, []byte, error) {
+// the body (at most maxBody). An error never holds a header.
+func (c *Client) get(ctx context.Context, r adminRead) (int, []byte, error) {
+	path, what := r.path, r.what
 	tok, err := c.accessToken(ctx)
 	if err != nil {
 		return 0, nil, err

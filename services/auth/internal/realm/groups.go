@@ -28,7 +28,7 @@ func (c *Client) GroupMembers(ctx context.Context, path string) ([]string, error
 		return nil, err
 	}
 	q := "?briefRepresentation=true&first=0&max=" + strconv.Itoa(homegroups.MaxGroupMembers+1)
-	code, body, err := c.get(ctx, "/groups/"+url.PathEscape(id)+"/members"+q, "realm group members")
+	code, body, err := c.get(ctx, adminRead{path: "/groups/" + url.PathEscape(id) + "/members" + q, what: "realm group members"})
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func (c *Client) groupID(ctx context.Context, path string) (string, error) {
 	for i, s := range segs {
 		segs[i] = url.PathEscape(s)
 	}
-	code, body, err := c.get(ctx, "/group-by-path/"+strings.Join(segs, "/"), "realm group")
+	code, body, err := c.get(ctx, adminRead{path: "/group-by-path/" + strings.Join(segs, "/"), what: "realm group"})
 	switch {
 	case err != nil:
 		return "", err

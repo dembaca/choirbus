@@ -905,7 +905,10 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 		if err != nil || !ok || want.Anchor == "" {
 			t.Fatalf("carol's identity: %+v %v %v", want, ok, err)
 		}
-		if len(m) != 5 || m["direct"] != true || m["owner"] != "sub-carol" || m["owner_anchor"] != want.Anchor {
+		if m["direct"] != true {
+			t.Fatalf("a member row that is no direct one: %v", m)
+		}
+		if len(m) != 5 || m["owner"] != "sub-carol" || m["owner_anchor"] != want.Anchor {
 			t.Fatalf("a member row carries more, another owner or another anchor: %v", m)
 		}
 		states[m["name"].(string)], _ = m["state"].(string)
