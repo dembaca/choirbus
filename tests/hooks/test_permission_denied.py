@@ -7,7 +7,7 @@ import json
 import time
 
 import pytest
-from conftest import ME
+from hook_rig import ME
 
 from choirbus import asks, denials
 

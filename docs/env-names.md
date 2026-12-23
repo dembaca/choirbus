@@ -152,7 +152,7 @@ An environment name may hold any character but `=`, so only names of the form
 `[A-Z0-9_]{1,64}` are shown, and at most ten of them (`config.UNKNOWN_CAP`); the odd names
 and those over the cap are counted in a last line, `and 3 more unknown CB_ settings`
 (#269), so a host with many foreign `CB_` variables does not get a long line.
-`tests/hooks/test_env_names.py` pins that every name this page lists is known to it.
+`tests/hooks/test_env_names_hooks.py` pins that every name this page lists is known to it.
 
 ### After the fallbacks go: refuse, never ignore
 
@@ -829,7 +829,7 @@ the tests read the `CB_` names alone, `CB_NATS_SERVER` too.
 | `MM_NATS_SERVER` | `CB_NATS_SERVER` | no | `mcp/tests/test_natsbus.py`, `mcp/tests/test_nats_port.py`, `console/server/tests/test_nats_live.py` | set in `checks.yml` |
 | `MM_TEST_NATS` | `CB_TEST_NATS` | no | the same tests (`live_nats` in `mcp/tests/test_natsbus.py`), `console/server/tests/test_metrics_live.py` | the new name set in `checks.yml`; the old one was read until 0.112.0 |
 | `MM_TEST_KEYCLOAK` | `CB_TEST_KEYCLOAK` | no | `mcp/tests/test_login_keycloak.py`, `services/auth/internal/realm/keycloak_test.go` | set in `keycloak.yml`; the Go test runs by hand (`CB_TEST_KEYCLOAK=1 go test ./internal/realm -run Keycloak`) |
-| `MM_TEST_FD_TOKEN` | `CB_MM_TEST_FD_TOKEN` | yes | `tests/hooks/conftest.py` | a test's own hand-off of the bot token |
+| `MM_TEST_FD_TOKEN` | `CB_MM_TEST_FD_TOKEN` | yes | `tests/hooks/hook_rig.py` | a test's own hand-off of the bot token |
 | `BUS_TESTRIG_PYTHON` | `CB_TESTRIG_PYTHON` | no | `testrig/src/bus_testrig/bus.py` | |
 | `BUS_TESTRIG_REQUIRE_BUS` | `CB_TESTRIG_REQUIRE_BUS` | no | `testrig/tests/conftest.py`, `testrig/tests/test_bus_process.py` | set in `testrig.yml` |
 

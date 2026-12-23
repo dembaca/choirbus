@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from conftest import CHANNEL, IN_PROJECT, ME, PROJECT, ROOT, TEAM, hook_api, presence_of
+from hook_rig import CHANNEL, IN_PROJECT, ME, PROJECT, ROOT, TEAM, hook_api, presence_of
 from choirbus import hookapi, login as login_mod
 
 STOP = "hooks/stop-inbox-check.sh"

@@ -240,8 +240,7 @@ No CI job runs it: it is part of "Before you push" and of the reviewer's read.
 python3 scripts/arc42-lint/arc42-lint.py docs/arc42 --strict
 python3 scripts/doc-check.py --base origin/dev   # origin/<the branch the PR targets>: main for a hotfix
 uv run --no-project --with lizard==1.26.1 scripts/complexity.py --base origin/dev   # the complexity ratchet: the same base
-uv run --directory mcp pytest -q
-uv run --directory mcp pytest -q ../tests/hooks
+uv run --directory mcp pytest -q tests ../tests/hooks   # both suites in one run
 git ls-files -z '*.sh' '*.sh.example' | xargs -0 shellcheck -S warning
 uvx ruff@0.17.2 check
 uv run --directory mcp mypy

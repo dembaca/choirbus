@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from conftest import ROOT
+from hook_rig import ROOT
 
 LIB = ROOT / "cli" / "choirbus-lib.sh"
 NATS = "agent-" + "a2" * 13  # the name before #276 dropped the prefix: no state key any more

@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from conftest import ROOT
+from hook_rig import ROOT
 from test_state_key_shell import NATS25, _fake_api, _key_env, _lib
 
 STATUSLINE = ROOT / "cli" / "choirbus-statusline.sh"
