@@ -253,9 +253,9 @@ function AddHere({ home, onAddAgent }: { home: MemberHome; onAddAgent?: (home: s
   return <RowButton tip="Add agent" label={`Add agent to ${home.name}`} onClick={() => { onAddAgent(home.name) }}><BotIcon /></RowButton>
 }
 
-/** What the page puts into a row beside the follow: nothing for a retired home, where no agent runs any more. */
 const NO_PARTS: MemberParts = { cell: <div className="home-row__cell" />, select: null, edit: () => {} }
 
+/** What the page puts into a row beside the follow: nothing for a retired home, where no agent runs any more. */
 function liveParts(home: MemberHome, approvals?: (home: string) => MemberParts): MemberParts {
   return (home.state === "retired" ? undefined : approvals?.(home.name)) ?? NO_PARTS
 }

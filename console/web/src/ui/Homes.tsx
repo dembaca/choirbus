@@ -192,7 +192,7 @@ function TasksSelect({ h, value, homes, onPick }: { h: string; value: string; ho
   const unlisted = value !== "" && !homes.own.includes(value) && !homes.member.includes(value)
   return (
     <select aria-label={`Whose coordinator gives tasks in ${h}`} value={value} onChange={(e) => { onPick(e.target.value) }}>
-      <option value="">This home's coordinator</option>
+      <option value="">{"This home's coordinator"}</option>
       {unlisted && <option value={value}>Coordinator of {value}</option>}
       <HomeOptions label="Your homes" homes={homes.own} />
       <HomeOptions label="Homes you belong to" homes={homes.member} />
