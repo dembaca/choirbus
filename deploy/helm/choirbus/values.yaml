@@ -177,7 +177,8 @@ nats:
     # server default of 4096 keeps a person with about 45 groups or 65 app roles off the bus.
     # It is the only size bound before authentication: the worst case is about
     # maxConnections x maxControlLine, 32 MB at 2000 x 16 KiB; parsing a CONNECT costs under
-    # 0.5 ms. With very many app roles, Full scope allowed off on the bus client helps (setup guide).
+    # 0.5 ms. With very many app roles, switching Full scope allowed off on the bus client helps, but
+    # only after assigning its roles to the client's dedicated scope (upgrading guide, 0.132.0).
     maxControlLine: 16384
     authorizationTimeout: 3s
   # The config reloader sidecar reloads the configuration on a change without restarting the

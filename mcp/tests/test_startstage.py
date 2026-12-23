@@ -255,7 +255,7 @@ def test_nats_a_connect_over_the_control_line_is_named_and_waits_long() -> None:
     nats_port._tell_retry(late, refused=False, too_large=True)
     row = _rows()[0]
     assert row["why"] == f"the bus did not start: {natsbus.CONTROL_LINE_WHY}"
-    assert "max_control_line" in row["step"] and "Full scope allowed" in row["step"]
+    assert "max_control_line" in row["step"] and "upgrading-guide" in row["step"]
     assert "every 5 minutes" in row["step"] and len(row["step"]) < startstage.MAX_TEXT
     assert nats_port._start_wait(4.0, True) == natsbus.CONTROL_LINE_RETRY_SEC
     assert nats_port._start_wait(4.0, False) == 4.0
