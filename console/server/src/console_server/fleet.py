@@ -656,8 +656,22 @@ class Fleet:
     def answer_homes(self, anchor: str | None) -> set[str]:
         """The homes the fresh attestations name of the agents that are ``anchor``'s or trust
         them (#1349): the login service's word alone, never a presence, claim or ask record."""
-        atts = (self._fresh_attestation(agent) for agent in self.own_or_trusted(anchor))
-        return {att.home for att in atts if att is not None and att.home}
+        return {self._answer_home(agent, anchor) for agent in self._attests} - {""}
+
+    def delivered_home(self, subject: str, anchor: str | None) -> str:
+        """``answer_homes``' word on one delivery: the home of the agent whose attestation
+        `subject` is, "" for any other delivery or an agent that is nothing to ``anchor``."""
+        t = subject.split(".")
+        if len(t) != 4 or t[1] != "attest":
+            return ""
+        return self._answer_home(t[2], anchor)
+
+    def _answer_home(self, agent: str, anchor: str | None) -> str:
+        att = self._fresh_attestation(agent)
+        if att is None or not att.home or not anchor or anchor == natsbus.NO_OWNER:
+            return ""
+        people = [att.owner_anchor, *(a for a, _n in att.trusted)]
+        return att.home if anchor in {owner_token(a) for a in people} else ""
 
     def own_or_trusted(self, anchor: str | None) -> set[str]:
         """The agents whose fresh attestation (the login service's record, RT-6.41)

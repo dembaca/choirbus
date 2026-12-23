@@ -12,8 +12,10 @@ when the console knew it at the moment the credential's own record came. Only th
 service's attestation names a home here, never what an agent states about itself.
 
 A home gets one early renewal until the next scheduled one, whatever came of it (no loop),
-and all sessions of the process share one ``Limit``: the login service takes logins at 1 a
-second, 30 at once, per source address, and the console's server is one address.
+and all sessions of the process share two limits (``Limits``), one for the home-triggered
+renewals and one for the safety net's, so an agent that trusts many people cannot use up what
+an answer needs: the login service takes logins at 1 a second, 30 at once, per source address,
+and the console's server is one address.
 """
 from __future__ import annotations
 
@@ -27,31 +29,57 @@ SETTLE_SEC = 2.0          # the attestation is written before the trust index
 SESSION_SEC = 30.0        # one session's home-triggered renewals at least this far apart
 ANSWER_WAIT_SEC = 5.0     # an answer waits this long at most for the new login's record
 IN_FLIGHT_SEC = 3.0       # a replaced connection waits this long at most for a send
-GAP_SEC = 4.0             # all sessions together: one early renewal per this,
+GAP_SEC = 4.0             # all sessions together, each limit: one early renewal per this,
 BURST = 5                 # after this many at once
 
 
 class _Closing(Protocol):
+    @property
+    def is_closed(self) -> bool: ...
+
     def close(self) -> Awaitable[Any]: ...
 
 
-async def retire(old: _Closing, sending: asyncio.Lock) -> None:
+async def retire(old: "_Closing | None", sending: asyncio.Lock) -> None:
     """Close the connection a renewal replaced, after what is being sent over it, waiting
     IN_FLIGHT_SEC at most: an early renewal often comes while the person answers, and a
-    right that was taken away must not last."""
+    right that was taken away must not last. Closed as well when the wait is cancelled (a
+    logout meanwhile)."""
+    if old is None or old.is_closed:
+        return
     try:
         await asyncio.wait_for(sending.acquire(), IN_FLIGHT_SEC)
+        sending.release()
     except asyncio.TimeoutError:
         pass
-    else:
-        sending.release()
-    await old.close()
+    finally:
+        await close(old)
+
+
+async def close(old: "_Closing | None") -> None:
+    """Close a replaced connection; a second cancel does not cut the close short."""
+    if old is not None and not old.is_closed:
+        await asyncio.shield(old.close())
+
+
+async def renew_for_answer(reader: Any, home: str) -> bool:
+    """The session's credential names no answer right: renew early, once per home. True when
+    a newer credential stands; its record says whether it has the right."""
+    trigger: Trigger | None = getattr(reader, "early", None)
+    if trigger is None:
+        return False
+    return await trigger.renew_for(home, trigger.standing)
+
+
+def renewal_pending(reader: Any, home: str) -> bool:
+    """A renewal that may bring the right in `home` is still to come (``Trigger.pending``)."""
+    trigger: Trigger | None = getattr(reader, "early", None)
+    return trigger is not None and trigger.pending(home)
 
 
 class Limit:
-    """The early renewals of all sessions, spread in time: BURST at once, then one every
-    GAP_SEC. A quarter of the login service's refill and a sixth of its burst at most, the
-    rest stays for logins and scheduled renewals."""
+    """Early renewals of all sessions, spread in time: BURST at once, then one every
+    GAP_SEC: a quarter of the login service's refill and a sixth of its burst at most."""
 
     def __init__(self, gap: float = GAP_SEC, burst: int = BURST) -> None:
         self.gap, self.burst = gap, burst
@@ -69,14 +97,25 @@ class Limit:
         return wait
 
 
+class Limits:
+    """The process's two limits, shared by all sessions: ``home`` for the renewals an
+    attestation asks for, ``answer`` for the safety net's. Both together stay at half the
+    login service's refill and a third of its burst, the rest for logins and scheduled
+    renewals."""
+
+    def __init__(self, home: Limit | None = None, answer: Limit | None = None) -> None:
+        self.home = home or Limit()
+        self.answer = answer or Limit()
+
+
 class Trigger:
     """One session's early renewals. The reader tells it of each connect (``dialing``), of its
     own record (``issued``), of a connection that stands (``ready``) and of a scheduled
     renewal (``scheduled``); it asks for a renewal by setting ``due``. ``homes`` answers the
     attested homes of the agents that are the person's or trust them."""
 
-    def __init__(self, limit: Limit, homes: Callable[[], set[str]]) -> None:
-        self.limit = limit
+    def __init__(self, limits: Limits, homes: Callable[[], set[str]]) -> None:
+        self.limits = limits
         self._homes = homes
         self.due = asyncio.Event()
         self.dials = 0                 # connects begun
@@ -130,21 +169,31 @@ class Trigger:
 
     def missing(self) -> set[str]:
         """The homes this session's credential does not have and no renewal was asked for."""
+        return self._unasked(self._homes())
+
+    def _unasked(self, homes: set[str]) -> set[str]:
         if self._covered is None:
             return set()
-        return self._homes() - self._covered - self._tried.keys()
+        return homes - self._covered - self._tried.keys()
 
-    def delivered(self, subject: str) -> None:
-        """A delivery of the presence consumer: only an attestation names a home."""
-        if ".attest." in subject:
-            self.homes_changed()
+    def pending(self, home: str) -> bool:
+        """A renewal that may bring `home` is still to come: `home` is an attested home of
+        theirs and none asked for it has stood yet (on its way, waiting for its turn, or
+        with no slot so far)."""
+        if home not in self._homes():
+            return False
+        dial = self._tried.get(home)
+        return dial is None or self.standing < dial
 
-    def homes_changed(self) -> None:
-        """An attestation came: renew early if it names a home the credential misses."""
+    def delivered(self, home: str) -> None:
+        """An attestation just delivered names `home` for this person ("" for none): renew
+        early if the credential misses it. Only this one is checked here, not all of them:
+        a delivery costs the same however many agents there are."""
+        if not self._unasked({home} - {""}):
+            return
         if self._task is not None and not self._task.done():
             return
-        if self.missing():
-            self._task = asyncio.get_running_loop().create_task(self._renew_early())
+        self._task = asyncio.get_running_loop().create_task(self._renew_early())
 
     async def _renew_early(self) -> None:
         await asyncio.sleep(SETTLE_SEC)
@@ -153,7 +202,7 @@ class Trigger:
         await asyncio.sleep(max(0.0, self._last + SESSION_SEC - time.monotonic()))
         if not self.missing():
             return
-        await asyncio.sleep(self.limit.reserve() or 0.0)
+        await asyncio.sleep(self.limits.home.reserve() or 0.0)
         homes = self.missing()   # a scheduled renewal may have brought them meanwhile
         if not homes:
             return
@@ -173,7 +222,7 @@ class Trigger:
         deadline = time.monotonic() + ANSWER_WAIT_SEC
         dial = self._tried.get(home)
         if dial is None:
-            wait = self.limit.reserve(ANSWER_WAIT_SEC)
+            wait = self.limits.answer.reserve(ANSWER_WAIT_SEC)
             if wait is None:
                 return False
             dial = self._tried[home] = self.dials + 1

@@ -2468,9 +2468,12 @@ granting answer subjects for homes not yet trusted (a wider right), and the logi
 its homes (a new record field, which a console of 0.130.0 would refuse whole). *Consequences:* the console
 cannot see which homes a credential holds, so it infers them from what it knew when the login's record
 came; an attestation published just before that record and indexed just after the login service read the
-index is missed by the trigger and caught by the safety net. More renewals reach Keycloak and the login
-service, bounded across sessions (5 at once, then one every 4 s), so with very many sessions some wait
-minutes; the scheduled renewal brings the right regardless.
+index is missed by the trigger. That hits operators, whose reader gets an attestation as it is published,
+and the safety net catches it; a member's consumer holds a new agent only once it is indexed, so no extra
+renewal is made for the gap. More renewals reach Keycloak and the login service, bounded across sessions
+by two limits (the trigger's and the safety net's, each 5 at once, then one every 4 s), so with very many
+sessions some wait minutes; an answer meanwhile is "try again", and the scheduled renewal brings the right
+regardless.
 
 ## ADR-016: The bus without a chat as its source
 
