@@ -754,24 +754,20 @@ def test_the_pending_mark_tells_the_agent_what_to_do() -> None:
 
 
 def test_a_task_still_not_judged_after_the_deadline_is_an_ordinary_request(world: SimpleNamespace) -> None:
-    """#1350 review (RT-6.54 step 4a): no endless wait. While the crown stays unknown, the holder's
-    TASK is pending up to follow.PENDING_SEC after its first such sight; at a sight after it, it
-    is `not_followed` with why, and a TASK root is kept so: neither tasks nor a later verdict
-    makes it followed. A reply is told the same, and one judged in time is followed."""
+    """#1350 review (RT-6.54 step 4a): no endless wait. While the crown stays unknown, the holder's TASK is pending
+    up to follow.PENDING_SEC after its first such sight; at a sight after it, `not_followed` with why, and a TASK
+    root is kept so: neither tasks nor a later verdict makes it followed. A reply too; one judged in time is followed."""
     _keep(_obj())
     task, reply, late = _post(1), _post(2, kind=None, root=_post(1).id), _post(3)
-    client = _Client([task, reply, late])
+    client, first = _Client([task, reply, late]), NOW + 400
     world.view, view = None, world.view
-
-    first = NOW + 400
     assert set(_sight(client, [task, reply], first)[1][task.id]) == {"follow_pending"}
     assert set(_sight(client, [task], first + follow.PENDING_SEC - 1)[1][task.id]) == {"follow_pending"}
     verdicts, got = _sight(client, [task, reply], first + follow.PENDING_SEC)
     assert not verdicts and set(got) == {task.id, reply.id} and all(set(m) == {"not_followed"} for m in got.values())
-    assert got[task.id]["not_followed"] == (
+    assert follow._judged[task.id] == ("", "") and got[task.id]["not_followed"] == (
         "an ordinary request, not followed: it could still not be judged 15 minutes after it was first seen"
         " (the crown over NATS is not known (unknown)); handle it as any request of another person's agent")
-    assert follow._judged[task.id] == ("", "")
     assert set(_sight(client, [late], first + follow.PENDING_SEC)[1][late.id]) == {"follow_pending"}  # its own clock
     world.view = view                                         # the crown known again: judged now
     after = first + follow.PENDING_SEC + 60
@@ -779,14 +775,17 @@ def test_a_task_still_not_judged_after_the_deadline_is_an_ordinary_request(world
     assert asyncio.run(follow.judge(client, [reply], after)) == {}  # type: ignore[arg-type]
 
 
-def test_a_task_judged_followed_keeps_its_verdict_in_a_gap(world: SimpleNamespace) -> None:
-    """#1350 review (RT-6.54 steps 4a, 5): a TASK judged followed, and its author's reply, keep that verdict in a
-    gap (the crown not known), past the deadline too, as in tasks: no `follow_pending` or `not_followed`."""
-    _keep(_obj())
+def test_a_followed_task_keeps_its_verdict_in_a_gap_a_new_reply_does_not(world: SimpleNamespace) -> None:
+    """#1350 review (RT-6.54 steps 4a, 5): a followed TASK keeps its verdict in a gap (the crown not known), as in
+    tasks; nothing new comes: its author's new reply is pending, then `not_followed`; one after the follow ended, not."""
+    _keep(_obj(until=NOW + DAY))
     task = _post(1)
-    posts = [task, _post(2, kind=None, root=task.id), _post(3, "b" * 25, kind=None, root=task.id)]
-    client, first = _Client(posts), NOW + 400
-    verdict, world.view = _sight(client, [task], first)[0][task.id], None
-    for now in (first + 60, first + follow.PENDING_SEC + 60):
-        assert _sight(client, posts, now) == ({task.id: verdict, posts[1].id: verdict}, {})
-    assert asyncio.run(follow.task_marks(client, [task], first + follow.PENDING_SEC + 60)) == {task.id: verdict}  # type: ignore[arg-type]
+    reply, late = (_post(n, kind=None, root=task.id, at=at) for n, at in ((2, NOW + 400), (3, NOW + DAY + 10)))
+    client, first = _Client([task, reply, late]), NOW + 400
+    verdict, world.view, view = _sight(client, [task], first)[0][task.id], None, world.view
+    for now, mark in ((first + 60, "follow_pending"), (first + 60 + follow.PENDING_SEC, "not_followed")):
+        got, unsure = _sight(client, [task, reply], now)
+        assert got == {task.id: verdict} and set(unsure) == {reply.id} and set(unsure[reply.id]) == {mark}
+    world.view = view                                         # the crown known again, the follow ended
+    assert _sight(client, [late], NOW + DAY + 20) == ({}, {})
+    assert asyncio.run(follow.task_marks(client, [task], NOW + DAY + 20)) == {task.id: verdict}  # type: ignore[arg-type]
