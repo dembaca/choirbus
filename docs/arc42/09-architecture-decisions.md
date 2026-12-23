@@ -3720,7 +3720,7 @@ Built of it: the checks of points 1 and 13 for file content and credentials, whi
 `approvals.verify_verdict`), and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the
 bridge's part (points 4, 5 and 12: the strict reading of the new keys, the text messages and their closing, the DM's line
 and link, the verdict skipped; [RT-6.13 step 10](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
-dormant until the bridge announces piece 14; the rest is not built.
+dormant until the bridge announces piece 14; and the console's page (points 10 to 12, the page's side); the rest is not built.
 Two marks name what came after the owner's acceptance, and neither loosens anything: *Settled* is the coordinator's word
 ([below](#settled-before-building-the-signed-permission-verdict)), *Contract* closes a gap found while the vectors were written and holds with them. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
@@ -3935,9 +3935,12 @@ host asked.
     - The console's server passes the text on unchanged. The page draws every control, format and direction character
       and every unusual space as an element of its own, not as characters, so that the typed letters `‹U+202E›` and a real
       direction mark look different. A run of more than 8 spaces shows its count. Letters outside ASCII are marked, with
-      their number above the button. The drawn elements of each part, joined, are that part's string; a test holds that.
+      their number above the button. *Settled* (n1:ai-agent-bus-dev:36400): the number only where there is an "Allow"; the
+      marks in the text stay everywhere. The drawn elements of each part, joined, are that part's string; a test holds that.
     - One fixed note under every call: "Line breaks arrive here as spaces. What is sent or run may be laid out differently
-      from what you see, and what follows a `#` in a command may still run."
+      from what you see, and what follows a `#` in a command may still run." *Settled* (bus post
+      n1:ai-agent-bus-dev:36400): to be seen are only "Line breaks show as spaces." and, where the call holds a `#`, "What
+      follows # may still run."; the whole sentence is the tooltip and what a screen reader reads.
     - Where content is left out the page says so ("file content, ‹1234 chars›, is not shown here") and points to the terminal.
     - One gesture answers one prompt. There is no "allow all", no shortcut key, and nothing happens on loading the page.
 

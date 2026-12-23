@@ -55,9 +55,14 @@ export function useSigner(api: ConsoleApi, operator: Operator | null, asks: read
  * signed with before, else the first listed; with more than one listed, a choice beside the buttons. */
 export function useAskSigning(ask: Ask): { sign: Signer | null; hostKey: string | null; pick: Picker | null } {
   const sign = useContext(SignerContext)
+  return { sign, ...useHostKey(sign, ask.typed?.class === "host") }
+}
+
+/** Which passkey signs what takes the passkey itself (a `host` ask, a permission prompt's verdict): the
+ * one this browser signed with before, else the first listed; with more than one, a choice. */
+export function useHostKey(sign: Signer | null, host: boolean): { hostKey: string | null; pick: Picker | null } {
   const [keys, setKeys] = useState<PersonKey[]>([])
   const [chosen, setChosen] = useState<string | null>(null)
-  const host = ask.typed?.class === "host"
   useEffect(() => {
     if (!host || sign === null) return
     let gone = false
@@ -73,7 +78,7 @@ export function useAskSigning(ask: Ask): { sign: Signer | null; hostKey: string 
       rememberKey(slot, cred)
     },
   } : null
-  return { sign, hostKey, pick }
+  return { hostKey, pick }
 }
 
 /** The passkey this browser signed a host approval with before (null: none, or no storage). */
