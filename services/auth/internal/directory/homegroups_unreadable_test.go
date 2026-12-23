@@ -4,8 +4,12 @@ package directory
 // through groups for that home only; every other home is granted as usual.
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
+
+	"github.com/nats-io/nats.go/jetstream"
 )
 
 // pushUnreadable puts a value of another kind onto teamhome's group key.
@@ -28,4 +32,25 @@ func TestAnUnreadableGroupRecordLocksOutOnlyItsOwnHome(t *testing.T) {
 	_, have, found, err := s.HomeGroups(ctx(t), "teamhome")
 	want(t, errors.Is(err, ErrUnreadableGroups), "the read: %v", err)
 	want(t, found && have == rev, "the unreadable record's revision: %v %d, want %d", found, have, rev)
+}
+
+// slowGroupsKV fails every read of a group record as a timeout would, and reads all else.
+type slowGroupsKV struct{ jetstream.KeyValue }
+
+func (k slowGroupsKV) Get(ctx context.Context, key string) (jetstream.KeyValueEntry, error) {
+	if strings.HasPrefix(key, homeGroupsPrefix) {
+		return nil, context.DeadlineExceeded
+	}
+	return k.KeyValue.Get(ctx, key)
+}
+
+// A read of the group record that fails for a passing reason is an error, never a no: only the
+// unreadable record grants nothing (RT-6.61).
+func TestATransientGroupReadIsAnErrorNotANo(t *testing.T) {
+	s := groupLab(t)
+	s.kv = slowGroupsKV{s.kv}
+	got, err := s.MembershipsOf(ctx(t), groupMember("/teams/alpha"), []string{"teamhome"})
+	want(t, errors.Is(err, context.DeadlineExceeded), "a timeout read as an answer: %v, %v", got, err)
+	_, logged := s.unreadGroups.Load("teamhome")
+	want(t, !logged, "a timeout was logged as an unreadable record")
 }

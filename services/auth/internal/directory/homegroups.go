@@ -191,16 +191,20 @@ func (s *Store) claims(who Who) bool {
 }
 
 // viaGroup says whether the home c grants who through one of its groups. A group record that
-// cannot be read grants nothing through groups for this home only, and is logged once until it
-// reads again: the other homes asked for in the same call are granted as usual.
+// is unreadable (ErrUnreadableGroups) grants nothing through groups for this home only, and is
+// logged once until it reads again: the other homes asked for in the same call are granted as
+// usual. Any other failed read is an error, never a no.
 func (s *Store) viaGroup(ctx context.Context, c Channel, who Who) (bool, error) {
 	if !s.claims(who) || !c.GroupsOpen() {
 		return false, nil
 	}
 	g, _, ok, err := s.HomeGroups(ctx, c.Name)
-	if err != nil {
+	if errors.Is(err, ErrUnreadableGroups) {
 		s.noteUnreadable(c.Name, err)
 		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	s.unreadGroups.Delete(c.Name)
 	return ok && g.Grants(c, s.allowed, who.Claim), nil
