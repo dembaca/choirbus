@@ -133,8 +133,16 @@ async def test_one_granted_later_is_used_at_the_next_credential(make: Any, late:
     await until(lambda: f"~{late}" in startstage.line(), what="the start report")
     assert "but not granted to it now" in await server.post_message("x", channel_id=f"~{late}")
     await w.bob_says(late, f"{await w.me()} before the grant")
+    tell, line_then = cast(Any, w.port.on_others), []
+
+    async def on_others(came: dict[str, str], went: dict[str, str]) -> None:
+        line_then.append(startstage.line())
+        await tell(came, went)
+
+    w.port.on_others = on_others
     await w.renew("home", "guest", "lobby")
     (event,) = await w.events()
+    assert len(line_then) == 1 and f"~{late}" not in line_then[0]  # bus_info is right once the agent is told
     assert (event["channels"], event["granted"]) == (late, "true") and "home" not in event
     assert f"~{late}" in event["post"]["message"] and event["from_trusted_human"] is False
     assert IDS[late] in w.inbox.watched_channel_ids

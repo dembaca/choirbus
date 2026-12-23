@@ -830,6 +830,7 @@ class NatsPort:
         # its start went through; the change is worked off under the lock, one at a time.
         self._home_was = ""
         self._home_lock = asyncio.Lock()
+        self._others_lock = asyncio.Lock()
         self._home_moves: set[asyncio.Task[None]] = set()
         # Set by the MCP server: the own home came (True) or went (False, with why), once per change
         # and at a start without it. It tells the agent and drops what waited for the home.
@@ -1332,23 +1333,25 @@ class NatsPort:
 
     async def _others_moved(self) -> None:
         """RT-6.10 step 8 (#1423): the guests and the lobby that came or went since the last look, each told
-        once: the ids and the inbox's lists (_follow_others), the server's on_others, the membership, the
-        start stage. Nothing is awaited before the change is taken, so two looks never tell one twice."""
+        once: the ids and the inbox's lists (_follow_others), then, once the new connection is up, the start
+        stage, the server's on_others and the membership. Nothing is awaited before the change is taken, so
+        two looks never tell one twice, and the lock keeps their order."""
         now, was = self._follow_others(), self._others_was
         self._others_was = now
         came = {ch: cid for ch, cid in now.items() if was.get(ch) != cid}
         went = {ch: cid for ch, cid in was.items() if ch not in now}
         if not came and not went:
             return
-        if self.on_others is not None:
-            try:
-                await self.on_others(came, went)
-            except Exception as exc:  # noqa: BLE001 — the channels' state is right all the same
-                log.warning("nats: a guest's or the lobby's change was not told: %s", type(exc).__name__)
-        await self._until_connected()
-        if came and (bus := self._live()) is not None:
-            await self._announce_membership(bus)
-        self.check_homes()
+        async with self._others_lock:
+            await self._until_connected()
+            self.check_homes()
+            if self.on_others is not None:
+                try:
+                    await self.on_others(came, went)
+                except Exception as exc:  # noqa: BLE001 — the channels' state is right all the same
+                    log.warning("nats: a guest's or the lobby's change was not told: %s", type(exc).__name__)
+            if came and (bus := self._live()) is not None:
+                await self._announce_membership(bus)
 
     def _follow_others(self) -> dict[str, str]:
         """The guests and the lobby as the bus judged them last (NatsBus.other_grants), taken over into the
