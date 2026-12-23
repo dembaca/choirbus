@@ -25,8 +25,9 @@ THEIRS_ID = f"n1:home:{THEIRS}"
 class Foreign(World):
     """A session that did not ask: ALICE's ask THEIRS stands in its memory."""
 
-    async def theirs(self, answers: list[str] | None = None, *, seq: int = THEIRS, sender: str = ALICE,
-                     kind: str = a2a.ASK, at: float = T) -> None:
+    async def theirs(self, answers: list[str] | None = None, **other: Any) -> None:
+        """ALICE's ask THEIRS; `other` sets its seq, sender, kind or time."""
+        seq, sender, kind, at = ({"seq": THEIRS, "sender": ALICE, "kind": a2a.ASK, "at": T} | other).values()
         note = {f"{self.port._s.props_prefix}a2a_kind": kind, f"{self.port._s.props_prefix}a2a_v": 1}
         props: dict[str, Any] = dict(note)
         if answers:
@@ -35,8 +36,9 @@ class Foreign(World):
         await self.port._on_event(Event(
             "home", sender, seq, at, Message("post", "merge it?", props=props)))
 
-    async def console(self, choice: str = "go", *, anchor: str = "dembaca", seq: int = THEIRS,
-                      at: float = T + 100, proof: bytes = b"") -> None:
+    async def console(self, choice: str = "go", **other: Any) -> None:
+        """A person's console answer to THEIRS; `other` sets its anchor, seq, time or proof."""
+        anchor, seq, at, proof = ({"anchor": "dembaca", "seq": THEIRS, "at": T + 100, "proof": b""} | other).values()
         self._seq += 1
         await self.port._on_console_answer(AnswerEvent(
             "home", anchor, self._seq, at, ConsoleAnswer(seq, choice, "a" * 64, proof)))

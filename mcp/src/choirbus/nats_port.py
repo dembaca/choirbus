@@ -3584,17 +3584,18 @@ class NatsPort:
         alone: the ask is a post in the memory and the answer is not older than it."""
         post = self._posts.get(ev.where, OrderedDict()).get(ev.answer.ask)
         ms = int(ev.time * 1000)
-        if post is None or not self._others_ask(post) or ms < post.create_at:
+        if post is None or not self._others_ask(post, ms):
             return
         choice = foreign_answers.choice_text(ev.answer.choice, a2a.ask_answer_list(post))
         got = foreign_answers.ForeignAnswer(person_id(ev.anchor), choice, ms, bool(ev.answer.proof))
         self._foreign.keep(post.id, got)
 
-    def _others_ask(self, post: Post) -> bool:
-        """An ask of another agent: not a person's post, and not this session's own, which it can
-        only tell with a name."""
+    def _others_ask(self, post: Post, ms: int) -> bool:
+        """An ask of another agent posted by `ms`: not a person's post, and not this session's
+        own, which it can only tell with a name."""
         me = identity.key_now(self)
-        return post.kind == a2a.ASK and not is_person(post.user_id) and bool(me) and post.user_id != me
+        agents = post.kind == a2a.ASK and not is_person(post.user_id)
+        return agents and bool(me) and post.user_id != me and ms >= post.create_at
 
     def foreign_console_answers(self, post: Post) -> list[foreign_answers.ForeignAnswer]:
         """The console answers kept for another session's ask `post`; none older than it (a number

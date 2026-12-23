@@ -190,6 +190,22 @@ FOREIGN_MAX = 4
 FOREIGN_CHOICE_MAX = 200
 
 
+async def _answerers(client: ChatPort, ids: set[str]) -> tuple[Mapping[str, str], Mapping[str, str]]:
+    """This session's trusted humans and the names of `ids`; either empty when unreadable:
+    nobody is then marked trusted, and ids still identify."""
+    trusted: Mapping[str, str] = {}
+    names: Mapping[str, str] = {}
+    try:
+        trusted = await client.trusted_humans()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        names = await client.usernames(ids)
+    except Exception:  # noqa: BLE001
+        pass
+    return trusted, names
+
+
 async def _add_foreign(client: ChatPort, posts: Sequence[Post], facts: dict[str, Any]) -> None:
     """RT-6.11 step 8, #1405: `ask_card.foreign_console_answers` on another session's ask. A
     field of its own, never `answer` or `chosen`: a hint, which approves nothing."""
@@ -197,15 +213,7 @@ async def _add_foreign(client: ChatPort, posts: Sequence[Post], facts: dict[str,
              if (got := client.foreign_console_answers(p))}
     if not found:
         return
-    try:
-        trusted = await client.trusted_humans()
-    except Exception:  # noqa: BLE001 — unknown: nobody marked trusted
-        trusted = {}
-    names: dict[str, str] = {}
-    try:
-        names = await client.usernames({a.user_id for _, got in found.values() for a in got})
-    except Exception:  # noqa: BLE001 — names are a convenience; ids still identify
-        pass
+    trusted, names = await _answerers(client, {a.user_id for _, got in found.values() for a in got})
     for pid, (p, got) in found.items():
         shown = sorted(got, key=lambda a: (a.user_id not in trusted, -a.at))[:FOREIGN_MAX]
         facts.setdefault(pid, {})["foreign_console_answers"] = [
