@@ -248,8 +248,9 @@ def _runs(path: Path, data: Mapping[str, str], key: str) -> bool:
     endpoint = config.value(dict(data), "CB_BUS_ENDPOINT")
     if _answers(endpoint, key):
         return True
-    return (_other_installation(path, {"install": config.value(dict(data), "CB_INSTALL")})
-            and _status(endpoint, key) == 503)
+    stated = {"install": config.value(dict(data), "CB_INSTALL"),
+              "console": config.value(dict(data), "CB_BUS_CONSOLE")}
+    return _other_installation(path, stated) and _status(endpoint, key) == 503
 
 
 NEEDS_BOT = ("a DM or a Mattermost post's channel needs a Mattermost bot, and no session holds "
@@ -268,11 +269,15 @@ def served(client: ChatPort) -> bool:
 
 def _other_installation(path: Path, other: Mapping[str, Any] | None) -> bool:
     """Whether the server that holds `path` is of another Choirbus installation than this one
-    (#1335): both state an installation and they differ. Never for a session's own file
-    (endpoint-sid-): a session with an id is at one installation."""
+    (#1335): both state an installation and they differ; where one states none (a server
+    whose served settings failed has no login settings), both name a console and those
+    differ. Never for a session's own file (endpoint-sid-): a session with an id is at one
+    installation."""
     if not other or path.name.startswith(f"{FILE_PREFIX}-sid-"):
         return False
     theirs, mine = str(other.get("install", "")), session_file.install()
+    if not (theirs and mine):
+        theirs, mine = str(other.get("console", "")), consoleid.own()
     return bool(theirs and mine) and theirs != mine
 
 
