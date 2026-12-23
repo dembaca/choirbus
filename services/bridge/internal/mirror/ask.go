@@ -604,6 +604,13 @@ func AskLink(console, ask, agent string) string {
 	return console + "/?" + q.Encode()
 }
 
+// PromptLink is a permission prompt on the console's Asks page (RT-6.13, ADR-022's amendment of
+// 2026-12-23, point 12): the console's address, the agent and the request id, never the tool or the text.
+func PromptLink(console, agent, id string) string {
+	q := url.Values{"view": {"asks"}, "agent": {agent}, "prompt": {id}}
+	return console + "/?" + q.Encode()
+}
+
 // askText is an ask's text as the copy shows it: the question on the first line (questionLine)
 // and, for an ask only a signed answer releases, the line with the console's link (#1312). With
 // that line the copy's cards, changed in place, offer no answer that would not count

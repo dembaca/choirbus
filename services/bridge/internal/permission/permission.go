@@ -15,6 +15,10 @@
 //	{"op":"note","channel":<home>,"id":<request id>,"text":<string>,"close":<bool>}
 //	  -> {"v":1,"posted":true}
 //
+// A host of 0.132.0 or later adds, only while the bridge's signal names piece 14, `tool`, `salt`,
+// `allow` and `call` and `description` to a prompt and `outcome` to a note (offer.go); the bridge then
+// writes the DM's line on how to answer itself and the prompt's text for the console (texts.go).
+//
 // The anchor's single Mattermost account is read from the login service's
 // records; its binding must also be proven as inbound does (inbound.ProvenAnchor).
 //
@@ -33,7 +37,6 @@
 package permission
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -138,6 +141,8 @@ type Handler struct {
 	Attest    Attest   // nil: every request is refused
 	Publisher Publisher
 	BusPrefix string // "bus"
+	// Console is the console's origin (CB_BRIDGE_CONSOLE_URL); "": a DM links to no prompt there.
+	Console string
 	// PromptsPrefix is the prompt records' subject prefix (CB_BRIDGE_PROMPTS_PREFIX); "": none are written.
 	PromptsPrefix string
 	Now           func() time.Time // time.Now when nil
@@ -149,6 +154,7 @@ type Handler struct {
 	logged  map[string]time.Time
 	rates   map[string][]time.Time
 	recs    map[string]*agentRecord
+	closing map[key]*closing // closed prompts whose text messages are to be overwritten
 }
 
 type key struct{ agent, id string }
@@ -170,6 +176,13 @@ type prompt struct {
 	text                                  string // the DM text cut for the record (RT-6.43)
 	cut                                   bool
 	answered                              bool // an answer was carried
+	// offer is what the host's new keys say (nil: a request without them); the text messages
+	// follow it while the prompt is open (texts.go).
+	offer        *offer
+	last         string // "refused" after a refused signature
+	textsDirty   bool
+	textsAt      time.Time // when the text messages were last published
+	refusedNoted bool      // the line under the prompt for a refused signature is posted
 }
 
 type payload struct {
@@ -207,12 +220,9 @@ func (h *Handler) warn(k, msg string, args ...any) {
 
 // Piece answers one permission request of agent (the subject's last token).
 func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request) ([]requests.Reply, error) {
-	var p payload
-	dec := json.NewDecoder(bytes.NewReader(req.Payload))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil || dec.More() {
-		return nil, errors.New(`a permission request's payload is {"op":"prompt","channel","id","to","name","text"}` +
-			` or {"op":"note","channel","id","text","close"}`)
+	p, o, outcome, closeSent, err := readRequest(req.Payload)
+	if err != nil {
+		return nil, err
 	}
 	if !h.Homes.Has(p.Channel) {
 		return nil, fmt.Errorf("the bridge serves no home %q", p.Channel)
@@ -228,15 +238,15 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		return nil, err
 	}
 	if p.Op == "prompt" {
-		if p.Close != nil {
+		if p.Close != nil || closeSent {
 			return nil, errors.New("a prompt has no close")
 		}
-		return h.prompt(ctx, agent, p, att)
+		return h.prompt(ctx, agent, p, o, att)
 	}
 	if p.To != nil || p.Name != nil {
 		return nil, errors.New("a note has no to or name")
 	}
-	return h.note(ctx, agent, p)
+	return h.note(ctx, agent, p, outcome)
 }
 
 // attested is the agent's fresh attestation, once it states channel as the
@@ -279,7 +289,7 @@ func result(v any) ([]requests.Reply, error) {
 	return []requests.Reply{{Result: out}}, nil
 }
 
-func (h *Handler) prompt(ctx context.Context, agent string, p payload, att presence.Attestation) ([]requests.Reply, error) {
+func (h *Handler) prompt(ctx context.Context, agent string, p payload, o *offer, att presence.Attestation) ([]requests.Reply, error) {
 	body, err := text(p.Text, MaxPromptText)
 	if err != nil {
 		return nil, err
@@ -323,6 +333,7 @@ func (h *Handler) prompt(ctx context.Context, agent string, p payload, att prese
 	if !own {
 		body = "From agent `" + agent + "`:\n\n" + body
 	}
+	body = h.withAnswerLine(agent, p, o, to == att.Owner, body)
 	post, createAt, dm, err := h.send(ctx, poster, account, body)
 	if err != nil {
 		h.forget(k, pr)
@@ -331,6 +342,7 @@ func (h *Handler) prompt(ctx context.Context, agent string, p payload, att prese
 	h.mu.Lock()
 	pr.home, pr.post, pr.dm, pr.account, pr.anchor, pr.name = p.Channel, post, dm, account, to, rec.Name
 	pr.poster, pr.createAt, pr.pending = poster, createAt, false
+	pr.offer, pr.textsDirty = o, o != nil
 	h.shownLocked(agent, pr, to, dmText)
 	pr.next = h.now()
 	h.mu.Unlock()
@@ -449,12 +461,12 @@ func (h *Handler) expireLocked() {
 	for k, p := range h.open {
 		if now.Sub(p.opened) >= Lifetime {
 			delete(h.open, k)
-			h.archiveLocked(k, p, stateOnLeaving(p, "expired"))
+			h.archiveLocked(k, p, stateOnLeaving(p, "expired"), "lapsed")
 		}
 	}
 }
 
-func (h *Handler) note(ctx context.Context, agent string, p payload) ([]requests.Reply, error) {
+func (h *Handler) note(ctx context.Context, agent string, p payload, outcome string) ([]requests.Reply, error) {
 	body, err := text(p.Text, MaxNoteText)
 	if err != nil {
 		return nil, err
@@ -468,9 +480,17 @@ func (h *Handler) note(ctx context.Context, agent string, p payload) ([]requests
 		return nil, errors.New("no open prompt")
 	}
 	poster, dm, root := pr.poster, pr.dm, pr.post
+	again := h.refusedLocked(pr, outcome)
 	h.mu.Unlock()
+	if again {
+		// one line for refused signatures: a later one only renews the text messages
+		return result(struct {
+			V      int  `json:"v"`
+			Posted bool `json:"posted"`
+		}{1, false})
+	}
 	if p.Close != nil && *p.Close {
-		defer h.finish(k, pr)
+		defer h.finish(k, pr, outcome)
 	}
 	if _, err := poster.Create(ctx, dm, body, root, nil); err != nil {
 		return nil, fmt.Errorf("the note: %w", err)

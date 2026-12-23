@@ -103,8 +103,10 @@ func stateOnLeaving(p *prompt, def string) string {
 	return def
 }
 
-// archiveLocked moves a prompt that has left h.open onto its agent's closed list; h.mu is held.
-func (h *Handler) archiveLocked(k key, p *prompt, state string) {
+// archiveLocked moves a prompt that has left h.open onto its agent's closed list, and its text
+// messages to be overwritten with outcome ("" for none); h.mu is held.
+func (h *Handler) archiveLocked(k key, p *prompt, state, outcome string) {
+	h.closeTextsLocked(k, p, outcome)
 	if !h.recordsOn() || p.pending || p.anchor == "" || p.anchor != p.owner {
 		return
 	}
@@ -115,21 +117,29 @@ func (h *Handler) archiveLocked(k key, p *prompt, state string) {
 }
 
 // finish forgets a prompt the agent closed and records it as answered: an answer was carried, or the
-// agent saw one in its terminal.
-func (h *Handler) finish(k key, p *prompt) {
+// agent saw one in its terminal. outcome is the closing note's ("" for none).
+func (h *Handler) finish(k key, p *prompt, outcome string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.open[k] == p {
 		delete(h.open, k)
-		h.archiveLocked(k, p, "answered")
+		h.archiveLocked(k, p, "answered", outcome)
 	}
 }
 
-// recordOut is one record due to be published.
+// outMsg is one message to publish.
+type outMsg struct {
+	subject string
+	data    []byte
+}
+
+// recordOut is one record, or the text messages of one prompt, due to be published; sent runs (h.mu
+// held) once all of msgs are out, else a record's own bookkeeping does.
 type recordOut struct {
-	agent, subject string
-	data           []byte
-	empty          bool
+	agent string
+	msgs  []outMsg
+	empty bool
+	sent  func()
 }
 
 // Publish writes the records that changed, and the open ones again every RefreshEvery. A failure is
@@ -145,12 +155,14 @@ func (h *Handler) Publish(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := h.Publisher.Publish(o.subject, o.data); err != nil {
+		if err := h.publishAll(o.msgs); err != nil {
 			h.warn("record "+o.agent, "permission: a prompt record was not published; retrying", "agent", o.agent, "error", err)
 			continue
 		}
 		h.mu.Lock()
-		if r := h.recs[o.agent]; r != nil {
+		if o.sent != nil {
+			o.sent()
+		} else if r := h.recs[o.agent]; r != nil {
 			r.dirty, r.published = false, h.now()
 			if o.empty {
 				delete(h.recs, o.agent)
@@ -158,6 +170,15 @@ func (h *Handler) Publish(ctx context.Context) {
 		}
 		h.mu.Unlock()
 	}
+}
+
+func (h *Handler) publishAll(msgs []outMsg) error {
+	for _, m := range msgs {
+		if err := h.Publisher.Publish(m.subject, m.data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // openOf is the agent's open prompts the record may show, newest first; h.mu is held.
@@ -208,9 +229,9 @@ func (h *Handler) shownLocked(agent string, pr *prompt, to, text string) {
 
 // dueLocked expires, trims and encodes the records that are due; h.mu is held.
 func (h *Handler) dueLocked() []recordOut {
-	var list []recordOut
 	h.expireLocked()
 	now := h.now()
+	list := h.textsDueLocked(now)
 	for agent, r := range h.recs {
 		kept := r.done[:0]
 		for _, d := range r.done {
@@ -230,8 +251,8 @@ func (h *Handler) dueLocked() []recordOut {
 			delete(h.recs, agent)
 			continue
 		}
-		list = append(list, recordOut{agent, h.PromptsPrefix + "." + tok + "." + agent,
-			h.encodeRecord(open, r.done, now), len(open) == 0 && len(r.done) == 0})
+		list = append(list, recordOut{agent: agent, msgs: []outMsg{{h.PromptsPrefix + "." + tok + "." + agent,
+			h.encodeRecord(open, r.done, now)}}, empty: len(open) == 0 && len(r.done) == 0})
 	}
 	return list
 }
