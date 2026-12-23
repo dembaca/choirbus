@@ -732,3 +732,49 @@ def test_a_task_that_cannot_be_judged_yet_is_reported_pending_and_judged_again(
     follow.reset()
     world.state = trust.UNPINNED
     assert marks() == {}
+
+
+def test_the_pending_mark_tells_the_agent_what_to_do() -> None:
+    """#1350 review (RT-6.54 step 4a): `follow_pending` says it is a request for now, that the
+    agent asks no human, and that it comes again as a task if it counts, by when."""
+    follow.offer(_raw(_obj()), NOW + 60)
+    follow.delivered(3)
+    task = _post(1)
+    unsure: dict[str, dict[str, str]] = {}
+    assert asyncio.run(follow.judge(_Client([task]), [task], NOW + 400, unsure=unsure)) == {}  # type: ignore[arg-type]
+    until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 400 + follow.PENDING_SEC))
+    assert unsure == {task.id: {"follow_pending": (
+        "not judged yet (the trust carrier has not been read to its end yet): a request for now, do not ask"
+        f" your human; it comes again as a task, followed in tasks, if it counts by {until}; else it stays an"
+        " ordinary request")}}
+
+
+def test_a_task_still_not_judged_after_the_deadline_is_an_ordinary_request(world: SimpleNamespace) -> None:
+    """#1350 review (RT-6.54 step 4a): no endless wait. While the crown stays unknown, the holder's
+    TASK is pending up to follow.PENDING_SEC after its first such sight; at a sight after it, it
+    is `not_followed` with why, and a TASK root is kept so: neither tasks nor a later verdict
+    makes it followed. A reply is told the same, and one judged in time is followed."""
+    _keep(_obj())
+    task, reply, late = _post(1), _post(2, kind=None, root=_post(1).id), _post(3)
+    client = _Client([task, reply, late])
+    world.view, view = None, world.view
+
+    def sight(posts: list[Post], now: float) -> dict[str, dict[str, str]]:
+        unsure: dict[str, dict[str, str]] = {}
+        assert asyncio.run(follow.judge(client, posts, now, unsure=unsure)) == {}  # type: ignore[arg-type]
+        return unsure
+
+    first = NOW + 400
+    assert set(sight([task, reply], first)[task.id]) == {"follow_pending"}
+    assert set(sight([task], first + follow.PENDING_SEC - 1)[task.id]) == {"follow_pending"}
+    got = sight([task, reply], first + follow.PENDING_SEC)
+    assert set(got) == {task.id, reply.id} and all(set(m) == {"not_followed"} for m in got.values())
+    assert got[task.id]["not_followed"] == (
+        "an ordinary request, not followed: it could still not be judged 15 minutes after it was first seen"
+        " (the crown over NATS is not known (unknown)); handle it as any request of another person's agent")
+    assert follow._judged[task.id] == ("", "")
+    assert set(sight([late], first + follow.PENDING_SEC)[late.id]) == {"follow_pending"}  # its own clock
+    world.view = view                                         # the crown known again: judged now
+    after = first + follow.PENDING_SEC + 60
+    assert asyncio.run(follow.task_marks(client, [task, late], after)) == {late.id: follow._judged[late.id]}  # type: ignore[arg-type]
+    assert asyncio.run(follow.judge(client, [reply], after)) == {}  # type: ignore[arg-type]
