@@ -655,7 +655,7 @@ func (k *Keeper) settled(rep PeopleReport) bool {
 // says "unknown"). A failure is logged and tried again at the next pass. While a retry after
 // groups_unread is to come, nothing is reported (retrying).
 func (k *Keeper) reportPeople(ctx context.Context, home, id string, rep PeopleReport) {
-	if !k.Accounts.CaughtUp() || !k.settled(rep) || k.retrying(home) {
+	if !k.reportable(home, rep) {
 		return
 	}
 	k.warnGaps(home, rep)
@@ -667,6 +667,12 @@ func (k *Keeper) reportPeople(ctx context.Context, home, id string, rep PeopleRe
 		return
 	}
 	k.noteReported(home, rep)
+}
+
+// reportable says whether a pass may report its people: the accounts are caught up, the
+// report is settled, and no retry after groups_unread is still to come for the home.
+func (k *Keeper) reportable(home string, rep PeopleReport) bool {
+	return k.Accounts.CaughtUp() && k.settled(rep) && !k.retrying(home)
 }
 
 func (k *Keeper) sameReport(home string, rep PeopleReport) bool {
