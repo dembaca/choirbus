@@ -8,20 +8,22 @@ import base64
 import logging
 import time
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import pytest
 from test_approvals import OWN, SPKI, _cert, _facts, _obj, _raw_sig  # noqa: F401
 from test_console_answer import ASK_ID, CARD, SEQ, World
 from test_nats_port import ME
+from test_pinning import _chat_approvals_obj
 
-from choirbus import approvals, asks, keystore, natsbus, server, signedobj, trust
+from choirbus import approvals, asks, follow, keystore, natsbus, pinning, server, signedobj, trust
 from choirbus.nats_port import REPEAT
 from choirbus.natsbus import AnswerEvent, ConsoleAnswer, MessageError, decode_console_answer
 from choirbus.signedobj import b64u
 
 OWNER = "dembaca"
+_TRUST_REPLY = "$JS.ACK.TRUST.agent-a_trust.1.1.1.1800000000000000000.0"  # the last of a replay
 TYPED = {"class": "effect", "action": "merge", "object": "o/r#118", "scope": "PR 118"}
 
 
@@ -132,6 +134,36 @@ async def test_a_proof_that_does_not_hold_approves_nothing_and_is_dropped(
         assert ASK_ID in [a[0] for a in asks.waiting(ME)]
     finally:
         await w.inbox.close()
+
+
+async def test_a_chat_approvals_record_loosens_no_approval_and_is_no_proof(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#1379: the owner's own well signed "no approval needs a signature", delivered on the trust carrier: no
+    host acts on it yet, so an unsigned yes still approves nothing; nor does the record as an answer's proof."""
+    follow.reset()
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        now = int(time.time())
+        obj = _chat_approvals_obj(signer=OWNER, homes=[{"home": "home", "level": "none"}], iat=now, exp=now + 300,
+                                  until=now + 86400)
+        env = approvals.make_envelope(obj, {"assertion": OWN.assertion(signedobj.canonical(obj))})
+        assert pinning.parse_envelope(env).kind == "chat-approvals"
+        await natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
+            SimpleNamespace(name="agent-a", _later_login=False),
+            SimpleNamespace(reply=_TRUST_REPLY, data=env, subject=f"trust.home.{OWNER}"))
+        assert follow._caught_up and follow._kept == {}           # the handler took the delivery, nothing is kept
+        (ask,) = server._open_asks()
+        card = natsbus.ask_card_sha256_v3(ask)
+        await _send(w, "go", card, env)                           # as an answer's proof: refused, dropped
+        assert await w.items(timeout=0.3) == []
+        await _send(w, "go", card, seq=901)
+        ((e, item),) = await w.items()
+        assert item["unsigned"] is True and item["not_approver"] is True and not server._ask_answer(e, item)
+        assert ASK_ID in [a[0] for a in asks.waiting(ME)]
+    finally:
+        await w.inbox.close()
+        follow.reset()
 
 
 async def test_a_used_approval_approves_no_second_time_and_no_other_ask(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
