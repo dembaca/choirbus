@@ -61,6 +61,8 @@ class _Trace:
     raw: dict[str, list[tuple[int, int, int]]] = field(default_factory=dict)
     cseqs: dict[str, list[tuple[int, int]]] = field(default_factory=lambda: {"a": [], "p": []})
     entered: set[str] = field(default_factory=set)
+    sent: list[str] = field(default_factory=list)  # what the test posted, in order
+    got: list[str] = field(default_factory=list)  # what bob's handlers saw, in order
 
     def conn(self, bus: NatsBus) -> int:
         nc = bus._nc
@@ -225,45 +227,61 @@ def _holes(seqs: list[tuple[int, int]]) -> list[str]:
     return out
 
 
-async def _explain(r: Rig, trace: _Trace, sent: list[str], got: list[str], said: str) -> str:
-    """A failure's report (#1446): for each missing post whether it is in the stream, how far its
-    consumer got, whether it reached the bus and its handler; then, after 60 s more, which came
-    late and which never."""
-    name = r.names["bob"]
-    missing = [t for t in sent if t not in set(got)]
-    stream = await _stream_seqs(r)
-    consumers = {}
-    for kind, c in (("a", f"{name}_ch_home"), ("p", f"{name}_hu_home")):
-        i = await _api(r.admin, f"$JS.API.CONSUMER.INFO.{BUS_STREAM}.{c}")
-        consumers[kind] = i
-    lines = [f"{said}; {len(missing)} missing; {len(trace.conns)} connections"]
-    for kind, i in consumers.items():
-        lines.append(f"consumer {kind}: delivered={i['delivered']} ack_floor={i['ack_floor']} "
-                     f"num_ack_pending={i.get('num_ack_pending')} num_redelivered={i.get('num_redelivered')} "
-                     f"num_pending={i.get('num_pending')} consumer-seq holes={_holes(trace.cseqs[kind])}")
-    for t in missing:
-        seq, subject = stream.get(t, (0, ""))
-        pos = int(consumers[t[0]]["delivered"]["stream_seq"])
-        lines.append(f"  {t}: stream seq {seq or 'NOT IN STREAM'} {subject}; consumer past it: {seq <= pos}; "
-                     f"raw deliveries (conn, sseq, cseq): {trace.raw.get(t, [])}; "
-                     f"handler began: {t in trace.entered}")
+def _consumer_line(kind: str, i: dict[str, Any], trace: _Trace) -> str:
+    return (f"consumer {kind}: delivered={i['delivered']} ack_floor={i['ack_floor']} "
+            f"num_ack_pending={i.get('num_ack_pending')} num_redelivered={i.get('num_redelivered')} "
+            f"num_pending={i.get('num_pending')} consumer-seq holes={_holes(trace.cseqs[kind])}")
+
+
+def _missing_line(t: str, stream: dict[str, tuple[int, str]], consumers: dict[str, Any], trace: _Trace) -> str:
+    seq, subject = stream.get(t, (0, ""))
+    pos = int(consumers[t[0]]["delivered"]["stream_seq"])
+    return (f"  {t}: stream seq {seq or 'NOT IN STREAM'} {subject}; consumer past it: {seq <= pos}; "
+            f"raw deliveries (conn, sseq, cseq): {trace.raw.get(t, [])}; handler began: {t in trace.entered}")
+
+
+async def _late_or_never(missing: list[str], got: list[str]) -> str:
+    """Waits 60 s more and says which missing posts came late and which never."""
     try:
         await until(lambda: all(t in got for t in missing), timeout=60)
     except AssertionError:
         pass
     late = [t for t in missing if t in got]
-    lines.append(f"after 60 s more: late {late}; never {[t for t in missing if t not in got]}")
+    return f"after 60 s more: late {late}; never {[t for t in missing if t not in got]}"
+
+
+async def _explain(r: Rig, trace: _Trace, said: str) -> str:
+    """A failure's report (#1446): for each missing post whether it is in the stream, how far its
+    consumer got, whether it reached the bus and its handler; then, after 60 s more, which came
+    late and which never."""
+    name, got = r.names["bob"], trace.got
+    missing = [t for t in trace.sent if t not in set(got)]
+    stream = await _stream_seqs(r)
+    consumers = {kind: await _api(r.admin, f"$JS.API.CONSUMER.INFO.{BUS_STREAM}.{name}_{c}")
+                 for kind, c in (("a", "ch_home"), ("p", "hu_home"))}
+    lines = [f"{said}; {len(missing)} missing; {len(trace.conns)} connections"]
+    lines += [_consumer_line(kind, i, trace) for kind, i in consumers.items()]
+    lines += [_missing_line(t, stream, consumers, trace) for t in missing]
+    lines.append(await _late_or_never(missing, got))
     return "\n".join(lines)
+
+
+async def _all_arrive(r: Rig, trace: _Trace) -> None:
+    """Every post sent reaches bob within 20 s, or the failure says how far each missing one came."""
+    said = f"{len(trace.got)} of {len(trace.sent)}"
+    try:
+        await until(lambda: len(trace.got) >= len(trace.sent), timeout=20, what=said)
+    except AssertionError:
+        raise AssertionError(await _explain(r, trace, f"timed out: {said}")) from None
 
 
 async def test_many_renewals_under_load_lose_and_repeat_nothing(rig: Rig) -> None:  # noqa: F811
     """RT-6.36 step 2: six planned renewals while agents and people post lose and repeat nothing.
     A failure says, for each missing post, how far it came (#1446)."""
     alice, _ = await rig.agent("alice")
-    got: list[str] = []
     trace = _Trace()
+    got, sent = trace.got, trace.sent
     bob = await _slow_bob(rig, 0.004, got, trace)
-    sent: list[str] = []
     stop = asyncio.Event()
 
     async def talk() -> None:
@@ -284,11 +302,7 @@ async def test_many_renewals_under_load_lose_and_repeat_nothing(rig: Rig) -> Non
     stop.set()
     await talker
     await rig.admin.flush()
-    said = f"{len(got)} of {len(sent)}"
-    try:
-        await until(lambda: len(got) >= len(sent), timeout=20, what=said)
-    except AssertionError:
-        raise AssertionError(await _explain(rig, trace, sent, got, f"timed out: {said}")) from None
+    await _all_arrive(rig, trace)
     await asyncio.sleep(0.2)
     for kind in "ap":
         assert [t for t in got if t[0] == kind] == [t for t in sent if t[0] == kind]
