@@ -250,8 +250,10 @@ function AddHere({ home, onAddAgent }: { home: MemberHome; onAddAgent?: (home: s
 }
 
 /** What the page puts below a row's line: nothing for a retired home, where no agent runs any more. */
-function liveParts(home: MemberHome, approvals?: (home: string) => MemberParts): MemberParts | undefined {
-  return home.state === "retired" ? undefined : approvals?.(home.name)
+const NO_PARTS: MemberParts = { cell: null, edit: null, section: null }
+
+function liveParts(home: MemberHome, approvals?: (home: string) => MemberParts): MemberParts {
+  return (home.state === "retired" ? undefined : approvals?.(home.name)) ?? NO_PARTS
 }
 
 /** The row's first column: the home, its owner and, where this page can sign, what it follows. */
@@ -272,22 +274,22 @@ function MemberName({ m, owner, follow }: { m: MemberHome; owner: string; follow
  * settings under it. `signer` is null where nothing can be signed: no follow line, no "Crown". */
 function MemberRow({ m, owner, now, signer, stated, parts, saved, open, onToggle, onAddAgent, onSaved }: {
   m: MemberHome; owner: string; now: number; signer: { api: ConsoleApi; anchor: string } | null
-  stated: string | null; parts?: MemberParts; saved?: SavedFollow; open: boolean
+  stated: string | null; parts: MemberParts; saved?: SavedFollow; open: boolean
   onToggle: () => void; onAddAgent?: (home: string) => void; onSaved: (s: SavedFollow) => void
 }) {
   return (
     <li className={`home-row${open ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
       <div className="home-row__main">
         <MemberName m={m} owner={owner} follow={signer && followText(saved, m.owner_anchor, now)} />
-        {parts?.cell}
+        {parts.cell}
         <div className="home-row__acts">
           <AddHere home={m} onAddAgent={onAddAgent} />
           {signer && <button type="button" aria-expanded={open} aria-label={`Follow settings of ${m.name}`} onClick={onToggle}>Crown</button>}
-          {parts?.edit}
+          {parts.edit}
         </div>
       </div>
       {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
-      {parts?.section}
+      {parts.section}
       {signer && open && (
         <FollowForm api={signer.api} anchor={signer.anchor} home={m} ownerName={owner} saved={saved} onSaved={onSaved} />
       )}
