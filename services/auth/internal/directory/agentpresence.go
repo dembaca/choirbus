@@ -9,9 +9,11 @@ type AgentPresence struct {
 
 // AgentApprovals is the level of signed approvals that holds in the agent's home: `level` is one
 // of all, most, host and none, `until` the end of the record in force, `iat` the highest number
-// the agent's host knows its owner signed, in force or not; each 0 (left out) without one.
+// the agent's host knows its owner signed, in force or not; each 0 (left out) without one. `asks`
+// are the ids of its open asks for which an unsigned approval is enough, nil for none.
 type AgentApprovals struct {
-	Level string `json:"level"`
-	Until int64  `json:"until,omitempty"`
-	Iat   int64  `json:"iat,omitempty"`
+	Level string   `json:"level"`
+	Until int64    `json:"until,omitempty"`
+	Iat   int64    `json:"iat,omitempty"`
+	Asks  []string `json:"asks,omitempty"`
 }
