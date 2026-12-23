@@ -1,4 +1,4 @@
-"""How tests/vectors/permission-prompt.json is made (#1380, ADR-022's amendment of 2026-12-23): what the host, the
+"""How tests/vectors/permission-prompt.json is made, but for its part `route` (prompt_route_vectors.py) (#1380, ADR-022's amendment of 2026-12-23): what the host, the
 bridge, the console and its page say to each other about one permission prompt. No test and no reader: what reads the
 file is test_permission_prompt_vectors.py, `contract_test.go` in services/bridge/internal/permission and
 `promptVectors.test.ts` in console/web/src/trust.
@@ -68,6 +68,7 @@ OLD = {"op": "prompt", "channel": HOME, "id": ID, "to": OWNER, "name": "ann",
 NEW = OLD | {"tool": "Bash", "salt": b64u(SALT), "allow": "signed", "call": CALL, "description": SAYS}
 NOTE = {"op": "note", "channel": HOME, "id": ID, "text": "✅ allowed by ann", "close": True}
 NO_TEXT = {"call": GONE, "description": GONE}
+TWICE = '"call":{"a":"x","a":"y"}'
 
 
 def _taken(obj: Obj, dropped: str | None) -> Obj:
@@ -132,6 +133,10 @@ def _dropped_prompts() -> list[Obj]:
         p("4096 characters of text, 8184 bytes", {"call": '{"a":"' + "ü" * 4088 + '"}', "description": ""}, dropped="text-size"),
         p("a number as the call", {"call": 7}, dropped="type"),
         p("null as the description", {"description": None}, dropped="type"),
+        p("null as the call, a wrong type and no missing key (a *string in Go reads both alike)", {"call": None}, dropped="type"),
+        p("null as call and description", {"call": None, "description": None}, dropped="type"),
+        p("terminal, null as call and description", {"allow": "terminal", "call": None, "description": None}, dropped="type"),
+        p("an object as the call", {"call": {"command": "rm -rf build"}}, dropped="type"),
         p("an unpaired surrogate in the call", {"call": '{"command":"ls \ud800"}'}, dropped="encoding", ascii_only=True),
         p("an unpaired surrogate in the description", {"description": "\udc00x"}, dropped="encoding", ascii_only=True),
         p("a tool's name of 129 characters", {"tool": "a" * 129}, dropped="tool"),
@@ -139,6 +144,7 @@ def _dropped_prompts() -> list[Obj]:
         p("a look-alike letter in the tool's name", {"tool": "B\u0430sh"}, dropped="tool"),
         p("a space in the tool's name", {"tool": "Bash "}, dropped="tool"),
         p("a number as the tool", {"tool": 7}, dropped="tool"),
+        p("null as the tool, a wrong type and no missing key", {"tool": None}, dropped="tool"),
     ]
 
 
@@ -158,6 +164,10 @@ def _refused_prompts() -> list[Obj]:
         b("call and description without the three", "keys", {"tool": GONE, "salt": GONE, "allow": GONE}),
         {"why": "allow twice", "rule": "duplicate-key", "body": body[:-1] + ',"allow":"plain"}'},
         {"why": "the call twice, the same", "rule": "duplicate-key", "body": body[:-1] + f',"call":{json.dumps(CALL)}}}'},
+        {"why": "allow twice, once written with an escape", "rule": "duplicate-key", "body": body[:-1] + ',"\\u0061llow":"signed"}'},
+        {"why": "a key twice in an object as the call", "rule": "duplicate-key", "body": dump(NEW | {"call": 0}).replace('"call":0', TWICE)},
+        {"why": "a key twice in an object in a list as the call", "rule": "duplicate-key",
+         "body": dump(NEW | {"call": 0}).replace('"call":0', '"call":[{"b":{"a":"x","a":"x"}}]')},
         b("an unknown op", "op", {"op": "ask"}),
         b("a home that is no channel name", "channel", {"channel": "Projekt-X"}),
         b("an id with a letter Claude Code does not use", "id", {"id": "abcdl"}),
@@ -198,6 +208,21 @@ def _notes() -> list[Obj]:
         n("a text as close", {"close": "true"}, "close"),
         n("a prompt's key", {"tool": "Bash"}, "keys"),
         n("no text", {"text": GONE}, "keys"),
+        n("null as close, a wrong type and no missing key (Go reads it into a bool as false)", {"close": None}, "close"),
+        n("a number as close", {"close": 1}, "close"),
+        n("an empty text", {"text": ""}, "text"),
+        n("a text of spaces", {"text": " \n"}, "text"),
+        n("null as the text", {"text": None}, "text"),
+        n("a number as the text", {"text": 7}, "text"),
+        n("an id with a letter Claude Code does not use", {"id": "abcdl"}, "id"),
+        n("null as the id", {"id": None}, "id"),
+        n("an unknown op", {"op": "ask"}, "op"),
+        n("op in another case", {"op": "Note"}, "op"),
+        n("null as op", {"op": None}, "op"),
+        n("a home that is no channel name", {"channel": "Projekt-X"}, "channel"),
+        {"why": "close twice: true, then false", "rule": "duplicate-key", "body": dump(NOTE)[:-1] + ',"close":false}'},
+        {"why": "a key twice in an object as the text", "rule": "duplicate-key",
+         "body": dump(NOTE | {"text": 0}).replace('"text":0', '"text":{"a":"x","a":"y"}')},
     ]
 
 
@@ -226,6 +251,11 @@ LONG = '{"body":"' + "x" * 2038 + '🚀 done"}'  # byte 2048 lies inside the roc
 LONG_SAYS = "Schreibt Grüße 🎉"
 
 
+def sized(n: int) -> str:
+    """A call of exactly n bytes."""
+    return '{"body":"' + "x" * (n - 11) + '"}'
+
+
 def _message(why: str, body: Obj, rule: str = "ok", part: int = 1) -> Obj:
     return {"why": why, "rule": rule, "subject": subject(part), "body": dump(body)}
 
@@ -250,6 +280,10 @@ def _good_messages() -> list[Obj]:
         *(m(f"closed: {o}", closed(o)) for o in ("allowed", "denied", "lapsed", "terminal")),
         m("closed, without an outcome", closed(None)),
         m("closed, the second message", closed(), part=2),
+        m("exactly 2048 bytes, one message", texts(sized(2048), "")[0]),
+        m("2049 bytes, the first message", texts(sized(2049), "")[0]),
+        m("2049 bytes, the second message: one byte", texts(sized(2049), "")[1], part=2),
+        m("4096 bytes, the second message: 2048 of them", texts(sized(4000), "y" * 96)[1], part=2),
     ]
 
 
@@ -281,6 +315,8 @@ def _bad_heads() -> list[Obj]:
         *({"subject": subject()} | c for c in raw_cases(body)),
         {"why": "4097 bytes", "rule": "body-size", "subject": subject(), "body": body[:-1] + " " * (4097 - len(body)) + "}"},
         {"why": "allow twice", "rule": "duplicate-key", "subject": subject(), "body": body[:-1] + ',"allow":"signed"}'},
+        {"why": "a key twice in an object as the tool", "rule": "duplicate-key", "subject": subject(),
+         "body": dump(t(tool=0)[0]).replace('"tool":0', '"tool":{"a":"x","a":"y"}')},
         m("an unknown key", t(home=HOME)[0], "keys"),
         m("no salt", t(salt=GONE)[0], "keys"),
         m("no allow", t(allow=GONE)[0], "keys"),
@@ -313,6 +349,8 @@ def _bad_bodies() -> list[Obj]:
         m("a text without a call", t(call_size=0)[0], "empty-call"),
         m("three parts", t(parts=3)[0], "parts"),
         m("two parts for a text of 49 bytes", t(parts=2)[0], "parts"),
+        m("two parts for a text of exactly 2048 bytes", t(sized(2048), "", parts=2)[0], "parts"),
+        m("one part for a text of 2049 bytes", t(sized(2049), "", parts=1)[0], "parts"),
         m(f"one part for a text of {size} bytes", first | {"parts": 1}, "parts"),
         m("the second message of a prompt in one", t()[0], "part", 2),
         m("data with padding", t(data=t()[0]["data"] + "==")[0], "data"),
@@ -379,6 +417,12 @@ def _joined_whole() -> list[Obj]:
         j("the same, the second message not yet written again", [*long, stored(refused[0], at=NOW + 30)], "whole",
           signable=True, last="refused", **WHOLE),
         j("the text not handed over", [stored(texts(None, allow="terminal")[0])], "withheld"),
+        j("exactly 2048 bytes in one message", [stored(texts(sized(2000), "y" * 48)[0])], "whole", signable=True, call=sized(2000),
+          description="y" * 48),
+        j("2049 bytes: the second message holds one", _pair(sized(2000), "y" * 49), "whole", signable=True, call=sized(2000),
+          description="y" * 49),
+        j("exactly 4096 bytes in two full messages", _pair(sized(4000), "y" * 96), "whole", signable=True, call=sized(4000),
+          description="y" * 96),
     ]
 
 
@@ -443,6 +487,8 @@ def _bad_verdicts() -> list[Obj]:
         {"why": "8193 bytes", "rule": "body-size", "body": _largest(VERDICT_BYTES + 1)},
         {"why": "behavior twice: deny, then allow", "rule": "duplicate-key", "body": dump(DENY)[:-1] + ',"behavior":"allow"}'},
         {"why": "the proof twice, the same", "rule": "duplicate-key", "body": body[:-1] + ',"proof":"eyJ2IjoxfQ"}'},
+        {"why": "a key twice in an object as the proof", "rule": "duplicate-key",
+         "body": dump(ALLOW | {"proof": 0}).replace('"proof":0', '"proof":{"a":"x","a":"y"}')},
         b("an unknown key", "keys", {"home": HOME}),
         b("the salt itself, which never lies on the bus", "keys", {"salt": b64u(SALT)}, DENY),
         b("a known key in another case", "keys", {"proof": GONE, "Proof": "eyJ2IjoxfQ"}),
@@ -483,15 +529,27 @@ def _verdicts() -> list[Obj]:
 
 
 def _denies() -> Obj:
-    """What the host does with a deny from the owner's anchor while the prompt `salt` belongs to is open."""
+    """What the host does with a no on `sender`'s subject while its prompt is open, offered as `allow` says."""
+    def case(why: str, effect: str, body: str, *, sender: str = OWNER, allow: str = "signed") -> Obj:
+        return {"why": why, "effect": effect, "body": body, "sender": sender, "allow": allow}
+
     other = dump(DENY | {"prompt_ref": prompt_ref(SALT_2)})
     allow = dump(ALLOW | {"prompt_ref": prompt_ref(SALT)})
-    return {"salt": b64u(SALT), "cases": [
-        {"why": "it names the open prompt", "effect": "denied", "body": dump(DENY)},
-        {"why": "it names another prompt with the same request id: an old deny", "effect": "ignored", "body": other},
-        {"why": "it names no prompt: in doubt a no counts", "effect": "denied", "body": dump(changed(DENY, {"prompt_ref": GONE}))},
-        {"why": "a malformed name of a prompt", "effect": "dropped", "body": dump(DENY | {"prompt_ref": "00"})},
-        {"why": "an allow that carries one, for the open prompt", "effect": "dropped", "body": allow},
+    no, bare = dump(DENY), dump(changed(DENY, {"prompt_ref": GONE}))
+    return {"salt": b64u(SALT), "agent": AGENT, "id": ID, "owner": OWNER, "cases": [
+        case("it names the open prompt", "denied", no),
+        case("it names another prompt with the same request id: an old deny", "ignored", other),
+        case("it names no prompt: in doubt a no counts", "denied", bare),
+        case("a malformed name of a prompt", "dropped", dump(DENY | {"prompt_ref": "00"})),
+        case("an allow that carries one, for the open prompt", "dropped", allow),
+        case("from another person", "ignored", no, sender="bob"),
+        case("from another person, naming no prompt", "ignored", bare, sender="bob"),
+        case("from the owner's anchor in another spelling than the pin's", "ignored", no, sender="Ann.K"),
+        case("for another agent whose prompt has the same id", "ignored", dump(DENY | {"agent": "agent-b"})),
+        case("the same, naming no prompt", "ignored", dump(changed(DENY, {"agent": "agent-b", "prompt_ref": GONE}))),
+        case("for another request id", "ignored", dump(changed(DENY, {"request": "abcdf", "prompt_ref": GONE}))),
+        case("on an open prompt that is answered at the terminal", "denied", no, allow="terminal"),
+        case("on an open prompt of a host that pins no key", "denied", no, allow="plain"),
     ]}
 
 
@@ -637,7 +695,8 @@ def build() -> Obj:
             "cases": _verdicts()},
         "prompt_refs": {
             "about": "The name of a prompt in a deny: SHA-256 (lower-case hex) over `prefix` and the 16 bytes of the salt. "
-                     "`denies`: what the host does with a body from the owner while the prompt with `salt` is open.",
+                     "`denies`: what the host does with a body on `sender`'s subject while its prompt with `salt`, `agent`, `id` and "
+                     "`owner` is open and offered as `allow` says.",
             "prefix": REF_PREFIX,
             "cases": [{"salt": b64u(s), "ref": prompt_ref(s)} for s in (SALT, SALT_2, bytes(16))], "denies": _denies()},
         "chains": {

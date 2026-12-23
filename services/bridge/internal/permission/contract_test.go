@@ -13,6 +13,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -54,6 +55,30 @@ type vecTaken struct {
 	Description *string `json:"description"`
 }
 
+// vecDenies is one open prompt and what the host does with a no while it is open.
+type vecDenies struct {
+	Salt  string `json:"salt"`
+	Agent string `json:"agent"`
+	ID    string `json:"id"`
+	Owner string `json:"owner"`
+	Cases []struct {
+		vecBody
+		Effect string `json:"effect"`
+		Sender string `json:"sender"`
+	} `json:"cases"`
+}
+
+// vecOutcome is what a case ends in: the host's note, and the row on the page after it.
+type vecOutcome struct {
+	When string         `json:"when"`
+	Note map[string]any `json:"note"`
+	Page struct {
+		State   *string `json:"state"`
+		Last    *string `json:"last"`
+		Outcome *string `json:"outcome"`
+	} `json:"page"`
+}
+
 type vecFile struct {
 	Requests struct {
 		Prompts []struct {
@@ -89,7 +114,11 @@ type vecFile struct {
 			Salt string `json:"salt"`
 			Ref  string `json:"ref"`
 		} `json:"cases"`
+		Denies vecDenies `json:"denies"`
 	} `json:"prompt_refs"`
+	Outcomes struct {
+		Cases []vecOutcome `json:"cases"`
+	} `json:"outcomes"`
 	Chains struct {
 		Now   int64  `json:"now"`
 		Owner string `json:"owner"`
@@ -161,24 +190,36 @@ func readObject(raw []byte, bound int) fields {
 	need(len(raw) <= bound, "body-size")
 	need(utf8.Valid(raw), "utf8")
 	need(json.Valid(raw), "json")
+	need(bytes.TrimLeft(raw, " \t\r\n")[0] == '{', "object")
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	first, err := dec.Token()
-	need(err == nil && first == json.Delim('{'), "object")
+	dec.UseNumber()
+	checkValue(dec)
 	out := fields{}
-	for dec.More() {
-		k, err := dec.Token()
-		need(err == nil, "json")
-		key := k.(string)
-		_, dup := out[key]
-		need(!dup, "duplicate-key")
-		var v json.RawMessage
-		need(dec.Decode(&v) == nil, "json")
-		if strings.IndexByte("-0123456789", v[0]) >= 0 {
-			checkInt(string(v))
+	need(json.Unmarshal(raw, &out) == nil, "json") // a map keeps a key's case, unlike a struct
+	return out
+}
+
+// checkValue walks one value, and all in it, for a doubled key and a number that is no integer.
+func checkValue(dec *json.Decoder) {
+	tok, err := dec.Token()
+	need(err == nil, "json")
+	switch v := tok.(type) {
+	case json.Number:
+		checkInt(string(v))
+	case json.Delim:
+		seen := map[json.Token]bool{}
+		for dec.More() {
+			if v == '{' {
+				key, err := dec.Token()
+				need(err == nil, "json")
+				need(!seen[key], "duplicate-key")
+				seen[key] = true
+			}
+			checkValue(dec)
 		}
-		out[key] = v
+		_, err = dec.Token()
+		need(err == nil, "json")
 	}
-	return out // json.Valid has said that nothing but the object is there
 }
 
 // checkInt refuses a number literal that is no integer of at most 2^53 - 1 in size.
@@ -289,7 +330,7 @@ func ptr(s string) *string { return &s }
 
 // readHead checks what a prompt's request held before this design, and says whether it has the new keys.
 func readHead(f fields) (isNew bool) {
-	f.oneOf("op", []string{"prompt", "note"})
+	f.oneOf("op", []string{"prompt"})
 	isNew = slices.ContainsFunc([]string{"tool", "salt", "allow", "call", "description"}, f.has)
 	if isNew {
 		f.keys("op channel id to name text tool salt allow", "call description")
@@ -334,8 +375,14 @@ func readPrompt(raw []byte) (taken vecTaken, dropped string) {
 func readNote(raw []byte) (closes bool, outcome *string) {
 	f := readObject(raw, 64<<10)
 	f.keys("op channel id text", "close outcome")
-	if f.has("close") {
-		need(json.Unmarshal(f["close"], &closes) == nil, "close")
+	f.oneOf("op", []string{"note"})
+	need(f.match("channel", vecHomeRE) != "", "channel")
+	need(f.match("id", idRE) != "", "id")
+	line, _ := f.str("text")
+	need(strings.TrimSpace(line) != "", "text")
+	if f.has("close") { // into a bool, encoding/json reads null as false
+		closes = string(f["close"]) == "true"
+		need(closes || string(f["close"]) == "false", "close")
 	}
 	if f.has("outcome") {
 		o := f.oneOf("outcome", append([]string{"refused"}, ends...))
@@ -494,7 +541,7 @@ func joinTexts(held []message) joined {
 		Description: ptr(string(description)), Last: last}
 }
 
-func readVerdict(raw []byte) {
+func readVerdict(raw []byte) fields {
 	f := readObject(raw, 8192)
 	f.keys("v kind agent request behavior", "proof prompt_ref")
 	need(string(f["v"]) == "1", "version")
@@ -507,6 +554,7 @@ func readVerdict(raw []byte) {
 		need(len(f.bytes("proof")) > 0, "proof")
 	}
 	need(!f.has("prompt_ref") || !allow && f.match("prompt_ref", hex64RE) != "", "prompt-ref")
+	return f
 }
 
 func digestOf(salt []byte, call, description string) string {
@@ -536,7 +584,7 @@ func asJSON(t *testing.T, v any) string {
 
 func TestContractRequestsAreTakenAsTheVectorsSay(t *testing.T) {
 	f := vectors(t)
-	if len(f.Requests.Prompts) < 50 || len(f.Requests.Notes) < 10 {
+	if len(f.Requests.Prompts) < 60 || len(f.Requests.Notes) < 25 {
 		t.Fatalf("%d prompts, %d notes", len(f.Requests.Prompts), len(f.Requests.Notes))
 	}
 	for _, c := range f.Requests.Prompts {
@@ -602,12 +650,68 @@ func TestContractAPromptsNameIsTheHashOfItsSalt(t *testing.T) {
 		t.Fatalf("%d names", len(f.PromptRefs.Cases))
 	}
 	for _, c := range f.PromptRefs.Cases {
-		salt, err := base64.RawURLEncoding.Strict().DecodeString(c.Salt)
-		if err != nil {
-			t.Fatal(err)
+		same(t, c.Salt, refOf(t, f.PromptRefs.Prefix, c.Salt), c.Ref)
+	}
+}
+
+func refOf(t *testing.T, prefix, salt string) string {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(salt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(append([]byte(prefix), raw...))
+	return hex.EncodeToString(sum[:])
+}
+
+// The host decides this, not the bridge; read here so that the three languages name a prompt alike.
+func TestContractANoCountsForTheOpenPromptItNames(t *testing.T) {
+	f := vectors(t)
+	open := f.PromptRefs.Denies
+	if len(open.Cases) < 13 {
+		t.Fatalf("%d denies", len(open.Cases))
+	}
+	ref := refOf(t, f.PromptRefs.Prefix, open.Salt)
+	for _, c := range open.Cases {
+		var v fields
+		effect := "ignored"
+		if ruleOf(func() { v = readVerdict(c.raw(t)) }) != "ok" {
+			effect = "dropped"
+		} else if c.Sender == open.Owner && v.names(open.Agent, open.ID, ref) {
+			effect = "denied"
 		}
-		sum := sha256.Sum256(append([]byte(f.PromptRefs.Prefix), salt...))
-		same(t, c.Salt, hex.EncodeToString(sum[:]), c.Ref)
+		same(t, c.Why, effect, c.Effect)
+	}
+}
+
+// names says whether a no is for this prompt; one without a prompt_ref is for whichever is open.
+func (f fields) names(agent, id, ref string) bool {
+	a, _ := f.str("agent")
+	r, _ := f.str("request")
+	p, given := f.str("prompt_ref")
+	return a == agent && r == id && (!given || p == ref)
+}
+
+// What the bridge writes after a note is what the page then shows: an end with the note's outcome, or `last`.
+func TestContractTheRowAfterACaseIsWhatItsNoteSays(t *testing.T) {
+	f := vectors(t)
+	if len(f.Outcomes.Cases) < 19 {
+		t.Fatalf("%d outcomes", len(f.Outcomes.Cases))
+	}
+	for _, c := range f.Outcomes.Cases {
+		if c.Note == nil || c.When == "The bridge restarts" { // that one has forgotten the prompt: it writes nothing
+			continue
+		}
+		note := map[string]any{"op": "note", "channel": "projekt-x", "id": "abcde", "text": "x"}
+		maps.Copy(note, c.Note)
+		closes, outcome := readNote([]byte(asJSON(t, note)))
+		state, last := "open", (*string)(nil)
+		if closes {
+			state = "closed"
+		} else {
+			outcome, last = nil, outcome
+		}
+		same(t, c.When, []any{c.Page.State, c.Page.Last, c.Page.Outcome}, []any{state, last, outcome})
 	}
 }
 
@@ -628,8 +732,8 @@ func TestContractAPromptGoesFromTheRequestToTheMessages(t *testing.T) {
 		closes, outcome := readNote([]byte(c.Note))
 		after := join(t, slices.Concat(c.Messages, c.Closed), f.Chains.Now)
 		same(t, c.Why, after, joined{State: "closed", Outcome: outcome})
-		if !closes {
-			t.Errorf("%s: the note does not close the prompt", c.Why)
+		if !closes || len(c.Closed) != len(c.Messages) { // every part it wrote is written over
+			t.Errorf("%s: the prompt is not closed whole", c.Why)
 		}
 	}
 }
