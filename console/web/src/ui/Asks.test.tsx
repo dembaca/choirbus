@@ -680,6 +680,22 @@ describe("An unsigned answer in the chat (#1265, RT-6.11 step 11)", () => {
   })
 })
 
+describe("What the asking server set in the agent's place (#1379, RT-6.11 step 9)", () => {
+  it("stands first in the context, in view above the buttons and outside the closed Details", () => {
+    const note = 'Action set by the server: merge (from "merge" in the ask; the agent said write).'
+    const set = { ...base, consoleAnswer: true, cardSha256: "a".repeat(64), context: `${note}\n\nThe review is done.`,
+      typed: { class: "effect" as const, action: "merge", object: "o/r#1", scope: "PR 1", agent: "a" } }
+    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={set} fresh={0} onThread={() => {}} />)
+      .replace(/&quot;/g, '"')
+    const at = html.indexOf(note)
+    expect(at).toBeGreaterThan(html.indexOf("Context"))
+    expect(at).toBeLessThan(html.indexOf("The review is done."))
+    expect(at).toBeLessThan(html.indexOf("<button"))
+    expect(html).toContain("<details")
+    expect(at).toBeLessThan(html.indexOf("<details"))
+  })
+})
+
 describe("The details under an approval's signing hint (dembaca, 2026-12-21)", () => {
   it("class, action, object, scope and agent sit under a closed Details; the hint stays in view", () => {
     const typed = { ...base, typed: { class: "effect" as const, action: "merge", object: "o/r#1", scope: "PR 1", agent: "a" } }
