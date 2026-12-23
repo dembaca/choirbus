@@ -75,7 +75,8 @@ services:
       CB_CONSOLE_SERVE_MM_TEAM: agents
       CB_CONSOLE_SERVE_AGENT_LOBBY: agents
       CB_CONSOLE_SERVE_AGENT_HOMES: web-app
-      # Every channel a session is in, the lobby too: only then does it run without a bot.
+      # Only for hosts before 0.132.0, which run a channel over NATS only when it is listed here;
+      # this checkout's hosts ignore it (#1326).
       CB_CONSOLE_SERVE_NATS_HOMES: "web-app,core-infra,agents"
       CB_CONSOLE_SERVE_MM_BRIDGE_BOT: choirbus-bridge
 
