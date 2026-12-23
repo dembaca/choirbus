@@ -76,13 +76,16 @@ def test_with_a_guest_the_session_is_on_the_bus(session: Any) -> None:
     assert port.started and port.alone() == "" and ELSEWHERE in port.home_missing()
 
 
-async def test_a_guest_granted_after_the_ids_were_read_is_no_channel_yet(session: Any) -> None:
-    """The ids are read at the start and when the home comes or goes: until then that guest takes no post,
-    so it is not said (RT-6.10 step 8, *The limit*; #1423)."""
+async def test_a_guest_granted_after_the_ids_were_read_brings_the_session_on_the_bus(session: Any) -> None:
+    """RT-6.10 step 8, #1423 (test_late_channels.py has the rest): not said before its id is taken over."""
     port = _port(("guest",), {"home": "", "guest": GUEST_ID})
     port._up, port._ids, port._ids_shut = True, {}, port._shut()
-    assert await port.resolve() == {}  # not read again, although the credential grants the guest now
+    assert await port.resolve() == {}  # in the record, but not judged yet
     assert not port.started and OFF in port.alone()
+    port._live().other_grants = {"guest": GUEST_ID}  # type: ignore[union-attr]
+    assert not port.started  # judged, not taken over: a post there would still be refused
+    assert await port.resolve() == {"guest": GUEST_ID}
+    assert port.started and port.alone() == ""
 
 
 # --- nothing at all --------------------------------------------------------------------------------
@@ -101,7 +104,7 @@ def test_without_any_channel_the_session_is_off_the_bus(session: Any, ids: dict[
     assert says in why and OFF in why and ELSEWHERE not in why
     assert "none granted" in why and "no lobby" not in why  # one may be configured, and not granted
     assert "without a restart" in why
-    assert "a guest channel or lobby granted later" in why and "a restart" in why.split("granted later")[1]
+    assert "guest channel or lobby of its settings granted later, comes by itself, without a restart" in why
 
 
 def test_the_status_line_and_the_start_report_say_it_too(session: Any) -> None:
@@ -112,7 +115,7 @@ def test_the_status_line_and_the_start_report_say_it_too(session: Any) -> None:
     port.check_homes()
     line = startstage.line()
     assert ELSEWHERE not in line and "off the bus" in line and "none granted" in line and "no lobby" not in line
-    assert "granted later" in line and "restart" in line.split("granted later")[1]  # whole, not cut
+    assert "granted later, comes by itself" in line and "restart" not in line  # whole, not cut
 
 
 async def test_bus_info_and_the_join_say_it(session: Any) -> None:

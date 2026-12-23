@@ -946,8 +946,8 @@ func (c *Client) FileInfo(ctx context.Context, fileID string) (FileInfo, error) 
 }
 
 // maxFileBytes is the ceiling of what one file read may ask: an image the
-// piece serves is at most 5 MB (its preview, else the original) and a text
-// file 80 KB, so a limit past the cap is taken as the cap, never more.
+// piece serves is at most 5 MB (its preview, else the original), a document
+// 8 MB and a text file 80 KB, so a limit past the cap is taken as the cap, never more.
 const maxFileBytes = 32 << 20
 
 // FileBytes reads the head of a file's bytes: at most limit of the body, its

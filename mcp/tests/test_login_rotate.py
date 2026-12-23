@@ -162,7 +162,9 @@ async def test_the_rotate_route_answers_what_it_did_beside_the_state(api, monkey
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     _nonce()
     got = (await h.post("/v1/login/rotate", json={"nonce": NONCE})).json()
-    assert got["rotated"] == login.ROTATED and got["state"] == "starting" and "bus" in got
+    assert got["rotated"] == login.ROTATED and "bus" in got
+    # with no login to keep it says at once how to get back (#1310)
+    assert got["state"] == "error" and got["reason"] == login.ROTATED_RESTART
 
 
 async def test_the_rotate_route_takes_a_valid_nonce_once(api, monkeypatch):  # noqa: F811
@@ -234,16 +236,19 @@ def test_a_nonce_file_open_to_others_or_a_link_counts_as_none(tmp_path):
     assert not rotate_nonce.path().is_symlink() and target.exists()
 
 
-def test_the_texts_name_the_store_and_the_keycloak_session():
+def test_the_texts_name_the_store_and_remove_access():
     """RT-6.34 step 10: the rotation acts on this session's store; nothing is revoked (#1315), so a
-    copied key's token is ended by ending the Keycloak session, which ends the other agents' logins
-    of that browser session too."""
+    copied key's token is ended on the account page's Applications with Remove access, which ends all
+    the person's agents' logins (#1317, the console's words since #1381); its Sessions end none before
+    Keycloak 26.5."""
     for text in (login.ROTATED, login_notice.NOTICE_HOST_KEY):
-        assert "same corral sandbox" in text and "outside corral" in text and "account page, Sessions" in text
+        assert "same corral sandbox" in text and "outside corral" in text
+        assert "account page, Applications" in text and "choose Remove access" in text
+        assert "Sessions" not in text
         assert "console" in text  # only this console's key (#1266)
     assert "choirbus-login.sh rotate" not in login_notice.NOTICE_HOST_KEY  # it needs the one-time code
     for text in (login.ROTATED, login.ROTATE_SLOW):
-        assert "not revoked at Keycloak" in text and "other agents" in text
+        assert "not revoked at Keycloak" in text and "all your agents' logins" in text
         assert "being revoked" not in text and "none is revoked" not in text
     assert not hasattr(login, "ROTATED_REVOKING")
 

@@ -37,6 +37,11 @@ var ErrNoGroup = errors.New("no such group in the realm")
 // ErrTooMany: the group has more direct members than its bound (MaxGroupMembers, MaxMemberGroup).
 var ErrTooMany = errors.New("more direct members than the bound")
 
+// ErrGroupTooLarge: a home's group has more direct members than MaxGroupMembers (#1432). It is
+// ErrTooMany for that one group, never for the member group, whose bound keeps every home's group
+// people out: such a group drops out alone, and the bridge's answer names it (too_large).
+var ErrGroupTooLarge = fmt.Errorf("a home's group: %w", ErrTooMany)
+
 // Realm reads a group's direct members by its full path, as user ids (`sub`s), enabled users only:
 // the realm client's view-users right (realm.Client). Never a subgroup's members. GroupMembers reads
 // a home's group up to MaxGroupMembers, MemberGroupMembers the member group page by page up to
@@ -94,6 +99,9 @@ func (e *Expander) GroupMembers(ctx context.Context, path string) ([]string, err
 		return nil, err
 	}
 	in, err := e.read(ctx, path, false)
+	if errors.Is(err, ErrTooMany) {
+		err = ErrGroupTooLarge // this group only (#1432)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("group %q: %w", path, err)
 	}

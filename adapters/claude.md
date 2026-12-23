@@ -112,9 +112,11 @@ while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes i
 100k tokens instead of 200k; the plugin hands the agent its handoff and the call to reload the bus skill back afterwards
 ([arc42 §6.7](../docs/arc42/06-runtime-view.md#67-handoff-state-after-compaction)).
 
-**`/clear`, `/resume` and `--continue`** keep the MCP server: the agent keeps its bus name, its
-crown and its HELLO thread, the server posts `context cleared · open: …` there and names the
-open TASKs in the new context; no reconnect in `/mcp` (since 0.131.0,
+**`/clear`, `/resume` and `/branch`** in a running session keep the MCP server: the agent keeps its
+bus name, its crown and its HELLO thread, the server posts `context cleared · open: …` there and
+names the open TASKs in the new context; no reconnect in `/mcp`. After `/resume` and `/branch` that
+happens at the first prompt; until then the status line does not show the running server (since 0.131.0,
+`/branch` since 0.132.0,
 [RT-6.60](../docs/arc42/06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume)).
 
 ## Status line

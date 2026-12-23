@@ -24,7 +24,8 @@ const (
 	queue          = "authd"
 	// maxRequest bounds a request's body: {"v":1,"id":"<26 characters>"}, with up to
 	// directory.MaxChatGaps people not added (an anchor of at most 64 characters, a reason of
-	// at most 12) beside it.
+	// at most 12) and directory.MaxChatNotOfHome anchors of people not of the home beside it.
+	// A bridge bounds its report to it, since a login service of an older release takes no more.
 	maxRequest = 32 << 10
 )
 
@@ -34,12 +35,22 @@ const (
 // of an older release, which decodes the answer leniently, adds them alike.
 // GroupsUnread says that the home's groups count but their people could not be
 // read: Members then holds the direct members only, never fewer.
+//
+// TooLarge names, sorted, the counting groups past homegroups.MaxGroupMembers (#1432): each
+// drops out alone, and the people of the other groups are in Members. Whenever it names one,
+// GroupsUnread is set too, so a bridge before 0.132.0 or one that knows no too_large never takes
+// the answer for a full read of the home's people (it compares no channel). GroupsUnreadOther
+// rides only beside TooLarge and says whether a group was also unread for another reason (the
+// realm slow or down): the bridge's rule is that with TooLarge only GroupsUnreadOther asks for its
+// retries, which cannot mend a group too large; without TooLarge, GroupsUnread as before.
 type Members struct {
-	V            int      `json:"v"`
-	Channel      string   `json:"channel"`
-	Owner        string   `json:"owner"`
-	Members      []string `json:"members"`
-	GroupsUnread bool     `json:"groups_unread,omitempty"`
+	V                 int      `json:"v"`
+	Channel           string   `json:"channel"`
+	Owner             string   `json:"owner"`
+	Members           []string `json:"members"`
+	GroupsUnread      bool     `json:"groups_unread,omitempty"`
+	TooLarge          []string `json:"too_large,omitempty"`
+	GroupsUnreadOther bool     `json:"groups_unread_other,omitempty"`
 }
 
 // ChatIDRequest is the body of a chat id request. People is the bridge's report on who it added
@@ -52,9 +63,21 @@ type ChatIDRequest struct {
 }
 
 // PeopleReport is how many people the bridge added or found in the channel, and who is missing.
+// NotOfHome are the anchors of the people in the channel who are not of the home, Unbound how many
+// accounts in it are bound to no person, MembersRead whether the bridge read the channel's members
+// and compared them (#1429, RT-6.61 step 7); a
+// bridge of an older release sends neither, and a login service of an older release ignores them.
 type PeopleReport struct {
-	Added   int                 `json:"added"`
-	Missing []directory.ChatGap `json:"missing"`
+	Added       int                 `json:"added"`
+	Missing     []directory.ChatGap `json:"missing"`
+	NotOfHome   []string            `json:"not_of_home,omitempty"`
+	Unbound     int                 `json:"unbound,omitempty"`
+	MembersRead bool                `json:"members_read,omitempty"`
+}
+
+func (p PeopleReport) chatReport() directory.ChatReport {
+	return directory.ChatReport{Added: p.Added, Gaps: p.Missing, NotOfHome: p.NotOfHome, Unbound: p.Unbound,
+		MembersRead: p.MembersRead}
 }
 
 // Answer is a request's answer when it is not Members: {"v":1,"ok":true} or
@@ -129,7 +152,17 @@ func (s *Server) members(ctx context.Context, home string, _ []byte) any {
 		s.Log.Info("homes", "event", "members refused", "channel", home, "reason", err.Error())
 		return Answer{V: 1, Error: public(err)}
 	}
-	return Members{V: 1, Channel: home, Owner: got.Owner, Members: got.Members, GroupsUnread: got.GroupsUnread}
+	return membersOf(home, got)
+}
+
+// membersOf is the members answer for got: a group too large also sets groups_unread, for the
+// bridges that know no too_large, and groups_unread_other says whether another group was unread
+// (Members, #1432).
+func membersOf(home string, got directory.HomeMembers) Members {
+	tooLarge := len(got.TooLarge) > 0
+	return Members{V: 1, Channel: home, Owner: got.Owner, Members: got.Members,
+		GroupsUnread: got.GroupsUnread || tooLarge, TooLarge: got.TooLarge,
+		GroupsUnreadOther: got.GroupsUnread && tooLarge}
 }
 
 func (s *Server) chatID(ctx context.Context, home string, data []byte) any {
@@ -147,7 +180,7 @@ func (s *Server) chatID(ctx context.Context, home string, data []byte) any {
 		if s.Now != nil {
 			now = s.Now
 		}
-		if err := s.Dir.SetChatPeople(ctx, home, directory.ChatReport{Added: req.People.Added, Gaps: req.People.Missing}, now().Unix()); err != nil {
+		if err := s.Dir.SetChatPeople(ctx, home, req.People.chatReport(), now().Unix()); err != nil {
 			s.Log.Info("homes", "event", "people report refused", "channel", home, "reason", err.Error())
 			return Answer{V: 1, Error: public(err)}
 		}

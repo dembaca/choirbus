@@ -814,7 +814,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
             )} />
           </YourHomes>
           <TrustSection api={api} me={me} cards={cards} data={data} />
-          {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} />}
+          {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent} />}
           <p className="homes-note">{ROOM_TEXT}</p>
         </div>
       )}

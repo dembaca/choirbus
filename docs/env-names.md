@@ -507,7 +507,7 @@ Mattermost. Once a home can exist without Mattermost, the two channel
 settings need a `CB_` name that is not about Mattermost; that is a change of
 its own, not part of this rename.
 
-### Hooks and scripts (14)
+### Hooks and scripts (16)
 
 These live in `cli/` and `hooks/`. The scripts also read most names of the table
 above; those are renamed there (the corral host hooks' rows went with the hooks, plan B
@@ -518,6 +518,8 @@ piece 14d step 4a).
 | `CB_HOOK_SESSION_ID` | `CB_HOOK_SESSION_ID` | no | `cli/choirbus-lib.sh` | new with release 0.130.0, no old spelling; internal: the hook input's `session_id`, kept beside `CLAUDE_CODE_SESSION_ID` by `cb_read_hook_input`, so `cb_bus_file` tries both (RT-6.57) |
 | `CB_LOGIN_ROTATE_NONCE` | `CB_LOGIN_ROTATE_NONCE` | no | `cli/choirbus-login.sh` | new with release 0.131.0, no old spelling; internal: the one-time nonce `hooks/join-command.sh` wrote for the person's typed `/choirbus:join rotate`, handed to the script, which sends it to `POST /v1/login/rotate`; without it the script makes no rotation (RT-6.34 step 10) |
 | `CB_WORKSPACE_KEY` | `CB_WORKSPACE_KEY` | no | `hookapi.py`, `session_file.py`; `cli/choirbus-lib.sh` | new with release 0.130.0, no old spelling; in the endpoint file, the first 16 hex of sha1 of the workspace the server serves, as `keyed_path` hashes it: a hook whose session ids name no file finds a live Claude Code server of its workspace by it, for the cause line only, never to speak through it (RT-6.57) |
+| `CB_BUS_CONSOLE` | `CB_BUS_CONSOLE` | no | `hookapi.py`; `cli/choirbus-lib.sh` | new with release 0.132.0 (#1335), no old spelling; in the endpoint file and the clash file, the console the server follows (scheme, host and port of `CB_JOIN_URL`, else `CB_SETTINGS_URL`; never the URL's path or query): a shell that names another console refuses the file (RT-6.17) |
+| `CB_INSTALL` | `CB_INSTALL` | no | `session_file.py`, `hookapi.py` | no old spelling; in the latch's markers and, since 0.132.0 (#1335), the endpoint and clash files: the first 16 hex of the sha256 of the login's issuer and client, one Choirbus installation (RT-6.17) |
 | `MM_AGENT_SESSION_FILE` | `CB_AGENT_SESSION_FILE` | no | `cli/choirbus-lib.sh` | |
 | `MM_BOT_TOKEN_FD` | `CB_MM_BOT_TOKEN_FD` | yes | read by nothing since 0.118.0 (ADR-032); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | was internal: handed the token to a helper on a file descriptor |
 | `MM_BUS_DEADLINE` | `CB_BUS_DEADLINE` | no | `cli/choirbus-lib.sh`, `hooks/after-compact.sh`, `hooks/stop-inbox-check.sh`, `hooks/turn-status.sh` | internal; set by `hooks/stop-inbox-check.sh`, `hooks/after-compact.sh` |
@@ -730,7 +732,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | `CB_BRIDGE_RELEASE_SIGNERS_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | the release record's signers in authorized_keys form; unset: the registrar's exact 404 |
 | `CB_BRIDGE_RELEASE_VERSION` | `CB_BRIDGE_RELEASE_VERSION` | no | same | `v<x.y.z>` (each number at most six digits since 0.110.0), `latest`, or empty (keys only) |
 | `CB_BRIDGE_RELEASE_WITHDRAWN` | `CB_BRIDGE_RELEASE_WITHDRAWN` | no | same | new with 0.110.0: the withdrawn releases, comma-separated `v<x.y.z>`, at most 16, none the record's own version or newer; only beside a concrete `CB_BRIDGE_RELEASE_VERSION` (`v<x.y.z>`, not `latest` or unset), with `CB_BRIDGE_RELEASE_SIGNERS_FILE` and `CB_BRIDGE_SIGNING_KEY_FILE`, else the bridge does not start; signed as the record's `withdrawn` claim; unset: no claim |
-| `CB_BRIDGE_CONSOLE_URL` | `CB_BRIDGE_CONSOLE_URL` | no | `internal/config/config.go`, `internal/netloc`, `internal/header` | new with 0.110.0 (#541): the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment; the rule of RT-6.6 step 7); the channel header's words link to its Agents page with the home unfolded; unset: no link; refused: the bridge does not start |
+| `CB_BRIDGE_CONSOLE_URL` | `CB_BRIDGE_CONSOLE_URL` | no | `internal/config/config.go`, `internal/netloc`, `internal/header`, `internal/mirror`, `internal/askhint` | new with 0.110.0 (#541): the console's address, the origin only (`https://`, `http://` only to `127.0.0.1`, `[::1]` or `localhost`; path empty or `/`; no user, query or fragment; the rule of RT-6.6 step 7); the channel header's words link to its Agents page with the home unfolded; the line of an ask that needs a signature (#1312) and the note on an unsigned answer (#1265) link to the ask on its Asks page; unset: no link; refused: the bridge does not start |
 | `CB_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `internal/config/config.go`, `cmd/bridged/crowns.go` | the hosts' own setting, read by the bridge too since #597 (no `CB_BRIDGE_` name of its own, no old spelling here): the crown beat, read as `lease.crown_beat_sec` reads it (unset 60, digits at least 15; any other value or one above a day stops the bridge's start); a handover names its taker the holder for two beats (RT-6.38 step 12), so set it alike on the hosts and the bridge |
 
 `BRIDGE_BOT_PREFIX` and `BRIDGE_HIDE_BOT_DM` (#166) are about Mattermost but

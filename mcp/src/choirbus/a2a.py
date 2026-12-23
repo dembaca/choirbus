@@ -80,7 +80,7 @@ CROWN_TAKEN = "crown_taken"
 # handover (ADR-007 amendment 2 point 2, RT-6.6 step 11): fyi, for people; props.a2a.from,
 # to and why. Told, never believed: no server acts on one (crownmove.py).
 CROWN_MOVED = "crown_moved"
-HOME_ACCESS = "home_access"  # the server's own event, never a post's: the own home came or went (RT-6.10 step 8)
+HOME_ACCESS = "home_access"  # the server's own event, never a post's: the own home, a guest or the lobby came or went (RT-6.10 step 8)
 # The server's line in a guest channel when the session's bus comes up (`joined as guest`) and
 # when it leaves (`left`), RT-6.22 step 9: fyi and quiet, it wakes nobody (arrival.py).
 GUEST_LINE = "guest_line"
@@ -320,7 +320,7 @@ USER_PROPS_MAX = 2000  # serialised characters
 # claim one. A forged `<prefix>nats_id` would make a session take another agent's post for a copy
 # of its own and drop it, or re-root a person's reply onto its ask (#441's Fable read).
 BRIDGE_KEYS = frozenset({"nats_id", "nats_root", "shown_as", "ask_card", "ask_answers", "ask_to",
-                         "a2a_kind"})
+                         "ask_signed", "a2a_kind"})
 
 
 def user_props(raw: object) -> tuple[dict[str, Any], str]:

@@ -3,6 +3,7 @@ package files
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,6 +101,61 @@ func TestTheCopyOfTheAgentsOwnPost(t *testing.T) {
 	}
 	if calls := r.mm.seen(); len(calls) != 0 {
 		t.Fatalf("Mattermost was read: %v", calls)
+	}
+}
+
+// #1304: a reply the mirror did not write says why; a copy that was written
+// has no `why` key at all, so an older reader sees no change.
+func TestTheCopyOfARefusedReplySaysWhy(t *testing.T) {
+	r, c, _ := copyRig(t)
+	c.Record(channel, 4, mirror.Copy{Sender: agent, Attached: []string{}, Why: "a bot's post, not the sender's own"})
+	c.Record(channel, 5, mirror.Copy{Sender: agent, PostID: postID, Attached: []string{}})
+	if got := askCopy(t, r, 4); got["why"] != "a bot's post, not the sender's own" || got["post_id"] != "" {
+		t.Fatalf("%v", got)
+	}
+	if got := askCopy(t, r, 5); got["why"] != nil {
+		t.Fatalf("a written copy names a reason: %v", got)
+	}
+}
+
+// #1304: a brief copy op (a reply without files) answers pending after the
+// short wait, not the copy's long one; brief belongs to the copy op only.
+func TestABriefCopyWaitsBriefly(t *testing.T) {
+	r, _, _ := copyRig(t)
+	r.h.CopyWait, r.h.BriefWait = 5*time.Second, 100*time.Millisecond
+	start := time.Now()
+	replies, err := r.ask(t, `{"op":"copy","channel":"home","seq":9,"brief":true}`)
+	got := one(t, replies, err)
+	took := time.Since(start)
+	if got["pending"] != true {
+		t.Fatalf("%v", got)
+	}
+	if took < 100*time.Millisecond || took > 2*time.Second {
+		t.Fatalf("waited %v", took)
+	}
+	_, err = r.ask(t, `{"op":"get","channel":"home","id":"`+fileID+`","brief":true}`)
+	if !strings.Contains(fmt.Sprint(err), "copy op only") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// #1304: brief copy ops wait in a slot of their own, so replies never make a
+// post with files answer pending, and the other way round.
+func TestABriefCopyTakesNoWaitOfAPostWithFiles(t *testing.T) {
+	r, _, _ := copyRig(t)
+	release, ok := r.h.slot(agent, true)
+	if !ok {
+		t.Fatal("no brief wait")
+	}
+	defer release()
+	if _, again := r.h.slot("agent-b", true); again {
+		t.Fatal("a second brief wait")
+	}
+	for _, a := range []string{agent, "agent-b"} {
+		if !r.h.takeWaiter(a) {
+			t.Fatalf("%s: no wait for its files", a)
+		}
+		defer r.h.giveWaiter(a)
 	}
 }
 

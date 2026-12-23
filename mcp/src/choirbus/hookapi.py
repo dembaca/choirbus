@@ -28,8 +28,9 @@ instead, served next to the WebSocket inbox in the server's event loop:
     POST /v1/presence       {state: working|idle|listening|bus, label?, until?} → {ok}
                             (idle, listening: the turn ended, open permission
                             prompts close, RT-6.13)
-    POST /v1/rebind/arm     {} → {armed}: /clear or /resume under this server's id; the hidden
-                            tool `rebind` may take the new id once (RT-6.60)
+    POST /v1/rebind/arm     {reason?: clear|resume} → {armed}: /clear, /resume or /branch under
+                            this server's id; the hidden tool `rebind_session` may take the new id
+                            once, within `armed` seconds or (resume, null) at the next prompt (RT-6.60)
     POST /v1/denied         {tool, preview, reason} → {}: auto mode refused a tool call
                             (PermissionDenied hook, bounded again, RT-6.13 step 8)
     GET  /v1/denied         {denied: [{tool, preview, reason, at_ms}], asked_after} (RT-6.13 step 8)
@@ -111,7 +112,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, ctxhandover, denials, files, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost,
+    a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost,
     rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -211,24 +212,45 @@ PROBE_TIMEOUT_SEC = 1.0
 # Marks the start check of another server (_answers): it found this one through the workspace's
 # file, not under its own session id, so it binds nothing (RT-6.60 step 4, review of #1232).
 PROBE_HEADER = "x-bus-probe"
+# How often a server whose endpoint file another installation's server holds looks whether
+# that one still runs (#1335), and how many unanswered probes of a living pid it takes before
+# this one takes the file over: a busy server is not a dead one.
+CLASH_RECHECK_SEC = 2.0
+CLASH_MISSES = 3
 
 
-def _answers(endpoint: str, key: str) -> bool:
-    """The server at this loopback endpoint (http://127.0.0.1:<port>) answers
-    an authenticated GET /v1/me within PROBE_TIMEOUT_SEC. Listening is not
-    enough: an orphan whose event loop is stuck still accepts connections. A 403 answers
-    too: a server that serves an OpenCode session refuses a probe that names none (#469)."""
+def _status(endpoint: str, key: str) -> int:
+    """The HTTP status the server at this loopback endpoint (http://127.0.0.1:<port>) gives an
+    authenticated GET /v1/me within PROBE_TIMEOUT_SEC; 0 for none."""
     host, _, port = urlsplit(endpoint).netloc.rpartition(":")
     if host != "127.0.0.1" or not port.isdigit() or not key:
-        return False
+        return 0
     conn = http.client.HTTPConnection(host, int(port), timeout=PROBE_TIMEOUT_SEC)
     try:
         conn.request("GET", "/v1/me", headers={"Authorization": f"Bearer {key}", PROBE_HEADER: "1"})
-        return conn.getresponse().status in (200, 403)
+        return conn.getresponse().status
     except (OSError, http.client.HTTPException):
-        return False
+        return 0
     finally:
         conn.close()
+
+
+def _answers(endpoint: str, key: str) -> bool:
+    """The server at this endpoint answers for its key. Listening is not enough: an orphan
+    whose event loop is stuck still accepts connections. A 403 answers too: a server that
+    serves an OpenCode session refuses a probe that names none (#469)."""
+    return _status(endpoint, key) in (200, 403)
+
+
+def _runs(path: Path, data: Mapping[str, str], key: str) -> bool:
+    """Whether the server that wrote `path` (`data`) still runs. One of another installation
+    also counts while its bus is down (503): its file is not this one's to take (#1335)."""
+    endpoint = config.value(dict(data), "CB_BUS_ENDPOINT")
+    if _answers(endpoint, key):
+        return True
+    stated = {"install": config.value(dict(data), "CB_INSTALL"),
+              "console": config.value(dict(data), "CB_BUS_CONSOLE")}
+    return _other_installation(path, stated) and _status(endpoint, key) == 503
 
 
 NEEDS_BOT = ("a DM or a Mattermost post's channel needs a Mattermost bot, and no session holds "
@@ -243,6 +265,36 @@ def served(client: ChatPort) -> bool:
     Never a wrong key: a session whose bus is down has no name and gets 503. Authentication is
     this server's own key (_authorized)."""
     return bool(identity.key_now(client))
+
+
+def _other_installation(path: Path, other: Mapping[str, Any] | None) -> bool:
+    """Whether the server that holds `path` is of another Choirbus installation than this one
+    (#1335): both state an installation and they differ; where one states none (a server
+    whose served settings failed has no login settings), both name a console and those
+    differ. Never for a session's own file (endpoint-sid-): a session with an id is at one
+    installation."""
+    if not other or path.name.startswith(f"{FILE_PREFIX}-sid-"):
+        return False
+    theirs, mine = str(other.get("install", "")), session_file.install()
+    if not (theirs and mine):
+        theirs, mine = str(other.get("console", "")), consoleid.own()
+    return bool(theirs and mine) and theirs != mine
+
+
+def _silent_owner(path: Path, found: Mapping[str, Any] | None) -> bool:
+    """Whether the owner of the endpoint file `path` did not answer (`found` is None) although
+    the file names a process that may still run."""
+    return found is None and _pid_alive(config.value(session_file.parse(path), "CB_BUS_PID"))
+
+
+def _private_tmp(path: Path, values: Mapping[str, str]) -> Path:
+    """`values` as KEY=value lines in a new 0600 file beside `path`, to be renamed to it."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write("".join(f"{k}={v}\n" for k, v in values.items()))
+    return tmp
 
 
 def file_path() -> Path:
@@ -263,6 +315,10 @@ class HookAPI:
         # The file a rekey is moving away from, while it is still on disk
         # beside the new one: the exit work removes both (RT-6.10).
         self._moving: Path | None = None
+        # The clash file this server wrote beside another installation's endpoint file
+        # (#1335), and the task that watches that server meanwhile.
+        self._clash: Path | None = None
+        self._watch: asyncio.Task[None] | None = None
         self._open = 0
         self._heavy = asyncio.Semaphore(MAX_HEAVY_RUNS)
         self._writes = False
@@ -356,6 +412,8 @@ class HookAPI:
                     "CB_WORKSPACE in the server's env or start it in the project (RT-6.17)")
         if not self.conflict:
             return self._taken()
+        if self._clash is not None:
+            return self._clash_text(self.conflict)
         other = self.conflict.get("client", "")
         who = f"pid {self.conflict['pid']}" + (f", client {other}" if other else "")
         text = (f"another MCP server ({who}) owns {self.conflict['file']}: the hooks and "
@@ -367,6 +425,62 @@ class HookAPI:
         return text + (f"It has the same CLAUDE_CODE_SESSION_ID{mine}: a harness started from "
                        "a Claude Code shell inherits it. Start that harness with "
                        "`env -u CLAUDE_CODE_SESSION_ID …` (RT-6.17)")
+
+    def _clash_text(self, conflict: Mapping[str, Any]) -> str:
+        """The warning where the other server is of another installation (#1335): for the
+        person, both consoles and the remedy."""
+        theirs = conflict.get("console") or "set by hand"
+        mine = consoleid.own() or "set by hand"
+        return (f"another MCP server (pid {conflict['pid']}) of another Choirbus installation owns "
+                f"{conflict['file']}: it follows the console {theirs}, this one {mine}. The hooks and "
+                "shell scripts here do not reach this server, and those that name no console are "
+                "refused. Tell your human: run each installation's harness in its own folder or git "
+                "worktree, or set CB_JOIN_URL in the shell's environment to the console meant (the "
+                "person sets it, never the agent) (RT-6.17)")
+
+    def _mark_clash(self, path: Path) -> None:
+        """Keep the clash file as `self.conflict` says (#1335): written beside `path` while its
+        server is of another installation, else removed. It names this server's endpoint and
+        key, so a shell counts it only while this server answers (cb_console_clash)."""
+        target = (path.with_name(f"{path.stem}.{os.getpid()}.clash")
+                  if _other_installation(path, self.conflict) else None)
+        old, self._clash = self._clash, target
+        if old is not None and old != target:
+            self._unlink_own(old)
+        if target is None:
+            return
+        session_file.judge_written(target.parent)
+        os.replace(_private_tmp(target, {
+            "CB_BUS_ENDPOINT": self.endpoint, "CB_BUS_KEY": self.key, "CB_BUS_PID": str(os.getpid()),
+            "CB_BUS_CONSOLE": consoleid.own(), "CB_INSTALL": session_file.install()}), target)
+        if self._watch is None or self._watch.done():
+            self._watch = asyncio.get_running_loop().create_task(self._watch_clash())
+
+    async def _watch_clash(self) -> None:
+        """While this server's clash file stands: once the other server is gone, take its
+        endpoint file over, which removes the clash file (#1335)."""
+        misses = 0
+        while self._clash is not None and self.conflict:
+            await asyncio.sleep(CLASH_RECHECK_SEC)
+            misses = await self._look_at_owner(misses)
+
+    async def _look_at_owner(self, misses: int) -> int:
+        """One look at the server that holds the file; returns the looks in a row that a
+        living pid did not answer."""
+        conflict = self.conflict
+        if self._clash is None or not conflict:
+            return 0
+        path = Path(conflict["file"])
+        found = await asyncio.to_thread(self._foreign, path)
+        if self._clash is None or found == conflict:
+            return 0
+        if _silent_owner(path, found) and misses + 1 < CLASH_MISSES:
+            return misses + 1
+        try:
+            self._write_file()
+        except OSError as exc:
+            log.warning("hook API: endpoint file not written: %s", exc)
+        return 0
 
     def _taken(self) -> str:
         """Another live server took this one's endpoint file, or '' (#469): a server of a
@@ -405,9 +519,10 @@ class HookAPI:
                         "this server serves a harness session (RT-6.17)", path, pid,
                         config.value(data, "CB_BUS_CLIENT") or "unknown")
             return None
-        if not _answers(config.value(data, "CB_BUS_ENDPOINT"), key):
+        if not _runs(path, data, key):
             return None  # a crash or a stuck orphan left it behind; its pid may be reused
-        return {"file": str(path), "pid": int(pid), "client": config.value(data, "CB_BUS_CLIENT")}
+        return {"file": str(path), "pid": int(pid), "client": config.value(data, "CB_BUS_CLIENT"),
+                "install": config.value(data, "CB_INSTALL"), "console": config.value(data, "CB_BUS_CONSOLE")}
 
     def _write_file(self) -> None:
         path = file_path()
@@ -419,35 +534,37 @@ class HookAPI:
         # One state folder since 0.113.0 (#356): a server of a release before 0.111.0, which
         # wrote `mm-agent-bus`, is no longer found here.
         self.conflict = self._foreign(path)
+        self._mark_clash(path)
         if self.conflict:
             log.warning("hook API: %s", self.warning())
             return
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         session_file.judge_written(path.parent)  # the key goes only into this user's folder (#356)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.unlink(missing_ok=True)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            # Every key under both names (docs/env-names.md): an older sweep,
-            # plugin or hook of an update in progress reads the old one.
-            values = {"CB_BUS_ENDPOINT": self.endpoint, "CB_BUS_KEY": self.key, "CB_BUS_PID": str(os.getpid()),
-                      # The NATS name the kept state is keyed by (plan B piece 2b): the sweep
-                      # keeps that name's files while CB_BUS_PID lives (RT-6.1 step 7).
-                      **({"CB_STATE_KEY": key} if (key := session_file.nats_state_key()) else {}),
-                      # The readable name the own record stated (#413): shown beside the
-                      # NATS name by the status line; never a key of anything.
-                      **({"CB_AGENT_ALIAS": alias} if (alias := session_file.nats_alias()) else {}),
-                      **({"CB_BUS_CLIENT": self.client} if self.client else {}),
-                      # The harness session this server serves, hashed as the latch's marker
-                      # (#469): a shell of another session in the same workspace finds this
-                      # file and must refuse it (cb_bus_file, RT-6.17 step 2).
-                      "CB_TIE": session_file.tie(),
-                      # The workspace this server serves, keyed as keyed_path keys it: a hook whose
-                      # session ids name no file (after /clear or a resume) names this server as
-                      # the cause by it, never speaks through it (cb_bus_moved_server, RT-6.57).
-                      "CB_WORKSPACE_KEY": session_file.workspace_key()}
-            fh.write("".join(f"{k}={v}\n" for name, value in values.items()
-                             for k, v in config.both(name, value).items()))
+        # Every key under both names (docs/env-names.md): an older sweep,
+        # plugin or hook of an update in progress reads the old one.
+        values = {"CB_BUS_ENDPOINT": self.endpoint, "CB_BUS_KEY": self.key, "CB_BUS_PID": str(os.getpid()),
+                  # The NATS name the kept state is keyed by (plan B piece 2b): the sweep
+                  # keeps that name's files while CB_BUS_PID lives (RT-6.1 step 7).
+                  **({"CB_STATE_KEY": key} if (key := session_file.nats_state_key()) else {}),
+                  # The readable name the own record stated (#413): shown beside the
+                  # NATS name by the status line; never a key of anything.
+                  **({"CB_AGENT_ALIAS": alias} if (alias := session_file.nats_alias()) else {}),
+                  **({"CB_BUS_CLIENT": self.client} if self.client else {}),
+                  # The harness session this server serves, hashed as the latch's marker
+                  # (#469): a shell of another session in the same workspace finds this
+                  # file and must refuse it (cb_bus_file, RT-6.17 step 2).
+                  "CB_TIE": session_file.tie(),
+                  # The workspace this server serves, keyed as keyed_path keys it: a hook whose
+                  # session ids name no file (after /clear or a resume) names this server as
+                  # the cause by it, never speaks through it (cb_bus_moved_server, RT-6.57).
+                  "CB_WORKSPACE_KEY": session_file.workspace_key(),
+                  # Which console and installation this server is at (#1335): a shell that names
+                  # another console refuses the file (cb_console_refusal), and a server of
+                  # another installation writes its clash file beside it.
+                  **({"CB_BUS_CONSOLE": console} if (console := consoleid.own()) else {}),
+                  **({"CB_INSTALL": mine} if (mine := session_file.install()) else {})}
+        tmp = _private_tmp(path, {k: v for name, value in values.items()
+                                  for k, v in config.both(name, value).items()})
         # `_file` names the path before the file can exist: the exit work
         # (RT-6.10) removes the endpoint file by that name, and a SIGTERM
         # between the replace and the assignment leaves it behind. A real gap,
@@ -470,11 +587,11 @@ class HookAPI:
         Unlink first, then forget: an exit work that runs between the two finds
         the names still set and tries again, which is harmless; clearing first
         left a file that nothing named (review of #34)."""
-        path, moving = self._file, self._moving
-        for left in (path, moving):
+        path, moving, clash = self._file, self._moving, self._clash
+        for left in (path, moving, clash):
             if left is not None:
                 self._unlink_own(left)
-        self._file, self._moving = None, None
+        self._file, self._moving, self._clash = None, None, None
 
     def _unlink_own(self, path: Path) -> None:
         try:
@@ -487,6 +604,8 @@ class HookAPI:
         if self._poll is not None:
             self._poll.end()  # the server's exit ends the wait: it answers empty
         self.remove_file()
+        if self._watch is not None:
+            self._watch.cancel()
         if self._server is not None:
             self._server.close()
             try:
@@ -551,7 +670,7 @@ class HookAPI:
             log.warning("hook API %s %s refused: %s", method, url.path, why)
             return 403, {"error": why, "client_session": "refused"}
         # A hook or script found this server under its session id (RT-6.60 step 4): the first
-        # prompt's rebind call then moves nothing, only `--continue`'s server stays unbound.
+        # prompt's rebind call then moves nothing, unless it is armed (step 2).
         # Another server's start check (PROBE_HEADER) found it through the workspace: no binding.
         rebind.note_bound(probe=bool(headers.get(PROBE_HEADER)))
         query = {k: v[-1] for k, v in parse_qs(url.query).items()}
@@ -1425,9 +1544,9 @@ def login_line() -> str:
         return ""
     line = running.pending_line()
     if line is None:
-        return _other_text(running.other_waiting())
+        return _other_text(running.notice())
     link, code, expires_in = line
-    return _line_text(link, code, expires_in, running.browser_opened())
+    return _line_text(link, code, expires_in)
 
 
 def theft_fields(*, start: bool = False) -> dict[str, Any]:
@@ -1442,30 +1561,19 @@ def theft_fields(*, start: bool = False) -> dict[str, Any]:
     return {"theft": "\n".join(t.line() for t in due), "theft_keys": [t.key for t in due]}
 
 
-def _line_text(link: str, code: str, expires_in: int, opened: bool | None = None) -> str:
+def _line_text(link: str, code: str, expires_in: int) -> str:
     """The one wording of the terminal line (#198), for the turn end and for the
-    start hooks that ask `/v1/login`; it says so when no browser could be opened (#1260: no
-    desktop, or a sandbox such as corral's that refuses it), so the person opens the link."""
+    start hooks that ask `/v1/login`."""
     from . import login as login_mod
 
-    text = (f"Bus login: open {link}, log in and type the code {code} shown here; "
+    return (f"Bus login: open {link}, log in and type the code {code} shown here; "
             f"the code is good for {login_mod.span_text(expires_in)}.")
-    return text + NO_BROWSER if opened is False else text
 
 
-# #1260: appended to the line when the server could not open the desktop's browser.
-NO_BROWSER = " No browser could be opened here: open the link yourself."
-# #1260 (RT-6.34 step 10): this session waits for an approval another session on the same store
-# started; never a link or a code, which only that session holds.
-OTHER_LINE = ("Bus login: another agent's session on this machine waits for your login approval; "
-              "confirm it there with the code that session shows (its window, or /choirbus:join "
-              "in it). This agent takes the same login once it is approved, within {span}.")
-
-
-def _other_text(left: int) -> str:
-    from . import login as login_mod
-
-    return OTHER_LINE.format(span=login_mod.span_text(left)) if left > 0 else ""
+def _other_text(note: str) -> str:
+    """The line about an approval this session does not show itself (#1310): another session's, or
+    that none starts by itself; never a link or a code."""
+    return f"Bus login: {note}" if note else ""
 
 
 async def turn_end(client: ChatPort, query: Mapping[str, str],
@@ -1654,12 +1762,11 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
     extra = {**({"notes": notes} if notes else {}), **theft_fields(start=query.get("start") == "1")}
     if line is None:
         # #1260: another session's approval this one waits for: the line only, no link or code
-        other = _other_text(running.other_waiting()) if running is not None else ""
+        other = _other_text(running.notice()) if running is not None else ""
         return 200, {**({"line": other, "other": True} if other else {}), **extra}
     link, code, expires_in = line
-    opened = running.browser_opened() if running is not None else None
     return 200, {"link": link, "user_code": code, "expires_in": expires_in,
-                 "line": _line_text(link, code, expires_in, opened), **extra}
+                 "line": _line_text(link, code, expires_in), **extra}
 
 
 PROMPT_JOIN = "choirbus: not on the bus \u00b7 type /choirbus:join"
@@ -1751,12 +1858,16 @@ async def login_state(client: ChatPort, query: Mapping[str, str], body: Mapping[
     from . import server  # the cause rule is the server's; imported here, not at load, against a cycle
 
     from . import jointool, stats
+    from . import login as login_mod
 
     back = await server.rejoin()  # RT-6.59 step 4: after /choirbus:leave this brings the session back
     start = startstage.current()
+    # #1310: after too many expired approvals only the person's /choirbus:join asks for one
+    running = login_mod.current()
+    why = await running.ask_if_capped() if running is not None else ""
     # ADR-040: the hook hands `/choirbus:join` to the tool `join` and its dialog
     dialog = jointool.offered(stats.client_name() or "")
-    return 200, {**_for_the_person(server.login_info()), **({"start": start} if start else {}),
+    return 200, {**_for_the_person(server.login_info(why)), **({"start": start} if start else {}),
                  **({"dialog": True} if dialog else {}), "bus": await _bus_line(server, joining=back)}
 
 
@@ -1871,10 +1982,10 @@ async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping
 
 
 async def rebind_arm(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
-    """The SessionEnd hook saw `/clear` or `/resume` under this server's session id (RT-6.60): the
-    hidden tool `rebind` may take the conversation's new id once, within rebind.ARM_SEC."""
-    rebind.arm()
-    return 200, {"armed": rebind.ARM_SEC}
+    """The SessionEnd hook saw `/clear`, `/resume` or `/branch` under this server's session id
+    (RT-6.60): the hidden tool `rebind_session` may take the conversation's new id once, for the
+    `reason` `resume` at the next prompt, else (none too, a hook before 0.132.0) within 30 s."""
+    return 200, {"armed": rebind.arm(str(body.get("reason") or ""))}
 
 
 async def denied_post(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:

@@ -19,7 +19,7 @@ from test_homestate import ClosedHome
 from test_nats_port import ME, make
 from test_planb_piece14 import Bus, _clean, _port  # noqa: F401 — _clean is autouse there
 
-from choirbus import config, dnsfp, entry, hostsettings, hookapi, keystore, login, pins, startstage
+from choirbus import config, dnsfp, entry, hostsettings, hookapi, keystore, login, pins, session_file, startstage
 
 URL = "https://console.example.org"
 
@@ -34,10 +34,10 @@ def _rows() -> list[dict[str, Any]]:
 
 # --- the module ------------------------------------------------------------------------------
 
-def test_the_file_holds_exactly_six_keys_mode_0600_and_nothing_else() -> None:
+def test_the_file_holds_exactly_seven_keys_mode_0600_and_nothing_else() -> None:
     startstage.report("settings", "the lookup failed", "restart the session", key="k")
     row = _rows()[0]
-    assert set(row) == {"stage", "why", "step", "at", "count", "key"}
+    assert set(row) == {"stage", "why", "step", "at", "count", "key", "of"}
     assert stat.S_IMODE(os.stat(_file()).st_mode) == 0o600
     assert row["stage"] == "settings" and row["count"] == 1
 
@@ -115,6 +115,49 @@ def test_the_login_does_not_start_after_a_stop(monkeypatch: pytest.MonkeyPatch, 
     assert "stopped after 3 refused starts" in caplog.text
 
 
+# --- several installations (#1335) -----------------------------------------------------------
+
+def _start_at(monkeypatch: pytest.MonkeyPatch, console: str) -> None:
+    """A new process for the installation of `console`."""
+    monkeypatch.setenv("CB_JOIN_URL", console + "/join/h?owner=me")
+    monkeypatch.setattr(startstage, "_entries", {})
+
+
+def test_each_installation_counts_clears_and_resets_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = "https://a.example.org", "https://b.example.org"
+    for _ in range(3):
+        _start_at(monkeypatch, a)
+        startstage.report("login", "w", "s")
+    assert startstage.stopped("login") and startstage.refusals("login", "w") == 3
+    _start_at(monkeypatch, b)
+    assert not startstage.stopped("login") and startstage.refusals("login", "w") == 0
+    startstage.report("login", "w", "s")
+    assert startstage.refusals("login", "w") == 1
+    assert sorted((r["of"], r["count"]) for r in _rows()) == [(a + ":443", 3), (b + ":443", 1)]
+    startstage.reset_stops()
+    startstage.clear("login")
+    assert [(r["of"], r["count"]) for r in _rows()] == [(a + ":443", 3)]
+
+
+def test_an_entry_without_an_installation_counts_as_ones_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    _start_at(monkeypatch, "https://a.example.org")
+    _file().parent.mkdir(parents=True)
+    _file().write_text(json.dumps([{"stage": "login", "why": "w", "step": "s", "at": int(time.time()),
+                                    "count": 3, "key": startstage.inputs_key()}]))
+    assert startstage.stopped("login") and startstage.refusals("login", "w") == 3
+    startstage.clear("login")
+    assert not _file().exists()
+
+
+def test_without_a_console_the_login_names_the_installation(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("CB_JOIN_URL", "CB_SETTINGS_URL", "CB_LOGIN_ISSUER", "CB_LOGIN_CLIENT_ID"):
+        monkeypatch.delenv(name, raising=False)
+    assert startstage.identity() == ""
+    monkeypatch.setenv("CB_LOGIN_ISSUER", "https://id.example.org/realms/bus/")
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
+    assert startstage.identity() == session_file.install() != ""
+
+
 # --- one test per stage ----------------------------------------------------------------------
 
 def test_name_an_env_conflict_writes_the_file_and_still_exits_1(
@@ -184,6 +227,38 @@ def test_nats_a_late_channel_record_is_told_while_the_start_tries_again() -> Non
     nats_port._tell_retry(nats_port._RecordLate("no channel record yet"))
     row = _rows()[0]
     assert row["stage"] == "nats" and "the session keeps trying" in row["step"]
+
+
+def test_nats_a_refused_login_is_named_as_the_cause_until_a_connect_succeeds() -> None:
+    """#1316: with the connect refused by NATS the late record is not the cause; without, it is told again."""
+    from choirbus import nats_port
+
+    late = nats_port._RecordLate("the channel record has not come")
+    nats_port._tell_retry(late, refused=True)
+    row = _rows()[0]
+    assert "NATS refused this session's login" in row["why"] and "channel record" not in row["why"]
+    assert "30 min by default" in row["step"] and "new approval does not help" in row["step"]
+    assert "you have no access yet" in row["step"] and "or your operator" in row["step"]
+    assert len(row["step"]) < startstage.MAX_TEXT  # nothing cut off
+    startstage.clear("nats")
+    nats_port._tell_retry(late, refused=False)
+    assert "has not come" in _rows()[0]["why"]
+
+
+def test_nats_a_connect_over_the_control_line_is_named_and_waits_long() -> None:
+    """#1447, RT-6.48 step 20, RT-6.36 step 2: a CONNECT the server refused as longer than its
+    max_control_line is the cause the person reads (bus_info's for_person, the start line,
+    /choirbus:join), with what helps; the start then waits about five minutes, not 30 s."""
+    from choirbus import natsbus, nats_port
+
+    late = nats_port._RecordLate("the channel record has not come")
+    nats_port._tell_retry(late, refused=False, too_large=True)
+    row = _rows()[0]
+    assert row["why"] == f"the bus did not start: {natsbus.CONTROL_LINE_WHY}"
+    assert "max_control_line" in row["step"] and "upgrading-guide" in row["step"]
+    assert "every 5 minutes" in row["step"] and len(row["step"]) < startstage.MAX_TEXT
+    assert nats_port._start_wait(4.0, True) == natsbus.CONTROL_LINE_RETRY_SEC
+    assert nats_port._start_wait(4.0, False) == 4.0
 
 
 def test_the_served_settings_are_in_the_process_before_the_login_reads_them(

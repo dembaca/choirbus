@@ -1489,16 +1489,32 @@ async def _rows(client: ChatPort, channel_id: str, name: str = "") -> list[dict[
     return rows
 
 
+def _bridge_bots(rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """The NATS rows' bridge bots (their `username`, the bridge's signed bot record in this home,
+    NatsPort.owned_link) -> the agent's NATS name: the only authors of an agent's copies (#1307)."""
+    out: dict[str, str] = {}
+    for r in rows:
+        if not r.get("nats"):
+            continue
+        bot, agent = str(r.get("username") or ""), str(r.get("id") or "")
+        if bot not in ("", agent) and agent:
+            out[bot] = agent
+    return out
+
+
 def _note_agent_names(rows: Sequence[Mapping[str, Any]]) -> None:
     """RT-6.6 step 5: every name the NATS roster shows an agent by (its NATS name, the bridge's
     bot of it, its readable name) and the bridge's bot prefix, for tasks.mentions: a person's
-    `@<bridge bot>` names that agent, not the 👑's to route. Never fails."""
+    `@<bridge bot>` names that agent, not the 👑's to route. Apart, for tasks._author, a NATS
+    row's bridge bot alone (its `username`, the bridge's signed bot record of it in this home,
+    NatsPort.owned_link): only that bot's copies count as the agent's posts (#1307). Never fails."""
     try:
         names = {str(n): str(r["id"]) for r in rows if r.get("id")
                  for n in (r["id"], r.get("username"), *(r.get("names") or ())) if n}
+        bots = _bridge_bots(rows)
         prefix_of = getattr(_nats_source, "bot_prefix_of", None)
         prefix = prefix_of(_nats_home) if callable(prefix_of) else ""
-        tasks.note_agents(names, [prefix] if isinstance(prefix, str) and prefix else [])
+        tasks.note_agents(names, [prefix] if isinstance(prefix, str) and prefix else [], bots)
     except Exception as exc:  # noqa: BLE001 — the forms alone still count
         log.debug("agent names not noted: %s", type(exc).__name__)
 

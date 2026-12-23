@@ -705,6 +705,9 @@ async def test_the_state_route_says_as_whom_the_token_is_held(api, monkeypatch):
     h = await api()
 
     class Held:
+        async def ask_if_capped(self) -> str:
+            return ""
+
         def state(self) -> login.LoginState:
             return login.LoginState("token", user="alice")
 
