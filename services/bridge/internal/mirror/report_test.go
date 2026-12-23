@@ -2,11 +2,12 @@ package mirror
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
@@ -16,7 +17,6 @@ var updateBridgeRecords = flag.Bool("update-bridge-records", false, "rewrite mcp
 
 type published struct {
 	subject string
-	body    map[string]any
 	raw     []byte
 }
 
@@ -29,11 +29,7 @@ func (f *fakePublisher) Publish(subject string, data []byte) error {
 	if f.err != nil {
 		return f.err
 	}
-	p := published{subject: subject, raw: data}
-	if err := json.Unmarshal(data, &p.body); err != nil {
-		return err
-	}
-	f.got = append(f.got, p)
+	f.got = append(f.got, published{subject: subject, raw: data})
 	return nil
 }
 
@@ -45,35 +41,56 @@ func reporting(m *Mirror) *fakePublisher {
 	return pub
 }
 
+// sent is what was published, one "subject body" line each.
+func (f *fakePublisher) sent() []string {
+	var out []string
+	for _, p := range f.got {
+		out = append(out, p.subject+" "+string(p.raw))
+	}
+	return out
+}
+
+func body(seq int, what, why, rest string) string {
+	return fmt.Sprintf(`%s {"v":2,"kind":"mirror_refused","home":"home","seq":%d,"what":%q,"why":%q%s}`,
+		reportSubject, seq, what, why, rest)
+}
+
 // RT-6.47 step 13 (#1354): a reply or reaction naming a post that fails the check is
 // reported to the agent that wrote it, the subject's last token, once; a replay of the
 // same sequence reports nothing more.
 func TestAPostThatFailsTheTargetCheckIsReportedOnce(t *testing.T) {
-	cases := []struct {
-		name         string
-		msg          message.Msg
-		what, target string
+	reaction := `,"emoji":"eyes","target":"` + otherAsk + `"`
+	cases := map[string]struct {
+		msg  message.Msg
+		want string
 	}{
-		{"reply", message.Msg{Kind: message.Post, Text: "agent-b", MMRoot: otherAsk}, "post", ""},
-		{"reaction", message.Msg{Kind: message.Reaction, Emoji: "eyes", MMRef: otherAsk}, "reaction", otherAsk},
-		{"removal", message.Msg{Kind: message.Unreaction, Emoji: "eyes", MMRef: otherAsk}, "reaction", otherAsk},
+		"reply": {message.Msg{Kind: message.Post, Text: "agent-b", MMRoot: otherAsk},
+			body(7, "post", CodeTargetBot, "")},
+		"reaction": {message.Msg{Kind: message.Reaction, Emoji: "eyes", MMRef: otherAsk},
+			body(7, "reaction", CodeTargetBot, reaction)},
+		"removal": {message.Msg{Kind: message.Unreaction, Emoji: "eyes", MMRef: otherAsk},
+			body(7, "reaction", CodeTargetBot, reaction)},
 	}
-	for _, c := range cases {
+	for name, c := range cases {
 		m, _, _, _, _ := targetMirror(t)
 		pub := reporting(m)
 		for range 2 {
 			if err := m.Handle(context.Background(), channel, "agent-a", 7, c.msg); err != nil {
-				t.Fatal(c.name, err)
+				t.Fatal(name, err)
 			}
 		}
-		if len(pub.got) != 1 || pub.got[0].subject != reportSubject {
-			t.Fatalf("%s: %+v", c.name, pub.got)
+		if got := pub.sent(); !slices.Equal(got, []string{c.want}) {
+			t.Fatalf("%s: %q", name, got)
 		}
-		b := pub.got[0].body
-		target, _ := b["target"].(string)
-		if b["v"] != float64(2) || b["kind"] != "mirror_refused" || b["home"] != "home" || b["seq"] != float64(7) ||
-			b["what"] != c.what || b["why"] != CodeTargetBot || target != c.target {
-			t.Fatalf("%s: %+v", c.name, b)
+	}
+}
+
+// handleAll mirrors the messages from sequence first on.
+func handleAll(t *testing.T, m *Mirror, first uint64, msgs ...message.Msg) {
+	t.Helper()
+	for i, msg := range msgs {
+		if err := m.Handle(context.Background(), channel, "agent-a", first+uint64(i), msg); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -87,20 +104,17 @@ func TestAReactionOnAGoneCopyIsReportedAndAFailedReportStallsNothing(t *testing.
 	sink.err = &Refused{Status: 404, Err: errors.New("gone")}
 	ref := uint64(1)
 	react := message.Msg{Kind: message.Reaction, Emoji: "eyes", Ref: &ref}
-	if err := m.Handle(context.Background(), channel, "agent-a", 2, react); err != nil {
-		t.Fatal(err)
-	}
-	react.Kind = message.Unreaction
-	if err := m.Handle(context.Background(), channel, "agent-a", 3, react); err != nil {
-		t.Fatal(err)
-	}
-	if len(pub.got) != 1 || pub.got[0].body["why"] != CodeNotFound || pub.got[0].body["target"] != "n1:home:1" {
-		t.Fatalf("%+v", pub.got)
+	unreact := react
+	unreact.Kind = message.Unreaction
+	handleAll(t, m, 2, react, unreact)
+	want := body(2, "reaction", CodeNotFound, `,"emoji":"eyes","target":"n1:home:1"`)
+	if got := pub.sent(); !slices.Equal(got, []string{want}) {
+		t.Fatalf("%q", got)
 	}
 	pub.err = errors.New("no connection")
-	react.Kind = message.Reaction
-	if err := m.Handle(context.Background(), channel, "agent-a", 4, react); err != nil || st.pos != 4 {
-		t.Fatal(err, st.pos)
+	handleAll(t, m, 4, react)
+	if st.pos != 4 {
+		t.Fatal(st.pos)
 	}
 }
 

@@ -180,8 +180,7 @@ func run(log *slog.Logger) error {
 			PostLinks: postLinks,
 			// RT-6.42 step 14: a console answer noted in the ask's thread, naming
 			// the person by the login service's account records.
-			Owners: accounts, Usernames: client, Answers: kv, Notes: client,
-			Reports: &mirror.Reports{Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix, BotID: botID}}
+			Owners: accounts, Usernames: client, Answers: kv, Notes: client, Reports: reportsTo(nc, cfg.BusPrefix, botID)}
 		if bots != nil {
 			mr.Bots = bots
 		}
@@ -509,6 +508,12 @@ func homeSet(cfg config.Config, client *mm.Client) *homes.Set {
 		return homes.Directory(byName).WithOpen(client.ChannelOpen)
 	}
 	return homes.Pinned(cfg.Homes, byName).WithOpen(client.ChannelOpen)
+}
+
+// reportsTo publishes the mirror's refusal reports under the bridge bot's id
+// (RT-6.47 step 13).
+func reportsTo(nc *nats.Conn, prefix, botID string) *mirror.Reports {
+	return &mirror.Reports{Publisher: inbound.Confirmed{NC: nc}, BusPrefix: prefix, BotID: botID}
 }
 
 // homeKeeper carries out the directory's homes in Mattermost: with the admin

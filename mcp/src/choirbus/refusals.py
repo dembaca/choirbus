@@ -65,17 +65,29 @@ def _matches(rx: re.Pattern[str], value: Any) -> bool:
 
 def parse(obj: Mapping[str, Any]) -> Refusal:
     """The report's body, strict; anything else raises ValueError, whose text never holds it."""
-    home, seq, what, why = obj.get("home"), obj.get("seq"), obj.get("what"), obj.get("why")
+    what, why = obj.get("what"), obj.get("why")
     if obj.get("kind") != KIND or what not in ("post", "reaction") or not isinstance(why, str):
         raise ValueError("not a refusal report")
-    if not (_matches(_HOME, home) and type(seq) is int and 0 < seq < 1 << 63):
-        raise ValueError("the report names no post")
+    home, seq = _post_named(obj)
     if what == "post":
-        return Refusal(str(home), seq, what, why)
-    emoji, target = obj.get("emoji"), obj.get("target")
-    if not (_matches(_EMOJI, emoji) and _matches(_TARGET, target)):
-        raise ValueError("the report names no reaction")
-    return Refusal(str(home), seq, what, why, str(emoji), str(target))
+        return Refusal(home, seq, what, why)
+    emoji = _field(obj, "emoji", _EMOJI)
+    return Refusal(home, seq, what, why, emoji, _field(obj, "target", _TARGET))
+
+
+def _field(obj: Mapping[str, Any], key: str, rx: re.Pattern[str]) -> str:
+    value = obj.get(key)
+    if not isinstance(value, str) or rx.fullmatch(value) is None:
+        raise ValueError(f"the report's {key} is out of form")
+    return value
+
+
+def _post_named(obj: Mapping[str, Any]) -> tuple[str, int]:
+    """The post the report is about: its home and stream sequence."""
+    seq = obj.get("seq")
+    if type(seq) is not int or not 0 < seq < 1 << 63:
+        raise ValueError("the report names no post")
+    return _field(obj, "home", _HOME), seq
 
 
 def line(r: Refusal) -> str:
@@ -140,7 +152,8 @@ class Reports:
             self._emit(r)
 
     def _emit(self, r: Refusal) -> None:
-        if r.post_id in self._shown or r.post_id in self._queued or self.sink is None:
+        said = r.post_id in self._shown or r.post_id in self._queued
+        if said or self.sink is None:
             return
         self._queued.add(r.post_id)
         self.sink(r.post_id, line(r))
