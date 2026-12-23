@@ -398,17 +398,12 @@ func (r *runner) work(ctx context.Context) {
 // out, or once ctx has ended, the rest is given up: the caller cannot use an
 // answer with a hole, and its parts hold memory and a lane's slot.
 func (r *runner) answer(ctx context.Context, j job) {
-	a := Answer{V: 1, Request: j.req.Request, Kind: j.req.Kind, Part: 1, Last: true}
 	parts, err := r.ask(ctx, j)
 	if err != nil {
-		a.Error = clipN(err.Error(), answerErrorRunes)
-		var coded Coder
-		if errors.As(err, &coded) {
-			a.Code = coded.Code()
-		}
-		r.sendAnswer(ctx, j.agent, a)
+		r.sendAnswer(ctx, j.agent, failed(j.req, err))
 		return
 	}
+	a := Answer{V: 1, Request: j.req.Request, Kind: j.req.Kind}
 	for i, part := range parts {
 		a.Result, a.Part, a.Last = part.Result, i+1, i == len(parts)-1
 		if ctx.Err() != nil || !r.sendAnswer(ctx, j.agent, a) {
@@ -417,6 +412,17 @@ func (r *runner) answer(ctx context.Context, j job) {
 			return
 		}
 	}
+}
+
+// failed is the request's one-part answer that says why there is none.
+func failed(req Request, err error) Answer {
+	a := Answer{V: 1, Request: req.Request, Kind: req.Kind, Part: 1, Last: true,
+		Error: clipN(err.Error(), answerErrorRunes)}
+	var coded Coder
+	if errors.As(err, &coded) {
+		a.Code = coded.Code()
+	}
+	return a
 }
 
 // ask runs the request's piece; no answer at all is an error.

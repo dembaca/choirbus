@@ -318,7 +318,8 @@ def read(package: Package, out: Out) -> None:
             continue
         if not tried(partial(_tell, package, part, _Sheet(book, out))):
             out.lost("sheets", len(book.sheets))
-        _around(package, part, out)
+        _written(package, part, out)
+        _not_shown(package, part, out)
 
 
 # What stands beside a sheet's cells: its heading in the text, and what reads it.
@@ -326,13 +327,18 @@ _BESIDE: dict[str, tuple[str, type[Flow]]] = {
     "comments": ("comments:", _Comments), "threadedComment": ("comments:", Flow), "drawing": ("text boxes:", Flow)}
 
 
-def _around(package: Package, part: str, out: Out) -> None:
+def _written(package: Package, part: str, out: Out) -> None:
+    """The comments and text boxes of a sheet."""
     beside = package.beside(part, out, *_BESIDE)
     # a thread stands among the comments too, for an older Excel
     twice = "threadedComment" if "comments" in dict(beside) else ""
     for kind, extra in beside:
         if kind != twice:
             add_part(package, extra, _BESIDE[kind][0], _BESIDE[kind][1](out))
+
+
+def _not_shown(package: Package, part: str, out: Out) -> None:
+    """Name what a person sees on the sheet and no part read above holds."""
     for kind, extra in package.beside(part, out, *_SEEN):
         if not tried(partial(_look, package, kind, extra, out)):
             out.lost(BESIDE)
