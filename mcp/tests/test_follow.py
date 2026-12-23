@@ -778,3 +778,26 @@ def test_a_task_still_not_judged_after_the_deadline_is_an_ordinary_request(world
     after = first + follow.PENDING_SEC + 60
     assert asyncio.run(follow.task_marks(client, [task, late], after)) == {late.id: follow._judged[late.id]}  # type: ignore[arg-type]
     assert asyncio.run(follow.judge(client, [reply], after)) == {}  # type: ignore[arg-type]
+
+
+def test_a_task_judged_followed_keeps_its_verdict_in_a_gap(world: SimpleNamespace) -> None:
+    """#1350 review (RT-6.54 steps 4a and 5): a TASK root judged followed is no `follow_pending`
+    and no `not_followed` when it is seen again while nothing can be judged (here: the crown not
+    known), also past the deadline, so its event says what tasks says. A reply in its thread by
+    the root's author keeps that verdict too; one by someone else gets no mark."""
+    _keep(_obj())
+    task = _post(1)
+    reply, other = _post(2, kind=None, root=task.id), _post(3, "b" * 25, kind=None, root=task.id)
+    client = _Client([task, reply, other])
+    first = NOW + 400
+    verdict = asyncio.run(follow.task_marks(client, [task], first))[task.id]  # type: ignore[arg-type]
+    world.view = None                                         # a gap: the crown not known
+
+    def sight(now: float) -> tuple[dict[str, tuple[str, str]], dict[str, dict[str, str]]]:
+        unsure: dict[str, dict[str, str]] = {}
+        got = asyncio.run(follow.judge(client, [task, reply, other], now, unsure=unsure))  # type: ignore[arg-type]
+        return got, unsure
+
+    for now in (first + 60, first + follow.PENDING_SEC + 60):
+        assert sight(now) == ({task.id: verdict, reply.id: verdict}, {})
+    assert asyncio.run(follow.task_marks(client, [task], first + follow.PENDING_SEC + 60)) == {task.id: verdict}  # type: ignore[arg-type]

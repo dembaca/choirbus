@@ -102,6 +102,7 @@ _replays = False
 # unusable, or the signing credential is not (yet) one of the owner's pinned keys.
 HOST_SIDE = frozenset({"not-pinned", "signer-key"})
 _judged: dict[str, tuple[str, str]] = {}  # TASK root id -> (record id, by), ('', '') none
+_root_by: dict[str, str] = {}  # judged TASK root id -> its author (step 5: its replies' verdict)
 _pending_since: dict[str, float] = {}  # post id -> when it was first seen not judged (step 4a)
 _given_up: dict[str, None] = {}  # post ids past step 4a's deadline: ordinary requests for good
 NOTED_MAX = 256      # log lines kept once each; the oldest goes first, so a flood of records cannot grow it
@@ -114,6 +115,7 @@ def reset() -> None:
     _kept.clear()
     _suspended.clear()
     _judged.clear()
+    _root_by.clear()
     _pending_since.clear()
     _given_up.clear()
     _noted.clear()
@@ -501,7 +503,8 @@ async def judge(client: ChatPort, posts: Sequence[Post], now: float | None = Non
     nothing can be said (the carrier not read, the crown not known, the pins unusable) it is
     judged again at its next sight and in tasks (task_marks) until PENDING_SEC after its first
     such sight, and `unsure`, when given, gets the posts that may be one with their mark
-    (_pending); one past that deadline stays an ordinary request. Never raises: unsure, no
+    (_pending); one past that deadline stays an ordinary request. A post whose TASK root is
+    already judged keeps that verdict meanwhile (_kept_verdict) and gets no mark. Never raises: unsure, no
     marker, and the post stays a request."""
     if not posts:
         return {}
@@ -509,8 +512,8 @@ async def judge(client: ChatPort, posts: Sequence[Post], now: float | None = Non
     try:
         out = await _judge(client, posts, now)
     except _Unsure as exc:
-        _pending(posts, str(exc), now, unsure)
-        return {}
+        _pending([p for p in posts if _kept_verdict(p) is None], str(exc), now, unsure)
+        return _kept_followed(posts)
     except Exception as exc:  # noqa: BLE001 — unsure: no marker
         log.info("follow: events not judged: %s", exc)
         return {}
@@ -523,8 +526,27 @@ def _settle(posts: Sequence[Post], out: dict[str, tuple[str, str]]) -> dict[str,
     for p in posts:
         if not p.root_id and p.kind == TASK:
             _judged.setdefault(p.id, out.get(p.id, ("", "")))
+            _root_by.setdefault(p.id, p.user_id)
     _trim(_judged)
+    _trim(_root_by)
     return out
+
+
+def _kept_verdict(p: Post) -> tuple[str, str] | None:
+    """Step 5's kept verdict of a judged TASK root, also for a reply in its thread: the root's for
+    one by the root's author, none ('', '') for one by anyone else; None while the root is not judged."""
+    root = p.root_id or p.id
+    if root not in _judged:
+        return None
+    if p.root_id and p.user_id != _root_by.get(root):
+        return ("", "")
+    return _judged[root]
+
+
+def _kept_followed(posts: Sequence[Post]) -> dict[str, tuple[str, str]]:
+    """While nothing can be judged: the posts whose kept verdict is followed, so that an event says
+    what tasks says (no `follow_pending` or `not_followed` for a task already judged)."""
+    return {p.id: kept for p in posts if (kept := _kept_verdict(p)) and kept[0]}
 
 
 async def task_marks(client: ChatPort, posts: Sequence[Post], now: float | None = None) -> dict[str, tuple[str, str]]:
