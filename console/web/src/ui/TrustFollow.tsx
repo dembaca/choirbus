@@ -79,7 +79,7 @@ export function followText(s: SavedFollow | undefined, ownerAnchor: string | und
   return `followed until ${new Date(s.until * 1000).toISOString().slice(0, 10)}`
 }
 
-export const FOLLOW_NOTE = "Counts only on hosts that hold your keys (the list on \"Your signing keys\", or CB_OWNER_PIN where it is set), and each host checks the record itself: "
+export const FOLLOW_NOTE = "Counts only on hosts that hold your keys (the list on \"Your Passkeys\", or CB_OWNER_PIN where it is set), and each host checks the record itself: "
   + "this page shows what you signed in this browser, not what a host holds. A followed crown gives your agents tasks in your name, never an approval. "
   + "A record lasts 90 days: save again to renew it."
 export const REPO_NOTE = "The repo pattern is compared with the whole git remote as host/path (github.com/acme/* for every repo of acme, github.com/acme/app for one); * stands for any run of characters. A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
@@ -90,7 +90,7 @@ export const saveLabel = (c: FollowChoice): string => c.on ? "Save with passkey"
 /** The passkey a follow is signed with and its relying party id, or why none can sign. */
 export interface FollowSigner { key: string | null; rp: string; why: string | null }
 
-export const NO_PASSKEY = "No passkey of yours is listed, so nothing can be signed here: add one under \"Your signing keys\" first."
+export const NO_PASSKEY = "No passkey of yours is listed, so nothing can be signed here: add one under \"Your Passkeys\" first."
 export const LIST_UNREAD = "Your key list could not be read, and this browser holds no passkey of yours: reload the page to try again."
 
 /** The signer from the login service's key list (RT-6.55), as the Asks page takes it: the key this browser
@@ -103,7 +103,7 @@ export function followSignerOf(view: Pick<KeysView, "rp_id" | "keys"> | null, st
   return { key, rp: view.rp_id || here, why: key === null ? NO_PASSKEY : null }
 }
 
-/** Reads the key list now: a key removed on "Your signing keys" no longer signs a follow. */
+/** Reads the key list now: a key removed on "Your Passkeys" no longer signs a follow. */
 export async function readFollowSigner(api: ConsoleApi, anchor: string, here: string): Promise<FollowSigner> {
   const stored = loadKey(anchor)?.cred ?? null
   try { return followSignerOf(await api.keysList(), stored, here) } catch { return followSignerOf(null, stored, here) }
@@ -226,21 +226,29 @@ export function agentsText(agents: readonly MyAgent[] | null | undefined, home: 
     + `${of(known.filter((a) => a.follows).length)} following the crown.`
 }
 
-export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open }: {
+export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
   /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
   agents?: readonly MyAgent[] | null
   /** The home whose form is open from the start (RT-6.54 step 9: "Yes, and follow here"). */
   open?: string
+  /** Opens the "Add an agent" drawer with this home (RT-6.50 step 11). */
+  onAddAgent?: (home: string) => void
 }) {
   // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
   // before it would show "requests only" with the switch off, one click from signing an end by mistake
-  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} />
+  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} />
 }
 
-function OtherHomesOf({ member, names, api, me, now, agents, first }: {
+/** The row's "Add agent": none for a retired home or where the page cannot open the drawer. */
+function AddHere({ home, onAddAgent }: { home: MemberHome; onAddAgent?: (home: string) => void }) {
+  if (!onAddAgent || home.state === "retired") return null
+  return <button type="button" aria-label={`Add agent to ${home.name}`} onClick={() => { onAddAgent(home.name) }}>Add agent</button>
+}
+
+function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
-  agents?: readonly MyAgent[] | null; first?: string
+  agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
 }) {
   const anchor = me?.anchor ?? ""
   const [open, setOpen] = useState<string | null>(first ?? null)
@@ -284,6 +292,7 @@ function OtherHomesOf({ member, names, api, me, now, agents, first }: {
                   <span className="homes-note">Owner {owner}</span>
                   {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
                   {can && <span className="homes-note">{followText(saved[m.name], m.owner_anchor, sec)}</span>}
+                  <AddHere home={m} onAddAgent={onAddAgent} />
                   {can && <button type="button" aria-expanded={open === m.name} aria-label={`Follow settings of ${m.name}`}
                     onClick={() => { setOpen(open === m.name ? null : m.name) }}>Crown</button>}
                 </span>

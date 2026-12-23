@@ -9,4 +9,4 @@ coordinator and measures the take-over (ADR-014 phase 1). Since 0.118.0 the
 server has no Mattermost path, so the rig has no Mattermost transport.
 """
 
-__all__ = ["bus", "cli", "coord", "measurands", "natsrig", "natsserver", "proc", "proxy", "runner"]
+__all__ = ["bus", "cli", "coord", "measurands", "natsproc", "natsrig", "natsserver", "proc", "proxy", "runner"]

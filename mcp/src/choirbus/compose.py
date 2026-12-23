@@ -163,8 +163,8 @@ def _lobby_value(environ: Mapping[str, str] | None) -> str:
     return env("CB_AGENT_LOBBY", environ=environ).strip().lstrip("~").strip()
 
 
-LOBBY_INVALID = ("no lobby: CB_AGENT_LOBBY is not a channel name (lower case a-z, 0-9, _ and -, "
-                 "at most 64), so this session runs with its home and guests alone (#1326)")
+LOBBY_NO_NAME = "no lobby: CB_AGENT_LOBBY is not a channel name (lower case a-z, 0-9, _ and -, at most 64)"
+LOBBY_INVALID = f"{LOBBY_NO_NAME}, so this session runs with its home and guests alone (#1326)"
 
 
 def lobby_problem(environ: Mapping[str, str] | None = None) -> str:

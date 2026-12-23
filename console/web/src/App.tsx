@@ -232,7 +232,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // 30 s later; another person's when the server has learnt it from the login service): until
   // it does, /v1/me is asked again on the plan of anchorWait.ts (operators every 5 s for a
   // minute, others every 30 s for five minutes), so the pages that need the anchor (the Manage
-  // page's key panes, "Your signing keys") appear without a reload (RT-6.43 step 2); afterwards
+  // page's key panes, "Your Passkeys") appear without a reload (RT-6.43 step 2); afterwards
   // today's "not known yet" line stays. A member's right to answer is waited for too (#1341).
   useLaterMe(api, me, setMe)
 
@@ -500,7 +500,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
-              notices={<><JoinPendingView waiting={joins.waiting} now={joins.now} /><Notices notices={notices} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} /></>}
+              notices={<><JoinPendingView waiting={joins.waiting} now={joins.now} /><Notices notices={notices} agentLogins={joins.waiting?.agent_logins} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
               prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} />}

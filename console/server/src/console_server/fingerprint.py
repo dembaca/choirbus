@@ -27,7 +27,7 @@ WARNING = ("These values were fetched from the console and prove nothing alone. 
            "(Keycloak's realm and client, the NATS server, the bridge's records "
            "address and signing keys, the Mattermost server) before you publish the "
            "TXT record or hand the fingerprint out, and hand it out by another way "
-           "than the console (the operator guide's hand-out, a chat message).")
+           "than the console (the setup guide's hand-out, a chat message).")
 
 
 def parser() -> argparse.ArgumentParser:

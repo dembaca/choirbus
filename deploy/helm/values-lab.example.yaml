@@ -1,5 +1,5 @@
 # The lab's values, as an example for the move of its kustomize workloads onto the chart
-# (operator guide, "Move an existing install onto the chart"). Copy to the lab's
+# (setup guide, "Move an existing install onto the chart"). Copy to the lab's
 # repository and fill the <placeholders>; this file holds no secret, no real digest and no key.
 # Every Secret named here exists in the namespace before `helm install`; the chart makes none.
 #
@@ -28,7 +28,7 @@ auth:
   directoryAdminGroup: <directory administrators group>
   bridgeNkey: <public key of the bridge's seed>
   # The lab's directory was imported long ago: the marker stays on, or every login is refused
-  # (operator guide, "Set up the directory and the first home"). A fresh installation leaves it false.
+  # (setup guide, "Set up the directory and the first home"). A fresh installation leaves it false.
   directoryImported: true
   secrets:
     natsSeed: {name: choirbus-auth-keys, key: nats.seed}
@@ -39,7 +39,7 @@ auth:
     enabled: true
     tlsCert: {name: choirbus-auth-admin-tls, key: tls.crt}
     tlsKey: {name: choirbus-auth-admin-tls, key: tls.key}
-  # What the lab's own network policies and certificates need of the pod (operator guide, "What a pod can
+  # What the lab's own network policies and certificates need of the pod (setup guide, "What a pod can
   # take beyond the chart's own"): their labels (the policies select `app: choirbus-*`), the
   # NATS certificate's one name, the DNS resolver's ndots and the node the volume lives on.
   podLabels: {app: choirbus-auth}

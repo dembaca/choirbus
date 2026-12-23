@@ -30,6 +30,7 @@ import time
 from datetime import datetime, timezone
 
 import pytest
+from bus_testrig import natsproc
 from nats.aio.client import Client as NatsClient
 
 from console_server import auth, config, notices
@@ -113,12 +114,13 @@ async def make_consumers(admin: NatsClient, r: PersonReader) -> None:
         assert not json.loads(reply.data).get("error"), reply.data
 
 
-async def publish_record(admin: NatsClient, r: PersonReader) -> None:
+async def publish_record(admin: NatsClient, r: PersonReader, later: int = 0) -> None:
     """The login's own record, as the login service writes it into PRESENCE
     at each issue; the reader is "reading" only once it came."""
+    iat = int(time.time()) + later
     await admin.publish(r.record_subject, json.dumps(
         {"v": 1, "name": "person-dion", "anchor": "dion",
-         "iat": int(time.time()), "exp": int(time.time()) + 900}).encode())
+         "iat": iat, "exp": iat + 900}).encode())
     await admin.flush()
 
 
@@ -135,13 +137,14 @@ async def rig(tmp_path):
     conf = tmp_path / "nats.conf"
     conf.write_text(
         "port: %d\nhost: 127.0.0.1\n" % port
+        + 'log_file: "%s"\n' % (tmp_path / "nats.log")
         + 'jetstream { store_dir: "%s" }\n' % (tmp_path / "js")
         + "accounts { BUS { jetstream: enabled\n users: ["
         + '{ user: admin, password: "%s"},' % admin_pw
         + person_user(good.public_key, f"deliver.person.{good.login}.>") + ","
         + person_user(wrong.public_key, f"deliver.person.{good.login}.>")
         + "] } }\n")
-    proc = subprocess.Popen([binary, "-c", str(conf)],
+    proc = natsproc.popen([binary, "-c", str(conf)],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     admin = NatsClient()
     try:
@@ -159,7 +162,8 @@ async def rig(tmp_path):
             reply = await admin.request(f"$JS.API.STREAM.CREATE.{name}",
                                         json.dumps(spec).encode(), timeout=5.0)
             assert not json.loads(reply.data).get("error"), reply.data
-        yield {"url": url, "admin": admin, "good": good, "wrong": wrong}
+        yield {"url": url, "admin": admin, "good": good, "wrong": wrong, "conf": conf,
+               "proc": proc}
     finally:
         for r in (good, wrong):
             await r.aclose()
@@ -575,3 +579,114 @@ async def test_an_explicit_release_moves_the_one_crown(rig) -> None:
     assert all(len(c) <= 1 for c in seen)
     assert card(r, "agent-two")["home"] == "dev"
     assert card(r, "agent-one")["state"] == card(r, "agent-two")["state"] == "online"
+
+
+async def a_new_home(admin: NatsClient, home: str) -> None:
+    """An agent of dion's starts in `home`: the login service's attestation of it."""
+    agent = natsbus.agent_name("dion", "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4")
+    now = int(time.time())
+    await admin.publish(f"presence.attest.{agent}.v1", json.dumps(
+        {"v": 1, "agent": agent, "home": home, "owner": {"anchor": "dion", "name": "dion"},
+         "trusted": [], "cut": False, "iat": now, "exp": now + 900}).encode())
+    await admin.flush()
+
+
+async def a_login(rig, monkeypatch) -> tuple[PersonReader, list[int]]:
+    """A reader whose every renewal is followed by a new issue: the login service's record anew,
+    and the credential as the server's configuration has it then."""
+    from console_server import early
+
+    monkeypatch.setattr(early, "SETTLE_SEC", 0.1)
+    admin: NatsClient = rig["admin"]
+    r: PersonReader = rig["good"]
+    issues: list[int] = []
+
+    async def issue(refresh: str) -> auth.Tokens:
+        issues.append(len(issues) + 1)
+        return auth.Tokens("fresh-access", refresh)
+
+    r._renew, r.renew_sec = issue, 600.0
+    await make_consumers(admin, r)
+    await publish_record(admin, r)
+    r.start()
+    await until(lambda: r.anchor == "dion" and r.early.standing == 1, what="the own record")
+    dial = r.dial
+
+    async def recording(access, lost):
+        """The login service writes the record while NATS authorizes the connect (#1450): after
+        the reader began that connect, and it arrives over the connection still held. Written
+        earlier, say with the tokens, the reader may take it for the previous connect's."""
+        nc = await dial(access, lost)
+        await publish_record(admin, r, later=issues[-1])
+        await until(r._issued.is_set, what="the new record")
+        return nc
+
+    monkeypatch.setattr(r, "dial", recording)
+    return r, issues
+
+
+async def test_a_new_home_renews_the_login_at_once_and_only_once(rig, monkeypatch) -> None:
+    """#1349 through the real server: the first agent in a home the credential misses makes the
+    reader renew within seconds, by the ordinary renewal (what was read stays, the view's wakes
+    too); the agent's next attestation, and a renewal that brought no right, ask for none."""
+    r, issues = await a_login(rig, monkeypatch)
+    wake = asyncio.Event()
+    r.view.wakes.add(wake)
+    await a_new_home(rig["admin"], "newhome")
+    await until(lambda: r.connects == 2 and r.early.standing == 2, what="the early renewal")
+    asked, told = r.early._task, []
+    delivered = r.early.delivered
+
+    def telling(home: str) -> None:
+        delivered(home)
+        told.append(home)
+
+    monkeypatch.setattr(r.early, "delivered", telling)
+    await a_new_home(rig["admin"], "newhome")
+    await until(lambda: "newhome" in told, what="the next attestation")
+    # a delivery that asks for a renewal starts a new task at once
+    assert r.early._task is asked and asked.done() and not r.early.due.is_set()
+    assert (r.connects, issues) == (2, [1])
+    assert wake in r.view.wakes and r.state == "reading"
+
+
+async def test_a_refused_answer_arrives_once_after_the_renewal(rig, monkeypatch) -> None:
+    """#1349 through the real server: the credential has no right in `ops`, the server refuses
+    the publish, the renewal brings the right and the answer arrives, once."""
+    import signal
+    from console_server import answers, early
+
+    admin: NatsClient = rig["admin"]
+    r, issues = await a_login(rig, monkeypatch)
+    monkeypatch.setattr(early, "SETTLE_SEC", 600.0)   # no home-triggered renewal here
+    # how long an answer waits for the renewal is not what this test is about
+    monkeypatch.setattr(early, "ANSWER_WAIT_SEC", 60.0)
+    await a_new_home(admin, "ops")
+    await until(lambda: r.view.fleet.answer_homes("dion") == {"ops"}, what="the attestation")
+    got: list[str] = []
+
+    async def seen(msg) -> None:
+        got.append(msg.subject)
+
+    await admin.subscribe("bus.ans.>", cb=seen)
+    await admin.flush()
+    issue = r._renew
+
+    async def granting(refresh: str) -> auth.Tokens:
+        conf = rig["conf"]
+        conf.write_text(conf.read_text().replace('"bus.ans.dev.dion"',
+                                                 '"bus.ans.dev.dion","bus.ans.ops.dion"'))
+        rig["proc"].send_signal(signal.SIGHUP)
+        log = conf.with_name("nats.log")
+        await until(lambda: "Reloaded server configuration" in log.read_text(),
+                    what="the server's reload")
+        return await issue(refresh)
+
+    r._renew = granting
+    req = answers.decode_request(json.dumps({"ask": "n1:ops:7", "choice": "go",
+                                             "card": "c" * 64}).encode())
+    assert await r.answer(req, "Dion") == "sent"
+    # the answer was flushed before this: whatever was sent of it comes before this marker
+    await admin.publish("bus.ans.end", b"")
+    await until(lambda: "bus.ans.end" in got, what="the marker")
+    assert got == ["bus.ans.ops.dion", "bus.ans.end"] and issues == [1]

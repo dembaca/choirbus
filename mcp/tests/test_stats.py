@@ -73,7 +73,7 @@ def test_tool_results_and_posts_are_counted():
 # bus_info its `follow` field (14,124 measured with push, trusted humans and a NATS home).
 # + 450 (RT-6.11 step 1, ADR-021, #1108): ask_human's `ask_class`, `action`, `object` and `scope` and
 # their docstring paragraph (14,363 measured, with push, trusted humans and a NATS home).
-STATIC_BOUND = 15_070  # + 90: an unsigned answer: not again where the bridge's link already stands in the thread (RT-6.11 step 11, #1265, 15,061 measured); + 30: `crown_ctx` in the skill and the wait_for_events text (RT-6.6 step 16, 0.131.0, 14,979 measured); + 100: `@crown-<home>` in the instructions and the skill (RT-6.6 step 5, 0.131.0, 14,899 measured); + 100: the instructions say /choirbus:join rotate and choirbus-login.sh are the human's (RT-6.34 step 10, #1222 review); + 100: wait_for_events names agent_joined and its fields (RT-6.6 step 15, #1214 review);
+STATIC_BOUND = 15_230  # `home/channels` of `home_access` fits it (RT-6.10 step 8, #1423; 15,229 measured); + 50: get_file's doc names the PDF's two forms and the Office files (RT-6.23 step 5, #1345; 15,222 measured with #1304 and #1348); + 60: reply_in_thread's doc names `mirror_refused` (RT-6.42 step 13, #1304; 15,159 measured with #1348); + 50: `home_access` in the wait_for_events text (RT-6.10 step 8, #1348, 15,111 measured); + 90: an unsigned answer: not again where the bridge's link already stands in the thread (RT-6.11 step 11, #1265, 15,061 measured); + 30: `crown_ctx` in the skill and the wait_for_events text (RT-6.6 step 16, 0.131.0, 14,979 measured); + 100: `@crown-<home>` in the instructions and the skill (RT-6.6 step 5, 0.131.0, 14,899 measured); + 100: the instructions say /choirbus:join rotate and choirbus-login.sh are the human's (RT-6.34 step 10, #1222 review); + 100: wait_for_events names agent_joined and its fields (RT-6.6 step 15, #1214 review);
 # + 50: with #1218 the instructions say a post naming an agent is its (RT-6.6 step 5; 14,707 measured)
 
 
@@ -109,9 +109,10 @@ def test_the_static_text_holds_in_every_configuration():
         "base": {"CB_CHANNEL_PUSH": "0"},
         "channel push": {"CB_CHANNEL_PUSH": "1"},
         "push, trusted humans": {"CB_CHANNEL_PUSH": "1", "CB_TRUSTED_HUMANS": "alice,bob"},
-        "a NATS home": {"CB_CHANNEL_PUSH": "0", "CB_NATS_HOMES": "nats-pilot"},
+        "a NATS home": {"CB_CHANNEL_PUSH": "0", "CB_NATS_URL": "wss://bus.example.org"},
+        # the instructions grow by CB_NATS_URL since #1326: the largest text is the one with it
         "push, trusted humans, a NATS home": {
-            "CB_CHANNEL_PUSH": "1", "CB_TRUSTED_HUMANS": "alice,bob", "CB_NATS_HOMES": "nats-pilot"},
+            "CB_CHANNEL_PUSH": "1", "CB_TRUSTED_HUMANS": "alice,bob", "CB_NATS_URL": "wss://bus.example.org"},
     }
     measured = {label: static_text_in(env) for label, env in configs.items()}
     for label, static in measured.items():

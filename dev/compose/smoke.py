@@ -18,7 +18,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import html
+import io
 import json
 import os
 import re
@@ -29,13 +31,15 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import approve
-from choirbus import attest
+from choirbus import attest, ownerpin
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from mcp import ClientSession, StdioServerParameters
@@ -211,7 +215,7 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
     if QUICKSTART:
         env["SSL_CERT_FILE"] = str(SECRETS / "ca.pem")  # the issuer over TLS
     env.update(extra)
-    return env
+    return {k: v for k, v in env.items() if v != ""}  # "": the variable is unset for this session
 
 
 class Agent:
@@ -425,6 +429,66 @@ async def row3() -> None:
                 await x.__aexit__()
 
 
+def upload(ch: str, tok: str, name: str, mime: str, content: bytes) -> str:
+    """Upload a file to the channel as that person; its id."""
+    boundary = "smokeboundary"
+    head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"channel_id\"\r\n\r\n{ch}\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{name}\"\r\n"
+            f"Content-Type: {mime}\r\n\r\n").encode()
+    req = urllib.request.Request(MM + "/api/v4/files", method="POST",
+                                 data=head + content + f"\r\n--{boundary}--\r\n".encode())
+    req.add_header("Authorization", "Bearer " + tok)
+    req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read())["file_infos"][0]["id"]
+
+
+def small_pdf(text: str) -> bytes:
+    """One page that shows this text."""
+    content = f"BT /F1 12 Tf 50 700 Td ({text}) Tj ET".encode()
+    out, offsets = b"%PDF-1.4\n", []
+    for n, body in enumerate((
+            b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Count 1/Kids[3 0 R]>>",
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>",
+            b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            b"<</Length %d>>stream\n%b\nendstream" % (len(content), content)), 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj%bendobj\n" % (n, body)
+    table = b"".join(b"%010d 00000 n \n" % at for at in offsets)
+    return out + (b"xref\n0 6\n0000000000 65535 f \n%btrailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF"
+                  % (table, len(out)))
+
+
+def small_docx(text: str) -> bytes:
+    """A Word file of one paragraph."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override '
+                   'PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+                   'wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("_rels/.rels",
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship '
+                   'Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+                   'Target="word/document.xml"/></Relationships>')
+        z.writestr("word/document.xml",
+                   '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r>'
+                   f"<w:t>{text}</w:t></w:r></w:p></w:body></w:document>")
+    return out.getvalue()
+
+
+async def documents_row(h: Agent, row: str, ch: str, tok: str) -> None:
+    """RT-6.23 step 5: a document's text, read on the agent's host from the bytes the bridge serves."""
+    word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    for name, mime, content in (("smoke.pdf", "application/pdf", small_pdf("row 4 pdf")),
+                                ("smoke.docx", word, small_docx("row 4 docx"))):
+        fid = upload(ch, tok, name, mime, content)
+        mm("POST", "/posts", {"channel_id": ch, "message": f"row 4 {name}", "file_ids": [fid]}, token=tok)
+        served = await h.call("get_file", file_id=fid)
+        check(row, isinstance(served, dict) and f"row 4 {name[6:]}" in str(served.get("text", "")),
+              f"get_file serves the text of {name} (fails before #1345: metadata only)", served)
+
+
 async def row4() -> None:
     row = "4"
     say("\n== 4. people: a post, a reply and a file from Mattermost reach the agent")
@@ -458,15 +522,7 @@ async def row4() -> None:
            token=tok)
         check(row, await events_until(a, mentions(token_r)) is not None, "alice's reply in the thread reaches the agent")
         # A file: uploaded by alice, posted with a mention.
-        boundary = "smokeboundary"
-        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"channel_id\"\r\n\r\n{ch}\r\n"
-                f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"smoke.txt\"\r\n"
-                f"Content-Type: text/plain\r\n\r\nrow 4 file\r\n--{boundary}--\r\n").encode()
-        req = urllib.request.Request(MM + "/api/v4/files", data=body, method="POST")
-        req.add_header("Authorization", "Bearer " + tok)
-        req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            fid = json.loads(resp.read())["file_infos"][0]["id"]
+        fid = upload(ch, tok, "smoke.txt", "text/plain", b"row 4 file")
         token_f = f"smoke-4f-{int(time.time())}"
         posted = mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} file {token_f}", "file_ids": [fid]},
                     token=tok)
@@ -492,6 +548,7 @@ async def row4() -> None:
                 served = await h.call("get_file", file_id=fid)
                 check(row, isinstance(served, dict) and "row 4 file" in str(served.get("text", "")),
                       "get_file serves that file to it over the bridge", served)
+                await documents_row(h, row, ch, tok)
             finally:
                 await h.__aexit__()
     finally:
@@ -1022,10 +1079,7 @@ async def row10() -> None:
             if sees_private:   # her consumer carries the private channel's record too: wait for it
                 status, body = await asyncio.to_thread(console_goals, who, 45, private_id)
             _console_checks(row, who, body, status, public_id, private_id, sees_private)
-        # mallory is a person of the realm but no operator: the console refuses her.
-        m_status, m_body = await asyncio.to_thread(console_goals, "mallory", 6)
-        check(row, m_status in (401, 403) and public_id not in str(m_body),
-              "mallory (no operator) gets no goal from the console", (m_status, str(m_body)[:200]))
+        await _row10_outsiders(row, public_id, private_id)
         log = authd_log(since)
         check(row, "the goal records are off" not in log, "the login service's log has no 'goal records are off' line")
         console_log = subprocess.run(["docker", "compose", "-p", PROJECT, "logs", "--no-log-prefix", "--since", since, "console"],
@@ -1035,6 +1089,41 @@ async def row10() -> None:
     finally:
         for x in reversed(agents):
             await x.__aexit__()
+
+
+def _reads(body: Any) -> bool:
+    """A /v1/goals answer says the console reads the bus for this login: without that an answer
+    with no goal proves nothing."""
+    reading = body.get("reading") if isinstance(body, dict) else None
+    return isinstance(reading, dict) and "not reading the bus" not in str(reading.get("reason"))
+
+
+def console_goals_read(user: str, timeout: float = 60, settle: float = 5) -> tuple[int, Any]:
+    """`/v1/goals` for `user` once the console reads the bus for them, and `settle` seconds later,
+    so that the records their reader has on connecting are in; (status, JSON or text)."""
+    browser = console_browser(user)
+    path = "/v1/goals?by=home&scope=everyone"
+    end = time.monotonic() + timeout
+    status, body = 0, None
+    while time.monotonic() < end:
+        status, body = console_fetch(browser, "GET", path)
+        if status != 200 or _reads(body):
+            break
+        time.sleep(2)
+    time.sleep(settle)
+    return console_fetch(browser, "GET", path)
+
+
+async def _row10_outsiders(row: str, public_id: str, private_id: str) -> None:
+    """mallory is a member without an agent or a home here: the console answers her, with her own
+    sphere alone, so neither goal (ADR-035 point 5, #1347). erin, in no group, gets a session but no
+    reader of the bus (row 5 has her refused at the Homes page), so no goal at all."""
+    status, body = await asyncio.to_thread(console_goals_read, "mallory")
+    check(row, status == 200 and _reads(body) and not {public_id, private_id} & set(_goal_ids(body)),
+          "mallory (a member of neither home) reads the console and gets neither goal", (status, str(body)[:300]))
+    status, body = await asyncio.to_thread(console_goals, "erin", 6)
+    check(row, status in (401, 403) or (not _goal_ids(body) and not _reads(body)),
+          "erin (outside the members group) gets no goal from the console", (status, str(body)[:300]))
 
 
 async def row11() -> None:
@@ -1567,6 +1656,257 @@ async def row15() -> None:
         check(row, r.returncode == 0, f"alice lifts ~{HOME_CH}", (r.returncode, r.stderr[-400:]))
 
 
+MISSING = "access to your home"  # natsbus.home_missing_text
+# The faster look at a home not granted is about every 2 min; what a session holds otherwise is
+# renewed every 14 min, and a home taken away shows only then.
+GRANT_SEC, LOSS_SEC = 5 * 60, 16 * 60
+
+
+async def _home_event(a: Agent, granted: str, timeout: float) -> dict | None:
+    return await events_until(a, lambda e: e.get("kind") == "home_access" and e.get("granted") == granted, timeout)
+
+
+async def row17() -> None:
+    """A session whose person is no member of its home (RT-6.10 step 8, #1348): alice makes a
+    private home; carol's session of that home is on the bus in the lobby alone, says what is missing
+    and sends nothing meant for the home anywhere; alice adds carol and the home comes by itself,
+    with no restart; alice removes her and it goes again. At the same time _row17_channel: a guest
+    channel granted later and taken away (#1423). Takes up to about 35 minutes: what is
+    taken away, and a guest channel granted beside a home, shows at the session's next credential."""
+    say("\n== 17. a session without access to its home, or to a channel of its settings (RT-6.10 step 8)")
+    await asyncio.gather(_row17_home(), _row17_channel())
+
+
+async def _row17_home() -> None:
+    row = "17"
+    home, person = f"grant-{int(time.time())}", WALK_PERSON
+    # with alice as its owner, as ~web-app has her: only an owner keeps a home's members
+    owner = json.loads(dir_cmd("show", HOME_CH, "--json").stdout or "{}").get("owner", "")
+    # and with Mattermost on: without the channel the bridge then makes, nothing can be sent there
+    r = dir_cmd("create", home, "--bridge", "mattermost", "--owner", owner)
+    if not check(row, bool(owner) and r.returncode == 0, f"alice makes her private home ~{home} (authd dir create)",
+                 (r.returncode, r.stderr[-400:])):
+        return
+    try:
+        a = await logged_in("smoke-no-home", row, approver=person, CB_AGENT_HOMES=home,
+                            CB_TRUSTED_HUMANS=person)
+        if a is None:
+            return
+        try:
+            await _row17_away(row, a, home, start=True)
+            r = dir_cmd("members", "add", home, person)
+            check(row, r.returncode == 0, f"alice adds {person} to ~{home}", (r.returncode, r.stderr[-400:]))
+            came = await _home_event(a, "true", GRANT_SEC)
+            check(row, came is not None, "the home comes by itself, told by one event", a.log()[-800:])
+            info = await a.call("bus_info")
+            check(row, isinstance(info, dict) and MISSING not in json.dumps(info), "bus_info names nothing missing", info)
+            sent = await a.call("post_message", message="row 17: in the home now")
+            check(row, isinstance(sent, dict) and str(sent.get("id", "")).startswith(f"n1:{home}:"),
+                  "a post goes to the home", sent)
+            r = dir_cmd("members", "rm", home, person)
+            check(row, r.returncode == 0, f"alice removes {person} from ~{home}", (r.returncode, r.stderr[-400:]))
+            check(row, await _home_event(a, "false", LOSS_SEC) is not None,
+                  "the home goes at the next credential, told by one event", a.log()[-800:])
+            await _row17_away(row, a, home)
+        finally:
+            await a.__aexit__()
+    finally:
+        r = dir_cmd("retire", home, "--yes")
+        check(row, r.returncode == 0, f"alice retires ~{home}", (r.returncode, r.stderr[-400:]))
+
+
+async def _heard_until(a: Agent, seen: list[dict], pred: Callable[[dict], bool], timeout: float) -> dict | None:
+    """The first event in `seen` or yet to come that matches. Every one is kept in `seen`, the rest of a
+    batch too (events_until drops it): a row that says what did not come needs them all."""
+    end = time.monotonic() + timeout
+    while (hit := next(filter(pred, seen), None)) is None and time.monotonic() < end:
+        got = await a.call("wait_for_events", timeout_sec=min(10.0, max(1.0, end - time.monotonic())), max_events=50)
+        seen += [ev for ev in got if isinstance(ev, dict)] if isinstance(got, list) else []
+    return hit
+
+
+async def _row17_channel() -> None:
+    """A channel of the settings granted later (#1423): alice's private home, whose member carol becomes and
+    ceases to be. Three sessions of carol: `beside` has ~web-app as its home and the channel as a guest
+    channel; `alone` has a home without Mattermost, so nothing it can use; `refused` has none it may use,
+    so the login service refuses its login until the channel comes. (The lobby is the operator's setting,
+    CB_AUTH_LOBBY, and no person's grant.)"""
+    row = "17"
+    ch = f"late-{int(time.time())}"
+    bare = f"{ch}-bare"
+    owner = json.loads(dir_cmd("show", HOME_CH, "--json").stdout or "{}").get("owner", "")
+    made = [dir_cmd("create", ch, "--bridge", "mattermost", "--owner", owner),
+            dir_cmd("create", bare, "--owner", owner)]
+    async with contextlib.AsyncExitStack() as stack:
+        stack.push_async_callback(_row17_retire, row, (ch, bare))
+        if not check(row, bool(owner) and not any(r.returncode for r in made),
+                     f"alice makes her private homes ~{ch} and ~{bare}, the second without Mattermost",
+                     [r.stderr[-300:] for r in made]):
+            return
+        mm_channel = await _until(lambda: _mm_channel(ch), 90)
+        if not check(row, mm_channel is not None, f"the bridge makes ~{ch}'s Mattermost channel"):
+            return
+        agents = await _row17_sessions(stack, row, ch, bare)
+        if len(agents) == 4:
+            await _row17_granted(row, ch, mm_channel["id"], agents)
+
+
+async def _row17_sessions(stack: contextlib.AsyncExitStack, row: str, ch: str, bare: str) -> list[Agent]:
+    """alice's agent in the channel and carol's three; fewer when one does not log in."""
+    person, agents = WALK_PERSON, []
+    own = {"CB_RESPONSIBLE_HUMAN": person, "CB_TRUSTED_HUMANS": f"{person},alice"}  # only she approves their logins
+    for name, approver, env in (
+            ("smoke-late-poster", "alice", {"CB_AGENT_HOMES": ch}),
+            ("smoke-late-beside", person, own | {"CB_AGENT_HOMES": f"{HOME_CH},{ch}"}),
+            ("smoke-late-alone", person, own | {"CB_AGENT_HOMES": f"{bare},{ch}", "CB_AGENT_LOBBY": ""}),
+            ("smoke-late-refused", person, own | {"CB_AGENT_HOMES": f"{ch}-none,{ch}", "CB_AGENT_LOBBY": ""})):
+        a = await logged_in(name, row, approver=approver, **env)
+        if a is None:
+            break
+        stack.push_async_exit(a)
+        agents.append(a)
+        if name == "smoke-late-beside":  # the directory takes a person by name after a first login
+            _row17_member(row, "add", bare)
+    return agents
+
+
+def _row17_member(row: str, how: str, home: str) -> float:
+    """alice adds carol to a home or removes her (`add`, `rm`); when."""
+    r = dir_cmd("members", how, home, WALK_PERSON)
+    done = "adds {} to" if how == "add" else "removes {} from"
+    check(row, r.returncode == 0, f"alice {done.format(WALK_PERSON)} ~{home}", (r.returncode, r.stderr[-400:]))
+    return time.monotonic()
+
+
+async def _row17_retire(row: str, homes: tuple[str, ...]) -> None:
+    for home in homes:
+        r = dir_cmd("retire", home, "--yes")
+        check(row, r.returncode == 0, f"alice retires ~{home}", (r.returncode, r.stderr[-400:]))
+
+
+@dataclasses.dataclass
+class _Late:
+    """The channel of _row17_channel, alice's agent in it, and `beside` with every event it was given."""
+    row: str
+    ch: str
+    cid: str
+    poster: Agent
+    beside: Agent
+    name: str = ""  # the name `beside` is mentioned by
+    seen: list[dict] = dataclasses.field(default_factory=list)
+
+    async def posts(self, a: Agent, text: str, home: str = "") -> bool:
+        """The session's post goes out, to the channel or (`home`) without naming one."""
+        sent = await a.call("post_message", message=text, **({} if home else {"channel_id": f"~{self.ch}"}))
+        return isinstance(sent, dict) and str(sent.get("id", "")).startswith(f"n1:{home or self.ch}:")
+
+    async def mention(self, token: str) -> None:
+        """alice's agent and alice herself name `beside` in the channel."""
+        sent = await self.posts(self.poster, f"@{self.name} agent {token}")
+        mm("POST", "/posts", {"channel_id": self.cid, "message": f"@{self.name} person {token}"}, token=alice_token())
+        check(self.row, sent, f"posts that name the session, {token}")
+
+    async def told(self, granted: str, since: float, what: str) -> None:
+        """`beside` is told by an event that the channel came (`true`) or went (`false`)."""
+        ev = await _heard_until(self.beside, self.seen, lambda e: e.get("kind") == "home_access" and (
+            e.get("channels"), e.get("granted")) == (self.ch, granted), LOSS_SEC)
+        say(f"   ({self.beside.name}: told {time.monotonic() - since:.0f} s later)")
+        check(self.row, ev is not None, f"beside: ~{self.ch} {what}, told by an event", self.beside.log()[-800:])
+
+    async def refused(self, when: str) -> None:
+        out = await self.beside.call("post_message", message="must not be sent", channel_id=f"~{self.ch}")
+        check(self.row, "not granted" in json.dumps(out), f"beside: a post to ~{self.ch} is refused {when}", out)
+
+
+async def _row17_granted(row: str, ch: str, cid: str, agents: list[Agent]) -> None:
+    poster, beside, alone, refused = agents
+    late = _Late(row, ch, cid, poster, beside)
+    await _row17_before(late, alone, refused)
+    granted = _row17_member(row, "add", ch)
+    await asyncio.gather(_row17_comes_on(late, alone, granted), _row17_comes_on(late, refused, granted),
+                         late.told("true", granted, "comes by itself"))
+    await _row17_beside(late)
+    taken = _row17_member(row, "rm", ch)
+    await late.told("false", taken, "goes at the next credential")
+    await _row17_gone(late, alone)
+
+
+async def _row17_before(late: _Late, *off: Agent) -> None:
+    row, ch = late.row, late.ch
+    check(row, (await late.poster.on_bus(240)).get("on_bus") is True, f"alice's agent is on the bus in ~{ch}")
+    info = await late.beside.on_bus()
+    me = await late.beside.call("get_me")
+    late.name = str(me.get("username") or me.get("name"))
+    check(row, info.get("on_bus") is True and ch in str(info.get("for_person")),
+          f"beside: on the bus, bus_info says ~{ch} was not granted", info)
+    await late.refused("before the grant")
+    for a in off:
+        info = await a.call("bus_info")
+        check(row, info.get("on_bus") is False, f"{a.name}: off the bus, no channel to use", info)
+    await late.mention("before-grant")
+    await asyncio.sleep(5)
+
+
+async def _row17_comes_on(late: _Late, a: Agent, granted: float) -> None:
+    info = await a.on_bus(GRANT_SEC)
+    say(f"   ({a.name}: on the bus {time.monotonic() - granted:.0f} s after the grant)")
+    check(late.row, info.get("on_bus") is True, f"{a.name}: on the bus by ~{late.ch} alone, no restart", info)
+    check(late.row, await late.posts(a, f"row 17 {a.name}"), f"{a.name}: posts there")
+
+
+async def _row17_beside(late: _Late) -> None:
+    """The channel is in use beside the home: said, heard, its line there once, nothing old."""
+    row, ch, seen = late.row, late.ch, late.seen
+    info = await late.beside.call("bus_info")
+    check(row, info.get("on_bus") is True and ch not in str(info.get("for_person")),
+          "beside: bus_info names nothing missing", info)
+    await late.mention("after-grant")
+    for who in ("agent", "person"):
+        got = await _heard_until(late.beside, seen, mentions(f"{who} after-grant"), 45)
+        check(row, got is not None, f"beside: the {who}'s mention in ~{ch} reaches it")
+    await _heard_until(late.beside, seen, lambda _e: False, 10)
+    old = [e for e in seen if "before-grant" in json.dumps(e)]
+    check(row, not old, "beside: nothing from before the grant comes as new", old)
+    posts = _posts(await late.poster.call("list_recent", channel_id=f"~{ch}", per_page=60))
+    lines = [p.get("author") for p in posts if "joined as guest" in str(p.get("message", ""))]
+    check(row, lines.count(late.name) == 1, "beside: `joined as guest` stands there once", lines)
+
+
+async def _row17_gone(late: _Late, alone: Agent) -> None:
+    """Taken away: refused, the home goes on, and the session with nothing else is off the bus."""
+    await late.refused("after the removal")
+    check(late.row, await late.posts(late.beside, "row 17: the home goes on", home=HOME_CH), "beside: the home goes on")
+    await _heard_until(late.beside, late.seen, lambda _e: False, 10)
+    access = [(e.get("channels") or e.get("home"), e.get("granted")) for e in late.seen if e.get("kind") == "home_access"]
+    check(late.row, access == [(late.ch, "true"), (late.ch, "false")], "beside: one event each way", access)
+    info: Any = {}
+    for _ in range(int(LOSS_SEC / 5)):
+        info = await alone.call("bus_info")
+        if not info.get("on_bus"):
+            break
+        await asyncio.sleep(5)
+    check(late.row, info.get("on_bus") is False and bool(info.get("reason")),
+          "alone: off the bus again, with the reason", info)
+
+
+async def _row17_away(row: str, a: Agent, home: str, start: bool = False) -> None:
+    """On the bus without the home: said, refused, and nothing in the lobby instead."""
+    when = "at the start" if start else "after the removal"
+    info = await a.on_bus()
+    check(row, info.get("on_bus") is True and MISSING in str(info.get("reason")),
+          f"{when}: on the bus, bus_info says the access is missing", info)
+    token = f"row17-{int(time.time())}"
+    sent = await a.call("post_message", message=f"{token} must not be sent")
+    check(row, MISSING in json.dumps(sent), f"{when}: a post without a channel is refused with it", sent)
+    lobby = await a.call("post_message", message=f"{token} lobby", channel_id="~agents")
+    check(row, isinstance(lobby, dict) and str(lobby.get("id", "")).startswith("n1:agents:"),
+          f"{when}: a post in the lobby by its name goes out", lobby)
+    seen = _posts(await a.call("list_recent", channel_id="~agents", per_page=60))
+    texts = [str(p.get("message", "")) for p in seen]
+    check(row, any(f"{token} lobby" in t for t in texts) and not any("must not be sent" in t for t in texts),
+          f"{when}: the refused post is not in the lobby", texts[-5:])
+
+
 MANDATE_HOME = "core-infra"  # the home whose 👑 the mandate names: one the bridge carries (seed.sh)
 SETTINGS_WHY = "smoke row 16: the halt clears the mandate"
 SETTINGS_NOTE = "row 16"
@@ -1724,9 +2064,277 @@ async def row16() -> None:
         dir_cmd("agents", HOME_CH, "--ask-mode", "none", "--mandate-off", "--debug-off")
 
 
+async def _heard(row: str, name: str, **env: str) -> Agent | None:
+    """A logged-in session on the bus, its warning gone once the bridge is heard; None, and the
+    session ended, when it does not get on the bus."""
+    a = await logged_in(name, row, **env)
+    if a is None:
+        return None
+    info = await a.on_bus()
+    if not check(row, info.get("on_bus") is True, f"{name} on the bus", info):
+        await a.__aexit__()
+        return None
+    for _ in range(40):
+        if not info.get("warning"):
+            break
+        await asyncio.sleep(1)
+        info = await a.on_bus()
+    return a
+
+
+async def _mm_copy(channel: str, token: str, timeout: float = 45) -> dict | None:
+    """The Mattermost post of `channel` from the last ten minutes that carries `token`."""
+    since = int((time.time() - 600) * 1000)
+    return await _until(lambda: next((p for p in mm_posts(channel, since)
+                                      if token in json.dumps(p, ensure_ascii=False)), None), timeout)
+
+
+async def row18() -> None:
+    """A reply the bridge cannot write to Mattermost says so to its agent (#1304): `mirror_refused`
+    and `mirror_note` on a reply to a thread a person deleted there and on one naming a post that
+    does not exist; a reply Mattermost takes carries neither."""
+    row = "18"
+    say("\n== 18. a reply Mattermost refuses shows the agent the reason (#1304)")
+    a = await _heard(row, "smoke-mirror")
+    if a is None:
+        return
+    try:
+        me = await a.call("get_me")
+        name = me.get("username") or me.get("name")
+        token, stamp = alice_token(), f"smoke-18-{int(time.time())}"
+        root = mm("POST", "/posts", {"channel_id": channel_id(HOME_CH), "message": f"@{name} root {stamp}"},
+                  token=token)
+        check(row, await events_until(a, mentions(stamp)) is not None, "alice's root reaches the agent")
+        got = await a.call("reply_in_thread", root_id=root["id"], message=f"control reply {stamp}")
+        check(row, isinstance(got, dict) and "mirror_refused" not in got and "_error" not in got,
+              "control: a reply Mattermost takes carries no mirror_refused", got)
+        check(row, await _mm_copy(HOME_CH, f"control reply {stamp}") is not None, "the control reply is in Mattermost")
+        mm("DELETE", f"/posts/{root['id']}", token=token)
+        await asyncio.sleep(3)
+        got = await a.call("reply_in_thread", root_id=root["id"], message=f"after delete {stamp}")
+        check(row, isinstance(got, dict) and bool(got.get("mirror_refused")) and bool(got.get("mirror_note")),
+              "a reply in a deleted thread: mirror_refused and mirror_note", got)
+        got = await a.call("reply_in_thread", root_id="abcdefghijklmnopqrstuvwxyz", message=f"no such root {stamp}",
+                           channel_id=f"~{HOME_CH}")
+        check(row, isinstance(got, dict) and bool(got.get("mirror_refused")),
+              "a reply naming a Mattermost post that does not exist: mirror_refused", got)
+    finally:
+        await a.__aexit__()
+
+
+SIGN_LINE = "Approving needs your signature"
+
+
+def _owner_pin() -> str:
+    """An owner pin of a made-up key: enough for an ask to say that only a signed answer counts."""
+    key = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        Encoding.X962, PublicFormat.CompressedPoint)
+    return ownerpin.encode(ownerpin.OwnerPin("hu:smoke-19", "localhost", CONSOLE, (("ES256", key),)))
+
+
+def _check_sign_line(row: str, ask_class: str, post: dict) -> None:
+    """An effect's copy carries the signature line and the link; another class's has neither."""
+    lines = [ln for ln in post["message"].splitlines() if SIGN_LINE in ln]
+    if ask_class != "effect":
+        check(row, not lines, f"{ask_class} (control): no signature line", post["message"])
+        return
+    check(row, len(lines) == 1 and f"{CONSOLE}/?" in lines[0] and "view=asks" in lines[0],
+          "effect: the copy carries the signature line and the console's link", post["message"])
+    props = sorted(post.get("props") or {})
+    check(row, not any(k.endswith("ask_signed") for k in props), "effect: ask_signed is not a prop of the Mattermost post",
+          props)
+
+
+async def _ask_copy(row: str, a: Agent, ask_class: str, **ask: str) -> None:
+    """One ask of `ask_class` and its copy in Mattermost: with the signature line or without."""
+    token = f"smoke-19-{ask_class}-{int(time.time())}"
+    if ask_class == "effect":
+        ask.update(action="deploy", object=token, scope="smoke")
+    got = await a.call("ask_human", need=f"Go for {token}?", human="alice", ask_class=ask_class, **ask)
+    if not check(row, isinstance(got, dict) and bool(got.get("ask")), f"{ask_class}: ask_human returns an ask id", got):
+        return
+    post = await _mm_copy(HOME_CH, token)
+    if check(row, post is not None, f"{ask_class}: the ask's copy is in Mattermost"):
+        assert post is not None
+        _check_sign_line(row, ask_class, post)
+    await a.call("resolve_ask", post_id=got["ask"])
+
+
+async def row19() -> None:
+    """An ask only a signed answer releases carries the signature line and the console's link in
+    Mattermost from the start (#1312, CB_BRIDGE_CONSOLE_URL); an ask on the approach does not."""
+    row = "19"
+    say("\n== 19. an ask needing a signature shows the line and the console link in Mattermost (#1312)")
+    a = await _heard(row, "smoke-signed", CB_OWNER_PIN=_owner_pin())
+    if a is None:
+        return
+    try:
+        await _ask_copy(row, a, "effect", kind="approval")
+        await _ask_copy(row, a, "approach", kind="question")
+    finally:
+        await a.__aexit__()
+
+
+async def _lobby_post(a: Agent, token: str) -> Any:
+    return await a.call("post_message", message=token, channel_id="~agents")
+
+
+async def _row20_without(row: str, a: Agent) -> None:
+    """The session with no lobby: its home, a note, no warning, and nothing to ~agents."""
+    info = await a.on_bus()
+    check(row, info.get("home") == HOME_CH, f"no lobby: the home is {HOME_CH}", info.get("home"))
+    check(row, bool(info.get("lobby_note")), "no lobby: bus_info carries lobby_note", info.get("lobby_note"))
+    check(row, not info.get("warning"), "no lobby: no warning", info.get("warning"))
+    token = f"smoke-20-nl-{int(time.time())}"
+    got = await a.call("post_message", message=token)
+    check(row, isinstance(got, dict) and "_error" not in got and await _mm_copy(HOME_CH, token) is not None,
+          "no lobby: a post in the home reaches Mattermost", got)
+    got = await _lobby_post(a, f"{token} to lobby")
+    said = json.dumps(got, default=str).lower()
+    check(row, not (isinstance(got, dict) and got.get("id")) and ("agents" in said or "lobby" in said),
+          "no lobby: a post to ~agents is refused, naming the channel or the lobby", got)
+    say(f"   (the refusal: {said[:300]})")
+
+
+async def _row20_with(row: str, a: Agent) -> None:
+    """The session with CB_AGENT_LOBBY, and a leftover CB_NATS_HOMES that is ignored."""
+    info = await a.on_bus()
+    check(row, not info.get("lobby_note"), "lobby: no lobby_note", info.get("lobby_note"))
+    check(row, not info.get("warning"), "lobby: no warning", info.get("warning"))
+    token = f"smoke-20-l-{int(time.time())}"
+    got = await _lobby_post(a, token)
+    check(row, isinstance(got, dict) and bool(got.get("id")), "lobby: a post to ~agents is sent", got)
+    check(row, await _mm_copy("agents", token) is not None, "lobby: that post reaches the lobby in Mattermost")
+    lines = [ln for ln in a.log().splitlines() if "CB_NATS_HOMES" in ln]
+    check(row, len(lines) == 1, "a leftover CB_NATS_HOMES is ignored with one log line", lines)
+
+
+async def _row20_homeless(row: str) -> None:
+    """Neither a home nor a lobby: the session stays off and says why."""
+    a = Agent("smoke-nowhere", CB_AGENT_LOBBY="", CB_AGENT_HOMES="", CB_NATS_HOMES="")
+    said = ""
+    try:
+        await a.__aenter__()
+        await a.approve(timeout=20)
+        await asyncio.sleep(8)
+        said = json.dumps(await a.call("bus_info"), default=str)
+    except Exception as exc:  # noqa: BLE001 - the server may have ended, its log then says why
+        said = type(exc).__name__
+    finally:
+        await a.__aexit__()
+    check(row, "the session has no home" in said + a.log(), "neither home nor lobby: \"the session has no home\"",
+          (said[:200], a.log()[-400:]))
+
+
+async def row20() -> None:
+    """No lobby name is assumed and CB_NATS_HOMES is gone (#1326): a session without a lobby has
+    its home alone, one with CB_AGENT_LOBBY posts there too, one with neither home nor lobby
+    does not start."""
+    row = "20"
+    say("\n== 20. a start without a lobby, with CB_AGENT_LOBBY, and with neither (#1326)")
+    for name, env, checks in (
+            ("smoke-nolobby", {"CB_AGENT_LOBBY": "", "CB_NATS_HOMES": ""}, _row20_without),
+            ("smoke-lobby", {"CB_AGENT_LOBBY": "agents", "CB_NATS_HOMES": HOME_CH}, _row20_with)):
+        a = await _heard(row, name, CB_AGENT_HOMES=HOME_CH, **env)
+        if a is None:
+            continue
+        try:
+            await checks(row, a)
+        finally:
+            await a.__aexit__()
+    await _row20_homeless(row)
+
+
+def console_fetch(browser: Any, method: str, path: str, act: dict | None = None) -> tuple[int, Any]:
+    """One request of the console's own page, in `browser`'s session: (status, JSON or text)."""
+    req = urllib.request.Request(f"{CONSOLE}{path}", method=method,
+                                 data=None if act is None else json.dumps(act).encode())
+    for k, v in (("Content-Type", "application/json"), ("Origin", CONSOLE), ("Sec-Fetch-Site", "same-origin"),
+                 ("Cookie", "; ".join(f"{k}={v}" for k, v in browser.cookies.items()))):
+        req.add_header(k, v)
+    try:
+        resp = browser.opener.open(req, timeout=30)
+        status = resp.status
+    except urllib.error.HTTPError as e:
+        resp, status = e, e.code
+    text = resp.read().decode("utf-8", "replace")
+    try:
+        return status, json.loads(text)
+    except ValueError:
+        return status, text[:300]
+
+
+def _shown_ask(browser: Any, ask: str) -> dict | None:
+    """The ask of `ask`'s id with its card on the console's Asks page, if it shows."""
+    _status, body = console_fetch(browser, "GET", "/v1/asks")
+    rows = body.get("asks", []) if isinstance(body, dict) else body if isinstance(body, list) else []
+    return next((r for r in rows if r.get("id") == ask and r.get("card")), None)
+
+
+async def _answer_first_ask(row: str, user: str, a: Agent, browser: Any) -> None:
+    """The first agent in the home asks; `user` answers in the session logged in before it."""
+    if not check(row, await a.approve(timeout=60), f"{user}: the agent's login is approved", a.log()[-400:]):
+        return
+    info = await a.on_bus()
+    if not check(row, info.get("on_bus") is True, f"{user}: the first agent of the new home is on the bus", info):
+        return
+    asked = await a.call("ask_human", need=f"Row 21 for {user}: go on?", answers=["go", "no-go"])
+    ask = asked.get("ask", "") if isinstance(asked, dict) else ""
+    if not check(row, bool(ask), f"{user}: ask_human returns an ask id", asked):
+        return
+    shown = await _until(lambda: _shown_ask(browser, ask), 60, step=0.5)
+    if not check(row, bool(shown), f"{user}: the ask shows in the console session"):
+        return
+    status, doc = console_fetch(browser, "POST", "/v1/asks/answer",
+                                {"ask": ask, "choice": "go", "card": shown["card"]["sha256"]})
+    check(row, status in (200, 202), f"{user}: the answer is taken without a new login", (status, doc))
+    ev = await events_until(a, lambda e: ask in str(e) and bool(e.get("from_trusted_human")), 30)
+    check(row, ev is not None, f"{user}: the agent gets the answer from a trusted human")
+
+
+async def _row21_person(row: str, user: str) -> None:
+    """A home `user` makes now, their console session logged in before its first agent."""
+    home = f"early-{user}-{int(time.time())}"
+    maker = console_browser(user)
+    status, body = homes_act(maker, {"act": "create", "name": home, "bridges": ["mattermost"],
+                                     "purpose": "smoke row 21"})
+    if not check(row, status == 201, f"{user} makes ~{home}", (status, body)):
+        return
+    try:
+        await _until(lambda: (_owned(maker, home).get("chat_ids") or {}).get("mattermost"), 60)
+        url = ((homes_list(maker)[1].get("join") or {}).get(home) or {}).get("url", "")
+        browser = console_browser(user)  # the session that answers, logged in before the first agent
+        fresh_walker_home()
+        a = walker(f"smoke-early-{user}", approver=user,
+                   env=join_env(url, operator_fingerprint(), owner=user))
+        await a.__aenter__()
+        try:
+            await _answer_first_ask(row, user, a, browser)
+        finally:
+            await a.__aexit__()
+    finally:
+        status, body = homes_act(maker, {"act": "retire", "home": home})
+        check(row, status == 200, f"{user} retires ~{home}", (status, body))
+        fresh_walker_home()
+
+
+async def row21() -> None:
+    """The console renews a person's credential early for a new home (#1349, RT-6.43 step 14):
+    the ask of the first agent there is answerable in the session that was logged in before, as
+    a member (carol) and as an operator (alice)."""
+    row = "21"
+    say("\n== 21. the answer right for the first agent in a new home, without a new login (#1349)")
+    if not QUICKSTART:
+        skip(row, "needs the quick start profile: ./seed.sh --quickstart (compose.quickstart.yml)")
+        return
+    for user in (WALK_PERSON, "alice"):
+        await _row21_person(row, user)
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
-    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16}
+    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16, "17": row17,
+    "18": row18, "19": row19, "20": row20, "21": row21}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go

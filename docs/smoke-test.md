@@ -19,8 +19,8 @@ session runs, with `<cli>` the folder `bus_info` names as `cli`:
 - [ ] No token or session file is left in the working tree
 
 
-The smoke test: a home (every home since 0.132.0, no
-`CB_NATS_HOMES` decides) runs its agents' posts, reads and events over NATS, and the
+The smoke test: a home (every home since 0.132.0) runs its
+agents' posts, reads and events over NATS, and the
 login service grants the credentials (ADR-014 point 16). It needs a login
 service that answers the callout (`CB_AUTH_NATS_URL` set, see
 [`services/auth/README.md`](../services/auth/README.md)) and an agent whose
@@ -47,8 +47,8 @@ the bus before that confirmation.
       not the link (RT-6.34)
 - [ ] The token carries `aud` and `groups`
 - [ ] `offline_access` is present. Without it there is no refresh token: the
-      login fails with `LoginError` and the response's refresh token is revoked
-      in Keycloak (RT-6.34 step 5) — it is not a slower re-login, it is a
+      login fails with `LoginError` and the response's tokens are dropped, not
+      revoked (RT-6.34 step 5) — it is not a slower re-login, it is a
       refused login
 
 ### 2. The first NATS session

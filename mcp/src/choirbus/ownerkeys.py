@@ -24,6 +24,13 @@ stream's sequence) and judges **what counts** from it:
   five minutes ahead of the host's clock, or an `exp` more than seven days after its `iat`, is
   refused. A key list that is empty is a record, not a missing one.
 
+**Whose keys** (#1397): the attestation names the owner, and a captured login service writes it. So the
+anchor it names must be the username of the host's **own** Keycloak login, byte for byte: the agent's
+name is made of both the same way, so a host whose anchor differs never starts (`NameMismatch`,
+RISK-19). While they differ nothing counts, with or without a memory (`_owner_unsure`); the name the
+attestation writes beside the anchor decides nothing. A fixed pin names its anchor itself and is not
+asked this.
+
 The result is a `trust.State` (the pins `trust.load` hands to the follow record and the gate), so
 nothing downstream changes. The memory is the server's to write and the agent's to damage: it can
 only remove trust (see the threats table of the proposal in docs/proposals/pin-without-host-commands).
@@ -160,6 +167,7 @@ def _no_owner() -> str:
 
 
 _owner: Callable[[], str] = _no_owner     # this session's owner anchor, from its attestation record
+_login: Callable[[], str] = _no_owner     # the username of this host's own Keycloak login (#1397)
 _changes: list[str] = []                  # what `bus_info` reports of the last changes
 _resolved: tuple[tuple[Any, ...], trust.State, dict[str, Any]] | None = None
 _shown: dict[str, Any] = {}  # what `info` shows of the last resolution, cached or not
@@ -184,16 +192,22 @@ def bind_installation(installation: Callable[[], tuple[str, str] | None]) -> Non
     _installation = installation
 
 
+def installation() -> tuple[str, str] | None:
+    """This session's installation (issuer, client), None while it is not known."""
+    return _installation()
+
+
 def memory_name() -> str:
     """The entry of this installation's memory (#1330), "" while the installation is not known."""
     got = _installation()
     return keystore.owner_keys_entry(*got) if got else ""
 
 
-def bind(owner: Callable[[], str]) -> None:
-    """The server's way to the owner's anchor (the attestation record names it)."""
-    global _owner
-    _owner = owner
+def bind(owner: Callable[[], str], login: Callable[[], str]) -> None:
+    """The server's way to the owner's anchor (the attestation record names it) and to the username of
+    this host's own Keycloak login, which that anchor must equal (#1397); each "" while not known."""
+    global _owner, _login
+    _owner, _login = owner, login
 
 
 def reset() -> None:
@@ -468,14 +482,16 @@ def _file_lock(name: str = ENTRY) -> Iterator[None]:
 
 def from_memory(owner: str, rec: Record | None, now: int) -> tuple[trust.State | None, dict[str, Any]]:
     """The state this installation's memory and the record make for `owner`, with what `bus_info`
-    shows. None (names, as before) only while the host has no memory and no record at all: nobody
-    has registered a key. A record without a key and no memory is a person who removed every key:
-    nothing counts. The memory is written when a record is taken in; each installation keeps its own
-    (#1330), and the one shared before 0.131.0 is only read (`_legacy`)."""
+    shows. None (names, as before) while there is neither an entry nor a record for this `owner`:
+    they have registered no key. Other owners' entries do not change that (`elsewhere` counts them),
+    so `owner` must have been checked against the host's own login first (`_owner_unsure`, #1397). A
+    record without a key and no entry is a person who removed every key: nothing counts. The
+    memory is written when a record is taken in; each installation keeps its own (#1330), and the one
+    shared before 0.131.0 is only read (`_legacy`)."""
     info: dict[str, Any] = {"source": "memory"}
     name = memory_name()
     if not name:
-        if rec is None and not _memory_sig():
+        if rec is None and not _remembers():
             return None, info
         why = "this session's installation is not known yet (no running login): nothing counts"
         return _closed(why), {**info, "problem": why, "transient": True}
@@ -546,7 +562,8 @@ def _start(name: str, owners: dict[str, dict[str, Any]], owner: str, rec: Record
     if len(owners) >= MAX_ANCHORS:
         return {}, False, _full(name, info)
     entry = first_use(rec, now)
-    _note(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered")
+    beside = f"; {len(owners)} other owner(s) remembered here stay as they are" if owners else ""
+    _note(f"first use: the owner's {len(entry['keys'])} key(s) from the server's list are remembered{beside}")
     owners[owner] = entry
     _persist(name, owners, owner)
     return entry, False, None
@@ -636,15 +653,15 @@ def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
     Cached while nothing it reads changed."""
     global _resolved
     at = int(time.time() if now is None else now)
-    owner = _owner()
+    owner, login = _owner(), _login()
     got = ownerpin.given()
     rec = record_of(owner) if owner else None
-    key = (id(file_state), owner, rec.digest if rec else "", got.source, got.problem,
+    key = (id(file_state), owner, login, rec.digest if rec else "", got.source, got.problem,
            got.pin, memory_name(), _memory_sig(), at // 60 if rec is None else 0)
     with _lock:
         if _resolved is not None and _resolved[0] == key:
             return _resolved[1]
-        state, info = _resolve(file_state, owner, rec, got, at)
+        state, info = _resolve(file_state, (owner, login), rec, got, at)
         _resolved = None if info.pop("transient", False) else (key, state, info)  # a failed lock is tried again
         _shown.clear()
         _shown.update(info)
@@ -665,18 +682,43 @@ def _memory_sig() -> tuple[Any, ...]:
     return tuple(out)
 
 
-def _resolve(file_state: trust.State, owner: str, rec: Record | None, got: ownerpin.Given,
+def _remembers() -> bool:
+    """Whether this host remembers any owner's keys: a memory in the store, or an entry that could not
+    be written and is kept for this run."""
+    return bool(_memory_sig() or _mem_only)
+
+
+def _owner_unsure(owner: str, login: str, rec: Record | None) -> str:
+    """Why it is not sure that the attested owner is the person of this host's own login (#1397); "" when
+    it is, or when no key is remembered or listed that this could judge wrongly. Compared by the anchor,
+    byte for byte, never by the name the attestation writes beside it."""
+    if owner and login:
+        return "" if owner == login else (
+            f"the login service attests {owner} as this session's owner, but this host's own login is {login}: "
+            "nothing counts, whatever keys either has; a login service that works never does this, so tell "
+            "whoever runs it")
+    if not owner:  # no attestation yet or it ran out: with a memory that is no names
+        return "the session's owner is not known now: nothing counts until its attestation is read" if _remembers() else ""
+    if rec is not None or _remembers():
+        return (f"the username of this host's own login is not known now, so whether it is the attested owner {owner} "
+                "is open: nothing counts until it is")
+    return ""
+
+
+def _resolve(file_state: trust.State, who: tuple[str, str], rec: Record | None, got: ownerpin.Given,
              now: int) -> tuple[trust.State, dict[str, Any]]:
+    """`who`: the attested owner's anchor and the username of the host's own login."""
+    owner, login = who
     if got.problem:
         return _closed(f"the fixed pin ({got.source}) cannot be used: {got.problem}"), {"source": "pin", "problem": got.problem}
     if got.pin is not None:
         if not owner:
             return _closed("the fixed pin cannot be checked: this session's owner is not known yet"), {"source": "pin"}
         return from_pin(got.pin, owner, rec, got.source)
+    if why := _owner_unsure(owner, login, rec):
+        named = {"attested_owner": owner, "own_login": login} if owner and login else {}
+        return _closed(why), {"source": "memory", "problem": why, **named}
     if not owner:
-        if _memory_sig():  # a memory is there: an owner not known now (no attestation yet or it ran out) is no names
-            why = "the session's owner is not known now: nothing counts until its attestation is read"
-            return _closed(why), {"source": "memory", "problem": why}
         return file_state, {}
     state, info = from_memory(owner, rec, now)
     return (state if state is not None else file_state), info

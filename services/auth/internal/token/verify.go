@@ -70,6 +70,11 @@ type Identity struct {
 	ApproverKnown bool
 	// Groups are all strings of the group claim (Config.ApproverClaim).
 	Groups []string
+	// HomeClaim is the group claim kept for a home's Keycloak groups only (ADR-043 point 5): the
+	// admin API clears Groups of a console token, so that nothing takes it for an administrator,
+	// and keeps the claim here, which only the exact path match reads (homegroups.Has). Set by the
+	// admin API only.
+	HomeClaim []string
 	// Expires is the token's `exp`. This service checks a token only up to
 	// then; it learns of no revocation before it.
 	Expires time.Time

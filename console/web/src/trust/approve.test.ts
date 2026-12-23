@@ -63,7 +63,7 @@ describe("RT-6.56 the page signs a classed ask's yes (ADR-022 point 2)", () => {
   })
 
   it("no listed passkey: nothing is signed and nothing sent", async () => {
-    await expect(proofFor({ ask: ask("effect"), choice: "go", card: "a".repeat(64) }, signing(memory(), []))).rejects.toThrow(/Your signing keys/)
+    await expect(proofFor({ ask: ask("effect"), choice: "go", card: "a".repeat(64) }, signing(memory(), []))).rejects.toThrow(/Your Passkeys/)
     expect(sign).not.toHaveBeenCalled()
   })
 

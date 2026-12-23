@@ -132,6 +132,30 @@
    "kind": "follow",
    "bytes": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[],\"repo\":\"\",\"sandboxed\":\"no\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
    "digest": "38413f3e61a6a2775a03eb48c6bf80fb7dc89ab1c8bad40fa04592679bc3f029"
+  },
+  {
+   "why": "a valid chat-approvals with a default only",
+   "kind": "chat-approvals",
+   "bytes": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "03d19460d2be6fbf858b0ef9b0dc127dc042dafd62e3f86b452db68025ce7d79"
+  },
+  {
+   "why": "a valid chat-approvals with a level of their own for three homes",
+   "kind": "chat-approvals",
+   "bytes": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"none\"},{\"home\":\"projekt-y\",\"level\":\"host\"},{\"home\":\"projekt-z\",\"level\":\"all\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "5e12de2655291530b2523ac0d2b7cb160be9ab7a19dd2fe015d38929f6751d39"
+  },
+  {
+   "why": "a valid chat-approvals with levels this release does not know: they read as all",
+   "kind": "chat-approvals",
+   "bytes": "{\"default\":\"some\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"most\"},{\"home\":\"projekt-y\",\"level\":\"later\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "88c56002248d062dda804cd11da4e6468d4f46c7ca92a506c8d6ccc51e4d5a08"
+  },
+  {
+   "why": "a valid chat-approvals for sixteen homes and 90 days",
+   "kind": "chat-approvals",
+   "bytes": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"host\"},{\"home\":\"h1\",\"level\":\"host\"},{\"home\":\"h2\",\"level\":\"host\"},{\"home\":\"h3\",\"level\":\"host\"},{\"home\":\"h4\",\"level\":\"host\"},{\"home\":\"h5\",\"level\":\"host\"},{\"home\":\"h6\",\"level\":\"host\"},{\"home\":\"h7\",\"level\":\"host\"},{\"home\":\"h8\",\"level\":\"host\"},{\"home\":\"h9\",\"level\":\"host\"},{\"home\":\"h10\",\"level\":\"host\"},{\"home\":\"h11\",\"level\":\"host\"},{\"home\":\"h12\",\"level\":\"host\"},{\"home\":\"h13\",\"level\":\"host\"},{\"home\":\"h14\",\"level\":\"host\"},{\"home\":\"h15\",\"level\":\"host\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807776000,\"v\":1}",
+   "digest": "3c54aa0ba82631e583f707d1814573e5612b12c401727a00030a86a3e50a0cf7"
   }
  ],
  "bad_objects": [
@@ -404,6 +428,136 @@
    "why": "a follow that claims to approve",
    "rule": "schema",
    "raw": "{\"approves\":\"yes\",\"exp\":1800000600,\"home\":\"projekt-x\",\"hosts\":[\"mac-studio\"],\"iat\":1800000000,\"kind\":\"follow\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"owner\":\"named\",\"persons\":[\"hu:alice\"],\"repo\":\"github.com/acme/*\",\"sandboxed\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals for seventeen homes",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"host\"},{\"home\":\"h1\",\"level\":\"host\"},{\"home\":\"h2\",\"level\":\"host\"},{\"home\":\"h3\",\"level\":\"host\"},{\"home\":\"h4\",\"level\":\"host\"},{\"home\":\"h5\",\"level\":\"host\"},{\"home\":\"h6\",\"level\":\"host\"},{\"home\":\"h7\",\"level\":\"host\"},{\"home\":\"h8\",\"level\":\"host\"},{\"home\":\"h9\",\"level\":\"host\"},{\"home\":\"h10\",\"level\":\"host\"},{\"home\":\"h11\",\"level\":\"host\"},{\"home\":\"h12\",\"level\":\"host\"},{\"home\":\"h13\",\"level\":\"host\"},{\"home\":\"h14\",\"level\":\"host\"},{\"home\":\"h15\",\"level\":\"host\"},{\"home\":\"h16\",\"level\":\"host\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals that names a home twice with two levels",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"none\"},{\"home\":\"projekt-x\",\"level\":\"all\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals that names a home twice with one level",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"none\"},{\"home\":\"projekt-x\",\"level\":\"none\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals valid over 90 days",
+   "rule": "term",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807776001,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals whose term ends where it begins",
+   "rule": "term",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1800000000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals whose term ends before it begins",
+   "rule": "term",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1799999999,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals whose exp is more than 7 days after iat",
+   "rule": "life",
+   "raw": "{\"default\":\"most\",\"exp\":1800604801,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals that claims to approve",
+   "rule": "schema",
+   "raw": "{\"approves\":\"yes\",\"default\":\"most\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals without a default",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals without homes",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals without until",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with a home entry that has an extra key",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"none\",\"until\":1800086400}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with a home entry without a level",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with a home entry that is a text",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[\"projekt-x\"],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with homes as an object",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":{\"projekt-x\":\"none\"},\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with until as a string",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":\"1800086400\",\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with a default that is a boolean",
+   "rule": "schema",
+   "raw": "{\"default\":true,\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with a default that is null",
+   "rule": "schema",
+   "raw": "{\"default\":null,\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with a level that is a number",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":0}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals for a home's name off the directory's rule",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"Projekt X\",\"level\":\"none\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals for a home without a name",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"\",\"level\":\"none\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with an empty level",
+   "rule": "schema",
+   "raw": "{\"default\":\"\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with an upper case letter in a level",
+   "rule": "schema",
+   "raw": "{\"default\":\"None\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with a level of two words",
+   "rule": "schema",
+   "raw": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"host only\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with a line feed after a level",
+   "rule": "schema",
+   "raw": "{\"default\":\"none\\n\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a chat-approvals with a level of seventeen letters",
+   "rule": "schema",
+   "raw": "{\"default\":\"aaaaaaaaaaaaaaaaa\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   }
  ],
  "assertions": [
@@ -1248,5 +1402,73 @@
     "envelope": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpoWTNScGIyNGlPaUpwYm5OMFlXeHNJaXdpWVdkbGJuUWlPaUpoWjJWdWRDMWhJaXdpWVc1emQyVnlJam9pWVd4c2IzY2lMQ0poYzJzaU9pSnVNVHB3Y205cVpXdDBMWGc2TVNJc0ltTmhjbVFpT2lJNU0yTTNNVEV3T1Rjd1l6Y3paR1F6WlRZeU0yUTROekZrTlRVd1lUZzVNV1V4TkRGaVkyRTBOakUwTVRVd01XRTNZVEExWVRRNFpHWXpZVEU0TURkaUlpd2lZMnhoYzNNaU9pSm9iM04wSWl3aVpYaHdJam94T0RBd01EQXdOakF3TENKcFlYUWlPakU0TURBd01EQXdNREFzSW10bGVTSTZJbGt6U214YVF6RjJaREkxYkdOcE1YTlpXRUl3WWpOQklpd2lhMmx1WkNJNkluTnBaMjVsWkMxaGNIQnliM1poYkNJc0ltNXZibU5sSWpvaVJVSkZVMFY0VVZaR2FHTlpSMUp2WWtoQ01HVklkeUlzSW05aWFtVmpkQ0k2SWlJc0luTmpiM0JsSWpvaUlpd2ljMmxuYm1WeUlqb2lhSFU2YjNkdVpYSWlMQ0oySWpveGZRIiwicHJvb2ZzIjp7ImFzc2VydGlvbiI6eyJhdXRoZW50aWNhdG9yX2RhdGEiOiJYemh3TjJDelBLc2l4OFF6UFZyRUY4QmhhUGNWbTFrelZ2Q01EV2otS200RkFBQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJleUowZVhCbElqb2lkMlZpWVhWMGFHNHVaMlYwSWl3aWIzSnBaMmx1SWpvaWFIUjBjSE02THk5amIyNXpiMnhsTG1WNFlXMXdiR1V1YjNKbklpd2lZMmhoYkd4bGJtZGxJam9pZGtoS1JFcHJUMmxvZEc1Q2RuVjZRbE5yUjBGdFYyRnFORTh5T0Y5R05WZzRaMDAzWHpBMFJFSmZheUo5Iiwic2lnbmF0dXJlIjoiTUVVQ0lRRGZfRnpSLUhVaE5IRHBseFhpaXpoWnI0aXJsakV5eTNNdkh5MEgyd2ZYMndJZ0hTVHZqWWdQaC1lSHFtd2tYOG5jUHNVZzRwamNielRNWTlTNVpDSG4yTUUifX0sInYiOjF9"
    }
   ]
- }
+ },
+ "approval_levels": [
+  {
+   "why": "a record without homes gives its default",
+   "bytes": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-x",
+   "level": "most"
+  },
+  {
+   "why": "a home's own level goes before the default",
+   "bytes": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"none\"},{\"home\":\"projekt-y\",\"level\":\"host\"},{\"home\":\"projekt-z\",\"level\":\"all\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-x",
+   "level": "none"
+  },
+  {
+   "why": "another home's own level",
+   "bytes": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"none\"},{\"home\":\"projekt-y\",\"level\":\"host\"},{\"home\":\"projekt-z\",\"level\":\"all\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-y",
+   "level": "host"
+  },
+  {
+   "why": "a home may be stricter than the default",
+   "bytes": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"none\"},{\"home\":\"projekt-y\",\"level\":\"host\"},{\"home\":\"projekt-z\",\"level\":\"all\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-z",
+   "level": "all"
+  },
+  {
+   "why": "a home the record does not name has the default",
+   "bytes": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"none\"},{\"home\":\"projekt-y\",\"level\":\"host\"},{\"home\":\"projekt-z\",\"level\":\"all\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-w",
+   "level": "most"
+  },
+  {
+   "why": "a home's name is compared as a whole",
+   "bytes": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"none\"},{\"home\":\"projekt-y\",\"level\":\"host\"},{\"home\":\"projekt-z\",\"level\":\"all\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt",
+   "level": "most"
+  },
+  {
+   "why": "an unknown default reads as all",
+   "bytes": "{\"default\":\"some\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"most\"},{\"home\":\"projekt-y\",\"level\":\"later\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-w",
+   "level": "all"
+  },
+  {
+   "why": "a known level counts beside an unknown default",
+   "bytes": "{\"default\":\"some\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"most\"},{\"home\":\"projekt-y\",\"level\":\"later\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-x",
+   "level": "most"
+  },
+  {
+   "why": "a home's unknown level reads as all",
+   "bytes": "{\"default\":\"some\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"most\"},{\"home\":\"projekt-y\",\"level\":\"later\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-y",
+   "level": "all"
+  },
+  {
+   "why": "a home's unknown level reads as all, never as a looser default",
+   "bytes": "{\"default\":\"none\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-y\",\"level\":\"later\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-y",
+   "level": "all"
+  },
+  {
+   "why": "a level named like an Object method reads as all",
+   "bytes": "{\"default\":\"constructor\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-x",
+   "level": "all"
+  }
+ ]
 }

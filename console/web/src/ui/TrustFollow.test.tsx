@@ -96,6 +96,13 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(plain).not.toContain("requests only")
   })
 
+  it("offers Add agent in each row of a home of another person, where the page can open it (RT-6.50 step 11)", () => {
+    const rows = [HOME, { name: "paused", owner: "sub-bob", state: "halted" as const }]
+    const html = renderToStaticMarkup(<OtherHomes api={mockApi()} me={{ ...me, anchor: undefined }} names={{}} member={rows} onAddAgent={() => {}} />)
+    for (const h of ["projekt-x", "paused"]) expect(html).toContain(`aria-label="Add agent to ${h}"`)
+    expect(renderToStaticMarkup(<OtherHomes member={rows} names={{}} />)).not.toContain("Add agent")
+  })
+
   /** What `signFollow` sent: the home and the record inside the envelope. */
   const sent = (api: { trustSend: ReturnType<typeof vi.fn> }, n = 0) => {
     const body = api.trustSend.mock.calls[n][0] as { home: string; envelope: string }
@@ -148,7 +155,7 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(followSignerOf(two, "aGVyZQ", "page.example").key).toBe("aGVyZQ")
     expect(followSignerOf(two, "Z29uZQ", "page.example").key).toBe("Zmlyc3Q")   // a key no longer listed never signs
     expect(followSignerOf({ rp_id: "", keys: [] }, null, "page.example")).toEqual({ key: null, rp: "page.example", why: NO_PASSKEY })
-    expect(NO_PASSKEY).toContain("Your signing keys")
+    expect(NO_PASSKEY).toContain("Your Passkeys")
     // the list unread: this browser's key stands in, else the page says why
     expect(followSignerOf(null, "aGVyZQ", "page.example")).toEqual({ key: "aGVyZQ", rp: "page.example", why: null })
     expect(followSignerOf(null, null, "page.example").why).toBe(LIST_UNREAD)

@@ -872,6 +872,18 @@ func TestHomeListNamesThePeople(t *testing.T) {
 
 // A member sees the homes she belongs to, read-only (#927): name, owner, the owner's anchor
 // (RT-6.54: whose crown a follow record names) and state, the owner's name beside it, and nothing of the record's other people; a person outside the home sees none.
+// carolsMemberRow checks a member row of carol's home: five fields, a direct member's, carol's
+// anchor as the owner's.
+func carolsMemberRow(t *testing.T, m map[string]any, anchor string) {
+	t.Helper()
+	if len(m) != 5 || m["direct"] != true {
+		t.Fatalf("a member row carries more or is no direct one: %v", m)
+	}
+	if m["owner"] != "sub-carol" || m["owner_anchor"] != anchor {
+		t.Fatalf("a member row has another owner or anchor: %v", m)
+	}
+}
+
 func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	e := setupHomes(t, Config{})
 	e.create(t, e.console("carol", false), "mine")
@@ -898,15 +910,14 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	}
 	states := map[string]string{}
 	for _, m := range got.Member {
-		// name, owner, the owner's anchor and state: nothing else. The anchor is the identity
+		// name, owner, the owner's anchor, state and that she is a direct member (no group gives
+		// it here, so no groups, ADR-043): nothing else. The anchor is the identity
 		// record's (here the one the setup wrote), what a follow record names (RT-6.54 step 1)
 		want, _, ok, err := e.store.Identity(ctx(t), "sub-carol")
 		if err != nil || !ok || want.Anchor == "" {
 			t.Fatalf("carol's identity: %+v %v %v", want, ok, err)
 		}
-		if len(m) != 4 || m["owner"] != "sub-carol" || m["owner_anchor"] != want.Anchor {
-			t.Fatalf("a member row carries more, another owner or another anchor: %v", m)
-		}
+		carolsMemberRow(t, m, want.Anchor)
 		states[m["name"].(string)], _ = m["state"].(string)
 	}
 	if states["mine"] != "active" || states["other"] != "halted" {
@@ -1117,23 +1128,24 @@ func btoi(b bool) int {
 }
 
 // flagsOf is a PresenceReads that answers from a table by "anchor/agent" and fails for "broken".
-type flagsOf map[string][2]bool
+type flagsOf map[string]directory.AgentPresence
 
-func (f flagsOf) TrustFlags(_ context.Context, owner, agent string) (bool, bool, bool, error) {
+func (f flagsOf) TrustFlags(_ context.Context, owner, agent string) (directory.AgentPresence, bool, error) {
 	if agent == "agent-broken" {
-		return false, false, false, errors.New("no answer")
+		return directory.AgentPresence{}, false, errors.New("no answer")
 	}
 	v, ok := f[owner+"/"+agent]
-	return v[0], v[1], ok, nil
+	return v, ok, nil
 }
 
-// RT-6.54 step 8: her own agents' rows say what each agent's presence states about the follow,
-// read under her own anchor; a row whose presence is not known or not read says
-// nothing, and the list still comes.
+// RT-6.54 step 8, RT-6.52 step 13: her own agents' rows say what each agent's presence states about
+// the follow and the level of signed approvals, read under her own anchor; a row whose presence is
+// not known or not read says nothing, and the list still comes.
 func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 	e := setupHomes(t, Config{Presence: flagsOf{
-		"first.last/agent-a": {true, true}, "first.last/agent-b": {false, false},
-		"other/agent-c": {true, true}, // another person's: never asked for under her anchor
+		"first.last/agent-a": {Follows: true, Pinned: true, Approvals: &directory.AgentApprovals{Level: "host", Until: 9, Iat: 7}},
+		"first.last/agent-b": {},
+		"other/agent-c":      {Follows: true, Pinned: true, Approvals: &directory.AgentApprovals{Level: "none", Until: 9, Iat: 7}}, // another person's: never asked for under her anchor
 	}})
 	if _, err := e.store.Login(ctx(t), "sub-firstlast", "first.last", "first.last"); err != nil {
 		t.Fatal(err)
@@ -1155,9 +1167,10 @@ func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 	}
 	var out struct {
 		Agents []struct {
-			Name    string `json:"name"`
-			Follows *bool  `json:"follows"`
-			Pinned  *bool  `json:"pinned"`
+			Name      string          `json:"name"`
+			Follows   *bool           `json:"follows"`
+			Pinned    *bool           `json:"pinned"`
+			Approvals json.RawMessage `json:"approvals"`
 		} `json:"agents"`
 	}
 	if err := json.Unmarshal([]byte(e.send(t, "GET", "/v1/my-agents", dotted, "", 200)), &out); err != nil {
@@ -1169,8 +1182,9 @@ func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 		if a.Follows != nil && a.Pinned != nil {
 			got[a.Name] = strconv.FormatBool(*a.Follows) + " " + strconv.FormatBool(*a.Pinned)
 		}
+		got[a.Name] += string(a.Approvals)
 	}
-	want := map[string]string{"agent-a": "true true", "agent-b": "false false", "agent-broken": "unknown", "agent-c": "unknown"}
+	want := map[string]string{"agent-a": `true true{"level":"host","until":9,"iat":7}`, "agent-b": "false false", "agent-broken": "unknown", "agent-c": "unknown"}
 	if !maps.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

@@ -391,6 +391,12 @@ def _judge(posts: list[Post], now: int = NOW + 400) -> dict[str, tuple[str, str]
     return asyncio.run(follow.judge(_Client(posts), posts, now))  # type: ignore[arg-type]
 
 
+def _sight(client: _Client, posts: list[Post], now: float) -> tuple[dict[str, tuple[str, str]], dict[str, dict[str, str]]]:
+    """judge with `unsure`: (the verdicts, the marks)."""
+    unsure: dict[str, dict[str, str]] = {}
+    return asyncio.run(follow.judge(client, posts, now, unsure=unsure)), unsure  # type: ignore[arg-type]
+
+
 def test_a_task_of_the_followed_crown_is_a_task_in_the_followers_name(world: SimpleNamespace) -> None:
     _keep(_obj())
     task, other, plain = _post(1), _post(2, "b" * 25), _post(3, kind=None)
@@ -480,7 +486,7 @@ _REPLY = "$JS.ACK.TRUST.agent-a_trust.1.{seq}.{seq}." + str(NOW * 10**9) + ".{pe
 
 
 def _deliver(raw: bytes, seq: int, pending: int = 0, subject: str = "trust.projekt-x.hu~x") -> None:
-    bus = SimpleNamespace(name="agent-a")
+    bus = SimpleNamespace(name="agent-a", _later_login=False)
     asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
         bus, SimpleNamespace(reply=_REPLY.format(seq=seq, pending=pending), data=raw, subject=subject)))
 
@@ -515,7 +521,7 @@ def test_the_carrier_drops_every_other_kind_with_a_debug_line(
         for seq, raw in enumerate([*others, b"not json", bytes(9000)], start=1):
             _deliver(raw, seq)
     assert follow._kept == {} and trust.load() == before
-    dropped = [r for r in caplog.records if "no follow record dropped" in r.getMessage()]
+    dropped = [r for r in caplog.records if "of no kind this host reads dropped" in r.getMessage()]
     assert len(dropped) == 5 and all(r.levelname == "DEBUG" for r in dropped)
     assert not [r for r in caplog.records if r.levelno >= 30]
     _deliver(_raw(_obj()), 9)  # a follow record after them is still kept
@@ -658,3 +664,128 @@ def test_only_the_crowns_holder_reads_who_follows(world: SimpleNamespace, monkey
     world.view = None
     assert lease.followers(["f1"]) == set()
 
+
+
+# --- #1350: the carrier made anew at every login ---------------------------------------------------
+
+def test_a_lost_connection_sets_the_carrier_back_only_once_a_replay_proved_the_login_service() -> None:
+    """#1350 (RT-6.54 step 3): after a lost connection no kept record counts until the replay at the
+    next login is through, but only once this process saw the login service replay the carrier at
+    a later login; an older login service replays nothing, so without that proof all stays."""
+    _keep(_obj())
+    follow.lost()                                            # no proof: an older login service
+    assert _now()[0] is not None
+    follow.replayed()
+    follow.lost()
+    rec, why = _now()
+    assert rec is None and "not been read to its end" in why
+    follow.delivered(2)                                      # the replay under way
+    assert _now()[0] is None
+    follow.delivered(0)
+    assert _now()[0] is not None
+    follow.reset()
+    assert not follow._replays
+
+
+def test_only_sequence_one_at_a_later_login_proves_a_replay() -> None:
+    """#1350: the trust consumer's first delivery proves a replaying login service only at a login
+    after the first of the process that was no new session (NatsBus._later_login): an older one
+    makes the consumer anew only for a new session."""
+    raw = _raw(_obj())
+
+    def at(later: bool, seq: int) -> None:
+        bus = SimpleNamespace(name="agent-a", _later_login=later)
+        asyncio.run(natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
+            bus, SimpleNamespace(reply=_REPLY.format(seq=seq, pending=0), data=raw, subject="trust.projekt-x.hu~x")))
+
+    at(False, 1)
+    at(True, 2)
+    assert not follow._replays
+    at(True, 1)
+    assert follow._replays
+
+
+def test_a_task_that_cannot_be_judged_yet_is_reported_pending_and_judged_again(
+        world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1350 (RT-6.54 step 4): while the carrier's replay is not through, the crown holder's TASK
+    stays a request, and its event says so (`follow_pending` with why); once the replay is through,
+    tasks judges it again and shows it followed. A stranger's post and a host without a pin get no
+    such mark."""
+    from choirbus import mandate, server
+
+    follow.offer(_raw(_obj()), NOW + 60)
+    follow.delivered(3)                                      # the replay under way: not caught up
+    task, stranger = _post(1), _post(2, "b" * 25)
+    monkeypatch.setattr(gate, "author_class", lambda post, *_a: gate.FOREIGN)
+
+    async def no_mandate(_client: Any, _posts: list[Post]) -> dict[str, tuple[str, str]]:
+        return {}
+
+    monkeypatch.setattr(mandate, "judge", no_mandate)
+    monkeypatch.setattr(follow.time, "time", lambda: NOW + 400)
+    events = [SimpleNamespace(kind="post", guest=False, lobby=False, post=p) for p in (task, stranger)]
+    client = _Client([task, stranger])
+
+    def marks() -> dict[str, dict[str, str]]:
+        return asyncio.run(server._task_marks(client, events, {"x": "y"}, {}, lambda _e: {}))  # type: ignore[arg-type]
+
+    got = marks()
+    assert set(got) == {task.id} and set(got[task.id]) == {"follow_pending"}
+    assert "not been read to its end" in got[task.id]["follow_pending"] and "tasks" in got[task.id]["follow_pending"]
+    assert task.id not in follow._judged
+    follow.delivered(0)
+    assert set(asyncio.run(follow.task_marks(client, [task], NOW + 400))) == {task.id}  # type: ignore[arg-type]
+    follow.reset()
+    world.state = trust.UNPINNED
+    assert marks() == {}
+
+
+def test_the_pending_mark_tells_the_agent_what_to_do() -> None:
+    """#1350 review (RT-6.54 step 4a): `follow_pending` says it is a request for now, that the
+    agent asks no human, and that it comes again as a task if it counts, by when."""
+    follow.offer(_raw(_obj()), NOW + 60)
+    follow.delivered(3)
+    task = _post(1)
+    until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 400 + follow.PENDING_SEC))
+    assert _sight(_Client([task]), [task], NOW + 400) == ({}, {task.id: {"follow_pending": (
+        "not judged yet (the trust carrier has not been read to its end yet): a request for now, do not ask"
+        f" your human; it comes again as a task, followed in tasks, if it counts by {until}; else it stays an"
+        " ordinary request")}})
+
+
+def test_a_task_still_not_judged_after_the_deadline_is_an_ordinary_request(world: SimpleNamespace) -> None:
+    """#1350 review (RT-6.54 step 4a): no endless wait. While the crown stays unknown, the holder's TASK is pending
+    up to follow.PENDING_SEC after its first such sight; at a sight after it, `not_followed` with why, and a TASK
+    root is kept so: neither tasks nor a later verdict makes it followed. A reply too; one judged in time is followed."""
+    _keep(_obj())
+    task, reply, late = _post(1), _post(2, kind=None, root=_post(1).id), _post(3)
+    client, first = _Client([task, reply, late]), NOW + 400
+    world.view, view = None, world.view
+    assert set(_sight(client, [task, reply], first)[1][task.id]) == {"follow_pending"}
+    assert set(_sight(client, [task], first + follow.PENDING_SEC - 1)[1][task.id]) == {"follow_pending"}
+    verdicts, got = _sight(client, [task, reply], first + follow.PENDING_SEC)
+    assert not verdicts and set(got) == {task.id, reply.id} and all(set(m) == {"not_followed"} for m in got.values())
+    assert follow._judged[task.id] == ("", "") and got[task.id]["not_followed"] == (
+        "an ordinary request, not followed: it could still not be judged 15 minutes after it was first seen"
+        " (the crown over NATS is not known (unknown)); handle it as any request of another person's agent")
+    assert set(_sight(client, [late], first + follow.PENDING_SEC)[1][late.id]) == {"follow_pending"}  # its own clock
+    world.view = view                                         # the crown known again: judged now
+    after = first + follow.PENDING_SEC + 60
+    assert asyncio.run(follow.task_marks(client, [task, late], after)) == {late.id: follow._judged[late.id]}  # type: ignore[arg-type]
+    assert asyncio.run(follow.judge(client, [reply], after)) == {}  # type: ignore[arg-type]
+
+
+def test_a_followed_task_keeps_its_verdict_in_a_gap_a_new_reply_does_not(world: SimpleNamespace) -> None:
+    """#1350 review (RT-6.54 steps 4a, 5): a followed TASK keeps its verdict in a gap (the crown not known), as in
+    tasks; nothing new comes: its author's new reply is pending, then `not_followed`; one after the follow ended, not."""
+    _keep(_obj(until=NOW + DAY))
+    task = _post(1)
+    reply, late = (_post(n, kind=None, root=task.id, at=at) for n, at in ((2, NOW + 400), (3, NOW + DAY + 10)))
+    client, first = _Client([task, reply, late]), NOW + 400
+    verdict, world.view, view = _sight(client, [task], first)[0][task.id], None, world.view
+    for now, mark in ((first + 60, "follow_pending"), (first + 60 + follow.PENDING_SEC, "not_followed")):
+        got, unsure = _sight(client, [task, reply], now)
+        assert got == {task.id: verdict} and set(unsure) == {reply.id} and set(unsure[reply.id]) == {mark}
+    world.view = view                                         # the crown known again, the follow ended
+    assert _sight(client, [late], NOW + DAY + 20) == ({}, {})
+    assert asyncio.run(follow.task_marks(client, [task], NOW + DAY + 20)) == {task.id: verdict}  # type: ignore[arg-type]

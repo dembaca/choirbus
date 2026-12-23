@@ -34,10 +34,11 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, urlsplit
 
-from choirbus.natsbus import NO_OWNER
+from choirbus import signedobj
+from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, keys, prompts, build, config, fleet, homes, httpd, join, joinpending, marketplace, notices, pin,
+from . import (answers, askcards, auth, early, keys, prompts, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
                served, stats_view, telemetry, trustsend)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -137,15 +138,38 @@ def _follow_fields(row: Mapping[str, object]) -> dict[str, bool]:
     return {}
 
 
+def _approvals_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    """A `my-agents` row's `approvals` (RT-6.52 step 13), the level of signed approvals the agent's
+    presence states: whole and of the login service's form, else nothing. A key it does not know
+    is left out. The agent's own word, for display only."""
+    said = row.get("approvals")
+    if not isinstance(said, dict) or said.get("level") not in signedobj.APPROVAL_LEVELS:
+        return {}
+    numbers = {key: said[key] for key in ("until", "iat") if key in said}
+    if not all(map(_is_number, numbers.values())):
+        return {}
+    # a record in force has an end and a number; without one the level is `all`
+    whole = "iat" in numbers if "until" in numbers else said["level"] == "all"
+    return {"approvals": {"level": said["level"], **numbers}} if whole else {}
+
+
+def _is_number(n: object) -> bool:
+    """A whole number as a signed object holds it, no boolean."""
+    return type(n) is int and 1 <= n <= signedobj.INT_MAX
+
+
 def _anchor_field(view: View) -> dict[str, str]:
     """`/v1/me`'s `anchor`: the login's own record's, left out until it arrived."""
     anchor = view.anchor()
     return {"anchor": anchor} if anchor else {}
 
 
-def _renewing(view: View | None) -> bool:
-    """A credential the fresh-login window cut awaits its renewal (#1167, View.answer_renewing)."""
-    return view is not None and view.answer_renewing()
+def _renewing(view: View | None, home: str) -> bool:
+    """A renewal that may bring the answer right in `home` is still to come: of a credential
+    the fresh-login window cut (#1167, View.answer_renewing), or an early one (#1349)."""
+    if view is None:
+        return False
+    return view.answer_renewing() or early.renewal_pending(view.reader, home)
 
 
 def _refusal(answer: homes.Answer) -> str:
@@ -205,6 +229,7 @@ class Console:
             MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
             joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
+        self.early_limits = early.Limits()  # early renewals of all sessions (#1349)
         self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
         self.join_pending = joinpending.Entries()  # RT-6.51 step 12: the logins that wait, in memory only
         # the Manage page's calls to the login service as the person (RT-6.50); off
@@ -226,6 +251,14 @@ class Console:
     def fire(self) -> None:
         """The stand-in fleet changed: wake its streams, none may steal it."""
         self.standin.fire()
+
+    def _listed(self, view: View, path: str, by: str, scope: str) -> dict[str, Any]:
+        """`/v1/goals`, or `/v1/groups` with the verified pin's note on older versions."""
+        if path == "/v1/goals":
+            return view.goals(by, scope)
+        answer = view.groups(by, scope)
+        groups.note_older(answer, self.pin.tag if self.pin.verified else None)
+        return answer
 
     def _view(self, token: str | None) -> View:
         view = self.sessions.view(token)
@@ -530,11 +563,9 @@ class Console:
         if repeated is not None:
             return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
         view = self._view(self._session_token(headers))
-        state, target = view.answer_check(req)
-        if target is None:
-            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
-        if not view.answer_right():
-            return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
+        target = await self._answerable(view, who, req)
+        if isinstance(target, httpd.Response):
+            return target
         slot = self.answer_bounds.take(who, req)
         if slot is None:
             return self._answer_refused("rate", 429)
@@ -552,6 +583,31 @@ class Console:
         result = answers.Result(200 if sent == "confirmed" else 202, {"state": sent})
         slot.set_result(result)
         return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+
+    async def _answerable(self, view: View, who: str, req: answers.Request
+                          ) -> "tuple[str, OpenAsk] | httpd.Response":
+        """The ask this session may answer now (``View.answer_check``), or the refusal. A
+        credential without the answer right is renewed early once (#1349, RT-6.43 step 14):
+        what was checked before that wait is checked again, and a repeat that was published
+        meanwhile is answered with its result. A renewal still to come is 503 `unavailable`,
+        try again: no login would help."""
+        state, target = view.answer_check(req)
+        if target is None:
+            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
+        if view.answer_right():
+            return target
+        if await early.renew_for_answer(view.reader, req.home):
+            repeated = await self._repeated(who, req)
+            if repeated is not None:
+                return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
+            state, target = view.answer_check(req)
+        if target is None:
+            return self._answer_refused(state, {"unknown": 404, "expired": 410}.get(state, 409))
+        if view.answer_right():
+            return target
+        if early.renewal_pending(view.reader, req.home):
+            return self._answer_refused("unavailable", 503)
+        return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
 
     def _trust_refused(self, state: str, status: int) -> httpd.Response:
         return httpd.Response.json({"state": state}, status=status, headers=API_HEADERS)
@@ -657,10 +713,10 @@ class Console:
         chat), or the agent trusted the person only after this credential was issued, which
         a fresh login settles, so the path of one comes along, but no stale gate. No
         connection, a refusal that cannot be told apart, or one while a credential the
-        fresh-login window cut is being renewed (#1167, `View.answer_renewing`), 503. The next
-        try is no repeat."""
+        fresh-login window cut is being renewed (#1167, `View.answer_renewing`), or an early
+        renewal is still to come (#1349), 503. The next try is no repeat."""
         self.answer_bounds.forget(who, req)
-        if sent == "refused" and _renewing(view):
+        if sent == "refused" and _renewing(view, req.home):
             sent = "unavailable"
         stale = view is None or not view.answer_right()
         if sent == "refused" and not stale:
@@ -806,7 +862,7 @@ class Console:
         view = self._view(self._session_token(headers))
         self._keep_directory(view, answer)
         if answer.status == 200 and isinstance(doc, dict):
-            doc["join"] = self._home_joins(doc.get("owned"), person.username)
+            doc["join"] = self._home_joins((doc.get("owned"), doc.get("member")), person.username)
         return httpd.Response.json(doc, answer.status, API_HEADERS)
 
     async def _my_agents(self, query: dict[str, str],
@@ -814,9 +870,9 @@ class Console:
         """`GET /v1/my-agents` (RT-6.50 step 10, #927): the person's own agents that hold a
         credential now, as the login service lists them for her token: only name, readable name
         (`alias`, from 0.121.0, left out when it has none or is not of an alias's form), home,
-        last credential and the two follow flags of its presence (RT-6.54 step 8) of each,
-        whatever else the answer holds. The page is open to a person
-        outside the operators group; the filter is the login service's, never a parameter."""
+        last credential and, from its presence, the two follow flags (RT-6.54 step 8) and the
+        level of signed approvals (RT-6.52 step 13) of each, whatever else the answer holds. The
+        page is open to a person outside the operators group; the filter is the login service's, never a parameter."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
             return got
@@ -833,20 +889,19 @@ class Console:
             rows = doc.get("agents") if isinstance(doc, dict) else None
             doc = {"agents": [
                 {"name": r["name"], "home": r.get("home", ""), "last_login": r.get("last_login", 0),
-                 **_alias_field(r.get("alias")), **_follow_fields(r)}
+                 **_alias_field(r.get("alias")), **_follow_fields(r), **_approvals_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
                 if isinstance(r, dict) and isinstance(r.get("name"), str)]}
         return httpd.Response.json(doc, answer.status, API_HEADERS)
 
-    def _home_joins(self, owned: Any, username: str) -> dict[str, Any]:
-        """Each own home's join URL with the person's username as ?owner= and the
-        commands (ADR-028 point 6); a home or username the host's parser refuses has
-        none. Never a fingerprint (RT-6.48 step 2)."""
+    def _home_joins(self, lists: tuple[Any, ...], username: str) -> dict[str, Any]:
+        """The join URL and commands of each home of the person's own and of each they are
+        a member of (ADR-028 point 6, RT-6.50 step 11), none for a retired one. ?owner= is
+        always the person who joins, never the home's owner; a home or username the host's
+        parser refuses has none. Never a fingerprint (RT-6.48 step 2). It grants nothing:
+        the login service checks at the login who may join."""
         out: dict[str, Any] = {}
-        for rec in owned if isinstance(owned, list) else []:
-            name = rec.get("name") if isinstance(rec, dict) else None
-            if not isinstance(name, str) or rec.get("retired"):
-                continue
+        for name in (n for rows in lists for n in _live_homes(rows)):
             try:
                 made = self._join(name, username)
             except Refused:
@@ -914,14 +969,18 @@ class Console:
                                  headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for the person
         in the session, and where "Sign in" goes: the console's own ``CB_LOGIN_ISSUER`` +
-        ``/device``, never anything a host sent; null when none is served."""
+        ``/device``, never anything a host sent; null when none is served. ``agent_logins``:
+        where the person ends all their agents' logins (#1378, ``joinpending.agent_logins``)."""
         person = self._operator(headers)
         if person is None:
             return _unauthorized()
-        issuer = dict(self.settings.served).get("CB_LOGIN_ISSUER", "").rstrip("/")
+        served_now = dict(self.settings.served)
+        issuer = served_now.get("CB_LOGIN_ISSUER", "").rstrip("/")
         return httpd.Response.json(
             {"entries": self.join_pending.of(person.username),
-             "sign_in": issuer + "/device" if issuer else None}, 200, API_HEADERS)
+             "sign_in": issuer + "/device" if issuer else None,
+             "agent_logins": joinpending.agent_logins(
+                 issuer, served_now.get("CB_LOGIN_CLIENT_ID", ""))}, 200, API_HEADERS)
 
     async def _keys_list(self, query: dict[str, str],
                          headers: dict[str, str]) -> httpd.Response:
@@ -1220,9 +1279,8 @@ class Console:
             # step 13: the goal records of the homes this login may see, as its own goals
             # consumer delivers them: read-only, nothing computed here
             view = self._view(self._session_token(headers))
-            read = {"/v1/groups": view.groups, "/v1/goals": view.goals}[path]
-            return httpd.Response.json(read(query.get("by", "home"), query.get("scope", "mine")),
-                                       headers=API_HEADERS)
+            listed = self._listed(view, path, query.get("by", "home"), query.get("scope", "mine"))
+            return httpd.Response.json(listed, headers=API_HEADERS)
         if path == "/v1/graph":
             # a reader's too (#1337): built from the session's own fleet, like the list beside it
             if refused := self._not_reader(headers):
@@ -1631,7 +1689,7 @@ class Console:
             view.reader = PersonReader(s, tokens, view.keys.refresh, view,
                                        until=time.time() + s.session_sec,
                                        on_end=lambda: self.sessions.end(view),
-                                       member=not in_group)
+                                       member=not in_group, early_limits=self.early_limits)
         token = self.sessions.issue(operator, s.session_sec, view,
                                     per_person=SESSIONS_PER_OPERATOR,
                                     id_token=tokens.id_token)
@@ -1680,6 +1738,14 @@ class _Login(NamedTuple):
     restarted: bool    # started by a restart: its failure shows the page
     back: str = "/"    # the web app's address to return to (#793, auth.return_path)
 _ERROR_WORD = re.compile(r"[a-z_]{1,40}")     # Keycloak's error=, else not logged
+
+
+def _live_homes(rows: Any) -> list[str]:
+    """The names of the homes in one list of `GET /v1/homes` that are not retired: an own home
+    says so with `retired`, one the person is a member of with its `state`."""
+    return [r["name"] for r in (rows if isinstance(rows, list) else [])
+            if isinstance(r, dict) and isinstance(r.get("name"), str)
+            and not r.get("retired") and r.get("state") != "retired"]
 
 
 def _b64u_cookie() -> str:

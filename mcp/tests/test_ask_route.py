@@ -566,6 +566,29 @@ async def test_the_fallback_asks_the_human_linked_and_closes_the_question(monkey
     assert item["from_trusted_human"] is False
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answers", [[], ["LRU", "LFU"]], ids=["open", "alternatives"])
+async def test_the_forwarded_question_stays_a_question(monkeypatch, answers):
+    """RT-6.25 step 6, #1352: what the server forwards is a question (class `approach`) with the
+    question's own alternatives, so a pinned host does not hold it for a signature (RT-6.52)."""
+    from choirbus import trust
+    c = _Client()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    monkeypatch.setattr(server, "_inbox", WebSocketInbox(client=c))
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    q = "q" * 26
+    asks.add(BOT, q, "agent-coord", q, title="Which cache?", question="dembaca", kind="question",
+             answers=answers or None, typed={"class": "approach"})
+    c.post_id = "f" * 26
+    aid = await server._ask_fallback(c, q, "dembaca", "agent-coord")
+    assert asks.kinds(BOT).get(aid) == "question" and asks.typed_class(BOT, aid) == "approach"
+    assert not asks.approval_open(BOT, aid) and asks.held_asks(BOT) == {}
+    assert asks.answers_of(BOT, aid) == answers
+    ask = c.posted[0]
+    assert ask["props"].get("ask_answers", []) == answers
+    assert _fields(ask)["Answer"] == asks.answer_line(answers, False)
+
+
 # --- the 👑 is a peer of this session (RT-6.25 steps 3, 5, 6; ADR-001) -------------------
 
 FOREIGN = "for @carol · trusts @carol · via agent-registrar"

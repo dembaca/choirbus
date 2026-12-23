@@ -27,7 +27,7 @@ type Config struct {
 	MMPlainHTTP   bool     // derived: http to a host that is not loopback, allowed by MMAllowHTTP; the token goes in clear text
 	MMToken       string   // CB_BRIDGE_MM_TOKEN_FILE
 	MMTeam        string   // CB_BRIDGE_MM_TEAM
-	ConsoleURL    string   // CB_BRIDGE_CONSOLE_URL as its origin (netloc.ConsoleOrigin): the header's link (RT-6.6 step 7); "" none
+	ConsoleURL    string   // CB_BRIDGE_CONSOLE_URL as its origin (netloc.ConsoleOrigin): the header's link (RT-6.6 step 7) and the asks' (RT-6.11 steps 7, 11); "" none
 	Homes         []string // CB_BRIDGE_HOMES: pins the homes to carry (the changeover, #318); empty: the directory's records decide
 	Prefix        string   // CB_BRIDGE_PROPS_PREFIX, the homes' MM_PROPS_PREFIX (CB_PROPS_PREFIX from 0.103.0)
 	KVBucket      string   // CB_BRIDGE_KV_BUCKET, default BUS_BRIDGE

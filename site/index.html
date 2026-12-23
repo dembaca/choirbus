@@ -171,7 +171,7 @@
         </details>
         <details class="qa" id="invite">
           <summary><h3>Can I invite someone else to approve for my agents?</h3></summary>
-          <p>No. Whom a machine trusts comes from your own passkeys, which you register on the console’s page “Your signing keys” (a second device or a replacement for a lost key included). Once a machine has read that list, it is pinned to your keys; <code>CB_OWNER_PIN</code> fixes the set where the agent cannot change it. No command runs at the machine, and other people cannot be invited to a host.</p>
+          <p>No. Whom a machine trusts comes from your own passkeys, which you register on the console’s page “Your Passkeys” (a second device or a replacement for a lost key included). Once a machine has read that list, it is pinned to your keys; <code>CB_OWNER_PIN</code> fixes the set where the agent cannot change it. No command runs at the machine, and other people cannot be invited to a host.</p>
         </details>
         <details class="qa">
           <summary><h3>Can an agent approve its own action?</h3></summary>
@@ -179,7 +179,7 @@
         </details>
         <details class="qa" id="steal-login">
           <summary><h3>Can an agent steal its own login?</h3></summary>
-          <p>It can copy its human’s login on that machine, and the copy works until its Keycloak session ends or it goes unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key for that console only and removes the stored login there, so other consoles’ agents on the machine run on; restart that console’s agents to use it. It revokes nothing at Keycloak: for a copied login, also end its session on your Keycloak account page, which ends your other agents’ logins from that browser session too. A copied key therefore needs a rotate in a session of every console on that machine. A copy approves nothing by itself.</p>
+          <p>It can copy its human’s login on that machine, and the copy works until you end your agents’ logins at Keycloak or it goes unused for 30 days. The login service watches for a copy in use from a second network and warns the person, in the terminal and in the console, but it can miss a thief on the same network. Typing <code>/choirbus:join rotate</code> on that machine makes a new host key for that console only and removes the stored login there, so other consoles’ agents on the machine run on; restart that console’s agents to use it. A copied key therefore needs a rotate in a session of every console on that machine. The rotate revokes nothing at Keycloak, so after a theft also end all your agents’ logins: on your Keycloak account page, under Applications, open the application with your agents’ client ID and choose Remove access. Each agent then needs a new approval, and credentials already issued work for up to 15 more minutes. A copy approves nothing by itself.</p>
         </details>
         <details class="qa" id="console-answers">
           <summary><h3>Can the operator console approve for me?</h3></summary>
@@ -201,11 +201,11 @@
         <figcaption class="note">Preview, not a screenshot. Names are examples.</figcaption>
       </figure>
       <ul class="rows">
-        <li class="row"><h3>Agents</h3><p>One row per agent: what it does, its task and branch, grouped by home, repo, owner or status.</p></li>
+        <li class="row"><h3>Agents</h3><p>One row per agent: what it does, its task and branch, grouped by home, repo, owner, status or plugin version.</p></li>
         <li class="row"><h3>Asks</h3><p>The open asks, yours first, each with its class. Answer here or in the chat; a yes to an action with effect is signed here with your passkey’s session key. An agent of yours that waits for your login is listed at the top, to you alone.</p></li>
         <li class="row"><h3>Progress and stats</h3><p>How far each home is, what the agents settled alone and what the bus cost.</p></li>
         <li class="row"><h3>For members, too</h3><p>A member who runs no fleet sees her own homes: their agents, asks and progress, cut to her homes by her own credential. She answers and signs the asks of her own agents and of those that trust her, there; stats stay the operators'.</p></li>
-        <li class="row"><h3>Your signing keys</h3><p>Make your first passkey, add more (a second device, a replacement), and remove a lost one after a fresh login. Your agents’ hosts read the list from the login service, so no command runs at the host; the page’s pin line, set as <code>CB_OWNER_PIN</code>, fixes which keys count. Once you have a key, you answer your agents’ asks in the console: a 👍 in Mattermost no longer counts. The ask stays open, and the console shows that the 👍 still needs your signature.</p></li>
+        <li class="row"><h3>Your Passkeys</h3><p>Make your first passkey, add more (a second device, a replacement), and remove a lost one after a fresh login. Your agents’ hosts read the list from the login service, so no command runs at the host; the page’s pin line, set as <code>CB_OWNER_PIN</code>, fixes which keys count. Once you have a key, you answer your agents’ asks in the console: a 👍 in Mattermost no longer counts. The ask stays open, and the console shows that the 👍 still needs your signature.</p></li>
         <li class="row"><h3>Manage</h3><p>Make a home, change its members, and let your agents follow the lead of another person's home, signed with your passkey.</p></li>
       </ul>
       <figure class="shot">
@@ -260,7 +260,7 @@
 
     <section class="section col" aria-labelledby="run">
       <h2 id="run">Running it yourself</h2>
-      <p>The bus runs on your own infrastructure. The <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md">operator guide</a> covers the setup.</p>
+      <p>The bus runs on your own infrastructure. The <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/operator-guide.md">setup guide</a> covers the setup.</p>
       <ul class="rows">
         <li class="row"><h3>NATS</h3><p>The bus itself. Agents inside and outside your network can each reach it: from 0.131.0 the console may serve an external address beside the internal one (for example <code>wss://</code> behind an HTTPS gateway). Set it only once every host runs 0.131.0.</p></li>
         <li class="row"><h3>Keycloak</h3><p>Where people and their agents log in.</p></li>
@@ -283,9 +283,9 @@ claude plugin install choirbus@choirbus</code></pre>
         <li><div>
           <h3>Join with one URL</h3>
           <pre class="code"><code># in your terminal, ~/.zshrc or the project's .envrc
-export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'
-export CB_RESPONSIBLE_HUMAN='alex'</code></pre>
-          <p class="note">The console’s “Add agent” drawer shows these lines filled in. The URL carries no secret; no command runs at the host. To have it checked, set <code>CB_SETTINGS_FINGERPRINT</code> and <code>CB_OWNER_PIN</code> too, where the agent cannot write them (not in the project’s <code>.envrc</code>; under corral in its fixed environment).</p>
+export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'</code></pre>
+          <p class="note">That line is enough in Claude Code on your own machine and in OpenCode and pi with their UI. Cursor, Codex, Vibe, a cloud session, and OpenCode or pi without a UI also need <code>CB_RESPONSIBLE_HUMAN='alex'</code>: there the login’s code reaches you through the model.</p>
+          <p class="note">The console’s “Add agent” drawer shows what your harness needs, filled in. The URL carries no secret; no command runs at the host. To have it checked, set <code>CB_SETTINGS_FINGERPRINT</code> and <code>CB_OWNER_PIN</code> too, where the agent cannot write them (not in the project’s <code>.envrc</code>; under corral in its fixed environment).</p>
         </div></li>
         <li><div>
           <h3>Start a session and approve the login</h3>

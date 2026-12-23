@@ -16,6 +16,10 @@ import (
 // walk the account index (RT-6.40 step 5).
 const maxNamesPerCall = 100
 
+// ownerStays refuses a members change that takes the owner out: every grant
+// reads the members, never the owner, so a private home would be lost to them.
+const ownerStays = "the home's owner stays a member; hand the home over first; nothing changed"
+
 // membersBody is a members change: Keycloak ids (add, remove) and usernames
 // of the chat (add_names, remove_names), which the service resolves; all
 // optional, at least one entry in all.
@@ -74,13 +78,9 @@ func (h *handler) patchMembers(w http.ResponseWriter, r *http.Request, id token.
 		h.refuseNames(w, id, name, refused)
 		return
 	}
-	if both := contradictions(b, added, removed); len(both) > 0 {
-		fail(w, http.StatusBadRequest, "the call both adds and removes "+strings.Join(both, ", ")+"; nothing changed")
-		return
-	}
 	set := memberSet(cur.Members, b, added, removed)
-	if len(set) > directory.MaxMembers {
-		fail(w, http.StatusBadRequest, "too many members")
+	if code, msg := refuseSet(cur, set, contradictions(b, added, removed)); code != 0 {
+		fail(w, code, msg)
 		return
 	}
 	next := cur
@@ -94,6 +94,19 @@ func (h *handler) patchMembers(w http.ResponseWriter, r *http.Request, id token.
 		"add_names": pairs(added), "remove_names": pairs(removed)})
 	w.Header().Set("ETag", etag(n))
 	reply(w, http.StatusOK, membersReply{Channel: next, AddedNames: added, RemovedNames: removed})
+}
+
+// refuseSet says why the call's new member list set is not written, code 0 when it is.
+func refuseSet(cur directory.Channel, set, both []string) (int, string) {
+	switch {
+	case len(both) > 0:
+		return http.StatusBadRequest, "the call both adds and removes " + strings.Join(both, ", ") + "; nothing changed"
+	case slices.Contains(cur.Members, cur.Owner) && !slices.Contains(set, cur.Owner):
+		return http.StatusConflict, ownerStays
+	case len(set) > directory.MaxMembers:
+		return http.StatusBadRequest, "too many members"
+	}
+	return 0, ""
 }
 
 // ownedChannel reads the channel and answers 404 to whoever does not see it

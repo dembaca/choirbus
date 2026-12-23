@@ -464,7 +464,9 @@ cb_load_session_file() {
 # A workspace's file is this shell's only when the session it serves (CB_TIE,
 # #469) is the workspace or this shell's own OpenCode or pi session
 # (cb_bus_tie_ok): another session in the same checkout is refused, never
-# spoken for. --any-tie skips that check, for cb_bus_explain's reason only.
+# spoken for. It is refused too when it follows another console than this shell names, or
+# another installation's server runs beside it and the shell names none (cb_console_refusal,
+# #1335). --any-tie skips both checks, for cb_bus_explain's reason only.
 # With a Claude Code session id, a hook tries both ids, its environment's and its input's
 # (cb_read_hook_input), and takes a workspace's file only when it serves one of them
 # (CB_TIE claude:<key>; RT-6.10: never a Cursor's, Codex's or an older server's). After /clear
@@ -607,11 +609,12 @@ cb_bus_moved_server() {
   printf '%s' "$found"
 }
 
-# cb_wait_rebind: at the first prompt after `--continue` the prompt's mcp_tool hook hands the
-# server this session's id while the prompt hook runs beside it (RT-6.60 step 3): when no file
-# names this session but a live Claude Code server of this workspace runs under another id,
-# wait up to 0.6 s for the move. A session with its server, or with none in the workspace,
-# waits not at all; one beside another session's server waits 0.6 s per prompt.
+# cb_wait_rebind: at the first prompt after an in-session `/resume` or `/branch` (and after a
+# `--continue` whose server started under another id) the prompt's mcp_tool hook hands the server
+# this session's id while the prompt hook runs beside it (RT-6.60 step 4): when no file names this
+# session but a live Claude Code server of this workspace runs under another id, wait up to 0.6 s
+# for the move. A session with its server, or with none in the workspace, waits not at all; one
+# beside another session's server waits 0.6 s per prompt.
 cb_wait_rebind() {
   local ws _
   cb_bus_file >/dev/null 2>&1 && return 0
@@ -626,7 +629,7 @@ cb_wait_rebind() {
 }
 
 # Without a Claude Code session id (RT-6.17 step 2): the workspace named by a variable,
-# exactly, else the walk up from $PWD, each with its tie check unless ANY.
+# exactly, else the walk up from $PWD, each with its tie and console check unless ANY.
 cb_bus_workspace_file() {
   local any="$1" prefix=endpoint dir key f v
   for v in CLAUDE_PROJECT_DIR CURSOR_PROJECT_DIR CB_WORKSPACE; do
@@ -635,7 +638,7 @@ cb_bus_workspace_file() {
     key="$(cb_key16 "$dir")"
     [[ -n "$key" ]] || return 1
     f="$(cb_state_pick "${prefix}-${key}.env")" || return 1
-    [[ -n "$any" ]] || cb_bus_tie_ok "$f" || return 1
+    [[ -n "$any" ]] || cb_bus_own "$f" || return 1
     printf '%s' "$f"
     return 0
   done
@@ -643,13 +646,96 @@ cb_bus_workspace_file() {
   while :; do
     key="$(cb_key16 "$dir")"
     if [[ -n "$key" ]] && f="$(cb_state_pick "${prefix}-${key}.env")"; then
-      [[ -n "$any" ]] || cb_bus_tie_ok "$f" || return 1
+      [[ -n "$any" ]] || cb_bus_own "$f" || return 1
       printf '%s' "$f"
       return 0
     fi
     [[ "$dir" == "/" || -e "$dir/.git" ]] && return 1
     dir="$(dirname "$dir")"
   done
+}
+
+# The workspace file $1 is this shell's: its session's (cb_bus_tie_ok) and its console's
+# (cb_console_refusal).
+cb_bus_own() {
+  cb_bus_tie_ok "$1" && ! cb_console_refusal "$1" >/dev/null
+}
+
+# cb_console_id URL: `scheme://host:port` in lower case, the scheme's default port where none is
+# given; nothing for anything that is no http(s) URL with a host. The same expression as
+# mcp/.../consoleid.py, which writes CB_BUS_CONSOLE: path, query and user never count.
+cb_console_id() {
+  local LC_ALL=C url="${1:-}" re scheme host port
+  url="${url#"${url%%[![:space:]]*}"}"
+  url="${url%"${url##*[![:space:]]}"}"
+  re='^([Hh][Tt][Tt][Pp][Ss]?)://([^/?#]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{0,5})?([/?#].*)?$'
+  [[ "$url" =~ $re ]] || return 1
+  scheme="$(printf '%s' "${BASH_REMATCH[1]}" | tr 'A-Z' 'a-z')"
+  host="$(printf '%s' "${BASH_REMATCH[3]}" | tr 'A-Z' 'a-z')"
+  port="${BASH_REMATCH[4]#:}"
+  if [[ -z "$port" ]]; then
+    port=80
+    [[ "$scheme" == https ]] && port=443
+  fi
+  printf '%s://%s:%s' "$scheme" "$host" "$((10#$port))"
+}
+
+# The console this shell names: CB_JOIN_URL, else CB_SETTINGS_URL (an empty value and an
+# unexpanded ${VAR} count as unset); fails for none. Never prints the join URL itself.
+cb_own_console() {
+  local v value
+  for v in CB_JOIN_URL CB_SETTINGS_URL; do
+    value="${!v:-}"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    [[ -n "$value" && ! ( "$value" == '${'* && "$value" == *'}' ) ]] || continue
+    cb_console_id "$value"
+    return
+  done
+  return 1
+}
+
+# cb_console_clash FILE: whether a server of another installation runs beside the endpoint file
+# FILE (#1335), printing its console. Its clash file endpoint-<key>.<pid>.clash counts only
+# while its pid may live and its own endpoint answers its own key: one left by a crash, also
+# with its pid and port reused, locks nobody out.
+cb_console_clash() {
+  local c ep code
+  for c in "${1%.env}".*.clash; do
+    [[ -f "$c" && ! -L "$c" && -O "$c" ]] || continue
+    cb_pid_gone "$(cb_kv "$c" CB_BUS_PID)" && continue
+    ep="$(cb_kv "$c" CB_BUS_ENDPOINT)"
+    [[ "$ep" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || continue
+    # x-bus-probe: a look, which binds no session to that server (hookapi.PROBE_HEADER).
+    code="$(cb_curl_auth "$(cb_kv "$c" CB_BUS_KEY)" -sS --max-time 1 -o /dev/null -w '%{http_code}' \
+      -H 'x-bus-probe: 1' "${ep}/v1/me" 2>/dev/null)"
+    case "$code" in
+      200 | 403 | 503)
+        cb_kv "$c" CB_BUS_CONSOLE
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+# cb_console_refusal FILE: why this shell may not use the workspace's endpoint file FILE (#1335,
+# RT-6.17), or fails. Refused: the shell names another console than the file's; or it cannot be
+# matched (it or the file names none) while another installation's server runs beside it. A
+# session's own file (endpoint-sid-) is never refused. The text is for the person.
+cb_console_refusal() {
+  local mine theirs other why
+  [[ "${1##*/}" == endpoint-sid-* ]] && return 1
+  mine="$(cb_own_console)" || mine=""
+  theirs="$(cb_kv "$1" CB_BUS_CONSOLE)"
+  if [[ -n "$mine" && -n "$theirs" ]]; then
+    [[ "$mine" != "$theirs" ]] || return 1
+    why="this shell names the console ${mine}"
+  else
+    other="$(cb_console_clash "$1")" || return 1
+    why="a server of another installation (console ${other:-set by hand}) runs in this folder too, and this shell cannot be matched to either"
+  fi
+  printf '%s' "the MCP server this folder's endpoint file names follows the console ${theirs:-set by hand}, but ${why}. Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)"
 }
 
 # This session's start-stage file (startstage.py, #825): start-stage-sid-<key>.json, else the
@@ -843,9 +929,12 @@ cb_bus() {
 # scripts an agent runs by hand have no other way onto the bus: no token.
 cb_bus_explain() {
   local how="start the MCP server of this session: Claude Code, Cursor and OpenCode start it from their MCP config (adapters/, arc42 §7.2); the shell finds it by the session id, CLAUDE_PROJECT_DIR / CURSOR_PROJECT_DIR / CB_WORKSPACE, else from the workspace directory (RT-6.17)"
-  local other
+  local other refused
   if [[ -n "${cb_bus_session_refused:-}" ]]; then
     echo "choirbus: this MCP server serves an OpenCode session this shell does not name (OPENCODE_SESSION_ID unset here, or another); use the bus tools of your session (RT-6.17)" >&2
+  elif [[ -z "${CB_BUS_FROM:-}" ]] && other="$(cb_bus_file --any-tie 2>/dev/null)" \
+      && refused="$(cb_console_refusal "$other")"; then
+    echo "choirbus: refused: ${refused} (RT-6.17)" >&2
   elif [[ -z "${CB_BUS_FROM:-}" ]] && other="$(cb_bus_file --any-tie 2>/dev/null)"; then
     # #469: the workspace's server serves another session (cb_bus_tie_ok).
     echo "choirbus: this workspace's MCP server belongs to another session ($(cb_kv "$other" CB_TIE | cut -d: -f1)); use the bus tools of your session (RT-6.17)" >&2
@@ -858,13 +947,13 @@ cb_bus_explain() {
   elif [[ "$CB_BUS_STATUS" == 401 ]]; then
     echo "choirbus: the MCP server refused the key (${CB_BUS_FROM}): a stale file or another server — restart the MCP server of this session" >&2
   elif [[ "$CB_BUS_STATUS" == 503 ]]; then
-    # The server says why when it knows (no_bot, plan B piece 14c-2b), else the old advice.
+    # The server says why when it knows (no_bot, plan B piece 14c-2b), else where to look.
     local why
     why="$(jq -r '.no_bot // empty | strings' <<<"${CB_BUS_BODY:-}" 2>/dev/null)" || why=""
     if [[ -n "$why" ]]; then
       echo "choirbus: no bus session: ${why}" >&2
     else
-      echo "choirbus: no bot yet: register with the MCP tool session_start first" >&2
+      echo "choirbus: no bus session: the tool bus_info says why" >&2
     fi
   else
     echo "choirbus: the MCP server answered HTTP ${CB_BUS_STATUS}: $(jq -r '.error // empty' <<<"${CB_BUS_BODY:-}" 2>/dev/null)" >&2

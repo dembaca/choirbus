@@ -14,7 +14,7 @@ with one documented exception: the bot record under the readable name.
 from __future__ import annotations
 
 import json
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -114,8 +114,41 @@ PROVEN = {
         # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again; its review: the renewal's round trip (`_close_for_renewal`) and
         # a late person's event marked `replayed` (PersonEvent's new last field, default False), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again; #1350 (0.132.0,
+        # RT-6.54 step 3): natsbus's trust handler and `_before_login` tell follow.py of a replay and a
+        # lost connection (`follow.replayed`, `follow.lost`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        # #1397 (0.132.0): ownerkeys compares the attested owner with the host's own login, which natsbus
+        # binds (`_own_login`) and this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1350 with #1397 (0.132.0): both changes above together in this walk; the tags pass again
+        # #1348 (0.132.0): natsbus drains its feeds before a planned renewal, judges the own home
+        # (`home_grant`), renews sooner while it is missing and says so; no reader of a bridge record changed: the
+        # tags pass again
+        # #1316 (0.132.0): natsbus marks a login NATS refused (`nats_refused`, `login_refused`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #1354: natsbus reads the bridge's refusal report beside the relayed DM, which this walk
+        # reaches through NatsBus; `decode_relay` and every older reader are unchanged: the tags pass
+        # #1310 (0.132.0): login's `LoginState` gained `note` and the `Running` protocol's methods
+        # changed, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1345 (0.132.0): `request` takes `most`, the bytes a document's answer may have, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #1423 (0.132.0): NatsBus judges the guests and the lobby with the home and forgets the cursors of
+        # one not granted, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1447 (0.132.0): natsbus names a CONNECT over max_control_line and waits long after it
+        # (`control_line_exceeded`, `_reconnect_failed`, `too_large`) and imports secret_scan, which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1447 (0.132.0): `_nats_text` passes on one short printable line only; no reader of a bridge
+        # record changed: the tags pass again
+        # #1379 (0.132.0): signedobj gained the kind `chat-approvals`, its levels and one table of the kinds' own
+        # rules, pinning its proofs, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1446 (0.132.0): the hello's `since` carries the marker `@unhandled` at a later login
+        # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
+        # changed: the tags pass again
+        # #1379 (0.132.0): NatsBus hands a `chat-approvals` to approvallevel, names the attested home to it and
+        # asks it at the heartbeat, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1379 (0.132.0): the presence states what approvallevel says (`encode_presence`, `_watch_level`), which
         # this walk reaches; no reader of a bridge record changed: the tags pass again
-        "4b5aede8fde3dca3200fe4ab1ed3cede9fbe450bb81bec046564fa3f47de0d71",
+        "be5f86e135fcbf7161c6a400df9ae79db1cc6fe86f44db1f9b1b38550d137d98",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -142,6 +175,8 @@ PROVEN = {
         "b5a0a05931705f281646c49e16def4a1cf33754e4130d756cb119c81cace32b7",
     "bridge_records/goal_record.json":
         "b13bcd08329ad449dbb7589c88bfaeec94a92012b26b7069ca8c66d844fed368",
+    "bridge_records/mirror_refused.json":
+        "ff8360c67bd76aec5d7e5eeece5bc964cb81564537e1a4776ae4c43c9192581f",
     "bridge_records/person_post.json":
         "6059db395e977061ebca4dc40cfc0289b0ecbf554c0d447a9f5eb7d445f14acb",
     "bridge_records/person_reaction.json":
@@ -289,6 +324,32 @@ def test_every_host_reads_the_relayed_dm(host: str, monkeypatch: pytest.MonkeyPa
             ev.owner, ev.owner_anchor) == (
         "dm", BOT, "carol-helper", "Answers review questions", "pst0000000000000000000000c",
         "Looks good to me.", 1, NOW * 1000, False, 7, "carol", "carol.x")
+    check_proven(from_tag, _digests, PROVEN)
+
+
+# --- the report of a refused post (RT-6.47 step 13, #1354) ----------------------------
+
+@pytest.mark.parametrize("host", HOSTS)
+async def test_an_older_host_drops_the_refusal_report_and_moves_past_it(
+        host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The report shares the forwarded DM's subject with `v` 2. An older host drops it as
+    malformed and its DM cursor passes it, so no reconnect brings it again; today's reads it."""
+    mods, from_tag = _readers(host, monkeypatch)
+    nb = mods["natsbus"]
+    if host == "today":
+        got = nb.decode_relay_or_refusal(_raw("mirror_refused.json"), BOT, "@dm", 7, float(NOW))
+        assert (got.post_id, got.why) == ("n1:home:9", "too_large")
+    elif from_tag:
+        with pytest.raises(nb.MessageError, match="^unknown version$"):
+            nb.decode_relay(_raw("mirror_refused.json"), BOT, "@dm", 7, float(NOW))
+        handed: list[int] = []
+        read: list[Any] = []
+        bus = SimpleNamespace(_stale=set(), _last_seq={}, _gap=lambda *_: None, _stream_reset=lambda *_: None,
+                              on_relay_dm=read.append, _handed=lambda _w, seq, _at: handed.append(seq))
+        await nb.NatsBus._on_relay_dm_deliver(bus, ["bus", "relay", "dm", AGENT, BOT],
+                                              SimpleNamespace(time=float(NOW), stream_seq=7, consumer_seq=1),
+                                              _raw("mirror_refused.json"), False)
+        assert handed == [7] and read == []
     check_proven(from_tag, _digests, PROVEN)
 
 

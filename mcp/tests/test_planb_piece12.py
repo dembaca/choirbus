@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from bus_testrig import natsproc
 from fakes import WORK, FakeBus, FakeEvents, FakeRegistrar
 from nats.aio.client import Client as NatsClient
 from test_planb_piece5b import Bridge, Refused
@@ -92,13 +93,14 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     conf = tmp_path / "nats.conf"
     conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = subprocess.Popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
         for _ in range(100):
             try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
+                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
+                                    reconnect_time_wait=0.1)
                 break
             except Exception:
                 await asyncio.sleep(0.1)

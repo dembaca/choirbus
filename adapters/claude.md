@@ -15,7 +15,7 @@ default branch. Run these yourself in Claude Code; never paste them to an agent:
 
 Coming from the GitHub marketplace, run `/plugin marketplace remove choirbus` first
 (it uninstalls the plugin and its options). Team repositories, auto-update and what a
-503 means: [the operator guide](../docs/operator-guide.md#serving-claude-codes-marketplace).
+503 means: [the setup guide](../docs/operator-guide.md#serving-claude-codes-marketplace).
 
 **Without one,** the repo is its own plugin marketplace, so skill **and** MCP server
 arrive together — no absolute paths, no symlinks:
@@ -64,10 +64,10 @@ problem", but now rarely.
 ## Settings from the console
 
 Where your operator runs a console that serves the settings, the session needs one join
-URL from it: from 0.130.0 you set it as `CB_JOIN_URL`, with `CB_RESPONSIBLE_HUMAN` beside it,
-in the environment Claude Code starts with (your terminal, `~/.zshrc` or the project's
-`.envrc`), never through the agent; no command runs at the host. The console's "Add agent"
-drawer shows the lines ([joining the bus](../docs/join.md),
+URL from it: from 0.130.0 you set it as `CB_JOIN_URL` in the environment Claude Code starts
+with (your terminal, `~/.zshrc` or the project's `.envrc`), never through the agent; no command
+runs at the host. On your own machine that is enough: its `?owner=` names you. A cloud session
+needs `CB_RESPONSIBLE_HUMAN` beside it. The console's "Add agent" drawer shows the lines ([joining the bus](../docs/join.md),
 [joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint comes from your operator's DNS record, or from `CB_SETTINGS_FINGERPRINT`.
 It and `CB_OWNER_PIN` protect only where the agent cannot write them: not in the project's
@@ -76,7 +76,7 @@ its global configuration's fixed environment ([checked values](../docs/join.md#c
 Under corral the console's host must be reachable from the sandbox. Before 0.114.0 the session took two values from your
 operator instead, `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT`, set in the environment
 Claude Code starts with. The values and the case without a
-console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access));
+console are in the setup guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access));
 what the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
 
@@ -112,9 +112,11 @@ while the terminal is idle. `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=100000` makes i
 100k tokens instead of 200k; the plugin hands the agent its handoff and the call to reload the bus skill back afterwards
 ([arc42 §6.7](../docs/arc42/06-runtime-view.md#67-handoff-state-after-compaction)).
 
-**`/clear`, `/resume` and `--continue`** keep the MCP server: the agent keeps its bus name, its
-crown and its HELLO thread, the server posts `context cleared · open: …` there and names the
-open TASKs in the new context; no reconnect in `/mcp` (since 0.131.0,
+**`/clear`, `/resume` and `/branch`** in a running session keep the MCP server: the agent keeps its
+bus name, its crown and its HELLO thread, the server posts `context cleared · open: …` there and
+names the open TASKs in the new context; no reconnect in `/mcp`. After `/resume` and `/branch` that
+happens at the first prompt; until then the status line does not show the running server (since 0.131.0,
+`/branch` since 0.132.0,
 [RT-6.60](../docs/arc42/06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume)).
 
 ## Status line

@@ -1,19 +1,23 @@
 package files
 
-// The copy op (RT-6.33, #411): after an agent posted a
-// message with files over NATS, it asks what became of that post's copy in
-// Mattermost — its id, the files attached and those refused with why — so
+// The copy op (RT-6.33, #411; RT-6.42 step 13, #1304): after an agent posted
+// a message with files, or a reply naming a Mattermost post, over NATS, it
+// asks what became of that post's copy in Mattermost — its id, the files
+// attached and those refused with why, and why a reply was not written — so
 // its post answers truthfully. The mirror records each copy (mirror.Copies);
-// the op waits for the entry up to 20 s and then answers pending. Only the
+// the op waits for the entry up to 20 s, or 3 s when the request says brief (a
+// post without files), and then answers pending. Only the
 // agent's own message on a home this bridge mirrors is answered: another
 // agent's or a channel the bridge does not mirror answer the same words; a
 // sequence the home's reader passed without an entry (dropped, or recorded
 // before the bridge restarted) answers that its result is no longer kept.
 //
 // A wait holds one of the request scaffold's workers, so at most
-// copyWaitersPerAgent waits per agent and copyWaiters in all run at once: a
-// copy that would wait beyond them answers pending at once, and the other
-// requests of every agent keep their workers.
+// copyWaitersPerAgent waits per agent and copyWaiters in all run at once, and
+// beside them copyBriefWaiters brief ones, which never take a wait of a post
+// with files: a copy that would wait beyond them answers pending at once (the
+// session asks a brief one again), and the other requests of every agent keep
+// their workers.
 
 import (
 	"context"
@@ -29,15 +33,22 @@ import (
 // waits longer for its answer.
 const copyWait = 20 * time.Second
 
+// copyBriefWait bounds a brief copy op (#1304): a reply without files only
+// learns whether it was written, and must hold neither its agent's tool call
+// nor one of the copy waits for long.
+const copyBriefWait = 3 * time.Second
+
 // positionPoll is how often a waiting copy op reads the home's position, to
 // tell a sequence the reader passed from one it has not reached.
 const positionPoll = 500 * time.Millisecond
 
 // copyWaitersPerAgent and copyWaiters bound the copy ops that wait: one per
-// agent, two in all, of the scaffold's four workers.
+// agent, two in all, of the scaffold's four workers; copyBriefWaiters bounds
+// the brief ones beside them, so one worker is always free.
 const (
 	copyWaitersPerAgent = 1
 	copyWaiters         = 2
+	copyBriefWaiters    = 1
 )
 
 // errNotAgentMessage is the copy op's answer for another agent's message and
@@ -66,6 +77,7 @@ type copyAnswer struct {
 	Attached []string             `json:"attached"`
 	Refused  []mirror.RefusedFile `json:"refused"`
 	Pending  bool                 `json:"pending"`
+	Why      string               `json:"why,omitempty"` // a reply that was not written, and why (#1304)
 }
 
 func (h *Handler) copyDeadline() time.Duration {
@@ -73,6 +85,18 @@ func (h *Handler) copyDeadline() time.Duration {
 		return h.CopyWait
 	}
 	return copyWait
+}
+
+// waitFor is how long this copy op waits for the mirror's entry.
+func (h *Handler) waitFor(p payload) time.Duration {
+	if !p.Brief {
+		return h.copyDeadline()
+	}
+	brief := copyBriefWait
+	if h.BriefWait > 0 {
+		brief = h.BriefWait
+	}
+	return min(brief, h.copyDeadline())
 }
 
 func (h *Handler) mirrored(channel string) bool {
@@ -90,7 +114,7 @@ func (h *Handler) copyOf(ctx context.Context, agent string, p payload) ([]reques
 		return nil, errNotAgentMessage
 	}
 	seq := uint64(p.Seq)
-	ctx, cancel := context.WithTimeout(ctx, h.copyDeadline())
+	ctx, cancel := context.WithTimeout(ctx, h.waitFor(p))
 	defer cancel()
 	// The first look holds no copy wait, so it reads the store under the
 	// checks' short deadline: a stalled store holds the worker no longer.
@@ -100,11 +124,12 @@ func (h *Handler) copyOf(ctx context.Context, agent string, p payload) ([]reques
 	if done {
 		return replies, err
 	}
-	if !h.takeWaiter(agent) {
+	release, ok := h.slot(agent, p.Brief)
+	if !ok {
 		h.log().Info("files: a copy answers pending at once, too many wait", "agent", agent, "channel", p.Channel)
 		return pending()
 	}
-	defer h.giveWaiter(agent)
+	defer release()
 	tick := time.NewTicker(positionPoll)
 	defer tick.Stop()
 	for {
@@ -144,6 +169,25 @@ func (h *Handler) settled(ctx context.Context, agent, home string, seq uint64) (
 	return false, changed, nil, nil
 }
 
+// slot takes the wait a copy op needs, a brief one's apart from the others
+// (#1304), and returns how to give it back.
+func (h *Handler) slot(agent string, brief bool) (func(), bool) {
+	if !brief {
+		return func() { h.giveWaiter(agent) }, h.takeWaiter(agent)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.briefWaiting >= copyBriefWaiters {
+		return nil, false
+	}
+	h.briefWaiting++
+	return func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.briefWaiting--
+	}, true
+}
+
 // takeWaiter takes one of the copy waits; false when the agent, or all
 // agents together, hold their most.
 func (h *Handler) takeWaiter(agent string) bool {
@@ -177,7 +221,7 @@ func answerCopy(agent string, cp mirror.Copy) ([]requests.Reply, error) {
 	if cp.Sender != agent {
 		return nil, errNotAgentMessage
 	}
-	a := copyAnswer{PostID: cp.PostID, Attached: cp.Attached, Refused: cp.Refused}
+	a := copyAnswer{PostID: cp.PostID, Attached: cp.Attached, Refused: cp.Refused, Why: cp.Why}
 	if a.Attached == nil {
 		a.Attached = []string{}
 	}

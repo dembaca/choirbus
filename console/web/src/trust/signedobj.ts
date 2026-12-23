@@ -7,7 +7,8 @@
 // What the console signs is the host's to judge; this module is for the console to build the
 // bytes a person signs (`encode`), to refuse what it would never send (`parse`), and to check
 // what it is shown (a MAC, an assertion) before it publishes anything. Three kinds for the
-// person's own key and the follow record (ADR-030, RT-6.54): the kinds that invited other
+// person's own key, the follow record (ADR-030, RT-6.54) and `chat-approvals`, which approvals need a
+// signature (ADR-025's amendment of 2026-12-23, #1379; no host acts on it yet): the kinds that invited other
 // persons left with 0.123.0, and with them the code key and its WebAssembly module (Argon2id).
 
 export const V = 1
@@ -18,7 +19,7 @@ export const MAX_OBJECT_BYTES = 8 * 1024
 export const ALGS = ["ES256", "EdDSA", "RS256"] as const
 export type Alg = (typeof ALGS)[number]
 export const CLASSES = ["approach", "effect", "host"] as const
-export const KINDS = ["owner-key", "key-added", "key-removed", "follow"] as const
+export const KINDS = ["owner-key", "key-added", "key-removed", "follow", "chat-approvals"] as const
 export type Kind = (typeof KINDS)[number]
 
 // Longest lives, in seconds (ADR-024 points 3, 5 and 6).
@@ -344,6 +345,16 @@ const REPO: Check = (v) => {
 const HOME: Check = (v) => {
   if (typeof v !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(v)) throw bad("a home's name is needed")
 }
+// Which approvals need a signature (ADR-025's amendment of 2026-12-23, points 1 and 2; #1379): all, all but
+// routine, those for the host only, none. The strictest comes first and is the default.
+export const APPROVAL_LEVELS = ["all", "most", "host", "none"] as const
+export type ApprovalLevel = (typeof APPROVAL_LEVELS)[number]
+export const APPROVAL_HOMES_MAX = 16 // homes with a level of their own in one record
+// A level by its shape only: a later release may add one, and a reader that does not know it reads `all`
+// (`chatApprovalLevel`) instead of refusing the whole record.
+const LEVEL: Check = (v) => {
+  if (typeof v !== "string" || !/^[a-z]{1,16}$/.test(v)) throw bad("a level is needed: one word of 1 to 16 lower case letters")
+}
 // A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI, the
 // algorithm and the device label.
 const KEY = isObj({ cred: isBytes(undefined, 1024), pub: isBytes(undefined, 1024),
@@ -362,17 +373,45 @@ export const SCHEMAS: Record<Kind, Schema> = {
   follow: { signer: ANCHOR, signer_key: SIGNER_KEY, home: HOME, persons: isList(ANCHOR, 0, FOLLOW_MAX),
     owner: isEnum("named", "any"), sandboxed: isEnum("yes", "no"), repo: REPO,
     hosts: isList(NAME, 0, FOLLOW_MAX), until: isInt(), ...TIMES },
+  // ADR-025's amendment of 2026-12-23, point 2 (#1379): which approvals of the person's agents need a signature.
+  // `default`: the level of every home `homes` does not name. A newer record replaces the whole one before.
+  "chat-approvals": { signer: ANCHOR, signer_key: SIGNER_KEY, default: LEVEL,
+    homes: isList(isObj({ home: HOME, level: LEVEL }), 0, APPROVAL_HOMES_MAX), until: isInt(), ...TIMES },
 }
 
 /** The longest life of each kind's `exp` after its `iat` (points 3 and 5). */
 export const LIFE: Record<Kind, number> = {
   "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
-  follow: KEY_ADDED_LIFE,
+  follow: KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE,
 }
 
 export type SignedObject = { v: 1; kind: Kind; iat: number; exp: number; nonce: string } & Record<string, Json>
 
-/** The kind of an object that has the shape of one of ADR-024's: `v` 1, a known `kind` and
+function checkTerm(o: Record<string, unknown>): void {
+  const iat = o.iat as number
+  const until = o.until as number
+  if (!(iat < until && until <= iat + TERM_MAX)) {
+    throw new SignedObjectError("term", "until must be after iat and at most 90 days after it")
+  }
+}
+
+// What a kind holds beyond its keys, their types and its life, whatever the clock says. The rules are the
+// host's (signedobj.py).
+const KIND_RULES: Partial<Record<Kind, (o: Record<string, unknown>) => void>> = {
+  follow: (o) => {
+    checkTerm(o)
+    if (o.owner === "any" && (o.sandboxed !== "yes" || (o.persons as unknown[]).length > 0)) {
+      throw bad("the home's owner, whoever it is, is followed by sandboxed agents only, and names no person")
+    }
+  },
+  "chat-approvals": (o) => {
+    checkTerm(o)
+    const homes = (o.homes as { home: string }[]).map((e) => e.home)
+    if (new Set(homes).size !== homes.length) throw bad("a home twice")
+  },
+}
+
+/** The kind of an object that has the shape of one of `KINDS`: `v` 1, a known `kind` and
  * exactly its keys with their types. Fails closed on anything else. */
 export function checkObject(obj: unknown): Kind {
   if (typeof obj !== "object" || obj === null || Array.isArray(obj)) throw bad("an object is needed")
@@ -387,17 +426,19 @@ export function checkObject(obj: unknown): Kind {
   if (exp <= iat || exp - iat > LIFE[kind as Kind]) {
     throw new SignedObjectError("life", "exp must be after iat and within the kind's longest life")
   }
-  if (kind === "follow") {
-    // What a follow record holds whatever the clock says. The rules are the host's (signedobj.py).
-    const until = o.until as number
-    if (!(iat < until && until <= iat + TERM_MAX)) {
-      throw new SignedObjectError("term", "until must be after iat and at most 90 days after it")
-    }
-    if (o.owner === "any" && (o.sandboxed !== "yes" || (o.persons as unknown[]).length > 0)) {
-      throw bad("the home's owner, whoever it is, is followed by sandboxed agents only, and names no person")
-    }
-  }
+  KIND_RULES[kind as Kind]?.(o)
   return kind as Kind
+}
+
+/** What `chatApprovalLevel` reads of a parsed `chat-approvals` record. */
+export type ChatApprovals = { default: string; homes: { home: string; level: string }[] }
+
+/** The level a parsed `chat-approvals` record gives `home`: the home's own entry, else `default`; `all`, the
+ * strictest, for a value that is none of APPROVAL_LEVELS (never the default instead). It judges neither the
+ * time, nor who signed, nor whether a newer record exists. */
+export function chatApprovalLevel(record: ChatApprovals, home: string): ApprovalLevel {
+  const level = record.homes.find((e) => e.home === home)?.level ?? record.default
+  return APPROVAL_LEVELS.find((known) => known === level) ?? "all"
 }
 
 /** The canonical bytes of an object of a known kind, checked as `parse` checks. */

@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -957,10 +958,9 @@ async def test_the_last_post_fallback_skips_the_context_line(api):
 async def test_the_terminal_login_line_is_one_per_login(api, monkeypatch):
     """#198: the approval waiting right now goes to the harness's TUI through the hook
     API — link and code only, an empty object when nothing waits, and once per login."""
-    from choirbus import hostsettings
     from choirbus import login as login_mod
 
-    monkeypatch.setattr(hostsettings, "notices", lambda: [])  # RT-6.51's start notes aside
+    monkeypatch.setattr(hookapi, "start_notes", lambda: [])  # the start notes aside, also one an earlier test left
     _, h = await api(FakeClient())
     assert (await h.get("/v1/login")).json() == {}  # no login: nothing waits, not a 503
 
@@ -985,11 +985,8 @@ async def test_the_terminal_login_line_is_one_per_login(api, monkeypatch):
         def pending(self):
             return None if self.is_shown else self.waits
 
-        def other_waiting(self):  # #1260: no other session's approval here
-            return 0
-
-        def browser_opened(self):
-            return None
+        def notice(self):  # #1310: no other session's approval here
+            return ""
 
         def pending_line(self):
             return None if self.is_shown else (self.waits.verification_uri,
@@ -1016,11 +1013,8 @@ async def test_a_turn_end_without_a_bus_session_still_carries_the_login_line(api
     from choirbus import login as login_mod
 
     class Running:
-        def other_waiting(self):  # #1260: no other session's approval here
-            return 0
-
-        def browser_opened(self):
-            return None
+        def notice(self):  # #1310: no other session's approval here
+            return ""
 
         def pending_line(self):
             return ("https://kc.example/device?user_code=ABCD-EFGH", "ABCD-EFGH", 600)
@@ -1036,6 +1030,34 @@ async def test_a_turn_end_without_a_bus_session_still_carries_the_login_line(api
     assert "ABCD-EFGH" in got.json()["login"] and "10 min" in got.json()["login"]
 
 
+async def test_a_503_behind_the_closed_gate_says_why_not_session_start(api, monkeypatch, tmp_path):
+    """RT-6.48 step 11, #1469: unconfirmed served settings mean no bus client; the 503 names that
+    reason, and choirbus-post.sh prints it instead of advising session_start."""
+    from choirbus import hostsettings
+
+    why = "the settings https://c.example serves do not match the fingerprint given: computed " + "a" * 64
+    monkeypatch.setattr(hostsettings, "_state", hostsettings.State(reason=why))
+    a, h = await api(None)
+    got = await h.post("/v1/post", json={"message": "x"})
+    assert got.status_code == 503
+    reason = got.json()["no_bot"]
+    assert reason.startswith(hookapi.GATED) and "do not match the fingerprint" in reason
+    assert "a" * 64 not in reason
+
+    state = tmp_path / "s" / "choirbus"
+    state.mkdir(parents=True)
+    key = hashlib.sha1(b"sid").hexdigest()[:16]
+    (state / f"endpoint-sid-{key}.env").write_text(
+        f"CB_BUS_ENDPOINT={a.endpoint}\nCB_BUS_KEY={a.key}\nCB_BUS_PID={os.getpid()}\n")
+    script = Path(__file__).parents[2] / "cli" / "choirbus-post.sh"
+    run = await asyncio.create_subprocess_exec(
+        "bash", str(script), "x", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        env={"HOME": str(tmp_path), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(tmp_path / "s"),
+             "CLAUDE_CODE_SESSION_ID": "sid"})
+    _, err = await asyncio.wait_for(run.communicate(), 30)
+    assert err.decode() == f"choirbus: no bus session: {reason}\n"
+
+
 async def test_the_turn_end_carries_the_waiting_login_line(api, monkeypatch):
     """#198, RT-6.20: one call per turn end — the answer carries the line a grant that
     started after the session start needs, with the time left, and nothing once the
@@ -1047,11 +1069,8 @@ async def test_the_turn_end_carries_the_waiting_login_line(api, monkeypatch):
     class Running:
         shown_once = False
 
-        def other_waiting(self):  # #1260: no other session's approval here
-            return 0
-
-        def browser_opened(self):
-            return None
+        def notice(self):  # #1310: no other session's approval here
+            return ""
 
         def pending_line(self):
             return None if self.shown_once else ("https://kc.example/device?user_code=ABCD-EFGH",
