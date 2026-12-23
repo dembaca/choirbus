@@ -465,7 +465,10 @@ def test_a_withdrawal_that_came_while_the_pins_could_not_be_read_is_not_lost(mon
 
 
 @pytest.mark.parametrize("raw", [b"", b"[]", b"not json", b'"x"', bytes(9000), b'{"object":1,"proofs":[]}',
-                                 _raw(_obj()), _record()[:-20], signedobj.canonical({"object": signedobj.b64u(b"[1]"), "proofs": {}})])
+                                 _raw(_obj()), _record()[:-20], signedobj.canonical({"object": signedobj.b64u(b"[1]"), "proofs": {}})],
+                         # signed anew in each process: named here, so every xdist worker collects the same ids
+                         ids=["empty", "list", "no-json", "string", "too-long", "no-object", "unsigned-kind", "cut-short",
+                              "object-is-a-list"])
 def test_what_is_no_setting_is_not_taken(raw: bytes) -> None:
     assert approvallevel.offer(raw, sender=ME) is False
 

@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from conftest import ROOT
+from hook_rig import ROOT
 
 SWEEP = "cli/choirbus-sweep.sh"
 DEAD_PID = "999999"

@@ -46,7 +46,7 @@ def test_a_hosts_first_entry_is_no_signed_number() -> None:
     (_record("none", 5, until=NOW + 100), 120),                 # it ended
     (_record("later", 5), 120),                                 # a level this release does not know
     (_record("none", 5), 5 - 61),                               # of the future by this host's clock
-])
+], ids=["ended", "unknown-level", "future"])  # signed anew in each process: not an id
 def test_a_record_that_is_not_in_force_still_gives_its_number(record: bytes, at: int) -> None:
     _offer(_record("host", -100, until=NOW + 50), record, now=NOW)
     got = _stated(at)
