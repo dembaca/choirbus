@@ -67,7 +67,10 @@ func (m *Mirror) ReportRefused(sender string, seq uint64, msg message.Msg, statu
 // server does (receipts, the marks of a resolved ask or an unreachable agent), so a
 // line about it would name something the agent never did.
 func (m *Mirror) report(sender string, seq uint64, msg message.Msg, code string) {
-	if msg.Kind != message.Post || m.Reports == nil || m.Reports.BotID == "" {
+	if msg.Kind != message.Post {
+		return
+	}
+	if m.Reports == nil || m.Reports.BotID == "" {
 		return
 	}
 	r := report{V: 2, Kind: "mirror_refused", Home: m.Home, Seq: seq, Why: code}

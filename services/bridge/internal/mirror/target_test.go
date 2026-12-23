@@ -377,8 +377,14 @@ func TestA401ReadingTheNamedPostIsRetriedAndA403IsNot(t *testing.T) {
 		tg.err = statusErr(status)
 		err := m.Handle(context.Background(), channel, "agent-a", 7,
 			message.Msg{Kind: message.Post, Text: "on it", MMRoot: personPost})
-		if (err != nil) != retried || (st.pos == 7) == retried || len(sink.posts) != 0 {
-			t.Fatalf("%d: %v, position %d, %d posts", status, err, st.pos, len(sink.posts))
+		if got := err != nil; got != retried {
+			t.Fatalf("%d: %v", status, err)
+		}
+		if moved := st.pos == 7; moved == retried {
+			t.Fatalf("%d: position %d", status, st.pos)
+		}
+		if len(sink.posts) != 0 {
+			t.Fatalf("%d: %d posts", status, len(sink.posts))
 		}
 	}
 }
