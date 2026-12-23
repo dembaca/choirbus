@@ -5046,28 +5046,24 @@ as one more record set by a person's key (point 2); for two acts it loosens ADR-
    signed:** another form, a second object, a `host` word, another action found in the texts the server reads (RT-6.25 step 1),
    a class or action the server set over the declared one, an act the host does not know. **That no word was found proves
    nothing:** an agent can call a merge a comment. The yes then approves the comment only, as the host's line says; the bus
-   does not stop the merge, as it stops no agent that never asks. The person reading the text, the 24 h and the agent's sandbox
-   and tokens limit the damage.
+   stops no merge. The person reading the text, the 24 h and what the agent's sandbox and tokens allow limit the damage.
 5. **The asking host decides twice, and the stricter counts.** As it posts the ask it keeps the result and writes the line from
    the checked pair: "A 👍 here is enough. It approves only: comment on issue …". When the answer comes it checks the record
    again: withdrawn or run out since, the ask needs a signature; loosened since, it still does. **What counts** is the owner's
    yes reaction on the ask itself, through the bridge. A reply in words does not (it can say more than the ask), nor an
-   unsigned console answer: the console goes on signing, with a click, and says that a 👍 is enough (point 9). Ask mode
-   `coordinator` changes nothing: it routes only questions.
+   unsigned console answer: the console goes on signing. Ask mode `coordinator` changes nothing: it routes only questions.
 6. **What such a 👍 proves:** only that the bridge says it came from the owner's chat account. Whoever controls that account, the
    chat server, the bridge, the login service (it binds accounts to people) or the bus server could give it, and nothing shows
    afterwards who did. A captured console cannot, but it could have a looser record signed while showing another (ADR-022's limits).
 7. **No third, looser level for test homes,** with merges into `dev` for example. The host cannot check the target branch in an
-   agent's text, and a home says where an agent talks, not what its tokens reach. Such merges are the standing rule's work
-   (point 3 of the decision).
+   agent's text, and a home says where an agent talks, not what its tokens reach. Such merges are the standing rule's work.
 8. **Rights and older parties.** No new subject or right: the person's own console login writes `<trust>.<home>.<anchor>`, once
    per home of their agents (one joined later signs until the record is sent there too). That home's agents, other members'
-   too, read it and so the names of the homes listed. The follow record's limits hold (8 KiB, 90 days, 32 messages shared with
-   it). An older host drops the unknown kind and goes on asking for a signature, without that line; an older console signs; an
-   older bridge carries the line as text.
+   too, read it and so the names of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32 messages). An
+   older host drops the unknown kind and asks for a signature, without that line; an older bridge carries the line as text.
 9. **What holds is shown in every browser, as the agents' word.** Each agent's presence states the acts relaxed in its home (an
-   empty list: "always sign"), `until`, the record's number and its open asks for which a 👍 is enough. The login service hands
-   this out with the person's own agents, like the follow flags (RT-6.54 step 8): "7 of 8 of your agents say: a 👍 is enough for
+   empty list: "always sign"), `until`, the record's number and its open asks for which a 👍 is enough, which the Asks page
+   then says. The login service hands this out with the person's own agents, like the follow flags (RT-6.54 step 8): "7 of 8 of your agents say: a 👍 is enough for
    issues, until 22 Jan; 1 not known". An older agent, or one silent for 90 seconds, is "not known", never "always sign" and
    never relaxed; one signed out is not counted. **It is no proof:** a steered agent can state anything about itself, so the
    page says whose word it is and **never fills the form from it.** The form starts from what this browser saved, else empty,
