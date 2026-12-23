@@ -354,11 +354,16 @@ class NonceStore:
 
 # --- a signed permission verdict (ADR-022's amendment of 2026-12-23, #1380) --------------------
 
+def _names_prompt(obj: Mapping[str, Any], prompt: OpenPrompt) -> bool:
+    """Whether the verdict is for this very prompt and its text."""
+    same = all(obj[name] == getattr(prompt, name) for name in ("home", "agent", "request", "tool"))
+    return same and hmac.compare_digest(obj["digest"].encode(), prompt.digest.encode())
+
+
 def _check_prompt(obj: Mapping[str, Any], prompt: OpenPrompt | None) -> OpenPrompt:
     if prompt is None:
         raise _refuse("prompt", "the prompt is not open in this process")
-    names = all(obj[name] == getattr(prompt, name) for name in ("home", "agent", "request", "tool"))
-    if not (names and hmac.compare_digest(obj["digest"].encode(), prompt.digest.encode())):
+    if not _names_prompt(obj, prompt):
         raise _refuse("prompt", "the verdict is not for this prompt and its text")
     if prompt.offered is not True:
         raise _refuse("not-offered", "the prompt was not whole or not offered for a signature")
