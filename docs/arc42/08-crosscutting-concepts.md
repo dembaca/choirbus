@@ -277,7 +277,12 @@ console login holds the send-only or the operator credential like anyone's (its 
 in the console are planned, ADR-023 point 8, with four eyes, ADR-025 point 7);
 **Agent** an MCP server's credential; **Bridge** tag `service:bridge`; **Login
 service** its JetStream user (its callout user only answers `$SYS.REQ.USER.AUTH`);
-**Metrics** the console's static metrics user.
+**Metrics** the console's static metrics user. A *member* of a home, wherever a cell or a
+column says so, is a direct member or, from 0.132.0, a person whose presented token carries
+the full path of one of the home's Keycloak groups, while that group counts
+([RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups)): it widens an agent's granted
+channels, an operator's visible channels and a member reader's sphere alike, never the answer
+right or trust.
 
 | Resource | Send-only | Operator | Member reader | Administrator | Agent | Bridge | Login service | Metrics |
 |----------|-----------|----------|---------------|---------------|-------|--------|---------------|---------|

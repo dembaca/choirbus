@@ -9161,7 +9161,7 @@ narrower than `view-users` reads a group's members.
    - **A path for homes** has rules of its own, not `token.CheckGroup`'s, which refuses any white space while LDAP
      groups often hold spaces. A path starts with `/` and has 1 to 8 segments split by `/`. A segment is 1 to
      100 characters of Unicode letters, digits, marks, the space U+0020 and the punctuation `-_.,'()&+@#`, in
-     NFC, with no space at its start or end and no two spaces in a row. There is no escaping: a group whose name
+     NFC, with no space at its start or end, no two spaces in a row, and neither `.` nor `..`. There is no escaping: a group whose name
      holds `/`, `~`, a control or another white-space character cannot be named. The whole path is at most 255
      bytes. A claim is compared byte for byte with the stored path, after the same check; a claim that fails the
      check matches nothing.

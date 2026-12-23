@@ -5,11 +5,16 @@ before 0.5.0 are described in the git history.
 
 ## 0.132.0
 
+Needs: 0.132.0 on every login service
 Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed any more.
 
 ### Breaking
 
 - **`CB_NATS_HOMES` is no longer read, and no lobby name is assumed (#1326):** a session's channels are its home, its guests and a configured lobby, all over NATS. `CB_AGENT_LOBBY` unset means no lobby (before: `agents`), and `bus_info` says so in `lobby_note`; without `CB_AGENT_HOMES` the configured lobby stays the home, and without both the start refuses with `the session has no home`. So a host that had only `CB_NATS_HOMES=agents`, with no lobby and no home set and no `?home=` in its join URL, cannot get on the bus, and an installation that lists its lobby only in `console.serve.natsHomes` and serves no lobby loses it. A `CB_NATS_HOMES` still set is logged once and ignored; `MM_NATS_HOMES` set alone refuses the start. The console's `CB_CONSOLE_SERVE_NATS_HOMES` stays, for hosts before 0.132.0. The operator's steps are in the [upgrade notes](docs/operator-guide/upgrade-notes.md).
+
+### Added
+
+- **A home's Keycloak groups ([RT-6.61](docs/arc42/06-runtime-view.md#661-a-homes-keycloak-groups), ADR-043, #1328):** a home's owner names Keycloak groups by full path from a list the operator allows (`CB_AUTH_HOME_GROUPS_FILE`, `CB_AUTH_HOME_GROUP_PARENT`), through `/v1/homes/<home>/groups` or an administrator's `authd dir group add|rm`. A direct member of such a group whose token carries its path gets the home with a member's rights at each credential, never trust or the answer right; the bridge's members answer adds the group people also in `CB_AUTH_MEMBER_GROUP`, or says `groups_unread`. A login service before 0.132.0 refuses group members, so every replica needs 0.132.0. The console's page follows.
 
 ### Fixed
 
