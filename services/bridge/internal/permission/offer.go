@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -82,8 +83,9 @@ func (f rawFields) str(k string) (string, bool) {
 	return *s, true
 }
 
-// readFields splits one JSON object into its keys' raw values: UTF-8, nothing after the object,
-// no key twice, every number an integer of at most 2^53 - 1.
+// readFields splits one JSON object into its keys' raw values: UTF-8, nothing after the object, no
+// key it does not know, then, in one pass over the whole body, no key twice at any depth, no deeper
+// than maxDepth, and every number an integer of at most 2^53 - 1.
 func readFields(raw []byte) (rawFields, error) {
 	if !wellFormed(raw) {
 		return nil, errPayload
@@ -98,6 +100,9 @@ func readFields(raw []byte) (rawFields, error) {
 			return nil, errPayload
 		}
 	}
+	if !checkBody(raw) {
+		return nil, errPayload
+	}
 	return out, nil // json.Valid has said that nothing but the object is there
 }
 
@@ -105,11 +110,11 @@ func wellFormed(raw []byte) bool {
 	return len(raw) <= maxRequest && utf8.Valid(raw) && json.Valid(raw)
 }
 
-// take reads the next key and its value, false for a key already there or a value that does not pass.
+// take reads the next key and its value, false for a key it does not know or one already there.
 func (f rawFields) take(dec *json.Decoder) bool {
 	k, err := dec.Token()
 	key, _ := k.(string)
-	if err != nil || f.has(key) {
+	if err != nil || f.has(key) || !slices.Contains(requestKeys, key) {
 		return false
 	}
 	var v json.RawMessage
@@ -117,31 +122,79 @@ func (f rawFields) take(dec *json.Decoder) bool {
 		return false
 	}
 	f[key] = v
-	return wholeNumber(v) && distinctKeys(v)
+	return true
 }
 
-// distinctKeys says whether no object in a valid JSON value has a key twice, at any depth.
-func distinctKeys(v json.RawMessage) bool {
-	if v[0] != '{' && v[0] != '[' {
-		return true
-	}
-	dec := json.NewDecoder(bytes.NewReader(v))
-	_, _ = dec.Token()
-	seen := map[string]bool{}
-	for dec.More() {
-		if v[0] == '{' {
-			k, _ := dec.Token()
-			key, _ := k.(string)
-			if seen[key] {
-				return false
-			}
-			seen[key] = true
+// maxDepth is how deep objects and arrays may nest in a request, the request's own object counted.
+const maxDepth = 32
+
+// walk is one pass over a JSON value: the keys of each open object (nil for an array), and whether the
+// next token is the value of a key just read.
+type walk struct {
+	open     []map[string]bool
+	afterKey bool
+}
+
+// checkBody says whether no object in a valid JSON value has a key twice, it nests at most maxDepth
+// deep and every number in it is an integer of at most 2^53 - 1: one pass, so a deep body costs no
+// more than a flat one of its size.
+func checkBody(raw []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	w := &walk{}
+	for {
+		t, err := dec.Token()
+		if err == io.EOF {
+			return true
 		}
-		var sub json.RawMessage
-		if dec.Decode(&sub) != nil || !distinctKeys(sub) {
+		if err != nil || !w.step(t) {
 			return false
 		}
 	}
+}
+
+// step takes one token, false where the value fails.
+func (w *walk) step(t json.Token) bool {
+	switch t := t.(type) {
+	case json.Delim:
+		return w.delim(t)
+	case string:
+		return w.text(t)
+	case json.Number:
+		w.afterKey = false
+		return wholeNumber(json.RawMessage(t))
+	}
+	w.afterKey = false
+	return true
+}
+
+func (w *walk) delim(d json.Delim) bool {
+	w.afterKey = false
+	switch d {
+	case '{':
+		w.open = append(w.open, map[string]bool{})
+	case '[':
+		w.open = append(w.open, nil)
+	default:
+		w.open = w.open[:len(w.open)-1]
+	}
+	return len(w.open) <= maxDepth
+}
+
+// text is a key, when an object expects one, or a value.
+func (w *walk) text(s string) bool {
+	if len(w.open) == 0 {
+		return true
+	}
+	keys := w.open[len(w.open)-1]
+	if keys == nil || w.afterKey {
+		w.afterKey = false
+		return true
+	}
+	if keys[s] {
+		return false
+	}
+	keys[s], w.afterKey = true, true
 	return true
 }
 
@@ -170,7 +223,7 @@ func readRequest(raw []byte) (request, error) {
 	if err != nil {
 		return r, err
 	}
-	if !f.known() || json.Unmarshal(raw, &r.payload) != nil {
+	if json.Unmarshal(raw, &r.payload) != nil {
 		return r, errPayload
 	}
 	r.hasClose = f.has("close")
@@ -183,16 +236,6 @@ func readRequest(raw []byte) (request, error) {
 	}
 	r.offer, err = readPromptKeys(f)
 	return r, err
-}
-
-// known says whether every key is one a request may have, in this spelling.
-func (f rawFields) known() bool {
-	for k := range f {
-		if !slices.Contains(requestKeys, k) {
-			return false
-		}
-	}
-	return true
 }
 
 func (f rawFields) hasAll(keys ...string) bool {

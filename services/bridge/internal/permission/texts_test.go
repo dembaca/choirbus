@@ -574,7 +574,7 @@ func TestRT613NotesAndRequestsAreReadStrictly(t *testing.T) {
 	if len(r.h.open) != 1 || len(r.bridge.created) != 1 {
 		t.Fatal("a refused note acted")
 	}
-	if !distinctKeys(json.RawMessage(`{"a":[{"b":1},{"b":2}],"c":{"b":1}}`)) {
+	if !checkBody([]byte(`{"a":[{"b":1},{"b":2}],"c":{"b":1}}`)) {
 		t.Fatal("the same key in two objects is no duplicate")
 	}
 }
