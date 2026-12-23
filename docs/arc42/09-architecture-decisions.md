@@ -2261,6 +2261,52 @@ does not, and the person had to go to the terminal. The full text is
     ([the prompt's text on NATS (RISK-38)](11-risks-and-technical-debt.md#111-risk-register)).
   - *On disk, today and later:* the DM on the Mattermost server, like any post.
 
+#### The console's route for a permission prompt's answer
+
+**Not built** (#1380). The routes, most keys and most states are the coordinator's of 2026-12-23, as are [the bodies between the other parts](#settled-before-building-the-signed-permission-verdict).
+Added while the contract was written, and confirmed: the row's `closed`, the `prompt_ref` in the request, both limits counted for each `behavior`, the `outcome` beside `confirmed`, and `refused`.
+*Settled* (bus post n1:ai-agent-bus-dev:36308): `proof` before `body`, where the repeat is looked up, the ten seconds, and `{}` under `not_offered`. Rows and answers as data: the part `route` of
+[`permission-prompt.json`](../../tests/vectors/permission-prompt.json).
+
+`GET /v1/prompts` lists the prompts of the record and those of the text messages, each prompt once. A row keeps today's keys and gains these, always present:
+
+| Key | Value |
+|-----|-------|
+| `text`, `cut` | As today, from the record; `""` and `false` for a prompt the record does not list (it names 8, an agent may have 16 open) |
+| `state` | `open` while a text message says so, whatever the record says; `closed` once a `closed` message does; without either the record's `open`, `answered` or `expired` |
+| `asked`, `closed` | As today, from the record; for a prompt it does not list, `asked` from the text message, and once closed the time it closed. `closed` is that time as the `closed` message has it |
+| `tool`, `allow` | From the text message; `null` without one, for a `closed` prompt and where two parts differ in it, `tool` also when the bridge left it out |
+| `salt`, `call`, `description` | Texts, unchanged, never through `prompts.visible`, when the messages are whole; else all three `null` |
+| `answerable` | `true` when the row is `open` and whole, `allow` is `signed`, the call is not `{}`, and the agent is reachable and states release 0.132.0 or later. Both buttons need it. A hint: the route checks again |
+| `last` | `"refused"` after a refused signature, else `null` |
+| `outcome` | `allowed`, `denied`, `lapsed` or `terminal`; `null` while open, and for a prompt closed without one |
+
+`POST /v1/prompts/answer` takes `{"agent","request","behavior"}` with a `proof` for `allow` and a `prompt_ref` for `deny`: at most 512 bytes for a no; for a yes at most 7680 characters of proof in 8192 bytes.
+The server adds `v` and `kind`, publishes the rest unchanged, and takes the home from the agent's attestation and the person from the login. It never judges a proof. It checks from top to bottom; the first that fails is the answer:
+
+| Status | `state` | When |
+|--------|---------|------|
+| 403 | `cross_site` | Not the page's own fetch |
+| 401 | — | No session |
+| 403 | `not_operator` | A session that may answer nothing, as for an ask |
+| 415 | `media_type` | Not `application/json` |
+| 409 | `proof` | An `allow` without the key `proof`, or a `deny` with it, whatever else is wrong with the keys |
+| 413, 400 | `body` | Over its bound; every other fault of form: `proof` `null`, empty or no strict base64url, an `allow` with a `prompt_ref`, a `deny` without one, an unknown key |
+| the first's | the first's | The same answer came within a minute: its result again, nothing published |
+| 404 | `unknown` | No open prompt with this id for this person, or the `prompt_ref` is another prompt's. One answer for gone, never was and not yours |
+| 409 | `not_offered` | The row is not whole, `allow` is not `signed`, or the call is `{}` |
+| 409 | `agent_gone`, `agent_release` | The agent is not reachable; its release is older than 0.132.0 or unknown |
+| 403 | `login_stale`, `no_right` | The login's answer right ended; it has none in that home. With `login`, the path of a new login, as for an ask |
+| 429 | `rate` | More than six a minute for each person and `behavior`; or one in ten seconds, a yes for each `proof`, a no for each person and prompt. So a new gesture after `refused` goes at once, and a no never waits for a yes |
+| 503 | `unavailable` | Nothing reached the agent, or that cannot be told; try again |
+| 200 | `confirmed` | The prompt closed within 5 seconds, with its `outcome` (`null` for none), which may be another's answer |
+| 200 | `refused` | The host refused the signature within 5 seconds: a text message newer than the publish carries `last` |
+| 202 | `sent` | Neither came: "sent, not confirmed" |
+
+- **Before `proof`** come only a body of more than 8192 bytes (413) and one that is no strict JSON object (400), a doubled key at any depth among them: its keys cannot be read.
+- **The same answer** is the same body by its keys and values, `proof` included. It gets the first result also when the prompt is gone by then.
+- **A try that reached nobody** (503, or 403 from NATS) is no repeat, but it counts for both limits, as for an ask: the same body goes again after ten seconds.
+
 **The Progress view and the goal record** (#326, 2026-11-28, built 0.108.0;
 [RT-6.46](06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus), RT-6.43 step 13). The fourth view draws
 the goals of the homes an operator may see: percent, steps and the estimated end as the coordinator estimates them,
@@ -3671,7 +3717,9 @@ prompt (the owner's post in the same thread). How that is done, below, the owner
 Built of it: the checks of points 1 and 13 for file content and credentials, which the DM uses (0.132.0, #1393,
 `permission.file_content`, `credential_path`, `credential_call`); and, used by nothing yet, the shared vectors, the digest
 (point 2) and the object (point 3) at the host and in the page's code, and the host's check (point 8,
-`approvals.verify_verdict`); the rest is not built. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
+`approvals.verify_verdict`), and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the rest is not built.
+Two marks name what came after the owner's acceptance, and neither loosens anything: *Settled* is the coordinator's word
+([below](#settled-before-building-the-signed-permission-verdict)), *Contract* closes a gap found while the vectors were written and holds with them. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
 and [the risks](11-risks-and-technical-debt.md#111-risk-register) link here.
 
@@ -3705,8 +3753,12 @@ host asked.
      - call and description together are over 4096 bytes of UTF-8, or are no valid UTF-8;
      - the call touches a file that usually holds credentials, or a value is hidden as a credential (point 13).
        **A hidden value counts as left out:** such a prompt gets no button for a signed yes in the console.
+     - *Settled:* the call has no arguments (`{}`), the tool's name is not 1 to 128 characters of `[A-Za-z0-9_.:-]`, or
+       the preview holds `NaN` or `Infinity`.
 
      A command that holds one of the marks itself loses the button too, which is harmless.
+   - *Settled:* **the call is written out again with its keys in the order they came and every number as it was written**
+     (`1.00`, `1e400`). *Contract:* no spaces between the parts, characters outside ASCII as they are; no other part reads it as JSON.
    - **File content is answered at the terminal.** Claude Code folds line breaks and indentation to single spaces before
      the host gets the text, so the person could not see the exact content, and in a file the indentation can
      change what it does. What counts as file content:
@@ -3768,19 +3820,29 @@ host asked.
 
 4. **How the text reaches the console.** One or two messages beside today's record, on
    `<prompt>.<owner token>.<agent>~<request id>~<part>` in the same stream `PROMPTS`.
-   - **Content:** `v` 1, `kind` `text`, `parts` (1 or 2), `salt`, `tool`, `allow`, `asked`, `size` (bytes of call
+   - **Content:** `v` 1, `kind` `text`, `parts` (1 or 2), `salt`, `tool` (*Settled:* left out for a name outside point 1's form), `allow`, `asked`, `size` (bytes of call
      and description together), `call_size` (bytes of the call), `data` (base64url of at most 2048 bytes of the two in this
      order), `iat`, `exp` (30 minutes) and, after a refused signature,
      `last` `refused`. The console joins parts of the same `salt`, `size` and `call_size`; the sum must be `size`
      bytes, and call and description each valid UTF-8, else it shows the prompt as cut.
+   - *Contract:* **how it is split.** Up to 2048 bytes are one part. Of more, part 1 holds exactly the first 2048 bytes, also when
+     that cuts a character, and part 2 the rest, at least one byte. A message that breaks this, or any rule of the vectors, counts as not there.
+   - *Contract:* **how it is put together.** The newest message of each part counts while its `exp` is ahead and it was stored
+     at most 30 minutes ago. If one of them is `closed`, the prompt is closed. The parts must also agree in `parts`, `tool`, `allow` and
+     `asked`; `last` counts from either, since the two are not written in one step. A prompt shown as cut has no button.
+   - *Contract:* **without the text** (the host sent none, or point 5 drops it) the bridge still writes one message, with `size` and `call_size` 0 and
+     `data` empty: it carries `allow` and, later, the outcome. `allow` is never `signed` there.
    - **Size:** 2048 bytes are 2731 characters of base64url; with the other keys at their longest a message is about 3,060
      bytes, whatever the call holds, so the stream's limit of 4,096 a message holds. The 256 prompts the bridge keeps open at most take about
      1.5 MiB of the stream's 4 MiB; when it is full the oldest go first, and such a prompt shows as cut. No setting of the stream changes, so no operator has to delete and remake it.
    - **Rights:** none new. The bridge may publish `<prompt>.*.*`, the owner's login reads `<prompt>.<its token>.*`,
      and `~` is in no agent's name.
    - **How long:** written with the prompt and again every 10 minutes while it is open. Once it closes, the bridge
-     overwrites both parts with `kind` `closed` and an `outcome`, so the text is gone at once. After a crash of
+     overwrites every part it wrote (*Settled*) with `kind` `closed` and an `outcome`, so the text is gone at once. After a crash of
      the bridge it is gone 35 minutes after the last write.
+     *Settled:* the body is `v` 1, `kind`, `outcome`, `closed` (when), `iat` and `exp` (30 minutes), written once. `outcome` is
+     `allowed`, `denied`, `lapsed` or `terminal`; a prompt that ran out after 24 hours gets `lapsed`. After a closing note without one it
+     is left out, and the page says only "closed".
    - **Where there is a text message, it says that the prompt is open, not the record's `state`:** the record turns `answered` from an
      unsigned yes on, which counts nothing on a host that pins keys.
    - Only for a prompt that went to the agent's attested owner, as with the record.
@@ -3794,6 +3856,22 @@ host asked.
    - `terminal`: the host pins keys, and one of these does not hold.
 
    The request `note` gets `outcome`: `allowed`, `denied`, `lapsed`, `terminal` or `refused` (the prompt stays open).
+   - *Contract:* `refused` comes with `close` false, each other outcome with `close` true; any other pair is refused.
+     *Settled:* a note is read as strictly as a prompt: another `op`, a home or an `id` out of form, a `text` that is empty or no text, and
+     `close` `null` are refused.
+   - *Settled:* `tool`, `salt` and `allow` come together or not at all, `salt` with `terminal` too. `text` then ends before the line on how to answer: the
+     bridge adds its own (point 12). *Contract:* the host leaves `call` and `description` out as well when the request would be over the bridge's 64 KiB.
+   - *Settled:* **a fault in the text costs the button, not the DM.** With only one of `call` and `description`, more than
+     4096 bytes, no text or no UTF-8, an empty call, or `signed` without a text or with `{}`, the bridge takes the prompt as `terminal`, hands neither on
+     and logs a line. A tool's name outside point 1's form makes it `terminal` too; the console then gets no `tool`, and
+     the name stands in the DM's text. `null` for `tool`, `call` or `description` is a wrong type and no missing key: `terminal`, and the DM goes
+     out. (In Go a `*string` is nil for both, so the reader has to ask for the key.) **The log line names the fault, never the call, the description or
+     the salt.** An unknown key refuses the request as today. *Contract:* so does every other fault, a doubled key among them, and a
+     key in another case is an unknown one; with a tool's name left out the call still goes on.
+   - *Settled:* **the host knows the prompt before it asks.** It registers the prompt before the request goes out and forgets it only on an explicit
+     refusal. If the bridge's reply is lost, the DM and the button may be there, and an answer to them counts.
+   - *Settled:* **one line for refused signatures.** The bridge writes a line under the prompt for the first `refused`; a later one only renews the
+     messages with `last`. The host sends none for a verdict that is not from the owner's anchor.
    - A bridge refuses a request with a key it does not know. So the host sends the new keys only while the bridge's
      signal names piece 14 in its `pieces`. That number is free, and every reader since 0.108.0 takes 1 to 15 and
      ignores one it has no use for. A new key in the signal would make older hosts drop the signal whole.
@@ -3804,7 +3882,9 @@ host asked.
    hides a button that the bridge could hide anyway by withholding the prompt.
 
 7. **The carrier is the console answer's subject,** `<bus>.ans.<home>.<anchor>`, with a body kind of its own:
-   `{"v":1,"kind":"verdict","agent","request","behavior","proof"}`, at most 8 KiB.
+   `{"v":1,"kind":"verdict","agent","request","behavior","proof"}`, at most 8 KiB. *Settled:* `allow` always has a `proof`, `deny` never; a `deny` names its
+   prompt by `prompt_ref` ([below](#settled-before-building-the-signed-permission-verdict)). A body with another key, a doubled one or `null` for one is dropped. Doubled keys count at every depth, here
+   and in every body of this design.
    - The right is there (the login service gives it for the homes of the person's own agents), the payload limit is
      there, and the sender is the subject's anchor.
    - An older bridge refuses the kind as not the fields of an answer, logs it at a bounded rate and goes on; an
@@ -3817,6 +3897,10 @@ host asked.
    time; the signer (the subject's anchor, the attested owner, the person the prompt went to, a pinned person with a
    live pin); the assertion by a pinned key that approves; the nonce unused. Then it takes the prompt out of the open
    ones and sends `allow` to Claude Code. An `allow` without a proof counts on no host, pinned or not.
+   - *Settled:* this holds at every level of "Signed approvals", "Off" included. *Contract:* a yes in the DM is another way: it counts where the host
+     pins no key (`plain`), as today, and nowhere else.
+   - *Settled:* the check runs in a thread of its own, not where the home's messages are read. No answer, or an error, is a refusal.
+   - *Settled:* anchors are compared exactly, in the pin's spelling. The subject's token is read back first (`~` as `.`); no letter's case is changed.
 
 9. **Once, for this prompt only.**
 
@@ -3837,6 +3921,7 @@ host asked.
     `no <id>` in the DM. A captured console server can forge it; a forged no only stops a call. Both buttons come
     and go together: without `signed`, the console shows neither and points to the terminal (or, with `plain`, to the
     DM or the terminal).
+    *Contract:* the page adds the `prompt_ref` of the prompt it shows.
 
 11. **What the page draws.**
     - **The call first, the description after it.** On top the tool, the agent and the home; then the call; then, in a
@@ -3873,6 +3958,8 @@ host asked.
       with this id for you. It may be answered or expired; look at the terminal." A prompt closed in the last 30
       minutes shows its outcome, to its owner only.
     - Answered or expired: the line under the prompt in the DM stays as today.
+    - *Settled:* the bridge adds its line after the link guard and the defused mentions, so its own link stays whole. The line under an unsigned yes says
+      for `signed`: "Allow it at the terminal, or in the console by the link above".
 
 13. **Files that usually hold credentials.** Their content does not leave the host for a prompt, neither in the DM nor to
     the console, and the prompt stays at the terminal (a `Bash` command is the exception, below).
@@ -3903,6 +3990,43 @@ host asked.
       `secret_scan.findings` finds a credential in it, `allow` is `terminal`, and the call and the description are not sent for the
       console. So the server's memory gets no copy beyond today's record of 500 characters. A path hidden in a
       variable or a script is not recognised.
+    - *Settled:* **the description is judged too,** for every tool: when `secret_scan.findings` finds a credential in it, that counts as left out (point 1),
+      and neither call nor description is sent for the console.
+
+#### Settled before building (the signed permission verdict)
+
+By the coordinator on 2026-12-23 (bus thread n1:ai-agent-bus-dev:34184, bus posts n1:ai-agent-bus-dev:36153 and n1:ai-agent-bus-dev:36308), after the owner's acceptance and apart from it. Nothing here
+loosens the design.
+
+1. **A call without arguments** (`{}`): the terminal (point 1).
+2. **"The terminal answered"** is learned only at the turn's end. Until then a signed yes is taken and passed on, and the page
+   says that it applies unless the terminal answered first (point 9).
+3. **The bridge's reply is lost:** the host has registered the prompt already (point 5).
+4. **Refused signatures:** one line in the DM for each prompt, none when the sender is not the owner (point 5).
+5. **After 24 hours** the outcome is `lapsed` (point 4).
+6. **Numbers and doubled keys in the preview:** a strict reader that keeps each number as written; in doubt the terminal (point 1).
+7. **A credential in the description** counts as one in the call (point 13).
+8. **An old no** is told apart by the prompt it names, not by time (`prompt_ref`, below).
+9. **The line under an unsigned yes** names the console too, for `signed` (point 12).
+10. **The first release that takes a signed verdict,** which the console looks for in the agent's presence (point 6): 0.132.0. A host of that
+    number without it is covered by `allow`, which it does not send.
+11. **A verdict needs no fresh login,** as an answer to an ask needs none since 0.127.0. The gesture is the proof.
+12. **The record says `answered` after an unsigned yes** (#1398): the text message corrects it. The last build step closes the issue, with a sentence for older hosts in the upgrade guide.
+13. **After the review of the vectors:** `null` is a wrong type and no missing key, notes are read strictly, the log line holds no text (point 5), doubled keys are refused at every depth (point 7), and the
+    bridge writes over every part it wrote (point 4). The *Contract* sentences are confirmed.
+
+*A no names its prompt.* A `deny` may lie on the stream longer than its prompt was open, and Claude Code's five letters can come again. The prompt itself is
+in no stream, so there is no time to compare. So a `deny` carries `prompt_ref`: the SHA-256, in lower-case hex, of the ASCII text
+`choirbus.permission.prompt_ref.v1:` and the 16 bytes of the salt.
+
+- **Who may say it:** the prompt's owner, by the subject's anchor, for this agent's open prompt with this id, whatever its `allow` says. From anyone else, or for another agent, it is ignored.
+- **It does not match the open prompt:** the host ignores the no. **It is missing:** the no counts. **It is malformed, or an `allow` carries one:** the body is dropped.
+- **Never the salt itself.** The answer lies on `BUS` for 14 days, readable by the home's agents. With an `allow`'s digest beside it, the salt would let them confirm a guessed command (point 2).
+- **No prompt's digest is made from the same bytes:** read as a prompt, the text's bytes 17 to 20 are a length of more than a billion bytes, and a prompt has at most 4096.
+
+*The bodies, as data:* [`tests/vectors/permission-prompt.json`](../../tests/vectors/permission-prompt.json) holds good and bad ones for each way, whole prompts from the host to the
+host, and what each case ends in. Python, Go and TypeScript read it in their tests, and each part's code is held to it when it is built. What the console's server and its page say to each other is
+[the table in ADR-015](#the-consoles-route-for-a-permission-prompts-answer).
 
 *Older and newer parts.* No update order is needed; the terminal answers in every row.
 
@@ -3964,6 +4088,8 @@ know whole, so its owner would see no prompt at all until the console is updated
      refused.
    - Then `verdicts`: good; wrong home, agent, request, tool, digest, class, behavior, origin, key; expired; no user
      verification; a session key.
+   - The bodies between the parts are in `tests/vectors/permission-prompt.json`, read by `mcp/tests/test_permission_prompt_vectors.py`,
+     `services/bridge/internal/permission/contract_test.go` and `console/web/src/trust/promptVectors.test.ts`.
 2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (the call built apart from
    the DM's preview, the description, what is left out by the checks that are there, `file_content` and `credential_call`, the latter through `in_time`; salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
    `MAX_PIECE`, which still calls 14 "registration ends"), `nats_port.py` (piece 14, the new keys),
