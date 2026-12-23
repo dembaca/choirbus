@@ -326,36 +326,46 @@ func TestTrafficInOtherChannelsRemakesNothing1446(t *testing.T) {
 func TestAnOlderServicesConsumerIsConvertedAtTheNextSessionStart1446(t *testing.T) {
 	l := newRaceLab(t)
 	l.loginSince(map[string]uint64{SincePresence: 1})
-	for _, name := range []string{"agent-a_ch_dev", "agent-a_dm"} {
-		ci, err := l.m.js.ConsumerInfo(BusStream, name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cfg := ci.Config
-		cfg.DeliverPolicy, cfg.OptStartSeq = nats.DeliverNewPolicy, 0
-		if err := l.m.js.DeleteConsumer(BusStream, name); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := l.m.js.AddConsumer(BusStream, &cfg); err != nil {
-			t.Fatal(err)
-		}
-	}
+	l.madeWithNewMessages("agent-a_ch_dev", "agent-a_dm")
 	seq := l.post("dev", "handled before the upgrade")
 	l.want("handled before the upgrade")
 	l.loginSince(map[string]uint64{SincePresence: 1}) // the agent's next start
-	ci, err := l.m.js.ConsumerInfo(BusStream, "agent-a_ch_dev")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy || ci.Config.OptStartSeq != seq+1 {
-		t.Fatalf("not converted: %v %d, want by sequence at %d", ci.Config.DeliverPolicy, ci.Config.OptStartSeq, seq+1)
-	}
-	if dm, err := l.m.js.ConsumerInfo(BusStream, "agent-a_dm"); err != nil || dm.Config.DeliverPolicy != nats.DeliverNewPolicy {
-		t.Errorf("the quiet direct messages' consumer was changed: %v %v", dm, err)
-	}
+	l.wantStart("agent-a_ch_dev", nats.DeliverByStartSequencePolicy, seq+1)
+	l.wantStart("agent-a_dm", nats.DeliverNewPolicy, 0) // quiet: left as it was
 	l.want("")
 	l.post("dev", "dropped")
 	l.want("dropped")
 	l.loginSince(unhandled(nil))
 	l.want("dropped")
+}
+
+// madeWithNewMessages makes the consumers anew as an older login service did: new messages.
+func (l *raceLab) madeWithNewMessages(names ...string) {
+	l.t.Helper()
+	for _, name := range names {
+		ci, err := l.m.js.ConsumerInfo(BusStream, name)
+		if err != nil {
+			l.t.Fatal(err)
+		}
+		cfg := ci.Config
+		cfg.DeliverPolicy, cfg.OptStartSeq = nats.DeliverNewPolicy, 0
+		if err := l.m.js.DeleteConsumer(BusStream, name); err != nil {
+			l.t.Fatal(err)
+		}
+		if _, err := l.m.js.AddConsumer(BusStream, &cfg); err != nil {
+			l.t.Fatal(err)
+		}
+	}
+}
+
+// wantStart checks a consumer's start policy and sequence.
+func (l *raceLab) wantStart(name string, policy nats.DeliverPolicy, seq uint64) {
+	l.t.Helper()
+	ci, err := l.m.js.ConsumerInfo(BusStream, name)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	if ci.Config.DeliverPolicy != policy || ci.Config.OptStartSeq != seq {
+		l.t.Fatalf("%s starts %v %d, want %v %d", name, ci.Config.DeliverPolicy, ci.Config.OptStartSeq, policy, seq)
+	}
 }
