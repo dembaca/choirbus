@@ -861,7 +861,9 @@ const channelMembersPage = 200
 func (m *Adapter) ChannelMembers(ctx context.Context, channelID string) ([]homes.MemberFacts, error) {
 	var out []homes.MemberFacts
 	for page := 0; page*channelMembersPage < homes.MaxChannelMembers; page++ {
-		batch, err := m.channelMembersAt(ctx, channelID, page)
+		q := url.Values{"in_channel": {channelID}, "active": {"true"},
+			"page": {strconv.Itoa(page)}, "per_page": {strconv.Itoa(channelMembersPage)}}
+		batch, err := m.channelMembersAt(ctx, q)
 		if err != nil {
 			return nil, fmt.Errorf("the members of channel %s: %w", channelID, err)
 		}
@@ -873,15 +875,14 @@ func (m *Adapter) ChannelMembers(ctx context.Context, channelID string) ([]homes
 	return nil, fmt.Errorf("channel %s has %d members or more", channelID, homes.MaxChannelMembers)
 }
 
-func (m *Adapter) channelMembersAt(ctx context.Context, channelID string, page int) ([]homes.MemberFacts, error) {
+// channelMembersAt is one page of the user list the query names.
+func (m *Adapter) channelMembersAt(ctx context.Context, q url.Values) ([]homes.MemberFacts, error) {
 	var users []struct {
 		ID          string `json:"id"`
 		AuthService string `json:"auth_service"`
 		AuthData    string `json:"auth_data"`
 		IsBot       bool   `json:"is_bot"`
 	}
-	q := url.Values{"in_channel": {channelID}, "active": {"true"},
-		"page": {strconv.Itoa(page)}, "per_page": {strconv.Itoa(channelMembersPage)}}
 	if err := m.do(ctx, http.MethodGet, "/api/v4/users?"+q.Encode(), nil, m.Cfg.Token, &users); err != nil {
 		return nil, err
 	}

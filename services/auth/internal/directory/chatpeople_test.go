@@ -53,9 +53,11 @@ func boundHome(t *testing.T) (*Store, context.Context) {
 // service of an older release, whose record has no such fields, reads a new one.
 func TestChatPeopleRecordReadsBothWays(t *testing.T) {
 	var fromOld ChatPeople
-	if err := json.Unmarshal([]byte(`{"name":"h","at":1,"added":2,"gaps":[]}`), &fromOld); err != nil ||
-		fromOld.MembersRead || fromOld.NotOfHome != nil {
-		t.Fatalf("an old record: %+v %v", fromOld, err)
+	if err := json.Unmarshal([]byte(`{"name":"h","at":1,"added":2,"gaps":[]}`), &fromOld); err != nil {
+		t.Fatal(err)
+	}
+	if want := (ChatPeople{Name: "h", At: 1, Added: 2, Gaps: []ChatGap{}}); !reflect.DeepEqual(fromOld, want) {
+		t.Fatalf("an old record: %+v", fromOld)
 	}
 	type olderChatPeople struct { // ChatPeople before #1429
 		Name  string    `json:"name"`
@@ -66,7 +68,10 @@ func TestChatPeopleRecordReadsBothWays(t *testing.T) {
 	data, _ := json.Marshal(ChatPeople{Name: "h", At: 1, Added: 2, Gaps: []ChatGap{},
 		NotOfHome: []ChatOther{{Anchor: "x", Sub: "sub-x"}}, MembersRead: true})
 	var old olderChatPeople
-	if err := json.Unmarshal(data, &old); err != nil || old.Added != 2 || old.Name != "h" {
-		t.Fatalf("an older reader: %+v %v", old, err)
+	if err := json.Unmarshal(data, &old); err != nil {
+		t.Fatal(err)
+	}
+	if want := (olderChatPeople{Name: "h", At: 1, Added: 2, Gaps: []ChatGap{}}); !reflect.DeepEqual(old, want) {
+		t.Fatalf("an older reader: %+v", old)
 	}
 }

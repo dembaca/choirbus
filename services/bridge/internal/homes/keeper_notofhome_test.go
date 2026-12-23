@@ -66,8 +66,11 @@ func TestKeeperComparesTheChannelOnlyOnAFullRead(t *testing.T) {
 			var buf bytes.Buffer
 			k := f.keeper(caught(bound("a", Active, "")), &buf)
 			rep, err := k.reportOf(t, tc.answer)
-			if err != nil || rep.MembersRead || rep.NotOfHome != nil || f.membersAsk != tc.asks {
-				t.Fatalf("%+v %v (%d reads)", rep, err, f.membersAsk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := (compared{rep.MembersRead, rep.NotOfHome, f.membersAsk}); !reflect.DeepEqual(got, compared{asks: tc.asks}) {
+				t.Fatalf("%+v", got)
 			}
 			if tc.err != nil && !strings.Contains(buf.String(), "members of the home's channel are not read") {
 				t.Fatalf("log %s", buf.String())
@@ -94,9 +97,21 @@ func TestKeeperBoundsThePeopleNotOfTheHome(t *testing.T) {
 	}
 	k := f.keeper(caught(bound("a", Active, "")), nil)
 	rep, err := k.reportOf(t, PeopleAnswer{Anchors: []string{"a1"}})
-	if err != nil || len(rep.NotOfHome) != MaxNotOfHome || rep.NotOfHome[0] != "zuaa" || !rep.MembersRead {
-		t.Fatalf("%d %v %v", len(rep.NotOfHome), rep.NotOfHome[:1], err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	got := compared{read: rep.MembersRead, notOfHome: rep.NotOfHome[:1], asks: len(rep.NotOfHome)}
+	if want := (compared{true, []string{"zuaa"}, MaxNotOfHome}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// compared is what a test reads of a comparison: whether it was made, the first or all people
+// not of the home, and a count.
+type compared struct {
+	read      bool
+	notOfHome []string
+	asks      int
 }
 
 // addedNone fails when one of the accounts was added to a channel.

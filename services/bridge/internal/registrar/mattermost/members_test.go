@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,7 +17,7 @@ import (
 func membersServer(t *testing.T, n int) (*Adapter, *homesRig) {
 	return homesServer(t, func(w http.ResponseWriter, r *http.Request, _ map[string]string) {
 		q := r.URL.Query()
-		if r.URL.Path != "/api/v4/users" || q.Get("in_channel") != "c1" || r.Header.Get("Authorization") != "Bearer "+adminToken {
+		if r.URL.Path+" "+q.Get("in_channel")+" "+r.Header.Get("Authorization") != "/api/v4/users c1 Bearer "+adminToken {
 			http.Error(w, `{"id":"api.context.permissions.app_error"}`, http.StatusForbidden)
 			return
 		}
@@ -35,15 +36,24 @@ func membersServer(t *testing.T, n int) (*Adapter, *homesRig) {
 func TestChannelMembersReadsEveryPage(t *testing.T) {
 	m, rig := membersServer(t, channelMembersPage+1)
 	got, err := m.ChannelMembers(context.Background(), "c1")
-	if err != nil || len(got) != channelMembersPage+1 {
-		t.Fatalf("%d members, %v", len(got), err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got[0] != (homes.MemberFacts{UserID: "u0", AuthService: "openid", AuthData: "u0", Bot: true}) || got[1].Bot {
-		t.Fatalf("members %+v %+v", got[0], got[1])
+	if len(got) != channelMembersPage+1 {
+		t.Fatalf("%d members", len(got))
 	}
-	rs := rig.all()
-	if len(rs) != 2 || !strings.Contains(rs[1].query, "page=1") || !strings.Contains(rs[0].query, "active=true") {
-		t.Fatalf("requests %+v", rs)
+	want := []homes.MemberFacts{{UserID: "u0", AuthService: "openid", AuthData: "u0", Bot: true},
+		{UserID: "u1", AuthService: "openid", AuthData: "u1"}}
+	if !reflect.DeepEqual(got[:2], want) {
+		t.Fatalf("members %+v", got[:2])
+	}
+	var queries []string
+	for _, r := range rig.all() {
+		queries = append(queries, r.query)
+	}
+	if !reflect.DeepEqual(queries, []string{"active=true&in_channel=c1&page=0&per_page=200",
+		"active=true&in_channel=c1&page=1&per_page=200"}) {
+		t.Fatalf("requests %v", queries)
 	}
 }
 
