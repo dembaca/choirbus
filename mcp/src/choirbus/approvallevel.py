@@ -1,8 +1,9 @@
 """Which approvals need a signature at this host: the person's signed setting (RT-6.52 step 12; ADR-025's
 amendment of 2026-12-23, "Signed approvals"; #1379).
 
-**It loosens nothing yet.** `bus_info` shows what this module says; no ask, no approval and no presence
-reads it, so on a host that pins keys every approval still needs its signature.
+**It loosens nothing yet.** `bus_info` shows what this module says and the agent's presence states it
+(`stated`, step 13); no ask and no approval reads it, so on a host that pins keys every approval still
+needs its signature.
 
 The setting is one record per person, kind `chat-approvals` (signedobj.py), on the trust carrier beside the
 follow records. `offer` takes what the carrier brings, `current` is the one question a caller asks. It
@@ -45,6 +46,7 @@ PEOPLE_MAX = 32    # people kept while the owner's keys are not read yet; after 
 FORM = 1
 LOCK_SEC = 1.0     # how long `current` waits, in its thread, for another session's lock of the entry
 LOCK_POLL_SEC = 0.02
+STATED_SEC = 5.0   # how long a presence waits for `current`; past it the level is stated as `all`
 # What a record this release cannot read must still say in the known form: who signed it and when.
 _SIGNED = {k: signedobj.SCHEMAS[KIND][k] for k in ("signer", "signer_key", "iat")}
 
@@ -53,7 +55,9 @@ _SIGNED = {k: signedobj.SCHEMAS[KIND][k] for k in ("signer", "signer_key", "iat"
 class Level:
     """What holds now for this session's home. `level` is one of signedobj.APPROVAL_LEVELS, `all` in
     doubt; `why` says why it is `all`, "" otherwise; `act`: a person can do something about it. `until`
-    and `iat` (the record's running number) are those of the record in force, 0 without one."""
+    and `iat` (the record's running number) are those of the record in force, 0 without one. `signed` is
+    the highest number this host knows the owner signed, in force or not, 0 for none: to show, never to
+    decide by."""
 
     level: str = ALL
     why: str = ""
@@ -61,6 +65,7 @@ class Level:
     home: str = ""
     until: int = 0
     iat: int = 0
+    signed: int = 0
 
 
 @dataclass(frozen=True)
@@ -84,6 +89,7 @@ _home: Callable[[], str] = _no_home
 _lock = threading.Lock()
 _kept: dict[str, dict[str, pinning.Checked]] = {}  # anchor -> digest -> a record from that person's own subject
 _dropped = -1  # the highest `iat` of a record that had to go before the pins could say whose it was (_drop)
+_known: tuple[str, int] = ("", 0)  # the owner and the highest `iat` known as signed by them (Level.signed)
 
 
 def bind(home: Callable[[], str]) -> None:
@@ -95,11 +101,12 @@ def bind(home: Callable[[], str]) -> None:
 
 def reset() -> None:
     """Forget what the carrier brought and the bound home (tests; a server that starts anew has neither)."""
-    global _home, _dropped
+    global _home, _dropped, _known
     _home = _no_home
     with _lock:
         _kept.clear()
         _dropped = -1
+        _known = ("", 0)
 
 
 # --- what the carrier brings --------------------------------------------------------------------
@@ -292,12 +299,21 @@ async def current(now: float | None = None) -> Level:
 def _look(now: float | None, wait: float) -> Level:
     at = int(time.time() if now is None else now)
     try:
-        return _judge(trust.load(), at, wait)
+        got = _judge(trust.load(), at, wait)
     except _Doubt as exc:
-        return Level(why=str(exc), act=True)
+        got = Level(why=str(exc), act=True)
     except Exception as exc:  # noqa: BLE001 — in doubt every approval needs a signature
         log.warning("signed approvals: not judged, so every approval needs a signature: %s", type(exc).__name__)
-        return Level(why=f"it could not be judged ({type(exc).__name__})")
+        got = Level(why=f"it could not be judged ({type(exc).__name__})")
+    return replace(got, signed=_known[1])
+
+
+def _know(owner: str, iat: int) -> None:
+    """A number the owner signed. It only rises, and stays while the pins or the login store are in doubt;
+    another owner starts anew."""
+    global _known
+    with _lock:
+        _known = (owner, max(iat, _known[1] if _known[0] == owner else 0))
 
 
 def _judge(state: trust.State, now: int, wait: float) -> Level:
@@ -307,9 +323,11 @@ def _judge(state: trust.State, now: int, wait: float) -> Level:
     home = _home()
     not_now = _not_now(home)  # before the records are read: what ends the replay meanwhile is not among them
     top = _newest(state, now)
+    _know(owner, top[0].obj["iat"] if top else 0)
     ahead = bool(top) and top[0].obj["iat"] > now + signedobj.SKEW_SEC
     seen = None if ahead else _mark(top)
     mark = _remember(owner, seen, now, wait)  # without a home or a record too: a new host's entry starts now
+    _know(owner, mark.iat if mark.digest else 0)  # without a digest it may be this host's own time
     if not_now:
         return Level(why=not_now, home=home)
     if why := "the newest signed setting is of the future by this host's clock" if ahead else _unlike(seen, mark, now):
@@ -364,6 +382,19 @@ def _in_force(top: list[pinning.Checked], home: str, now: int) -> Level:
 
 def _utc(at: int) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+
+
+async def stated(now: float | None = None) -> dict[str, Any] | None:
+    """The presence's `approvals` (RT-6.52 step 13), None on a host without pins: the level that holds,
+    `until` of the record in force and `iat`, the highest number known as signed, in force or not."""
+    if not trust.pinned():
+        return None
+    try:
+        got = await asyncio.wait_for(current(now), STATED_SEC)
+    except asyncio.TimeoutError:
+        got = Level(signed=_known[1])
+    return {"level": got.level, **({"until": got.until} if got.until else {}),
+            **({"iat": got.signed} if got.signed else {})}
 
 
 NOT_YET = "shown only: no host acts on it yet, every approval still needs a signature"
