@@ -313,6 +313,13 @@ describe("RT-6.43 the console's route", () => {
     expect(failedOf(other).login).toBeUndefined()
   })
 
+  it("no_right comes with or without the way to a new login", async () => {
+    const without = failedOf(await answerWith(403, { state: "no_right" }).catch((e: unknown) => e))
+    expect(without).toEqual({ text: "You may not answer in this home. Answer at the terminal.", again: true })
+    const given = failedOf(await answerWith(403, { state: "no_right", login: "/login?fresh=1" }).catch((e: unknown) => e))
+    expect(given.login).toBe("/login?fresh=1")
+  })
+
   it("the mock serves the prompts and ends the one it was answered", async () => {
     const api = mockApi()
     expect((await api.prompts()).map((p) => p.state)).toEqual(["open", "open", "open", "closed"])
