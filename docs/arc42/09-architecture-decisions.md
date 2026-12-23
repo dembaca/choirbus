@@ -3711,7 +3711,7 @@ prompt (the owner's post in the same thread). How that is done, below, the owner
 Built of it: the checks of points 1 and 13 for file content and credentials, which the DM uses (0.132.0, #1393,
 `permission.file_content`, `credential_path`, `credential_call`); and, used by nothing yet, the shared vectors, the digest
 (point 2) and the object (point 3) at the host and in the page's code, and the host's check (point 8,
-`approvals.verify_verdict`), and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the rest is not built.
+`approvals.verify_verdict`), what a host offers for a prompt (points 1, 2, 5 and 13, `promptoffer.py`, with `tests/vectors/permission-call.json`), and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the rest is not built.
 Two marks name what came after the owner's acceptance, and neither loosens anything: *Settled* is the coordinator's word
 ([below](#settled-before-building-the-signed-permission-verdict)), *Contract* closes a gap found while the vectors were written and holds with them. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
@@ -4076,7 +4076,7 @@ know whole, so its owner would see no prompt at all until the console is updated
      verification; a session key.
    - The bodies between the parts are in `tests/vectors/permission-prompt.json`, read by `mcp/tests/test_permission_prompt_vectors.py`,
      `services/bridge/internal/permission/contract_test.go` and `console/web/src/trust/promptVectors.test.ts`.
-2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (the call built apart from
+2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `promptoffer.py` (the call built apart from
    the DM's preview, the description, what is left out by the checks that are there, `file_content` and `credential_call`, the latter through `in_time`; salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
    `MAX_PIECE`, which still calls 14 "registration ends"), `nats_port.py` (piece 14, the new keys),
    `server.py` (the verdict's way to `_pusher.verdict`, outcomes). Tests for every row of point 9, every reason of point 1,

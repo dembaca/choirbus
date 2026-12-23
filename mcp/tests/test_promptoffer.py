@@ -1,0 +1,422 @@
+"""RT-6.13, ADR-022's amendment of 2026-12-23 (#1380), points 1, 2, 5 and 13: what a host offers for a permission
+prompt. The call written out again and the offers are the vectors of tests/vectors/permission-call.json; every
+request made here is held to the contract's own strict reader (test_permission_prompt_vectors.read_prompt)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+import pytest
+from test_permission_prompt_vectors import CHAINS, VECTORS, read_prompt, read_verdict
+
+from choirbus import approvals, keystore, permission, promptoffer, requests, shellpaths, signedobj, trust
+from choirbus.promptoffer import Asked, Offer, Unreadable
+
+CALLS = json.loads((Path(__file__).resolve().parents[2] / "tests" / "vectors" / "permission-call.json").read_text())
+OWNER, NOW = "ann.k", CHAINS["now"]
+Obj = dict[str, Any]
+BASE = {"op": "prompt", "channel": "projekt-x", "id": "abcde", "to": OWNER, "name": "ann", "text": "🔒 the DM"}
+
+
+def _pin(**kw: Any) -> trust.Pin:
+    key = CHAINS["pins"]["keys"][0]
+    return trust.Pin(**({"anchor": OWNER, "name": "ann", "keys": (key,), "until": NOW + 86400, "confirmed": NOW - 86400,
+                         "approves": frozenset({key["cred"]})} | kw))
+
+
+def _state(*pins: trust.Pin, **kw: Any) -> trust.State:
+    p = CHAINS["pins"]
+    return trust.State(**({"pinned": True, "pins": pins, "rp": p["rp_id"], "origin": p["origin"],
+                           "removed": MappingProxyType({})} | kw))
+
+
+PINNED = Asked(OWNER, OWNER, _state(_pin()), NOW)
+UNPINNED = Asked(OWNER, OWNER, trust.UNPINNED, NOW)
+
+
+def make(tool: Any, preview: Any, description: Any = "d", asked: Asked = PINNED) -> Offer:
+    """The offer, with what must hold of any: the request made of it is one the contract takes without a word,
+    its digest is of the texts that travel, and with a signature both are there and nothing speaks against it."""
+    text = preview if isinstance(preview, str) or preview is None else json.dumps(preview, ensure_ascii=False)
+    got = asyncio.run(promptoffer.offer({"request_id": "abcde", "tool_name": tool, "input_preview": text,
+                                         "description": description}, asked))
+    payload, sent = promptoffer.request(BASE, got)
+    body = json.loads(requests._body("0" * 16, "permission", payload))["payload"]
+    taken, dropped = read_prompt(json.dumps(body, ensure_ascii=False).encode())
+    bad_tool = promptoffer.TOOL in got.reasons
+    assert dropped == ("tool" if bad_tool else None)
+    assert taken["allow"] == ("terminal" if bad_tool else sent.allow) and sent.tool == body["tool"]
+    assert (taken["call"], taken["description"]) == (sent.call, sent.description)
+    assert (sent.call is None) is (sent.description is None) is (sent.digest == "") and len(sent.salt) == 16
+    if sent.call is not None:
+        assert sent.digest == signedobj.prompt_digest(signedobj.unb64u(body["salt"]), body["call"], body["description"])
+    assert (sent.allow == "signed") is (asked.pins.pinned and not sent.reasons)
+    assert sent.allow != "signed" or (sent.call not in (None, "{}") and json.loads(sent.call) is not None)
+    return sent
+
+
+def reasons(tool: str, preview: Any, description: Any = "d", asked: Asked = PINNED) -> tuple[str, ...]:
+    return make(tool, preview, description, asked).reasons
+
+
+@pytest.fixture(autouse=True)
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(ws))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    return ws
+
+
+def _why(case: Obj) -> str:
+    return str(case["why"])
+
+
+# --- the call as text ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("case", CALLS["written"], ids=_why)
+def test_a_call_is_written_out_again_as_the_file_says(case: Obj) -> None:
+    got = promptoffer.write(promptoffer.read(case["preview"]))
+    assert got == case["call"] and json.loads(got) == json.loads(case["preview"])
+    assert promptoffer.write(promptoffer.read(got)) == got
+
+
+@pytest.mark.parametrize("case", CALLS["refused"], ids=_why)
+def test_what_is_no_whole_call_is_refused(case: Obj) -> None:
+    with pytest.raises(Unreadable):
+        promptoffer.read(case["preview"])
+    got = make("mcp__x__y", case["preview"])
+    assert (got.allow, got.reasons, got.call) == ("terminal", ("unreadable",), None)
+    assert make("mcp__x__y", case["preview"], asked=UNPINNED).call is None
+
+
+@pytest.mark.parametrize("preview", [None, 5, {"a": 1}, b"{}", '{"a":' * 100000 + "1" + "}" * 100000, "[" * 100000,
+                                     '{"n": ' + "9" * 5000 + "}", '{"a": "\ud83c"}'])
+def test_what_no_vector_can_hold_is_refused_too(preview: Any) -> None:
+    """No text, very deep nesting, a number Python does not read, half a surrogate pair that came unescaped."""
+    with pytest.raises(Unreadable):
+        promptoffer.read(preview)
+
+
+def test_nesting_up_to_the_limit_is_read() -> None:
+    deep = '{"a":' * 32 + "1" + "}" * 32
+    assert promptoffer.write(promptoffer.read(deep)) == deep and reasons("mcp__x__y", deep) == ()
+
+
+def test_a_refusal_names_the_rule_and_never_the_input() -> None:
+    for case in CALLS["refused"]:
+        with pytest.raises(Unreadable) as e:
+            promptoffer.read(case["preview"])
+        assert str(e.value) in {"no JSON", "no object", "no JSON number", "a key twice in one object", "nested too deep",
+                                "half a surrogate pair"} and e.value.__cause__ is None
+
+
+# --- the offers ---------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("case", CALLS["offers"], ids=_why)
+def test_an_offer_is_as_the_file_says(case: Obj) -> None:
+    got = make(case["tool"], case["preview"], case["description"])
+    assert (got.allow, list(got.reasons), got.call) == (case["allow"], case["reasons"], case["call"])
+    assert got.description == (None if case["call"] is None else case["description"])
+    plain = make(case["tool"], case["preview"], case["description"], UNPINNED)
+    assert (plain.allow, plain.reasons, plain.call) == ("plain", got.reasons, got.call)
+
+
+def test_the_vectors_hold_a_case_of_every_reason() -> None:
+    named = {r for case in CALLS["offers"] for r in case["reasons"]}
+    assert named == {promptoffer.UNREADABLE, promptoffer.MARKED, promptoffer.EMPTY, promptoffer.KEY, promptoffer.TOOL,
+                     promptoffer.DESCRIPTION, promptoffer.CONTENT, promptoffer.CREDENTIAL, promptoffer.CREDENTIAL_TEXT,
+                     promptoffer.SIZE}  # request size, not the owner and no key have tests of their own below
+
+
+@pytest.mark.parametrize("name", ["", "Bash ", "Bash\n", "a" * 129, "Wrіte", "Ｂash", "a b", None, 5, "B\ud800", "x" * 9000])
+def test_a_tools_name_outside_the_form(name: Any) -> None:
+    got = make(name, {"q": 1})
+    assert got.allow == "terminal" and promptoffer.TOOL in got.reasons and len(got.tool) <= 200
+    assert make("a" * 128, {"q": 1}).allow == "signed"
+
+
+@pytest.mark.parametrize("description", [None, 5, ["d"], "a\ud800"])
+def test_a_description_that_is_no_text_goes_nowhere(description: Any) -> None:
+    got = make("mcp__x__y", {"q": 1}, description)
+    assert (got.allow, got.reasons, got.call) == ("terminal", ("unreadable",), None)
+
+
+def test_bashs_description_in_the_call() -> None:
+    """Taken out only when it is the very text beside the call; else the call would miss it unseen."""
+    for inside in ("D", "d ", None, 5, ["d"], "ԁ"):
+        got = make("Bash", {"command": "ls", "description": inside})
+        assert got.reasons == ("description",) and "description" in json.loads(got.call or "")
+    assert make("Bash", {"command": "ls"}).allow == "signed"
+    words = "Compare .env.example with the docs"  # the agent's words name a file, the command does not
+    assert make("Bash", {"command": "make docs", "description": words}, words).allow == "signed"
+    assert json.loads(make("mcp__x__y", {"q": 1, "description": "d"}).call or "") == {"q": 1, "description": "d"}
+
+
+@pytest.mark.parametrize("args", [
+    {"a": [{"b": {"path": "x"}}], "c": {"d": [{"text": "y"}]}}, {"diff": "x"}, {"q": {"patch": ["x"]}},
+    {"outputFile": "a", "note": "x" * 201}, {"ref": "./a", "lines": ["b"]}])
+def test_file_content_anywhere_in_the_call(args: Obj) -> None:
+    got = make("mcp__x__y", args)
+    assert got.reasons == ("file content",) and "chars›" in (got.call or "")
+
+
+def test_every_file_tool_whatever_it_carries() -> None:
+    for tool in permission.CONTENT_TOOLS:
+        assert "file content" in reasons(tool, {"file_path": "/r/a.py"})
+
+
+def test_a_long_value_the_dm_shortens_stands_whole() -> None:
+    args = {"channel": "general", "message": "word " * 300}
+    got = make("mcp__chat__send", args)
+    assert got.allow == "signed" and json.loads(got.call or "") == args
+    assert "1500 chars" in permission.preview("mcp__chat__send", json.dumps(args))
+
+
+@pytest.mark.parametrize("args", [
+    {"q": "Bearer abcdefghijklmnop1234"}, {"a": [{"b": ["AKIAABCDEFGHIJKLMNOP"]}]}, {"token=abc": 1},
+    {"x": {"apiKey": 5}}, {"path": "$X/a"}, {"path": "a*"}, {"files": ["a.txt", "b/.env"]}, {"path": 5},
+    {"command": "cat .env"}, {"spec": {"command": ["cat", "x/.netrc"]}}])
+def test_a_credential_anywhere_in_the_call(args: Obj) -> None:
+    got = make("mcp__x__y", args)
+    assert (got.reasons, got.call, got.description) == (("credential",), None, None)
+    assert make("mcp__x__y", args, asked=UNPINNED).call is None
+
+
+def test_the_bounds_count_bytes_of_both_texts() -> None:
+    for sign, n in (("x", 4082), ("ä", 2041), ("🎉", 1020)):
+        assert make("Bash", {"command": sign * n}, "").allow == "signed"
+        assert reasons("Bash", {"command": sign * (n + 1)}, "") == ("size",)
+    assert reasons("Bash", {"command": "ls"}, "x" * 4081) == ("size",)
+    big = make("mcp__fs__save", {"path": "a", "content": "x" * 50000}, "")  # the size is what counts, not the content
+    assert big.reasons == ("file content", "credential")  # a line too long to judge
+
+
+# --- who is asked -------------------------------------------------------------------------------------------
+
+KEY = CHAINS["pins"]["keys"][0]
+
+
+@pytest.mark.parametrize("asked, why", [
+    (Asked("bob", OWNER, _state(_pin()), NOW), ("not the owner",)),
+    (Asked(OWNER.upper(), OWNER, _state(_pin()), NOW), ("not the owner",)),
+    (Asked("", "", _state(_pin()), NOW), ("not the owner", "no key")),
+    (Asked("bob", "bob", _state(_pin()), NOW), ("no key",)),
+    (Asked(OWNER, OWNER, _state(_pin(until=NOW)), NOW), ("no key",)),
+    (Asked(OWNER, OWNER, _state(_pin(approves=frozenset())), NOW), ("no key",)),
+    (Asked(OWNER, OWNER, _state(_pin(keys=())), NOW), ("no key",)),
+    (Asked(OWNER, OWNER, _state(_pin(), problem="unreadable"), NOW), ("no key",)),
+    (Asked(OWNER, OWNER, _state(_pin(), origin=""), NOW), ("no key",)),
+    (Asked(OWNER, OWNER, _state(), NOW), ("no key",))])
+def test_only_the_owner_with_a_key_that_approves_is_offered_a_signature(asked: Asked, why: tuple[str, ...]) -> None:
+    got = make("Bash", {"command": "ls"}, asked=asked)
+    assert (got.allow, got.reasons, got.call) == ("terminal", why, '{"command":"ls"}')
+
+
+def test_a_host_without_pins_offers_plain_to_anyone() -> None:
+    assert make("Bash", {"command": "ls"}, asked=Asked("bob", OWNER, trust.UNPINNED, NOW)).reasons == ()
+
+
+# --- the words of a command -----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("command", [
+    "cat .env", "cat ./.ENV", 'cat ".env"', "cat '.env'", "cat .e'n'v", 'cat .e""nv', "cat .e\\nv", "cat .e\\ nv",
+    "cat $HOME/.ssh/config", "cat ${HOME}/.aws/x", "cat ~/.ssh/id_rsa", "ls ~/.ssh", "cat ~bob/.netrc", "cat .e${NOPE}nv",
+    "cat .e$(  )nv", "cat .e``nv", "cat <.env", "echo KEY=1 >.env", "echo x>>.env;ls", "(cat .env)", "x=$(cat .env)", "`cat .env`",
+    "F=.env; cat $F", "docker run --env-file=.env x", "curl -d @.env x", "scp h:.env .", "ssh -i~/.ssh/x h",
+    "openssl -f.env", "ssh -iid_rsa h", "x -kkubeconfig", "cat {a,.env}", "cat .e{nv,x}", "cat {.e,x}{nv,y}", "cat .en*", "cat .e?v", "cat .[e]nv", "cat *.pe?",
+    "cat ~/.ss?/x", "cat id_*", "find . -name '*.pem'", "find . -name 'cred*'", "git show HEAD:secrets/a", "cat $'.\\x65nv'",
+    "sh -c 'cat .env'", "python3 -c \"print(open('.env').read())\"", "echo \"it's\" && cat .env", "cat 'my secrets/a b'",
+    "cat 'unclosed .env", "cat a\0b", "ls ../../*/*", "ls src/**", "cat file:///r/%2eenv", "cat .env#x .env"])
+def test_a_command_that_names_a_credential_file(command: str) -> None:
+    assert reasons("Bash", {"command": command}) == ("credential",)
+
+
+@pytest.mark.parametrize("command", [
+    "ls -la", "rm -rf build", "git commit -m 'fix: a thing' && git push origin dev", "cat src/a.py | grep -n foo > out.txt",
+    "ls *.py", "rm -rf dist/*", "grep -rn 'foo.*bar' src", "sed -i 's/a.*/b/' x.py", "for i in {1..5}; do echo $i; done",
+    "gh pr view 12 --json title,body", "jq '{a,b}' x.json", "find . -name '*.py'", "cat /etc/hosts", "echo $PATH",
+    "curl 'https://x.example/a?b=c'", "echo \"it's\" fine", "cat $NOPE", "cat environment.py", "echo 'grüße 🎉'", "", "{", "'"])
+def test_a_command_that_names_none(command: str) -> None:
+    assert reasons("Bash", {"command": command}) == ()
+
+
+def test_a_command_reaches_one_through_a_link(workspace: Path) -> None:
+    """As it resolves on this host (point 13), also from a wildcard, a variable and a name with a blank."""
+    home, there = Path(os.environ["HOME"]), workspace.parent / "elsewhere"
+    home.mkdir()
+    there.mkdir()
+    (there / ".env").write_text("x")
+    (there / ".ssh").mkdir()
+    for link in (workspace / "plain.txt", workspace / "two words", home / "plain.txt"):
+        link.symlink_to(there / ".env")
+    (workspace / "dir").symlink_to(there / ".ssh")
+    for command in ("cat plain.txt", "cat 'plain.txt'", "cat pl*.txt", "cat *", "cat dir/new", "cat ~/plain.txt", "cat $HOME/plain.txt",
+                    "cat 'two words'", "cat two\\ words", "dd if=plain.txt", "cat p{lain,x}.txt", f"cat {workspace}/plain.txt",
+                    "x --file='two words'", "cat plai[n].txt"):
+        assert reasons("Bash", {"command": command}) == ("credential",), command
+    assert reasons("Bash", {"command": "cat other.txt"}) == ()
+    (workspace / "plain.txt").unlink()
+    assert reasons("Bash", {"command": "cat plain.txt"}) == ()
+
+
+def test_the_bus_own_state_is_on_the_list() -> None:
+    assert reasons("Bash", {"command": f"ls {permission.session_file.state_dir()}/x"}) == ("credential",)
+
+
+@pytest.mark.parametrize("command", [
+    "cat $A$B", "cd ~/.s''sh2 && cat x", "echo LmVudg== | base64 -d | xargs cat", "./script.sh", "A=.en; cat ${A}v"])
+def test_what_the_look_at_a_command_knowingly_misses(command: str) -> None:
+    """Put together by a variable, an encoding or a script (the amendment's point 13 and its table of attackers)."""
+    assert reasons("Bash", {"command": command}) == ()
+
+
+def test_too_many_words_are_a_doubt(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert reasons("Bash", {"command": "echo " + "{a,b}" * 9}) == ("credential",)
+    monkeypatch.setenv("LARGE", "x/" * 20000)
+    assert reasons("Bash", {"command": "echo $LARGE $LARGE"}) == ("credential",)
+    monkeypatch.setattr(shellpaths, "FILES_MAX", 2)
+    for name in ("a", "b", "c"):
+        (workspace / name).touch()
+    assert reasons("Bash", {"command": "ls *"}) == ("credential",)
+
+
+def test_the_longest_command_is_judged_in_time() -> None:
+    """The bound of 4096 bytes keeps the look at the file system far under its second."""
+    for command in ("a " * 2030, "'" * 4000, '"\\' * 2000, "$(" * 2000, "{a," * 1300, "a/b=c:" * 660):
+        start = time.monotonic()
+        assert shellpaths.names_credentials(command) is False
+        assert time.monotonic() - start < permission.CHECK_SEC / 2, command[:9]
+
+
+@pytest.fixture
+def hung(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    release = threading.Event()
+    monkeypatch.setattr(permission, "_checks", threading.BoundedSemaphore(permission.CHECKS_MAX))
+    monkeypatch.setattr(permission, "_resolved", lambda path: (release.wait(30), path)[1])
+    monkeypatch.setattr(permission, "CHECK_SEC", 0.1)
+    yield
+    release.set()
+    for thread in threading.enumerate():
+        if thread.name == "permission-check":
+            thread.join(5)
+
+
+def test_without_an_answer_in_time_only_the_terminal_answers(hung: None) -> None:
+    for tool, args in (("Bash", {"command": "cat a.txt"}), ("mcp__x__y", {"path": "/mnt/dead/a"})) * 3:
+        got = make(tool, args)
+        assert (got.reasons, got.call) == (("credential",), None)
+
+
+def test_an_error_in_the_check_is_a_yes(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fails(_command: str) -> bool:
+        raise OSError("x")
+
+    monkeypatch.setattr(shellpaths, "names_credentials", fails)
+    assert reasons("Bash", {"command": "ls"}) == ("credential",)
+
+
+# --- salt, digest and the request -----------------------------------------------------------------------------
+
+def test_each_prompt_has_a_salt_of_its_own() -> None:
+    made = [make("Bash", {"command": "ls"}) for _ in range(5)]
+    assert len({m.salt for m in made}) == len({m.digest for m in made}) == len({m.prompt_ref for m in made}) == 5
+
+
+def test_a_prompts_name_is_the_contracts() -> None:
+    for case in VECTORS["prompt_refs"]["cases"]:
+        salt = signedobj.unb64u(case["salt"])
+        assert signedobj.prompt_ref(salt) == Offer("signed", "Bash", salt=salt).prompt_ref == case["ref"]
+    for salt in (b"", b"x" * 15, b"x" * 17, "x" * 16):
+        with pytest.raises(signedobj.SignedObjectError):
+            signedobj.prompt_ref(salt)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("chain", CHAINS["cases"], ids=_why)
+def test_the_host_makes_the_contracts_request_and_takes_its_verdict(
+        chain: Obj, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Byte for byte, from Claude Code's prompt on; and `open_prompt` is what `verify_verdict` needs."""
+    want = json.loads(chain["request"]["body"])
+    monkeypatch.setattr(promptoffer.secrets, "token_bytes", lambda n: signedobj.unb64u(want["salt"])[:n])
+    preview = json.dumps(json.loads(want["call"]) | {"description": want["description"]})
+    made = asyncio.run(promptoffer.offer({"tool_name": want["tool"], "input_preview": preview,
+                                          "description": want["description"]}, PINNED))
+    new = ("tool", "salt", "allow", "call", "description")
+    payload, sent = promptoffer.request({k: v for k, v in want.items() if k not in new}, made)
+    assert json.dumps(payload, ensure_ascii=False, separators=(",", ":")) == chain["request"]["body"]
+    assert sent.digest == chain["digest"]
+
+    verdict = read_verdict(chain["verdict"]["body"].encode())
+    nonces = approvals.NonceStore(keystore.HostFile(tmp_path / "login"))
+    prompt = sent.open_prompt(want["channel"], verdict["agent"], want["id"], PINNED)
+    got = approvals.verify_verdict(signedobj.unb64u(verdict["proof"]), prompt, OWNER, PINNED.pins, NOW, nonces)
+    assert (got.signer, got.request) == (OWNER, "abcde")
+
+
+def test_a_prompt_that_offers_nothing_takes_no_verdict() -> None:
+    for args in ({"command": "cat .env"}, {"command": "ls", "description": "other"}):
+        prompt = make("Bash", args).open_prompt("projekt-x", "a", "abcde", PINNED)
+        assert prompt.offered is False
+    assert make("Bash", {"command": "ls"}, asked=UNPINNED).open_prompt("projekt-x", "a", "abcde", UNPINNED).offered is False
+
+
+@pytest.mark.parametrize("asked, allow", [(PINNED, "terminal"), (UNPINNED, "plain")])
+def test_a_request_over_64_kib_goes_without_both_texts(asked: Asked, allow: str) -> None:
+    made = make("mcp__x__y", {"q": '"' * 2000}, asked=asked)
+    text = "漢" * 16000 + "x" * 14000
+    payload, sent = promptoffer.request(BASE | {"text": text}, made)
+    assert not requests.fits("permission", BASE | {"text": text} | made.keys())
+    assert (sent.allow, sent.reasons, sent.call, sent.digest) == (allow, ("request size",), None, "")
+    assert "call" not in payload and "description" not in payload and payload["allow"] == allow
+    assert sent.salt == made.salt and requests._body("0" * 16, "permission", payload)
+    small, same = promptoffer.request(BASE, made)
+    assert same is made and small["call"] == made.call
+
+
+def test_the_largest_dm_leaves_room_for_the_keys_without_a_text() -> None:
+    text = permission.prompt({"request_id": "abcde", "tool_name": "x", "description": "\x01" * 16000,
+                              "input_preview": "\x01" * 12000})
+    base = BASE | {"text": text, "channel": "c" * 64, "to": "t" * 128, "name": "n" * 64}
+    payload, _ = promptoffer.request(base, make("😀" * 300, {"q": 1}))
+    assert requests.fits("permission", payload)
+
+
+def test_fits_is_the_bound_the_request_itself_has() -> None:
+    room = requests.MAX_BODY - len(requests._body("0" * 16, "permission", {"text": ""}))
+    assert requests.fits("permission", {"text": "x" * room}) and not requests.fits("permission", {"text": "x" * (room + 1)})
+    with pytest.raises(ValueError):
+        requests._body("0" * 16, "permission", {"text": "x" * (room + 1)})
+
+
+# --- what never shows -----------------------------------------------------------------------------------------
+
+def test_no_line_of_the_host_holds_the_call_the_description_or_the_salt(
+        caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever goes wrong: a refused preview, a check that fails or does not answer, a request too large."""
+    caplog.set_level(logging.DEBUG)
+    marker = "tulip"
+    seen = []
+    for preview in (f'{{"{marker}": NaN}}', f'{{"{marker}": 1, "{marker}": 2}}', f'{{"command": "{marker}', f'{{"command": "{marker} \\ud800"}}',
+                    f'{{"command": "cat {marker}/.env"}}', f'{{"command": "echo {marker} {"{a,b}" * 9}"}}', f'{{"command": "{marker}"}}'):
+        for description in (marker, f"{marker} password: x", f"{marker} \ud800"):
+            made = make("Bash", preview, description)
+            _payload, short = promptoffer.request(BASE | {"text": "漢" * 21800}, made)
+            seen += [made, short]
+
+    def fails(command: str) -> bool:
+        raise ValueError(command)
+
+    monkeypatch.setattr(shellpaths, "names_credentials", fails)
+    seen.append(make("Bash", {"command": marker}, marker))
+    said = caplog.text + "".join(map(repr, seen)) + "".join(r for m in seen for r in m.reasons)
+    assert "permission check failed: ValueError" in said and marker not in said
+    for m in seen:
+        assert repr(m.salt) not in said and m.salt.hex() not in said and signedobj.b64u(m.salt) not in said

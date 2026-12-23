@@ -164,6 +164,11 @@ def _encoded(request_id: str, kind: str, payload: Mapping[str, Any] | None) -> b
                             separators=(",", ":"), ensure_ascii=False))
 
 
+def fits(kind: str, payload: Mapping[str, Any] | None) -> bool:
+    """Whether a request with this payload is within the bytes its kind may have."""
+    return len(_encoded("0" * _REQUEST_ID, kind, payload)) <= _body_max(kind)
+
+
 def _body(request_id: str, kind: str, payload: Mapping[str, Any] | None) -> bytes:
     """The request as it goes out; ``ValueError`` when it is larger than its kind may be."""
     body = _encoded(request_id, kind, payload)

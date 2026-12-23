@@ -305,6 +305,11 @@ def file_content(tool: str, args: dict[str, Any]) -> bool:
     return _file_content(tool, list(_nodes(_Node("", args))))
 
 
+def without_content(tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a call that holds file content as the DM shows them: the content as its size."""
+    return _View(tool, content=True, credential=False)._object(_Node("", args))
+
+
 def _file_content(tool: str, nodes: list[_Node]) -> bool:
     if tool == "Bash":
         return False
