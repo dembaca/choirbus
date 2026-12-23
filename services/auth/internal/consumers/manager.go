@@ -1012,15 +1012,18 @@ func (m *Manager) updateFilters(ctx context.Context, w spec, agent string, ci *c
 	return false
 }
 
-// startsOver says whether this login makes the consumer anew: the presence one only for a new
-// session of the agent's name; the goals, the trust objects and the key lists at every login
-// (RT-6.54 step 3, RT-6.46 step 4, RT-6.55; #1350, #1361). Those three are AckNone and read last
-// per subject or from the stream's start only when they are made, so a record a kept one sent to
-// a dead connection the server still counted alive would never come again: made anew, the new
-// credential brings the current state. After a lost connection the new one starts paused (add,
-// RT-6.35 step 3a); at a scheduled renewal it delivers at once, while the old connection lives.
-func (w spec) startsOver(freshSession bool) bool {
-	return w.goals || w.trust || w.keys || (w.presence && freshSession)
+// startsOver says whether this login makes the consumer anew: the presence one for a new
+// session of the agent's name and at a login after a lost connection (lost: the hello's `lost`,
+// #1401); the goals, the trust objects and the key lists at every login (RT-6.54 step 3, RT-6.46
+// step 4, RT-6.55; #1350, #1361). They are AckNone and read last per subject or from the stream's
+// start only when they are made, so a record a kept one sent to a dead connection the server still
+// counted alive would never come again: made anew, the new credential brings the current state.
+// After a lost connection the new one starts paused (add, RT-6.35 step 3a); at a scheduled renewal
+// the three deliver at once, while the old connection lives, and the presence one is kept: a
+// replay of every presence subject at each renewal would leave the host's crown view unknown for
+// that long every 14 minutes (RT-6.38 step 2).
+func (w spec) startsOver(freshSession, lost bool) bool {
+	return w.goals || w.trust || w.keys || (w.presence && (freshSession || lost))
 }
 
 // ensureAgentConsumer is ensureConsumer through remade (#1180).
@@ -1060,9 +1063,10 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	}
 	cfg := m.config(w, agent, owner, chans)
 	key := w.sinceKey()
-	// A new session of the same name starts the presence replay over; every login the home's
-	// goal record, its trust objects and the key lists (startsOver).
-	fresh := w.startsOver(freshSession)
+	// A new session of the same name and a login after a lost connection start the presence
+	// replay over; every login the home's goal record, its trust objects and the key lists
+	// (startsOver).
+	fresh := w.startsOver(freshSession, lostOf(ctx))
 	ci, err := m.info(ctx, w.stream, w.name)
 	if err != nil {
 		return err

@@ -51,15 +51,17 @@ type pausedConfig struct {
 }
 
 // add creates w's consumer cfg: paused until now + PauseAfterLoss when ctx is a login after a
-// lost connection (AfterLoss), else as it is. The presence consumer is never paused: it is made
-// anew only for a new session or after its inactivity threshold (an hour, long after the server
-// dropped a dead connection), and while paused the host would see nobody, its crown view unknown. The pause is set at the creation,
-// never by a pause request after it: between the two the consumer would already deliver.
+// lost connection (AfterLoss), else as it is. The presence consumer too (#1401): made anew after a
+// loss (startsOver), its replay of every presence subject, the crown claims and memberships
+// included, would else go to the dead socket alone, as the posts did (#1363). While it is paused
+// the host's crown view is unknown (natsbus: not synced until the replay has nothing pending), so
+// the host decides nothing about the crown for those seconds (RT-6.38 step 2). The pause is set at
+// the creation, never by a pause request after it: between the two the consumer would already deliver.
 // A consumer read back keeps comparing as the one wanted (same): the client's config has no
 // pause_until, so the pause never makes a later login make it anew.
 func (m *Manager) add(ctx context.Context, w spec, cfg *nats.ConsumerConfig) error {
 	stream := w.stream
-	if !lostOf(ctx) || w.presence {
+	if !lostOf(ctx) {
 		_, err := m.js.AddConsumer(stream, cfg, nats.Context(ctx))
 		return err
 	}

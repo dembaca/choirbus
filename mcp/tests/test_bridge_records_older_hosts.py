@@ -144,7 +144,11 @@ PROVEN = {
         # #1446 (0.132.0): the hello's `since` carries the marker `@unhandled` at a later login
         # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again
-        "29ba722031995b78011420f03750a831a2aa52dcf354bf970213c7a1caba8703",
+        # #1401 (0.133.0, RT-6.38 step 2): natsbus judges the presence consumer's delivery numbers
+        # (`_presence_order`, `_presence_gap`, PRESENCE_GAP_SEC) and waits longer for the sync before
+        # it announces (MEMBER_SYNC_WAIT_SEC), which this walk reaches; no reader of a bridge record
+        # changed: the tags pass again
+        "fc602dda703c026eb4e247669a86522fc2d15cb7c7d9b17f4b8dd259969ee685",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
