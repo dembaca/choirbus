@@ -162,8 +162,21 @@ async def test_the_last_delivery_once_more_is_no_gap() -> None:
     bus, _ = _unit_bus()
     for n in range(1, 4):
         await _deliver(bus, n)
+    assert bus.synced and bus.claimed("home", "agent-other")
     await _deliver(bus, 3)
     assert not bus._wake.is_set() and not bus._lost
+    assert bus.synced and bus.claimed("home", "agent-other")  # the holder is still known
+
+
+async def test_the_same_numbers_at_another_time_are_a_stream_made_anew() -> None:
+    """A PRESENCE stream made anew can repeat the delivery number and stream sequence; its server time
+    differs, so it is no duplicate: the claims are forgotten and it is a late start (a gap)."""
+    bus, _ = _unit_bus()
+    for n in range(1, 4):
+        await _deliver(bus, n)
+    reply = _presence_reply(bus, 3, 3, T0 + 500)
+    await bus._on_presence_msg(FakeMsg("presence.crown.home.agent-new", reply, encode_claim()))
+    assert not bus.claimed("home", "agent-other") and bus._wake.is_set()
 
 
 async def test_the_bus_says_once_per_replay_that_its_view_is_known_again() -> None:

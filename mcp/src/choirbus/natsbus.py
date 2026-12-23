@@ -216,13 +216,6 @@ def _jumped(last: int, seq: int) -> bool:
     return bool(last) and seq > last + 1
 
 
-def _late_start(seq: int, again: bool) -> bool:
-    """Whether delivery seq, not above the last, is a consumer made anew whose first deliveries went
-    elsewhere: a new consumer starts at 1. `again`: the last delivery itself once more (the same
-    message on a second subscription of the process), no consumer made anew (#1401)."""
-    return seq > 1 and not again
-
-
 def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
     """("anchor", anchor) for `<presence>.anchor.<token>.v1` (ADR-032 point 4), ("account", id)
     for `<presence>.account.mattermost.<id>.v1` (before 0.118.0), None for any other subject."""
@@ -2850,7 +2843,8 @@ class NatsBus:
         # afterwards (its own release) ends the handover, so a later take does not count it again
         self._handover_taken: set[str] = set()
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
-        self._presence_sseq = 0  # the stream sequence of that delivery: the same pair again is a duplicate
+        # that delivery's (delivery number, stream sequence, server time): the same again is a duplicate
+        self._presence_last: tuple[int, int, float] = (0, 0, 0.0)
         # The login said lost: its first presence delivery is no jump (_presence_order, #1401)
         self._presence_after_loss = False
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
@@ -5069,7 +5063,7 @@ class NatsBus:
     def _home_away(self) -> bool:
         return self._home_grant in (HOME_CLOSED, HOME_MISSING)
 
-    def _presence_order(self, seq: int, sseq: int) -> None:
+    def _presence_order(self, ack: Ack) -> None:
         """The presence consumer's delivery number `seq` against the last (RT-6.38 step 2, #1401).
 
         Not above the last: the consumer was made anew (a new session, a login after a lost
@@ -5086,16 +5080,22 @@ class NatsBus:
 
         Not above the last but above 1: a consumer made anew whose first deliveries went to a dead
         connection again (a login slower than its pause). That is a gap too, the first delivery
-        after a lost login included. The last delivery once more (the same delivery number and
-        stream sequence, a second subscription of the process) is none."""
+        after a lost login included.
+
+        The last delivery once more (the same delivery number, stream sequence and server time: the
+        same message on a second subscription of the process) changes nothing: no claim is forgotten,
+        no gap. A stream made anew with the same numbers has another time, so it is no duplicate."""
+        seq, key = ack.consumer_seq, (ack.consumer_seq, ack.stream_seq, ack.time)
         last, judged = self._presence_cseq, not self._presence_after_loss
-        again = (seq, sseq) == (last, self._presence_sseq)
-        self._presence_sseq = sseq
+        again = key == self._presence_last
+        self._presence_last = key
         self._presence_after_loss = False
         self._presence_cseq = seq
+        if again:
+            return
         if seq <= last:
             self._forget_claims()
-            if _late_start(seq, again):
+            if seq > 1:  # a new consumer starts at 1: its first deliveries went elsewhere
                 self._presence_gap(last, seq)
         elif judged and _jumped(last, seq):
             self._presence_gap(last, seq)
@@ -5139,7 +5139,7 @@ class NatsBus:
             log.warning("nats bus: dropped a presence message without this consumer's JetStream metadata")
             return
         self._see(ack.time)
-        self._presence_order(ack.consumer_seq, ack.stream_seq)
+        self._presence_order(ack)
         if ack.pending == 0:
             self._replay_read()
         t = msg.subject.split(".")
