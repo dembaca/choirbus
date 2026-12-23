@@ -1,4 +1,5 @@
-"""A signed approval at the asking host (ADR-022 points 3 to 5, #1047; RT-6.11 step 8, RT-6.56).
+"""A signed approval at the asking host (ADR-022 points 3 to 5, #1047; RT-6.11 step 8, RT-6.56), and the
+check of a signed permission verdict (its amendment of 2026-12-23, #1380), which nothing calls yet.
 
 A person's approval of an `effect` or `host` ask is an object they signed with a key only they hold;
 the asking agent's own server checks it, by its own clock, against the keys it pinned (`trust.State`,
@@ -15,8 +16,12 @@ trust objects do, `pinning.make_envelope`):
   passkey over the certificate's bytes); the approval's `key` is base64url(SHA-256(the session key's
   SPKI)).
 
-`verify` checks in the order of ADR-022 point 5 and raises `SignedObjectError` with a rule word; it
-reads no file and no clock. `NonceStore` is the one thing that is kept: one approval approves one ask
+A signed permission verdict (`signed-verdict`) comes in the same envelope with an `assertion`, always a
+fresh gesture. The kind is among the signed bytes and each check takes its own alone, so neither passes
+for the other.
+
+`verify` and `verify_verdict` check in the order of ADR-022 point 5 and raise `SignedObjectError` with a
+rule word; they read no clock. `NonceStore` is the one thing that is kept: one approval approves one ask
 once, so a used nonce is remembered on disk until its `exp` plus the skew.
 """
 from __future__ import annotations
@@ -85,6 +90,33 @@ class Verified:
 
 
 @dataclass(frozen=True)
+class OpenPrompt:
+    """What this server knows of its own open permission prompt, built from its own record, never from the
+    verdict: `home` and `agent` as the server names itself, Claude Code's `request` id, the `tool`, the
+    `digest` it made of the text it sent (`signedobj.prompt_digest`), whether the text was whole and
+    `offered` for a signature, and the anchors of the person the prompt went `to` and of the agent's
+    attested `owner`."""
+
+    home: str
+    agent: str
+    request: str
+    tool: str
+    digest: str
+    offered: bool
+    to: str
+    owner: str
+
+
+@dataclass(frozen=True)
+class VerifiedVerdict:
+    """A verdict that passed, its nonce spent: `signer` allows the one call that `request` asks for."""
+
+    signer: str
+    request: str
+    key: str
+
+
+@dataclass(frozen=True)
 class Envelope:
     obj: Mapping[str, Any]
     raw: bytes
@@ -98,7 +130,7 @@ def _assertion(proof: Any) -> dict[str, bytes]:
 
 
 def parse_envelope(raw: bytes, kind: str) -> Envelope:
-    """The envelope of a `signed-approval` or a `session-key`, strictly (canonical bytes, exactly the
+    """The envelope of a `signed-approval`, a `session-key` or a `signed-verdict`, strictly (canonical bytes, exactly the
     proofs its class needs, each well formed). No signature is checked here."""
     env = signedobj.loads(raw, signedobj.MAX_OBJECT_BYTES)
     if not isinstance(env, dict) or set(env) != {"v", "kind", "object", "proofs"} \
@@ -125,7 +157,7 @@ def parse_envelope(raw: bytes, kind: str) -> Envelope:
 
 
 def _proofs(kind: str, obj: Mapping[str, Any]) -> set[str]:
-    if kind == "session-key" or obj["class"] == "host":
+    if kind in ("session-key", "signed-verdict") or obj["class"] == "host":
         return {"assertion"}
     return {"session_signature", "certificate"}
 
@@ -186,6 +218,14 @@ def _check_passkey(proof: Any, key: Mapping[str, str], raw: bytes, state: trust.
         rp_id=state.rp, origin=state.origin)
 
 
+def _check_gesture(env: Envelope, pin: trust.Pin, state: trust.State) -> None:
+    """The passkey's assertion over the object itself, by the pinned key it names, which must approve."""
+    key = next((k for k in _approving_keys(pin) if k["cred"] == env.obj["key"]), None)
+    if key is None:
+        raise _refuse("signer", "the object's key is none of the person's pinned keys that approve")
+    _check_passkey(env.proofs["assertion"], key, env.raw, state)
+
+
 def _verify_session_signature(spki: bytes, raw: bytes, signature: bytes) -> None:
     """ECDSA P-256 with SHA-256 over `raw`, the value raw r||s (IEEE P1363) as WebCrypto gives it."""
     try:
@@ -236,12 +276,8 @@ def verify(raw: bytes, ask: AskFacts, state: trust.State, now: int, *,
     _check_ask(obj, ask)
     _check_times(obj, now, life=signedobj.APPROVAL_LIFE, skew=skew)
     pin = _pin(state, obj["signer"], now)
-    keys = _approving_keys(pin)
     if obj["class"] == "host":
-        key = next((k for k in keys if k["cred"] == obj["key"]), None)
-        if key is None:
-            raise _refuse("signer", "the approval's key is none of the person's pinned keys that approve")
-        _check_passkey(env.proofs["assertion"], key, env.raw, state)
+        _check_gesture(env, pin, state)
     else:
         spki = _check_certificate(unb64u(env.proofs["certificate"]), obj, ask, pin, state, now,
                                   session_life, skew)
@@ -314,3 +350,41 @@ class NonceStore:
         used[nonce] = exp
         self._host().save(NONCES_ENTRY, json.dumps(used, sort_keys=True))
         return True
+
+
+# --- a signed permission verdict (ADR-022's amendment of 2026-12-23, #1380) --------------------
+
+def _check_prompt(obj: Mapping[str, Any], prompt: OpenPrompt | None) -> OpenPrompt:
+    if prompt is None:
+        raise _refuse("prompt", "the prompt is not open in this process")
+    same = (obj["home"] == prompt.home and obj["agent"] == prompt.agent and obj["request"] == prompt.request
+            and obj["tool"] == prompt.tool and hmac.compare_digest(obj["digest"].encode(), prompt.digest.encode()))
+    if not same:
+        raise _refuse("prompt", "the verdict is not for this prompt and its text")
+    if prompt.offered is not True:
+        raise _refuse("not-offered", "the prompt was not whole or not offered for a signature")
+    return prompt
+
+
+def verify_verdict(raw: bytes, prompt: OpenPrompt | None, sender: str, state: trust.State, now: int,
+                   nonces: NonceStore, *, skew: int = signedobj.SKEW_SEC) -> VerifiedVerdict:
+    """The signed permission verdict in `raw` (an envelope) for `prompt`, this server's own open prompt with
+    the verdict's request id (None: it has none), or a SignedObjectError whose `rule` says why not. `sender`
+    is the anchor of the subject it came on. In the order of the amendment's point 8: the format, the prompt,
+    the time, the signer (the sender, the agent's attested owner and the person the prompt went to, all one,
+    pinned with a live pin), the passkey's assertion, the nonce.
+
+    The nonce is spent here, last, so a refused verdict spends none and a passed one never passes again; a
+    store that is full or cannot be written refuses. It may wait for the store's lock: not on the event
+    loop. The caller then takes the prompt out of its open ones, and allows the call only if it still was
+    there."""
+    env = parse_envelope(raw, "signed-verdict")
+    obj = env.obj
+    prompt = _check_prompt(obj, prompt)
+    _check_times(obj, now, life=signedobj.APPROVAL_LIFE, skew=skew)
+    if not obj["signer"] == sender == prompt.owner == prompt.to:
+        raise _refuse("signer", "the signer is not the sender, the agent's owner and the person asked in one")
+    _check_gesture(env, _pin(state, obj["signer"], now), state)
+    if not nonces.claim(obj["nonce"], obj["exp"], now, skew=skew):
+        raise _refuse("nonce", "used before, or the used nonces cannot be kept")
+    return VerifiedVerdict(obj["signer"], obj["request"], obj["key"])

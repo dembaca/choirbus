@@ -53,6 +53,10 @@ KEY_ADDED_LIFE = 7 * 24 * 3600
 TERM_MAX = 90 * 24 * 3600
 APPROVAL_LIFE = 10 * 60  # ADR-022 point 3, for the kinds ADR-022 adds
 
+# A permission prompt as a person signs it (ADR-022's amendment of 2026-12-23, points 1 and 2).
+PROMPT_SALT_BYTES = 16  # exactly
+PROMPT_MAX_BYTES = 4096  # the call and the description together, in UTF-8
+
 OWNER_CODE_LEN = 16  # characters of base32: 80 bits (ADR-024 point 3)
 
 
@@ -129,6 +133,36 @@ def _plain(v: Any) -> Any:
 def digest(raw: bytes) -> str:
     """The digest of an object's canonical bytes: SHA-256, 64 lower-case hex characters."""
     return hashlib.sha256(raw).hexdigest()
+
+
+def prompt_digest(salt: bytes, call: str, description: str) -> str:
+    """The digest of a permission prompt, which a `signed-verdict` names (ADR-022's amendment of
+    2026-12-23, point 2): SHA-256, 64 lower-case hex characters, over the salt, the length of the call
+    in bytes (4 bytes, big-endian), the call and the description. The length fixes where the call ends,
+    so that no text moves over the border between the two unseen; the salt has exactly 16 bytes, so that
+    no start of the call hides in it. Refused: another salt, a text without a UTF-8 form, more than
+    4096 bytes together (what no page shows whole is not signed)."""
+    if not isinstance(salt, bytes) or len(salt) != PROMPT_SALT_BYTES:
+        raise SignedObjectError("salt", f"exactly {PROMPT_SALT_BYTES} bytes are needed")
+    try:
+        first, second = call.encode("utf-8"), description.encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate
+        raise SignedObjectError("encoding", "the prompt has no UTF-8 form") from None
+    if len(first) + len(second) > PROMPT_MAX_BYTES:
+        raise SignedObjectError("size", f"more than {PROMPT_MAX_BYTES} bytes")
+    return digest(salt + len(first).to_bytes(4, "big") + first + second)
+
+
+def split_prompt(data: bytes, call_size: int) -> tuple[str, str]:
+    """(call, description) of a prompt's bytes as they travel, one after the other: the call is the
+    first `call_size` bytes (the same amendment, point 4). Refused: a border outside the bytes, and
+    one that leaves either part no valid UTF-8, as one inside a character does."""
+    if isinstance(call_size, bool) or not isinstance(call_size, int) or not 0 <= call_size <= len(data):
+        raise SignedObjectError("call-size", "the call's size does not fit the bytes")
+    try:
+        return data[:call_size].decode("utf-8"), data[call_size:].decode("utf-8")
+    except UnicodeDecodeError:
+        raise SignedObjectError("encoding", "the call or the description is not UTF-8") from None
 
 
 def _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -296,21 +330,39 @@ SCHEMAS: dict[str, dict[str, Check]] = {
 assert set(SCHEMAS) == set(KINDS)
 
 # ADR-022 point 3 (#1047): what a person signs to approve an ask, and the certificate by which a passkey
-# lets a session key sign `effect` approvals for a day. Kept apart from ADR-024's kinds: the trust
-# inbox and `pinning` never take them.
+# lets a session key sign `effect` approvals for a day; and `signed-verdict`, by which a passkey allows one
+# tool call a permission prompt asked for (the amendment of 2026-12-23, #1380). Kept apart from ADR-024's
+# kinds: the trust inbox and `pinning` never take them.
 SESSION_KEY_LIFE = 8 * 3600
+_REQUEST_RE = re.compile(r"[a-km-z]{5}")  # Claude Code's ids: five letters a-z without l
+_TOOL_RE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")  # ASCII alone: no look-alike letter in a signed tool
+
+
+def _matching(pattern: re.Pattern[str], what: str) -> Check:
+    def check(v: Any) -> None:
+        if not isinstance(v, str) or not pattern.fullmatch(v):
+            raise _bad(f"{what} is needed")
+    return check
+
+
 APPROVAL_SCHEMAS: dict[str, dict[str, Check]] = {
     "signed-approval": {"ask": _str(80), "agent": _NAME, "card": _hex64, "class": _enum("effect", "host"),
                         "action": _str(32), "object": _str(200, 0), "scope": _str(200, 0),
                         "answer": _str(120), "signer": _ANCHOR, "key": _bytes(maxlen=1024), **_TIMES},
     "session-key": {"pub": _bytes(maxlen=1024), "signer": _ANCHOR, "classes": _list(_enum("effect"), 1, 1),
                     "homes": _list(_HOME, 1, 16), **_TIMES},
+    # `digest`: `prompt_digest` of what the page showed. One class and one behavior: every permission
+    # prompt is a `host` ask, and an `allow` means this one call.
+    "signed-verdict": {"home": _HOME, "agent": _NAME, "request": _matching(_REQUEST_RE, "a request id"),
+                       "tool": _matching(_TOOL_RE, "a tool's name"), "digest": _hex64, "class": _enum("host"),
+                       "behavior": _enum("allow"), "signer": _ANCHOR, "key": _bytes(maxlen=1024), **_TIMES},
 }
-APPROVAL_KIND_LIFE: dict[str, int] = {"signed-approval": APPROVAL_LIFE, "session-key": SESSION_KEY_LIFE}
+APPROVAL_KIND_LIFE: dict[str, int] = {"signed-approval": APPROVAL_LIFE, "session-key": SESSION_KEY_LIFE,
+                                      "signed-verdict": APPROVAL_LIFE}
 
 
 def check_approval_object(obj: Any) -> str:
-    """The kind of an object of ADR-022 point 3 (`signed-approval`, `session-key`): `v` 1, the kind's
+    """The kind of an object of ADR-022 point 3 (`signed-approval`, `session-key`, `signed-verdict`): `v` 1, the kind's
     keys and types, `exp` after `iat` within the kind's life, and for an approval an action on its
     class's list (ADR-021 point 3). Fails closed on anything else."""
     from . import askclass
@@ -334,7 +386,7 @@ def check_approval_object(obj: Any) -> str:
 
 
 def parse_approval(raw: bytes) -> tuple[str, dict[str, Any]]:
-    """(kind, object) of the bytes of an approval or a certificate, canonical and checked as
+    """(kind, object) of the bytes of an approval, a certificate or a verdict, canonical and checked as
     `parse` checks the kinds of ADR-024."""
     obj = loads(raw)
     kind = check_approval_object(obj)
