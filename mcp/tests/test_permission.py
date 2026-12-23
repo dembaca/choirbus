@@ -2,6 +2,9 @@
 
 import asyncio
 import json
+import subprocess
+import sys
+import threading
 
 import anyio
 import pytest
@@ -157,7 +160,7 @@ def test_a_value_that_looks_like_a_path(value):
 
 @pytest.mark.parametrize("key", ["content", "old_string", "new_string", "new_source", "text", "body", "data",
                                  "new_text", "old_text", "new_str", "old_str", "lines", "insert",
-                                 "replacement", "newText", "oldStr", "new-string", "Content", "patch", "diff"])
+                                 "replacement", "newText", "oldStr", "new-string", "Content", "patch", "diff", "file_text", "contents"])
 def test_a_key_that_names_content(key):
     assert _shown("mcp__x__y", {"path": FILE, key: "x = 1"}) == {"path": FILE, key: "‹5 chars›"}
 
@@ -271,15 +274,71 @@ def test_credentials_leave_only_the_paths_and_sizes():
     assert _shown("mcp__x__y", {"source": "https://u:hunter2@x.example/a"})["source"] == "‹29 chars›"
 
 
-def test_a_value_that_looks_like_a_credential_hides_every_value():
-    """RT-6.13 step 2: secret_scan's rules for files, with or without a path."""
+def test_a_value_that_looks_like_a_credential():
+    """RT-6.13 step 2: secret_scan's rules for files. Without a path that value alone is hidden,
+    beside any path every value but the paths."""
     for value in ("password: hunter2", "AKIA" + "A" * 16, "Bearer " + "a1" * 10):
-        assert _shown("mcp__x__y", {"issue": "PROJ-1", "note": value}) == {
-            "issue": "‹6 chars›", "note": f"‹{len(value)} chars›"}
+        size = f"‹{len(value)} chars›"
+        args = {"title": "Login", "repo": "x/y", "issue": 7, "body": value, "labels": ["bug", value]}
+        assert _shown("mcp__x__y", args) == args | {"body": size, "labels": ["bug", size]}
+        assert permission.credential_call("mcp__x__y", args)
+        assert _shown("mcp__x__y", {"path": FILE, "k": "v", "note": value}) == {
+            "path": FILE, "k": "‹1 chars›", "note": size}
     commit = "0123456789abcdef0123456789abcdef01234567"  # a long run alone is none
     assert _shown("mcp__x__y", {"commit": commit}) == {"commit": commit}
     # a line too long to judge counts beside a path
     assert _shown("mcp__x__y", {"path": FILE, "x": "語" * 1500, "k": "v"})["k"] == "‹1 chars›"
+
+
+@pytest.mark.parametrize("key", [
+    "password", "passwd", "passphrase", "secret", "token", "api_key", "private_key", "credential",
+    "credentials", "db_password", "clientSecret", "APIKey", "X-Api-Key", "smtp.passwd", "ACCESS_TOKEN",
+    "page_token"])
+def test_a_key_that_names_a_secret(key):
+    """RT-6.13 step 2: what lies under it is hidden, with or without a path, for every tool but Bash."""
+    assert _shown("mcp__x__y", {"user": "u", key: "x1"}) == {"user": "u", key: "‹2 chars›"}
+    assert _shown("mcp__x__y", {"user": "u", key: 4711}) == {"user": "u", key: "‹4 chars›"}
+    assert _shown("mcp__x__y", {"path": FILE, "user": "u", key: "x1"}) == {
+        "path": FILE, "user": "u", key: "‹2 chars›"}
+    assert _shown("Write", {"file_path": FILE, key: "x1"}) == {"file_path": FILE, key: "‹2 chars›"}
+    assert _shown("Bash", {"command": "ls", key: "x1"}) == {"command": "ls", key: "x1"}
+    assert permission.credential_call("mcp__x__y", {key: 4711})
+    assert not permission.credential_call("Bash", {"command": "ls", key: "x1"})
+
+
+def test_a_key_that_only_holds_a_secrets_word():
+    args = {"max_tokens": 100, "token_count": 3, "secret_name": "db", "key": "PROJ-1", "monkey": "x",
+            "password_hint": "h", "public_key": "k", "api_keys": 2}
+    assert _shown("mcp__x__y", args) == args
+    assert not permission.credential_call("mcp__x__y", args)
+
+
+def test_every_leaf_under_a_secret_key_is_hidden():
+    """RT-6.13 step 2: an object keeps its keys, an array of plain values is one size, a path
+    there is hidden too; true, false and null stay."""
+    assert _shown("mcp__x__y", {"credentials": {
+        "user": "u", "path": "/r/a", "pin": 12, "on": True, "none": None, "codes": ["a", "bc"],
+        "more": [{"v": "abc"}, ["d"]]}, "token": ["/a", "/b"], "secret": True, "password": None}) == {
+        "credentials": {"user": "‹1 chars›", "path": "‹4 chars›", "pin": "‹2 chars›", "on": True, "none": None,
+                        "codes": "‹2 items, 3 chars›", "more": [{"v": "‹3 chars›"}, "‹1 items, 1 chars›"]},
+        "token": "‹2 items, 4 chars›", "secret": True, "password": None}
+    assert not permission.credential_call("mcp__x__y", {"secret": True, "password": None})
+
+
+def test_paths_in_arrays_and_objects():
+    """RT-6.13 step 2: `files` and `paths` name paths, `profile` does not; an object is judged by its
+    own keys, a count is no path."""
+    assert _shown("mcp__x__y", {"files": ["src/a.py"], "content": "A=1"})["content"] == "‹3 chars›"
+    names = [f"src/module{n}/file{n}.py" for n in range(20)]
+    assert _shown("mcp__x__y", {"files": names}) == {"files": names}
+    assert _shown("mcp__x__y", {"paths": ["a.txt", ".env"], "v": "x"})["v"] == "‹1 chars›"
+    assert _shown("mcp__x__y", {"files": [{"path": "a.md", "content": "x"}], "message": "docs"}) == {
+        "files": [{"path": "a.md", "content": "‹1 chars›"}], "message": "docs"}
+    for args in ({"profile": "dev", "body": "Done."}, {"awsProfiles": ["dev"], "body": "Done."},
+                 {"max_files": 10, "include_files": True, "query": "x"}):
+        assert _shown("mcp__x__y", args) == args
+    for odd in (5, {"a.md": "x"}):  # no string where one path is expected: in doubt
+        assert _shown("mcp__x__y", {"file": odd, "v": "x"})["v"] == "‹1 chars›"
 
 
 def test_the_file_tools_are_at_least_as_strict():
@@ -294,17 +353,95 @@ def test_the_file_tools_are_at_least_as_strict():
 
 @pytest.mark.parametrize("args", [
     {"note": "ideas/plan.md", "content": "A=1"},        # a path under an unknown key, not like one
-    {"files": ["src/a.py"], "content": "A=1"},          # so too in an array under a plural key
+    {"attachments": ["src/a.py"], "content": "A=1"},    # so too in an array
     {"title": "Plan", "content": "A=1"},                # a tool that names no path
-    {"path": FILE, "file_text": "A=1"},                 # short, under a key that names no content
+    {"path": FILE, "payload": "A=1"},                   # short, under a key that names no content
     {"path": FILE, "rows": ["A=1", "B=2"]},             # so too an array that is short in all
     {"path": FILE, "vars": {f"K{n}": "v" * 20 for n in range(20)}},  # an object is not added up
-    {"password": "hunter2"},                            # only values are judged, not key and value
+    {"apikey": "hunter2", "pin": 4711},                 # a secret under a key on no list
+    {"name": "API_TOKEN", "value": "hunter2"},          # a key and its value in two fields
     {"path": ".env", "value": "/hunter2"},              # a value that starts like a path passes for one
 ])
 def test_what_the_check_knowingly_misses(args):
     """RT-6.13 step 2 names these: shown whole."""
     assert _shown("mcp__x__y", args) == args
+
+
+# --- the look at the file system has a deadline (#1393) ------------------------------------
+
+@pytest.fixture
+def hung(monkeypatch):
+    """A resolver that hangs, as on a dead network mount, until the test ends; its calls."""
+    release, calls = threading.Event(), []
+    monkeypatch.setattr(permission, "_checks", threading.BoundedSemaphore(permission.CHECKS_MAX))
+
+    def resolver(path):
+        calls.append(path)
+        release.wait(30)
+        return path
+
+    monkeypatch.setattr(permission, "_resolved", resolver)
+    monkeypatch.setattr(permission, "CHECK_SEC", 0.2)
+    yield calls
+    release.set()
+    for thread in threading.enumerate():
+        if thread.name == "permission-check":
+            thread.join(5)
+
+
+def _params(**args):
+    return REQUEST | {"tool_name": "mcp__fs__write", "input_preview": json.dumps(args)}
+
+
+@pytest.mark.anyio
+async def test_a_path_that_hangs_counts_as_a_credential_file_and_the_loop_stays_free(hung):
+    """RT-6.13 step 2: the DM goes out with sizes after the deadline; other work goes on."""
+    params, ticks = _params(path="/mnt/dead/a.txt", mode="add"), 0
+
+    async def tick():
+        nonlocal ticks
+        while True:
+            await anyio.sleep(0.01)
+            ticks += 1
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(tick)
+        with anyio.fail_after(5):
+            hidden = await permission.credential_prompt(params)
+        group.cancel_scope.cancel()
+    assert hidden and ticks >= 5 and hung == ["/mnt/dead/a.txt"]
+    text = permission.prompt(params, credential=hidden)
+    assert "/mnt/dead/a.txt" in text and "‹3 chars›" in text and hung == ["/mnt/dead/a.txt"]
+
+
+@pytest.mark.anyio
+async def test_hung_checks_do_not_pile_up(hung):
+    """At most CHECKS_MAX threads; a call with no path, a Bash call and a listed name need none."""
+    for _ in range(permission.CHECKS_MAX + 3):
+        assert await permission.credential_prompt(_params(path="/mnt/dead/a.txt"))
+    assert len(hung) == permission.CHECKS_MAX
+    assert sum(t.name == "permission-check" for t in threading.enumerate()) == permission.CHECKS_MAX
+    assert not await permission.credential_prompt(_params(issue="PROJ-1", body="Done."))
+    assert not await permission.credential_prompt(REQUEST | {"input_preview": '{"path": "/mnt/dead/a"}'})
+
+
+@pytest.mark.anyio
+async def test_a_check_gives_its_place_back(monkeypatch):
+    def fails():
+        raise ValueError("x")
+
+    for _ in range(permission.CHECKS_MAX + 2):
+        assert not await permission.credential_prompt(_params(path=FILE))
+        assert await permission.in_time(fails)  # in doubt yes
+
+
+def test_a_hung_check_holds_up_no_exit():
+    """The loop and the process end while the thread still hangs."""
+    code = ("import asyncio, time; from choirbus import permission as p; p.CHECK_SEC = 0.1; "
+            "p._resolved = lambda path: time.sleep(60); "
+            "print(asyncio.run(p.credential_prompt({'tool_name': 'x', 'input_preview': '{\"path\": \"/a\"}'})))")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0 and done.stdout == "True\n"
 
 
 def test_bash_is_never_judged():
@@ -322,6 +459,10 @@ def test_a_short_preview_that_does_not_parse_shows_no_file_content():
         assert permission.preview("mcp__x__y", cut) == f"filename: a.txt ‹input not shown: {len(cut)} chars›"
     env = '{"path": ".env", "value": "hunter2'
     assert permission.preview("mcp__x__y", env) == f"path: .env ‹input not shown: {len(env)} chars›"
+    for cut in ('{"user": "u", "api_key": "hunt', '{"user": "u", "pageToken": 47', '{"credentials": {"user": "u'):
+        assert permission.preview("mcp__x__y", cut) == f"‹input not shown: {len(cut)} chars›"
+    hidden = '{"credentials": {"path": "/r/a", "x": "'
+    assert "/r/a" in permission.preview("mcp__x__y", hidden)  # the text does not show what lies in what
     comment = '{"issue": "PROJ-1", "body": "It is do'
     assert permission.preview("mcp__x__y", comment) == comment
 

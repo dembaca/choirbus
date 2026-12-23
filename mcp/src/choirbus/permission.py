@@ -31,13 +31,16 @@ very person (`Pending.to`), one of the session's attested trusted anchors who ap
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import fnmatch
 import json
 import logging
 import os
 import re
+import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -65,13 +68,15 @@ PATCH_KEYS = frozenset({"patch", "diff"})
 # Keys that name content, in snake case (_snake): whatever its length, beside a path.
 CONTENT_KEYS = PATCH_KEYS | {
     "content", "old_string", "new_string", "new_source", "edits", "text", "body", "data",
-    "new_text", "old_text", "new_str", "old_str", "lines", "insert", "replacement"}
+    "new_text", "old_text", "new_str", "old_str", "lines", "insert", "replacement", "file_text", "contents"}
 # The keys whose value the DM always shows whole.
 PATH_KEYS = frozenset({"file_path", "notebook_path", "path"})
-# What else names a path, for the checks alone: a key that ends so (camel case too), one of
-# these names, or a value that starts like a path.
-PATH_ENDINGS = ("path", "file", "filename", "file_name", "dir", "directory", "folder")
+# What else names a path, for the checks alone: a key that ends so (camel case too) but is no
+# profile, one of these names, or a value that starts like a path.
+PATH_LISTS = ("paths", "files")
+PATH_ENDINGS = ("path", "file", "filename", "file_name", "dir", "directory", "folder", *PATH_LISTS)
 PATH_NAMES = frozenset({"source", "destination", "dest", "target"})
+NO_PATHS = ("profile", "profiles")
 PATH_LIKE = re.compile(r"~?/|\.\.?[\\/]|file:|[a-z]:[\\/]", re.I)
 # Any other tool's string longer than this, or spanning lines, shows as its size.
 SHORT_CHARS = 200
@@ -81,6 +86,9 @@ ELIDED = re.compile(r"\s*⋯ (\d+) code points elided ⋯\s*")
 # that Claude Code cut so that it no longer parses.
 PAIR = re.compile(r'"((?:[^"\\]|\\.)*)"\s*:\s*(?:"((?:[^"\\]|\\.)*)("?))?')
 
+# A key whose last part or parts name a secret: what lies under it never shows (`max_tokens` does).
+SECRET_KEY = re.compile(
+    r"(?:^|_)(?:password|passwd|passphrase|secret|token|api_key|private_key|credentials?)$")
 # Files that usually hold credentials (credential_path): names, and folders anywhere in the path.
 CREDENTIAL_NAMES = (
     ".env", ".env.*", "*.env", ".envrc", ".netrc", ".npmrc", ".pypirc", ".pgpass", ".my.cnf",
@@ -92,6 +100,12 @@ CREDENTIAL_FOLDERS = (
 _CREDENTIAL_NAME = re.compile("|".join(fnmatch.translate(n) for n in CREDENTIAL_NAMES))
 # A variable, a wildcard, a control character or one of Claude Code's marks: no path to judge by.
 _NO_PLAIN_PATH = re.compile(r"[$`*?\[\]{}⋯\x00-\x1f]|%\w+%|\(value unserializable\)")
+
+# How long the look at the file system may take (credential_prompt), and how many of them may
+# hang at once: a thread on a dead network mount cannot be ended.
+CHECK_SEC = 1.0
+CHECKS_MAX = 4
+_checks = threading.BoundedSemaphore(CHECKS_MAX)
 
 
 # The relay log (RT-6.13 step 6): past LOG_LINES it is cut to the newest LOG_KEEP,
@@ -174,25 +188,29 @@ def _long(text: str) -> bool:
 
 
 def _snake(key: str) -> str:
-    """`newText` and `new-text` as `new_text`."""
-    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).replace("-", "_").lower()
+    """`newText`, `new-text` and `New.Text` as `new_text`, `APIKey` as `api_key`."""
+    parts = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", key)
+    return re.sub(r"[^a-z0-9]+", "_", parts.lower())
 
 
 def _names_path(key: str) -> bool:
     name = _snake(key)
-    return name.endswith(PATH_ENDINGS) or name in PATH_NAMES
+    return (name.endswith(PATH_ENDINGS) and not name.endswith(NO_PATHS)) or name in PATH_NAMES
 
 
 class _Node(NamedTuple):
     """One value of a call: the key it goes by (an array's items go by the array's) and
-    whether that key, or one above it, names content."""
+    whether that key, or one above it, names content or a secret."""
 
     key: str
     value: Any
     content: bool = False
+    secret: bool = False
 
     def child(self, key: str, value: Any) -> _Node:
-        return _Node(key, value, self.content or _snake(key) in CONTENT_KEYS)
+        name = _snake(key)
+        return _Node(key, value, self.content or name in CONTENT_KEYS,
+                     self.secret or bool(SECRET_KEY.search(name)))
 
     def children(self) -> list[_Node]:
         if isinstance(self.value, dict):
@@ -217,21 +235,34 @@ def _weight(value: Any) -> int:
         return sum(len(k) + _weight(v) for k, v in value.items())
     if isinstance(value, list):
         return sum(map(_weight, value))
-    return 0 if value is None or isinstance(value, bool) else len(json.dumps(value))
+    return len(json.dumps(value)) if _is_number(value) else 0
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _is_path(node: _Node) -> bool:
-    """A value under a key that names a path (also one that is no string: in doubt), or one that
-    starts like a path under a key that names no content. An array's items are judged, not it."""
+    """A value under a key that names a path, or one that starts like a path under a key that
+    names no content. An array's items are judged, not it."""
     if _names_path(node.key):
-        return node.value is not None and not isinstance(node.value, list)
+        return isinstance(node.value, str) or _path_in_doubt(node)
     return isinstance(node.value, str) and not node.content and bool(PATH_LIKE.match(node.value))
+
+
+def _path_in_doubt(node: _Node) -> bool:
+    """Under a key that names a path a number (but a count: `max_files`), or an object that names
+    no path of its own, may be one that cannot be read."""
+    if isinstance(node.value, dict):
+        return not any(_is_path(n) for c in node.children() for n in _nodes(c))
+    return _is_number(node.value) and not _snake(node.key).endswith(PATH_LISTS)
 
 
 def _path_list(node: _Node) -> bool:
     """Whether an array holds nothing but paths, none with a blank: no content, however long."""
+    named = node.key in PATH_KEYS or (_names_path(node.key) and _snake(node.key).endswith(PATH_LISTS))
     return all(isinstance(c.value, str) and _is_path(c) and not re.search(r"\s", c.value)
-               and (c.key in PATH_KEYS or PATH_LIKE.match(c.value)) for c in node.children())
+               and (named or PATH_LIKE.match(c.value)) for c in node.children())
 
 
 def _content_text(node: _Node) -> bool:
@@ -286,15 +317,22 @@ def _listed(path: str) -> bool:
     return bool(parts and _CREDENTIAL_NAME.match(parts[-1])) or any(f"/{f}/" in inside for f in CREDENTIAL_FOLDERS)
 
 
+def _resolved(path: str) -> str:
+    """Where a path leads on this host, a relative one from the workspace."""
+    return os.path.realpath(os.path.join(session_file.project_dir(), os.path.expanduser(path)))
+
+
 def _credential_file(path: str) -> bool:
-    """Whether a path, as written or as it resolves on this host (a link, a relative one from the
-    workspace), names a file or folder of the lists above or the bus's own state."""
+    """Whether a path, as written or as it resolves on this host, names a file or folder of the
+    lists above or the bus's own state. It looks at the file system, so it can hang."""
     try:
         plain = _plain(path.strip())
-        resolved = os.path.realpath(os.path.join(session_file.project_dir(), os.path.expanduser(plain)))
+        if _listed(plain):
+            return True
+        resolved = _resolved(plain)
     except (OSError, ValueError):
         return True
-    return _listed(plain) or _listed(resolved) or any(
+    return _listed(resolved) or any(
         f"{resolved}/".casefold().startswith(f"{d}/".casefold()) for d in attach.own_dirs())
 
 
@@ -306,17 +344,27 @@ def credential_path(path: object) -> bool:
 
 
 def credential_call(tool: str, args: dict[str, Any]) -> bool:
-    """Whether a call touches a file that usually holds credentials, or a value of it looks like
-    one (`secret_scan.findings`, the rules for files). In doubt yes: a file tool without a path,
-    and beside a path a line too long to judge. A Bash command's words are not judged as paths."""
-    return _credential_call(tool, list(_nodes(_Node("", args))))
+    """Whether the DM hides anything of a call as a credential: the call touches a file that
+    usually holds some, a value looks like one, or a key names a secret. It can hang
+    (_credential_file). A Bash command's words are not judged as paths."""
+    nodes = list(_nodes(_Node("", args)))
+    return (_credential_mode(tool, nodes) or _credential_value(nodes, doubt=False)
+            or any(_is_secret(tool, n) for n in nodes))
 
 
-def _credential_call(tool: str, nodes: list[_Node]) -> bool:
+def _is_secret(tool: str, node: _Node) -> bool:
+    """A string or number under a key that names a secret; true, false and null tell none."""
+    return node.secret and tool != "Bash" and (isinstance(node.value, str) or _is_number(node.value))
+
+
+def _credential_mode(tool: str, nodes: list[_Node]) -> bool:
+    """Whether every value but the paths is hidden: the call touches a file that usually holds
+    credentials, or beside any path a value looks like one. In doubt yes: a file tool without a
+    path, and beside a path a line too long to judge."""
     paths = [n for n in nodes if _is_path(n)]
-    if not paths and tool in CONTENT_TOOLS:
-        return True
-    return any(map(_credential_node, paths)) or _credential_value(nodes, doubt=bool(paths))
+    if not paths:
+        return tool in CONTENT_TOOLS
+    return any(map(_credential_node, paths)) or _credential_value(nodes, doubt=True)
 
 
 def _credential_value(nodes: list[_Node], *, doubt: bool) -> bool:
@@ -335,8 +383,9 @@ def _credential_node(node: _Node) -> bool:
 
 @dataclass(frozen=True)
 class _View:
-    """How the DM shows a call's values: long text as its size; in a call with file content
-    (`content`) all of that too; with credentials (`credential`) every value but the paths."""
+    """How the DM shows a call's values: long text, a value that looks like a credential and what
+    a key names a secret as their size; in a call with file content (`content`) all of that too;
+    in one with a credential file (`credential`) every value but the paths."""
 
     tool: str
     content: bool
@@ -349,19 +398,22 @@ class _View:
             return self._array(node)
         if isinstance(node.value, str):
             return _size(node.value) if self.hides(node) else node.value
-        if self.credential and type(node.value) in (int, float):  # true, false and null stay
+        if _is_number(node.value) and (self.credential or _is_secret(self.tool, node)):
             return _size(json.dumps(node.value))
         return node.value
 
     def hides(self, node: _Node) -> bool:
         """Whether a string shows as its size."""
-        whole = PATH_KEYS | {"command"} if self.tool == "Bash" else PATH_KEYS
-        if node.key in whole:
-            return False
-        if _long(node.value):
+        if self.tool == "Bash":
+            return node.key not in PATH_KEYS | {"command"} and _long(node.value)
+        if node.secret or node.key in PATH_KEYS:
+            return node.secret
+        if _long(node.value) or secret_scan.findings(node.value, file=True):
             return True
-        if _is_path(node) and not secret_scan.findings(node.value, file=True):
-            return False
+        return self._beside_paths(node) and not _is_path(node)
+
+    def _beside_paths(self, node: _Node) -> bool:
+        """Whether the call, not the value, makes it hidden."""
         return self.credential or (self.content and node.content)
 
     def _object(self, node: _Node) -> dict[str, Any]:
@@ -377,6 +429,7 @@ class _View:
         """An array as one size where it is content as a whole; one that holds objects or
         arrays keeps its shape, with their values as sizes."""
         whole = (self.content or self.credential) and _is_content(node)
+        whole = whole or (node.secret and self.tool != "Bash")
         items = node.children()
         if self._one_size(items, whole):
             return f"‹{len(items)} items, {_weight(node.value)} chars›"
@@ -388,43 +441,111 @@ class _View:
         return whole or (self.credential and not any(map(_is_path, items)))
 
 
-def preview(tool: str, text: str) -> str:
-    """input_preview without file content (RT-6.13): Bash's command in full, no
-    decision without it; the rest as _View. Claude Code sends JSON-shaped text,
-    cut per top-level field; what does not parse shows only for Bash, or short
-    and without a sign of file content or credentials."""
+class _Call(NamedTuple):
+    """An `input_preview` as read: its arguments, None when it is no whole JSON object; every
+    value in it; and for one that does not parse each key and value found, with whether the
+    value is there to its end."""
+
+    args: dict[str, Any] | None
+    nodes: list[_Node]
+    pairs: list[tuple[str, str, str]]
+
+
+def _read(text: str) -> _Call:
     try:
         args = json.loads(text)
     except ValueError:
         args = None
     if isinstance(args, dict):
-        if tool == "Bash":
-            view = _View(tool, content=False, credential=False)
-        else:
-            view = _View(tool, file_content(tool, args), credential_call(tool, args))
-        return json.dumps(view.shown(_Node("", args)), ensure_ascii=False)
-    return text if tool == "Bash" else _cut_preview(tool, text)
+        return _Call(args, list(_nodes(_Node("", args))), [])
+    top, pairs = _Node("", text), PAIR.findall(text)
+    return _Call(None, [top, *(top.child(k, v) for k, v, _ in pairs)], pairs)
 
 
-def _cut_preview(tool: str, text: str) -> str:
+def preview(tool: str, text: str, credential: bool | None = None) -> str:
+    """input_preview without file content (RT-6.13): Bash's command in full, no
+    decision without it; the rest as _View. Claude Code sends JSON-shaped text,
+    cut per top-level field; what does not parse shows only for Bash, or short
+    and without a sign of file content or credentials. `credential`: credential_prompt's
+    answer; without it the check runs here."""
+    call = _read(text)
+    if tool == "Bash":
+        view = _View(tool, content=False, credential=False)
+        return text if call.args is None else _dump(view, call.args)
+    if credential is None:
+        credential = _credential_mode(tool, call.nodes)
+    view = _View(tool, _file_content(tool, call.nodes), credential)
+    return _cut_preview(view, text, call) if call.args is None else _dump(view, call.args)
+
+
+def _dump(view: _View, args: dict[str, Any]) -> str:
+    return json.dumps(view.shown(_Node("", args)), ensure_ascii=False)
+
+
+def _cut_preview(view: _View, text: str, call: _Call) -> str:
     """A preview that is no JSON object, judged by the keys and values found in it."""
-    top = _Node("", text)
-    pairs = PAIR.findall(text)
-    nodes = [top, *(top.child(k, v) for k, v, _ in pairs)]
-    view = _View(tool, _file_content(tool, nodes), _credential_call(tool, nodes))
-    if not any((view.content, view.credential, _chars(text) > SHORT_CHARS)):
+    hidden = (view.content, view.credential, _chars(text) > SHORT_CHARS,
+              any(n.secret for n in call.nodes), _credential_value(call.nodes, doubt=False))
+    if not any(hidden):
         return text
-    named = [_Node(k, v) for k, v, closed in pairs if closed and _names_path(k)]
+    named = [_Node("", {}).child(k, v) for k, v, closed in call.pairs if closed and _names_path(k)]
     paths = [f"{n.key}: {n.value}" for n in named if not view.hides(n)]
     return " ".join([*paths, f"‹input not shown: {_chars(text)} chars›"])
 
 
-def prompt(params: Mapping[str, Any]) -> str:
+async def credential_prompt(params: Mapping[str, Any]) -> bool:
+    """Whether the prompt's call touches a file that usually holds credentials (_credential_mode),
+    for `prompt`. The model chose the path, and a look at a dead network mount hangs: so a call
+    with a path is judged in a thread (in_time)."""
+    tool, nodes = str(params.get("tool_name", "")), _read(str(params.get("input_preview", ""))).nodes
+    if tool == "Bash" or not any(map(_is_path, nodes)):
+        return tool in CONTENT_TOOLS
+    return await in_time(lambda: _credential_mode(tool, nodes))
+
+
+async def in_time(check: Callable[[], bool]) -> bool:
+    """`check` in a thread of its own, True when it fails or takes longer than CHECK_SEC. A thread
+    that hangs is left behind: a daemon, so it holds up no exit, and at most CHECKS_MAX of them;
+    past that the answer is True at once."""
+    if not _checks.acquire(blocking=False):
+        log.warning("permission check: %d still hang, the answer is yes", CHECKS_MAX)
+        return True
+    loop = asyncio.get_running_loop()
+    answer: asyncio.Future[bool] = loop.create_future()
+
+    def settle(found: bool) -> None:
+        if not answer.done():
+            answer.set_result(found)
+
+    def run() -> None:
+        found = True
+        try:
+            found = check()
+        except Exception as exc:  # noqa: BLE001 — in doubt yes
+            log.warning("permission check failed: %s", type(exc).__name__)
+        finally:
+            _checks.release()
+        with contextlib.suppress(RuntimeError):  # the loop has ended meanwhile
+            loop.call_soon_threadsafe(settle, found)
+
+    try:
+        threading.Thread(target=run, name="permission-check", daemon=True).start()
+    except RuntimeError:  # no thread to be had
+        _checks.release()
+        return True
+    try:
+        return await asyncio.wait_for(answer, CHECK_SEC)
+    except asyncio.TimeoutError:
+        log.warning("permission check: no answer in %g s, the answer is yes", CHECK_SEC)
+        return True
+
+
+def prompt(params: Mapping[str, Any], *, credential: bool | None = None) -> str:
     """The DM to the human: what wants to run, and how to answer. Both texts
     come from the model's tool call: shown as code, never as markdown."""
     rid = str(params.get("request_id", ""))
     tool = re.sub(r"[^\w.:-]", "", str(params.get("tool_name", ""))) or "?"
-    args = preview(tool, str(params.get("input_preview", "")))
+    args = preview(tool, str(params.get("input_preview", "")), credential)
     if len(args) > PREVIEW_CHARS:
         args = args[:PREVIEW_CHARS] + " ⋯ cut"
     return "\n".join([
