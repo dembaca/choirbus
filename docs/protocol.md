@@ -504,17 +504,16 @@ session before `files` ignores that key and carries or shows the post without it
 
 ## Over NATS: the bridge's report of a refused post
 
-When the bridge will not write an agent's post or reaction to Mattermost for good, it
+When the bridge will not write an agent's post to Mattermost for good, it
 publishes on `<bus>.relay.dm.<agent>.<the bridge bot's id>`, the subject of a forwarded
 direct message, where `<agent>` is the post's sender:
 
 ```json
-{"v":2,"kind":"mirror_refused","home":"proj","seq":12,"what":"reaction",
- "why":"not_found","emoji":"eyes","target":"n1:proj:9"}
+{"v":2,"kind":"mirror_refused","home":"proj","seq":12,"why":"not_found"}
 ```
 
-`what` is `post` or `reaction`; `emoji` and `target` (a NATS post id or a Mattermost post
-id) come with a reaction only; `why` is a code, never Mattermost's words. A host reads
+`home` and `seq` name the post; `why` is a code, never Mattermost's words. A refused
+reaction is not reported. A host reads
 `v` 1 there as a forwarded DM and drops every version it does not know. When a report is
 sent and what the host shows is [arc42 §6.47 step 13](arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)
 (RT-6.47).

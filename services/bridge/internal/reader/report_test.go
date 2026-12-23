@@ -48,7 +48,7 @@ func TestARefusedPostIsReportedAfterThePositionMoved(t *testing.T) {
 	mustPublish(t, nc, "bus.ch.home.agent-a", `{"v":1,"kind":"post","text":"hello"}`)
 	select {
 	case got := <-pub.got:
-		want := `bus.relay.dm.agent-a.bot {"v":2,"kind":"mirror_refused","home":"home","seq":1,"what":"post","why":"refused"}`
+		want := `bus.relay.dm.agent-a.bot {"v":2,"kind":"mirror_refused","home":"home","seq":1,"why":"refused"}`
 		if got != want {
 			t.Fatal(got)
 		}

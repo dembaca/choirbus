@@ -107,7 +107,7 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1354: natsbus reads the bridge's refusal report beside the relayed DM, which this walk
         # reaches through NatsBus; `decode_relay` and every older reader are unchanged: the tags pass
-        "f732759808b69f6aca217476b740d4d931001898b3fdcbdc76190754bde48423",
+        "e435d798891c37c934c8bb8c973d6c0dbe166045826522a678e3c90fbe1b0e9f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -132,7 +132,7 @@ PROVEN = {
     "bridge_records/goal_record.json":
         "b13bcd08329ad449dbb7589c88bfaeec94a92012b26b7069ca8c66d844fed368",
     "bridge_records/mirror_refused.json":
-        "b1af53819ffe830d095c59d8fa609961193b4bf862ddf72442ad5b8bb6e17b36",
+        "ff8360c67bd76aec5d7e5eeece5bc964cb81564537e1a4776ae4c43c9192581f",
     "bridge_records/person_post.json":
         "6059db395e977061ebca4dc40cfc0289b0ecbf554c0d447a9f5eb7d445f14acb",
     "bridge_records/person_reaction.json":
@@ -294,8 +294,7 @@ async def test_an_older_host_drops_the_refusal_report_and_moves_past_it(
     nb = mods["natsbus"]
     if host == "today":
         got = nb.decode_relay_or_refusal(_raw("mirror_refused.json"), BOT, "@dm", 7, float(NOW))
-        assert (got.post_id, got.what, got.why, got.emoji, got.target) == (
-            "n1:home:9", "reaction", "too_large", "eyes", "n1:home:3")
+        assert (got.post_id, got.why) == ("n1:home:9", "too_large")
     elif from_tag:
         with pytest.raises(nb.MessageError, match="^unknown version$"):
             nb.decode_relay(_raw("mirror_refused.json"), BOT, "@dm", 7, float(NOW))

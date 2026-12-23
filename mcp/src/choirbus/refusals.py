@@ -1,4 +1,4 @@
-"""The bridge's report that a post or reaction of this agent was not written to Mattermost
+"""The bridge's report that a post of this agent was not written to Mattermost
 (RT-6.47 step 13, RT-6.42 step 13; #1354): `<bus>.relay.dm.<agent>.<bridge bot id>` with `v` 2.
 
 The text is built here from a fixed list of reason codes, never from the bridge's or
@@ -40,21 +40,15 @@ REASONS = {
     "target_bot": "the post it names is another bot's",
 }
 
-_WHAT = re.compile("post|reaction")
 _WHY = re.compile(r"(?s).{0,64}")  # a code of REASONS, or one this host does not know
 _HOME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-_EMOJI = re.compile(r"[a-z0-9_+-]{1,64}")
-_TARGET = re.compile(r"n1:[a-z0-9][a-z0-9_-]{0,63}:[0-9]{1,19}|[a-z0-9]{26}")
 
 
 @dataclass(frozen=True)
 class Refusal:
     home: str
     seq: int
-    what: str  # "post" or "reaction"
     why: str  # a code of REASONS, or one this host does not know
-    emoji: str = ""
-    target: str = ""
 
     @property
     def post_id(self) -> str:
@@ -69,12 +63,9 @@ def parse(obj: Mapping[str, Any]) -> Refusal:
     """The report's body, strict; anything else raises ValueError, whose text never holds it."""
     if obj.get("kind") != KIND:
         raise ValueError("not a refusal report")
-    what, why = _field(obj, "what", _WHAT), _field(obj, "why", _WHY)
+    why = _field(obj, "why", _WHY)
     home, seq = _post_named(obj)
-    if what == "post":
-        return Refusal(home, seq, what, why)
-    emoji = _field(obj, "emoji", _EMOJI)
-    return Refusal(home, seq, what, why, emoji, _field(obj, "target", _TARGET))
+    return Refusal(home, seq, why)
 
 
 def _field(obj: Mapping[str, Any], key: str, rx: re.Pattern[str]) -> str:
@@ -93,19 +84,15 @@ def _post_named(obj: Mapping[str, Any]) -> tuple[str, int]:
 
 
 def line(r: Refusal) -> str:
-    reason = REASONS.get(r.why, GENERAL)
-    if r.what == "post":
-        return (f"Mattermost did not take your post {r.post_id}: {reason}. "
-                "It is on the bus; do not post it again.")
-    return (f"Mattermost did not take your reaction change :{r.emoji}: on {r.target} ({r.post_id}): "
-            f"{reason}. It is on the bus; do not send it again.")
+    return (f"Mattermost did not take your post {r.post_id}: {REASONS.get(r.why, GENERAL)}. "
+            "It is on the bus; do not post it again.")
 
 
 def render(lines: Iterable[str]) -> str:
     """One event's text: MAX_LINES lines, the rest as a number."""
     all_lines = list(lines)
     more = len(all_lines) - MAX_LINES
-    rest = [f"And {more} more refused posts or reactions, not listed."] if more > 0 else []
+    rest = [f"And {more} more refused posts, not listed."] if more > 0 else []
     return "\n".join(all_lines[:MAX_LINES] + rest)
 
 

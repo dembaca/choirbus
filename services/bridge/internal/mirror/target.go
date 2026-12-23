@@ -11,6 +11,7 @@ package mirror
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 )
@@ -53,7 +54,7 @@ func MMRef(post string) string { return "m" + post }
 // target checks the Mattermost post `id` a message of sender names: ok only
 // when it may be written to (above). linked is the Mattermost username of
 // the sender's proven bot (Links.ShownAs), "" when none is proven. An error
-// is a read that may pass (a 5xx, a 429, the network): the reader tries the
+// is a read that may pass (a 401, a 5xx, a 429, the network): the reader tries the
 // message again; every other refusal is logged and skips the message.
 func (m *Mirror) target(ctx context.Context, channelID, sender, linked, id string) (Target, bool, error) {
 	refuse := func(code, why string, args ...any) (Target, bool, error) {
@@ -66,7 +67,7 @@ func (m *Mirror) target(ctx context.Context, channelID, sender, linked, id strin
 	}
 	t, err := m.Targets.Target(ctx, id)
 	if err != nil {
-		if transient(err) {
+		if transient(err) || tokenInvalid(err) {
 			return Target{}, false, err
 		}
 		return refuse(CodeTargetUnreadable, "not readable", "error", err)
@@ -121,4 +122,11 @@ func (m *Mirror) ownCopy(ctx context.Context, sender, id string) (bool, error) {
 		return len(p.Answers) == 0, nil
 	}
 	return p.Asker == sender, nil
+}
+
+// tokenInvalid says Mattermost refused the bridge's token (401): it says nothing about
+// the post, so the read is tried again, as a write is. A 403 is about the post and final.
+func tokenInvalid(err error) bool {
+	var st interface{ HTTPStatus() int }
+	return errors.As(err, &st) && st.HTTPStatus() == 401
 }

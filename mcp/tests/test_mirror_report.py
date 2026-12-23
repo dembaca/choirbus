@@ -1,4 +1,4 @@
-"""RT-6.47 step 13, RT-6.42 step 13 (#1354): the bridge's report that a post or reaction of this
+"""RT-6.47 step 13, RT-6.42 step 13 (#1354): the bridge's report that a post of this
 agent was not written to Mattermost: read only as a report, one event that wakes nobody, one line
 per post, nothing for what a tool result already said."""
 from __future__ import annotations
@@ -24,12 +24,12 @@ WHY = "a bot's post, not the sender's own and not a copy of this home's"
 
 
 def _report(seq: int = 9, **over: Any) -> bytes:
-    return json.dumps({"v": 2, "kind": "mirror_refused", "home": "home", "seq": seq, "what": "post",
+    return json.dumps({"v": 2, "kind": "mirror_refused", "home": "home", "seq": seq,
                        "why": "refused"} | over).encode()
 
 
 def _refusal(seq: int = 9, why: str = "refused") -> refusals.Refusal:
-    return refusals.Refusal("home", seq, "post", why)
+    return refusals.Refusal("home", seq, why)
 
 
 @pytest.fixture
@@ -60,14 +60,12 @@ def test_the_text_is_the_hosts_own_from_a_fixed_list() -> None:
     got = natsbus.decode_relay_or_refusal(RECORD.read_bytes(), BRIDGE, "@dm", 1, 1.0)
     assert isinstance(got, refusals.Refusal)
     assert refusals.line(got) == (
-        "Mattermost did not take your reaction change :eyes: on n1:home:3 (n1:home:9): it is too large. "
-        "It is on the bus; do not send it again.")
+        "Mattermost did not take your post n1:home:9: it is too large. "
+        "It is on the bus; do not post it again.")
 
 
 @pytest.mark.parametrize("bad", [
-    {"kind": "other"}, {"seq": 0}, {"seq": "9"}, {"seq": True}, {"home": "Home!"}, {"what": "ask"},
-    {"why": 3}, {"what": "reaction"}, {"what": "reaction", "emoji": "a b", "target": "n1:home:1"},
-    {"what": "reaction", "emoji": "eyes", "target": "http://mm"},
+    {"kind": "other"}, {"seq": 0}, {"seq": "9"}, {"seq": True}, {"home": "Home!"}, {"why": 3},
 ])
 def test_a_malformed_report_is_dropped(bad: dict[str, Any]) -> None:
     with pytest.raises(natsbus.MessageError):
@@ -100,7 +98,7 @@ async def test_many_merge_into_one_event_that_wakes_nobody(reports: refusals.Rep
     (event,) = inbox._queue._queue  # type: ignore[attr-defined]
     lines = event.post.message.split("\n")
     assert event.kind == "mirror_refused" and len(lines) == 21 and "n1:home:20:" in lines[19]
-    assert lines[20] == "And 3 more refused posts or reactions, not listed."
+    assert lines[20] == "And 3 more refused posts, not listed."
     assert inbox.queued() == []  # not counted as unread
     (item,) = await server._event_items([event])
     assert item["intent"] == a2a.FYI and item["from_agent"] is False and item["from_trusted_human"] is False
@@ -144,7 +142,7 @@ async def test_a_report_during_the_copy_ask_waits_for_the_result(
     script = Script(*[answer] * 3)
 
     async def ask(bus: Any, kind: str, payload: dict[str, Any], **kw: Any) -> Any:
-        reports.report(refusals.Refusal("home", payload["seq"], "post", "refused"))
+        reports.report(refusals.Refusal("home", payload["seq"], "refused"))
         assert _texts(inbox) == []
         return await script(bus, kind, payload, **kw)
 

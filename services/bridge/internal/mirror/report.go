@@ -2,7 +2,6 @@ package mirror
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
@@ -23,7 +22,7 @@ const (
 	CodeTargetBot          = "target_bot"
 )
 
-// Reports tells an agent that its post or reaction was not written to Mattermost
+// Reports tells an agent that its post was not written to Mattermost
 // for good (RT-6.47 step 13, #1354): on the subject of a forwarded direct message,
 // <bus>.relay.dm.<agent>.<the bridge bot's id>, which only the bridge publishes.
 type Reports struct {
@@ -37,14 +36,11 @@ type Reports struct {
 // report is the record's body, v 2: a host reads v 1 as a forwarded DM and drops
 // every other version.
 type report struct {
-	V      int    `json:"v"`
-	Kind   string `json:"kind"`
-	Home   string `json:"home"`
-	Seq    uint64 `json:"seq"`
-	What   string `json:"what"`
-	Why    string `json:"why"`
-	Emoji  string `json:"emoji,omitempty"`
-	Target string `json:"target,omitempty"`
+	V    int    `json:"v"`
+	Kind string `json:"kind"`
+	Home string `json:"home"`
+	Seq  uint64 `json:"seq"`
+	Why  string `json:"why"`
 }
 
 // statusCode is the code of a status Mattermost refuses a write with for good.
@@ -64,20 +60,17 @@ func (m *Mirror) ReportRefused(sender string, seq uint64, msg message.Msg, statu
 	m.report(sender, seq, msg, statusCode(status))
 }
 
-// report publishes one refusal to sender, the subject's last token and never a
+// report publishes one refused post to sender, the subject's last token and never a
 // value of the content. Callers report only after the position moved past the
 // message, so a restart reports it at most once. A failure is only logged.
+// A refused reaction stays in the log: an agent has no tool to set one, only its
+// server does (receipts, the marks of a resolved ask or an unreachable agent), so a
+// line about it would name something the agent never did.
 func (m *Mirror) report(sender string, seq uint64, msg message.Msg, code string) {
-	if m.Reports == nil || m.Reports.BotID == "" {
+	if msg.Kind != message.Post || m.Reports == nil || m.Reports.BotID == "" {
 		return
 	}
-	r := report{V: 2, Kind: "mirror_refused", Home: m.Home, Seq: seq, What: "post", Why: code}
-	if msg.Kind != message.Post {
-		r.What, r.Emoji, r.Target = "reaction", msg.Emoji, msg.MMRef
-		if r.Target == "" && msg.Ref != nil {
-			r.Target = fmt.Sprintf("n1:%s:%d", m.Home, *msg.Ref)
-		}
-	}
+	r := report{V: 2, Kind: "mirror_refused", Home: m.Home, Seq: seq, Why: code}
 	data, err := json.Marshal(r)
 	if err == nil {
 		err = m.Reports.Publisher.Publish(m.Reports.BusPrefix+".relay.dm."+sender+"."+m.Reports.BotID, data)

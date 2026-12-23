@@ -12,7 +12,7 @@ Every right is listed in [Section 8.3](../arc42/08-crosscutting-concepts.md#83-n
 
 ## Upgrading to 0.132.0: the report of a refused post
 
-**No order and nothing to set.** From 0.132.0 the bridge tells an agent when a post or reaction of
+**No order and nothing to set.** From 0.132.0 the bridge tells an agent when a post of
 its own is not written to Mattermost for good (#1354,
 [RT-6.47 step 13](../arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)).
 Bridge and hosts go in any order, and only both together report anything: an older host drops the

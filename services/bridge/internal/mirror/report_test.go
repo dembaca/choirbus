@@ -50,38 +50,47 @@ func (f *fakePublisher) sent() []string {
 	return out
 }
 
-func body(seq int, what, why, rest string) string {
-	return fmt.Sprintf(`%s {"v":2,"kind":"mirror_refused","home":"home","seq":%d,"what":%q,"why":%q%s}`,
-		reportSubject, seq, what, why, rest)
+func body(seq int, why string) string {
+	return fmt.Sprintf(`%s {"v":2,"kind":"mirror_refused","home":"home","seq":%d,"why":%q}`,
+		reportSubject, seq, why)
 }
 
-// RT-6.47 step 13 (#1354): a reply or reaction naming a post that fails the check is
-// reported to the agent that wrote it, the subject's last token, once; a replay of the
-// same sequence reports nothing more.
+// RT-6.47 step 13 (#1354): a reply naming a post that fails the check is reported to
+// the agent that wrote it, the subject's last token, once; a replay of the same
+// sequence reports nothing more.
 func TestAPostThatFailsTheTargetCheckIsReportedOnce(t *testing.T) {
-	reaction := `,"emoji":"eyes","target":"` + otherAsk + `"`
-	cases := map[string]struct {
-		msg  message.Msg
-		want string
-	}{
-		"reply": {message.Msg{Kind: message.Post, Text: "agent-b", MMRoot: otherAsk},
-			body(7, "post", CodeTargetBot, "")},
-		"reaction": {message.Msg{Kind: message.Reaction, Emoji: "eyes", MMRef: otherAsk},
-			body(7, "reaction", CodeTargetBot, reaction)},
-		"removal": {message.Msg{Kind: message.Unreaction, Emoji: "eyes", MMRef: otherAsk},
-			body(7, "reaction", CodeTargetBot, reaction)},
+	m, _, _, _, _ := targetMirror(t)
+	pub := reporting(m)
+	reply := message.Msg{Kind: message.Post, Text: "agent-b", MMRoot: otherAsk}
+	for range 2 {
+		if err := m.Handle(context.Background(), channel, "agent-a", 7, reply); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for name, c := range cases {
-		m, _, _, _, _ := targetMirror(t)
-		pub := reporting(m)
-		for range 2 {
-			if err := m.Handle(context.Background(), channel, "agent-a", 7, c.msg); err != nil {
-				t.Fatal(name, err)
-			}
-		}
-		if got := pub.sent(); !slices.Equal(got, []string{c.want}) {
-			t.Fatalf("%s: %q", name, got)
-		}
+	if got := pub.sent(); !slices.Equal(got, []string{body(7, CodeTargetBot)}) {
+		t.Fatalf("%q", got)
+	}
+}
+
+// failingSave is a store whose Save fails.
+type failingSave struct{ Store }
+
+func (failingSave) Save(context.Context, string, uint64, Post) error {
+	return errors.New("no bucket")
+}
+
+// The report follows the saved position: with the save failed nothing is reported yet,
+// or the message's redelivery would report it twice.
+func TestAPostIsReportedOnlyAfterItsPositionIsSaved(t *testing.T) {
+	m, _, st, _, _ := targetMirror(t)
+	pub := reporting(m)
+	m.Store = failingSave{st}
+	reply := message.Msg{Kind: message.Post, Text: "agent-b", MMRoot: otherAsk}
+	if err := m.Handle(context.Background(), channel, "agent-a", 7, reply); err == nil {
+		t.Fatal("the failed save was swallowed")
+	}
+	if got := pub.sent(); len(got) != 0 {
+		t.Fatalf("reported before the position was saved: %q", got)
 	}
 }
 
@@ -95,25 +104,33 @@ func handleAll(t *testing.T, m *Mirror, first uint64, msgs ...message.Msg) {
 	}
 }
 
-// A reaction on a copy that is gone (404) is reported; removing one is not, and a
-// failed publish does not stop the home.
-func TestAReactionOnAGoneCopyIsReportedAndAFailedReportStallsNothing(t *testing.T) {
-	m, sink, st := newMirror(t)
+// A refused reaction is the log's alone: a failed check, a removal and a copy that is
+// gone report nothing.
+func TestARefusedReactionIsNotReported(t *testing.T) {
+	m, _, _, _, _ := targetMirror(t)
 	pub := reporting(m)
+	named := message.Msg{Kind: message.Reaction, Emoji: "eyes", MMRef: otherAsk}
+	removal := named
+	removal.Kind = message.Unreaction
+	handleAll(t, m, 7, named, removal)
+	gone, sink, st := newMirror(t)
+	gone.Reports = m.Reports
 	st.posts[1] = Post{ID: "mm1"}
 	sink.err = &Refused{Status: 404, Err: errors.New("gone")}
 	ref := uint64(1)
-	react := message.Msg{Kind: message.Reaction, Emoji: "eyes", Ref: &ref}
-	unreact := react
-	unreact.Kind = message.Unreaction
-	handleAll(t, m, 2, react, unreact)
-	want := body(2, "reaction", CodeNotFound, `,"emoji":"eyes","target":"n1:home:1"`)
-	if got := pub.sent(); !slices.Equal(got, []string{want}) {
+	handleAll(t, gone, 2, message.Msg{Kind: message.Reaction, Emoji: "eyes", Ref: &ref})
+	gone.ReportRefused("agent-a", 3, named, 404) // the reader's way
+	if got := pub.sent(); len(got) != 0 {
 		t.Fatalf("%q", got)
 	}
-	pub.err = errors.New("no connection")
-	handleAll(t, m, 4, react)
-	if st.pos != 4 {
+}
+
+// A failed publish does not stop the home.
+func TestAFailedReportStallsNothing(t *testing.T) {
+	m, _, st, _, _ := targetMirror(t)
+	reporting(m).err = errors.New("no connection")
+	handleAll(t, m, 7, message.Msg{Kind: message.Post, Text: "agent-b", MMRoot: otherAsk})
+	if st.pos != 7 {
 		t.Fatal(st.pos)
 	}
 }
@@ -122,8 +139,7 @@ func TestAReactionOnAGoneCopyIsReportedAndAFailedReportStallsNothing(t *testing.
 func TestTheReportIsTheFixtureTheHostReads(t *testing.T) {
 	m, _, _ := newMirror(t)
 	pub := reporting(m)
-	ref := uint64(3)
-	m.ReportRefused("agent-a", 9, message.Msg{Kind: message.Reaction, Emoji: "eyes", Ref: &ref}, 413)
+	m.ReportRefused("agent-a", 9, message.Msg{Kind: message.Post, Text: "long"}, 413)
 	path := filepath.Join("..", "..", "..", "..", "mcp", "tests", "testdata", "bridge_records", "mirror_refused.json")
 	got := append(pub.got[0].raw, '\n')
 	if *updateBridgeRecords {

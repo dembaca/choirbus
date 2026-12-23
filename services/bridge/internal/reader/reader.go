@@ -172,7 +172,7 @@ func (r *Reader) retry(ctx context.Context, m *nats.Msg,
 }
 
 // skipRefused moves past a message Mattermost refused for good and then reports it to
-// its agent (RT-6.47 step 13): a post or reaction of an agent only.
+// its agent (RT-6.47 step 13): a post of an agent only.
 func (r *Reader) skipRefused(ctx context.Context, m *nats.Msg, status int) error {
 	seq := mustSeq(m)
 	if err := r.save(ctx, seq, mirror.Post{}); err != nil {

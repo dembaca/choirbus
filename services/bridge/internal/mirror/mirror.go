@@ -331,7 +331,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			// the reader does not retry a refusal.
 			m.Log.Info("bridge: a reaction on a post whose copy is gone is skipped",
 				"home", m.Home, "agent", sender, "seq", seq, "ref", *msg.Ref, "mm_post", target.ID, "emoji", msg.Emoji, "error", err)
-			return m.skipRefused(ctx, sender, seq, msg, statusCode(refused.Status))
+			return m.save(ctx, seq, Post{})
 		}
 		if err != nil {
 			return err

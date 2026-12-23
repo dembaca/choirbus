@@ -368,3 +368,17 @@ func TestAWrittenReplyIsRecordedWithoutAReason(t *testing.T) {
 		t.Fatalf("%+v", cp)
 	}
 }
+
+// A 401 on the read of the named post says the bridge's token is invalid, nothing about
+// the post: the message is tried again, as a write is. A 403 is final (#1354).
+func TestA401ReadingTheNamedPostIsRetriedAndA403IsNot(t *testing.T) {
+	for status, retried := range map[int]bool{401: true, 403: false} {
+		m, sink, st, tg, _ := targetMirror(t)
+		tg.err = statusErr(status)
+		err := m.Handle(context.Background(), channel, "agent-a", 7,
+			message.Msg{Kind: message.Post, Text: "on it", MMRoot: personPost})
+		if (err != nil) != retried || (st.pos == 7) == retried || len(sink.posts) != 0 {
+			t.Fatalf("%d: %v, position %d, %d posts", status, err, st.pos, len(sink.posts))
+		}
+	}
+}
