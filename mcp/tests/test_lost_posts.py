@@ -29,6 +29,7 @@ from test_console_answer import ASK_ID, World, _body
 from test_natsbus import HOUR_NS, Rig, _api, _login_service, until
 from test_planb_gate5_replay import MM2, History, _ids, _raw, _reaction, _setup
 from test_planb_piece11 import _events, _queued, _settle
+from test_renewal_drain import _renew, _slow_bob
 
 from choirbus import asks, natsbus, server
 from choirbus.nats_port import person_id
@@ -368,8 +369,17 @@ class Freezer:
 async def test_a_renewal_on_a_dead_connection_says_lost(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """#1363 (RT-6.35 step 3a): the renewal timer fires while the connection is already dead but
     nobody noticed (frozen): the old connection answers no round trip within RENEW_CHECK_SEC, so
-    the renewal counts as a lost connection and the next hello says `lost`."""
+    the renewal counts as a lost connection and the next hello says `lost`. It closes at once: a dead
+    connection's feeds are not drained (#1348), which would only hold the reconnect up."""
     hellos = _spy_hellos(monkeypatch)
+    drained: list[NatsBus] = []
+    real_drain = NatsBus._drain_feeds
+
+    async def drain(bus: NatsBus) -> Any:
+        drained.append(bus)
+        return await real_drain(bus)
+
+    monkeypatch.setattr(NatsBus, "_drain_feeds", drain)
     proxy = Freezer(rig.url)
     url = await proxy.start()
     try:
@@ -378,8 +388,91 @@ async def test_a_renewal_on_a_dead_connection_says_lost(rig: Rig, monkeypatch: p
         proxy.freeze()
         await until(lambda: login.calls == 2 and bob._connected, timeout=15, what="the renewal")
         assert [h.get("lost", False) for h in hellos[:2]] == [False, True]
+        assert drained == []
     finally:
         await proxy.close()
+
+
+async def test_a_connection_that_dies_during_the_drain_is_lost_at_once(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The renewal's first check found the connection alive and it dies while its feeds are drained
+    (#1348): the very next hello says `lost`, and no second reconnect follows."""
+    hellos = _spy_hellos(monkeypatch)
+    login = rig.logins["bob"]
+    bob, _ = await rig.agent("bob")
+    real_drain = bob._drain_feeds
+
+    async def drain() -> Any:
+        left = await real_drain()
+        await _drop(bob)
+        await until(lambda: not bob._connected, what="the loss noticed")
+        return left
+
+    monkeypatch.setattr(bob, "_drain_feeds", drain)
+    _renew(bob)
+    await until(lambda: login.calls >= 2 and bob._connected, timeout=15, what="the reconnect")
+    await asyncio.sleep(2.5)  # past the wait before an unplanned reconnect
+    assert [h.get("lost", False) for h in hellos] == [False, True] and login.calls == 2
+
+
+@pytest.mark.parametrize("feeds", [True, False])  # after the drain, and where there is nothing to drain
+async def test_a_gap_during_a_planned_renewal_is_a_loss_and_told_once(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, feeds: bool) -> None:
+    """A gap, a missing echo or a failed flush wakes the supervisor while the renewal still closes a living
+    connection (#1348): the renewal answers it, so its hello says `lost`, and no second reconnect follows."""
+    hellos = _spy_hellos(monkeypatch)
+    login = rig.logins["bob"]
+    bob, _ = await rig.agent("bob")
+    real_answers, asked = bob._answers, []
+
+    async def answers(nc: Any) -> bool:
+        alive = await real_answers(nc)
+        asked.append(alive)
+        if len(asked) == (2 if feeds else 1):
+            bob._gap("home")
+        return alive
+
+    monkeypatch.setattr(bob, "_answers", answers)
+    if not feeds:
+        monkeypatch.setattr(bob, "_feeds", lambda: [])
+    _renew(bob)
+    await until(lambda: login.calls >= 2 and bob._connected, timeout=15, what="the renewal")
+    await asyncio.sleep(2.5)  # past the wait before an unplanned reconnect
+    assert all(asked) and len(asked) == (2 if feeds else 1)
+    assert [h.get("lost", False) for h in hellos] == [False, True] and login.calls == 2
+
+
+async def test_a_stop_during_a_planned_renewal_is_no_loss(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    bob, _ = await rig.agent("bob")
+    monkeypatch.setattr(bob, "_supervise", None)
+    for t in bob._tasks:
+        t.cancel()  # the renewal runs here alone
+    real_drain = bob._drain_feeds
+
+    async def drain() -> Any:
+        bob._stopping = True  # as stop() begins
+        bob._wake.set()
+        return await real_drain()
+
+    monkeypatch.setattr(bob, "_drain_feeds", drain)
+    await bob._close_for_renewal()
+    assert bob._nc is None and not bob._lost
+
+
+async def test_a_renewal_whose_drain_ran_out_of_time_is_not_lost(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A slow handler holds the drain up to DRAIN_SEC on a living connection: a planned renewal still."""
+    monkeypatch.setattr(natsbus, "DRAIN_SEC", 0.3)
+    hellos = _spy_hellos(monkeypatch)
+    alice, _ = await rig.agent("alice")
+    bob = await _slow_bob(rig, 3600, [])
+    hellos.clear()
+    await alice.post("home", "stuck")
+    await asyncio.sleep(0.2)
+    old = bob._nc
+    _renew(bob)
+    await until(lambda: bob._nc not in (None, old) and bob.connected, timeout=5, what="the renewal")
+    await asyncio.sleep(2.5)
+    assert [h.get("lost", False) for h in hellos] == [False]
 
 
 async def test_a_first_connect_that_failed_sends_no_lost(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

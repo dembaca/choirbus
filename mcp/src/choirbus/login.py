@@ -2028,6 +2028,13 @@ def current() -> Running | None:
     return _current
 
 
+def held() -> bool:
+    """The running login waits for a person, cools down or failed: nothing on the bus goes on before that
+    is settled, so its own reason comes before any other (RT-6.10 step 8)."""
+    running = _current
+    return running is not None and running.state().state in ("waiting", "cooling", "error")
+
+
 def start(get_client: Callable[[], Awaitable[ChatPort | None]]) -> asyncio.Task[None] | None:
     """Start the login in the background when configured; the session never
     waits for it. One per process: a second call returns the running task.
