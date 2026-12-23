@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
+import type { MemberParts } from "./ApprovalsHome"
 import type { ConsoleApi, KeysView, MemberHome, MyAgent, Operator } from "../api/types"
 import { followEnvelope } from "../trust/build"
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
@@ -234,8 +235,8 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
   open?: string
   /** Opens the "Add an agent" drawer with this home (RT-6.50 step 11). */
   onAddAgent?: (home: string) => void
-  /** A live row's signed approvals, below its line. */
-  approvals?: (home: string) => ReactNode
+  /** A live row's signed approvals. */
+  approvals?: (home: string) => MemberParts
 }) {
   // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
   // before it would show "requests only" with the switch off, one click from signing an end by mistake
@@ -249,14 +250,14 @@ function AddHere({ home, onAddAgent }: { home: MemberHome; onAddAgent?: (home: s
 }
 
 /** What the page puts below a row's line: nothing for a retired home, where no agent runs any more. */
-function BelowRow({ home, approvals }: { home: MemberHome; approvals?: (home: string) => ReactNode }) {
-  return home.state === "retired" ? null : approvals?.(home.name)
+function liveParts(home: MemberHome, approvals?: (home: string) => MemberParts): MemberParts | undefined {
+  return home.state === "retired" ? undefined : approvals?.(home.name)
 }
 
 function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, approvals }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
-  approvals?: (home: string) => ReactNode
+  approvals?: (home: string) => MemberParts
 }) {
   const anchor = me?.anchor ?? ""
   const [open, setOpen] = useState<string | null>(first ?? null)
@@ -292,21 +293,28 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
         {member.map((m) => {
           const owner = names[m.owner] ?? "unknown"
           const stated = can ? agentsText(agents, m.name) : null
+          const parts = liveParts(m, approvals)
           return (
             <li key={m.name} className={`home-row${open === m.name ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
               <div className="home-row__main">
-                <span className="homes-row__name">{m.name}</span>
-                <span className="homes-row__meta">
-                  <span className="homes-note">Owner {owner}</span>
-                  {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
-                  {can && <span className="homes-note">{followText(saved[m.name], m.owner_anchor, sec)}</span>}
+                <div className="home-row__id">
+                  <span className="home__name">{m.name}</span>
+                  <span className="home-row__sub">
+                    <span>Owner {owner}</span>
+                    {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
+                    {can && <span>{followText(saved[m.name], m.owner_anchor, sec)}</span>}
+                  </span>
+                </div>
+                {parts?.cell}
+                <div className="home-row__acts">
                   <AddHere home={m} onAddAgent={onAddAgent} />
                   {can && <button type="button" aria-expanded={open === m.name} aria-label={`Follow settings of ${m.name}`}
                     onClick={() => { setOpen(open === m.name ? null : m.name) }}>Crown</button>}
-                </span>
+                  {parts?.edit}
+                </div>
               </div>
               {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
-              <BelowRow home={m} approvals={approvals} />
+              {parts?.section}
               {can && open === m.name && (
                 <FollowForm api={api} anchor={anchor} home={m} ownerName={owner} saved={saved[m.name]}
                   onSaved={(s) => { setSaved((was) => ({ ...was, [m.name]: s })) }} />

@@ -6,7 +6,7 @@ import { TrustRefused, type HomesAnswer, type MyAgent, type Operator } from "../
 import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf } from "./approvalsSign"
-import { ApprovalsCell, ApprovalsSelect, MemberApprovals } from "./ApprovalsHome"
+import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
 import { boxState, holding, newerElsewhere, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
 import { OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
 import { settlesPick, useApprovals, type Approvals } from "./useApprovals"
@@ -18,6 +18,10 @@ vi.mock("../trust/passkey", async (orig) => ({
 import { sign } from "../trust/passkey"
 
 const NOW = 1_800_000_000
+const Member = ({ a }: { a: Approvals }) => {
+  const parts = memberApprovals(a, "acme", false)
+  return <>{parts.cell}{parts.edit}{parts.section}</>
+}
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [] } as unknown as Operator
 const data = { owned: [{ name: "shop", retired: false }, { name: "old", retired: true }],
   member: [{ name: "acme", state: "active" }], offered: [], names: {} } as unknown as HomesAnswer
@@ -115,7 +119,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
   it("offers no level per home where the box offers none, without the person's anchor", () => {
     storage()
     const show = (who: Operator) => renderToStaticMarkup(<Page now={NOW} mine={[]} who={who}
-      show={(a) => <><ApprovalsSelect a={a} home="shop" pair={false} /><MemberApprovals a={a} home="acme" pair={false} /></>} />)
+      show={(a) => <><ApprovalsSelect a={a} home="shop" pair={false} /><Member a={a} /></>} />)
     const without = show({ ...me, anchor: undefined })
     expect(without).not.toContain("<select")
     expect(without).not.toContain("Edit")
@@ -154,7 +158,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     storage()
     saveApprovals("ann", saved({ homes: [{ home: "shop", level: "host" }] }))
     const html = renderToStaticMarkup(<Page now={NOW} mine={[agent("shop", { level: "host", until: NOW + 100 })]}
-      show={(a) => <><ApprovalsCell a={a} home="shop" /><ApprovalsSelect a={a} home="shop" pair={false} /><MemberApprovals a={a} home="acme" pair={false} /></>} />)
+      show={(a) => <><ApprovalsCell a={a} home="shop" /><ApprovalsSelect a={a} home="shop" pair={false} /><Member a={a} /></>} />)
     expect(html).toContain("Signed approvals")
     expect(html).toContain(">Host only</span>")
     expect(html).toMatch(/<option value="host" selected="">Host only</)

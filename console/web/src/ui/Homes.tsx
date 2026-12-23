@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react"
 import type { AgentCard, AgentsBy, ChatGapWhy, ChatPeopleRow, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
-import { ApprovalsCell, ApprovalsSelect, MemberApprovals } from "./ApprovalsHome"
+import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
 import { OtherHomes } from "./TrustFollow"
 import { useApprovals } from "./useApprovals"
 import { useNow } from "./TrustParts"
@@ -925,7 +925,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
             )} />
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent}
-            approvals={(home) => <MemberApprovals a={approvals} home={home} pair={pairAt === home} />} />}
+            approvals={(home) => memberApprovals(approvals, home, pairAt === home)} />}
         </div>
       )}
     </>
