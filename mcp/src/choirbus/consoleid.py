@@ -28,12 +28,18 @@ def console_id(url: str) -> str:
     return f"{scheme}://{found[3].lower()}:{port}"
 
 
+def _stated(value: str) -> str:
+    """An environment value, "" for a blank one or an unexpanded ${VAR}."""
+    value = value.strip(_BLANKS)
+    unexpanded = value.startswith("${") and value.endswith("}")
+    return "" if unexpanded else value
+
+
 def own(environ: Mapping[str, str] | None = None) -> str:
     """The console this environment names: CB_JOIN_URL, else CB_SETTINGS_URL; "" for none.
     An empty value and an unexpanded ${VAR} count as unset, as config.env reads them."""
     env = os.environ if environ is None else environ
     for name in ("CB_JOIN_URL", "CB_SETTINGS_URL"):
-        value = env.get(name, "").strip(_BLANKS)
-        if value and not (value.startswith("${") and value.endswith("}")):
+        if value := _stated(env.get(name, "")):
             return console_id(value)
     return ""

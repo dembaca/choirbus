@@ -275,6 +275,11 @@ def _other_installation(path: Path, other: Mapping[str, Any] | None) -> bool:
     return bool(theirs and mine) and theirs != mine
 
 
+def _names_living(path: Path) -> bool:
+    """Whether the endpoint file `path` names a process that may still run."""
+    return _pid_alive(config.value(session_file.parse(path), "CB_BUS_PID"))
+
+
 def _private_tmp(path: Path, values: Mapping[str, str]) -> Path:
     """`values` as KEY=value lines in a new 0600 file beside `path`, to be renamed to it."""
     tmp = path.with_name(path.name + ".tmp")
@@ -450,21 +455,26 @@ class HookAPI:
         misses = 0
         while self._clash is not None and self.conflict:
             await asyncio.sleep(CLASH_RECHECK_SEC)
-            if self._clash is None or not self.conflict:
-                return
-            path = Path(self.conflict["file"])
-            found = await asyncio.to_thread(self._foreign, path)
-            if self._clash is None or found == self.conflict:
-                misses = 0
-                continue
-            if found is None and _pid_alive(config.value(session_file.parse(path), "CB_BUS_PID")):
-                misses += 1
-                if misses < CLASH_MISSES:
-                    continue
-            try:
-                self._write_file()
-            except OSError as exc:
-                log.warning("hook API: endpoint file not written: %s", exc)
+            misses = await self._look_at_owner(misses)
+
+    async def _look_at_owner(self, misses: int) -> int:
+        """One look at the server that holds the file; returns the looks in a row that a
+        living pid did not answer."""
+        conflict = self.conflict
+        if self._clash is None or not conflict:
+            return 0
+        path = Path(conflict["file"])
+        found = await asyncio.to_thread(self._foreign, path)
+        if self._clash is None or found == conflict:
+            return 0
+        unanswered = found is None and _names_living(path)
+        if unanswered and misses + 1 < CLASH_MISSES:
+            return misses + 1
+        try:
+            self._write_file()
+        except OSError as exc:
+            log.warning("hook API: endpoint file not written: %s", exc)
+        return 0
 
     def _taken(self) -> str:
         """Another live server took this one's endpoint file, or '' (#469): a server of a
