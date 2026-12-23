@@ -3886,7 +3886,7 @@ know whole, so its owner would see no prompt at all until the console is updated
   compute that hash.
 - **Sign the size** (`‹1234 chars›`) with a note that the content is not shown. Rejected: the person would release
   content nobody showed them.
-- **File content in the console,** within the same 4096 bytes. Rejected by the owner on 2026-12-23: with line breaks and
+- **File content in the console,** within the same 4096 bytes. Rejected in the review of 2026-12-23: with line breaks and
   indentation folded the person could not see the exact content. It would also cost that file content crosses NATS for
   the first time and lies in the server's memory while the prompt is open.
 - **Long values of other tools as sizes too,** as in the DM. Rejected: no longer comment or message could be answered in the
