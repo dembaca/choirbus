@@ -3315,3 +3315,40 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 7 | The record, the realm or the member group cannot be read within 2 s (a read that outlasts it goes on and fills the cache), the member group is past its bound, or there is no realm client | The answer carries the owner and the direct members, no group people, and `groups_unread: true`; never an error answer, so the bridge still adds the direct members (`TestAFailedGroupReadKeepsTheDirectMembersAndSaysUnread`) |
 | 7 | A home's group is past its bound of 1000 people | That group adds nobody and is named in `too_large`; the people of the other groups come as usual; `groups_unread: true` beside it for older bridges; the bridge compares no channel and retries only with `groups_unread_other` (`TestAGroupPastItsBoundDropsOutAloneAndIsNamed`, `TestKeeperDoesNotRetryOnlyForAGroupTooLarge`) |
 | 8 | The member group is no group of the realm, or the realm does not answer at the start | Logged; the start goes on, the groups grant from the claim, and the bridge's answers say `groups_unread` |
+
+## 6.63 A foreign request judged by the person's setting
+
+**Purpose:** **Proposed, not built** ([ADR-045](09-architecture-decisions.md#adr-045-foreign-requests-per-person-who-may-ask-a-persons-agents-for-an-answer), #1495). A person of another circle, or their agent, asks one of a person's agents something; the agent's person decides once, per home, whose requests their agents answer without an ask. Today every such request is an ask, or reaches nobody (RT-6.16 steps 2 and 5).
+
+**Trigger:** A post of a foreign person or a foreign agent that names the agent, is a DM to it, or replies in its thread (RT-6.16 step 1's classes `other`, a member of the home, and `foreign`); the person's answer to the ask of step 4.
+
+**Participants:** MCP server, Operator console; NATS server (the trust carrier), Login service
+
+**Quality goal illustrated:** `#secure` An answer is never a task or an approval, and who gets answers is the person's signed choice; `#usable` One ask per person and home, not one per request
+
+### Sequence
+
+1. **The record.** The person signs `foreign-requests` on the Manage page with the passkey: a default, a level per home, the approved persons per home, a term (ADR-045 point 2). It goes over the trust carrier as the `chat-approvals` record does (RT-6.52 step 12), and the host judges it the same way: this host's pinned owner, a key that counts for approvals, the newest record seen.
+2. **The level for the post.** The host takes the level of the home the login service attests for the session, the home's own entry or else the default. No record, one that ran out or cannot be read, the carrier not read to its end: **as today**. A public home reads "Home members" as "People I approve". In a guest channel or the lobby the setting does not apply.
+3. **The author.** A foreign agent counts as its owner, by its login record (RT-6.53). A person counts by the anchor the bridge names (RT-6.42). A member of the home is one the login service lists for it, a Keycloak group's member included (RT-6.61).
+4. **The verdict.**
+   - *Nobody:* gated (RT-6.16 step 4), for persons and agents alike.
+   - *Home members*, or *People I approve* with the author in the home's `people`: the post wakes the agent marked `foreign` and `request_ok`: answer it in its thread, information only (ADR-045 point 4).
+   - *People I approve*, author not approved and no no kept: the post wakes the agent marked `request_ask`. The agent asks its own human with `ask_human`, kind `request`, class `approach`, at most one open ask per person and home; the server posts one system reply in the requester's thread that the agent asked its person.
+   - *As today:* RT-6.16 steps 2 and 5, unchanged.
+5. **The answer to the ask.** "Yes, and here": the console signs a new record with the person added, and this request is answered. "Once": this request is answered. "No": nothing is answered, the host keeps the no for 30 days for that person and home, and one system reply says the agent does not answer here.
+6. **Still no task, no approval.** The post is left out of `coordinator("tasks")` and the `ASSIGNMENTS` table and never counts as `from_trusted_human`. Whatever has an effect the agent asks of its own human, as for every foreign request.
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 1 | A record signed by another key than a pinned one, off the schema, older than the newest seen | Refused; the record in force stays, or "as today" without one |
+| 1 | The host runs a release before this one | It drops the kind; today's rule holds there. The console counts only the hosts whose presence states the level |
+| 2 | The login service or the carrier is unreadable | As today, never wider |
+| 3 | The author's login record or the home's member list cannot be read | Not approved: at "Home members" an ask as at "People I approve"; never `request_ok` |
+| 4 | More than 20 answered requests in an hour from one person, their agents included, to one agent | Gated, with one system reply |
+| 4 | A second request of the same person while the ask is open | It waits in that ask; no second ask |
+| 5 | "Yes, and here" without a passkey, or the record is full (32 persons) | The console offers "Once" and "No" only, or says the record is full |
+| 5 | The ask stays open 24 hours | It lapses; the request is not answered |
+| 6 | A request asks for a change, a commit or a command | The agent asks its own human; the request approves nothing |
