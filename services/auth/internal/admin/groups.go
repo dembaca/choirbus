@@ -59,6 +59,9 @@ type groupRow struct {
 	PreviousOwner bool     `json:"previous_owner,omitempty"`
 	Members       []string `json:"members,omitempty"`
 	MembersUnread bool     `json:"members_unread,omitempty"`
+	// TooLarge: the group is past homegroups.MaxGroupMembers (#1432); MembersUnread is set with it
+	// for a console that knows no too_large.
+	TooLarge bool `json:"too_large,omitempty"`
 }
 
 // groupsView is a home's groups with what the operator allows to choose from.
@@ -175,7 +178,7 @@ func (h *handler) groupsView(r *http.Request, c directory.Channel, g directory.H
 }
 
 // rowMembers adds a counting group's people, or says they could not be read (also once the
-// answer's deadline has passed).
+// answer's deadline has passed), and of a group past its bound that it is too large (#1432).
 func (h *handler) rowMembers(ctx context.Context, row *groupRow) {
 	if !row.Counts || !h.store.ReadsGroupPeople() {
 		return
@@ -183,7 +186,7 @@ func (h *handler) rowMembers(ctx context.Context, row *groupRow) {
 	got, err := h.store.GroupAnchors(ctx, row.Path)
 	if err != nil {
 		h.cfg.Log.Warn("home group's people unread", "path", row.Path, "reason", err.Error())
-		row.MembersUnread = true
+		row.MembersUnread, row.TooLarge = true, errors.Is(err, homegroups.ErrGroupTooLarge)
 		return
 	}
 	row.Members = got

@@ -9340,7 +9340,11 @@ narrower than `view-users` reads a group's members.
    the member group is not in the answer, and one in both is. A person who never logged in has no
    anchor and no bound account, so the bridge cannot add them anyway. The Manage page lists, for each
    person, whether they belong directly, through which group, or both. Reads are cached briefly (for example
-   60 s) and bounded per group, like `directory.MaxMembers`.
+   60 s) and bounded per group, like `directory.MaxMembers`. The bound holds per group, not per home (#1432):
+   a group past its 1000 people drops out alone and is named in the answer (`too_large`); the people of the
+   home's other groups are still added. The answer keeps `groups_unread: true` beside it, so a bridge that
+   knows no `too_large` takes it for no full read and compares no channel; `groups_unread_other` says
+   whether a group was also unread for another reason, and only then does a newer bridge retry soon.
    - **Fail closed** (accepted): a read that fails changes nothing, and it does not take the direct members down
      with it. Today an error answer stops `homes.Keeper.join` before it adds anyone (`People` fails, so the
      pass returns), so the answer must not be an error. Instead it carries the owner and the direct members as
@@ -9369,7 +9373,7 @@ narrower than `view-users` reads a group's members.
 10. **Leaving the Mattermost channel:** for now the bridge removes nobody, as under ADR-016. A person who left
     the group, or was removed from the members, keeps reading the channel's mirror until someone removes them
     by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) names them, since 0.132.0
-    (#1429): after a full read of the home's people (no `groups_unread`, not empty) the bridge reads the
+    (#1429): after a full read of the home's people (no `groups_unread`, no group `too_large`, not empty) the bridge reads the
     channel's members with the admin token and reports those bound to a person who is not of the home as
     `not_of_home` (at most 100: exactly 100 means 100 or more), counts the accounts bound to no person, no
     bus identity, as `unbound` (bots not counted; a removed identity lands there), with `members_read`; a

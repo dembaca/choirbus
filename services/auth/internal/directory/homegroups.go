@@ -5,6 +5,7 @@ package directory
 // the fields it does not know, never drops them; it never reads or writes a key it does not know.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -280,48 +281,71 @@ func (s *Store) anchorOf(ctx context.Context, sub string) (string, error) {
 	return id.Anchor, nil
 }
 
-// groupPeople adds, to the bridge's answer for c, the anchors of the people its groups give
-// (ADR-043 point 7). Fail closed: any read that fails adds no one and leaves the direct members as
-// they are, and says so (unread); so does a home whose groups count without a realm read right.
-func (s *Store) groupPeople(ctx context.Context, c Channel, members []string) (out []string, unread bool) {
+// groupPeople adds, to the bridge's answer m for c, the anchors of the people its groups give
+// (ADR-043 point 7). A group past homegroups.MaxGroupMembers drops out alone and is named in
+// m.TooLarge (#1432). Fail closed for every other failure: a read that fails adds no group's people
+// and leaves the direct members as they are, and says so (GroupsUnread); so does a home whose
+// groups count without a realm read right.
+func (s *Store) groupPeople(ctx context.Context, c Channel, m *HomeMembers) {
 	if !s.allowed.On() || !c.GroupsOpen() {
-		return members, false
+		return
 	}
 	gctx, cancel := context.WithTimeout(ctx, GroupReadTimeout)
 	defer cancel()
-	add, err := s.groupAnchorsOf(gctx, c)
-	if err != nil {
-		slog.Warn("directory: a home's group people unread", "channel", c.Name, "reason", err.Error())
-		return members, true
+	got := s.groupAnchorsOf(gctx, c)
+	if m.TooLarge = got.tooLarge; len(m.TooLarge) > 0 {
+		slog.Warn("directory: a home's groups past their bound add nobody (too_large)", "channel", c.Name,
+			"groups", m.TooLarge, "bound", homegroups.MaxGroupMembers)
 	}
-	out = slices.Clone(members)
-	for _, a := range add {
-		if !slices.Contains(out, a) {
-			out = append(out, a)
+	if got.err != nil {
+		slog.Warn("directory: a home's group people unread", "channel", c.Name, "reason", got.err.Error())
+		m.GroupsUnread = true
+		return
+	}
+	for _, a := range got.anchors {
+		if !slices.Contains(m.Members, a) {
+			m.Members = append(m.Members, a)
 		}
 	}
-	return out, false
+}
+
+// peopleRead is a read of the people of a home's counting groups: their anchors, the paths past
+// their bound (sorted), and the first other error.
+type peopleRead struct {
+	anchors  []string
+	tooLarge []string
+	err      error
+}
+
+// add takes one group's read: a group too large is named, any other error kept once.
+func (r *peopleRead) add(path string, got []string, err error) {
+	switch {
+	case errors.Is(err, homegroups.ErrGroupTooLarge):
+		r.tooLarge = append(r.tooLarge, path)
+	case err != nil:
+		r.err = cmp.Or(r.err, err)
+	default:
+		r.anchors = append(r.anchors, got...)
+	}
 }
 
 // groupAnchorsOf are the anchors of the people of the home's groups that count now; none without
 // a record or a counting group.
-func (s *Store) groupAnchorsOf(ctx context.Context, c Channel) ([]string, error) {
+func (s *Store) groupAnchorsOf(ctx context.Context, c Channel) peopleRead {
 	g, _, _, err := s.HomeGroups(ctx, c.Name)
 	if err != nil {
-		return nil, err
+		return peopleRead{err: err}
 	}
 	return s.anchorsOfGroups(ctx, g.Counting(c, s.allowed))
 }
 
-// anchorsOfGroups are the anchors of the people of every path, or the first error.
-func (s *Store) anchorsOfGroups(ctx context.Context, paths []string) ([]string, error) {
-	var out []string
+// anchorsOfGroups reads every path: a group too large is named, and the read goes on.
+func (s *Store) anchorsOfGroups(ctx context.Context, paths []string) peopleRead {
+	var r peopleRead
 	for _, p := range paths {
 		got, err := s.GroupAnchors(ctx, p)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, got...)
+		r.add(p, got, err)
 	}
-	return out, nil
+	slices.Sort(r.tooLarge)
+	return r
 }
