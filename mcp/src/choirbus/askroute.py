@@ -108,8 +108,11 @@ _HASH = r"(?=[a-f]*\d)[0-9a-f]{4,40}"
 # What is stopped; "stop here" and "when does the timer stop" name none.
 _SERVICE = (r"(?:services?|bridges?|servers?|containers?|pods?|deployments?|stacks?|clusters?|databases?|daemons?"
             r"|process(?:es)?|instances?|workers?|runners?|brokers?|prox(?:y|ies)|consoles?)\b")
-_SERVICE_DE = (r"(?<!\bder )\b\w*(?:dienste?s?|brücken?|servers?|containers?|pods?|stacks?|clusters?|datenbank(?:en)?|prozess(?:es?)?"
-               r"|instanz(?:en)?|konsolen?)\b")
+_SERVICE_DE = (r"\b\w*(?:dienste?s?|brücken?|datenbank(?:en)?|prozess(?:es?)?|instanz(?:en)?|konsolen?"
+               r"|services?|bridges?|servers?|containers?|pods?|deployments?|stacks?|clusters?|daemons?|workers?|runners?|brokers?"
+               r"|prox(?:y|ies|ys))\b")
+# "Soll der Dienst nach einer Stunde stoppen?" asks what it does by itself, not for the act.
+_ITSELF_DE = r"(?<!\bder )(?<!\bsoll die )(?<!\bsollte die )"
 _MODIFIERS = (r"(?:(?:the|this|that|our|all|both)\s+)?(?:(?!(?:when|if|at|after|before|as|once|until|for|on|in|with|and|or|to|by"
               r"|from|here|now|\w+ing)\b)[\w./-]+\s+){0,2}?")
 
@@ -190,7 +193,8 @@ FLOOR: tuple[tuple[str, re.Pattern[str]], ...] = (
         rf"\b(?:stop(?:ping)?|shut(?:ting)?\s+down|tak(?:e|ing)\s+down|kill(?:ing)?)\s+{_MODIFIERS}{_SERVICE}"
         rf"|\b(?:take|shut|bring)\s+{_MODIFIERS}{_SERVICE}\s+down\b"
         rf"|\b(?:docker(?:\s+compose)?|systemctl)\s+(?:stop|down|kill)\b"
-        rf"|{_SERVICE_DE}[^.?!\n]{{0,40}}?\b(?:stoppen|an(?:zu)?halten|(?:he)?runter(?:zu)?fahren|ab(?:zu)?schalten|gestoppt w(?:ird|erden))\b"
+        rf"|{_ITSELF_DE}{_SERVICE_DE}[^.?!\n]{{0,40}}?\b(?:stoppen|an(?:zu)?halten|(?:he)?runter(?:zu)?fahren|ab(?:zu)?schalten)\b"
+        rf"|{_SERVICE_DE}[^.?!\n]{{0,40}}?\b(?:gestoppt|angehalten|(?:he)?runtergefahren|abgeschaltet)\s+w(?:ird|erden)\b"
         rf"|\bstoppe\b[^.?!\n]{{0,40}}?{_SERVICE_DE}", re.I)),
     # "file <a long description> as an issue": the words stand far apart
     ("external write", re.compile(r"(?<!\bthe )(?<!\ba )(?<!\bthis )\bfile\s[^.?!\n]{0,200}?\bas\s+(?:an?\s+)?(?:\w+\s+)?"

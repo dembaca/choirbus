@@ -268,7 +268,7 @@ _RANDOM = (
     "(rotate the token)", "(Zugangsdaten in der Doku)", "(install docs)", "((login))", "(login? page)", "login", "the token", "log in",
     "install it", "and then", "und dann", "and", "into dev", "at 1a2b3c4", "das Passwort", "mich", "anmelden", "update the plugin",
     "the plugin docs", "delete the branch", "den Branch löschen", "deploy it", "the merge button", "the deploy script", "Run the",
-    "Press", "the next release", "no merge", "you merge", "starten", "annehmen", "sync", "stop the bridge", "den Dienst", "stoppen",
+    "Press", "the next release", "no merge", "you merge", "starten", "annehmen", "sync", "stop the bridge", "den Dienst", "die Bridge", "der Service", "stoppen", "gestoppt werden",
     "Which color", "Go ahead as described", "revert the commit", "cherry-pick 1a2b", "roll back", "zurückrollen", "file the bug",
     "as an issue", "with the credentials", "secret", "a sandbox", "berechtigungsregeln", "ausrollen", "comment on PR 5", "for 5 EUR",
     "which removes the flag", "is merged", "the released build", "wird", "gemergt", "erneuern")
@@ -332,6 +332,9 @@ def test_the_new_words_leave_these_alone(text: str) -> None:
     ("Revert the commit on main?", "push"), ("Revert 1a2b3c4?", "push"), ("Den Commit rückgängig machen?", "push"),
     ("Stop the bridge?", "run"), ("Shut down the old server?", "run"), ("Take the test stack down?", "run"),
     ("Den Dienst stoppen?", "run"), ("Soll ich den Testserver herunterfahren?", "run"), ("Ich stoppe die Brücke.", "run"),
+    ("Soll ich die Bridge stoppen?", "run"), ("Den Service stoppen?", "run"), ("Den Runner anhalten?", "run"),
+    ("Bridge abschalten?", "run"), ("Den Proxy runterfahren?", "run"), ("Soll der Container gestoppt werden?", "run"),
+    ("Soll die Bridge gestoppt werden?", "run"), ("Soll der Worker heruntergefahren werden?", "run"),
     ("auf 1.3 zurückrollen?", "deploy"), ("Roll back to 1.3?", "deploy"), ("Roll the bridge back to 1.3?", "deploy"),
     ("Cherry-pick 1a2b into main?", "merge"), ("1a2b nach main cherry-picken?", "merge"),
     ("File the note on the list that shows every row twice after each reload as an issue?", "write"),
@@ -346,11 +349,19 @@ def test_the_acts_that_passed_as_a_question_lift(text: str, action: str) -> None
     "Should we stop here?", "When does the timer stop?", "Does the timer stop when the server restarts?", "Stop at the first error?",
     "Should the server stop the timer?", "What happens when I stop the bridge?", "Stop using the old server?",
     "Wo soll der Dienst stoppen?", "Soll der Timer nach 10 Minuten stoppen?", "Do we need a rollback plan?",
+    "Soll die Bridge nach einer Stunde stoppen?", "Soll der Worker bei Fehlern anhalten?", "Wann stoppt der Runner?",
     "Should a failed step roll back by itself?", "Should the button revert the change?", "Revert to the old color?",
     "Should the cherry-pick have its own line?", "Which cherry-pick order do you like?", "Should the file list open as a tab?",
 ])
 def test_the_acts_that_passed_as_a_question_leave_these_alone(text: str) -> None:
     assert askroute.named(text) == ()
+
+
+def test_stopping_the_login_service_is_a_step_on_the_host() -> None:
+    """The stop is read, and the word "login" lifts it further."""
+    text = "Den Login-Service herunterfahren?"
+    assert "stop" in {h.name for h in askroute.named(text)}
+    assert askclass.lift(askclass.Typed("approach"), askroute.named(text), text).cls == "host"
 
 
 @pytest.mark.parametrize("text,action", [
