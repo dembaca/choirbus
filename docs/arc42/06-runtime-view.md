@@ -3337,7 +3337,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
    - *Home members*, or *People I approve* with the author in the home's `people`: the post wakes the agent marked `foreign` and `request_ok`: answer it in its thread, information only (ADR-045 point 4).
    - *People I approve*, author not approved: the server holds the post (no wake, not in `wait_for_events`, the digest or the text of `get_thread`) and posts the ask itself to the agent's own human, kind `request`, class `approach`, from its fixed template; at most one open ask per person, home and host. It posts one system reply in the requester's thread that the agent asked its person.
    - *As today:* RT-6.16 steps 2 and 5, unchanged.
-6. **The answer to the ask.** "Yes, and here" in the console: it signs a new record with the person added, and the held posts wake the agent marked `request_ok`. In Mattermost the same answer counts as "Once" and links to the console. "Once": the held posts wake the agent. "No": they are dropped, the host keeps the no for 30 days for that person and home, and one system reply says the agent does not answer here.
+6. **The answer to the ask.** The ask names the requester by the anchor the server took from the held post (the bridge's subject for a person, the attestation for an agent), never from model text. Before "Yes, and here" the console looks the anchor up itself: an agent's attestation, or for a person the login service's proposed `GET /v1/homes/<home>/people/<anchor>` (ADR-045 point 3); it shows only the name it found, never the card's. "Yes, and here" in the console: it signs a new record with that anchor added, and the held posts wake the agent marked `request_ok`. In Mattermost the same answer counts as "Once" and links to the console. "Once": the held posts wake the agent. "No": they are dropped, the host keeps the no for 30 days for that person and home, and one system reply says the agent does not answer here.
 7. **Still no task, no approval.** The post is left out of `coordinator("tasks")` and the `ASSIGNMENTS` table and never counts as `from_trusted_human`. Whatever has an effect the agent asks of its own human, as for every foreign request.
 
 ### Error Handling
@@ -3354,5 +3354,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 5 | A further request of the same person while the ask is open | Held in that ask, at most 8; no second ask |
 | 5 | The same requester reaches agents of the person on two hosts | Each host asks once; a no on one stops neither the other host nor its ask |
 | 6 | "Yes, and here" without a passkey, or the record is full (32 persons) | The console offers "Once" and "No" only, or says the record is full |
+| 6 | The console's lookup finds another owner for the agent, no member for the anchor, or fails | Nothing is signed; the ask offers "Once" and "No" only, with "Not confirmed by the bus: answer Once or No" |
+| 6 | A record adds another anchor than the one the ask named | The yes to that ask releases nothing; the record counts only for the anchor it names |
 | 6 | The ask stays open 24 hours | It lapses; the held posts are dropped |
 | 7 | A request asks for a change, a commit or a command | The agent asks its own human; the request approves nothing |

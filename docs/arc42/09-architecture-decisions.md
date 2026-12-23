@@ -10034,7 +10034,8 @@ review. Two questions are open with the owner: the default (point 1) and the sig
    - Carrier, host check and expiry are those of `chat-approvals`: the person's subject on the trust
      carrier, the signer this host's pinned owner, a key that counts for approvals, the newest record
      the host has seen and its digest kept in the login store, so an older record never comes back. No
-     new subject, stream or right, and no new record beside this kind ([the rights matrix, section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+     new subject, stream or NATS right, and no new record beside this kind; one new route of the login
+     service for the console's name lookup (point 3) ([the rights matrix, section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
    - **A yes to one person lives in the record:** "Yes, and here" signs a new record with the person
      added to that home's `people`. **Revoked** by a new record without them: the Manage page lists the
      approved persons of each home, each with a remove. The record replaces the whole one before.
@@ -10061,6 +10062,21 @@ review. Two questions are open with the owner: the default (point 1) and the sig
    - **"Yes, and here"** in the console: the person is added to the record with the passkey (point 2),
      and the held requests go to the agent. **In Mattermost** it counts as "Once", and the ask's
      answer carries a link to the console's Manage page, where the person signs.
+   - **Whom a yes names comes from no model and no ask.** The server takes the requester from the held
+     post itself: a person by the anchor in the subject the bridge publishes on (`<bus>.hu.<home>.<anchor>`,
+     `natsbus._person_sender`), an agent by its NATS sender and the owner anchor of its attestation
+     (`<presence>.attest.<agent>.v1`, written by the login service only). It writes that anchor into the
+     ask; the model cannot call `ask_human` with kind `request`. The ask's card stays data, never proof:
+     **the console looks the identity up itself before the gesture.** For an agent it reads the
+     agent's attestation (`fleet.owner_of`, which a member's reader may read for the agents of its
+     homes); for a person it asks the login service whether the anchor is a member of the home and under
+     which name (**a new route, proposed**: `GET /v1/homes/<home>/people/<anchor>`, for a caller with an
+     agent in that home, answering the name only; today `GET /v1/homes` names no other member of
+     another person's home, RT-6.50 step 4). The page shows **only the name it looked up**, never the
+     ask's, and signs that anchor. **On a mismatch** (the attestation names another owner, the anchor is
+     no member, the lookup fails) it signs nothing and offers "Once" and "No" only, with the line
+     "Not confirmed by the bus: answer Once or No". A host takes the yes to the ask, whose card names the
+     anchor, only with the record that adds that same anchor; another anchor adds nobody there.
    - **"Once"**: the held requests go to the agent, marked `request_ok`; the next request asks again.
      An ordinary `approach` answer, unsigned like every one today.
    - **"No"**: the held requests are dropped. The host keeps the no for that person and home for 30
@@ -10132,7 +10148,8 @@ review. Two questions are open with the owner: the default (point 1) and the sig
 yes); a standing rule that answers the `approach` ask (rules add up and answer with nobody asked,
 ADR-025's amendment point 2); widening "Accept tasks from" (it would mix answers with tasks); the home
 owner deciding for every agent in the home (each person decides for their own agents); a home's member
-list for hosts (a new record and right, for DMs only).
+list for hosts (a new record and right, for DMs only); the console signing the name and anchor of the
+ask's card (a hijacked agent could have a wrong anchor signed under a known name).
 
 **Consequences:** at "People I approve" a person gets one ask per foreign person, home and host instead
 of one per request; at "Home members" none. A stranger's text reaches no model before a yes. A person
