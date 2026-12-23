@@ -4,6 +4,7 @@ Keycloak's own forms, and a notifier whose human answers the approval there (RT-
 import asyncio
 import html
 import re
+from dataclasses import dataclass
 from html.parser import HTMLParser
 
 import httpx
@@ -23,10 +24,18 @@ class _Form(HTMLParser):
         a = dict(attrs)
         if tag == "form":
             self.forms.append({"action": html.unescape(a.get("action") or ""), "fields": {}, "buttons": {}})
-        elif tag in ("input", "button") and self.forms and a.get("name"):
-            kind = (a.get("type") or "text").lower()
-            bucket = "buttons" if kind in ("submit", "button") or tag == "button" else "fields"
+            return
+        bucket = _bucket(tag, a)
+        if bucket and self.forms:
             self.forms[-1][bucket][a["name"]] = a.get("value") or ""
+
+
+def _bucket(tag: str, attrs: dict) -> str:
+    """Where a form's named control goes: "buttons", "fields", or "" for anything else."""
+    if tag not in ("input", "button") or not attrs.get("name"):
+        return ""
+    kind = "submit" if tag == "button" else (attrs.get("type") or "text").lower()
+    return "buttons" if kind in ("submit", "button") else "fields"
 
 
 class _Browser:
@@ -87,42 +96,65 @@ def _this_browser(shared: _Browser | None, client: httpx.AsyncClient) -> _Browse
     return shared if shared is not None else _Browser(client)
 
 
-async def play_human(link: str, user: str, *, approve: bool = True, code: str = "",
-                     browser: _Browser | None = None) -> None:
+@dataclass
+class Person:
+    """Who answers Keycloak's forms: the user, whether they approve, and the code their machine showed."""
+    user: str
+    approve: bool = True
+    code: str = ""
+    typed: bool = False
+
+    def answer(self, form: dict) -> dict:
+        """The form filled in as this person would."""
+        data = dict(form["fields"])
+        if "device_user_code" in data:  # Keycloak's code page: the code the server showed
+            assert self.code and not self.typed, "Keycloak asked for the code again: refused"
+            data["device_user_code"], self.typed = self.code, True
+        elif "username" in data or "password" in data:
+            data["username"], data["password"] = self.user, PASSWORDS[self.user]
+        elif form["buttons"]:
+            data.update(self._press(form["buttons"]))
+        return data
+
+    def _press(self, buttons: dict) -> dict:
+        """The consent page's answer: accept, or cancel to deny."""
+        want = "accept" if self.approve else "cancel"
+        assert want in buttons, f"no {want} button: {sorted(buttons)}"
+        return {want: buttons[want] or ("Yes" if self.approve else "No")}
+
+
+def _show(user: str, page: httpx.Response, forms: list[dict]) -> None:
+    """What the simulated human sees, for the CI log: no secrets here, the test realm's pages only."""
+    print(f"play_human[{user}]: {page.status_code} {page.url.path} forms="
+          f"{[(f['action'].split('?')[0], sorted(f['fields']), sorted(f['buttons'])) for f in forms]}",
+          flush=True)
+
+
+def _show_error(user: str, page: httpx.Response, browser: _Browser) -> None:
+    """A page with no form that is an error: its text and the cookies, for the CI log."""
+    if page.status_code < 400:
+        return
+    body = page.text.split("<body", 1)[-1]
+    text = " ".join(re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", body, flags=re.S).split())
+    print(f"play_human[{user}]: cookies={sorted(browser.cookies)} text={text[:400]!r}", flush=True)
+
+
+async def play_human(link: str, person: Person, browser: _Browser | None = None) -> None:
     """Open the approval link, type the code, log in and answer the consent page, as a person in a
     browser. The bus hands out only the plain link, where Keycloak asks for the code (RT-6.34).
     `browser`: one that keeps its cookies across approvals, as a person's browser does (#1315)."""
     async with httpx.AsyncClient(follow_redirects=False, timeout=30) as client:
         browser = _this_browser(browser, client)
         page = await browser.go("GET", link)
-        typed = False
         for _ in range(8):
             parser = _Form()
             parser.feed(page.text)
-            # What the simulated human sees, for the CI log: no secrets here,
-            # the test realm's pages only.
-            print(f"play_human[{user}]: {page.status_code} {page.url.path} forms="
-                  f"{[(f['action'].split('?')[0], sorted(f['fields']), sorted(f['buttons'])) for f in parser.forms]}",
-                  flush=True)
+            _show(person.user, page, parser.forms)
             if not parser.forms:
-                if page.status_code >= 400:
-                    body = page.text.split("<body", 1)[-1]
-                    text = " ".join(re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", body,
-                                           flags=re.S).split())
-                    print(f"play_human[{user}]: cookies={sorted(browser.cookies)} text={text[:400]!r}", flush=True)
+                _show_error(person.user, page, browser)
                 return
             form = parser.forms[0]
-            data = dict(form["fields"])
-            if "device_user_code" in data:  # Keycloak's code page: the code the server showed
-                assert code and not typed, "Keycloak asked for the code again: refused"
-                data["device_user_code"], typed = code, True
-            elif "username" in data or "password" in data:
-                data["username"], data["password"] = user, PASSWORDS[user]
-            elif form["buttons"]:
-                want = "accept" if approve else "cancel"
-                assert want in form["buttons"], f"no {want} button: {sorted(form['buttons'])}"
-                data[want] = form["buttons"][want] or ("Yes" if approve else "No")
-            page = await browser.go("POST", str(page.url.join(form["action"])), data=data)
+            page = await browser.go("POST", str(page.url.join(form["action"])), data=person.answer(form))
         raise AssertionError("Keycloak's forms did not end")
 
 
@@ -140,8 +172,8 @@ class Human:
         self.events.append("waiting")
         self.links.append(grant.verification_uri)
         if self.answer:
-            task = asyncio.create_task(play_human(grant.verification_uri, self.user, approve=self.approve,
-                                                      code=grant.user_code, browser=self.browser))
+            person = Person(self.user, approve=self.approve, code=grant.user_code)
+            task = asyncio.create_task(play_human(grant.verification_uri, person, self.browser))
             # A failure in the forms shows in the log at once, not only as an
             # expired code later.
             task.add_done_callback(lambda t: t.cancelled() or t.exception() is None
