@@ -143,7 +143,12 @@ refresh token came back.
    `system_post_all` and `system_post_all_public`, a member of the team. Its token goes into a
    Secret (`bridge.secrets.mmToken`).
 4. **The admin account for the agents' own bots** (recommended): a regular user (no bot can
-   create bots) with `system_admin`, used by nobody interactively, with MFA. Its personal
+   create bots) with `system_admin`, a service account of its own, never a person's account,
+   used by nobody interactively, with MFA. Set its email notifications to *Never* (signed
+   in as it once: *Settings → Notifications → Email notifications*): Mattermost sends this
+   account a welcome DM from each new bot, and with mail on a mail for each, to the
+   account's address. The bridge hides the DM (`CB_BRIDGE_MM_HIDE_BOT_DM`, on by default),
+   not the mail. Its personal
    access token goes into `bridge.secrets.mmAdminToken`, and `bridge.mattermost.botPrefix`
    names the bots' prefix (`cb-` suggested; a running installation keeps its prefix). Without
    it every person's post reaches the agents unnamed (`-`). With it set, the bridge refuses to
