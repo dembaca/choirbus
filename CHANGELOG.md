@@ -8,6 +8,7 @@ before 0.5.0 are described in the git history.
 Needs: 0.132.0 on every login service
 Needs: 0.132.0 on the central bridge and every agent host for the ask link.
 Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed any more.
+Needs: 0.132.0 on the central bridge for the reason of an unwritten reply.
 
 ### Added
 
@@ -53,6 +54,7 @@ Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed an
 - **A forwarded question carries its context and recommendation ([RT-6.25 step 6](docs/arc42/06-runtime-view.md#625-ask-routing-modes), #1357):** the ask the server sends the human when the 👑 left a question unanswered named only the question to look up. It now carries the question's context, recommendation and `decision`, with mentions turned into plain names; it stays of kind `question` and class `approach`, so action words in those texts make it no approval, and a `decision` that would today lift a question to an approval is left out. What does not fit the card is left out, the context first.
 - **A planned renewal hands over what the old connection already received ([RT-6.36 step 2](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats), #1348):** every 14 minutes the MCP server renews its credential with a new connection, and a post pushed to the old one whose handler was still queued was dropped unseen: a person's post for good, an agent's where the session had read nothing in that channel yet. The renewal now ends the delivery first and lets the queued handlers finish (at most 5 s); what is posted meanwhile waits in the stream.
 - **The console renews your permission early when a new home is added ([RT-6.43 steps 4 and 14](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), #1349):** the first agent in a new home showed at once, but answering its ask got 403 until the next renewal. Now the console renews your login's credential a few seconds after it sees the new home, and once more when you answer without the right; no new login is needed.
+- **A reply the bridge did not write to Mattermost says so to its agent ([RT-6.42 step 13](docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats), #1304):** a reply naming a Mattermost post that the bridge's check or Mattermost refused for good was on the bus only, and its agent was not told. The tool result now carries `mirror_refused` with the reason and `mirror_note`: the post is on the bus, not in Mattermost, do not post it again. The reason and the short wait for a reply without files need a bridge of 0.132.0.
 
 ## 0.131.0
 
