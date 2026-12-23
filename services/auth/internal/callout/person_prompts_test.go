@@ -1,10 +1,14 @@
 package callout
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 )
@@ -58,6 +62,85 @@ func TestAPersonsPromptsConsumerFiltersOnItsOwnAnchorOnly(t *testing.T) {
 	}
 }
 
+// #1380 (RT-6.43, the amendment of 2026-12-23 to ADR-022, point 4): a prompt's full text lies
+// beside the record on <prompt>.<owner>.<agent>~<request id>~<part>. The filter a login has
+// takes these subjects under its own anchor's token and no other's, for an operator and for a
+// member's reader alike.
+func TestAPromptsTextSubjectsReachTheOwnersLoginOnly(t *testing.T) {
+	for name, login := range map[string]func(*cl, nkeys.KeyPair) (*agent, error){
+		"an operator": func(c *cl, key nkeys.KeyPair) (*agent, error) {
+			return c.operator(c.consoleToken("ann", nil), key)
+		},
+		"a member's reader": func(c *cl, key nkeys.KeyPair) (*agent, error) {
+			return c.reader(c.memberTok(nil), MemberReadKind, key)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := memberLab(t)
+			own := []string{"prompt.ann~k.agent-ann1", "prompt.ann~k.agent-ann1~abcde~1", "prompt.ann~k.agent-ann1~abcde~2"}
+			others := []string{"prompt.ann.agent-ann1~abcde~1", "prompt.bob~k.agent-ann1~abcde~1", "prompt.-.agent-ann1~abcde~2"}
+			for _, s := range slices.Concat(others, own) {
+				// PROMPTS acknowledges nothing (no_ack), so a plain publish
+				if err := c.nc.Publish(s, []byte(s)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := c.nc.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			key := newHost()
+			a, err := login(c, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, m := range take(c.listen(a, consumers.PersonDeliver(loginToken(key), "prompts")), time.Second) {
+				got = append(got, m.Subject)
+			}
+			if !slices.Equal(got, own) {
+				t.Fatalf("delivered %v, want %v", got, own)
+			}
+		})
+	}
+}
+
+// #1380 (RT-6.43): the console's answer to a prompt goes on the answer's subject, which a
+// member's reader has in their own agent's home, up to the payload limit of 8 KiB. The login
+// service does not read the body.
+func TestAMembersReaderPublishesAFullPayloadInTheirAgentsHome(t *testing.T) {
+	c, _ := memberLab(t)
+	a, err := c.reader(c.memberTok(nil), MemberReadKind, newHost())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the server's payload limit told to the login", func() bool { return a.nc.MaxPayload() == 8*1024 })
+	full := answerBody(8*1024 - len(answerBody(0)))
+	if len(full) != 8*1024 || !c.published(t, a, "bus.ans.annown.ann~k", full) {
+		t.Fatalf("a body of %d bytes was refused", len(full))
+	}
+	if err := a.nc.Publish("bus.ans.annown.ann~k", append(full, ' ')); !errors.Is(err, nats.ErrMaxPayload) {
+		t.Fatalf("a body over 8 KiB: %v", err)
+	}
+}
+
+// #1380 (RT-6.43): a host takes an answer's sender from the subject's last token, so no agent
+// may publish there, not even one of the home where the person answers: nothing, signed or
+// not, is put under the person's anchor by an agent. Whether an "allow" counts is the asking
+// host's check, not this service's.
+func TestNoAgentPublishesUnderAPersonsAnswerSubject(t *testing.T) {
+	c, _ := answerLab(t)
+	c.setup() // bob is a member of home
+	bob, err := c.login("bob", newHost(), Hello{Home: "home"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := c.last("BUS")
+	deniedEach(t, bob, []string{"bus.ans.home.ann~k", "bus.ans.home.bob"})
+	if after := c.last("BUS"); after != before {
+		t.Fatalf("BUS took %d messages from an agent", after-before)
+	}
+}
+
 // No agent and no person credential may publish or subscribe anywhere under prompt.>; a
 // person's subscription on its own deliver subject is the only way to read.
 func TestNoAgentOrPersonTouchesThePromptsSubjects(t *testing.T) {
@@ -68,7 +151,8 @@ func TestNoAgentOrPersonTouchesThePromptsSubjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"prompt.ann.agent-x", "prompt.ann~k.agent-x", "prompt.-.agent-x", "prompt.x"} {
+	for _, s := range []string{"prompt.ann.agent-x", "prompt.ann~k.agent-x", "prompt.-.agent-x", "prompt.x",
+		"prompt.ann~k.agent-x~abcde~1"} {
 		if err := p.nc.Publish(s, []byte("{}")); err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +175,7 @@ func TestNoAgentOrPersonTouchesThePromptsSubjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"prompt.alice.agent-x", "prompt.alice." + a.name} {
+	for _, s := range []string{"prompt.alice.agent-x", "prompt.alice." + a.name, "prompt.alice." + a.name + "~abcde~1"} {
 		if err := a.nc.Publish(s, []byte("{}")); err != nil {
 			t.Fatal(err)
 		}

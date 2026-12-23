@@ -470,6 +470,14 @@ async def test_a_bare_go_ahead_makes_the_recommendation_count(client: _Client) -
     assert (out["class"], out["action"]) == ("effect", "deploy")
 
 
+@pytest.mark.parametrize("decision", ["Go ahead?", "Machen wir es so?"])
+async def test_a_bare_go_ahead_as_the_decision_counts_the_need_that_asks_nothing(client: _Client, decision: str) -> None:
+    out = await _ask("Merge PR 118 into main. Then comment on the issue.", decision=decision, kind="question")
+    assert (out["kind"], out["class"], out["action"]) == ("approval", "effect", "merge")
+    need = "Merge PR 118 into main."
+    assert need in askroute.decided(need, decision, []) and need not in askroute.decided(need, "Which color?", [])
+
+
 async def test_a_question_that_says_what_it_asks_does_not_read_its_context(client: _Client) -> None:
     out = await _ask("Which color for the header?", context="PR 28 is merged; the token is new.", kind="question")
     assert out["class"] == "approach" and "class_set" not in out
