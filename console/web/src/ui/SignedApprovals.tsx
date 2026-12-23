@@ -75,34 +75,40 @@ function signerNow(me: Operator, view: KeysView | null): { key: string; rp: stri
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
 
+type Signing = BoxProps & { view: KeysView | null }
+
+/** Signs `level` and says what came of it: the record as kept, and the line to show where a home was not reached. */
+async function signed({ api, me, data, mine = null }: Signing, level: ApprovalLevel, last: SavedApprovals | null,
+  signer: { key: string; rp: string }): Promise<{ saved: SavedApprovals | null; note: Note | null }> {
+  try {
+    const got = await signApprovals({
+      api, anchor: me.anchor ?? "", signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
+      level, homes: holding(last, nowSec())?.homes ?? [], targets: targetsOf(approvalHomes(data), mine),
+    })
+    return { saved: got.saved, note: got.problem === null ? null : { text: got.problem, login: got.login } }
+  } catch (e: unknown) { return { saved: null, note: { text: failureText(e), login: null } } }
+}
+
 /** One signing: of `level`, or, to renew, of what this browser signed last. Read from storage at the click,
  * so a tab that was left open never signs what another has replaced. */
-function useSigning({ api, me, data, mine = null, view }: BoxProps & { view: KeysView | null },
-  setSaved: (s: SavedApprovals | null) => void, done: () => void) {
-  const anchor = me.anchor ?? ""
+function useSigning(props: Signing, setSaved: (s: SavedApprovals | null) => void, done: () => void) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
 
-  const sign = async (level: ApprovalLevel | "renew"): Promise<void> => {
+  const sign = async (wanted: ApprovalLevel | "renew"): Promise<void> => {
     if (busy) return
-    const last = loadApprovals(anchor)
-    const held = holding(last, nowSec())
-    if (level === "renew" && held === null) { setSaved(last); return }
-    const signer = signerNow(me, view)
+    const last = loadApprovals(props.me.anchor ?? "")
+    const level = wanted === "renew" ? holding(last, nowSec())?.default : wanted
+    if (level === undefined) { setSaved(last); return } // nothing left to renew
+    const signer = signerNow(props.me, props.view)
     if (!("key" in signer)) { setNote(signer); return }
     setBusy(true) // one gesture at a time
     setNote({ text: "Waiting for your passkey…", login: null })
-    try {
-      const got = await signApprovals({
-        api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
-        level: level === "renew" ? held?.default ?? "all" : level, homes: held?.homes ?? [],
-        targets: targetsOf(approvalHomes(data), mine),
-      })
-      if (got.saved) setSaved(got.saved)
-      // a home that was not reached keeps the change pending, so it can be signed again
-      if (got.problem === null) done()
-      setNote(got.problem === null ? null : { text: got.problem, login: got.login })
-    } catch (e: unknown) { setNote({ text: failureText(e), login: null }) }
+    const got = await signed(props, level, last, signer)
+    if (got.saved) setSaved(got.saved)
+    // a home that was not reached keeps the change pending, so it can be signed again
+    if (got.note === null) done()
+    setNote(got.note)
     setBusy(false)
   }
   return { busy, note, sign, clear: () => { setNote(null) } }
