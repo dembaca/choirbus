@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 import pytest
 
-from keycloak_browser import _Browser, _Form, Human, PASSWORDS, _redirect_of
+from keycloak.browser import _Browser, _Form, Human, PASSWORDS, _redirect_of
 
 from choirbus import keystore, login
 
