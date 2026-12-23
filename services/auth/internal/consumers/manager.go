@@ -1138,15 +1138,20 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 }
 
 // restartOf is where the consumer of since key starts at this login, and whether it is made anew
-// there: one message after the host's cursor; or, for a lane the hello names no cursor for while
-// it carries SinceUnhandled (the host has handled nothing there in this session, #1446), at the
-// start of the kept consumer's own configuration, made when this session first logged in or the
-// channel was granted. Its pushes since went to connections that may have dropped them at a
-// renewal's unsubscribe, and none was handed, so none repeats. The lanes are the credential's (a
-// key only a channel's, its people's and the direct messages' consumer has), never the hello's. A
-// new session (the hello's "@presence") keeps the consumer and its position, marker or not, as an
-// older host's hello without it does, and so does a consumer without a start by sequence (made
-// before 0.132.0); one not made yet starts at the stream's next message (startOf).
+// there (#1446). The lanes are the credential's (a key only a channel's, its people's and the
+// direct messages' consumer has), never the hello's; a consumer not made yet starts at the
+// stream's next message (startOf), and one that has delivered nothing since it was made
+// (Delivered.Consumer, which other channels' traffic does not move) is left as it is:
+//   - with the host's cursor: one message after it;
+//   - at a new session's login (the hello's "@presence") without one: after what it delivered, so
+//     its start belongs to this session and a post an earlier process of the same name handled
+//     does not come again from that process's start; what came while nobody listened was not
+//     delivered and still comes;
+//   - at a later login whose hello carries SinceUnhandled, without one: at the start of its own
+//     configuration, this session's first login, the grant or the remake above. Whatever it pushed
+//     since went to this session's connections, which handed none of it (the marker says so), so
+//     nothing handed repeats and a push a renewal's unsubscribe dropped comes again. A consumer
+//     without a start by sequence (made before 0.132.0) is kept, as an older host's hello does.
 func restartOf(key string, starts map[string]uint64, ci *consumerInfo, freshSession bool) (uint64, bool) {
 	if key == "" {
 		return 0, false
@@ -1154,8 +1159,14 @@ func restartOf(key string, starts map[string]uint64, ci *consumerInfo, freshSess
 	if seq := starts[key]; seq > 0 {
 		return seq, true
 	}
-	if starts[SinceUnhandled] == 0 || freshSession || ci == nil ||
-		ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy || ci.Config.OptStartSeq == 0 {
+	if ci == nil || ci.Delivered.Consumer == 0 {
+		return 0, false
+	}
+	if freshSession {
+		return ci.Delivered.Stream, true
+	}
+	if starts[SinceUnhandled] == 0 || ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy ||
+		ci.Config.OptStartSeq == 0 {
 		return 0, false
 	}
 	return ci.Config.OptStartSeq - 1, true

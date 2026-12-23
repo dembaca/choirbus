@@ -61,18 +61,25 @@ async def _first_login(r: Rig, name: str) -> None:
         await _remake(r, consumer, cfg)
 
 
-async def _later_login(r: Rig, name: str, since: dict[str, tuple[int, int]]) -> None:
-    """A later login of the same session (restartOf): a cursor restarts one after it; a lane
-    without one, with the marker, at the consumer's own start; else the consumer is kept."""
+async def _later_login(r: Rig, name: str, since: dict[str, tuple[int, int]], fresh: bool = False) -> None:
+    """A later login (restartOf): a cursor restarts one after it; a lane without one that has
+    delivered nothing is kept; one that has, at a new session's login after what it delivered, and
+    with the marker at the consumer's own start; else the consumer is kept."""
     marker = since.get(natsbus.UNHANDLED_KEY, (0, 0))[0] > 0
     for key, (consumer, _) in _lanes(name).items():
-        if key not in since and not marker:
-            continue
-        cfg = await _config(r, consumer)
+        info = await _api(r.admin, f"$JS.API.CONSUMER.INFO.BUS.{consumer}")
+        cfg: dict[str, Any] = info["config"]
         if key in since:
-            cfg["deliver_policy"], cfg["opt_start_seq"] = "by_start_sequence", since[key][0] + 1
-        elif cfg.get("deliver_policy") != "by_start_sequence":
+            start = since[key][0] + 1
+        elif int(info["delivered"]["consumer_seq"]) == 0:
             continue
+        elif fresh:
+            start = int(info["delivered"]["stream_seq"]) + 1
+        elif marker and cfg.get("deliver_policy") == "by_start_sequence":
+            start = int(cfg["opt_start_seq"])
+        else:
+            continue
+        cfg["deliver_policy"], cfg["opt_start_seq"] = "by_start_sequence", start
         await _remake(r, consumer, cfg)
 
 
@@ -194,3 +201,58 @@ def test_the_marker_comes_only_at_a_later_login_and_costs_only_its_bytes() -> No
     # a lane with a cursor stays as it was; the marker covers only what is still missing
     bus._last_seq["home"], bus._last_time["home"] = 7, 1
     assert bus._hello_since() == {"home": (7, 1), natsbus.UNHANDLED_KEY: (1, 0)}
+
+
+@pytest.mark.parametrize("lane", ["home", natsbus.HU_SINCE + "home", natsbus.DM_SINCE])
+async def test_a_post_an_earlier_process_handled_does_not_come_again_at_the_next_ones_renewal(
+        rig: Rig, lane: str) -> None:  # noqa: F811
+    """#1446: process 1 of bob's session handles a post and ends; process 2 of the same name (an
+    `/mcp` reconnect) starts with `@presence`, stays quiet on that lane, and renews with the marker:
+    the post does not come again, and the next one comes once."""
+    alice, _ = await rig.agent("alice")
+    name, login = rig.names["bob"], rig.logins["bob"]
+    await _login_service(rig.admin, name, ["home"], {})
+    current: list[NatsBus] = []
+    got: list[str] = []
+
+    async def at_login(call: int) -> None:
+        bus = current[-1]
+        if call == 1:
+            await _first_login(rig, name)
+            return
+        await _later_login(rig, name, bus._hello_since(), fresh=not bus._presence_read)
+
+    async def process() -> NatsBus:
+        bus = NatsBus(NatsSettings(servers=(rig.url,), home="home"), login, "bob",
+                      lambda ev: got.append(ev.message.text),
+                      on_person=lambda ev: got.append(ev.message.text), heartbeat_sec=0.2)
+        current.append(bus)
+        await bus.start()
+        await until(lambda: bus._presence_read, timeout=10, what="the presences read")
+        return bus
+
+    async def send(text: str) -> None:
+        if lane == "home":
+            await alice.post("home", text)
+        elif lane == natsbus.DM_SINCE:
+            await alice.dm(name, text)
+        else:
+            await rig.admin.publish(f"bus.hu.home.{ANCHOR}", _person_post(text))
+            await rig.admin.flush()
+
+    login.hook = at_login
+    first = await process()
+    await send("handled by process 1")
+    await until(lambda: got == ["handled by process 1"], timeout=10, what=f"process 1's post: {got}")
+    await first.stop()
+    got.clear()
+    second = await process()
+    rig.buses.append(second)
+    await asyncio.sleep(0.3)
+    await _renewed(second)
+    await asyncio.sleep(0.5)
+    assert got == [], f"process 1's post came again: {got}"
+    await send("next")
+    await until(lambda: "next" in got, timeout=10, what=f"the next post: {got}")
+    await asyncio.sleep(0.3)
+    assert got == ["next"]

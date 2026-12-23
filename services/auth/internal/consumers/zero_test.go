@@ -3,6 +3,7 @@ package consumers
 import (
 	"log/slog"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,13 +146,15 @@ func TestAChannelGrantedWithTheMarkerStartsAtTheGrant1446(t *testing.T) {
 func TestTheMarkerLeavesThePresenceConsumer1446(t *testing.T) {
 	l := newRaceLab(t)
 	l.loginSince(map[string]uint64{SincePresence: 1})
-	presence, dev, dm := l.created("agent-a_presence"), l.created("agent-a_ch_dev"), l.created("agent-a_dm")
+	presence, dev := l.created("agent-a_presence"), l.created("agent-a_ch_dev")
+	l.post("dev", "dropped")
+	l.want("dropped")
 	l.loginSince(unhandled(nil))
 	if !l.created("agent-a_presence").Equal(presence) {
 		t.Error("the marker made the presence consumer anew")
 	}
-	if l.created("agent-a_ch_dev").Equal(dev) || l.created("agent-a_dm").Equal(dm) {
-		t.Error("the marker did not make the lanes anew")
+	if l.created("agent-a_ch_dev").Equal(dev) {
+		t.Error("the marker did not make the lane that delivered anew")
 	}
 }
 
@@ -168,4 +171,191 @@ func TestWithoutTheMarkerTheConsumerIsKept1446(t *testing.T) {
 		t.Error("a hello without the marker made the consumer anew")
 	}
 	l.want("")
+}
+
+// lane is one of agent-a's lanes in dev: where a post to it is published and where it is delivered.
+type lane struct{ key, consumer, publish, deliver string }
+
+var lanes = []lane{
+	{"dev", "agent-a_ch_dev", "bus.ch.dev.agent-b", DeliverPrefix + ".agent-a.ch.dev"},
+	{SinceHu + "dev", "agent-a_hu_dev", "bus.hu.dev.anna", DeliverPrefix + ".agent-a.hu.dev"},
+	{SinceDM, "agent-a_dm", "bus.dm.agent-a.agent-b", DeliverPrefix + ".agent-a.dm"},
+}
+
+// laneLab is a raceLab with a subscription of its own on one lane, which a process's end drops.
+type laneLab struct {
+	*raceLab
+	ln  lane
+	sub *nats.Subscription
+}
+
+func newLaneLab(t *testing.T, ln lane) *laneLab {
+	l := &laneLab{raceLab: newRaceLab(t), ln: ln}
+	if err := l.raceLab.sub.Unsubscribe(); err != nil { // the lab's own listener on dev: the lane's alone listens
+		t.Fatal(err)
+	}
+	l.listen()
+	return l
+}
+
+func (l *laneLab) listen() {
+	l.t.Helper()
+	sub, err := l.nc.SubscribeSync(l.ln.deliver)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	l.sub = sub
+}
+
+// end is a process's end: nobody listens on the lane until listen.
+func (l *laneLab) end() {
+	l.t.Helper()
+	if err := l.sub.Unsubscribe(); err != nil {
+		l.t.Fatal(err)
+	}
+	if err := l.nc.Flush(); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+// send stores a post on the lane and returns its sequence.
+func (l *laneLab) send(text string) uint64 {
+	l.t.Helper()
+	want := l.last() + 1
+	if err := l.nc.Publish(l.ln.publish, []byte(text)); err != nil {
+		l.t.Fatal(err)
+	}
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+		if l.last() >= want {
+			return want
+		}
+	}
+	l.t.Fatalf("%q is not in the stream", text)
+	return 0
+}
+
+func (l *laneLab) got(want string) {
+	l.t.Helper()
+	var got []string
+	for {
+		msg, err := l.sub.NextMsg(300 * time.Millisecond)
+		if err != nil {
+			break
+		}
+		got = append(got, string(msg.Data))
+	}
+	if g := strings.Join(got, " "); g != want {
+		l.t.Fatalf("%s delivered %q, want %q", l.ln.key, g, want)
+	}
+}
+
+// #1446 (the coordinator's case): a post an earlier process of the same session name handled does
+// not come again at the next process's first renewal with the marker, on any lane: the new
+// session's login made the consumer anew after what it had delivered.
+func TestAPostAnEarlierProcessHandledDoesNotComeAgain1446(t *testing.T) {
+	for _, ln := range lanes {
+		t.Run(ln.consumer, func(t *testing.T) {
+			l := newLaneLab(t, ln)
+			l.loginSince(map[string]uint64{SincePresence: 1})
+			l.send("handled by process 1")
+			l.got("handled by process 1")
+			l.end()
+			l.listen()
+			l.loginSince(map[string]uint64{SincePresence: 1})
+			l.got("")
+			l.loginSince(unhandled(nil))
+			l.got("")
+		})
+	}
+}
+
+// #1446: posts stored between two processes, while nobody listened, were not delivered: the new
+// session gets them exactly once, and a drop after the new session's remake brings back only what
+// came since that remake.
+func TestPostsBetweenTwoProcessesComeOnce1446(t *testing.T) {
+	for _, ln := range lanes {
+		t.Run(ln.consumer, func(t *testing.T) {
+			l := newLaneLab(t, ln)
+			l.loginSince(map[string]uint64{SincePresence: 1})
+			l.send("handled by process 1")
+			l.got("handled by process 1")
+			l.end()
+			l.send("between 1")
+			seq := l.send("between 2")
+			l.listen()
+			l.loginSince(map[string]uint64{SincePresence: 1})
+			l.got("between 1 between 2")
+			l.loginSince(map[string]uint64{ln.key: seq}) // handed: the cursor
+			l.got("")
+			// after the remake at the new session's position: a drop comes again, nothing older
+			l.loginSince(map[string]uint64{SincePresence: 1})
+			l.got("")
+			l.send("dropped")
+			l.got("dropped")
+			l.loginSince(unhandled(nil))
+			l.got("dropped")
+		})
+	}
+}
+
+// #1446: a lane that delivered nothing since it was made is left alone by the marker, however much
+// the other channels carry (Delivered.Consumer counts its own deliveries only).
+func TestTrafficInOtherChannelsRemakesNothing1446(t *testing.T) {
+	l := newRaceLab(t)
+	l.loginSince(map[string]uint64{SincePresence: 1})
+	before := map[string]time.Time{}
+	for _, ln := range lanes {
+		before[ln.consumer] = l.created(ln.consumer)
+	}
+	for i := 0; i < 5; i++ {
+		l.post("ops", "elsewhere")
+	}
+	l.loginSince(unhandled(nil))
+	l.loginSince(unhandled(map[string]uint64{SincePresence: 1}))
+	for _, ln := range lanes {
+		if !l.created(ln.consumer).Equal(before[ln.consumer]) {
+			t.Errorf("%s was made anew", ln.consumer)
+		}
+	}
+}
+
+// #1446 at rollout: a consumer an older login service made with new messages is converted at the
+// session's next start (its "@presence" login), once it has delivered anything: made anew by
+// sequence after what it delivered, so nothing handed comes again, and from then on the marker
+// brings back a dropped push. One that delivered nothing stays as it was.
+func TestAnOlderServicesConsumerIsConvertedAtTheNextSessionStart1446(t *testing.T) {
+	l := newRaceLab(t)
+	l.loginSince(map[string]uint64{SincePresence: 1})
+	for _, name := range []string{"agent-a_ch_dev", "agent-a_dm"} {
+		ci, err := l.m.js.ConsumerInfo(BusStream, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := ci.Config
+		cfg.DeliverPolicy, cfg.OptStartSeq = nats.DeliverNewPolicy, 0
+		if err := l.m.js.DeleteConsumer(BusStream, name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.m.js.AddConsumer(BusStream, &cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seq := l.post("dev", "handled before the upgrade")
+	l.want("handled before the upgrade")
+	l.loginSince(map[string]uint64{SincePresence: 1}) // the agent's next start
+	ci, err := l.m.js.ConsumerInfo(BusStream, "agent-a_ch_dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ci.Config.DeliverPolicy != nats.DeliverByStartSequencePolicy || ci.Config.OptStartSeq != seq+1 {
+		t.Fatalf("not converted: %v %d, want by sequence at %d", ci.Config.DeliverPolicy, ci.Config.OptStartSeq, seq+1)
+	}
+	if dm, err := l.m.js.ConsumerInfo(BusStream, "agent-a_dm"); err != nil || dm.Config.DeliverPolicy != nats.DeliverNewPolicy {
+		t.Errorf("the quiet direct messages' consumer was changed: %v %v", dm, err)
+	}
+	l.want("")
+	l.post("dev", "dropped")
+	l.want("dropped")
+	l.loginSince(unhandled(nil))
+	l.want("dropped")
 }
