@@ -2,6 +2,7 @@
 (#1380, RT-6.13; ADR-015's route table): read from one session's fleet and prompt book."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from . import answers, verdicts
@@ -60,13 +61,19 @@ def check(fleet: Fleet, book: PromptBook, token: str, req: verdicts.Request
     return (why, None) if why else ("ok", replace(req, home=home))
 
 
-def outcome(book: PromptBook, token: str, req: verdicts.Request, before: int, now: float
-            ) -> tuple[str, str | None] | None:
-    """What the prompt's messages say of the verdict published after the stream sequence
-    `before`: (`confirmed`, the outcome), (`rejected`, None) for a refused signature, or None."""
-    text = book.joined(token, req.agent, req.request, now)
-    if text is not None and text.state == "closed":
-        return "confirmed", text.outcome
-    if req.behavior == "allow" and book.refused_since(token, req.agent, req.request, before, now):
-        return "rejected", None
-    return None
+def watch(fleet: Fleet, book: PromptBook, token: str, req: verdicts.Request
+          ) -> Callable[[], tuple[str, str | None] | None]:
+    """Made before the publish: what the prompt's messages say of the verdict since, asked at each
+    delivery: (`confirmed`, the outcome), (`rejected`, None) for a refused signature, or None."""
+    before = book.seq
+
+    def said() -> tuple[str, str | None] | None:
+        now = fleet.server_now
+        text = book.joined(token, req.agent, req.request, now)
+        if text is not None and text.state == "closed":
+            return "confirmed", text.outcome
+        if req.behavior == "allow" and book.refused_since(token, req.agent, req.request, before, now):
+            return "rejected", None
+        return None
+
+    return said

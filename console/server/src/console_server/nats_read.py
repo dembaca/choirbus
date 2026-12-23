@@ -593,14 +593,13 @@ class View:
         (`sent`, None) when neither came; (`refused`, None) when NATS refused the publish and
         (`unavailable`, None) when nothing reached the bus, as `answer_ask`."""
         wait = answers.CONFIRM_WAIT_SEC if wait is None else wait
-        token, before = self._prompt_token(), self.prompt_book.seq
+        said = prompt_answer.watch(self.fleet, self.prompt_book, self._prompt_token(), req)
         if self.reader is None:
             return "unavailable", None
         out = await self.reader.send_answer(req.home, lambda: verdicts.body(req), "the verdict")
         if out != "sent":
             return out, None
-        return await self._until(lambda: prompt_answer.outcome(
-            self.prompt_book, token, req, before, self.fleet.server_now), wait) or ("sent", None)
+        return await self._until(said, wait) or ("sent", None)
 
     async def trust_send(self, req: trustsend.Request, access: str = "") -> str:
         """Hand a signed object to this login's reader (`PersonReader.trust_send`) or, for a person
