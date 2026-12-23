@@ -272,6 +272,8 @@ async def test_a_home_in_use_stays_when_its_chat_id_goes(world: World) -> None:
     await w.renew("home", "lobby")
     await until(lambda: w.port._shut() == {"guest"}, what="the halt of the guest channel")
     await _posts_go_out(w)
+    (event,) = await w.events()  # the guest's alone (test_late_channels.py)
+    assert (event["channels"], event["granted"]) == ("guest", "false")
     assert w.port.home_id == WORK and w.port.home_away() == "" and not w.inbox.waits(homeaccess.KIND)
 
 

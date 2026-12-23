@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterable
 
 from . import a2a, stats
 from .homes import guest_ids
@@ -30,6 +31,7 @@ JOINED = "joined as guest"
 LEFT = "left"
 # The guest channels this process said `joined as guest` in, by id: each gets its `left`.
 _joined: set[str] = set()
+_saying: set[str] = set()  # those whose line is on its way: a grant can come while the arrival tells them
 
 
 def joined_text(home: str) -> str:
@@ -41,6 +43,9 @@ async def guests_joined(client: ChatPort, home: str) -> list[str]:
     in. Never raises: a channel whose post fails is left out (and gets no `left`)."""
     done: list[str] = []
     for cid in sorted(await guest_ids(client) - _joined):
+        if cid in _joined or cid in _saying:
+            continue
+        _saying.add(cid)
         try:
             stats.record("post", chars=len(joined_text(home)), w="other")  # RT-6.9 step 1
             await client.post(joined_text(home), channel_id=cid,
@@ -48,9 +53,17 @@ async def guests_joined(client: ChatPort, home: str) -> list[str]:
         except Exception as exc:  # noqa: BLE001 — a guest line never fails the start
             log.info("guest line not posted: %s", type(exc).__name__)
             continue
+        finally:
+            _saying.discard(cid)
         _joined.add(cid)
         done.append(cid)
     return done
+
+
+def lost(ids: Iterable[str]) -> None:
+    """These channels are no longer granted (RT-6.10 step 8): no `left` can go out there, and one that
+    comes back is told `joined as guest` again."""
+    _joined.difference_update(ids)
 
 
 async def guests_left(client: ChatPort, home: str, timeout: float) -> int:
@@ -77,3 +90,4 @@ async def guests_left(client: ChatPort, home: str, timeout: float) -> int:
 def reset() -> None:
     """For tests: no guest told."""
     _joined.clear()
+    _saying.clear()

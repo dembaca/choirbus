@@ -525,6 +525,7 @@ def wire_nats(port: Any) -> None:
     port.ask_source = _open_asks
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
     port.on_home = _home_access  # RT-6.10 step 8
+    port.on_others = _others_access
     port.on_permission = _permission_answer  # plan B piece 10: the verdict over NATS (RT-6.13)
     asks.on_change = port.asks_changed
     port.hint_source = askhint.BOOK.items  # #1265, RT-6.11 step 11
@@ -1020,6 +1021,19 @@ async def _home_access(here: bool, why: str) -> None:
         _in_background(_auto_hello(client))  # RT-6.14 step 12: the one the start could not post
     else:
         await lease.home_lost(client)
+
+
+async def _others_access(came: dict[str, str], went: dict[str, str]) -> None:
+    """RT-6.10 step 8 (#1423): guests or the lobby came or went with a credential (NatsPort.on_others): one
+    event for those that came, one for those that went, and the guest lines of RT-6.22 step 9."""
+    client = _get_client()
+    for chans, here in ((sorted(went), False), (sorted(came), True)):
+        if chans:
+            _get_inbox().notify(homeaccess.KIND, homeaccess.others_text(chans, here, _alone(client)),
+                                {"channels": ",".join(chans), "granted": "true" if here else "false"})
+    arrival.lost(went.values())
+    if came:
+        _in_background(arrival.guests_joined(client, client.work_channel_name))
 
 
 def _crown_ctx_event(text: str, fields: dict[str, Any]) -> None:
@@ -1838,8 +1852,9 @@ LOGIN_HOW = ("approve the NATS login: bus_info's login says where and for how lo
 
 
 ALONE_HOW = ("tell your human what the reason says: once the home's owner has settled it on the console's Homes "
-             "page, the session comes on the bus by itself; a guest channel (CB_AGENT_HOMES) or a lobby (the "
-             "console's settings or CB_AGENT_LOBBY) is theirs to set or have granted, never yours, and takes a restart")
+             "page, or a guest channel or lobby of the settings is granted, the session comes on the bus by itself; "
+             "adding one to the settings (CB_AGENT_HOMES; the console's settings or CB_AGENT_LOBBY) is theirs, never "
+             "yours, and takes a restart")
 
 
 def _off_how(client: BusClient | None = None) -> str:
@@ -4252,7 +4267,7 @@ async def wait_for_events(
     followed + followed_by (a followed crown's task, no approval; RT-6.54),
     gated, expired, departed, intent (fyi: needs no answer; only when set),
     for_crown (yours only as the crown holder: answer or route it; RT-6.6), for_circle (a person
-    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; a hint to hand over; RT-6.6 step 16), kind home_access (home, granted; RT-6.10 step 8), post} with a
+    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; a hint to hand over; RT-6.6 step 16), kind home_access (home or channels, granted; RT-6.10 step 8), post} with a
     slim post {id, root_id, channel, author, at, message, files, reactions, ask_card;
     cut, ending with where the rest is; raw=true: all} (empty list on
     timeout; raw=true for the full post and channel JSON). from_trusted_human is true only for posts by a trusted human

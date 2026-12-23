@@ -834,6 +834,11 @@ class NatsPort:
         # Set by the MCP server: the own home came (True) or went (False, with why), once per change
         # and at a start without it. It tells the agent and drops what waited for the home.
         self.on_home: Callable[[bool, str], Awaitable[None]] | None = None
+        # The guests and the lobby (name -> id) this port last acted on, and the MCP server's callback for
+        # those that came and those that went since (#1423).
+        self._others_was: dict[str, str] = {}
+        self.on_others: Callable[[dict[str, str], dict[str, str]], Awaitable[None]] | None = None
+        self._came_at: dict[str, int] = {}  # guest or lobby -> server ms it last came or went: no replay before
         self._up = False  # the bus is started: once it is synced the switch can be read
         self._ids: dict[str, str] | None = None  # channel name -> Mattermost id
         self._ids_shut: frozenset[str] = frozenset()  # the closed homes left out of _ids (RT-6.50 step 8)
@@ -1132,6 +1137,7 @@ class NatsPort:
                 bus.ask_source = self._asks
                 bus.hint_source = self.hint_source
                 bus.on_home_grant = self._on_home_grant  # RT-6.10 step 8
+                bus.on_other_grants = self._on_home_grant
                 await bus.start()
                 try:  # a start that fails from here stops its bus: the retry starts the only one
                     self._up = True
@@ -1150,6 +1156,7 @@ class NatsPort:
                 self._record_late = False
                 self._homes_task = asyncio.create_task(self._check_homes_when_read(bus))
                 self._home_was = natsbus.HOME_GRANTED  # what the start assumed: a home away is a change
+                self._others_was = self._extra_ids()
                 self._on_home_grant()
                 return
             except asyncio.CancelledError:
@@ -1224,7 +1231,7 @@ class NatsPort:
         own home leaves the other channels running, RT-6.50 step 8). Before that (a refused or held
         login connects, then waits for the record and tries again) the session is not on the bus,
         whatever name its bus has (bus_info, RT-6.48 step 20); nor while no channel is left to it
-        (`alone`): the bus then runs on only to see the home come."""
+        (`alone`): the bus then runs on only to see one come."""
         return self._up and self._granted_ids() is not None and not self.alone()
 
     def _granted_ids(self) -> dict[str, str] | None:
@@ -1233,8 +1240,8 @@ class NatsPort:
         return ids() if callable(ids) else None
 
     def others(self) -> list[str]:
-        """The guests and the lobby this session can use: granted by this credential, and known since
-        the ids were last read (`resolve`; one granted later is read with the home, or at a restart)."""
+        """The guests and the lobby this session can use: granted by this credential, and with their ids
+        taken over (`_follow_others`, at once when a later credential grants them)."""
         granted = natsbus.other_channels(self._s, self._granted_ids() or {})
         return granted if self._ids is None else [ch for ch in granted if ch in self._ids]
 
@@ -1296,8 +1303,8 @@ class NatsPort:
         return None
 
     def _on_home_grant(self, _verdict: str = "") -> None:
-        """The bus judged the own home anew: work the change off in a task of its own, since the
-        presence stream must not wait for it. Nothing before the start went through."""
+        """The bus judged the own home anew, or the guests and the lobby: work the change off in a task of
+        its own, since the presence stream must not wait for it. Nothing before the start went through."""
         if not self._home_was:
             return
         task = asyncio.get_running_loop().create_task(self._home_moved())
@@ -1306,7 +1313,9 @@ class NatsPort:
 
     async def _home_moved(self) -> None:
         """RT-6.10 step 8, RT-6.50 step 8: the own home came or went without a restart. Its id, the
-        inbox's channel lists, the start stage and the crown follow; then the server's on_home."""
+        inbox's channel lists, the start stage and the crown follow; then the server's on_home. A guest
+        or the lobby first: it needs no crown, so a home's return that is tried again holds none up."""
+        await self._others_moved()
         async with self._home_lock:
             now = await self._home_worked_off()
             if not now:
@@ -1320,6 +1329,62 @@ class NatsPort:
                     await self.on_home(here, self.home_away())
                 except Exception as exc:  # noqa: BLE001 — the home's state is right all the same
                     log.warning("nats: the own home's change was not told: %s", type(exc).__name__)
+
+    async def _others_moved(self) -> None:
+        """RT-6.10 step 8 (#1423): the guests and the lobby that came or went since the last look, each told
+        once: the ids and the inbox's lists (_follow_others), the server's on_others, the membership, the
+        start stage. Nothing is awaited before the change is taken, so two looks never tell one twice."""
+        now, was = self._follow_others(), self._others_was
+        self._others_was = now
+        came = {ch: cid for ch, cid in now.items() if was.get(ch) != cid}
+        went = {ch: cid for ch, cid in was.items() if ch not in now}
+        if not came and not went:
+            return
+        if self.on_others is not None:
+            try:
+                await self.on_others(came, went)
+            except Exception as exc:  # noqa: BLE001 — the channels' state is right all the same
+                log.warning("nats: a guest's or the lobby's change was not told: %s", type(exc).__name__)
+        await self._until_connected()
+        if came and (bus := self._live()) is not None:
+            await self._announce_membership(bus)
+        self.check_homes()
+
+    def _follow_others(self) -> dict[str, str]:
+        """The guests and the lobby as the bus judged them last (NatsBus.other_grants), taken over into the
+        ids read before; the homes' ids stay, `resolve` reads those. Only a channel the settings ask for is
+        among them. Returns them, name -> id."""
+        got = getattr(self._live(), "other_grants", None)
+        was = self._extra_ids()
+        if got is None or self._ids is None:
+            return was
+        now = {ch: cid for ch, cid in got.items() if ch not in self._homes}
+        if now != was:
+            self._ids = {ch: cid for ch, cid in self._ids.items() if ch in self._homes} | now
+            self._closed12 = frozenset(self._asked_extra()) - now.keys()
+            self._others_changed(was, now)
+        return now
+
+    def _others_changed(self, was: Mapping[str, str], now: Mapping[str, str]) -> None:
+        """What must be right before the first post of a channel that came: the inbox's lists (told on the
+        queue the post takes, ahead of it) and the read marks. Both lanes start at this moment, forward only:
+        nothing said before is new, and nothing marked read is new again. At a loss too, so that a server
+        started later asks for nothing from before it (_since_from_read_mark)."""
+        from . import watermark
+
+        moved = {ch for ch in {*was, *now} if was.get(ch) != now.get(ch)}
+        if not moved:
+            return
+        at = int((getattr(self._live(), "server_now", 0.0) or time.time()) * 1000)
+        me = identity.key_now(self)
+        for ch in moved:
+            self._came_at[ch] = at
+            self._people_ids.pop(ch, None)
+            self._people_miss.pop(ch, None)
+            for cid in {was.get(ch), now.get(ch)} - {None}:
+                watermark.advance(me, str(cid), "", at)
+                watermark.advance(me, f"{cid}{watermark.NATS_LANE}", "", at)
+        self._tell_channels("channel_access")
 
     async def _home_worked_off(self) -> str:
         """The verdict this session has followed now, '' for none new. A return that fails (the
@@ -1437,8 +1502,8 @@ class NatsPort:
             startstage.report("home", own["why"], hostsettings.with_nats_hint(
                 f"{can}; until then the session " + (
                     "runs only in its granted channels, and the home comes by itself" if self.others() else
-                    f"is off the bus ({natsbus.NONE_GRANTED}); the home comes by itself, a guest channel or lobby "
-                    "granted later with it or a restart")))
+                    f"is off the bus ({natsbus.NONE_GRANTED}); the home, or a guest channel or lobby granted later, "
+                    "comes by itself")))
         elif missing:
             startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
                               "granted; make or join it on the console's Homes page, or take it out "
@@ -2059,17 +2124,22 @@ class NatsPort:
         for a home (always on, ADR-032, RT-6.39 step 6) its id is the directory's, from the
         credential's channel record, and no Mattermost call is made for it. A home the login
         service closed (RT-6.50 step 8) or does not grant (RT-6.10 step 8) is left out, and the ids
-        are read again once that changes (a lift, a person added: at the next credential)."""
+        are read again once that changes (a lift, a person added: at the next credential). The guests
+        and the lobby follow each credential (_follow_others, #1423)."""
         shut = self._shut()
         if self._ids is not None and shut == self._ids_shut:
+            self._follow_others()
             return self._ids
         async with self._resolving:
             if self._ids is None or shut != self._ids_shut:
                 await self._home_judged()
                 shut = self._shut()
                 ids = await self._read_ids(shut)
+                was = self._extra_ids() if self._ids is not None else None
                 self._closed12 = self._closed_read  # latched with the ids (piece 12)
                 self._ids, self._ids_shut = ids, shut
+                if was is not None:
+                    self._others_changed(was, self._extra_ids())
         return self._ids
 
     def _shut(self) -> frozenset[str]:
@@ -2114,7 +2184,9 @@ class NatsPort:
         moved = [ch for ch in self._asked_extra() if bool(ch)]
         if moved:
             bus = self._live()
-            got = (await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC) if bus is not None else None) or {}
+            got = getattr(bus, "other_grants", None)  # judged with the home; before that, the record itself
+            if got is None:
+                got = (await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC) if bus is not None else None) or {}
             for ch in moved:
                 if got.get(ch):
                     ids[ch] = got[ch]
@@ -3036,6 +3108,8 @@ class NatsPort:
             return
         try:
             ids = await self.resolve()
+            if ev.where not in ids:
+                ids = await self._ids_once_judged()
         except Exception as exc:  # noqa: BLE001
             log.warning("nats: dropped a message of ~%s: its channel is not known (%s)",
                         ev.where, type(exc).__name__)
@@ -3046,6 +3120,15 @@ class NatsPort:
             log.debug("nats: dropped a message of ~%s: not over NATS in this session", ev.where)
             return
         self._dispatch(ev, ids[ev.where])
+
+    async def _ids_once_judged(self) -> dict[str, str]:
+        """The ids once this connection's records are read: the first post of a channel just granted can
+        overtake them, since they come from another stream (#1423)."""
+        for _ in range(int(HOME_GRANT_WAIT_SEC / 0.05)):
+            if getattr(self._live(), "synced", True):
+                break
+            await asyncio.sleep(0.05)
+        return await self.resolve()
 
     def _dispatch(self, ev: Event, channel_id: str) -> None:
         """One delivered message as the agent reads it: a post, or a reaction (also on a DM)."""
@@ -3357,7 +3440,7 @@ class NatsPort:
         if tries <= 0 or not self._piece11(ch) or self._live() is None:
             return
         since = start if exact else start - PEOPLE_MARGIN_MS
-        since = max(1, since, self._born_ms)  # nothing from before the session
+        since = max(1, since, self._born_ms, self._came_at.get(ch, 0))  # nothing from before the session, or the grant
         if ch in self._replaying:
             owed = self._replay_owed.get(ch)
             self._replay_owed[ch] = (min(owed[0], since), max(owed[1], tries)) if owed else (since, tries)
@@ -3592,6 +3675,10 @@ class NatsPort:
         bridge's signal names its channel; dropped otherwise (Mattermost has it) and when its
         key is held."""
         cid = (await self._people_map()).get(ev.where)
+        if cid is None and ev.where in self._asked_extra():
+            with contextlib.suppress(Exception):  # not known then: dropped below
+                await self._ids_once_judged()
+            cid = (await self._people_map()).get(ev.where)
         if cid is None:
             log.debug("nats: dropped a person's event in ~%s: the channel is not known", ev.where)
             return
