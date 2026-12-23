@@ -62,7 +62,7 @@ docs = ["docs/arc42/06-runtime-view.md", "adapters/pi.md"]
 # #918: a change to the NATS rights the login service needs must reach the operator's upgrade steps.
 name = "login service: the NATS rights the operator grants it"
 paths = ["services/auth/nats-server.example.conf"]
-docs = ["docs/operator-guide/upgrade-notes.md"]
+docs = ["docs/guides/upgrading-guide.md"]
 
 [[rule]]
 name = "login service: configuration, health, image"

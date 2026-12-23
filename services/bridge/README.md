@@ -13,7 +13,7 @@ What it does is described once, in the architecture docs:
 [an agent's own bot in Mattermost (RT-6.44)](../../docs/arc42/06-runtime-view.md#644-an-agents-own-bot-in-mattermost),
 and where it runs in [the deployment view](../../docs/arc42/07-deployment-view.md#software-to-infrastructure-mapping).
 How to set it up with the other central services: [the setup guide](../../docs/operator-guide.md),
-and without the Helm chart [its appendix](../../docs/operator-guide/manual-install.md#the-bridge).
+and without the Helm chart [the install guide](../../docs/guides/install-guide.md#the-bridge).
 
 ## Layout
 
@@ -94,7 +94,7 @@ exactly the rights of
 comments say what each is for. It never pulls and holds no delete right. You make its
 buckets (`BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, from `internal/store/`; `BUS_BRIDGE_RECORDS` is unused since 0.115.0)
 and two kinds of consumers, a `bridge_<home>` per home on `BUS` and `bridge_presence` on
-`PRESENCE` ([installing without the chart, the bridge](../../docs/operator-guide/manual-install.md#the-bridge)); the
+`PRESENCE` ([installing without the chart, the bridge](../../docs/guides/install-guide.md#the-bridge)); the
 others it makes itself at every start. A home's consumer filters `bus.ch`, `bus.hu` and
 `bus.ans`: the last is a person's answers from the console, which the bridge copies into
 the ask's thread as a note mentioning the person, at most 5 a minute per person and the rest listed after the

@@ -30,6 +30,9 @@ dependencies = [
   "dnspython>=2.7",
   # the console's host name in its ASCII form for that record (UTS 46, as browsers map it)
   "idna>=3.7",
+  # the text of a person's PDF (RT-6.23 step 5): imported only in the reader's own process
+  # (doctext.py), never by the server
+  "pypdf>=6",
 ]
 
 [project.scripts]

@@ -5,6 +5,11 @@ publishing workflow, and what it builds. An operator needs none of this; how a r
 an installation is in the [setup guide](operator-guide.md#update-to-a-new-release). How the
 owner tags and signs a release is in the repository's `CLAUDE.md`, *Releasing*.
 
+## The upgrading guide
+
+A release's section stays in the [upgrading guide](guides/upgrading-guide.md) for the two releases after it, then
+leaves; a link to the page at a release tag that still holds it takes its place.
+
 ## Where a release comes from
 
 From 0.131.0 a release is the merge of the long-lived branch `dev` into `main`, and a hotfix the

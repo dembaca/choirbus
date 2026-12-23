@@ -74,6 +74,9 @@ const (
 // writes a line every 10 s, not one per message.
 const warnEvery = 10 * time.Second
 
+// flushMax is how long one answer may wait for the server's word that it came.
+const flushMax = 10 * time.Second
+
 // subscribeRetry is how long Run waits before it tries a refused <Prefix>.>
 // again: the rights are fixed by hand in the server's configuration, so a
 // minute is soon enough, and one Error line a minute says requests stay
@@ -155,6 +158,9 @@ type Handler struct {
 	Prefix   string
 	Handlers map[string]Piece
 	Rate     int
+	// Lane takes the requests that would hold a worker and much memory for long;
+	// nil: every request runs on the pool.
+	Lane *Lane
 
 	// failure is why the handler is not answering, nil while it is: a refused
 	// subscribe and a refused answer subject set it, a (re)subscribe the
@@ -203,6 +209,7 @@ type runner struct {
 	rate   int
 	jobs   chan job
 	busyCh chan struct{} // bounds the busy answers in flight, off the receive loop
+	lane   *lane         // the documents' own way past the pool, nil without one
 
 	mu     sync.Mutex
 	tokens map[string]*bucket
@@ -239,6 +246,7 @@ func (h *Handler) Run(ctx context.Context, nc *nats.Conn) error {
 		h: h, log: log, nc: nc, rate: rate,
 		jobs:   make(chan job, queueLen),
 		busyCh: make(chan struct{}, busyWorkers),
+		lane:   newLane(h.Lane),
 		tokens: map[string]*bucket{},
 		warned: map[string]time.Time{},
 	}
@@ -257,6 +265,7 @@ func (h *Handler) Run(ctx context.Context, nc *nats.Conn) error {
 		stop()
 		close(r.jobs)
 		wg.Wait()
+		r.lane.wait()
 	}()
 	for {
 		select {
@@ -266,7 +275,7 @@ func (h *Handler) Run(ctx context.Context, nc *nats.Conn) error {
 			if m == nil { // a closed channel is no message
 				continue
 			}
-			r.accept(m)
+			r.accept(wctx, m)
 		}
 	}
 }
@@ -328,7 +337,8 @@ func attempt(nc *nats.Conn, subject string, ch chan *nats.Msg) (*nats.Subscripti
 // queue run on the receive loop; a handler and its publish run on a worker.
 // The rate is checked on the subject alone, before the body is decoded, so a
 // flooding agent costs no decode; the refusal it gets still names its request.
-func (r *runner) accept(m *nats.Msg) {
+// A request of the Lane passes the queue and the workers.
+func (r *runner) accept(ctx context.Context, m *nats.Msg) {
 	agent, kind, err := r.h.subject(m.Subject)
 	if err != nil {
 		if r.throttle("refused:" + lastToken(m.Subject)) {
@@ -351,14 +361,22 @@ func (r *runner) accept(m *nats.Msg) {
 		}
 		return
 	}
+	r.enqueue(ctx, job{agent: agent, req: req})
+}
+
+// enqueue hands a validated request to the lane it belongs to, or to the workers.
+func (r *runner) enqueue(ctx context.Context, j job) {
+	if r.lane.takes(j.req) {
+		r.detour(ctx, j)
+		return
+	}
 	select {
-	case r.jobs <- job{agent: agent, req: req}:
+	case r.jobs <- j:
 	default:
-		if r.throttle("queue:" + agent) {
-			r.log.Warn("requests: busy, the workers' queue is full", "agent", clip(agent))
+		if r.throttle("queue:" + j.agent) {
+			r.log.Warn("requests: busy, the workers' queue is full", "agent", clip(j.agent))
 		}
-		r.busyJob(agent, Answer{V: 1, Request: req.Request, Kind: kind, Part: 1, Last: true,
-			Error: "busy: the bridge's queue is full, ask again"})
+		r.busyJob(j.agent, busyTo(j.req, "busy: the bridge's queue is full, ask again"))
 	}
 }
 
@@ -376,65 +394,68 @@ func (r *runner) work(ctx context.Context) {
 // that cannot be answered is logged and left unanswered: the agent's request
 // then fails, never a wrong answer. A piece's parts go out in order, numbered
 // 1..n with `last` on the last, so a caller that reads until `last` has the
-// whole answer; an error is one part, the last.
+// whole answer; an error is one part, the last. After a part that did not go
+// out, or once ctx has ended, the rest is given up: the caller cannot use an
+// answer with a hole, and its parts hold memory and a lane's slot.
 func (r *runner) answer(ctx context.Context, j job) {
-	a := Answer{V: 1, Request: j.req.Request, Kind: j.req.Kind, Part: 1, Last: true}
-	switch piece := r.h.Handlers[j.req.Kind]; {
-	case piece == nil:
-		// The scaffold: one answer, so part 1 is the last.
-		a.Error = notBuilt
-	default:
-		parts, err := piece(ctx, j.agent, j.req)
-		if err != nil {
-			a.Error = clipN(err.Error(), answerErrorRunes)
-			var coded Coder
-			if errors.As(err, &coded) {
-				a.Code = coded.Code()
-			}
-			break
-		}
-		if len(parts) == 0 {
-			a.Error = "the piece answered nothing"
-			break
-		}
-		for i, part := range parts {
-			a.Result, a.Part, a.Last = part.Result, i+1, i == len(parts)-1
-			r.sendAnswer(j.agent, a)
-		}
+	parts, err := r.ask(ctx, j)
+	if err != nil {
+		r.sendAnswer(ctx, j.agent, failed(j.req, err))
 		return
 	}
-	r.sendAnswer(j.agent, a)
+	a := Answer{V: 1, Request: j.req.Request, Kind: j.req.Kind}
+	for i, part := range parts {
+		a.Result, a.Part, a.Last = part.Result, i+1, i == len(parts)-1
+		if ctx.Err() != nil || !r.sendAnswer(ctx, j.agent, a) {
+			r.log.Debug("requests: the rest of an answer is given up", "agent", clip(j.agent),
+				"part", a.Part, "of", len(parts))
+			return
+		}
+	}
+}
+
+// failed is the request's one-part answer that says why there is none.
+func failed(req Request, err error) Answer {
+	a := Answer{V: 1, Request: req.Request, Kind: req.Kind, Part: 1, Last: true,
+		Error: clipN(err.Error(), answerErrorRunes)}
+	var coded Coder
+	if errors.As(err, &coded) {
+		a.Code = coded.Code()
+	}
+	return a
+}
+
+// ask runs the request's piece; no answer at all is an error.
+func (r *runner) ask(ctx context.Context, j job) ([]Reply, error) {
+	piece := r.h.Handlers[j.req.Kind]
+	if piece == nil { // the scaffold
+		return nil, errors.New(notBuilt)
+	}
+	parts, err := piece(ctx, j.agent, j.req)
+	if err == nil && len(parts) == 0 {
+		err = errors.New("the piece answered nothing")
+	}
+	return parts, err
 }
 
 // sendAnswer publishes one answer for agent and flush-checks it: the publish is
 // buffered, so only the flush's round trip says whether the server took it, and
-// an answer that cannot go out must not look answered. A permanent refusal of
-// the answer subject sets Failure, so /healthz names a bridge that cannot
-// answer, and the run goes on: the rest of the bridge must not go down with it.
-// Any other async error is only debug, since the connection's last error may be
-// another subject's.
-func (r *runner) sendAnswer(agent string, a Answer) {
-	body, err := json.Marshal(a)
-	if err != nil {
-		r.log.Warn("requests: answer", "agent", clip(agent), "error", clip(err.Error()))
-		return
-	}
+// an answer that cannot go out must not look answered: false then. A permanent
+// refusal of the answer subject sets Failure, so /healthz names a bridge that
+// cannot answer, and the run goes on: the rest of the bridge must not go down
+// with it. Any other async error is only debug, since the connection's last
+// error may be another subject's.
+func (r *runner) sendAnswer(ctx context.Context, agent string, a Answer) bool {
 	subject := "deliver." + agent + ".req." + a.Request
-	if err := r.nc.Publish(subject, body); err != nil {
+	if err := r.publish(ctx, subject, a); err != nil {
 		if r.throttle("answer:" + subject) {
 			r.log.Warn("requests: answer", "subject", clip(subject), "error", clip(err.Error()))
 		}
-		return
+		return false
 	}
-	if err := r.nc.Flush(); err != nil {
-		if r.throttle("answer:" + subject) {
-			r.log.Warn("requests: answer", "subject", clip(subject), "error", clip(err.Error()))
-		}
-		return
-	}
-	err = r.nc.LastError()
+	err := r.nc.LastError()
 	if err == nil {
-		return
+		return true
 	}
 	action, refused, ok := violation(err)
 	if ok && action == "publish" && refused == subject {
@@ -443,9 +464,29 @@ func (r *runner) sendAnswer(agent string, a Answer) {
 			r.log.Error("requests: the answer subject is refused; the bridge keeps running, the agent gets no answer",
 				"subject", clip(subject), "error", clip(err.Error()))
 		}
-		return
+		return false
 	}
 	r.log.Debug("requests: answer", "subject", clip(subject), "error", clip(err.Error()))
+	return true
+}
+
+// publish sends one answer and waits until the server has it: at most flushMax,
+// and no longer than ctx where that has a deadline (a lane's). Without one the
+// run's end does not cut the wait short.
+func (r *runner) publish(ctx context.Context, subject string, a Answer) error {
+	body, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	if err := r.nc.Publish(subject, body); err != nil {
+		return err
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return r.nc.FlushTimeout(flushMax)
+	}
+	ctx, cancel := context.WithTimeout(ctx, flushMax)
+	defer cancel()
+	return r.nc.FlushWithContext(ctx)
 }
 
 // allow takes one token from the agent's bucket: burstFactor*rate requests at
@@ -577,7 +618,7 @@ func (r *runner) busyJob(agent string, a Answer) {
 	case r.busyCh <- struct{}{}:
 		go func() {
 			defer func() { <-r.busyCh }()
-			r.sendAnswer(agent, a)
+			r.sendAnswer(context.Background(), agent, a)
 		}()
 	default:
 		if r.throttle("busy:" + agent) {
@@ -596,7 +637,7 @@ func (r *runner) busyAnswer(m *nats.Msg, agent, kind string) {
 	if err := json.Unmarshal(m.Data, &envelope); err != nil || !requestRE.MatchString(envelope.Request) {
 		return
 	}
-	r.sendAnswer(agent, Answer{V: 1, Request: envelope.Request, Kind: kind, Part: 1, Last: true,
+	r.sendAnswer(context.Background(), agent, Answer{V: 1, Request: envelope.Request, Kind: kind, Part: 1, Last: true,
 		Error: "busy: too many requests, ask again"})
 }
 

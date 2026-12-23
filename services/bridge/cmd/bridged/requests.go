@@ -143,7 +143,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		defer wg.Done()
 		relay.Run(ctx)
 	}()
-	rq := &requests.Handler{Log: log, Prefix: cfg.ReqPrefix, Handlers: handlers}
+	rq := &requests.Handler{Log: log, Prefix: cfg.ReqPrefix, Handlers: handlers, Lane: files.Lane()}
 	out.rq = rq
 	wg.Add(1)
 	go func() {
