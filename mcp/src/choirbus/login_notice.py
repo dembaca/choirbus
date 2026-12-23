@@ -57,7 +57,7 @@ STDERR_REFUSED = ("choirbus: login refused: the person who approved is not the r
 class _Notifier(Protocol):
     async def start(self) -> None: ...
 
-    async def waiting(self, grant: DeviceGrant) -> bool | None: ...
+    async def waiting(self, grant: DeviceGrant) -> None: ...
 
     async def settled(self, outcome: str) -> None: ...
 
@@ -78,8 +78,7 @@ class Shown:
         return None
 
     async def waiting(self, grant: DeviceGrant) -> None:
-        """stderr only; None: no browser was tried, so the terminal line adds no "no browser"
-        (#1260). The person opens the link the terminal shows and types its code there."""
+        """stderr only, no browser (#1302). The person opens the link the terminal shows and types its code there."""
         from .login import NotifyError
         link = grant.verification_uri  # the plain link: the person types the code there
         try:

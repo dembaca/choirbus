@@ -154,7 +154,9 @@ client and the groups.
    within about 40 s. Still unread after that, the bridge logs `the home's Keycloak groups
    stayed unread` once and asks every 15 min again, retrying after each `groups_unread`. The
    bound: a member group whose pages read within the 30 s (50000 people at most, under 0.3 s a
-   page). Leaving a group takes
+   page). A home's group holds at most 1000 people: one past it adds nobody, is logged (`past their
+   bound`) and named in the answer (`too_large`), while the home's other groups add theirs; the bridge
+   then does not retry soon for it and compares no channel. Leaving a group takes
    effect at the next issue: for an agent after about 19 min, for the open console's reading
    after about 10 to 15 min, on the Manage page after 4.5 min. A group deleted in Keycloak and
    created again with the same path gets the home again: the home names the path, so delete

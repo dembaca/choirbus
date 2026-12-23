@@ -111,8 +111,11 @@ type HomeMembers struct {
 	Owner   string
 	Members []string
 	// GroupsUnread: the home's groups count, but their people could not be read (ADR-043
-	// point 7); Members then holds the direct members only.
+	// point 7); Members then holds the direct members only. A group too large is not unread.
 	GroupsUnread bool
+	// TooLarge: the counting groups past homegroups.MaxGroupMembers, by path, sorted (#1432).
+	// Each drops out alone: the other groups' people are in Members unless GroupsUnread.
+	TooLarge []string
 }
 
 // MembersOf answers the bridge's members request for a channel bound to the
@@ -147,6 +150,6 @@ func (s *Store) MembersOf(ctx context.Context, name, product string) (HomeMember
 			out.Members = append(out.Members, a)
 		}
 	}
-	out.Members, out.GroupsUnread = s.groupPeople(ctx, c, out.Members)
+	s.groupPeople(ctx, c, &out)
 	return out, nil
 }
