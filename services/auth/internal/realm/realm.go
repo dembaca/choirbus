@@ -49,9 +49,18 @@ type Client struct {
 	http      *http.Client
 	now       func() time.Time
 
-	mu      sync.Mutex
+	mu      sync.Mutex // guards tok, expires and fetch, never held across a request
 	tok     string
 	expires time.Time
+	fetch   *tokenFetch // the token request under way, nil for none
+}
+
+// tokenFetch is one token request that every caller in the meantime waits for, each only up to
+// its own deadline: a hanging Keycloak holds no caller past it (RT-6.61 step 7).
+type tokenFetch struct {
+	done chan struct{}
+	tok  string
+	err  error
 }
 
 // AdminBase derives https://host/admin/realms/<realm> from an issuer
@@ -110,42 +119,78 @@ func New(c Config) (*Client, error) {
 	}, nil
 }
 
-// accessToken returns the cached token or fetches one.
+// accessToken returns the cached token, or waits for the one token request under way (started
+// when none is) up to the caller's own deadline. The request itself runs detached from any one
+// caller, bounded by requestTimeout, so a caller that gives up cancels no one else's wait.
 func (c *Client) accessToken(ctx context.Context) (string, error) {
+	f, tok := c.tokenOrFetch(ctx)
+	if f == nil {
+		return tok, nil
+	}
+	select {
+	case <-f.done:
+		return f.tok, f.err
+	case <-ctx.Done():
+		return "", fmt.Errorf("realm token: %w", ctx.Err())
+	}
+}
+
+// tokenOrFetch is the cached token while it lives, else the token request under way, started
+// here when there is none.
+func (c *Client) tokenOrFetch(ctx context.Context) (*tokenFetch, string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.tok != "" && c.now().Before(c.expires) {
-		return c.tok, nil
+		return nil, c.tok
 	}
+	if c.fetch == nil {
+		c.fetch = &tokenFetch{done: make(chan struct{})}
+		go c.runFetch(context.WithoutCancel(ctx), c.fetch)
+	}
+	return c.fetch, ""
+}
+
+// runFetch makes the token request for f, keeps a token it got and wakes f's waiters.
+func (c *Client) runFetch(ctx context.Context, f *tokenFetch) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
+	tok, life, err := c.requestToken(ctx)
+	c.mu.Lock()
+	if err == nil {
+		c.tok, c.expires = tok, c.now().Add(max(life-tokenMargin, 0))
+	}
+	c.fetch = nil
+	c.mu.Unlock()
+	f.tok, f.err = tok, err
+	close(f.done)
+}
+
+// requestToken asks the token endpoint for a token by the client credentials grant, and its life.
+func (c *Client) requestToken(ctx context.Context) (string, time.Duration, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL,
 		strings.NewReader(url.Values{"grant_type": {"client_credentials"}}.Encode()))
 	if err != nil {
-		return "", errors.New("realm token: bad request")
+		return "", 0, errors.New("realm token: bad request")
 	}
 	req.SetBasicAuth(url.QueryEscape(c.id), url.QueryEscape(c.secret))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("realm token: %w", scrub(err))
+		return "", 0, fmt.Errorf("realm token: %w", scrub(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("realm token: status %d", resp.StatusCode)
+		return "", 0, fmt.Errorf("realm token: status %d", resp.StatusCode)
 	}
 	var out struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&out); err != nil || out.AccessToken == "" {
-		return "", errors.New("realm token: unreadable answer")
+		return "", 0, errors.New("realm token: unreadable answer")
 	}
-	life := time.Duration(out.ExpiresIn)*time.Second - tokenMargin
-	c.tok = out.AccessToken
-	c.expires = c.now().Add(max(life, 0))
-	return c.tok, nil
+	return out.AccessToken, time.Duration(out.ExpiresIn) * time.Second, nil
 }
 
 // scrub keeps a transport error's text, which never holds a header.

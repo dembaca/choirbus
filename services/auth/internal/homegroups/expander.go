@@ -20,7 +20,15 @@ const (
 	// member of the bus is in it, so it is far larger than a home's group. Past it no home's group
 	// people are read (groups_unread), never a list cut short.
 	MaxMemberGroup = 50000
-	cacheMax       = 512
+	// ReadTimeout bounds one read of a group, which runs on without the request that started it
+	// (RT-6.61 step 7): the member group of MaxMemberGroup is 100 pages of 500, 6 s at 60 ms a
+	// page, far more than one members request may wait (directory.GroupReadTimeout, 2 s); each
+	// page has the realm client's own 5 s.
+	ReadTimeout = 30 * time.Second
+	// refreshAfter is the age from which a cached answer is read anew in the background while it
+	// is still served, so that a group in use is not left unread when its CacheFor ends.
+	refreshAfter = CacheFor / 2
+	cacheMax     = 512
 )
 
 // ErrNoGroup: the realm has no group at that path (group-by-path answered 404).
@@ -41,7 +49,10 @@ type Realm interface {
 // Expander gives a home group's people for the bridge's answer and the owner's view (ADR-043
 // point 7): the group's direct members who are also direct members of the bus's member group
 // (CB_AUTH_MEMBER_GROUP), by user id. Both reads are cached alike for CacheFor; a failed read is
-// an error, never a shorter list, and is not cached.
+// an error, never a shorter list, and is not cached. A read runs once per path at a time, detached
+// from the request that started it and bounded by ReadTimeout: a request waits for it only up to
+// its own deadline, and a read that outlasts it still fills the cache for the next request. Every
+// goroutine ends within ReadTimeout, so the Expander needs no stop.
 type Expander struct {
 	realm  Realm
 	member string
@@ -49,6 +60,14 @@ type Expander struct {
 
 	mu    sync.Mutex
 	cache map[string]cached
+	reads map[string]*groupRead // the reads under way, by path
+}
+
+// groupRead is one read of a path under way; done closes once subs and err are set.
+type groupRead struct {
+	done chan struct{}
+	subs []string
+	err  error
 }
 
 type cached struct {
@@ -59,7 +78,8 @@ type cached struct {
 // NewExpander reads through r; memberGroup is CB_AUTH_MEMBER_GROUP as set (a short name is read as
 // the top-level group).
 func NewExpander(r Realm, memberGroup string) *Expander {
-	return &Expander{realm: r, member: MemberGroupPath(memberGroup), now: time.Now, cache: map[string]cached{}}
+	return &Expander{realm: r, member: MemberGroupPath(memberGroup), now: time.Now, cache: map[string]cached{},
+		reads: map[string]*groupRead{}}
 }
 
 // SetClock sets the clock (tests).
@@ -142,27 +162,68 @@ func within(fetch fetcher, bound int) fetcher {
 	}
 }
 
-// cachedRead is fetch's answer for path, from the cache while it is fresh.
+// cachedRead is fetch's answer for path, from the cache while it is fresh; else it waits for the
+// read of path under way, up to ctx's end.
 func (e *Expander) cachedRead(ctx context.Context, path string, fetch fetcher) ([]string, error) {
+	r, subs := e.cachedOrRead(ctx, path, fetch)
+	if r == nil {
+		return subs, nil
+	}
+	select {
+	case <-r.done:
+		return r.subs, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// cachedOrRead is the cached answer while it is fresh (read anew in the background once it is
+// older than refreshAfter), else the read of path under way, started when there is none.
+func (e *Expander) cachedOrRead(ctx context.Context, path string, fetch fetcher) (*groupRead, []string) {
 	now := e.now()
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	c, ok := e.cache[path]
-	e.mu.Unlock()
-	if ok && now.Sub(c.at) < CacheFor {
-		return c.subs, nil
+	if !ok || now.Sub(c.at) >= CacheFor {
+		return e.startRead(ctx, path, fetch), nil
 	}
+	if now.Sub(c.at) >= refreshAfter {
+		e.startRead(ctx, path, fetch)
+	}
+	return nil, c.subs
+}
+
+// startRead is the read of path under way, started detached from ctx when there is none; e.mu is
+// held.
+func (e *Expander) startRead(ctx context.Context, path string, fetch fetcher) *groupRead {
+	if r, ok := e.reads[path]; ok {
+		return r
+	}
+	r := &groupRead{done: make(chan struct{})}
+	e.reads[path] = r
+	go e.runRead(context.WithoutCancel(ctx), path, fetch, r)
+	return r
+}
+
+// runRead reads path within ReadTimeout, caches an answer it got (as of the read's start) and
+// wakes r's waiters.
+func (e *Expander) runRead(ctx context.Context, path string, fetch fetcher, r *groupRead) {
+	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
+	defer cancel()
+	at := e.now()
 	subs, err := fetch(ctx, path)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		subs = slices.Compact(slices.Sorted(slices.Values(subs)))
 	}
-	subs = slices.Clone(subs)
-	slices.Sort(subs)
-	subs = slices.Compact(subs)
 	e.mu.Lock()
-	if len(e.cache) >= cacheMax {
-		clear(e.cache)
+	if err == nil {
+		if len(e.cache) >= cacheMax {
+			clear(e.cache)
+		}
+		e.cache[path] = cached{subs: subs, at: at}
 	}
-	e.cache[path] = cached{subs: subs, at: now}
+	delete(e.reads, path)
 	e.mu.Unlock()
-	return subs, nil
+	r.subs, r.err = subs, err
+	close(r.done)
 }
