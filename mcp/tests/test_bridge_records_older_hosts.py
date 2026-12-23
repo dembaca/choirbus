@@ -107,8 +107,10 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1363 (0.132.0, RT-6.35 step 3a): natsbus's hello says `lost` and sends the people's since
         # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
-        # changed: the tags pass again
-        "6e62217f06fa562ec9ceca1b97e59d49ba60d3558dcb173e7278cade430d6db7",
+        # changed: the tags pass again; its review: the renewal's round trip (`_close_for_renewal`) and
+        # a late person's event marked `replayed` (PersonEvent's new last field, default False), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        "5da463a6adac4265f2dd241f4617dc940afdd523b5a7dc7a13b96e60e73905e2",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

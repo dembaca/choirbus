@@ -50,13 +50,16 @@ type pausedConfig struct {
 	PauseUntil *time.Time `json:"pause_until,omitempty"`
 }
 
-// add creates the consumer cfg on stream: paused until now + PauseAfterLoss when ctx is a
-// login after a lost connection (AfterLoss), else as it is. The pause is set at the creation,
+// add creates w's consumer cfg: paused until now + PauseAfterLoss when ctx is a login after a
+// lost connection (AfterLoss), else as it is. The presence consumer is never paused: it is made
+// anew only for a new session or after its inactivity threshold (an hour, long after the server
+// dropped a dead connection), and while paused the host would see nobody, its crown view unknown. The pause is set at the creation,
 // never by a pause request after it: between the two the consumer would already deliver.
 // A consumer read back keeps comparing as the one wanted (same): the client's config has no
 // pause_until, so the pause never makes a later login make it anew.
-func (m *Manager) add(ctx context.Context, stream string, cfg *nats.ConsumerConfig) error {
-	if !lostOf(ctx) {
+func (m *Manager) add(ctx context.Context, w spec, cfg *nats.ConsumerConfig) error {
+	stream := w.stream
+	if !lostOf(ctx) || w.presence {
 		_, err := m.js.AddConsumer(stream, cfg, nats.Context(ctx))
 		return err
 	}

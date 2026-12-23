@@ -1122,7 +1122,7 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 			return err
 		}
 	}
-	if err := m.add(ctx, w.stream, cfg); err != nil {
+	if err := m.add(ctx, w, cfg); err != nil {
 		return fmt.Errorf("consumer %s: %w", w.name, err)
 	}
 	return nil

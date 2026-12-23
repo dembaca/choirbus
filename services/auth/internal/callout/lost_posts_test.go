@@ -190,7 +190,13 @@ func count(msgs []*nats.Msg, data string) (n int) {
 // legacy ConsumerInfo has none); zero when it is not paused.
 func (c *cl) pausedUntil(consumer string) (until time.Time, created time.Time) {
 	c.t.Helper()
-	r, err := c.nc.Request("$JS.API.CONSUMER.INFO.BUS."+consumer, nil, 2*time.Second)
+	return c.pausedIn("BUS", consumer)
+}
+
+// pausedIn is pausedUntil for a consumer of stream.
+func (c *cl) pausedIn(stream, consumer string) (until time.Time, created time.Time) {
+	c.t.Helper()
+	r, err := c.nc.Request("$JS.API.CONSUMER.INFO."+stream+"."+consumer, nil, 2*time.Second)
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -323,6 +329,23 @@ func TestAPausedConsumerIsKeptByTheNextLogin1363(t *testing.T) {
 	if !created2.Equal(created) || !again.Equal(until) {
 		t.Fatalf("the next login changed the paused consumer: created %v -> %v, paused until %v -> %v",
 			created, created2, until, again)
+	}
+}
+
+// A login after a lost connection never pauses the presence consumer (#1363), also when it is
+// made anew (here by a new session's "@presence"): while paused the host would see nobody.
+// The channel's consumer of the same login is paused.
+func TestALostLoginMakesNoPausedPresenceConsumer1363(t *testing.T) {
+	c := lostLab(t)
+	a, err := c.login("alice", newHost(), Hello{Home: "home", Lost: true, Since: map[string]uint64{"@presence": 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if until, created := c.pausedIn("PRESENCE", a.name+"_presence"); created.IsZero() || !until.IsZero() {
+		t.Fatalf("the presence consumer: created %v, paused until %v", created, until)
+	}
+	if until, _ := c.pausedUntil(a.name + "_ch_home"); until.IsZero() {
+		t.Fatal("the channel's consumer of a lost login is not paused")
 	}
 }
 

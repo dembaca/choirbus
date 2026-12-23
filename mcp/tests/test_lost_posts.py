@@ -127,11 +127,12 @@ async def test_a_lost_connection_says_lost_and_the_first_start_and_a_renewal_do_
     next renewal does not either."""
     hellos = _spy_hellos(monkeypatch)
     login = rig.logins["bob"]
-    bob, _ = await rig.agent("bob", bus_kw={"renew_sec": 1.0})
-    await until(lambda: login.calls == 2 and bob._connected, timeout=10, what="the renewal")
+    # renewals 2.5 s apart: the drop right after one cannot meet the next, also on a loaded machine
+    bob, _ = await rig.agent("bob", bus_kw={"renew_sec": 2.5})
+    await until(lambda: login.calls == 2 and bob._connected, timeout=15, what="the renewal")
     await _drop(bob)
-    await until(lambda: login.calls == 3 and bob._connected, timeout=10, what="the reconnect")
-    await until(lambda: login.calls == 4 and bob._connected, timeout=10, what="the next renewal")
+    await until(lambda: login.calls == 3 and bob._connected, timeout=15, what="the reconnect")
+    await until(lambda: login.calls == 4 and bob._connected, timeout=15, what="the next renewal")
     assert [h.get("lost", False) for h in hellos[:4]] == [False, False, True, False]
     assert not bob._lost
 
@@ -320,3 +321,126 @@ async def test_a_chat_answer_on_both_connections_and_by_the_bridges_replay_count
     finally:
         await old.unsubscribe()
         await ev.close()
+
+
+class Freezer:
+    """A TCP proxy in front of the rig's server whose connections can be frozen: nothing passes
+    either way any more while both sockets stay open, as on a WLAN change before anyone notices.
+    A connection made after the freeze passes again."""
+
+    def __init__(self, url: str) -> None:
+        host, port = url.removeprefix("nats://").split(":")
+        self._to = (host, int(port))
+        self._frozen: list[list[bool]] = []
+        self._server: asyncio.Server | None = None
+
+    async def start(self) -> str:
+        self._server = await asyncio.start_server(self._conn, "127.0.0.1", 0)
+        return f"nats://127.0.0.1:{self._server.sockets[0].getsockname()[1]}"
+
+    def freeze(self) -> None:
+        for flag in self._frozen:
+            flag[0] = True
+
+    async def close(self) -> None:
+        if self._server is not None:
+            self._server.close()
+
+    async def _conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        up_r, up_w = await asyncio.open_connection(*self._to)
+        flag = [False]
+        self._frozen.append(flag)
+
+        async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+            try:
+                while data := await src.read(65536):
+                    if not flag[0]:
+                        dst.write(data)
+                        await dst.drain()
+            except (ConnectionError, OSError):
+                pass
+
+        await asyncio.gather(pipe(reader, up_w), pipe(up_r, writer))
+
+
+async def test_a_renewal_on_a_dead_connection_says_lost(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1363 (RT-6.35 step 3a): the renewal timer fires while the connection is already dead but
+    nobody noticed (frozen): the old connection answers no round trip within RENEW_CHECK_SEC, so
+    the renewal counts as a lost connection and the next hello says `lost`."""
+    hellos = _spy_hellos(monkeypatch)
+    proxy = Freezer(rig.url)
+    url = await proxy.start()
+    try:
+        login = rig.logins["bob"]
+        bob, _ = await rig.agent("bob", url=url, bus_kw={"renew_sec": 1.0})
+        proxy.freeze()
+        await until(lambda: login.calls == 2 and bob._connected, timeout=15, what="the renewal")
+        assert [h.get("lost", False) for h in hellos[:2]] == [False, True]
+    finally:
+        await proxy.close()
+
+
+async def test_a_first_connect_that_failed_sends_no_lost(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1363: nothing can be lost before a connection has stood in this process, so the hello after
+    a failed first connect says no `lost` (its consumers, presence and goals included, start at
+    once); after that connection a lost one says it."""
+    hellos = _spy_hellos(monkeypatch)
+    monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 0.05, None))
+    login = rig.logins["bob"]
+    bob = NatsBus(NatsSettings(servers=(rig.url,), home="home"), login, "bob", lambda e: None, heartbeat_sec=0.2)
+    await _login_service(rig.admin, bob.name, ["home"], {})
+    real_dial, fails = bob._dial, {"left": 1}
+
+    async def dial(*a: Any, **k: Any) -> Any:
+        if fails["left"]:
+            fails["left"] -= 1
+            raise ConnectionRefusedError("the server is away")
+        return await real_dial(*a, **k)
+
+    monkeypatch.setattr(bob, "_dial", dial)
+    rig.buses.append(bob)
+    await bob.start()
+    await until(lambda: login.calls == 2 and bob._connected, timeout=10, what="the second try")
+    await _drop(bob)
+    await until(lambda: login.calls == 3 and bob._connected, timeout=10, what="the reconnect")
+    assert [h.get("lost", False) for h in hellos] == [False, False, True]
+    assert "@presence" in hellos[1]["since"]  # still a new session: the presence read afresh
+
+
+async def test_a_late_persons_post_and_reaction_come_marked_replayed(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1363 (RT-6.35 step 3a, RT-6.42 step 12): a person's post and reaction that come over `hu`
+    after a reconnect, older than the connection's setup by more than PEOPLE_LATE_SEC, reach the
+    agent marked `replayed`, as the bridge's replay marked them; one of a short drop does not."""
+    monkeypatch.setattr(natsbus, "PEOPLE_LATE_SEC", 1.0)  # the rig's stand-in for 60 s
+    monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 1.5, None))
+    port, _inner, fake = _setup(monkeypatch, History([]))
+    ev = await _events(port)
+    told: list[Any] = []
+
+    def _queued_seen(_ev: Any) -> list[Any]:  # what the port told so far (`_queued` empties the queue)
+        told.extend(_queued(_ev))
+        return told
+
+    fake.switched.add("home")
+    await port.check_people()
+    ref: list[NatsBus] = []
+    rig.logins["alice"].hook = _service(rig, ref, ["home"])
+    alice, _ = await rig.agent("alice", bus_kw={"on_person": port._on_person})
+    ref.append(alice)
+    await _make_people(rig, alice.name, "home")
+    await _person(rig, "home", {"kind": "post", "mm": "e" * 26, "text": "live"})
+    await until(lambda: alice._last_seq.get("hu.home", 0) > 0, what="the live post")
+    await _drop(alice)
+    await _person(rig, "home", {"kind": "post", "mm": MM2, "text": "please deploy"})  # 1.5 s before the setup
+    await _person(rig, "home", {"kind": "reaction", "mm": MM2, "emoji": "+1"})
+    await until(lambda: len(_queued_seen(ev)) == 3, timeout=10, what="the outage's post and reaction")
+    monkeypatch.setattr(natsbus, "PEOPLE_LATE_SEC", 60.0)
+    await _drop(alice)
+    await _person(rig, "home", {"kind": "post", "mm": "d" * 26, "text": "a few seconds ago"})
+    await until(lambda: len(_queued_seen(ev)) == 4, timeout=10, what="the short drop's post")
+    got = _queued_seen(ev)
+    assert _ids(got) == ["e" * 26, MM2, f"r:{MM2}:+1", "d" * 26]
+    assert [e.replayed for e in got] == [False, True, True, False]
+    await ev.close()
+

@@ -73,7 +73,6 @@
   "mcp/src/choirbus/natsbus.py::_check": [40],
   "mcp/src/choirbus/natsbus.py::_on_deliver": [17],
   "mcp/src/choirbus/natsbus.py::_on_presence_msg": [48],
-  "mcp/src/choirbus/natsbus.py::_supervise": [16],
   "mcp/src/choirbus/natsbus.py::decode_ask_record": [21],
   "mcp/src/choirbus/natsbus.py::decode_person": [26],
   "mcp/src/choirbus/natsbus.py::decode_relay": [18],
