@@ -81,7 +81,7 @@ func TestPresenceAsksCostOnlyThemselves(t *testing.T) {
 	most, full := list(approvalAsksMax)
 	_, over := list(approvalAsksMax + 1)
 	for asks, want := range map[string][]string{
-		`["n1:home:1","n1:my-home_2:20"]`: {"n1:home:1", "n1:my-home_2:20"}, full: most, `[]`: nil, `null`: nil,
+		`["n1:home:1","n1:my-home_2:20"]`: {"n1:home:1", "n1:my-home_2:20"}, full: most, `[]`: {}, `null`: nil,
 		over: nil, `["n1:home:1","n1:home:1"]`: nil, `"n1:home:1"`: nil, `{"a":"n1:home:1"}`: nil, `7`: nil, `["n1:home:1",7]`: nil,
 		`["n1:home:1",null]`: nil, `[["n1:home:1"]]`: nil, `[""]`: nil, `["n1:home:0"]`: nil, `["n1:home:01"]`: nil, `["n1:@dm:1"]`: nil,
 		`["n1:Home:1"]`: nil, `["n1:-home:1"]`: nil, `["n1:home:1\n"]`: nil, `[" n1:home:1"]`: nil, `["N1:home:1"]`: nil,

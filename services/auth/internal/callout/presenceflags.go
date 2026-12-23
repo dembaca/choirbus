@@ -108,10 +108,10 @@ func presenceApprovals(raw json.RawMessage) *directory.AgentApprovals {
 }
 
 // presenceAsks is the list of post ids in a presence's `approvals`, nil unless it is whole: at most
-// approvalAsksMax ids of a post on the bus, none twice.
+// approvalAsksMax ids of a post on the bus, none twice. An empty one is left out as it is handed out.
 func presenceAsks(raw json.RawMessage) []string {
 	var ids []string
-	if len(raw) == 0 || json.Unmarshal(raw, &ids) != nil || len(ids) == 0 || len(ids) > approvalAsksMax {
+	if json.Unmarshal(raw, &ids) != nil || len(ids) > approvalAsksMax {
 		return nil
 	}
 	seen := map[string]bool{}

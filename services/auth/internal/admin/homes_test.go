@@ -1144,7 +1144,7 @@ func (f flagsOf) TrustFlags(_ context.Context, owner, agent string) (directory.A
 func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 	e := setupHomes(t, Config{Presence: flagsOf{
 		"first.last/agent-a": {Follows: true, Pinned: true, Approvals: &directory.AgentApprovals{Level: "host", Until: 9, Iat: 7, Asks: []string{"n1:dev:3"}}},
-		"first.last/agent-b": {},
+		"first.last/agent-b": {Approvals: &directory.AgentApprovals{Level: "all", Asks: []string{}}},
 		"other/agent-c":      {Follows: true, Pinned: true, Approvals: &directory.AgentApprovals{Level: "none", Until: 9, Iat: 7}}, // another person's: never asked for under her anchor
 	}})
 	if _, err := e.store.Login(ctx(t), "sub-firstlast", "first.last", "first.last"); err != nil {
@@ -1184,7 +1184,7 @@ func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 		}
 		got[a.Name] += string(a.Approvals)
 	}
-	want := map[string]string{"agent-a": `true true{"level":"host","until":9,"iat":7,"asks":["n1:dev:3"]}`, "agent-b": "false false", "agent-broken": "unknown", "agent-c": "unknown"}
+	want := map[string]string{"agent-a": `true true{"level":"host","until":9,"iat":7,"asks":["n1:dev:3"]}`, "agent-b": `false false{"level":"all"}`, "agent-broken": "unknown", "agent-c": "unknown"}
 	if !maps.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
