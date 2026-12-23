@@ -19,6 +19,7 @@ import asyncio
 import base64
 import contextlib
 import html
+import io
 import json
 import os
 import re
@@ -29,6 +30,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -426,6 +428,66 @@ async def row3() -> None:
                 await x.__aexit__()
 
 
+def upload(ch: str, tok: str, name: str, mime: str, content: bytes) -> str:
+    """Upload a file to the channel as that person; its id."""
+    boundary = "smokeboundary"
+    head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"channel_id\"\r\n\r\n{ch}\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{name}\"\r\n"
+            f"Content-Type: {mime}\r\n\r\n").encode()
+    req = urllib.request.Request(MM + "/api/v4/files", method="POST",
+                                 data=head + content + f"\r\n--{boundary}--\r\n".encode())
+    req.add_header("Authorization", "Bearer " + tok)
+    req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read())["file_infos"][0]["id"]
+
+
+def small_pdf(text: str) -> bytes:
+    """One page that shows this text."""
+    content = f"BT /F1 12 Tf 50 700 Td ({text}) Tj ET".encode()
+    out, offsets = b"%PDF-1.4\n", []
+    for n, body in enumerate((
+            b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Count 1/Kids[3 0 R]>>",
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>",
+            b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+            b"<</Length %d>>stream\n%b\nendstream" % (len(content), content)), 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj%bendobj\n" % (n, body)
+    table = b"".join(b"%010d 00000 n \n" % at for at in offsets)
+    return out + (b"xref\n0 6\n0000000000 65535 f \n%btrailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF"
+                  % (table, len(out)))
+
+
+def small_docx(text: str) -> bytes:
+    """A Word file of one paragraph."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override '
+                   'PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+                   'wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("_rels/.rels",
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship '
+                   'Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+                   'Target="word/document.xml"/></Relationships>')
+        z.writestr("word/document.xml",
+                   '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r>'
+                   f"<w:t>{text}</w:t></w:r></w:p></w:body></w:document>")
+    return out.getvalue()
+
+
+async def documents_row(h: Agent, row: str, ch: str, tok: str) -> None:
+    """RT-6.23 step 5: a document's text, read on the agent's host from the bytes the bridge serves."""
+    word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    for name, mime, content in (("smoke.pdf", "application/pdf", small_pdf("row 4 pdf")),
+                                ("smoke.docx", word, small_docx("row 4 docx"))):
+        fid = upload(ch, tok, name, mime, content)
+        mm("POST", "/posts", {"channel_id": ch, "message": f"row 4 {name}", "file_ids": [fid]}, token=tok)
+        served = await h.call("get_file", file_id=fid)
+        check(row, isinstance(served, dict) and f"row 4 {name[6:]}" in str(served.get("text", "")),
+              f"get_file serves the text of {name} (fails before #1345: metadata only)", served)
+
+
 async def row4() -> None:
     row = "4"
     say("\n== 4. people: a post, a reply and a file from Mattermost reach the agent")
@@ -459,15 +521,7 @@ async def row4() -> None:
            token=tok)
         check(row, await events_until(a, mentions(token_r)) is not None, "alice's reply in the thread reaches the agent")
         # A file: uploaded by alice, posted with a mention.
-        boundary = "smokeboundary"
-        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"channel_id\"\r\n\r\n{ch}\r\n"
-                f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"smoke.txt\"\r\n"
-                f"Content-Type: text/plain\r\n\r\nrow 4 file\r\n--{boundary}--\r\n").encode()
-        req = urllib.request.Request(MM + "/api/v4/files", data=body, method="POST")
-        req.add_header("Authorization", "Bearer " + tok)
-        req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            fid = json.loads(resp.read())["file_infos"][0]["id"]
+        fid = upload(ch, tok, "smoke.txt", "text/plain", b"row 4 file")
         token_f = f"smoke-4f-{int(time.time())}"
         posted = mm("POST", "/posts", {"channel_id": ch, "message": f"@{name} file {token_f}", "file_ids": [fid]},
                     token=tok)
@@ -493,6 +547,7 @@ async def row4() -> None:
                 served = await h.call("get_file", file_id=fid)
                 check(row, isinstance(served, dict) and "row 4 file" in str(served.get("text", "")),
                       "get_file serves that file to it over the bridge", served)
+                await documents_row(h, row, ch, tok)
             finally:
                 await h.__aexit__()
     finally:
