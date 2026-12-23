@@ -7,6 +7,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -68,7 +69,10 @@ type groupsView struct {
 	Allowed       []string   `json:"allowed"`
 	AllowedParent string     `json:"allowed_parent,omitempty"`
 	MembersListed bool       `json:"members_listed"`
-	Note          string     `json:"note,omitempty"`
+	// Unreadable: the record at the home's key is no group record (#247); it grants nothing, and a
+	// change with its revision (the ETag) as If-Match replaces it.
+	Unreadable bool   `json:"unreadable,omitempty"`
+	Note       string `json:"note,omitempty"`
 }
 
 func (h *handler) ownerGetGroups(w http.ResponseWriter, r *http.Request, id token.Identity) {
@@ -109,15 +113,41 @@ func (h *handler) getGroups(w http.ResponseWriter, r *http.Request, gc groupCall
 	if !ok {
 		return
 	}
-	g, rev, found, err := h.store.HomeGroups(r.Context(), c.Name)
-	if err != nil {
-		h.storeError(w, err)
+	rec, ok := h.readGroups(w, r, c.Name)
+	if !ok {
 		return
 	}
-	if found {
-		w.Header().Set("ETag", etag(rev))
+	if rec.found {
+		w.Header().Set("ETag", etag(rec.rev))
 	}
-	reply(w, http.StatusOK, h.groupsView(r, c, g))
+	v := h.groupsView(r, c, rec.g)
+	if rec.unreadable {
+		v.Unreadable, v.Note = true, unreadableNote
+	}
+	reply(w, http.StatusOK, v)
+}
+
+// unreadableNote is what the view says of a group record that cannot be read.
+const unreadableNote = "the home's group record is unreadable and grants nothing: authd dir group add or rm, or a change with its revision (the ETag) as If-Match, replaces it"
+
+// groupsRead is a home's group record as read: an unreadable one is empty, found, at its revision.
+type groupsRead struct {
+	g          directory.HomeGroups
+	rev        uint64
+	found      bool
+	unreadable bool
+}
+
+// readGroups reads the home's group record; any error but an unreadable record is answered, and
+// false returned.
+func (h *handler) readGroups(w http.ResponseWriter, r *http.Request, home string) (groupsRead, bool) {
+	g, rev, found, err := h.store.HomeGroups(r.Context(), home)
+	unreadable := errors.Is(err, directory.ErrUnreadableGroups)
+	if err != nil && !unreadable {
+		h.storeError(w, err)
+		return groupsRead{}, false
+	}
+	return groupsRead{g: g, rev: rev, found: found, unreadable: unreadable}, true
 }
 
 // groupsView is the view of the record g of the home c, with each counting group's people where
@@ -187,15 +217,11 @@ func (h *handler) patchGroups(w http.ResponseWriter, r *http.Request, gc groupCa
 	if !h.decode(w, r, &b) || !h.groupsBodyOK(w, b) {
 		return
 	}
-	g, rev, found, err := h.store.HomeGroups(r.Context(), c.Name)
-	if err != nil {
-		h.storeError(w, err)
+	rec, ok := h.readGroups(w, r, c.Name)
+	if !ok || !groupsPrecondition(w, r, rec.rev, rec.found) {
 		return
 	}
-	if !groupsPrecondition(w, r, rev, found) {
-		return
-	}
-	h.writeGroups(w, r, gc, writeOf{c: c, g: g, rev: rev, b: b})
+	h.writeGroups(w, r, gc, writeOf{c: c, g: rec.g, rev: rec.rev, b: b, replaced: rec.unreadable})
 }
 
 // writeOf is one change of a home's groups, as read.
@@ -204,6 +230,8 @@ type writeOf struct {
 	g   directory.HomeGroups
 	rev uint64
 	b   groupsBody
+	// replaced: the change replaces an unreadable record (as if it were empty).
+	replaced bool
 }
 
 func (h *handler) writeGroups(w http.ResponseWriter, r *http.Request, gc groupCall, wo writeOf) {
@@ -218,7 +246,7 @@ func (h *handler) writeGroups(w http.ResponseWriter, r *http.Request, gc groupCa
 		return
 	}
 	h.logWrite(gc.id, "home groups changed", wo.c.Name, map[string]any{"add": wo.b.Add, "remove": wo.b.Remove,
-		"owner": wo.c.Owner, "admin": gc.admin})
+		"owner": wo.c.Owner, "admin": gc.admin, "replaced_unreadable": wo.replaced})
 	w.Header().Set("ETag", etag(n))
 	v := h.groupsView(r, wo.c, next)
 	if !v.MembersListed && len(wo.b.Add) > 0 {

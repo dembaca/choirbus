@@ -35,6 +35,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -169,6 +170,8 @@ type Store struct {
 	// allowed and people: a home's Keycloak groups (ADR-043, UseHomeGroups); nil: none count.
 	allowed *homegroups.Allowed
 	people  GroupReader
+	// unreadGroups: the homes whose group record was logged unreadable (viaGroup), by name.
+	unreadGroups sync.Map
 }
 
 // keyRE is one safe key token for a `sub`: what a KV key allows, minus the

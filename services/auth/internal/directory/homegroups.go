@@ -20,6 +20,11 @@ const homeGroupsPrefix = "homegroups."
 // MaxHomeGroups bounds the groups one home names.
 const MaxHomeGroups = 16
 
+// ErrUnreadableGroups: a home's group record is there but cannot be read as one (a value of another
+// kind at its key, #247). It grants nothing through groups for that home only; an administrator
+// replaces it over its revision (RT-6.61).
+var ErrUnreadableGroups = errors.New("the home's group record is unreadable")
+
 // GroupReadTimeout bounds the reads of a home's group people for the bridge's answer (the realm and
 // each person's identity): the bridge waits 5 s for the whole answer, so a slow Keycloak must leave
 // it time to carry the direct members with groups_unread (RT-6.61 step 7).
@@ -75,14 +80,29 @@ func (s *Store) AllowedGroups() *homegroups.Allowed { return s.allowed }
 // ReadsGroupPeople says whether the store can read a group's people (the realm client is set).
 func (s *Store) ReadsGroupPeople() bool { return s.people != nil }
 
-// HomeGroups reads a home's group record; false when there is none.
+// HomeGroups reads a home's group record; false when there is none. A value at its key that is no
+// such record is ErrUnreadableGroups, found, with the value's revision, so that an administrator
+// can replace it over that revision (RT-6.61).
 func (s *Store) HomeGroups(ctx context.Context, name string) (HomeGroups, uint64, bool, error) {
 	var g HomeGroups
 	if err := checkChannel(name); err != nil {
 		return g, 0, false, err
 	}
-	rev, ok, err := s.get(ctx, homeGroupsPrefix+name, &g)
+	key := homeGroupsPrefix + name
+	rev, ok, err := s.get(ctx, key, &g)
+	if errors.Is(err, ErrNotRecord) || errors.Is(err, errUndecodable) {
+		return HomeGroups{}, s.revisionOf(ctx, key), true, fmt.Errorf("%w: %w", ErrUnreadableGroups, err)
+	}
 	return g, rev, ok, err
+}
+
+// revisionOf is the revision of the value at key, 0 when it cannot be read.
+func (s *Store) revisionOf(ctx context.Context, key string) uint64 {
+	e, err := s.kv.Get(ctx, key)
+	if err != nil {
+		return 0
+	}
+	return e.Revision()
 }
 
 // PutHomeGroups writes a home's group record over revision rev (0: a new one, refused if one
@@ -170,16 +190,28 @@ func (s *Store) claims(who Who) bool {
 	return s.allowed.On() && slices.ContainsFunc(who.Claim, s.allowed.Allows)
 }
 
-// viaGroup says whether the home c grants who through one of its groups.
+// viaGroup says whether the home c grants who through one of its groups. A group record that
+// cannot be read grants nothing through groups for this home only, and is logged once until it
+// reads again: the other homes asked for in the same call are granted as usual.
 func (s *Store) viaGroup(ctx context.Context, c Channel, who Who) (bool, error) {
 	if !s.claims(who) || !c.GroupsOpen() {
 		return false, nil
 	}
 	g, _, ok, err := s.HomeGroups(ctx, c.Name)
-	if err != nil || !ok {
-		return false, err
+	if err != nil {
+		s.noteUnreadable(c.Name, err)
+		return false, nil
 	}
-	return g.Grants(c, s.allowed, who.Claim), nil
+	s.unreadGroups.Delete(c.Name)
+	return ok && g.Grants(c, s.allowed, who.Claim), nil
+}
+
+// noteUnreadable logs that the home's group record could not be read, once until it reads again.
+func (s *Store) noteUnreadable(home string, err error) {
+	if _, logged := s.unreadGroups.LoadOrStore(home, struct{}{}); !logged {
+		slog.Warn("directory: a home's group record is unreadable: its groups grant nothing until an administrator replaces it (authd dir group)",
+			"home", home, "reason", err.Error())
+	}
 }
 
 // groupHomes are the homes of all that grant who through a group, by name; nil without a claim

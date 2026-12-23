@@ -328,8 +328,8 @@ func TestAHomeGroupRecordOfAnotherKindIsRefused(t *testing.T) {
 	pushed := `{"name":"teamhome","groups":[],"sub":"sub-a","anchor":"anc","iat":2}`
 	_, err := s.kv.Put(ctx(t), homeGroupsPrefix+"teamhome", []byte(pushed))
 	must(t, err)
-	_, _, ok, err := s.HomeGroups(ctx(t), "teamhome")
-	want(t, err != nil && !ok, "a record of another kind was read: ok %v, %v", ok, err)
+	g, _, _, err := s.HomeGroups(ctx(t), "teamhome")
+	want(t, errors.Is(err, ErrUnreadableGroups) && g.Name == "", "a record of another kind was read: %+v, %v", g, err)
 	recs, err := s.listHomeGroups(ctx(t))
 	want(t, err == nil && len(recs) == 0, "the listing: %v, %v", recs, err)
 }
