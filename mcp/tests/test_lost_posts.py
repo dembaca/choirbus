@@ -366,8 +366,17 @@ class Freezer:
 async def test_a_renewal_on_a_dead_connection_says_lost(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """#1363 (RT-6.35 step 3a): the renewal timer fires while the connection is already dead but
     nobody noticed (frozen): the old connection answers no round trip within RENEW_CHECK_SEC, so
-    the renewal counts as a lost connection and the next hello says `lost`."""
+    the renewal counts as a lost connection and the next hello says `lost`. It closes at once: a dead
+    connection's feeds are not drained (#1348), which would only hold the reconnect up."""
     hellos = _spy_hellos(monkeypatch)
+    drained: list[NatsBus] = []
+    real_drain = NatsBus._drain_feeds
+
+    async def drain(bus: NatsBus) -> Any:
+        drained.append(bus)
+        return await real_drain(bus)
+
+    monkeypatch.setattr(NatsBus, "_drain_feeds", drain)
     proxy = Freezer(rig.url)
     url = await proxy.start()
     try:
@@ -376,6 +385,7 @@ async def test_a_renewal_on_a_dead_connection_says_lost(rig: Rig, monkeypatch: p
         proxy.freeze()
         await until(lambda: login.calls == 2 and bob._connected, timeout=15, what="the renewal")
         assert [h.get("lost", False) for h in hellos[:2]] == [False, True]
+        assert drained == []
     finally:
         await proxy.close()
 
