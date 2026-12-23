@@ -5109,7 +5109,7 @@ the host tells them apart.
    | Start a CI run | `run` | `CI run <workflow> in <repo> at <branch or commit>` |
 
    These forms are all that is new to declare: no new field, and an older reader shows them as text. **Anything beside them is
-   signed:** another form, a second object, a `host` word, another action found in the texts the server reads (RT-6.25 step 1),
+   not Routine:** another form, a second object, a `host` word, another action found in the texts the server reads (RT-6.25 step 1),
    also by a word that only holds its name ("run the deploy script"), a class or action the server set over the declared one.
    **That no word was found proves nothing:** an agent can call a merge a comment. The yes then approves the comment only, as the
    host's line says; the bus stops no merge. The person reading the text, the 24 h and what the agent's sandbox and tokens allow
@@ -5122,12 +5122,12 @@ the host tells them apart.
      where the server turned a declared `run` into another action: a command, a file or a deletion may be on the person's machine,
      and the ask does not tell;
    - no word for the host stands in the need, the decision, the answers, the object or the scope: the words that lift to `host`,
-     whether they ask for an act or only hold its name, and a wider list that counts for this level only (machine, sudo, hook,
+     whether they ask for an act or only hold its name, and a wider list that only sorts Host from Impact (machine, sudo, hook,
      setting, trust, pin, permission, a path in the home, a `CB_` name, and the German ones). A first draft of both lists misses 3
      of those 28 when they are declared a merge, "rotate the key" among them. A hit costs one signature, no more.
 
    Counted on 254 real asks for an act: 236 are merges, pushes and deployments, and 29 of these hold such a word, so about four of
-   five asks need no signature. The context is not read, unless the ask is a bare go-ahead (RT-6.11 step 9): more than half of the
+   five asks need no signature at "Host only". The context is not read, unless the ask is a bare go-ahead (RT-6.11 step 9): more than half of the
    merges name a host word there. **What stays open:** an agent that calls an installation a merge, in harmless words, gets a yes to
    a merge; what it then does only its sandbox and permission prompts limit. **To build with it:** the wider list, with a test on
    made-up host acts under each action.
