@@ -99,7 +99,8 @@ Even with a passkey, you still trust three services:
 
 - **The login service, the first time:** a host takes the key the login service first names as yours. To rule out a
   false one, compare the key yourself and set it in `CB_OWNER_PIN`
-  ([how a host takes keys](../../mcp/src/choirbus/ownerkeys.py)).
+  ([how a host takes keys](../../mcp/src/choirbus/ownerkeys.py)). Once a host has your key, whoever takes the login
+  service over can block your approvals there, but cannot approve in your name. Code.
 - **The console, when you sign:** whoever takes it over can show you one thing and have you sign another, because your
   passkey's dialog does not show the text being signed
   ([signed approvals, the decision](../arc42/09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)).
