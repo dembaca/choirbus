@@ -6213,13 +6213,13 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
    - The home's owner is **published** with the crown's view (the attested anchor of the holder's owner, `CrownView.holder_anchor` of part A), readable by every host, so that point 3 can name it. The login service keeps the owner in the home's directory record already; no lead is published.
 2. **What is dropped from the draft, on purpose:** the leads and their list (point 1), the record's 32 claimants (the 16 of `attest.CROWN_MAX_CANDIDATES` stay), the watching holder in `ad-hoc` (point 4), questions to a foreign crown (the `questions` field of a mandate: a question goes to the agent's own human, always), and the new rate bound on a foreign holder's requests (the nudges keep RT-6.19 step 4's backoff). The draft's open points on the interim for leads' mandates, on `questions`, on the leads and on the 16 claimants are answered by this block.
 3. **Follow replaces the mandate, for people.** A person decides **per foreign home** whether their agents follow its crown: a home of their own needs no decision, a home of others in which they have agents does.
-   - **A signed record per person and home**, made on the console with the person's passkey and checked by each host against the person's own pinned key (ADR-024 point 3, `choirbus-trust init`, once per host). **There is no unsigned path through the directory:** a host without that key follows nobody, and a record the console or the login service made is never enough there (ADR-020). The mandate of ADR-029 (one per home, set by its owner) and ADR-025's records are no part of this for a user; the console shows one word, "follow".
+   - **A signed record per person and home**, made on the console with the person's passkey and checked by each host against the person's own pinned key (ADR-024 point 3, `choirbus-trust init`, once per host; since 0.125.0 the key comes without a host command from the login service's key list record or `CB_OWNER_PIN`, RT-6.55, and `choirbus-trust` is gone since 0.130.0, ADR-038 point 4). **There is no unsigned path through the directory:** a host without that key follows nobody, and a record the console or the login service made is never enough there (ADR-020). The mandate of ADR-029 (one per home, set by its owner) and ADR-025's records are no part of this for a user; the console shows one word, "follow".
    - **Conditions** (a record names them; a missing one is the safe value):
      - **Whom:** named persons (the default), or "the home's owner", whoever it is, offered only together with the next condition and marked on the page, since an administrator who gives an orphaned home a new owner (ADR-023) then decides whom agents follow.
      - **Only sandboxed agents**, on by default; an agent whose host cannot say whether it is sandboxed counts as not sandboxed. The host's own server checks it.
      - ~~No repository condition at the start~~ **Corrected by the second amendment below:** a repository filter and a host list are conditions too.
    - **What follow grants:** a `TASK` of the foreign holder is a task in the follower's name, as a peer's would be, and **never an approval**: effects still go to the agent's own humans (RT-6.26 step 7). A task taken stays a task when the record ends (RT-6.26 step 5), and nothing new comes.
-   - **Follow ends** when the record is withdrawn or expires, when the home's owner is no longer one the record names, and on a host whose pinned key it does not match. Short-lived hosts (cluster, cloud) hold no pinned key and do not follow; that is its own issue (#1056).
+   - **Follow ends** when the record is withdrawn or expires, when the home's owner is no longer one the record names, and on a host whose pinned key it does not match. Short-lived hosts (cluster, cloud) hold no pinned key and do not follow; that is its own issue (#1056). (State as of 0.130.0: a short-lived host takes its owner's keys from the key list record at its first start, or from `CB_OWNER_PIN` in its start configuration, RT-6.55, and follows with them; what #1056 still holds open is the advice for pods.)
    - **Who sees it:** only the person who is followed sees who follows them; the crown sees its followers in `roster`.
    - **From a request:** the person's answer to a request of a foreign crown offers "yes, and follow this person in this home".
 4. **One check in the code**, in this order, and each step stops it: the holder is a peer of the agent (the same circle, ADR-001) or an invited person of ADR-024: a task. Else a matching follow record on this host: a task in the follower's name, never an approval. Else: a request, as the draft says.
@@ -7286,8 +7286,10 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
   approvals rules out.
 - **A list of spent nonces at the host,** kept on disk until a word's expiry, as ADR-022
   point 5 has it for approvals. The ACP host is a second reader of the owner's pins beside
-  the MCP server; where it reads them (`trust.json`) and that it cannot write them is the
-  build's to fix.
+  the MCP server; where it reads them (since 0.130.0 the MCP server reads them from
+  `CB_OWNER_PIN` or `CB_OWNER_PIN_FILE` and from its memory of the login service's key list
+  record, RT-6.55, and no longer from `trust.json`, ADR-038 point 4) and that it cannot write
+  them is the build's to fix.
 - **A new class of rights in the login service** and a scheme of subjects by person, machine
   and session. The experiment showed why the machine belongs in it: without rights per
   session a bridge in the pod answered a session on the laptop. This touches the login
@@ -7649,7 +7651,8 @@ n1:ai-agent-bus-dev:24704). It is the later decision ADR-034 point 3 names.
   2. **A start rule for 90 days is longer than every record of the same weight.** The draft
      proposes at most 90 days, like the follow records. ADR-025 point 3 caps a standing rule
      (`effect` only) at 30 days and a mandate at 30; 90 days are ADR-025's term for the ask
-     mode and ADR-024's for a key's pin after the owner's last look. A start rule carries
+     mode and were ADR-024's for a key's pin after the owner's last look (a term that went with
+     `trust.json` in 0.130.0, ADR-038 point 4). A start rule carries
      `host` weight (point 4), so 90 days would be the longest grant a gesture gives. Point 4
      below keeps 30 days as its proposal and names the draft's 90 as the alternative.
   3. **ADR-021 already has "start a costly run" in `effect`.** The table of ADR-021 point 1
