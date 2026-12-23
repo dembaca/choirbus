@@ -155,7 +155,10 @@ PROVEN = {
         # #1379 (0.132.0, RT-6.52 step 12): approvallevel remembers a setting that came while the pins could not be
         # read (`_missed`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
-        "43675df8a7b041f0afa63e2a4441f0590e86f6c0d1e156645313dc061d07ab69",
+        # #1380 (0.132.0, RT-6.13 step 11): natsbus reads a `verdict` on `<bus>.ans` apart from an answer
+        # (`decode_console_verdict`, `on_verdict`) and `RequestError` says whether the bridge refused, which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        "7715cbfe5aee5c54ce71866564c587758043394a55837e8d8401d6e1c83550a0",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
