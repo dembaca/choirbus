@@ -692,15 +692,8 @@ func TestAPromptsTextSubjectsFallUnderTheOwnersFilterOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	record, part1, part2 := "prompt.ann~k.agent-x", "prompt.ann~k.agent-x~abcde~1", "prompt.ann~k.agent-x~abcde~2"
-	for _, msg := range [][2]string{{record, "record"}, {part1, "text"}, {part2, "text"},
-		{"prompt.ann.agent-x~abcde~1", "another"}, {"prompt.bob~k.agent-x~abcde~1", "another"}, {part1, "closed"}} {
-		if err := m.nc.Publish(msg[0], []byte(msg[1])); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := m.nc.Flush(); err != nil {
-		t.Fatal(err)
-	}
+	publishEach(t, m.nc, [][2]string{{record, "record"}, {part1, "text"}, {part2, "text"},
+		{"prompt.ann.agent-x~abcde~1", "another"}, {"prompt.bob~k.agent-x~abcde~1", "another"}, {part1, "closed"}})
 	si, err := js.StreamInfo(PromptsStream, &nats.StreamInfoRequest{SubjectsFilter: PersonPromptsFilter("prompt", "ann.k")})
 	if err != nil {
 		t.Fatal(err)
@@ -712,6 +705,19 @@ func TestAPromptsTextSubjectsFallUnderTheOwnersFilterOnly(t *testing.T) {
 		if got, err := js.GetLastMsg(PromptsStream, subject); err != nil || string(got.Data) != want {
 			t.Errorf("%s: %v %v, want %q", subject, got, err, want)
 		}
+	}
+}
+
+// publishEach publishes each subject's body, in order, and waits until the server has them.
+func publishEach(t *testing.T, nc *nats.Conn, msgs [][2]string) {
+	t.Helper()
+	for _, msg := range msgs {
+		if err := nc.Publish(msg[0], []byte(msg[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
 	}
 }
 
