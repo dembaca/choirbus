@@ -86,6 +86,15 @@ def _card_reminder_given(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_stats_key(monkeypatch):
+    """The counters' key (stats.set_user) is process-wide: empty per test, so none passes on a
+    name another test left. A test that reads counters or the crown log sets it itself."""
+    from choirbus import stats
+
+    monkeypatch.setattr(stats, "_uid", "")
+
+
+@pytest.fixture(autouse=True)
 def _forget_the_no_bot_decision():
     """A test that decides its session runs without a bot (`identity.settle`) must not make the
     next one bot-less: the decision is process-wide state."""
