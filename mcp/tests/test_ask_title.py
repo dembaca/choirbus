@@ -16,11 +16,12 @@ from choirbus import askclass, askroute, asktitle, server, stats, trust
 MERGE = ("effect", "merge")
 
 
-def _judge(need: str, decision: str = "", obj: str = "PR 5", scope: str = "", *, declared: tuple[str, str] = MERGE,
-           answers: tuple[str, ...] = ("go", "no-go"), context: str = "", titled: bool | None = None) -> askclass.Typed:
+def _judge(need: str, titled: bool | None = None, **ask: Any) -> askclass.Typed:
     """ask_human's own steps for a classed approval; `titled` forced where given."""
+    a = {"decision": "", "obj": "PR 5", "scope": "", "declared": MERGE, "answers": ("go", "no-go"), "context": ""} | ask
+    declared, obj, scope = a["declared"], a["obj"], a["scope"]
     typed = (*declared, obj, scope)
-    texts = server._floor_texts(need, decision, list(answers), (context, ""), typed)
+    texts = server._floor_texts(need, a["decision"], list(a["answers"]), (a["context"], ""), typed)
     spared = askroute.titled(typed[:3], texts, (need, scope)) if titled is None else titled
     got = askclass.resolve(*typed, question=False, named=askroute.named(*texts), pinned=True, texts=texts, titled=spared)
     assert got is not None
@@ -40,9 +41,9 @@ def _judge(need: str, decision: str = "", obj: str = "PR 5", scope: str = "", *,
     ("Merge #5 (removes the old login token, fix: 1.4)?", "", " pr  5 "),
 ])
 def test_a_word_only_in_the_title_of_the_named_pr_does_not_lift(need: str, decision: str, obj: str) -> None:
-    got = _judge(need, decision, obj)
+    got = _judge(need, decision=decision, obj=obj)
     assert (got.cls, got.action) == MERGE
-    assert _judge(need, decision, obj, titled=False).cls == "host"  # the rule, and nothing else, spares it
+    assert _judge(need, titled=False, decision=decision, obj=obj).cls == "host"  # the rule, and nothing else, spares it
 
 
 @pytest.mark.parametrize("obj", [
@@ -78,7 +79,7 @@ def test_an_object_that_is_not_the_one_pr_spares_nothing(obj: str) -> None:
 def test_in_doubt_the_word_lifts(need: str) -> None:
     assert _judge(need).cls == "host"
     # beside a decision, too, where the need's other sentences are only the situation
-    assert _judge(need, "I merge #5 (login page).").cls == "host"
+    assert _judge(need, decision="I merge #5 (login page).").cls == "host"
 
 
 @pytest.mark.parametrize("kw", [
@@ -138,22 +139,20 @@ _BRIEF = re.compile(r"install |log in|rotat|renew|revok|\bset\b|\badd|chang|gran
 _TITLE_HEADS = ("#5", "PR 5", "PR #5")
 
 
+def _is_title(head: str, title: str) -> bool:
+    """Whether a parenthesis behind `head` is PR 5's title and only tells."""
+    tells = "install docs" in title or not _BRIEF.search(title)
+    return all((head.removesuffix(" ").endswith(_TITLE_HEADS), len(title) <= 120, "?" not in title, ". " not in title, tells))
+
+
 def _without_titles(text: str) -> str:
     """The text without PR 5's titles, by hand rather than by the rule's patterns; the whole text where a
     parenthesis is odd."""
-    rest, out = text, ""
-    while "(" in rest:
-        head, _, tail = rest.partition("(")
-        title, closed, rest = tail.partition(")")
-        if ")" in head or not closed or "(" in title:
-            return text
-        if head.removesuffix(" ").endswith(_TITLE_HEADS):
-            if len(title) > 120 or "?" in title or ". " in title or (_BRIEF.search(title) and "install docs" not in title):
-                title = f"login {title}"  # counts as a word outside
-            else:
-                title = ""
-        out += f"{head} {title} "
-    return text if ")" in rest else out + rest
+    parts = re.split(r"[()]", text)
+    if re.sub(r"[^()]", "", text) != "()" * (len(parts) // 2):
+        return text
+    kept = [head + " " + ("" if _is_title(head, title) else title) for head, title in zip(parts[::2], parts[1::2], strict=False)]
+    return " ".join([*kept, parts[-1]])
 
 
 def allowed_lower(e: dict[str, Any], cls: str, action: str) -> bool:
@@ -172,7 +171,7 @@ def test_only_what_meets_the_conditions_ends_lower() -> None:
     for _ in range(4000):
         e = made_up(rng)
         kw = {k: e[k] for k in ("need", "decision", "scope", "context")} | {"obj": e["object"], "answers": tuple(e["answers"])}
-        old, new = _judge(**kw, titled=False), _judge(**kw)
+        old, new = _judge(titled=False, **kw), _judge(**kw)
         if new != old:
             assert (old.cls, new.cls, new.action) == ("host", *MERGE) and allowed_lower(e | {"recommendation": ""}, *MERGE), e
             lower += 1
