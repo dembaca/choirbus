@@ -97,7 +97,7 @@ async def test_resolve_takes_the_ids_from_the_directory_and_reads_nothing_in_mat
         await port.stop()
 
 
-async def test_resolve_fails_when_the_directory_has_no_id_and_never_asks_mattermost(
+async def test_a_home_without_an_id_is_left_out_and_mattermost_is_never_asked(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("choirbus.nats_port.CHANNEL_RECORD_WAIT_SEC", 0.5)
     inner = NoMattermost(FakeRegistrar())
@@ -109,8 +109,10 @@ async def test_resolve_fails_when_the_directory_has_no_id_and_never_asks_matterm
     port.use_bus(bus)  # type: ignore[arg-type]
     await bus.start()
     try:
-        with pytest.raises(NatsPortError, match="no Mattermost id"):
-            await port.resolve()
+        assert await port.resolve() == {}  # left out, not failed (#1348): it comes with its id
+        assert "~home has no Mattermost channel yet" in port.home_missing()
+        with pytest.raises(NatsPortError, match="no Mattermost channel yet"):
+            await port.work_channel_id()
         assert inner.reads == []
     finally:
         await bus.stop()
