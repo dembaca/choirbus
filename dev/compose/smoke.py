@@ -1669,10 +1669,15 @@ async def row17() -> None:
     """A session whose person is no member of its home (RT-6.10 step 8, #1348): alice makes a
     private home; carol's session of that home is on the bus in the lobby alone, says what is missing
     and sends nothing meant for the home anywhere; alice adds carol and the home comes by itself,
-    with no restart; alice removes her and it goes again. Takes up to about 20 minutes: a home
-    taken away shows at the session's next credential."""
+    with no restart; alice removes her and it goes again. At the same time _row17_channel: a guest
+    channel granted later and taken away (#1423). Takes up to about 35 minutes: what is
+    taken away, and a guest channel granted beside a home, shows at the session's next credential."""
+    say("\n== 17. a session without access to its home, or to a channel of its settings (RT-6.10 step 8)")
+    await asyncio.gather(_row17_home(), _row17_channel())
+
+
+async def _row17_home() -> None:
     row = "17"
-    say("\n== 17. a session without access to its home (RT-6.10 step 8)")
     home, person = f"grant-{int(time.time())}", WALK_PERSON
     # with alice as its owner, as ~web-app has her: only an owner keeps a home's members
     owner = json.loads(dir_cmd("show", HOME_CH, "--json").stdout or "{}").get("owner", "")
@@ -1707,6 +1712,140 @@ async def row17() -> None:
     finally:
         r = dir_cmd("retire", home, "--yes")
         check(row, r.returncode == 0, f"alice retires ~{home}", (r.returncode, r.stderr[-400:]))
+
+
+async def _heard_until(a: Agent, seen: list[dict], pred: Callable[[dict], bool], timeout: float) -> dict | None:
+    """The first event in `seen` or yet to come that matches. Every one is kept in `seen`, the rest of a
+    batch too (events_until drops it): a row that says what did not come needs them all."""
+    end = time.monotonic() + timeout
+    while (hit := next(filter(pred, seen), None)) is None and time.monotonic() < end:
+        got = await a.call("wait_for_events", timeout_sec=min(10.0, max(1.0, end - time.monotonic())), max_events=50)
+        seen += [ev for ev in got if isinstance(ev, dict)] if isinstance(got, list) else []
+    return hit
+
+
+async def _row17_channel() -> None:
+    """A channel of the settings granted later (#1423): alice's private home, whose member carol becomes and
+    ceases to be. Three sessions of carol: `beside` has ~web-app as its home and the channel as a guest
+    channel; `alone` has a home without Mattermost, so nothing it can use; `refused` has none it may use,
+    so the login service refuses its login until the channel comes. (The lobby is the operator's setting,
+    CB_AUTH_LOBBY, and no person's grant.)"""
+    row, person = "17", WALK_PERSON
+    ch = f"late-{int(time.time())}"
+    bare = f"{ch}-bare"
+    owner = json.loads(dir_cmd("show", HOME_CH, "--json").stdout or "{}").get("owner", "")
+    made = [dir_cmd("create", ch, "--bridge", "mattermost", "--owner", owner),
+            dir_cmd("create", bare, "--owner", owner)]
+    async with contextlib.AsyncExitStack() as stack:
+        stack.push_async_callback(_row17_retire, row, (ch, bare))
+        if not check(row, bool(owner) and not any(r.returncode for r in made),
+                     f"alice makes her private homes ~{ch} and ~{bare}, the second without Mattermost",
+                     [r.stderr[-300:] for r in made]):
+            return
+        mm_channel = await _until(lambda: _mm_channel(ch), 90)
+        if not check(row, mm_channel is not None, f"the bridge makes ~{ch}'s Mattermost channel"):
+            return
+        agents = []
+        own = {"CB_RESPONSIBLE_HUMAN": person, "CB_TRUSTED_HUMANS": f"{person},alice"}  # only she approves their logins
+        for name, approver, env in (
+                ("smoke-late-poster", "alice", {"CB_AGENT_HOMES": ch}),
+                ("smoke-late-beside", person, own | {"CB_AGENT_HOMES": f"{HOME_CH},{ch}"}),
+                ("smoke-late-alone", person, own | {"CB_AGENT_HOMES": f"{bare},{ch}", "CB_AGENT_LOBBY": ""}),
+                ("smoke-late-refused", person, own | {"CB_AGENT_HOMES": f"{ch}-none,{ch}", "CB_AGENT_LOBBY": ""})):
+            a = await logged_in(name, row, approver=approver, **env)
+            if a is None:
+                return
+            stack.push_async_exit(a)
+            agents.append(a)
+            if name == "smoke-late-beside":  # the directory takes a person by name after a first login
+                r = dir_cmd("members", "add", bare, person)
+                check(row, r.returncode == 0, f"alice adds {person} to ~{bare}", (r.returncode, r.stderr[-400:]))
+        await _row17_granted(row, ch, mm_channel["id"], agents)
+
+
+async def _row17_retire(row: str, homes: tuple[str, ...]) -> None:
+    for home in homes:
+        r = dir_cmd("retire", home, "--yes")
+        check(row, r.returncode == 0, f"alice retires ~{home}", (r.returncode, r.stderr[-400:]))
+
+
+async def _row17_granted(row: str, ch: str, cid: str, agents: list[Agent]) -> None:
+    poster, beside, alone, refused = agents
+    seen: list[dict] = []
+
+    def told(granted: str) -> Callable[[dict], bool]:
+        return lambda e: e.get("kind") == "home_access" and (e.get("channels"), e.get("granted")) == (ch, granted)
+
+    async def mention(token: str) -> bool:
+        """alice's agent and alice herself name the session in the channel."""
+        sent = await poster.call("post_message", message=f"@{name} agent {token}", channel_id=f"~{ch}")
+        mm("POST", "/posts", {"channel_id": cid, "message": f"@{name} person {token}"}, token=alice_token())
+        return isinstance(sent, dict) and str(sent.get("id", "")).startswith(f"n1:{ch}:")
+
+    check(row, (await poster.on_bus(240)).get("on_bus") is True, f"alice's agent is on the bus in ~{ch}")
+    info = await beside.on_bus()
+    me = await beside.call("get_me")
+    name = str(me.get("username") or me.get("name")) if isinstance(me, dict) else ""
+    check(row, info.get("on_bus") is True and ch in str(info.get("for_person")),
+          f"beside: on the bus, bus_info says ~{ch} was not granted", info)
+    before = await beside.call("post_message", message="must not be sent", channel_id=f"~{ch}")
+    check(row, "not granted" in json.dumps(before), f"beside: a post to ~{ch} is refused", before)
+    for a in (alone, refused):
+        info = await a.call("bus_info")
+        check(row, info.get("on_bus") is False, f"{a.name}: off the bus, no channel to use", info)
+    check(row, await mention("before-grant"), "posts that name the session before the grant")
+    await asyncio.sleep(5)
+
+    r = dir_cmd("members", "add", ch, WALK_PERSON)
+    granted = time.monotonic()
+    check(row, r.returncode == 0, f"alice adds {WALK_PERSON} to ~{ch}", (r.returncode, r.stderr[-400:]))
+
+    async def comes_on(a: Agent) -> None:
+        info = await a.on_bus(GRANT_SEC)
+        say(f"   ({a.name}: {time.monotonic() - granted:.0f} s after the grant)")
+        check(row, info.get("on_bus") is True, f"{a.name}: on the bus by ~{ch} alone, no restart", info)
+        sent = await a.call("post_message", message=f"row 17 {a.name}", channel_id=f"~{ch}")
+        check(row, isinstance(sent, dict) and str(sent.get("id", "")).startswith(f"n1:{ch}:"), f"{a.name}: posts there", sent)
+
+    async def comes_beside() -> None:
+        came = await _heard_until(beside, seen, told("true"), LOSS_SEC)
+        say(f"   ({beside.name}: {time.monotonic() - granted:.0f} s after the grant)")
+        check(row, came is not None, f"beside: ~{ch} comes by itself, told by an event", beside.log()[-800:])
+
+    await asyncio.gather(comes_on(alone), comes_on(refused), comes_beside())
+    info = await beside.call("bus_info")
+    check(row, info.get("on_bus") is True and ch not in str(info.get("for_person")),
+          "beside: bus_info names nothing missing", info)
+    check(row, await mention("after-grant"), "posts that name the session after the grant")
+    for who in ("agent", "person"):
+        check(row, await _heard_until(beside, seen, mentions(f"{who} after-grant"), 45) is not None, f"beside: the {who}'s mention in ~{ch} reaches it")
+    await _heard_until(beside, seen, lambda _e: False, 10)
+    old = [e for e in seen if "before-grant" in json.dumps(e)]
+    check(row, not old, "beside: nothing from before the grant comes as new", old)
+    lines = [p for p in _posts(await poster.call("list_recent", channel_id=f"~{ch}", per_page=60))
+             if "joined as guest" in str(p.get("message", ""))]
+    check(row, sum(p.get("author") == name for p in lines) == 1, "beside: `joined as guest` stands there once", lines)
+
+    r = dir_cmd("members", "rm", ch, WALK_PERSON)
+    taken = time.monotonic()
+    check(row, r.returncode == 0, f"alice removes {WALK_PERSON} from ~{ch}", (r.returncode, r.stderr[-400:]))
+    went = await _heard_until(beside, seen, told("false"), LOSS_SEC)
+    say(f"   ({beside.name}: {time.monotonic() - taken:.0f} s after the removal)")
+    check(row, went is not None, f"beside: ~{ch} goes at the next credential, told by an event", beside.log()[-800:])
+    after = await beside.call("post_message", message="must not be sent", channel_id=f"~{ch}")
+    check(row, "not granted" in json.dumps(after), f"beside: a post to ~{ch} is refused again", after)
+    sent = await beside.call("post_message", message="row 17: the home goes on")
+    check(row, isinstance(sent, dict) and str(sent.get("id", "")).startswith(f"n1:{HOME_CH}:"), "beside: the home goes on", sent)
+    await _heard_until(beside, seen, lambda _e: False, 10)
+    access = [(e.get("channels") or e.get("home"), e.get("granted")) for e in seen if e.get("kind") == "home_access"]
+    check(row, access == [(ch, "true"), (ch, "false")], "beside: one event each way", access)
+    info = await alone.call("bus_info")
+    for _ in range(int(LOSS_SEC / 5)):
+        if not info.get("on_bus"):
+            break
+        await asyncio.sleep(5)
+        info = await alone.call("bus_info")
+    check(row, info.get("on_bus") is False and bool(info.get("reason")), "alone: off the bus again, with the reason", info)
 
 
 async def _row17_away(row: str, a: Agent, home: str, start: bool = False) -> None:
