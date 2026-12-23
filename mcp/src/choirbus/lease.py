@@ -1475,8 +1475,10 @@ def _bridge_bots(rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:
     NatsPort.owned_link) -> the agent's NATS name: the only authors of an agent's copies (#1307)."""
     out: dict[str, str] = {}
     for r in rows:
+        if not r.get("nats"):
+            continue
         bot, agent = str(r.get("username") or ""), str(r.get("id") or "")
-        if r.get("nats") and bot and agent and bot != agent:
+        if bot not in ("", agent) and agent:
             out[bot] = agent
     return out
 
