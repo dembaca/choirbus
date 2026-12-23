@@ -1673,8 +1673,10 @@ class Login:
 
     async def _stopped_by_the_cap(self) -> bool:
         """Without a token, with a person, not rotated, and too many approvals expired."""
+        if self._ok or self._kept is not None:  # after `rotate` none starts here
+            return False
         human = self._human().strip()
-        if self._ok or not human or self._kept is not None:  # after `rotate` none starts here
+        if not human:
             return False
         return await self._io(self._expired, human) >= loginwait.EXPIRED_MAX
 

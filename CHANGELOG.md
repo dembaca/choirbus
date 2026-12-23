@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## 0.132.0
 
+### Changed
+
+- **A waiting login says where it waits ([RT-6.34 step 10](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), #1310):** another session's approval is named with its project, harness and end time instead of a held store lock. After 3 expired approvals none starts by itself; only `/choirbus:join` requests one. A session picks up a login another one fetched.
+
 ## 0.131.0
 
 Needs: a console of 0.118.0 or later.
