@@ -1139,8 +1139,8 @@ func (f flagsOf) TrustFlags(_ context.Context, owner, agent string) (directory.A
 }
 
 // RT-6.54 step 8, RT-6.52 step 13: her own agents' rows say what each agent's presence states about
-// the follow and the level of signed approvals, read under her own anchor; a row whose presence is not known or not read says
-// nothing, and the list still comes.
+// the follow and the level of signed approvals, read under her own anchor; a row whose presence is
+// not known or not read says nothing, and the list still comes.
 func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 	e := setupHomes(t, Config{Presence: flagsOf{
 		"first.last/agent-a": {Follows: true, Pinned: true, Approvals: &directory.AgentApprovals{Level: "host", Until: 9, Iat: 7}},
