@@ -9747,8 +9747,18 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
    | A session is blocked by the theft watch | Ask the owner whether two networks are theirs (`CB_AUTH_CALLOUT_SAME_NETWORKS`), else treat the login as copied. |
    | Live agents at or below half of the last hour's peak (peak 3 or more), 20 min | Ask a person whether their agents can log in; check Keycloak's log. |
    | NATS metrics absent for 5 min | Look at the NATS pod: the bus is down. |
-   | `KV_BUS_BRIDGE` above 85 % of its size limit for 15 min. Every stream drops its oldest messages when full ([section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)); this bucket alone refuses new ones, so the bridge stops noting what it copied. Which other streams the rule watches is open | Raise the limit or check who writes so much. |
-   | The bridge's metrics are absent, a connection is down for 5 min, or a home is stuck or a post undelivered for 15 min. A failed bridge stops itself, so its metrics go absent; whether `choirbus_bridge_failed` gets a rule of its own is open | Read the bridge's log, which names the home. |
+   | `KV_BUS_BRIDGE` or any other stream at 85 % or more of its size limit for 15 min, except the streams of a chart value of exceptions, empty by default. Every stream drops its oldest messages when full ([section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)), so a full one loses records silently; `KV_BUS_BRIDGE` alone refuses new ones, so the bridge stops noting what it copied | Raise the limit or check who writes so much. |
+   | The bridge's metrics are absent, a connection is down for 5 min, or a home is stuck or a post undelivered for 15 min | Read the bridge's log, which names the home. |
+
+   `choirbus_bridge_failed` gets no rule of its own, since a failed bridge stops itself: if it stays
+   away, "metrics absent" fires; if it keeps restarting, the usual Kubernetes restart alert sees it.
+
+   No stream is full in normal operation, so the exceptions start empty. Checked against section 8.3
+   and `services/auth/internal/consumers/streams.go`: every stream and bucket ends its messages by age
+   or by a count per subject long before its size limit (`BUS` 14 days in 1 GiB, `STATS` 500 lines of
+   at most 8 KiB per agent in 1 GiB, `PRESENCE` and `KEYS` one record per subject in 16 and 64 MiB,
+   `PROMPTS` 35 minutes in 4 MiB, `KV_BUS_BRIDGE_SEEN` one hour in 64 MiB); none keeps exactly its last
+   N and is sized to that content.
    | The console's metrics are absent or it is not ready, 5 min | Look at its pod and at NATS. |
 
    **Held against 2026-12-22**, when the agents lost the bus twice. First, hosts' refreshes were refused
@@ -9772,12 +9782,14 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
 4. **Go services: a small own text writer**, as the console has, not the Prometheus client library. The
    series are few, their labels fixed, and the library would add several modules to two programs that
    hold keys. The price is the writer twice (two Go modules), one histogram written by hand and no
-   process or runtime metrics. Tests pin the exact text. If more is wanted later, take the library.
+   process or runtime metrics. Each Go module keeps its own small writer; there is no shared module, as
+   long as none exists. Tests pin the exact text. If more is wanted later, take the library.
 
 5. **NATS: `prometheus-nats-exporter` as a sidecar** in the NATS pod, its image pinned by digest,
    reading `127.0.0.1:8222`. It needs that monitoring port, which the chart writes only while the
-   readiness probe uses it: with `nats.probes.readiness.tcp: true` there is none. Whether the chart then
-   writes the port for the exporter anyway or refuses the exporter is open. Only `-varz` (connections, slow
+   readiness probe uses it: with `nats.probes.readiness.tcp: true` there is none today. With the
+   exporter enabled, the chart always writes the monitoring port on loopback, whatever the readiness
+   probe's type. Only `-varz` (connections, slow
    consumers) and `-jsz=streams` (bytes and limit per stream). **Never** `-connz`, `-connz_detailed` or
    `-jsz=consumers`: connection and consumer names carry agent names.
 
@@ -9790,7 +9802,8 @@ it: with `nats.probes.readiness.tcp: true` the chart writes no monitoring port a
    namespace, without a selector label. The console has a scrape switch of its own: the lab leaves it
    off, or its numbers would be counted twice. The dashboard is a ConfigMap labelled
    `grafana_dashboard: "1"`, which Grafana's sidecar picks up in any namespace: red or green per
-   component and a few curves.
+   component and a few curves. The chart's two parts, the metrics pages with the exporter and the
+   scrape objects with the rules and the dashboard, come in the same release.
 
 **Part 2, service health on the Stats page.** Not a tab or page of its own: the console's existing
 Stats page shows operators four tiles, each with a state (OK, fault or **no report**, when the service
