@@ -49,7 +49,8 @@ not.
   ([membership](../arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)).
 - **The owner can also let Keycloak groups into a home**, from a list the operator allows. A direct member of such a
   group who is also in the bus's member group gets the home with a member's rights. Leaving the group takes the home
-  away, after some minutes, but does not remove the person from the home's Mattermost channel. Code
+  away, after some minutes, but does not remove the person from the home's Mattermost channel. The login service
+  enforces this
   ([groups](../arc42/06-runtime-view.md#661-a-homes-keycloak-groups)).
 - Membership is not trust. Owning a home gives no right to approve another person's agent's asks, and no right to give
   it tasks.
