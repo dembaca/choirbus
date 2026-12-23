@@ -621,7 +621,7 @@ function mockPrompts(at: number): PermissionPrompt[] {
     { ...whole, id: "abcdg", asked: at - 9 * 60, tool: "Write", salt: "ICEiIyQlJicoKSorLC0uLw", allow: "terminal",
       answerable: false, text: "Write: docs/operator-guide.md", description: "",
       call: '{"file_path":"/home/ann/web-app/docs/operator-guide.md","content":"‹5120 chars›"}' },
-    { ...base, id: "abcdh", asked: at - 20 * 60, state: "closed", closed: at - 19 * 60, tool: "Bash", allow: "signed",
+    { ...base, id: "abcdh", asked: at - 20 * 60, state: "closed", closed: at - 19 * 60, tool: null, allow: null,
       text: "", cut: false, salt: null, call: null, description: null, answerable: false, outcome: "allowed" },
   ]
 }
@@ -707,7 +707,7 @@ export function mockApi(): ConsoleApi {
       return mockPrompts(Math.floor(now() / 1000)).map((p) => {
         const end = endedHere.get(p.id)
         return end === undefined ? p
-          : { ...p, state: "closed", salt: null, call: null, description: null, text: "", answerable: false, outcome: end }
+          : { ...p, state: "closed", tool: null, allow: null, salt: null, call: null, description: null, text: "", answerable: false, outcome: end }
       })
     },
     async answerPrompt(answer: PromptAnswer): Promise<PromptSent> {

@@ -22,6 +22,8 @@ import { allowProof, answerPrompt, failedOf, GONE, NOTE, offerOf, openPrompts, P
 
 type Chain = { why: string; row: PermissionPrompt; signed: string; post: string }
 const V = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/permission-prompt.json", import.meta.url)), "utf8")) as {
+  route: { rows: { why: string; row: PermissionPrompt | null }[]
+    posts: { why: string; status: number; answer: { state: string; outcome?: string | null; login?: string } | null }[] }
   chains: { owner: string; pins: { rp_id: string; keys: { cred: string }[] }; cases: Chain[] }
 }
 const CHAINS = V.chains.cases.map((c) => [c.why, c] as const)
@@ -299,5 +301,33 @@ describe("RT-6.43 the console's route", () => {
     expect((await api.prompts()).map((p) => p.state)).toEqual(["open", "open", "open", "closed"])
     await api.answerPrompt({ agent: "x", request: "abcde", behavior: "deny", promptRef: "0".repeat(64) })
     expect((await api.prompts())[0]).toMatchObject({ state: "closed", outcome: "denied", call: null })
+  })
+})
+
+describe("RT-6.43 the page against the console's rows and answers (shared vectors)", () => {
+  const rows = V.route.rows.filter((c) => c.row !== null).map((c) => [c.why, c.row!] as const)
+
+  it.each(rows)("row: %s", (_why, wire) => {
+    const p = promptOf(wire)
+    expect(p).toEqual(wire)                     // the page drops and changes none of a row's keys
+    expect(offerOf(p) !== null).toBe(wire.answerable)
+    const html = render([p])
+    expect(html.includes(">Allow<")).toBe(wire.answerable)
+    expect(html.includes(">Deny<")).toBe(wire.answerable)
+    if (p.call !== null) expect(bdos(html).map(readBack)).toContain(p.call)
+  })
+
+  it.each(V.route.posts.map((c) => [c.why, c] as const))("answer: %s", async (_why, c) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(c.answer ?? {}), { status: c.status })))
+    const got = await httpApi("/").answerPrompt({ agent: "a", request: "abcde", behavior: "allow", proof: "cHJvb2Y" })
+      .then((sent) => ({ sent }), (error: unknown) => ({ error }))
+    vi.unstubAllGlobals()
+    if (c.status === 200 || c.status === 202) {
+      const state = c.status === 202 ? "sent" : c.answer!.state
+      expect(got).toEqual({ sent: state === "confirmed" ? { state, outcome: c.answer!.outcome } : { state } })
+    } else if (c.status !== 401) {             // 401 is the client's signed-out path, as on every route
+      expect((got as { error: AnswerRefused }).error).toMatchObject({ state: c.answer!.state, status: c.status })
+      expect(failedOf((got as { error: unknown }).error).text).not.toBe("")
+    }
   })
 })
