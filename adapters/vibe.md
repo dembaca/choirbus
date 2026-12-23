@@ -46,7 +46,7 @@ skill's rule of at most 50 s per `wait_for_events` call ([Approvals](#approvals)
 ## The hand-set values
 
 Without a console, set the values by hand in `[mcp_servers.env]` instead of the join URL
-above: `CB_NATS_URL`, `CB_LOGIN_ISSUER`, `CB_LOGIN_CLIENT_ID`, `CB_NATS_HOMES` and the
+above: `CB_NATS_URL`, `CB_LOGIN_ISSUER`, `CB_LOGIN_CLIENT_ID`, `CB_AGENT_LOBBY` and the
 others of [what the operator hands to a person](../docs/operator-guide.md#give-a-person-access).
 
 The spike ran with hand-set values. The served settings go through the same server start
