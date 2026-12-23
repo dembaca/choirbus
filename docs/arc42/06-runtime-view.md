@@ -1783,7 +1783,7 @@ link, and an older reader that does not know the key ignores it; an empty one gr
 | 5 | A record does not decode (another channel, a piece outside 1 to 15, a key too many) | A host before 0.118.0 takes every piece of that channel as off, with a warning; this host and the bridge read none |
 | 6 | The directory cannot be read for the ids | The issue is refused (`chat lookup failed: …`) |
 | 6 | The record cannot be published | A warning in the log; the login succeeds and the session fails closed for lack of the record |
-| 6 | The record does not come within 20 s, or holds no id for the home | The start fails and is tried again with a growing wait; no Mattermost call is made instead |
+| 6 | The record does not come within 20 s | The start fails and is tried again with a growing wait; no Mattermost call is made instead. A record that holds no id for the home fails nothing since 0.132.0: the session runs without the home until its id comes ([RT-6.10 step 8](#610-session-registered-by-the-agent)) |
 | 6 | A record that does not decode, or another agent's | Dropped with a warning; the last good one stays |
 | — | A key listing of the directory ends short: its watcher closed or its context ended before the end marker (#579: nats.go returns such a listing as complete, with no error, for one whose flow control the connection may not answer) | The call fails (`kvlist: the key listing ended short`) and the service logs `short key listing` with the key prefix; the channels, the pending approvals, the bindings and the trust index are never answered from a part of the bucket (`internal/kvlist`, `TestADeniedFlowControlListsShort`) |
 
