@@ -2418,7 +2418,9 @@ class _Signed:
 
     async def set_level(self, level: str) -> int:
         """dana signs a setting for her home and sends it by the console's route; its number once the
-        host and the console's list say so, 0 when they do not."""
+        host and the console's list say so, 0 when they do not. Never in the second in which the host first
+        looked or the setting before was signed: of two in one second neither counts (RT-6.52 step 12)."""
+        await asyncio.sleep(1.5)
         iat = int(time.time())
         until = iat + 86400
         env = self.key.sign("assertion", {"kind": "chat-approvals", "signer": self.anchor, "signer_key": self.key.cred,
@@ -2548,8 +2550,10 @@ async def _row22_agent(row: str, browser: Any, home: str) -> None:
         if not await _row22_member(row, browser, home) or not await s.register():
             return
         said = await s.info("signed_approvals")
+        looked = int(time.time())
         check(row, said.get("level") == "all", "no setting signed: bus_info.signed_approvals says 'all'", said)
         if iat := await _row22_all_then_host(s):
+            say(f"   the host first looked at {looked} or before, the setting was signed at {iat}")
             await _row22_waived(s, iat)
             await _row22_others_and_withdrawn(s)
     finally:
