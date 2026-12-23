@@ -220,13 +220,13 @@ async def test_fetch_notes_an_image_the_bridge_would_not_serve(
 
 async def test_fetch_serves_metadata_only_for_an_unsupported_type(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    meta = _meta(name="doc.pdf", extension="pdf", mime_type="application/pdf", size=99,
+    meta = _meta(name="all.zip", extension="zip", mime_type="application/zip", size=99,
                  kind="other", length=0, sha256=hashlib.sha256(b"").hexdigest())
     script = Script({"parts": [meta]})  # no bytes: the one part is the last
     monkeypatch.setattr(natsfiles, "request", script)
     got = await natsfiles.fetch(DummyBus(), FILE_ID, "home")  # type: ignore[arg-type]
     assert got.image == b"" and "text" not in got.meta
-    assert got.meta["note"] == "application/pdf is not supported yet: metadata only"
+    assert got.meta["note"] == "application/zip is not supported yet: metadata only"
 
 
 async def test_fetch_names_binary_content_not_shown(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -49,6 +49,7 @@ code does today and point here where a decision will change them.
 | ADR-038 | One host, several consoles, no command at the host: the join is `CB_JOIN_URL` and wins over a `join.json`; `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN` for who wants it checked, protecting only from configuration the agent cannot write; `choirbus join` and `choirbus-trust` out of docs and texts, `join.json` and `trust.json` no longer read; the settings cache per console; one device key per store; `/choirbus:join` shows the login; the hook finds its server and names one cause | Accepted 2026-12-18; built for 0.130.0 (point 6 keeps what is); the amendment of 2026-12-21 to point 8 (the server follows its session across `/clear`, a resume and `--continue`) accepted and built for 0.131.0 | #1190, #1193, #1232 |
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
 | ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; the host's dialog built in 0.131.0, on both MCP revisions from #1302 | — |
+| ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -8706,3 +8707,52 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
 - The console gets one more public route, bounded as in point 4.
 - No change to the login service, the callout, the NATS rights, older bridges or the stored
   credential; an older console works, without the entry.
+
+## ADR-042: A person's documents for the agent: text read in a process of its own, the whole PDF for Claude Code
+
+**Status:** Accepted 2026-12-23 (asked for by the owner on 2026-12-22, bus post 9qybyi8uhtd97xmhyrtuakawch, #1345);
+built in 0.132.0 ([RT-6.23](06-runtime-view.md#623-files-attached-to-a-post) step 5).
+
+**Context:** A person attaches a PDF or an Office file in Mattermost, and `get_file` gave its name and
+size only. The bytes come from a person, often from someone else through them, and the MCP server may
+run on the host, outside the agent's sandbox: a parser that breaks there would break the session, or
+worse. Harnesses differ in what a tool's result may hold: Claude Code saves an embedded resource in
+its session's folder and its Read tool opens a PDF there without a prompt; the others were not shown
+to pass one to the model.
+
+**Decision:**
+
+1. **The bridge passes the bytes on and parses nothing.** A get that says `"document": true` gets
+   the original, whole, at most 8 MB, behind the checks of every get; without the field each answer
+   stays as it was, so an older host and an older bridge both keep working.
+2. **Text is the default for every harness.** The host reads it in a process of its own with limits
+   on time, memory, pages and output, without the session's environment or its streams.
+3. **The whole PDF goes to a harness only once it is tried there:** Claude Code today. The trial with
+   OpenCode is open: it gets the text until someone has made it.
+4. **The content decides the type,** never the name; the result says what was left out.
+5. **A document is data, whoever sent it** (RT-6.16), said in the result's text beside it.
+
+**Alternatives:**
+
+- **A folder of the server's own, with the path in the result:** Claude Code asks for permission at
+  each read outside its folders in manual mode, a sandboxed agent may not see the path at all, and a
+  crash leaves people's files behind.
+- **A converter for everything (markitdown):** 226 MB of dependencies for the formats at hand; pypdf is
+  2 MB, pure Python, and needs nothing beside `cryptography`, which is there already.
+- **Reading in the server's process, in a thread:** a thread cannot be stopped, has no memory limit
+  of its own, and holds the interpreter while it parses.
+- **The text beside the whole PDF for Claude Code, or an argument to choose:** the text would cost up
+  to 10k tokens unasked, an argument some characters of every turn; Read shows the text already.
+- **Reading on the bridge:** one bridge serves all agents, and a parser of people's files does not
+  belong beside its credentials.
+
+**Consequences:**
+
+- One dependency more, `pypdf`, loaded in the reader's process only: a server's start is no slower.
+- The bridge is updated before the hosts; the other way round agents see a note
+  ([upgrade notes](../operator-guide/upgrade-notes.md#upgrading-to-01320-the-bridge-before-the-hosts-for-documents)).
+- The reader is separated by a process, not by a sandbox: it runs as the server's user, may read
+  that user's files and open connections if a parser of pure Python were taken over. Under corral the
+  server's sandbox holds for it too.
+- On macOS the memory limit is kept by the process itself, 20 times a second, not by the system.
+- A scan has no text: outside Claude Code the agent learns that there are pages it cannot read.
