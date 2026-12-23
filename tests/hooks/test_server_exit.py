@@ -26,7 +26,7 @@ def _env(mm, tmp_path: Path, **extra: str) -> dict[str, str]:
             # no bot of its own since 0.118.0 (ADR-032): its token and id set refuse the start
             # a home over NATS makes a bus client (nothing is dialled until the login is ready), so
             # the hook API starts and writes its endpoint file; no NATS or login server exists here
-            "CB_NATS_HOMES": "agents", "CB_NATS_URL": "tls://nats.invalid:4222",
+            "CB_AGENT_HOMES": "agents", "CB_NATS_URL": "tls://nats.invalid:4222",
             "CB_LOGIN_ISSUER": "https://login.invalid/realms/x", "CB_LOGIN_CLIENT_ID": "bus",
             "CB_MM_CHAT_URL": mm.url,
             "CB_MM_TEAM_ID": TEAM, "MM_CHANNEL_PUSH": "0", **extra}

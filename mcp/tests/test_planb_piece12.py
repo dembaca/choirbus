@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from bus_testrig import natsproc
 from fakes import WORK, FakeBus, FakeEvents, FakeRegistrar
 from nats.aio.client import Client as NatsClient
 from test_planb_piece5b import Bridge, Refused
@@ -39,29 +40,26 @@ CHANNELS = ("home", "guest", "lobby")
 
 # --- the settings: the hello asks for the guests and the lobby --------------------------------------
 
-def test_the_hello_asks_for_a_guest_or_the_lobby_only_when_cb_nats_homes_lists_it() -> None:
-    env = {"CB_NATS_URL": "nats://127.0.0.1:4222",
-           "CB_NATS_HOMES": "home, ~Guest, b-2, town-square, unasked"}
+def test_the_hello_asks_for_every_guest_and_the_lobby() -> None:
+    """#1326: no CB_NATS_HOMES decides; a value a console before 0.132.0 serves is read by nothing."""
+    env = {"CB_NATS_URL": "nats://127.0.0.1:4222", "CB_NATS_HOMES": "home"}
     s = compose.nats_settings_from_env("home", "town-square", env,
                                        guests=["~Guest", "guest", "home", "town-square", "Bad Name", "b-2", "other"])
     assert s is not None
-    assert s.guests == ("guest", "b-2")  # listed, bus tokens only, no home, no lobby, once each
+    assert s.guests == ("guest", "b-2", "other")  # bus tokens only, no home, no lobby, once each
     assert s.lobby is True and s.lobby_channel == "town-square"
-    assert NatsBusChannels(s) == ["home", "guest", "b-2", "town-square"]
+    assert NatsBusChannels(s) == ["home", "guest", "b-2", "other", "town-square"]
     alone = compose.nats_settings_from_env("home", "home", env)
     assert alone is not None and alone.guests == () and alone.lobby is False  # the lobby is the home
-    many = compose.nats_settings_from_env("home", "", env | {"CB_NATS_HOMES": " ".join(f"g{i}" for i in range(30))},
-                                          guests=[f"g{i}" for i in range(30)])
+    many = compose.nats_settings_from_env("home", "", env, guests=[f"g{i}" for i in range(30)])
     assert many is not None and len(many.guests) == 16 and many.lobby is False  # callout.MaxGuests
 
 
-def test_with_cb_nats_homes_naming_the_home_alone_the_hello_is_unchanged() -> None:
-    """Off is byte-identical: no guest, no lobby in the hello unless CB_NATS_HOMES lists them."""
-    env = {"CB_NATS_URL": "nats://127.0.0.1:4222", "CB_NATS_HOMES": "home"}
-    s = compose.nats_settings_from_env("home", "town-square", env, guests=["guest", "b-2"])
+def test_without_guests_and_lobby_the_hello_names_the_home_alone() -> None:
+    """No lobby configured (#1326): the hello is the one before piece 12, the home alone."""
+    env = {"CB_NATS_URL": "nats://127.0.0.1:4222"}
+    s = compose.nats_settings_from_env("home", "", env)
     assert s is not None and s.guests == () and s.lobby is False
-    before = NatsSettings(servers=("nats://127.0.0.1:4222",), home="home", lobby_channel="town-square")
-    assert s == before
     since: dict[str, int] = {}
     assert natsbus.build_hello("tok", s.home, s.guests, s.lobby, since) == '{"token":"tok","home":"home"}'
 
@@ -95,7 +93,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     conf = tmp_path / "nats.conf"
     conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = subprocess.Popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"

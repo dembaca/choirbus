@@ -19,6 +19,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from bus_testrig import natsproc
 import nats
 import nkeys
 import pytest
@@ -26,7 +27,7 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError
 
 from choirbus import a2a, natsbus
-from choirbus.login import NKey
+from choirbus.login import LoginError, NKey
 from choirbus.natsbus import (
     Event,
     GapTracker,
@@ -123,6 +124,8 @@ def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch
         bus._stopping = False
         bus._wake = asyncio.Event()
         bus._planned = False
+        bus._lost = False
+        bus._looks_until = 0.0
         bus._ready = asyncio.Event()
         bus._send_lock = asyncio.Lock()
         calls = []
@@ -1298,7 +1301,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'websocket {{ port: {ws_port}\n host: 127.0.0.1\n no_tls: true }}\n'
                     f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = subprocess.Popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
@@ -1348,7 +1351,7 @@ async def wss_rig(tmp_path: Path) -> AsyncIterator[tuple[Rig, Path]]:
                     f'websocket {{ port: {wss_port}\n host: 127.0.0.1\n tls {{ cert_file: "{cert}", '
                     f'key_file: "{key}" }} }}\n'
                     f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = subprocess.Popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
@@ -1423,6 +1426,9 @@ async def test_post_and_reply_over_a_websocket(rig: Rig) -> None:
     tcp agent of one home see each other, so the transport is the only difference (RT-6.36)."""
     alice, a_ev = await rig.agent("alice", url=rig.ws_url)
     bob, b_ev = await rig.agent("bob")  # tcp, the same home
+    bob.login_refused = True  # #1316: an earlier refusal is forgotten at a connect that succeeds
+    await bob._open()
+    assert not bob.login_refused
     await alice.post("home", "hello over ws")
     await until(lambda: len(b_ev) == 1, what="bob got alice's ws post")
     await bob.post("home", "reply", root=b_ev[0].stream_seq)
@@ -1608,8 +1614,11 @@ async def test_connect_json_and_reconnect_with_fresh_token_and_since(
     assert bob._nc is not None
     bob._nc._transport.close()  # the server closes the connection at expiry; here, the socket
     await until(lambda: bob_login.calls == 2 and bob._connected, timeout=10)
-    # after its first presence read a reconnect is no new session: no "@presence"
-    assert hellos[-1]["token"] == "tok-2" and hellos[-1]["since"] == {"home": seen}
+    # after its first presence read a reconnect is no new session: no "@presence"; the socket was
+    # lost, so the hello says so and starts the consumers without a cursor after the newest
+    # post handed over (#1363, RT-6.35 step 3a)
+    assert hellos[-1]["token"] == "tok-2" and hellos[-1]["lost"] is True
+    assert hellos[-1]["since"] == {"home": seen, "@dm": seen, "@hu.home": seen}
     await alice.post("home", "after")
     await until(lambda: any(e.message.text == "after" for e in b_ev))
     texts = [e.message.text for e in b_ev if e.where == "home"]
@@ -2950,6 +2959,7 @@ async def test_a_request_goes_to_the_bridge_and_its_answer_comes_back(rig: Rig) 
                         "result": {"ok": True}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         out = await requests.request(bus, "history", {"channel": "home"}, timeout=5)
     finally:
@@ -2977,6 +2987,7 @@ async def test_a_not_built_answer_is_an_error_not_a_success(rig: Rig) -> None:
                         "error": "not built"}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="not built"):
             await requests.request(bus, "file", timeout=5)
@@ -3040,6 +3051,7 @@ async def test_request_itself_takes_the_kinds_default_timeout(
                         "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         await requests.request(bus, "history")
         await requests.request(bus, "file", timeout=5)
@@ -3065,6 +3077,7 @@ async def test_a_multi_part_answer_is_collected_until_its_last_part(rig: Rig) ->
                             "part": part, "last": last, "result": {"part": part}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         out = await requests.request(bus, "file", timeout=5)
     finally:
@@ -3085,6 +3098,7 @@ async def test_a_part_gap_or_a_missing_last_is_an_error(rig: Rig) -> None:
                         "part": 2, "last": True, "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=gap)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="expected 1"):
             await requests.request(bus, "history", timeout=5)
@@ -3099,6 +3113,7 @@ async def test_a_part_gap_or_a_missing_last_is_an_error(rig: Rig) -> None:
                         "part": 1, "last": False, "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=never_last)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="stopped after part 1"):
             await requests.request(bus, "history", timeout=1)
@@ -3125,6 +3140,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 
     monkeypatch.setattr(requests, "MAX_PARTS", 3)
     sub = await rig.admin.subscribe("req.>", cb=too_many)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="more than 3 parts"):
             await requests.request(bus, "file", timeout=5)
@@ -3144,6 +3160,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
                             "result": "x" * 30}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=too_big)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="file answer is larger than its kind may be"):
             await requests.request(bus, "file", timeout=5)
@@ -3480,3 +3497,25 @@ async def test_a_published_membership_counts_before_its_echo_is_back() -> None:
     assert bus._members["home"][bus.name] == (0, T0)
     await _member(bus, bus.name, "home", 7, T0 + 5)  # the echo, later by the server's clock
     assert bus._members["home"][bus.name] == (7, T0 + 5)
+
+
+@pytest.mark.parametrize(("error", "refused"), [
+    (Exception("nats: 'Authorization Violation'"), True),
+    (AuthorizationError(), True),
+    (LoginError("authorization violation, the store's lock is held"), False),
+    (OSError("connection refused"), False),
+])
+async def test_only_a_refusal_by_nats_marks_the_login_as_refused(
+        monkeypatch: pytest.MonkeyPatch, error: Exception, refused: bool) -> None:
+    """#1316: the host's own login errors say their reason themselves."""
+    bus, _ = _unit_bus()
+
+    async def fail() -> None:
+        raise error
+
+    monkeypatch.setattr(bus, "_open", fail)
+    await bus.start()
+    try:
+        assert bus.login_refused is refused
+    finally:
+        await bus.stop()

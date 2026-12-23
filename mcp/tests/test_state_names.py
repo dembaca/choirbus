@@ -241,7 +241,7 @@ def test_read_file_refuses_both_state_folders(base, monkeypatch):
     """The old folder stays denied: a server before 0.111.0, or a login copy whose removal failed."""
     monkeypatch.setattr(keystore, "store_directory", lambda environ=None, folder=None: (
         base / (folder or "choirbus") / "login"))
-    denied = attach._denied_dirs()
+    denied = attach.own_dirs()
     for name in ("choirbus", "mm-agent-bus"):
         assert (base / name).resolve() in denied and (base / name / "login").resolve() in denied
 

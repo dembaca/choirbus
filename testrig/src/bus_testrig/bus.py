@@ -9,7 +9,7 @@ stdout. `natsrig.nats_bus_run` drives two of them with their home over NATS
 
 The run over the Mattermost stand-in that lived here (`bus_run`) is gone: since
 0.118.0 the server has no Mattermost path (ADR-032), and a session without
-`CB_NATS_HOMES` refuses every tool. `_arrivals` and `_open_inbox` stay, the run
+a NATS side refuses every tool. `_arrivals` and `_open_inbox` stay, the run
 over NATS reads with them.
 
 What this still cannot measure is what a run here does not stage: a role

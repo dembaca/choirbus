@@ -121,7 +121,7 @@ func (s streamStarter) roomHint(err error) string {
 		mib(s.bytes), store, server, account)
 }
 
-// mib is a size in MiB, as the operator guide names the streams' sizes.
+// mib is a size in MiB, as the setup guide names the streams' sizes.
 func mib(b int64) string {
 	return fmt.Sprintf("%d MiB", b>>20)
 }

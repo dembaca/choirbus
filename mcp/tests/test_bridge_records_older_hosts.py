@@ -104,10 +104,31 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again;
         # 0.131.0 (RT-6.50 step 8): natsbus takes a denied trust subject as it takes a denied goals one
         # (`feed_refused`, `_tell_carrier`) and follow.py knows the denial (`carrier`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again; #1326 (0.132.0): no
+        # CB_NATS_HOMES (`nats_homes_from_env` went, `configured_lobby` came, `botless_expected` changed),
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1326 (0.132.0, review): config's `UNREAD` gained CB_NATS_HOMES and compose's lobby is checked as
+        # a channel name (`lobby_problem`), as far as this walk reaches them; no reader of a bridge record
+        # changed: the tags pass again
+        # #1363 (0.132.0, RT-6.35 step 3a): natsbus's hello says `lost` and sends the people's since
+        # (`_hello_since`, `_since_known`), which this walk reaches; no reader of a bridge record
+        # changed: the tags pass again; its review: the renewal's round trip (`_close_for_renewal`) and
+        # a late person's event marked `replayed` (PersonEvent's new last field, default False), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again; #1350 (0.132.0,
+        # RT-6.54 step 3): natsbus's trust handler and `_before_login` tell follow.py of a replay and a
+        # lost connection (`follow.replayed`, `follow.lost`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        # #1397 (0.132.0): ownerkeys compares the attested owner with the host's own login, which natsbus
+        # binds (`_own_login`) and this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1350 with #1397 (0.132.0): both changes above together in this walk; the tags pass again
+        # #1348 (0.132.0): natsbus drains its feeds before a planned renewal, judges the own home
+        # (`home_grant`), renews sooner while it is missing and says so; no reader of a bridge record changed: the
+        # tags pass again
+        # #1316 (0.132.0): natsbus marks a login NATS refused (`nats_refused`, `login_refused`), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1310 (0.132.0): login's `LoginState` gained `note` and the `Running` protocol's methods
         # changed, which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "fbdef6067b606337496f781b5a15c4723738a1f20e834a31b7d06f8d77ad3c83",
+        "8283a71df258f4c4b9527092664085c3018401e86da29d9ee294fb5c9bb1b3f0",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -116,7 +137,10 @@ PROVEN = {
         # RT-6.57): config knows CB_HOOK_SESSION_ID and CB_WORKSPACE_KEY, no reader of a bridge record
         # changed: the tags pass again; #1130 (0.131.0): config's `UNREAD` gained CB_MM_CHANNEL_ID and
         # CB_MM_PROJECT_CHANNEL_ID, no reader of a bridge record changed: the tags pass again
-        "62114d0b8e62500217fa138013e0cc83744968f2b63ed4c9af35296423441c2e",
+        # #1326 (0.132.0, review): config's `UNREAD` gained CB_NATS_HOMES and compose's lobby is checked as
+        # a channel name (`lobby_problem`), as far as this walk reaches them; no reader of a bridge record
+        # changed: the tags pass again
+        "24b676f1b8c790f232314ad43399dfe6e69f521657e165bd654e77d1ad6b7e45",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":
