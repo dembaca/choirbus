@@ -49,7 +49,7 @@ Write them after `authd dir`. **Admin** means the administrators' group; other r
 | `offer <home> <username>` | Offers a home to a person: a new one, or one with no owner Keycloak still knows. | Admin |
 | `accept <home>`, `decline <home>` | Takes or turns down a home offered to you. | The person offered |
 | `members add <home> <username>… [--sub <sub>…]` | Adds members by chat username, or by Keycloak id after `--sub`. | The home's owner only |
-| `members rm <home> <username>… [--sub <sub>…]` | Removes members, the same way. | The home's owner only |
+| `members rm <home> <username>… [--sub <sub>…]` | Removes members, the same way; the owner is not removed (hand the home over first). | The home's owner only |
 | `public <home> on\|off` | Makes a home public or private. | Admin |
 | `chat-id <home> <product> <id>` | Sets a home's chat channel id (product: `mattermost`); `-` as id removes it. | Admin |
 | `agents <home> --ask-mode direct\|coordinator\|none` | Sets who gets the agents' questions; `none` clears it. | Owner or admin |

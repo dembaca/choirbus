@@ -2287,14 +2287,18 @@ def connect_reason(exc: BaseException) -> str:
     return type(exc).__name__
 
 
+# What of a server's error text may go into a log: one line of printable ASCII, 200 characters in all.
+_NATS_TEXT = re.compile(r"nats: [ -~]{1,194}")
+
+
 def _nats_text(e: NatsError) -> str:
     """nats-py's plain `Error` in words (#1447): it carries the server's -ERR text (`nats: '<text>'`),
-    which names no credential of the client; still redacted of anything secret-shaped, then capped
-    (in that order: a cap first could cut a secret so that its rest goes unseen). Never a bare "Error"."""
+    which names no credential of the client. Anything secret-shaped is redacted first; what is then
+    not one short printable line stays the type name."""
     if _CONTROL_LINE.search(str(e)):
         return f"{CONTROL_LINE_WHY}: {CONTROL_LINE_STEP}"
-    redacted = secret_scan.redact(str(e))
-    return redacted[:200] if redacted else type(e).__name__
+    redacted = secret_scan.redact(str(e)) or ""
+    return redacted if _NATS_TEXT.fullmatch(redacted) else type(e).__name__
 
 
 _SECURE_SCHEMES = frozenset({"tls", "wss"})   # TLS is verified; wss is TLS inside the WebSocket
