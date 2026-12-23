@@ -98,7 +98,7 @@ func TestPeople(t *testing.T) {
 	}
 	_ = nc.Flush()
 	got, err := l.People(ctx, "web-app")
-	if err != nil || !reflect.DeepEqual(got, []string{"a1", "a2", "a3"}) {
+	if err != nil || !reflect.DeepEqual(got, PeopleAnswer{Anchors: []string{"a1", "a2", "a3"}}) {
 		t.Fatalf("got %v %v", got, err)
 	}
 	reply = `{"v":1,"channel":"other","owner":"a1"}`
@@ -106,8 +106,22 @@ func TestPeople(t *testing.T) {
 		t.Fatal("another channel accepted")
 	}
 	reply = `{"v":1,"channel":"web-app","owner":"","members":[]}`
-	if got, err := l.People(ctx, "web-app"); err != nil || len(got) != 0 {
+	if got, err := l.People(ctx, "web-app"); err != nil || len(got.Anchors) != 0 || got.GroupsUnread {
 		t.Fatalf("got %v %v", got, err)
+	}
+}
+
+// RT-6.61 step 7: an answer whose groups were not read in time says so, with the direct members.
+func TestPeopleReadsGroupsUnread(t *testing.T) {
+	l, nc := loginRig(t)
+	reply := `{"v":1,"channel":"web-app","owner":"a1","members":["a2"],"groups_unread":true}`
+	if _, err := nc.Subscribe("bridge.members.mattermost.web-app", func(m *nats.Msg) { _ = m.Respond([]byte(reply)) }); err != nil {
+		t.Fatal(err)
+	}
+	_ = nc.Flush()
+	got, err := l.People(context.Background(), "web-app")
+	if err != nil || !reflect.DeepEqual(got, PeopleAnswer{Anchors: []string{"a1", "a2"}, GroupsUnread: true}) {
+		t.Fatalf("got %+v %v", got, err)
 	}
 }
 

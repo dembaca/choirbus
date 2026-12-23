@@ -74,7 +74,15 @@ type LoginService interface {
 	ReportChatID(ctx context.Context, home, id string) error
 	// ReportPeople reports the channel's id and who the bridge added and who it could not (#1192).
 	ReportPeople(ctx context.Context, home, id string, rep PeopleReport) error
-	People(ctx context.Context, home string) ([]string, error) // the owner and the members, as anchors
+	People(ctx context.Context, home string) (PeopleAnswer, error)
+}
+
+// PeopleAnswer is the login service's members answer for a home: the owner and the members as
+// anchors, each once, and whether the people of the home's Keycloak groups could not be read in
+// time (groups_unread, RT-6.61 step 7): then the anchors are the owner and the direct members only.
+type PeopleAnswer struct {
+	Anchors      []string
+	GroupsUnread bool
 }
 
 // Why a person is not in the home's channel, as the login service words it (directory.ChatGap).
@@ -101,6 +109,8 @@ type Gap struct {
 type PeopleReport struct {
 	Added   int   `json:"added"`
 	Missing []Gap `json:"missing"`
+
+	groupsUnread bool // the answer said groups_unread; not reported
 }
 
 // Accounts are the login service's account records (inbound.Accounts): the
@@ -138,6 +148,23 @@ type Notes interface {
 // PeopleEvery is how often a carried home's people are added again.
 const PeopleEvery = 15 * time.Minute
 
+// A members answer with groups_unread (RT-6.61 step 7) is asked again soon: the login service
+// reads the home's groups on in the background and keeps what it read for a minute, which a
+// pass every PeopleEvery never reaches.
+const (
+	// groupReadFor is how long the login service's background read of a group may take
+	// (homegroups.ReadTimeout in services/auth).
+	groupReadFor = 30 * time.Second
+	// groupCacheFor is how long it then serves what it read (homegroups.CacheFor).
+	groupCacheFor = 60 * time.Second
+	// UnreadRetryEvery is the wait before a home whose answer said groups_unread is asked again:
+	// well within groupCacheFor, so a read that ended is fetched while it is cached.
+	UnreadRetryEvery = 10 * time.Second
+	// UnreadRetries is how often such a home is asked again before PeopleEvery is its rhythm
+	// again: 6 × 10 s = 60 s covers a read of up to groupReadFor.
+	UnreadRetries = 6
+)
+
 // Keeper carries out the directory's homes in Mattermost (RT-6.50 steps 2 and
 // 8). One replica runs, as for the bridge's other records.
 type Keeper struct {
@@ -151,6 +178,9 @@ type Keeper struct {
 	Log      *slog.Logger
 	Every    time.Duration    // the retry of what failed; default a minute
 	Now      func() time.Time // the clock of PeopleEvery; default time.Now
+	// RetryEvery is the wait before a home whose answer said groups_unread is asked again;
+	// default UnreadRetryEvery.
+	RetryEvery time.Duration
 	// AccountsChanged tells that an account became bound anew (inbound.Accounts.Watch):
 	// every carried home's people are added again at once, not only every PeopleEvery,
 	// so a person whose first agent logs in is in their homes' channels seconds later
@@ -162,6 +192,8 @@ type Keeper struct {
 	aligned    map[string]time.Time    // home -> when its people were last added
 	reported   map[string]PeopleReport // home -> the last people report the login service took
 	gapsLogged map[string]string       // home -> the last "not in the channel" warning, logged once
+	retries    map[string]int          // home -> the retry due after a groups_unread answer, 1..UnreadRetries
+	stayed     map[string]bool         // home -> "stayed unread" logged, until an answer reads its groups
 }
 
 // Run follows the records until ctx ends: at each change and every Every.
@@ -180,6 +212,7 @@ func (k *Keeper) Run(ctx context.Context) {
 			return
 		case <-watch:
 		case <-tick.C:
+		case <-k.retryAfter():
 		case <-k.AccountsChanged:
 			k.PeopleAgain()
 		}
@@ -345,7 +378,7 @@ func (k *Keeper) pending(ctx context.Context, home string, rec Record, note *Not
 		if err != nil {
 			return err
 		}
-		k.mark(home)
+		k.mark(home, rep.groupsUnread)
 		if !k.Set.IsPinned() { // a pinned home's channel id is not the directory's to hold
 			k.reportPeople(ctx, home, cid, rep)
 		}
@@ -359,16 +392,76 @@ func (k *Keeper) due(home string) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	at, ok := k.aligned[home]
-	return !ok || k.now().Sub(at) >= PeopleEvery
+	if !ok {
+		return true
+	}
+	wait := PeopleEvery
+	if k.retries[home] > 0 {
+		wait = k.retryEvery()
+	}
+	return k.now().Sub(at) >= wait
 }
 
-func (k *Keeper) mark(home string) {
+// mark notes that a home's people were added now, from an answer that said groups_unread or not.
+func (k *Keeper) mark(home string, unread bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.aligned == nil {
 		k.aligned = map[string]time.Time{}
 	}
 	k.aligned[home] = k.now()
+	k.retryUnread(home, unread)
+}
+
+// retryUnread keeps the retries of a home whose answer said groups_unread (RT-6.61 step 7), under
+// k.mu: asked again after RetryEvery, up to UnreadRetries times, then every PeopleEvery again,
+// and logged once until an answer reads its groups. Each answer after PeopleEvery that says
+// groups_unread starts the retries anew, so a group whose read outlasts the 2 s of a request
+// reaches the channel from the login service's cache. An answer that reads them ends them.
+func (k *Keeper) retryUnread(home string, unread bool) {
+	if !unread {
+		delete(k.retries, home)
+		delete(k.stayed, home)
+		return
+	}
+	if k.retries == nil {
+		k.retries, k.stayed = map[string]int{}, map[string]bool{}
+	}
+	if n := k.retries[home]; n < UnreadRetries {
+		k.retries[home] = n + 1
+		return
+	}
+	delete(k.retries, home)
+	if !k.stayed[home] {
+		k.stayed[home] = true
+		k.Log.Warn("homes: the home's Keycloak groups stayed unread after the retries; "+
+			"only its direct members are added, asked again every PeopleEvery",
+			"home", home, "retries", UnreadRetries, "every", PeopleEvery)
+	}
+}
+
+func (k *Keeper) retryEvery() time.Duration {
+	if k.RetryEvery > 0 {
+		return k.RetryEvery
+	}
+	return UnreadRetryEvery
+}
+
+// retryAfter wakes Run for a home's retry after a groups_unread answer; nil (never) when none
+// is due. Run's select ends at ctx's end, so a shutdown ends the retries. A retry a minute
+// overdue is of a home no pass joins any more (halted, dropped) and is dropped.
+func (k *Keeper) retryAfter() <-chan time.Time {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for home := range k.retries {
+		if at, ok := k.aligned[home]; !ok || k.now().Sub(at) > k.retryEvery()+time.Minute {
+			delete(k.retries, home)
+		}
+	}
+	if len(k.retries) == 0 {
+		return nil
+	}
+	return time.After(k.retryEvery())
 }
 
 // archive archives a retired home's channel once it is the team's channel of
@@ -422,7 +515,7 @@ func (k *Keeper) provision(ctx context.Context, home string, rec Record, note *N
 	if err := k.Dir.ReportChatID(ctx, home, id); err != nil {
 		return fmt.Errorf("the channel's id is not reported: %w", err)
 	}
-	k.mark(home)
+	k.mark(home, rep.groupsUnread)
 	k.Log.Info("homes: the channel's id reported to the login service", "home", home, "channel", id,
 		"people", rep.Added, "not_added", len(rep.Missing))
 	k.reportPeople(ctx, home, id, rep)
@@ -488,8 +581,8 @@ func (k *Keeper) join(ctx context.Context, home, channelID string) (PeopleReport
 	if err != nil {
 		return PeopleReport{}, fmt.Errorf("the home's people are not read: %w", err)
 	}
-	rep := PeopleReport{Missing: []Gap{}}
-	for _, anchor := range people {
+	rep := PeopleReport{Missing: []Gap{}, groupsUnread: people.GroupsUnread}
+	for _, anchor := range people.Anchors {
 		uid, why := k.person(ctx, anchor)
 		if uid == "" {
 			rep.Missing = append(rep.Missing, Gap{Anchor: anchor, Why: why})
