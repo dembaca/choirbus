@@ -566,7 +566,9 @@ checks (`tls://` or `wss://`, no empty item), each address of one scheme, the tw
    ([the brake](../services/auth/README.md#token-check-internaltoken)). The chart has no
    value for it: mount the file with `auth.extraVolumes` and `.extraVolumeMounts` and name it
    in `auth.extraEnv`.
-3. **Their homes:** remove them as a member (`authd dir members rm <home> --sub <sub>`); a
+3. **Their homes:** remove them as a member (`authd dir members rm <home> --sub <sub>`), and from
+   the Keycloak groups a home names (RT-6.61): leaving a group takes the home, but the bridge removes
+   nobody from a Mattermost channel, so take them out of those channels by hand. A
    home they owned is found by `authd dir orphaned` and offered to someone else.
 4. **Disable their Mattermost account too.** A person deactivated only in Mattermost is no
    longer refused by the bus; and for up to 24 hours after an offboarding in Keycloak alone the
