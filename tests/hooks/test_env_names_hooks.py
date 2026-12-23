@@ -90,7 +90,7 @@ def test_a_stem_and_the_guards_own_files_are_no_reads(tmp_path: Path,
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "doc-check.py").write_text('X = "MM_EXAMPLE_ONLY"\n')
     (tmp_path / "tests" / "hooks").mkdir(parents=True)
-    (tmp_path / "tests" / "hooks" / "test_env_names.py").write_text('X = "MM_EXAMPLE_TOO"\n')
+    (tmp_path / "tests" / "hooks" / "test_env_names_hooks.py").write_text('X = "MM_EXAMPLE_TOO"\n')
     monkeypatch.setattr(doc_check, "ROOT", tmp_path)
     names = doc_check.env_code_names(
         ["e.sh", "scripts/doc-check.py", "tests/hooks/test_env_names_hooks.py"])
