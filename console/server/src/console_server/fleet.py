@@ -653,6 +653,12 @@ class Fleet:
                 out.add(agent)
         return out
 
+    def answer_homes(self, anchor: str | None) -> set[str]:
+        """The homes the fresh attestations name of the agents that are ``anchor``'s or trust
+        them (#1349): the login service's word alone, never a presence, claim or ask record."""
+        atts = (self._fresh_attestation(agent) for agent in self.own_or_trusted(anchor))
+        return {att.home for att in atts if att is not None and att.home}
+
     def own_or_trusted(self, anchor: str | None) -> set[str]:
         """The agents whose fresh attestation (the login service's record, RT-6.41)
         names `anchor` — the operator's anchor in subject form, as `asks` takes it —

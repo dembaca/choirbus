@@ -2458,6 +2458,20 @@ or masked with a mark, knowing the mask is incomplete; (3) the bounds: 50 posts,
 1 MiB/s and 10 s a read, 30 reads a minute, 16 threads of 1000 posts for 5 minutes, a re-read every 15 s; (4) people
 who are no operators reading their homes' threads: not now (recommended), with the Manage page's next step.
 
+**Addition of 2026-12-23: the console renews a person's credential early** (#1349). Since a new agent shows at
+once (#1329), the first agent in a home was visible with its ask while the credential, issued before, had no
+answer right there. The console now renews early when an attestation names the person with a home the
+credential does not have, and once more as a safety net when an answer finds the right missing or refused
+([RT-6.43 steps 4 and 14](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). **The login service
+stays unchanged**, and so does the rights matrix: the credential is the one a renewal always issued. Rejected:
+granting answer subjects for homes not yet trusted (a wider right), and the login service telling a reader
+its homes (a new record field, which a console of 0.130.0 would refuse whole). *Consequences:* the console
+cannot see which homes a credential holds, so it infers them from what it knew when the login's record
+came; an attestation published just before that record and indexed just after the login service read the
+index is missed by the trigger and caught by the safety net. More renewals reach Keycloak and the login
+service, bounded across sessions (5 at once, then one every 4 s), so with very many sessions some wait
+minutes; the scheduled renewal brings the right regardless.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points

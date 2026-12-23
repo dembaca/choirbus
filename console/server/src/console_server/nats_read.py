@@ -63,7 +63,7 @@ from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER, parse_ack
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, goals, groups, notices, prompts, trustsend
+from . import answers, askcards, config, early, goals, groups, notices, prompts, trustsend
 from .auth import Refused, Tokens
 from .fleet import ASK_EXPIRED_SEC, Fleet
 from .stats_view import StatsBook
@@ -92,6 +92,7 @@ log = logging.getLogger("console.nats")
 RENEW_SEC = 600.0          # the credential lives 15 minutes; renewed every 10
 RENEW_BEFORE_SEC = 300.0   # ... or this long before its record's exp
 RENEW_MIN_SEC = 60.0       # never sooner after a connect (a skewed clock must not hammer)
+IN_FLIGHT_SEC = 3.0        # a replaced connection waits this long at most for a send (#1349)
 DENIALS_MAX = 64           # publish refusals NATS reported, kept to tell an answer's own
 ANSWER_FLUSHES = 5         # flushes until an answer has left nats-py's pending buffer
 BACKOFF_MAX_SEC = 60.0
@@ -582,6 +583,13 @@ class View:
         until = None if r is None else r.answer_until
         return until is None or (time.time() if now is None else now) < until
 
+    async def renew_for_answer(self, home: str) -> bool:
+        """The credential names no answer right: renew early, once per home (#1349). True
+        when a newer credential stands; its record says whether it has the right."""
+        r = self.reader
+        renew = getattr(r, "renew_for", None)
+        return r is not None and renew is not None and await renew(home, r.early.standing)
+
     def answer_renewing(self, now: float | None = None) -> bool:
         """The answer right ended with a credential the fresh-login window cut short (it
         carried the trust right, #1167), whose renewal at its ``exp`` is still
@@ -905,7 +913,8 @@ class PersonReader(_Publisher):
 
     def __init__(self, settings: config.Settings, tokens: Tokens, renew: Renew,
                  view: View, until: float, on_end: Callable[[], None],
-                 renew_sec: float = RENEW_SEC, member: bool = False) -> None:
+                 renew_sec: float = RENEW_SEC, member: bool = False,
+                 early_limit: early.Limit | None = None) -> None:
         super().__init__(settings)
         self.member = member
         self.connect_name = MEMBER_READ_KIND if member else None
@@ -936,6 +945,9 @@ class PersonReader(_Publisher):
         self.credential_iat: int | None = None   # the record's iat: a credential shorter than a full life is capped
         self._record = asyncio.Event()
         self._issued = asyncio.Event()          # the current connection's own record came
+        # renewals before their time, for a home the credential misses (#1349); the limit is
+        # the process's, shared by all sessions
+        self.early = early.Trigger(early_limit or early.Limit(), self._answer_homes)
         self.state = "connecting"
         self.connects = 0
         self._nc: Conn | None = None
@@ -961,6 +973,7 @@ class PersonReader(_Publisher):
     def stop(self) -> None:
         """Logout or the session's end: close and drop key and tokens."""
         self._stopped = True
+        self.early.stop()
         self._wipe()
         if self._task is not None and not self._task.done():
             self._task.cancel()
@@ -998,6 +1011,7 @@ class PersonReader(_Publisher):
             log.info("console: login %.10s… reading ends: %s", self.login, exc)
         finally:
             # the wipe first: a cancel during the close cannot skip it
+            self.early.stop()
             self._wipe()
             if not ended:
                 self.state = "ended"
@@ -1031,6 +1045,7 @@ class PersonReader(_Publisher):
                     closed.set_result(None)
 
             self._issued.clear()
+            dial = self.early.dialing()
             dialed = time.time()
             try:
                 nc = await self.dial(access, lost)
@@ -1073,7 +1088,7 @@ class PersonReader(_Publisher):
                 backoff = min(backoff * 2, BACKOFF_MAX_SEC)
                 continue
             if old is not None and not old.is_closed:
-                await old.close()
+                await self._retire(old)
             backoff = 1.0
             self.connects += 1
             self.view.count("bus_connect")
@@ -1081,10 +1096,30 @@ class PersonReader(_Publisher):
                 self.state = "reading"
             else:
                 self.state = "waiting: for the login's own record"
-            await self._hold(closed, dialed)
+            await self._hold(closed, dialed, dial)
 
-    async def _hold(self, closed: "asyncio.Future[None]", dialed: float) -> None:
-        """Hold one connection until its renewal or its end. When it renews comes from
+    async def _retire(self, old: Conn) -> None:
+        """Close the connection a renewal replaced, after what is being sent over it, waiting
+        IN_FLIGHT_SEC at most: an early renewal often comes while the person answers, and a
+        right that was taken away must not last."""
+        try:
+            await asyncio.wait_for(self._answering.acquire(), IN_FLIGHT_SEC)
+        except asyncio.TimeoutError:
+            pass
+        else:
+            self._answering.release()
+        await old.close()
+
+    def _answer_homes(self) -> set[str]:
+        """The attested homes of the agents that are this person's or trust them."""
+        return self.view.fleet.answer_homes(self.anchor)
+
+    async def renew_for(self, home: str, since: int) -> bool:
+        """An answer in ``home`` found no right on the connect ``since``: renew once (#1349)."""
+        return self.running and await self.early.renew_for(home, since)
+
+    async def _hold(self, closed: "asyncio.Future[None]", dialed: float, dial: int) -> None:
+        """Hold one connection until its renewal, early or in its time, or its end. When it renews comes from
         this connection's own record (``_renew_after``), awaited up to RECORD_WAIT_SEC;
         without it, every ``renew_sec``."""
         wait = max(0.0, min(self.renew_sec, self.until - dialed))
@@ -1108,14 +1143,20 @@ class PersonReader(_Publisher):
                               f" after {RECORD_WAIT_SEC:.0f} s")
         if self._issued.is_set():
             wait = min(wait, self._renew_after(dialed))
+            self.early.ready(dial)
         # from the connect, as _renew_after counts: a capped credential renews at its exp
         rest = max(0.0, wait - (time.time() - dialed))
+        due: asyncio.Future[Any] = asyncio.ensure_future(self.early.due.wait())
+        waiting: set[asyncio.Future[Any]] = {due, closed}
         try:
-            await asyncio.wait_for(asyncio.shield(closed), rest)
+            done, _ = await asyncio.wait(waiting, timeout=rest, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            due.cancel()
+        if closed in done:
             self.state = "waiting: reconnecting"
             log.info("console: login %.10s…: connection ended; again", self.login)
-        except asyncio.TimeoutError:
-            pass   # the renewal: a fresh token, the same key
+        elif not done:
+            self.early.scheduled()   # the renewal: a fresh token, the same key
 
     def _capped(self) -> bool:
         """The last record's credential ends with its answer right and was cut short of a
@@ -1194,6 +1235,7 @@ class PersonReader(_Publisher):
                     log.warning("console: login %.10s…: an unreadable own record", login)
                 else:
                     self.name, self.anchor, self.credential_exp, self.answer_until, self.credential_iat = record
+                    self.early.issued(record.iat, record.exp)
                     self._record.set()
                     self._issued.set()
                     if self.state.startswith("waiting: no record") or \
@@ -1203,6 +1245,8 @@ class PersonReader(_Publisher):
             if view.fleet.on_delivery(msg.subject, msg.data, msg.reply,
                                       settings.presence_stream, consumer):
                 view.fire()
+                if ".attest." in msg.subject:
+                    self.early.homes_changed()
 
         async def stats(msg: Any) -> None:
             consumer = self._stats.take(msg.reply, conn)
@@ -1284,13 +1328,14 @@ class PersonReader(_Publisher):
         home, or the 10 minutes after the login are over); ``unavailable`` with no live
         connection or no record, a failed publish or flush, or a refusal that cannot be told
         apart. There is no ack: whether the host takes the object is its own word."""
-        nc = self._nc
         anchor = self.anchor or ""
-        if (nc is None or nc.is_closed or anchor == NO_OWNER
-                or not notices.TOKEN_RE.fullmatch(anchor)):
+        if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
             return "unavailable"
         subject = trustsend.subject(self.settings.trust_subject, req, anchor)
         async with self._answering:
+            nc = self._nc   # read here: a renewal may have replaced it while this one waited
+            if nc is None or nc.is_closed:
+                return "unavailable"
             mark = self._denial_seq
             try:
                 await nc.publish(subject, req.envelope)
@@ -1315,14 +1360,26 @@ class PersonReader(_Publisher):
         refusal NATS reports before the flush returns; ``unavailable`` with no live
         connection or no record yet, when the publish or flush fails, when the answer is
         still pending after the flushes, or when a refusal came that cannot be told apart.
-        One answer at a time per login. Only ``sent`` may have reached an agent."""
-        nc = self._nc
+        One answer at a time per login. Only ``sent`` may have reached an agent.
+
+        A refused answer goes out once more when an early renewal brings a newer credential
+        (#1349, ``renew_for``): only then, since NATS delivered nothing of a publish it
+        refused; after any other outcome the first may have arrived."""
+        since = self.early.standing
+        out = await self._answer_once(req, name)
+        if out == "refused" and await self.renew_for(req.home, since):
+            out = await self._answer_once(req, name)
+        return out
+
+    async def _answer_once(self, req: answers.Request, name: str) -> str:
         anchor = self.anchor or ""
-        if (nc is None or nc.is_closed or anchor == NO_OWNER
-                or not notices.TOKEN_RE.fullmatch(anchor)):
+        if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
             return "unavailable"
         subject = f"{self.settings.bus_subject}.ans.{req.home}.{anchor}"
         async with self._answering:
+            nc = self._nc   # read here: a renewal may have replaced it while this one waited
+            if nc is None or nc.is_closed:
+                return "unavailable"
             mark = self._denial_seq
             try:
                 await nc.publish(subject, answers.body(req, name))
