@@ -66,12 +66,32 @@ func TestChatPeopleRecordReadsBothWays(t *testing.T) {
 		Gaps  []ChatGap `json:"gaps"`
 	}
 	data, _ := json.Marshal(ChatPeople{Name: "h", At: 1, Added: 2, Gaps: []ChatGap{},
-		NotOfHome: []ChatOther{{Anchor: "x", Sub: "sub-x"}}, MembersRead: true})
+		NotOfHome: []ChatOther{{Anchor: "x", Sub: "sub-x"}}, Unbound: 5, MembersRead: true})
 	var old olderChatPeople
 	if err := json.Unmarshal(data, &old); err != nil {
 		t.Fatal(err)
 	}
 	if want := (olderChatPeople{Name: "h", At: 1, Added: 2, Gaps: []ChatGap{}}); !reflect.DeepEqual(old, want) {
 		t.Fatalf("an older reader: %+v", old)
+	}
+}
+
+// #1429: the count of accounts in the channel bound to no person is kept, a negative one is
+// refused, and a change of it alone is a new write.
+func TestSetChatPeopleKeepsTheUnboundCount(t *testing.T) {
+	s, c := boundHome(t)
+	if err := s.SetChatPeople(c, "bound", ChatReport{Unbound: -1, MembersRead: true}, 1); !errors.Is(err, ErrBadChatPeople) {
+		t.Fatalf("a negative count: %v", err)
+	}
+	var ats []int64
+	for at, n := range []int{3, 3, 4} {
+		if err := s.SetChatPeople(c, "bound", ChatReport{Unbound: n, MembersRead: true}, int64(100+at)); err != nil {
+			t.Fatal(err)
+		}
+		got, _, _ := s.ChatPeople(c, "bound")
+		ats = append(ats, got.At, int64(got.Unbound))
+	}
+	if want := []int64{100, 3, 100, 3, 102, 4}; !reflect.DeepEqual(ats, want) {
+		t.Fatalf("(at, unbound) %v, want %v", ats, want)
 	}
 }

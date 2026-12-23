@@ -28,7 +28,7 @@ func TestKeeperReportsThePeopleInTheChannelNotOfTheHome(t *testing.T) {
 		oidc("u-nobody"), {UserID: "u2", AuthService: "gitlab", AuthData: "u2"}, oidc("u2"), oidc("u2")}
 	k := f.keeper(caught(bound("a", Active, "")), nil)
 	k.Once(context.Background())
-	want := PeopleReport{Added: 1, Missing: []Gap{}, NotOfHome: []string{"b2", "z9"}, MembersRead: true}
+	want := PeopleReport{Added: 1, Missing: []Gap{}, NotOfHome: []string{"b2", "z9"}, Unbound: 2, MembersRead: true}
 	if len(f.reports) != 1 || !reflect.DeepEqual(f.reports[0], want) {
 		t.Fatalf("reports %+v", f.reports)
 	}
@@ -62,14 +62,15 @@ func TestKeeperComparesTheChannelOnlyOnAFullRead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakes()
 			f.own("z9", "u9")
-			f.members, f.membersErr = []MemberFacts{oidc("u9")}, tc.err
+			f.members, f.membersErr = []MemberFacts{oidc("u9"), oidc("u-nobody")}, tc.err
 			var buf bytes.Buffer
 			k := f.keeper(caught(bound("a", Active, "")), &buf)
 			rep, err := k.reportOf(t, tc.answer)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := (compared{rep.MembersRead, rep.NotOfHome, f.membersAsk}); !reflect.DeepEqual(got, compared{asks: tc.asks}) {
+			got := compared{read: rep.MembersRead, notOfHome: rep.NotOfHome, asks: f.membersAsk, unbound: rep.Unbound}
+			if !reflect.DeepEqual(got, compared{asks: tc.asks}) {
 				t.Fatalf("%+v", got)
 			}
 			if tc.err != nil && !strings.Contains(buf.String(), "members of the home's channel are not read") {
@@ -101,17 +102,41 @@ func TestKeeperBoundsThePeopleNotOfTheHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := compared{read: rep.MembersRead, notOfHome: rep.NotOfHome[:1], asks: len(rep.NotOfHome)}
-	if want := (compared{true, []string{"zuaa"}, MaxNotOfHome}); !reflect.DeepEqual(got, want) {
+	if want := (compared{read: true, notOfHome: []string{"zuaa"}, asks: MaxNotOfHome}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v", got)
 	}
 }
 
 // compared is what a test reads of a comparison: whether it was made, the first or all people
-// not of the home, and a count.
+// not of the home, a count, and how many accounts are bound to no one.
 type compared struct {
 	read      bool
 	notOfHome []string
 	asks      int
+	unbound   int
+}
+
+// A person whose identity was removed (the login service's identity record deleted, so no
+// account is bound to them any more) does not vanish from the report: their account in the
+// channel counts as unbound, and the report changes (#1429).
+func TestKeeperCountsTheAccountOfARemovedIdentityAsUnbound(t *testing.T) {
+	f := newFakes()
+	f.people = []string{"a1"}
+	f.own("z9", "u9")
+	f.members = []MemberFacts{oidc("u9")}
+	k := f.keeper(caught(bound("a", Active, "")), nil)
+	k.Once(context.Background())
+	delete(f.bound, "u9") // the identity record is gone: Accounts.Bound answers ""
+	k.aligned = nil
+	k.Once(context.Background())
+	var got []compared
+	for _, r := range f.reports {
+		got = append(got, compared{read: r.MembersRead, notOfHome: r.NotOfHome, unbound: r.Unbound})
+	}
+	want := []compared{{read: true, notOfHome: []string{"z9"}}, {read: true, unbound: 1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("reports %+v", got)
+	}
 }
 
 // addedNone fails when one of the accounts was added to a channel.

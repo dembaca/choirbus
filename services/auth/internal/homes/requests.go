@@ -53,18 +53,21 @@ type ChatIDRequest struct {
 }
 
 // PeopleReport is how many people the bridge added or found in the channel, and who is missing.
-// NotOfHome are the anchors of the people in the channel who are not of the home, MembersRead
-// whether the bridge read the channel's members and compared them (#1429, RT-6.61 step 7); a
+// NotOfHome are the anchors of the people in the channel who are not of the home, Unbound how many
+// accounts in it are bound to no person, MembersRead whether the bridge read the channel's members
+// and compared them (#1429, RT-6.61 step 7); a
 // bridge of an older release sends neither, and a login service of an older release ignores them.
 type PeopleReport struct {
 	Added       int                 `json:"added"`
 	Missing     []directory.ChatGap `json:"missing"`
 	NotOfHome   []string            `json:"not_of_home,omitempty"`
+	Unbound     int                 `json:"unbound,omitempty"`
 	MembersRead bool                `json:"members_read,omitempty"`
 }
 
 func (p PeopleReport) chatReport() directory.ChatReport {
-	return directory.ChatReport{Added: p.Added, Gaps: p.Missing, NotOfHome: p.NotOfHome, MembersRead: p.MembersRead}
+	return directory.ChatReport{Added: p.Added, Gaps: p.Missing, NotOfHome: p.NotOfHome, Unbound: p.Unbound,
+		MembersRead: p.MembersRead}
 }
 
 // Answer is a request's answer when it is not Members: {"v":1,"ok":true} or

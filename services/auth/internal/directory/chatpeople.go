@@ -53,8 +53,10 @@ type ChatOther struct {
 
 // ChatPeople is the bridge's last report on a home's channel: At when the login service took
 // it (Unix seconds), Added how many people the bridge added or found in it, Gaps who is not in.
-// NotOfHome are the people in the channel who are not of the home, and MembersRead says the
-// bridge read the channel's members and compared them (ADR-043 point 10, RT-6.61 step 7):
+// NotOfHome are the people in the channel who are not of the home (at most MaxChatNotOfHome:
+// exactly that many means that many or more), Unbound how many accounts in it are bound to no
+// person (no bus identity, bots not counted), and MembersRead says the bridge read the channel's
+// members and compared them (ADR-043 point 10, RT-6.61 step 7):
 // without it NotOfHome says nothing, as in a report of a bridge of an older release. A login
 // service of an older release reads the key and ignores both.
 type ChatPeople struct {
@@ -63,6 +65,7 @@ type ChatPeople struct {
 	Added       int         `json:"added"`
 	Gaps        []ChatGap   `json:"gaps"`
 	NotOfHome   []ChatOther `json:"not_of_home,omitempty"`
+	Unbound     int         `json:"unbound,omitempty"`
 	MembersRead bool        `json:"members_read,omitempty"`
 }
 
@@ -72,11 +75,13 @@ func (c *ChatPeople) ownKey(key string) bool { return c.Name != "" && chatPeople
 var ErrBadChatPeople = errors.New("directory: not a valid people report")
 
 // ChatReport is what the bridge reports: Added people are in the channel, Gaps are not;
-// NotOfHome are anchors in the channel not of the home, compared when MembersRead.
+// NotOfHome are anchors in the channel not of the home and Unbound the accounts in it bound to
+// no person, compared when MembersRead.
 type ChatReport struct {
 	Added       int
 	Gaps        []ChatGap
 	NotOfHome   []string
+	Unbound     int
 	MembersRead bool
 }
 
@@ -102,11 +107,11 @@ func (s *Store) SetChatPeople(ctx context.Context, name string, rep ChatReport, 
 		return err
 	}
 	return s.writeChatPeople(ctx, ChatPeople{Name: name, At: now, Added: rep.Added, Gaps: resolved,
-		NotOfHome: others, MembersRead: rep.MembersRead})
+		NotOfHome: others, Unbound: rep.Unbound, MembersRead: rep.MembersRead})
 }
 
 func (r ChatReport) inBounds() bool {
-	return r.Added >= 0 && len(r.Gaps) <= MaxChatGaps && len(r.NotOfHome) <= MaxChatNotOfHome
+	return r.Added >= 0 && r.Unbound >= 0 && len(r.Gaps) <= MaxChatGaps && len(r.NotOfHome) <= MaxChatNotOfHome
 }
 
 // writeChatPeople stores the report unless it equals the one held but for its time.
@@ -123,7 +128,7 @@ func (s *Store) writeChatPeople(ctx context.Context, out ChatPeople) error {
 }
 
 func (c ChatPeople) sameAs(o ChatPeople) bool {
-	return c.Added == o.Added && c.MembersRead == o.MembersRead &&
+	return c.Added == o.Added && c.MembersRead == o.MembersRead && c.Unbound == o.Unbound &&
 		slices.Equal(c.Gaps, o.Gaps) && slices.Equal(c.NotOfHome, o.NotOfHome)
 }
 

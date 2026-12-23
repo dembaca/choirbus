@@ -9310,7 +9310,9 @@ narrower than `view-users` reads a group's members.
     by hand. The bridge's report on who is in the channel (`chatpeople.<home>`, #1192) names them, since 0.132.0
     (#1429): after a full read of the home's people (no `groups_unread`, not empty) the bridge reads the
     channel's members with the admin token and reports those bound to a person who is not of the home as
-    `not_of_home`, with `members_read`; a failed read or one past its bound says not read, never nobody. It
+    `not_of_home` (at most 100: exactly 100 means 100 or more), counts the accounts bound to no person, no
+    bus identity, as `unbound` (bots not counted; a removed identity lands there), with `members_read`; a
+    failed read or one past its bound says not read, never nobody. It
     says *not of the home*, not *left*, since in a channel given by `chat-id` someone may never have belonged
     ([RT-6.50](06-runtime-view.md#650-a-persons-own-homes) step 12). The console's part, showing them with the
     home's Keycloak groups card, is still to come. Removing the bridge's own group additions is a later decision of its

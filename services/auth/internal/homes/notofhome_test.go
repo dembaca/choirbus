@@ -18,8 +18,8 @@ func TestChatIDTakesThePeopleNotOfTheHome(t *testing.T) {
 		want       directory.ChatReport
 	}{
 		{"new bridge", `{"v":1,"id":"abcdefghijklmnopqrstuvwxyz","people":{"added":1,"missing":[],` +
-			`"not_of_home":["carol"],"members_read":true}}`,
-			directory.ChatReport{Added: 1, Gaps: []directory.ChatGap{}, NotOfHome: []string{"carol"}, MembersRead: true}},
+			`"not_of_home":["carol"],"unbound":2,"members_read":true}}`,
+			directory.ChatReport{Added: 1, Gaps: []directory.ChatGap{}, NotOfHome: []string{"carol"}, Unbound: 2, MembersRead: true}},
 		{"older bridge", `{"v":1,"id":"abcdefghijklmnopqrstuvwxyz","people":{"added":1,"missing":[]}}`,
 			directory.ChatReport{Added: 1, Gaps: []directory.ChatGap{}}},
 	} {
