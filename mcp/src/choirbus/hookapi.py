@@ -258,6 +258,20 @@ NEEDS_BOT = ("a DM or a Mattermost post's channel needs a Mattermost bot, and no
              "thread there")
 NO_NAME = ("no Mattermost bot in this session and its NATS bus is not up yet, so it has no NATS "
            "name to answer for (plan B piece 14c-2b, RT-6.17): try again in a moment")
+# A 503's reason while the gate is closed (RT-6.48 step 11, #1469); the settings' reason follows.
+GATED = "this session stays off the bus and session_start cannot help; tell your human: "
+
+
+def _no_bot_reason(client: ChatPort | None) -> str:
+    """Why a session is not served: with a client, its NATS bus is not up (no name yet; every
+    session runs without a bot, ADR-032); without one, the closed gate's reason as `/v1/login`'s
+    start report says it (sanitised: one line, long runs redacted), else ''."""
+    if client is not None:
+        return NO_NAME
+    from . import hostsettings
+
+    why = hostsettings.gate()
+    return GATED + startstage.sanitise(why) if why else ""
 
 
 def served(client: ChatPort) -> bool:
@@ -694,9 +708,8 @@ class HookAPI:
             # with the 503, so a session without a bot (plan B) does not lose the
             # approval (review of #230).
             answer: dict[str, Any] = {"error": "no bus session"}
-            if client is not None:
-                # Every session runs without a bot (ADR-032): the NATS bus is not up (no name yet).
-                answer["no_bot"] = NO_NAME
+            if why := _no_bot_reason(client):
+                answer["no_bot"] = why
             if route is turn_end:
                 if line := login_line():
                     answer["login"] = line
