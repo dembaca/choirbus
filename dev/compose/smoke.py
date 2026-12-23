@@ -1594,8 +1594,10 @@ async def row17() -> None:
     row = "17"
     say("\n== 17. a session without access to its home (RT-6.10 step 8)")
     home, person = f"grant-{int(time.time())}", WALK_PERSON
-    r = dir_cmd("create", home)
-    if not check(row, r.returncode == 0, f"alice makes the private home ~{home} (authd dir create)",
+    # with alice as its owner, as ~web-app has her: only an owner keeps a home's members
+    owner = json.loads(dir_cmd("show", HOME_CH, "--json").stdout or "{}").get("owner", "")
+    r = dir_cmd("create", home, "--owner", owner)
+    if not check(row, bool(owner) and r.returncode == 0, f"alice makes her private home ~{home} (authd dir create)",
                  (r.returncode, r.stderr[-400:])):
         return
     try:
