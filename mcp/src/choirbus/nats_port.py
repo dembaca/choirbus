@@ -2015,7 +2015,11 @@ class NatsPort:
         if bus is None or wait is None:
             return
         got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC)
-        if got is not None and self._s.home not in got and not await wait(HOME_GRANT_WAIT_SEC):
+        if got is None:  # said now: _directory_id would wait as long again (a refused login)
+            raise _RecordLate(f"the channel record of the login service for ~{self._s.home} has not come")
+        if self._s.home in got:
+            return
+        if not await wait(HOME_GRANT_WAIT_SEC):
             raise _RecordLate(f"the login service's word on ~{self._s.home} has not come")
 
     async def _read_ids(self, shut: frozenset[str] = frozenset()) -> dict[str, str]:

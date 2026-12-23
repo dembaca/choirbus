@@ -3152,9 +3152,8 @@ class NatsBus:
         DRAIN_SEC. Without the send lock, since a handler may send. The drains still under way are
         returned: they are cancelled only once the connection is closed, as a cancelled flush
         ends its read loop."""
-        nc = self._nc
-        subs = getattr(nc, "_subs", None)
-        if nc is None or not self._connected or not isinstance(subs, dict) or not subs:
+        subs = getattr(self._nc, "_subs", None) if self._connected else None
+        if not isinstance(subs, dict) or not subs:
             return []
 
         async def drain(sub: Any) -> None:
@@ -3585,7 +3584,9 @@ class NatsBus:
             except asyncio.TimeoutError:
                 pass
             self._ask_now.clear()
-            if self._stopping or not self.connected or self.ask_source is None or self._home_away():
+            if self._stopping or not self.connected or self.ask_source is None:
+                continue
+            if self._home_away():
                 continue  # the asks are the home's: no record of them while it is not granted
             try:
                 await self.publish_asks()
@@ -4658,7 +4659,9 @@ class NatsBus:
         a home in neither is not granted. An expired home state record changes no verdict: the
         next credential's records do."""
         home, record = self._s.home, self._chan_record
-        if not home or record is None or not self._synced:
+        if not home or not self._synced:
+            return
+        if record is None:
             return
         judged = (record[0], self._home_state[0] if self._home_state else 0)
         if judged == self._home_judged:

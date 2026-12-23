@@ -19,7 +19,7 @@ from test_planb_piece5b import Bridge
 from test_planb_piece12 import GUEST_ID, IDS, LOBBY_ID, _history, rig  # noqa: F401 — the rig with a guest and the lobby
 
 from choirbus import (askroute, asks, channel, compose, follow, gate, homeaccess, homes, hookapi, identity, lease,
-                      mandate, natsbus, ownpost, remind, server, session_file, startstage, stats)
+                      mandate, nats_port, natsbus, ownpost, remind, server, session_file, startstage, stats)
 from choirbus.events import PostEvent
 from choirbus.mmjson import post_of
 from choirbus.model import Refused, RosterEntry
@@ -39,9 +39,9 @@ def _directory(bus: Any, seq: int, channels: dict[str, str], pending: int = 0) -
     return FakeMsg(f"presence.directory.{bus.name}.v1", _reply(bus, seq, pending), json.dumps(body).encode())
 
 
-def _states(bus: Any, seq: int, homes_: list[dict[str, Any]], pending: int = 0, exp: int = 2 ** 40) -> Any:
+def _states(bus: Any, seq: int, homes_: list[dict[str, Any]], exp: int = 2 ** 40) -> Any:
     body = {"v": 1, "agent": bus.name, "homes": homes_, "iat": 1, "exp": exp}
-    return FakeMsg(f"presence.homestate.{bus.name}.v1", _reply(bus, seq, pending), json.dumps(body).encode())
+    return FakeMsg(f"presence.homestate.{bus.name}.v1", _reply(bus, seq, 0), json.dumps(body).encode())
 
 
 def _reply(bus: Any, seq: int, pending: int) -> str:
@@ -135,6 +135,21 @@ async def test_a_record_that_has_not_come_is_still_late_and_never_a_missing_home
         with pytest.raises(_RecordLate) as got:
             await port.resolve()
         assert not _final(got.value) and port.home_away() == ""
+
+
+async def test_a_record_that_has_not_come_is_waited_for_once() -> None:
+    """RT-6.48 step 20: a refused login looks like a late record, and the person is told once the
+    start gave up the first time: after one wait for it, not two."""
+    waits: list[float] = []
+
+    class Refused(SmallBus):
+        async def wait_channel_ids(self, timeout: float) -> dict[str, str] | None:
+            waits.append(timeout)
+            return None
+
+    with pytest.raises(_RecordLate, match="the channel record of the login service for ~home has not come"):
+        await _small_port(Refused(None)).resolve()
+    assert waits == [nats_port.CHANNEL_RECORD_WAIT_SEC]
 
 
 async def test_a_missing_home_is_left_out_and_named_and_the_lobby_stays() -> None:
@@ -431,6 +446,11 @@ async def test_a_start_without_the_home_is_on_the_bus_and_the_home_comes_by_itse
     again = json.loads(await server.reply_in_thread(root["id"], "and again"))
     assert again["id"].startswith("n1:lobby:")
     await w.renew(*ALL3)
+    await _the_home_came(w)
+
+
+async def _the_home_came(w: World) -> None:
+    port = w.port
     (event,) = await w.events()
     assert event["granted"] == "true" and "~home is there now" in event["post"]["message"]
     assert port.home_id == WORK and startstage.current() == [] and port.home_away() == ""
