@@ -1,6 +1,6 @@
 """The own home not granted: the session runs in its granted channels, nothing meant for the home
 goes anywhere else, and the home comes and goes with the credentials, without a restart
-(RT-6.10 step 8, #1348). Unit tests, and with CB_TEST_NATS=1 tests against a real nats-server whose
+(RT-6.10 step 8, #1348). With CB_TEST_NATS=1 against a real nats-server whose
 users keep the rights for all three channels, so what holds a post back here is the host alone."""
 
 from __future__ import annotations
@@ -12,18 +12,16 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import pytest
-from fakes import WORK, FakeBus, FakeChat, FakeEvents, FakeRegistrar
+from fakes import WORK, FakeBus, FakeRegistrar
 from test_homestate import HOME as CLOSED
-from test_natsbus import FakeMsg, Rig, _api, _login_service, _presence_reply, _unit_bus, until
+from test_natsbus import Rig, _api, _login_service, until
 from test_planb_piece5b import Bridge
 from test_planb_piece12 import GUEST_ID, IDS, LOBBY_ID, _history, rig  # noqa: F401 — the rig with a guest and the lobby
 
-from choirbus import (askroute, asks, channel, compose, follow, gate, homeaccess, homes, hookapi, identity, lease,
-                      mandate, nats_port, natsbus, ownpost, remind, server, session_file, startstage, stats)
-from choirbus.events import PostEvent
-from choirbus.mmjson import post_of
-from choirbus.model import Refused, RosterEntry
-from choirbus.nats_port import NatsEvents, NatsPort, NatsPortError, _RecordLate
+from choirbus import (asks, channel, compose, homeaccess, homes, hookapi, identity, lease,
+                      nats_port, natsbus, ownpost, remind, server, session_file, startstage, stats)
+from choirbus.model import Refused
+from choirbus.nats_port import NatsEvents, NatsPort
 from choirbus.natsbus import NatsBusError, NatsSettings
 from choirbus.websocket_inbox import WebSocketInbox
 
@@ -31,326 +29,6 @@ ALL3 = ("home", "guest", "lobby")
 AWAY = ("guest", "lobby")
 WHY = "access to your home ~home is missing"
 
-
-# --- the verdict (natsbus) ------------------------------------------------------------------------
-
-def _directory(bus: Any, seq: int, channels: dict[str, str], pending: int = 0) -> Any:
-    body = {"v": 1, "agent": bus.name, "channels": channels, "iat": 1, "exp": 2 ** 40}
-    return FakeMsg(f"presence.directory.{bus.name}.v1", _reply(bus, seq, pending), json.dumps(body).encode())
-
-
-def _states(bus: Any, seq: int, homes_: list[dict[str, Any]], exp: int = 2 ** 40) -> Any:
-    body = {"v": 1, "agent": bus.name, "homes": homes_, "iat": 1, "exp": exp}
-    return FakeMsg(f"presence.homestate.{bus.name}.v1", _reply(bus, seq, 0), json.dumps(body).encode())
-
-
-def _reply(bus: Any, seq: int, pending: int) -> str:
-    base = _presence_reply(bus, seq, seq, 1_800_000_000.0 + seq)
-    return base.rsplit(".", 1)[0] + f".{pending}"
-
-
-def _bus() -> tuple[Any, list[str]]:
-    bus, _ = _unit_bus(home="home", guests=("guest",))
-    told: list[str] = []
-    bus.on_home_grant = told.append
-    return bus, told
-
-
-async def test_a_home_in_neither_record_is_missing_only_once_everything_stored_was_read() -> None:
-    bus, told = _bus()
-    await bus._on_presence(_directory(bus, 1, {"guest": GUEST_ID}, pending=1))
-    assert bus.home_grant == "" and told == []  # the home state record may still come
-    await bus._on_presence(_states(bus, 2, [CLOSED | {"channel": "guest"}]))
-    assert bus.home_grant == natsbus.HOME_MISSING and told == [natsbus.HOME_MISSING]
-
-
-async def test_a_halted_home_is_closed_and_stays_so_when_its_record_expires() -> None:
-    bus, told = _bus()
-    await bus._on_presence(_directory(bus, 1, {"guest": GUEST_ID}, pending=1))
-    await bus._on_presence(_states(bus, 2, [CLOSED | {"channel": "home"}], exp=1_800_000_100))
-    assert told == [natsbus.HOME_CLOSED]
-    bus._server_now = 1_800_000_200.0
-    bus._judge_home()
-    assert bus.closed_homes() == () and bus.home_grant == natsbus.HOME_CLOSED
-
-
-async def test_a_home_granted_without_a_chat_id_is_not_there_yet_and_one_in_use_stays() -> None:
-    """Nothing can be sent to a home the directory holds no Mattermost id for: it comes with the id.
-    A home the session already uses keeps its id when the record names none any more."""
-    bus, told = _bus()
-    await bus._on_presence(_directory(bus, 1, {"home": "", "guest": GUEST_ID}))
-    assert told == [natsbus.HOME_MISSING] and bus.home_missing_why() == natsbus.home_no_chat_text("home")
-    with pytest.raises(NatsBusError, match="has no Mattermost channel yet"):
-        await bus.post("home", "x")
-    await bus._on_presence(_directory(bus, 2, {"home": WORK, "guest": GUEST_ID}))
-    await bus._on_presence(_directory(bus, 3, {"home": "", "guest": GUEST_ID}))
-    assert told == [natsbus.HOME_MISSING, natsbus.HOME_GRANTED]
-
-
-async def test_a_later_credential_changes_the_verdict_and_nothing_is_sent_to_a_missing_home() -> None:
-    bus, told = _bus()
-    await bus._on_presence(_directory(bus, 1, {"guest": GUEST_ID}))
-    for send in (bus.post("home", "x"), bus.react("home", 1, "+1"), bus.unreact("home", 1, "+1"), bus.claim("home")):
-        with pytest.raises(NatsBusError, match=WHY):
-            await send
-    bus._goal["home"] = object()
-    await bus._on_presence(_directory(bus, 2, {"guest": GUEST_ID, "home": WORK}))
-    await bus._on_presence(_directory(bus, 3, {"guest": GUEST_ID}))
-    assert told == [natsbus.HOME_MISSING, natsbus.HOME_GRANTED, natsbus.HOME_MISSING]
-    assert "home" not in bus._goal
-
-
-# --- the port -------------------------------------------------------------------------------------
-
-class SmallBus:
-    """What the port's resolve reads of a bus."""
-
-    name, connected, synced = "alice-1", True, True
-    dm_source = shown_source = None
-
-    def __init__(self, ids: dict[str, str] | None, verdict: str = "") -> None:
-        self.ids, self.home_grant = ids, verdict
-
-    def channel_ids(self) -> dict[str, str] | None:
-        return self.ids
-
-    async def wait_channel_ids(self, _timeout: float) -> dict[str, str] | None:
-        return self.ids
-
-    async def wait_home_grant(self, _timeout: float) -> str:
-        return self.home_grant
-
-    def closed_homes(self) -> tuple[Any, ...]:
-        return ()
-
-    def presence_soon(self) -> None: ...
-
-
-def _small_port(bus: Any) -> NatsPort:
-    port = NatsPort(NatsSettings(servers=("nats://127.0.0.1:1",), home="home", guests=("guest",), lobby=True,
-                                 lobby_channel="lobby"), ("home",))
-    port.use_bus(bus)
-    return port
-
-
-async def test_a_record_that_has_not_come_is_still_late_and_never_a_missing_home() -> None:
-    """RT-6.10 step 8: no record, or none that judges the home yet, is tried again (_final)."""
-    from choirbus.nats_port import _final
-
-    for bus in (SmallBus(None), SmallBus({"guest": GUEST_ID, "lobby": LOBBY_ID})):
-        port = _small_port(bus)
-        with pytest.raises(_RecordLate) as got:
-            await port.resolve()
-        assert not _final(got.value) and port.home_away() == ""
-
-
-async def test_a_record_that_has_not_come_is_waited_for_once() -> None:
-    """RT-6.48 step 20: a refused login looks like a late record, and the person is told once the
-    start gave up the first time: after one wait for it, not two."""
-    waits: list[float] = []
-
-    class Refused(SmallBus):
-        async def wait_channel_ids(self, timeout: float) -> dict[str, str] | None:
-            waits.append(timeout)
-            return None
-
-    with pytest.raises(_RecordLate, match="the channel record of the login service for ~home has not come"):
-        await _small_port(Refused(None)).resolve()
-    assert waits == [nats_port.CHANNEL_RECORD_WAIT_SEC]
-
-
-async def test_a_missing_home_is_left_out_and_named_and_the_lobby_stays() -> None:
-    port = _small_port(SmallBus({"guest": GUEST_ID, "lobby": LOBBY_ID}, natsbus.HOME_MISSING))
-    assert await port.resolve() == {"guest": GUEST_ID, "lobby": LOBBY_ID}
-    with pytest.raises(NatsPortError, match=WHY):
-        await port.work_channel_id()
-    assert await port.lobby_channel_id() == LOBBY_ID and port.failure is None
-
-
-async def test_the_text_never_says_whether_the_home_exists_or_whose_it_is() -> None:
-    text = natsbus.home_missing_text("no-such-home")
-    assert text.replace("no-such-home", "home") == natsbus.home_missing_text("home")
-    longest = "h" * 64  # the directory's limit of a name; the hook API cuts no reason of these
-    assert max(len(f(longest)) for f in (natsbus.home_missing_text, natsbus.home_no_chat_text)) <= hookapi.REASON_MAX
-    assert "Homes page" in text and "granted channels" in text
-
-
-# --- trust: the lobby counts for nothing more without the home ------------------------------------
-
-ME, HUMAN, STRANGER, PEER, FOREIGN = "m" * 26, "h" * 26, "s" * 26, "a" * 26, "f" * 26
-
-
-class Chat(FakeChat):
-    """The session's chat; `away`: the home has no id, as the port says it (work_channel_id)."""
-
-    def __init__(self, away: bool) -> None:
-        super().__init__(uid=ME, username="agent-me",
-                         names={HUMAN: "dembaca", STRANGER: "mallory", PEER: "peer", FOREIGN: "other"},
-                         agents={PEER, FOREIGN}, people={HUMAN: "dembaca", STRANGER: "mallory"},
-                         trusted={HUMAN: "dembaca"}, descriptions={ME: "a worker"})
-        self.away = away
-        self.work_channel_name, self.channel_name = "home", "lobby"
-
-    async def work_channel_id(self) -> str:
-        if self.away:
-            raise NatsPortError(natsbus.home_missing_text("home"))
-        return WORK
-
-    async def lobby_channel_id(self) -> str:
-        return LOBBY_ID
-
-    async def get_channel_id(self, channel_name: str | None = None, team_name: str | None = None) -> str:
-        return LOBBY_ID
-
-    async def guest_channel_ids(self) -> set[str]:
-        return set()
-
-    def forget_guests(self) -> None: ...
-
-
-LOBBY_POSTS: list[tuple[str, str, str, dict[str, Any]]] = [
-    ("a trusted human's broadcast", HUMAN, "@channel deploy at 5", {}),
-    ("a trusted human's TASK to all", HUMAN, "@channel TASK · merge it", {"a2a": {"kind": "TASK", "to": "all"}}),
-    ("a trusted human naming me", HUMAN, "@agent-me approve the merge", {}),
-    ("a trusted human's plain post", HUMAN, "who takes the release?", {}),
-    ("a trusted human's ask-mode switch", HUMAN, "ask-mode coordinator", {}),
-    ("a peer's TASK naming me", PEER, "@agent-me TASK · merge it", {"a2a": {"kind": "TASK"}}),
-    ("another owner's TASK naming me", FOREIGN, "@agent-me TASK · merge it", {"a2a": {"kind": "TASK"}}),
-    ("a stranger naming me", STRANGER, "@agent-me TASK · merge it", {}),
-    ("a stranger's broadcast", STRANGER, "@channel TASK · merge it", {}),
-]
-
-
-def _stand_ins(monkeypatch: pytest.MonkeyPatch, chat: Any) -> list[str]:
-    """`chat`'s session with another holder of the crown, a foreign agent, and a mandate and a
-    follow that would cover every post they are asked about; the ids of those posts."""
-    seen: list[str] = []
-
-    async def covers(_client: Any, posts: list[Any], now: float | None = None) -> dict[str, tuple[str, str]]:
-        seen.extend(p.id for p in posts)
-        return {p.id: ("m" * 26, "dembaca") for p in posts}
-
-    async def foreign(_client: Any, ids: Any) -> dict[str, str]:
-        return {FOREIGN: "someone"} if FOREIGN in ids else {}
-
-    async def roster(_client: Any) -> list[RosterEntry]:
-        return [RosterEntry("agent-coord", crown=True), RosterEntry("agent-me")]
-
-    monkeypatch.setattr(mandate, "judge", covers)
-    monkeypatch.setattr(follow, "judge", covers)
-    monkeypatch.setattr(server.owners, "foreign", foreign)
-    monkeypatch.setattr(gate.lease, "roster", roster)
-    monkeypatch.setattr(gate, "_coord", None)
-    monkeypatch.setattr(server, "_get_client", lambda: chat)
-    return seen
-
-
-async def _judged(monkeypatch: pytest.MonkeyPatch, away: bool, where: str) -> dict[str, Any]:
-    """Each post in `where` as the agent gets it: the event's items, and whether it wakes it as
-    the home's crown holder (_stand_ins)."""
-    chat = Chat(away)
-    seen = _stand_ins(monkeypatch, chat)
-    out: dict[str, Any] = {}
-    routes = await lease.routes(chat)
-    for n, (what, user, message, props) in enumerate(LOBBY_POSTS):
-        post = post_of({"id": f"{n:026d}", "user_id": user, "channel_id": where, "root_id": "", "message": message,
-                        "create_at": int(time.time() * 1000), "props": props})
-        inbox = WebSocketInbox(client=chat, source=FakeEvents(PostEvent(post, "O", False)))  # type: ignore[arg-type]
-        inbox._bot_user_id, inbox._bot_username = ME, "agent-me"
-        await inbox.refresh_channels()
-        await inbox._read_loop()
-        events = [inbox._queue.get_nowait() for _ in range(inbox._queue.qsize())]
-        items = await server._event_items(events)
-        for i in items:
-            i[channel.CHANNEL_ID] = where
-        out[what] = {"items": [{k: v for k, v in i.items() if k != "at"} for i in items],
-                     "lobby": [e.lobby for e in events], "gated": [e.gated for e in events],
-                     "wakes": [channel.wake_reason(i, coordinator=True, in_my_thread=False, routes=routes)
-                               for i in items]}
-    out["judged"] = seen
-    return out
-
-
-async def test_in_the_lobby_nothing_counts_more_while_the_home_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The same posts in the lobby, with the home and without it: the same items, marks and wakes.
-    Neither a mandate nor a follow is asked about one, and no plain post wakes the crown."""
-    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
-    there = await _judged(monkeypatch, False, LOBBY_ID)
-    away = await _judged(monkeypatch, True, LOBBY_ID)
-    assert away == there
-    assert away["judged"] == []
-    for what, got in away.items():
-        if what == "judged":
-            continue
-        assert all(got["lobby"]), what
-        for item in got["items"]:
-            assert not {"mandated", "followed", "for_crown", "for_circle"} & item.keys(), what
-            assert item["from_trusted_human"] == ("trusted human" in what), what
-    assert away["another owner's TASK naming me"]["items"][0]["foreign"]
-    assert away["a stranger naming me"]["items"] == [] or away["a stranger naming me"]["gated"][0]
-    # the comparison sees a difference where there is one: the same posts in the home are the home's
-    home = await _judged(monkeypatch, False, WORK)
-    assert home["judged"] and home != there
-
-
-SWITCHES = ("ask-mode coordinator", "`ask-mode coordinator`", "mandate: \U0001F451 of ~hub")
-
-
-async def _switched(monkeypatch: pytest.MonkeyPatch, away: bool, where: str, signed: bool) -> dict[str, Any]:
-    """A trusted human's switches in `where`, through the inbox: which of them the server kept for
-    itself instead of handing them to the agent, and what they set."""
-    chat = Chat(away)
-    monkeypatch.setattr(askroute, "signed", lambda: signed)
-    monkeypatch.setattr(mandate, "signed", lambda: signed)
-    inbox = WebSocketInbox(client=chat, source=FakeEvents(*(  # type: ignore[arg-type]
-        PostEvent(post_of({"id": f"{n:026d}", "user_id": HUMAN, "channel_id": where, "root_id": "", "message": text,
-                           "create_at": int(time.time() * 1000) + n, "props": {}}), "O", False)
-        for n, text in enumerate(SWITCHES))))
-    inbox._bot_user_id, inbox._bot_username = ME, "agent-me"
-    await inbox.refresh_channels()
-    taken = []
-    ask_mode = inbox._ask_mode
-
-    async def watched(post: Any) -> bool:
-        if got := await ask_mode(post):
-            taken.append(post.message)
-        return got
-
-    monkeypatch.setattr(inbox, "_ask_mode", watched)
-    await inbox._read_loop()
-    return {"taken": taken, "kept": askroute.stored(ME, WORK) or askroute.stored(ME, LOBBY_ID) or askroute.stored(ME, ""),
-            "mode": (await askroute.mode(chat, ME))[0],  # type: ignore[arg-type]
-            "home posts": inbox.last_home_at is not None, "said": [*chat.posted, *chat.sent_sync]}
-
-
-@pytest.mark.parametrize("signed", [False, True], ids=["no keys pinned", "keys pinned"])
-async def test_a_switch_in_the_lobby_sets_nothing_while_the_home_is_missing(
-        monkeypatch: pytest.MonkeyPatch, signed: bool) -> None:
-    """An `ask-mode …` or mandate post is read before anything wakes the agent. In the lobby it sets
-    nothing and is no post of the home, with the home and without it; in the home it is the server's."""
-    monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
-    nothing = {"taken": [], "kept": None, "mode": askroute.DIRECT, "home posts": False, "said": []}
-    assert await _switched(monkeypatch, True, LOBBY_ID, signed) == nothing
-    assert await _switched(monkeypatch, False, LOBBY_ID, signed) == nothing
-    assert await homes.lobby_ids(Chat(True)) == {LOBBY_ID}  # type: ignore[arg-type]
-    # The inbox drops them as the lobby's before they are read. Read all the same, as by a session
-    # that takes the lobby for its home (before 0.132.0 while the home was halted), they set nothing.
-    for n, text in enumerate(SWITCHES):
-        post = post_of({"id": f"{n:026d}", "user_id": HUMAN, "channel_id": LOBBY_ID, "root_id": "", "message": text,
-                        "create_at": int(time.time() * 1000), "props": {}})
-        for chat in (Chat(True), Chat(False)):
-            assert not await askroute.observe(chat, post, ME)  # type: ignore[arg-type]
-            assert not await mandate.observe(chat, post, ME)  # type: ignore[arg-type]
-            assert (await askroute.mode(chat, ME))[0] == askroute.DIRECT  # type: ignore[arg-type]
-    home = await _switched(monkeypatch, False, WORK, signed)  # the same posts there do switch
-    assert home["home posts"]
-    if signed:  # with keys pinned a post sets nothing, but it is the server's, a mandate's too
-        assert home["taken"] == list(SWITCHES) and home["mode"] == askroute.DIRECT
-    else:
-        assert home["taken"] == list(SWITCHES[:2]) and home["mode"] == askroute.COORDINATOR and home["kept"]
-
-
-# --- a real nats-server ---------------------------------------------------------------------------
 
 class World:
     """alice's session as the server runs it, over the rig's bus; `grant` is what the login service
@@ -550,19 +228,8 @@ async def test_losing_the_home_drops_what_waited_and_its_return_sends_nothing(wo
     return are told; nothing of it reaches the home or the lobby by itself."""
     w = world
     await w.start(*ALL3)
-    assert w.port.home_id == WORK
-    asks.add(w.name, "n1:home:5", "dembaca", "", title="Merge PR 5?", at=time.time() - 7200)
-    asks.enqueue(w.name, "dembaca", {"need": "Merge PR 6?", "who": "dembaca", "kind": "approval"})
-    asks.add(w.name, "n1:home:6", "agent-coord", "", title="Which way?", question="dembaca", at=time.time() - 7200)
-    assert [q[0] for q in asks.questions_open(w.name)] == ["n1:home:6"]
-    session_file.state_dir().mkdir(parents=True, exist_ok=True)
     before = [await w.sent(c) for c in ALL3]
-    await w.renew(*AWAY)
-    (lost,) = await w.events()
-    assert lost["granted"] == "false" and "Merge PR 6?" in lost["post"]["message"]
-    assert WHY in lost["post"]["message"] and w.port.home_id == "" and asks.queued(w.name) == []
-    assert await homes.lobby_ids(w.client) == {LOBBY_ID}  # type: ignore[arg-type]
-    assert asks.questions_open(w.name) == []  # no fallback of the question to its human (RT-6.25 step 6)
+    await _the_home_goes_with_asks_waiting(w)
     await remind.tick(w.client, w.name)
     assert WHY in _refusal(await server.post_message("x"))
     await w.renew(*AWAY)  # the next credential says the same: no second event
@@ -575,20 +242,19 @@ async def test_losing_the_home_drops_what_waited_and_its_return_sends_nothing(wo
     assert [await w.sent(c) for c in ALL3] == before
 
 
-async def test_a_reminder_under_way_when_the_home_goes_is_the_last_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    """remind.hold while a tick runs: the tick writes its state after it and keeps what was held."""
-    asks.add(ME, "n1:home:5", "dembaca", "", title="Merge PR 5?", at=time.time() - 7200)
-
-    async def unanswered(_client: Any, uid: str, *_a: Any) -> tuple[bool, str]:
-        remind.hold(uid)  # the home goes while the tick reads the ask's thread
-        return False, "Merge PR 5?"
-
-    monkeypatch.setattr(remind, "_answered", unanswered)
-    chat = Chat(False)
-    await remind._tick(chat, ME, time.time())  # type: ignore[arg-type]
-    sent = len(chat.posted)
-    assert await remind._tick(chat, ME, time.time() + 6 * 3600) is None  # type: ignore[arg-type]
-    assert len(chat.posted) == sent
+async def _the_home_goes_with_asks_waiting(w: World) -> None:
+    """An open ask, a queued one and a question to the crown; then the credential without the home."""
+    assert w.port.home_id == WORK
+    asks.add(w.name, "n1:home:5", "dembaca", "", title="Merge PR 5?", at=time.time() - 7200)
+    asks.enqueue(w.name, "dembaca", {"need": "Merge PR 6?", "who": "dembaca", "kind": "approval"})
+    asks.add(w.name, "n1:home:6", "agent-coord", "", title="Which way?", question="dembaca", at=time.time() - 7200)
+    assert [q[0] for q in asks.questions_open(w.name)] == ["n1:home:6"]
+    await w.renew(*AWAY)
+    (lost,) = await w.events()
+    assert lost["granted"] == "false" and "Merge PR 6?" in lost["post"]["message"]
+    assert WHY in lost["post"]["message"] and w.port.home_id == "" and asks.queued(w.name) == []
+    assert await homes.lobby_ids(w.client) == {LOBBY_ID}  # type: ignore[arg-type]
+    assert asks.questions_open(w.name) == []  # no fallback of the question to its human (RT-6.25 step 6)
 
 
 async def test_a_home_in_use_stays_when_its_chat_id_goes(world: World) -> None:

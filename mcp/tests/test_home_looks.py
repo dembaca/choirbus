@@ -9,7 +9,8 @@ import time
 from typing import Any
 
 import pytest
-from test_home_access import ALL3, World, _bus, world  # noqa: F401 — the live fixture
+from test_home_access import ALL3, World, world  # noqa: F401 — the live fixture
+from test_home_verdict import _bus
 from test_natsbus import rig, until  # noqa: F401 — the live fixture
 
 from choirbus import natsbus
