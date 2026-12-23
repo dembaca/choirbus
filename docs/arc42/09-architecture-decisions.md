@@ -5150,8 +5150,9 @@ the host tells them apart.
    no ask: its signed verdict is ADR-022's amendment, and this setting never relaxes it.
 8. **Why there is an "Off".** The owner's decision of 2026-12-23, in their words translated: "Off" would be as before, the login
    to Mattermost and to the console is proof enough of who it is. The coordinator had advised against it. For a home at "Off" the
-   goal *no-remote-control* (ADR-020) is given up until the record ends; RISK-54 carries it. Before the passkey the page asks
-   "Turn signing off? Anyone with your Mattermost account can then approve for you."
+   goal *no-remote-control* (ADR-020) is given up until the record ends; RISK-54 carries it. Before the passkey the page
+   warns, in the owner's words: "Be aware that anyone with access to your Mattermost account can approve as you without a second
+   authentication factor."
 9. **What an unsigned yes proves:** only that the bridge or the console says it came from that person's account. Whoever controls
    the account, the chat server, the bridge, the console, the login service (it binds accounts to people) or the bus server could
    give it, and nothing shows afterwards who did. At "All but routine" that is worth an issue or a CI run; at "Host only" also a
