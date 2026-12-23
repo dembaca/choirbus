@@ -1,0 +1,122 @@
+import type { AgentCard, ConsoleApi, HomesAnswer, Operator } from "../api/types"
+import { APPROVAL_LEVELS, type ApprovalLevel } from "../trust/signedobj"
+import { SignPair } from "./ApprovalsHome"
+import { approvalHomes } from "./approvalsSign"
+import { LEVEL_NAMES } from "./approvalsState"
+import { TrustPanel } from "./Trust"
+import type { Approvals } from "./useApprovals"
+
+// The box's title and the selector's label, each here alone.
+export const BOX_TITLE = "Default Settings"
+export const DEFAULT_LABEL = "Require Signed Approvals"
+
+/** The three approval classes and the levels at which each needs a signature (the amendment's table). */
+const CLASSES: { name: string; example: string; signed: readonly ApprovalLevel[] }[] = [
+  { name: "Routine", example: "issues, CI", signed: ["all"] },
+  { name: "Impact", example: "merge, release, deploy", signed: ["all", "most"] },
+  { name: "Host", example: "your machine, deletions", signed: ["all", "most", "host"] },
+]
+
+export const OFF_QUESTION = "Turn signing off?"
+export const OFF_WARNING = "Be aware that anyone with access to your Mattermost account can approve as you without a second authentication factor."
+
+const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+
+export function OffDialog({ onCancel, onConfirm }: { onCancel: () => void; onConfirm: () => void }) {
+  return (
+    <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel() } }}>
+      <section className="approvals-ask" role="alertdialog" aria-modal="true" aria-labelledby="approvals-off" aria-describedby="approvals-off-text">
+        <h3 id="approvals-off">{OFF_QUESTION}</h3>
+        <p id="approvals-off-text">{OFF_WARNING}</p>
+        <div className="approvals-buttons">
+          <button type="button" autoFocus onClick={onCancel}>Cancel</button>
+          <button type="button" className="homes-primary" onClick={onConfirm}>Turn off</button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+/** In the last 5 days of a setting looser than "All" its end stands out (#1493). */
+const SOON_SEC = 5 * 86400
+
+function Term({ until, now }: { until: number; now: number }) {
+  const left = until - now
+  if (left > SOON_SEC) return <span className="homes-note">until {day(until)}</span>
+  const days = Math.max(1, Math.ceil(left / 86400))
+  return <strong className="approvals-ends">ends in {days} {days === 1 ? "day" : "days"}</strong>
+}
+
+function Head({ a, inRow }: { a: Approvals; inRow: boolean }) {
+  const loose = a.held !== null && [a.held.default, ...a.held.homes.map((h) => h.level)].some((l) => l !== "all")
+  return (
+    <div className="homes-card__head">
+      <div className="homes-card__title"><h2>{BOX_TITLE}</h2></div>
+      {a.anchor !== "" && (
+        <div className="approvals-buttons">
+          {loose && !a.pending && a.held && <Term until={a.held.until} now={a.now} />}
+          {a.renewable && <button type="button" disabled={a.busy} onClick={a.renew}>Renew</button>}
+          {a.pending && !inRow && <SignPair a={a} />}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Setting({ a }: { a: Approvals }) {
+  return (
+    <div className="approvals-body">
+      <div className="approvals-row">
+        <span className="home-row__label">{DEFAULT_LABEL}</span>
+        <fieldset className="approvals-levels" aria-label={DEFAULT_LABEL} disabled={a.busy}>
+          {APPROVAL_LEVELS.map((l) => (
+            <button key={l} type="button" aria-pressed={a.draft.def === l} onClick={() => { a.pick(l) }}>{LEVEL_NAMES[l]}</button>
+          ))}
+        </fieldset>
+        {a.pending && a.draft.def !== a.base.def && <span className="approvals-moves">{LEVEL_NAMES[a.base.def]} → {LEVEL_NAMES[a.draft.def]}</span>}
+      </div>
+      <div className="approvals-row">
+        <span className="home-row__label">Approval classes</span>
+        <ul className="approvals-classes" aria-live="polite">
+          {CLASSES.map((c) => {
+            const signed = c.signed.includes(a.draft.def)
+            return (
+              <li key={c.name} aria-label={`${c.name}: ${signed ? "signature needed" : "no signature"}`} data-signed={signed}>
+                <span aria-hidden="true">{signed ? "✔" : "–"}</span> {c.name}: <span className="homes-note">e.g. {c.example}</span>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
+/** "Default Settings" on the Manage page (ADR-025's amendment of 2026-12-23, point 11; #1379, RT-6.52 step 1b):
+ * the default setting for all homes, signed with a passkey, and the person's passkeys. For a person who owns a
+ * home or belongs to one. `inRow`: a home's open forms hold the change's "Sign". */
+export function SignedApprovals({ a, api, me, cards, data, inRow = false }: {
+  a: Approvals; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer; inRow?: boolean
+}) {
+  const homes = approvalHomes(data)
+  if (homes.length === 0) return null // nothing of theirs to send for
+  return (
+    <section className="homes-card approvals" aria-label={BOX_TITLE}>
+      <Head a={a} inRow={inRow} />
+      {a.anchor !== "" && <Setting a={a} />}
+      {a.missing.length > 0 && (
+        <div className="approvals-missing" role="status">
+          <span>Not updated: {a.missing.join(", ")}</span>
+          <button type="button" disabled={a.busy} onClick={a.again}>Send again</button>
+        </div>
+      )}
+      {a.note && (
+        <p className="homes-note homes-card__note" role="status">{a.note.text}{a.note.login && <> <a href={a.note.login}>Sign in again</a></>}</p>
+      )}
+      <div className="homes-card__body">
+        <TrustPanel api={api} me={me} cards={cards} homes={homes} onKeys={a.setView} />
+      </div>
+      {a.asking && <OffDialog onCancel={a.cancelOff} onConfirm={a.confirmOff} />}
+    </section>
+  )
+}

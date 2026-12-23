@@ -2,9 +2,12 @@ import { useCallback, useEffect, useState, type ReactNode } from "react"
 import type { AgentCard, AgentsBy, ChatGapWhy, ChatPeopleRow, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
+import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
 import { OtherHomes } from "./TrustFollow"
+import { useApprovals } from "./useApprovals"
 import { useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
+import { useMyAgents } from "./useMyAgents"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -230,7 +233,7 @@ const settingProps = ({ home, draft, setDraft, onAct }: SectionProps): SettingPr
   ({ h: home.name, a: home.agents, d: draft ?? AGENTS_EMPTY, set: setDraft ?? (() => {}), onAct })
 
 /** One home's ask mode and mandate, side by side. No hooks: the drafts live in the page. */
-export function CoordinationSettings(p: SectionProps) {
+export function CoordinationSettings(p: SectionProps & { signing?: ReactNode }) {
   const s = settingProps(p)
   return (
     <section className="homes-section" aria-label={`Coordination Settings of ${s.h}`}>
@@ -238,6 +241,7 @@ export function CoordinationSettings(p: SectionProps) {
       <div className="homes-coord">
         <AskModeSetting {...s} />
         <MandateSetting {...s} now={p.now ?? Date.now()} />
+        {p.signing}
       </div>
     </section>
   )
@@ -537,7 +541,7 @@ function liveName(home: HomeRecord): string | undefined {
 /** One own home as the canvas's compact row: name, state, agents and member count, the three summary
  * cells (chat mirror, ask mode, mandate), Edit and Remove; its forms open below on Edit or on a
  * click on the row (`useHomeClose`). No hooks. */
-export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), children }: {
+export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), approvals, children }: {
   home: HomeRecord
   /** The page's clock for the mandate's mark (#1264); now when left out. */
   now?: number
@@ -553,6 +557,8 @@ export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confir
   confirm: (text: string) => boolean
   /** Opens the "Add an agent" drawer with this home. */
   onAddAgent?: (home: string) => void
+  /** The row's "Signed approvals" cell. */
+  approvals?: ReactNode
   children?: ReactNode
 }) {
   const h = home.name
@@ -574,6 +580,7 @@ export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confir
           </span>
         </div>
         {retired ? <RetiredCell home={home} termSec={retiredTermSec} /> : <SummaryCells home={home} names={names} chat={chat} open={open} now={now} onEdit={onEdit} onAct={onAct} />}
+        {!retired && approvals}
         {!retired && (
           <div className="home-row__acts">
             {onAddAgent && <button type="button" aria-label={`Add agent to ${h}`} onClick={() => { onAddAgent(h) }}>Add agent</button>}
@@ -803,7 +810,7 @@ function draftsAfter(was: Record<string, Draft>, body: HomeAct): Record<string, 
 }
 
 /** The forms of one open home, in their order. No hooks: the drafts live in the page. */
-function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now }: {
+function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now, signing }: {
   home: HomeRecord
   names: Record<string, string>
   draft?: Draft
@@ -812,6 +819,7 @@ function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgent
   setAgentsDraft: (patch: Partial<AgentsDraft>) => void
   onAct: Act
   now: number
+  signing?: ReactNode
 }) {
   const typed = { home, draft, setDraft, onAct }
   const agents = { home, draft: agentsDraft, setDraft: setAgentsDraft, onAct, now }
@@ -819,7 +827,7 @@ function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgent
     <>
       <PurposeSetting {...typed} />
       <MembersSetting {...typed} names={names} />
-      <CoordinationSettings {...agents} />
+      <CoordinationSettings {...agents} signing={signing} />
       <HomeActions {...typed} />
       <DebugSection {...agents} />
     </>
@@ -843,7 +851,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   // Administration has no action for anyone but the operators (#927): no tab for the others
   const operator = me.operator !== false
   const [data, setData] = useState<HomesAnswer | null>(null)
-  const [mine, setMine] = useState<MyAgent[] | null>(null)
+  const mine = useMyAgents(api, on)
   const [error, setError] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [agentsDrafts, setAgentsDrafts] = useState<Record<string, AgentsDraft>>({})
@@ -862,13 +870,6 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
     }
   }, [api])
   useEffect(() => { if (on) void load() }, [on, load])
-  // her own agents only feed the counts in the rows of other people's homes (RT-6.54 step 8):
-  // where the list is not there, no count and no banner
-  useEffect(() => {
-    if (!on) return
-    api.myAgents().then(setMine).catch(() => {})
-  }, [on, api])
-
   const act = useCallback((body: HomeAct) => {
     setError(null)
     void (async () => {
@@ -888,6 +889,8 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   }, [])
 
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
+  const approvals = useApprovals({ api, me, data, mine })
+  const pairAt = approvals.pairAt(openHome.open)
 
   const count = agentCounts(cards)
   return (
@@ -905,21 +908,24 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
+          <TrustSection a={approvals} api={api} me={me} cards={cards} data={data} inRow={pairAt !== null} />
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
             <OwnedRows data={data} row={(home, d) => (
               <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
-                onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}>
+                onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
+                approvals={<ApprovalsCell a={approvals} home={home.name} />}>
                 <HomeForms home={home} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
+                  signing={<ApprovalsSelect a={approvals} home={home.name} pair={pairAt === home.name} />}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
               </HomeRow>
             )} />
           </YourHomes>
-          <TrustSection api={api} me={me} cards={cards} data={data} />
-          {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent} />}
+          {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent}
+            approvals={(home) => memberApprovals(approvals, home, pairAt === home)} />}
         </div>
       )}
     </>

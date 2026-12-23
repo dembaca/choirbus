@@ -25,10 +25,6 @@ export const isMovable = (stored: { cred: string } | null, view: KeysView | null
 const short = (id: string): string => (id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id)
 const day = (t: number): string => (t > 0 ? new Date(t * 1000).toISOString().slice(0, 10) : "")
 
-/** What a key on the list changes (dembaca, 2026-12-21; before that 2026-12-18): a host that reads the list then
- * takes only signed answers. */
-export const CONSOLE_ONLY_TEXT = "Once you have added a passkey, your answers given here in the console are signed "
-  + "and count as authoritative in your name; a 👍 or a reply in Mattermost no longer approves anything."
 /** In place of the add button while the login is older than 10 minutes: adding or removing a key needs a fresh one. */
 export const FRESH_TEXT = "Adding or removing a key needs a recent sign-in (within the last 10 minutes)."
 
@@ -39,7 +35,7 @@ function KeyRows({ keys, onRemove, stale }: { keys: PersonKey[]; onRemove: (k: P
     <ul className="keys-list" aria-label="Your Passkeys">
       {keys.map((k) => (
         <li key={k.credential_id} className="keys-list__row">
-          <span>{k.label} ({k.alg}, {short(k.credential_id)}{k.added > 0 ? `, added ${day(k.added)}` : ""})</span>
+          <span title={`${k.alg}, ${short(k.credential_id)}${k.added > 0 ? `, added ${day(k.added)}` : ""}`}>{k.label}</span>
           <button type="button" disabled={stale} onClick={() => { onRemove(k) }}>Remove</button></li>))}
     </ul>
   )
@@ -54,16 +50,14 @@ function AddKey({ keys, signer, setSigner, label, setLabel, loaded, onAdd }: {
   keys: PersonKey[]; signer: string; setSigner: (v: string) => void; label: string; setLabel: (v: string) => void
   loaded: boolean; onAdd: () => void
 }) {
-  const first = keys.length === 0
   return (
     <div className="homes-create">
-      <Field label={first ? "Name of your first key (a device)" : "Name of the new key (a device)"}>
-        <input type="text" maxLength={64} value={label} onChange={(e) => { setLabel(e.target.value) }} /></Field>
+      <input type="text" maxLength={64} aria-label="Device name" placeholder="device name" value={label} onChange={(e) => { setLabel(e.target.value) }} />
       {keys.length > 1 && (
         <Field label="Signed in by"><select value={signer} onChange={(e) => { setSigner(e.target.value) }}>
           {keys.map((k) => <option key={k.credential_id} value={k.credential_id}>{k.label}</option>)}</select></Field>)}
       <button type="button" className="homes-primary" disabled={label.trim() === "" || !loaded || keys.length >= 8} onClick={onAdd}>
-        {first ? "Add your first key" : "Add key"}</button>
+        Add passkey</button>
     </div>
   )
 }
@@ -97,30 +91,21 @@ export function PinLine({ anchor, view }: { anchor: string; view: KeysView | nul
   return (
     <details className="homes-note homes-pin">
       <summary>Pin these keys at a host (optional)</summary>
-      <p>Run this in the shell that starts your agents at a host, or put it where they cannot write it, and the host counts only
-        these keys, and each only while this list also holds it: the console and the login service can then take a key away
-        there, never add one. A settings file takes the value after the <code>=</code> as <code>CB_OWNER_PIN</code>. A key you
-        add later counts there once you set the new line.</p>
       <textarea readOnly rows={4} value={`export CB_OWNER_PIN=${line}`} aria-label="Your pin line" onFocus={(e) => { e.currentTarget.select() }} />
     </details>
   )
 }
 
-/** Under the box, once there is a key: the pin line, the removed count and the lost-device note. */
-function KeyNotes({ anchor, view }: { anchor: string; view: KeysView }) {
-  return (
-    <>
-      <PinLine anchor={anchor} view={view} />
-      {view.removed.length > 0 && <p className="homes-note">{view.removed.length} removed key(s) never count again.</p>}
-      <p className="homes-note">If you lose a device, remove its key here: it needs only a fresh login.</p>
-    </>
-  )
+/** Tells the box around this list what the list now holds, once it was read. */
+function useReported(view: KeysView | null, onView: ((view: KeysView) => void) | undefined): void {
+  useEffect(() => { if (view !== null) onView?.(view) }, [view, onView])
 }
 
-export function YourKeys({ api, anchor, freshLogin, loginStale = false }: {
-  api: ConsoleApi; anchor: string; freshLogin?: string; loginStale?: boolean
+export function YourKeys({ api, anchor, freshLogin, loginStale = false, onView }: {
+  api: ConsoleApi; anchor: string; freshLogin?: string; loginStale?: boolean; onView?: (view: KeysView) => void
 }) {
   const [view, setView] = useState<KeysView | null>(null)
+  useReported(view, onView)
   const [state, setState] = useState<string | null>(null)
   const [label, setLabel] = useState("")
   const [signer, setSigner] = useState("")
@@ -146,10 +131,8 @@ export function YourKeys({ api, anchor, freshLogin, loginStale = false }: {
     if (!window.confirm(`Remove "${k.label}"? Hosts stop counting it with their next update; it never comes back.`)) return
     run(() => api.keysRemove(k.credential_id), "Key removed.")()
   }
-  const hasKeys = keys.length > 0 && view !== null
   return (
     <Step title="Your Passkeys">
-      <p className="homes-note keys-console-only" role="note">{CONSOLE_ONLY_TEXT}</p>
       <div className="keys-box">
         <KeyRows keys={keys} onRemove={remove} stale={stale} />
         {stale
@@ -157,8 +140,8 @@ export function YourKeys({ api, anchor, freshLogin, loginStale = false }: {
           : <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} />}
       </div>
       {movable && stored !== null && !stale && (
-        <p className="homes-note">This browser holds the passkey "{stored.label}" you made for a host. <button type="button" onClick={move}>Move it to Your Passkeys</button></p>)}
-      {hasKeys && <KeyNotes anchor={anchor} view={view} />}
+        <button type="button" onClick={move}>Add "{stored.label}" from this browser</button>)}
+      {keys.length > 0 && <PinLine anchor={anchor} view={view} />}
       {state && <p className="homes-note" role="status">{state}</p>}
     </Step>
   )
