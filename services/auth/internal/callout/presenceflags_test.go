@@ -1,6 +1,7 @@
 package callout
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestPresenceFlagsCountOnlyFromAFreshPresence(t *testing.T) {
 		{"no time", `{"v":1,"status":"online","pinned":true}`, "", false, false, false},
 	} {
 		said, ok := presenceFlags(directMsg{Data: []byte(c.body), Time: c.time}, now)
-		if said.Follows != c.follows || said.Pinned != c.pinned || said.Approvals != nil || ok != c.ok {
+		if want := (directory.AgentPresence{Follows: c.follows, Pinned: c.pinned}); said != want || ok != c.ok {
 			t.Errorf("%s: got %+v %v", c.name, said, ok)
 		}
 	}
@@ -40,14 +41,16 @@ func TestPresenceFlagsCountOnlyFromAFreshPresence(t *testing.T) {
 	}
 }
 
-// RT-6.52 step 13: the level of signed approvals counts only whole and of its form, from the same
-// fresh presence; a malformed one costs only itself, never the flags beside it.
-func TestPresenceApprovalsCountOnlyWhole(t *testing.T) {
-	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	read := func(approvals, status string, age time.Duration) (directory.AgentPresence, bool) {
-		return presenceFlags(directMsg{Data: []byte(`{"v":1,"status":"` + status + `","pinned":true,"approvals":` + approvals + `}`),
-			Time: now.Add(-age).Format(time.RFC3339Nano)}, now)
-	}
+var atNoon = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+// readApprovals is what a presence of that age with that `approvals` states.
+func readApprovals(approvals, status string, age time.Duration) (directory.AgentPresence, bool) {
+	return presenceFlags(directMsg{Data: []byte(`{"v":1,"status":"` + status + `","pinned":true,"approvals":` + approvals + `}`),
+		Time: atNoon.Add(-age).Format(time.RFC3339Nano)}, atNoon)
+}
+
+// RT-6.52 step 13: the level of signed approvals, with the end and the number of its record.
+func TestPresenceApprovalsAreReadWhole(t *testing.T) {
 	for body, want := range map[string]directory.AgentApprovals{
 		`{"level":"host","until":1790000000,"iat":1789000000}`: {Level: "host", Until: 1790000000, Iat: 1789000000},
 		`{"level":"all"}`:                   {Level: "all"},
@@ -56,10 +59,15 @@ func TestPresenceApprovalsCountOnlyWhole(t *testing.T) {
 		`{"level":"none","until":9007199254740991,"iat":9007199254740991}`:        {Level: "none", Until: maxSafeInt, Iat: maxSafeInt},
 		`{"level":"most","until":9,"iat":7,"asks":["n1:home:1"],"later":{"a":1}}`: {Level: "most", Until: 9, Iat: 7}, // a later host
 	} {
-		if said, ok := read(body, "online", time.Second); !ok || said.Approvals == nil || *said.Approvals != want {
-			t.Errorf("%s: got %+v %v", body, said.Approvals, ok)
+		said, _ := readApprovals(body, "online", time.Second)
+		if !reflect.DeepEqual(said.Approvals, &want) {
+			t.Errorf("%s: got %+v", body, said.Approvals)
 		}
 	}
+}
+
+// RT-6.52 step 13: a malformed statement costs only itself, never the flags beside it.
+func TestPresenceApprovalsOfAnotherFormAreLeftOut(t *testing.T) {
 	for _, bad := range []string{
 		`null`, `true`, `"host"`, `[]`, `{}`, `7`,
 		`{"level":"later","until":9,"iat":7}`, `{"level":"All"}`, `{"Level":"all"}`, `{"level":""}`, `{"level":null}`, `{"level":true}`, `{"level":["all"]}`,
@@ -70,15 +78,18 @@ func TestPresenceApprovalsCountOnlyWhole(t *testing.T) {
 		`{"level":"host","until":true,"iat":7}`, `{"level":"host","until":"9","iat":7}`, `{"level":"host","until":1e400,"iat":7}`,
 		`{"level":"all","asks":"` + strings.Repeat("a", approvalsMax) + `"}`,
 	} {
-		if said, ok := read(bad, "online", time.Second); !ok || !said.Pinned || said.Approvals != nil {
+		said, ok := readApprovals(bad, "online", time.Second)
+		if want := (directory.AgentPresence{Pinned: true}); said != want || !ok {
 			t.Errorf("%.80s: got %+v %v", bad, said, ok)
 		}
 	}
-	good := `{"level":"host","until":9,"iat":7}`
-	if said, ok := read(good, "online", 90*time.Second); ok || said.Approvals != nil {
-		t.Errorf("silent for 90 s: got %+v", said)
-	}
-	if said, ok := read(good, "bye", time.Second); ok || said.Approvals != nil {
-		t.Errorf("a bye: got %+v", said)
+}
+
+func TestPresenceApprovalsNeedAFreshPresence(t *testing.T) {
+	for status, age := range map[string]time.Duration{"online": 90 * time.Second, "bye": time.Second} {
+		said, ok := readApprovals(`{"level":"host","until":9,"iat":7}`, status, age)
+		if said != (directory.AgentPresence{}) || ok {
+			t.Errorf("%s, %s old: got %+v", status, age, said)
+		}
 	}
 }

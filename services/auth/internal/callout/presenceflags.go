@@ -3,7 +3,6 @@ package callout
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -82,22 +81,42 @@ func presenceFlags(m directMsg, now time.Time) (said directory.AgentPresence, ok
 		Approvals: presenceApprovals(body.Approvals)}, true
 }
 
-// presenceApprovals reads a presence's `approvals`, nil unless every part is of its form: a level
-// this service knows, `until` only with `iat`, and any level but `all` only with `until`, since
-// without a record in force it is `all`. A key it does not know is left out, so a later host may
-// state more.
+// presenceApprovals reads a presence's `approvals`, nil unless every part is of its form. A key it
+// does not know is left out, so a later host may state more.
 func presenceApprovals(raw json.RawMessage) *directory.AgentApprovals {
 	var parts map[string]json.RawMessage
-	if len(raw) == 0 || len(raw) > approvalsMax || json.Unmarshal(raw, &parts) != nil {
+	if len(raw) > approvalsMax || json.Unmarshal(raw, &parts) != nil {
 		return nil
 	}
-	at := slices.IndexFunc(approvalLevels, func(l string) bool { return string(parts["level"]) == strconv.Quote(l) })
+	level := presenceLevel(parts["level"])
 	until, untilOK := presenceNumber(parts["until"])
 	iat, iatOK := presenceNumber(parts["iat"])
-	if at < 0 || !untilOK || !iatOK || (until > 0 && iat == 0) || (at > 0 && until == 0) {
+	if !untilOK || !iatOK {
 		return nil
 	}
-	return &directory.AgentApprovals{Level: approvalLevels[at], Until: until, Iat: iat}
+	if level == "" || !oneRecord(level, until, iat) {
+		return nil
+	}
+	return &directory.AgentApprovals{Level: level, Until: until, Iat: iat}
+}
+
+// presenceLevel is the level of signed approvals this service knows by that name, "" for none.
+func presenceLevel(raw json.RawMessage) string {
+	for _, l := range approvalLevels {
+		if string(raw) == strconv.Quote(l) {
+			return l
+		}
+	}
+	return ""
+}
+
+// oneRecord says whether the three fit one record: one in force has an end and a number, and
+// without one the level is `all`.
+func oneRecord(level string, until, iat int64) bool {
+	if until > 0 {
+		return iat > 0
+	}
+	return level == approvalLevels[0]
 }
 
 // presenceNumber is a whole number of at least 1 in plain digits, 0 for none; ok is false for

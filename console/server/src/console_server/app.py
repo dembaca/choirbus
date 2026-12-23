@@ -143,16 +143,19 @@ def _approvals_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
     presence states: whole and of the login service's form, else nothing. A key it does not know
     is left out. The agent's own word, for display only."""
     said = row.get("approvals")
-    if not isinstance(said, dict):
+    if not isinstance(said, dict) or said.get("level") not in signedobj.APPROVAL_LEVELS:
         return {}
-    level = said.get("level")
     numbers = {key: said[key] for key in ("until", "iat") if key in said}
-    if level not in signedobj.APPROVAL_LEVELS or not all(
-            type(n) is int and 1 <= n <= signedobj.INT_MAX for n in numbers.values()):
+    if not all(map(_is_number, numbers.values())):
         return {}
-    if ("until" in numbers and "iat" not in numbers) or (level != "all" and "until" not in numbers):
-        return {}  # without a record in force it is `all`
-    return {"approvals": {"level": level, **numbers}}
+    # a record in force has an end and a number; without one the level is `all`
+    whole = "iat" in numbers if "until" in numbers else said["level"] == "all"
+    return {"approvals": {"level": said["level"], **numbers}} if whole else {}
+
+
+def _is_number(n: object) -> bool:
+    """A whole number as a signed object holds it, no boolean."""
+    return type(n) is int and 1 <= n <= signedobj.INT_MAX
 
 
 def _anchor_field(view: View) -> dict[str, str]:
@@ -868,8 +871,8 @@ class Console:
         credential now, as the login service lists them for her token: only name, readable name
         (`alias`, from 0.121.0, left out when it has none or is not of an alias's form), home,
         last credential and, from its presence, the two follow flags (RT-6.54 step 8) and the
-        level of signed approvals (RT-6.52 step 13) of each, whatever else the answer holds. The page is open to a person
-        outside the operators group; the filter is the login service's, never a parameter."""
+        level of signed approvals (RT-6.52 step 13) of each, whatever else the answer holds. The
+        page is open to a person outside the operators group; the filter is the login service's, never a parameter."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
             return got
