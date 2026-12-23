@@ -2518,6 +2518,13 @@ by two limits (the trigger's and the safety net's, each 5 at once, then one ever
 sessions some wait minutes; an answer meanwhile is "try again", and the scheduled renewal brings the right
 regardless.
 
+**Addition (2026-12-23): the open home on the Manage page, and members removed by id (0.132.0).** The
+owner approved a new layout of an own home's forms (RT-6.50 step 10): members as chips with a × each, and
+the home opening and closing by pointer and Escape. A chip's × removes by id, so the console server's
+`members` act also passes `remove` on to the login service's members route (RT-6.40 step 5), which already
+takes it and keeps members the owner's alone; a member without a resolved name has no username to remove
+by. Unsaved input keeps the home open with no confirmation dialog.
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points
@@ -5051,9 +5058,11 @@ this block says what the code does today against point 2's "On a pinned host onl
 - **The goal's designs are complete** with this one. What comes next is the
   build tasks the six ADRs name.
 
-**Amendment 2026-12-23 (accepted, not built; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
-Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format alone
-([RT-6.52 step 1a](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)); no host acts on it yet. Decided by the owner on the way there:
+**Amendment 2026-12-23 (accepted, partly built, nothing loosened yet; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
+Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format, and the
+host's check, memory and line in `bus_info` (points 1, 2, 3 and 10;
+[RT-6.52 steps 1a and 12](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)). **Nothing is loosened yet:** no ask,
+approval or presence reads it, and no page signs it. Decided by the owner on the way there:
 that there is a setting per home with a default for all homes, on the console's Manage page (thread n1:ai-agent-bus-dev:33626),
 that it has four levels, "Off" among them (ask n1:ai-agent-bus-dev:33834), and how the page looks and names them (ask
 n1:ai-agent-bus-dev:34844). It stands here as one more record set by a person's key (point 2 of this decision) and loosens
@@ -5104,6 +5113,10 @@ the host tells them apart.
    locked:** `all`.
    **To withdraw,** the person signs `all`, a newer record. It counts on arrival; after a start or a lost connection nothing is
    relaxed until the carrier was read to its end. Held back, it is bounded by `until`.
+   **Known limit:** the login service lets a person send only to a home where an agent of theirs runs (RT-6.52 step 10a). A home
+   without one keeps the older record on the carrier. An agent that starts there later, on a host that acted on the older record
+   and never saw the newer one, follows the older until its `until`. The page names each home the newest did not reach and sends
+   it again.
 3. **The home is the one the login service attests for the session;** the ask must stand in it, and its words never name it.
    The signer must be the host's pinned owner. In a guest channel the other home's bridge would vouch for the yes, hence the
    signature there.
@@ -5169,7 +5182,8 @@ the host tells them apart.
    too, read it and so the names and levels of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32
    messages). **An older host** drops the unknown kind and asks for a signature at every level, "Off" too, without the line of
    point 6; an older bridge carries the line as text.
-11. **On the page.** The box "Signed Approvals" holds the "Default setting", the three approval classes, the end date with "Renew" (the same again for 30 days) and the
+11. **On the page.** The box "Default Settings" holds the selector "Require Signed Approvals" (the default level; the two names by the
+    owner, thread n1:masterplan:35370, relayed in n1:ai-agent-bus-dev:35411), the three approval classes, the end date with "Renew" (the same again for 30 days) and the
    person's passkeys. Each home's row shows its level; "Edit", "Coordination Settings" changes it, beside ask mode and mandate,
    "Default" following the box's setting. "Sign" signs all changes with one gesture.
    **The rows show what the agents say,** in every browser: each agent's presence states the level in its home, `until`, the

@@ -106,6 +106,9 @@ MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presenc
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
 PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has not read the presence stream
+# key of the hello's `since` (value 1): every lane of the credential it names no start for has handed
+# nothing in this session (#1446, consumers.SinceUnhandled); sent only at a later login of a process
+UNHANDLED_KEY = "@unhandled"
 RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew a minute before
 # #1363 (RT-6.35 step 3a): at a scheduled renewal the old connection must answer a round trip
 # within this, else it was already dead (a WLAN change not noticed yet) and the hello says lost
@@ -218,6 +221,13 @@ _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "(
 
 # The deliver subjects a login service denies to the agent's own name, and what the session lacks then.
 _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
+
+
+def _take_trust_object(data: bytes, sender: str) -> bool:
+    """A record of the trust carrier to the module of its kind; False when neither takes it."""
+    from . import approvallevel, follow  # as in NatsBus._on_trust_msg
+
+    return follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
 
 
 def feed_refused(text: str, name: str) -> str:
@@ -2784,6 +2794,9 @@ class NatsBus:
         from . import ownerkeys  # RT-6.55: which owner's key list record counts at this host
 
         ownerkeys.bind(self._own_owner_anchor, self._own_login)
+        from . import approvallevel  # RT-6.52 step 12: the home whose level of signed approvals holds
+
+        approvallevel.bind(self._level_home)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -2926,16 +2939,28 @@ class NatsBus:
         (`_bus_handed`): a post the host never got on such a channel came after the last one it
         got anywhere, and without a start its kept consumer would have sent the gap's posts to
         the dead socket alone. Nothing is filled before the first hand-over, nor for a guest or the
-        lobby the last credential did not grant: what stood there before it comes is not new (#1423)."""
+        lobby the last credential did not grant: what stood there before it comes is not new (#1423).
+
+        When a granted lane is still without a start after that, in a session that has read its
+        presence (a later login of this process, never a new session's first), the hello carries
+        UNHANDLED_KEY (#1446, RT-6.36 step 2): every lane of the credential it names no start for
+        has handed nothing in this session, so the login service makes each such consumer anew at
+        the start of its own configuration, and a post it pushed to a connection that dropped it at
+        a renewal's unsubscribe comes again. One marker, not a key per lane: the hello stays small
+        (#1447). A lane granted only now has no consumer yet and starts at the stream's next
+        message. An older login service ignores the key."""
         out = self.since()
         people = {HU_SINCE + ch: f"hu.{ch}" for ch in self.channels}
         for key, mark in people.items():
             if self._last_seq.get(mark):
                 out[key] = (self._last_seq[mark], self._last_time.get(mark, 0))
+        fed = [ch for ch in self.channels if not self._not_granted(ch)]
+        lanes = [*fed, *(HU_SINCE + ch for ch in fed), DM_SINCE]
         if self._lost and self._bus_handed:
-            fed = [ch for ch in self.channels if not self._not_granted(ch)]
-            for key in [*fed, *(HU_SINCE + ch for ch in fed), DM_SINCE]:
+            for key in lanes:
                 out.setdefault(key, (self._bus_handed, 0))
+        if self._presence_read and any(key not in out for key in lanes):
+            out[UNHANDLED_KEY] = (1, 0)
         return out
 
     def _handed(self, where: str, stream_seq: int, at: int) -> None:
@@ -3464,6 +3489,7 @@ class NatsBus:
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
             self._check_own_echo()
+            await self._watch_level()
             if soon and not sent and not (self._stopping or self._fatal):
                 # #699: an early presence asked for while the bus is not connected is kept, not
                 # consumed: asked again, the next pass sends it once the bus is back, within
@@ -3473,6 +3499,15 @@ class NatsBus:
                 continue
             if soon:
                 await asyncio.sleep(PRESENCE_SOON_SEC)  # a burst of changes sends one a while
+
+    @staticmethod
+    async def _watch_level() -> None:
+        """RT-6.52 step 12: a new host's entry of the signed approvals starts once the owner's keys are
+        known, not when somebody first asks, so a setting signed after that counts at once; and a
+        record whose entry was locked as it came is stored now. In a thread, never raises."""
+        from . import approvallevel  # as in _on_trust_msg
+
+        await approvallevel.current()
 
     def presence_soon(self) -> None:
         """Plan B piece 9: the status this presence states changed, so the next presence goes
@@ -4160,6 +4195,12 @@ class NatsBus:
             return None
         return att.home
 
+    def _level_home(self) -> str:
+        """The home this session's own attestation states, whose level of signed approvals holds
+        (approvallevel, RT-6.52 step 12); "" for none, and while the connection is lost: an attestation
+        is only as fresh as the last message, and a withdrawal would not arrive."""
+        return "" if self._lost else self.home_of(self.name) or ""
+
     def _tell_carrier(self) -> None:
         """Whether this connection gets the trust objects: without them the end of a follow would
         not arrive, so no kept record counts meanwhile (follow.carrier, RT-6.54 step 3)."""
@@ -4173,8 +4214,8 @@ class NatsBus:
         (RT-6.54) is judged here against the host's pins and kept in memory (follow.offer): it
         pins nothing. The state is the process's, not the connection's: a replay counts on
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
-        sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038);
-        so is a `chat-approvals`, whose format alone is built (#1379).
+        sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
+        A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12); it loosens nothing yet.
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
 
@@ -4188,12 +4229,12 @@ class NatsBus:
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
             sender = owner_of_token(str(msg.subject).rpartition(".")[2])
-            is_follow = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(
-                follow.offer, data, sender=sender)
+            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(_take_trust_object, data, sender)
         finally:
-            follow.delivered(ack.pending)  # after the record itself: the last one of a replay counts with it
-        if not is_follow:
-            log.debug("nats bus: a trust object that is no follow record dropped (seq %d)", ack.stream_seq)
+            # after the record itself: the last one of a replay counts with it
+            follow.delivered(ack.pending, first=ack.consumer_seq == 1)
+        if not taken:
+            log.debug("nats bus: a trust object of no kind this host reads dropped (seq %d)", ack.stream_seq)
 
     async def _on_goal_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, GOALS_STREAM, f"{self.name}_goals")

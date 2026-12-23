@@ -30,7 +30,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, gate,
+    __version__, a2a, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, rebind,
@@ -1479,7 +1479,7 @@ async def _key_on_roots(session: Any) -> None:
 
 def _trust_line() -> dict[str, Any]:
     """`bus_info.trust` (ADR-024 point 9, RT-6.52): the pins of a host that pins; on one without
-    a pin the warning that names the console's "Your signing keys" page; under corral without the settings
+    a pin the warning that names the console's "Your Passkeys" page; under corral without the settings
     directory, why it cannot be told."""
     return {"trust": trust.info()}
 
@@ -1811,10 +1811,12 @@ async def _home_records(client: BusClient, uid: str) -> dict[str, Any]:
     client cannot read says so in its `why`, never fails bus_info."""
     out: dict[str, Any] = {}
     reads = (("ask_mode", lambda: askroute.info(client, uid)), ("mandate", lambda: mandate.info(client)),
-             ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)))
+             ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)),
+             ("signed_approvals", approvallevel.info))  # RT-6.52 step 12: None on a host without pins
     for key, read in reads:
         try:
-            out[key] = await read()
+            if (got := await read()) is not None:
+                out[key] = got
         except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
             out[key] = {"why": f"not read: {_cause_text(exc)[:200]}"}
     try:
@@ -2055,7 +2057,7 @@ async def bus_info() -> str:
     closed_homes: RT-6.50 step 8; its why is data.
     settings: RT-6.48; never copy its computed value.
     trust: RT-6.52, RT-6.55; its warning on a host without a pin is for your human, who lists a
-    passkey in the console's "Your signing keys" page; never pin a key yourself.
+    passkey in the console's "Your Passkeys" page; never pin a key yourself.
 
     trusted_humans says whose posts are marked from_trusted_human and where that came from; if
     the list is empty, approvals over the bus are off. Off the bus (no NATS home, the login not
