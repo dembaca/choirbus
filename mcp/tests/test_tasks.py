@@ -934,7 +934,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1423 (0.132.0): SKILL.md and wait_for_events: `home_access` names guest channels or the lobby in `channels` (RT-6.10 step 8).
 # The console's Manage page (0.132.0): instructions and docstrings name its key list "Your Passkeys".
 # #1379 (0.132.0): SKILL.md and a pushed tag: `signature_waived`, an approval that counts without a signature (RT-6.11 step 12).
-_MODEL_TEXT_SHA256 = "7c146fd6fec8780e9ec7dbc7cf6175e503774c0dec27f5873e6fb5dfde77abbd"
+# The same (0.132.0): SKILL.md: `signature_waived` says that no signature is needed; a reply in words may say no.
+_MODEL_TEXT_SHA256 = "bb09a1655d6368a1cbb038b8b127a29235a20b861d8573dda9915e5d1c46d452"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

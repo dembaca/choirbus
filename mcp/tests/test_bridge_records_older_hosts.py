@@ -152,7 +152,9 @@ PROVEN = {
         # at its start, and approvallevel's note names what holds; no reader of a bridge record changed: the tags pass again
         # #1379 (0.132.0, RT-6.52 step 13): the presence states the open asks that need no signature (`waived_source`,
         # `_shed_presence`), which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "a0fc9fb1cc0af70868353807b82fcd07c4053dd75cbd94b90efc782dd2c4a6ab",
+        # #1379 (0.132.0, RT-6.52 step 12): approvallevel remembers a setting that came while the pins could not be
+        # read (`_missed`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "80c58985562ebdf895fcf02adb815cb79b8e5ecdd0a47b099aa681383f1453cf",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
