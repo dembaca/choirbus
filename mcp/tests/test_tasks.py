@@ -731,7 +731,7 @@ _INSTRUCTION_BUDGET = {
     # + 70 each, RT-6.52 (#1153): an unsigned answer approves nothing, but keeps its ask open: tell the person its unsigned_hint.
     # + 100 each, RT-6.34 step 10 (#1222): /choirbus:join rotate and choirbus-login.sh are the human's, never run them.
     # + 70 each, RT-6.6 step 5 (0.131.0): @crown-<home> in a post names whoever wears the crown when it is sent.
-    # + 80 each, RT-6.11 step 11 (#1265): an unsigned answer: not again where the bridge's link already stands in the thread.
+    # + 80 each, RT-6.11 step 11 (#1265): an unsigned answer: may be said again after each unsigned 👍.
     "self-registering": (3380, 3730, 3870),   # (1860, 2128, 2267)
     # + 60 (sandbox), RT-6.53 step 6: for_circle, a person of your circle posted in your home: yours.
     # + 50 each, RT-6.6 step 5 (0.130.0): a for_crown or for_circle post naming an agent is its: read, don't answer.
@@ -916,7 +916,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1130 merged with dev after #1232: both texts.
 # #454 part 2 merged with dev after #1130: both texts.
 # #1260 (0.131.0): hooks.json names the followed approval; the plugins' join lines show a waiting approval first.
-# #1265 (0.131.0): UNSIGNED_HINT, the instructions and SKILL.md: not again where the bridge's link already stands (RT-6.11 step 11).
+# #1265 (0.131.0): UNSIGNED_HINT, the instructions and SKILL.md: may be said again after each unsigned 👍 (RT-6.11 step 11).
 # ADR-040 (0.131.0): the tool `join`'s docstring and commands/join.md (call it when the hook offers the dialog).
 # #1313 (0.131.0): commands/me.md, roster.md and status.md point to jq, /choirbus:join and /mcp, no script.
 # #1326 (0.132.0): no CB_NATS_HOMES: SKILL.md's contract (a lobby alone is a home), the instructions'
@@ -925,7 +925,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1405 (0.132.0): SKILL.md: a post's `foreign_console_answers` is a hint, never approval (RT-6.11 step 8).
 # #1348 (0.132.0): SKILL.md, channels.md and wait_for_events name `home_access` and a missing home (RT-6.10 step 8).
 # #1379 (0.132.0): SKILL.md and ask_human's docstring: a restart, a bare go-ahead, `class_set` (RT-6.11 step 9).
-_MODEL_TEXT_SHA256 = "19c158fa538b94924fffaf929c53a5f4330aedd388defa81d9fc4b85befd8037"
+# #1312 (0.132.0): the same three: the hint may be said again, the agent cannot see the bridge's line in its copy.
+_MODEL_TEXT_SHA256 = "a82f457c45e0011ec6ddf110771d2d69cb0452a22ea39877e5355b416fa3ace5"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

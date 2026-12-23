@@ -197,6 +197,7 @@ _NATS_ID = MIRROR_PROP  # after the props prefix: the NATS post the bridge's cop
 # mentions as flat props after the props prefix; the bridge posts the card and keeps that one mention.
 _ASK_CARD = "ask_card"  # the ask's attachments (its card, a debug card after it) as JSON text
 _DEBUG_CARD = "debug_card"  # a post's debug card (RT-6.31 step 5), when it is no ask, as JSON text
+_ASK_SIGNED = "ask_signed"  # "1": only a signed answer releases the ask (#1312); the bridge adds a console line
 _ASK_ANSWERS = "ask_answers"  # the alternatives by position as JSON text (props.ask_answers)
 _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the one mention kept
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
@@ -676,6 +677,8 @@ def ask_wire(props: Mapping[str, Any] | None, message: str, prefix: str) -> dict
         out[f"{prefix}{_ASK_ANSWERS}"] = json.dumps(answers, ensure_ascii=False, separators=(",", ":"))
     if m := _MENTION_HEAD.search(message.split("\n", 1)[0]):
         out[f"{prefix}{_ASK_TO}"] = m.group(1)
+    if (props or {}).get("ask_signed") is True:
+        out[f"{prefix}{_ASK_SIGNED}"] = "1"
     return out
 
 
@@ -703,6 +706,7 @@ def read_props(wire: Mapping[str, natsbus.Prop], prefix: str, asks: bool = False
         cards = _json_list(out.pop(f"{prefix}{_ASK_CARD}"))
         if cards and all(isinstance(c, Mapping) for c in cards):
             out["attachments"] = cards
+        out.pop(f"{prefix}{_ASK_SIGNED}", None)  # the bridge's note for people, nothing a reader needs
         answers = _json_list(out.pop(f"{prefix}{_ASK_ANSWERS}", None))
         if answers and all(isinstance(a, str) for a in answers):
             out["ask_answers"] = answers

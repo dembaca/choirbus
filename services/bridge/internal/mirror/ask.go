@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -40,7 +42,11 @@ const (
 	askCard    = "ask_card"
 	askAnswers = "ask_answers"
 	askTo      = "ask_to"
-	askKind    = "a2a_kind" // the bus's note, flat: the post's kind
+	// askSigned is the host's word that only a signed answer releases this ask (#1312): its
+	// class is effect or host and the host pins keys. The bridge reads it, writes the console
+	// line, and never lets it reach Mattermost.
+	askSigned = "ask_signed"
+	askKind   = "a2a_kind" // the bus's note, flat: the post's kind
 )
 
 // cardColors are the colours an ask's card may have: red for a blocking
@@ -223,7 +229,7 @@ func (m *Mirror) withoutAsk(props map[string]any) map[string]any {
 	out := make(map[string]any, len(props))
 	for k, v := range props {
 		switch strings.TrimPrefix(k, m.Prefix) {
-		case askCard, askAnswers, askTo:
+		case askCard, askAnswers, askTo, askSigned:
 			if strings.HasPrefix(k, m.Prefix) {
 				continue
 			}
@@ -586,4 +592,99 @@ func TitleCard(raw string) []any {
 		break // the first card is the ask's own
 	}
 	return nil
+}
+
+// HintMark is the token of the bridge's own marker among an ask's answers: the note that says an
+// answer counts only signed was posted, or is not needed (#1265, #1312). It is no person's answer.
+const HintMark = "askhint"
+
+// AskLink is the ask on the console's Asks page, as the page's own place names it.
+func AskLink(console, ask, agent string) string {
+	q := url.Values{"view": {"asks"}, "ask": {ask}, "agent": {agent}}
+	return console + "/?" + q.Encode()
+}
+
+// askText is an ask's text as the copy shows it: the question on the first line (questionLine)
+// and, for an ask only a signed answer releases, the line with the console's link (#1312). With
+// that line the copy's cards, changed in place, offer no answer that would not count
+// (signedAnswer).
+func (m *Mirror) askText(ctx context.Context, sender string, seq uint64, msg message.Msg,
+	text string, cards []any) string {
+	text = m.questionLine(msg, text, cards)
+	if signed, _ := msg.Props[m.Prefix+askSigned].(string); signed != "1" || m.askKind(msg) != "ask" {
+		return text
+	}
+	if m.Console == "" {
+		m.sayNoConsole()
+		return text
+	}
+	m.markHinted(ctx, seq)
+	plain := m.plainNo(msg)
+	signedAnswer(cards, plain)
+	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
+	return text + "\n\n" + SignedLine(AskLink(m.Console, id, sender), plain)
+}
+
+// signedAnswer rewrites the Answer field of the copy of an ask only a signed answer releases:
+// no 👍, only the 👎 where it refuses unsigned (plainNo) and where to sign. Only the copy's cards
+// (cleanCards' own maps): the ask on NATS keeps its card, whose hash the host and console take.
+func signedAnswer(cards []any, plainNo bool) {
+	value := "sign on the console, link above"
+	if plainNo {
+		value = "👎 = no-go · yes: " + value
+	}
+	for _, c := range cards {
+		a, _ := c.(map[string]any)
+		fields, _ := a["fields"].([]any)
+		for _, f := range fields {
+			if field, ok := f.(map[string]any); ok && field["title"] == "Answer" {
+				field["value"] = value
+			}
+		}
+	}
+}
+
+// sayNoConsole logs once that no ask gets a link line.
+func (m *Mirror) sayNoConsole() {
+	if m.noConsoleSaid {
+		return
+	}
+	m.noConsoleSaid = true
+	m.Log.Info("bridge: no console address (CB_BRIDGE_CONSOLE_URL), so an ask that needs a signature gets no link line")
+}
+
+// markHinted sets the mark of the note of #1265 with the line, so a person never gets the link
+// twice. A failure to set it only risks that second note.
+func (m *Mirror) markHinted(ctx context.Context, seq uint64) {
+	if m.Answers == nil {
+		return
+	}
+	if err := m.Answers.SetAnswer(ctx, m.Home, seq, HintMark, Answer{Noted: true}); err != nil {
+		m.Log.Warn("bridge: the mark of an ask's signature line was not set", "home", m.Home, "ask", seq, "error", err)
+	}
+}
+
+// plainNo says whether a plain 👎 refuses the ask without a signature (ADR-021 point 4, the
+// host's askstate.plain_no): it has no answers of its own, or exactly go and no-go. On other
+// answers 👎 picks the second one, which is signed like any.
+func (m *Mirror) plainNo(msg message.Msg) bool {
+	raw, ok := msg.Props[m.Prefix+askAnswers]
+	if !ok {
+		return true
+	}
+	text, _ := raw.(string)
+	var got []string
+	return json.Unmarshal([]byte(text), &got) == nil && len(got) == 2 &&
+		strings.EqualFold(strings.TrimSpace(got[0]), "go") && strings.EqualFold(strings.TrimSpace(got[1]), "no-go")
+}
+
+// SignedLine tells people that a 👍 on the copy of such an ask is not counted (an unsigned
+// approval is dropped, ADR-022) and where to sign; with plainNo also that the refusal needs no
+// signature (ADR-021).
+func SignedLine(link string, plainNo bool) string {
+	line := "🔏 Approving needs your signature, a 👍 here is not counted. Sign with your passkey on the console: " + link
+	if plainNo {
+		line += " (a 👎 here refuses without one)"
+	}
+	return line
 }

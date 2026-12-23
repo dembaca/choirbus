@@ -6,10 +6,12 @@ before 0.5.0 are described in the git history.
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
+Needs: 0.132.0 on the central bridge and every agent host for the ask link.
 Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed any more.
 
 ### Added
 
+- **An ask only a signed answer releases says so in Mattermost from the start ([RT-6.11 step 7](docs/arc42/06-runtime-view.md#611-asking-a-human), #1312):** on a host that pins keys, the copy of an ask of class `effect` or `host` ends with the link to the ask on the console's Asks page, and its card's `Answer` field offers no 👍: `👎 = no-go · yes: sign on the console, link above`, or only the pointer where a 👎 too needs a signature. It needs `CB_BRIDGE_CONSOLE_URL`; without it the card is as before.
 - **The console's Agents page groups by version (#1409):** "Version" beside Home, Repo, Owner and Status, kept per person and usable in a deep link (`?group=version`). One group per version an agent's presence states, oldest first and compared by number, those that state none as "Version unknown" at the top; where the console pins a verified release, a group older than it says "older than v<x.y.z>", so the agents that need an update or a restart stand out ([RT-6.43 step 11](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
 ### Breaking

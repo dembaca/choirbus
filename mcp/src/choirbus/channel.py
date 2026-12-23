@@ -386,7 +386,7 @@ _FLAGS = (
     "foreign",  # ADR-001: another owner's agent, a request
     "expired",  # RT-6.11: too late to approve
     "not_approver",  # RT-6.42 step 9: no fresh approver record, approves nothing
-    "unsigned",  # RT-6.52 (#1153): an unsigned answer on a pinned host; unsigned_hint says what to do (RT-6.11 step 11: not again where the bridge's link already stands in the thread)
+    "unsigned",  # RT-6.52 (#1153): an unsigned answer on a pinned host; unsigned_hint says what to do (RT-6.11 step 11: may be said again after each unsigned 👍)
     "signed",  # RT-6.56: a console answer whose signed approval this host checked against its pinned keys
     "replayed",  # RT-6.42 step 12: read back after an outage, late
     "for_crown",  # RT-6.6 step 5: the crown holder's to answer or route
