@@ -668,10 +668,10 @@ class Fleet:
 
     def _answer_home(self, agent: str, anchor: str | None) -> str:
         att = self._fresh_attestation(agent)
-        if att is None or not att.home or not anchor or anchor == natsbus.NO_OWNER:
+        if att is None:
             return ""
-        people = [att.owner_anchor, *(a for a, _n in att.trusted)]
-        return att.home if anchor in {owner_token(a) for a in people} else ""
+        people = {owner_token(a) for a in [att.owner_anchor, *(a for a, _n in att.trusted)]}
+        return (att.home or "") if anchor in people - {natsbus.NO_OWNER} else ""
 
     def own_or_trusted(self, anchor: str | None) -> set[str]:
         """The agents whose fresh attestation (the login service's record, RT-6.41)

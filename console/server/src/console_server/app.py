@@ -143,14 +143,12 @@ def _anchor_field(view: View) -> dict[str, str]:
     return {"anchor": anchor} if anchor else {}
 
 
-def _renewing(view: View | None) -> bool:
-    """A credential the fresh-login window cut awaits its renewal (#1167, View.answer_renewing)."""
-    return view is not None and view.answer_renewing()
-
-
-def _renewal_pending(view: View | None, home: str) -> bool:
-    """An early renewal that may bring the answer right in `home` is still to come (#1349)."""
-    return view is not None and early.renewal_pending(view.reader, home)
+def _renewing(view: View | None, home: str) -> bool:
+    """A renewal that may bring the answer right in `home` is still to come: of a credential
+    the fresh-login window cut (#1167, View.answer_renewing), or an early one (#1349)."""
+    if view is None:
+        return False
+    return view.answer_renewing() or early.renewal_pending(view.reader, home)
 
 
 def _refusal(answer: homes.Answer) -> str:
@@ -689,7 +687,7 @@ class Console:
         fresh-login window cut is being renewed (#1167, `View.answer_renewing`), or an early
         renewal is still to come (#1349), 503. The next try is no repeat."""
         self.answer_bounds.forget(who, req)
-        if sent == "refused" and (_renewing(view) or _renewal_pending(view, req.home)):
+        if sent == "refused" and _renewing(view, req.home):
             sent = "unavailable"
         stale = view is None or not view.answer_right()
         if sent == "refused" and not stale:
