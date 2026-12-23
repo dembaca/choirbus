@@ -461,10 +461,16 @@ def _pending(posts: Sequence[Post], why: str, now: float, unsure: dict[str, dict
         return
     holder = _holder()[0]
     for p in posts:
-        if (not holder or p.user_id == holder) and (p.kind == TASK or p.root_id):
+        if _may_be_followed(p, holder):
             mark = _pending_mark(p, why, now)
             if unsure is not None:
                 unsure[p.id] = mark
+
+
+def _may_be_followed(p: Post, holder: str) -> bool:
+    """A TASK root or a reply, by the crown's holder when it is known."""
+    by_holder = not holder or p.user_id == holder
+    return by_holder and (p.kind == TASK or bool(p.root_id))
 
 
 def _pending_mark(p: Post, why: str, now: float) -> dict[str, str]:

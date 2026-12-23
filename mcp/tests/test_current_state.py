@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -90,11 +91,19 @@ async def _publish(rig: Rig, subject: str, body: bytes) -> None:
     assert "error" not in json.loads(r.data), r.data
 
 
-async def _bob(rig: Rig, monkeypatch: pytest.MonkeyPatch, url: str | None = None, *, every_login: bool = True,
-               renew_sec: float = 3600.0) -> NatsBus:
+@dataclass(frozen=True)
+class BobOpts:
+    """How `_bob` starts bob: through `url` (a proxy) or the server, against a login service that
+    makes the three anew at `every_login` or the first only, renewing every `renew_sec`."""
+    url: str | None = None
+    every_login: bool = True
+    renew_sec: float = 3600.0
+
+
+async def _bob(rig: Rig, monkeypatch: pytest.MonkeyPatch, opts: BobOpts) -> NatsBus:
     login = rig.logins["bob"]
     ref: list[NatsBus] = []
-    monkeypatch.setattr(login, "hook", _state_service(rig, ref, every_login=every_login))
+    monkeypatch.setattr(login, "hook", _state_service(rig, ref, every_login=opts.every_login))
     real_start = NatsBus.start
 
     async def start(self: NatsBus) -> None:
@@ -102,7 +111,7 @@ async def _bob(rig: Rig, monkeypatch: pytest.MonkeyPatch, url: str | None = None
         await real_start(self)
 
     monkeypatch.setattr(NatsBus, "start", start)
-    bob, _ = await rig.agent("bob", url=url, bus_kw={"renew_sec": renew_sec})
+    bob, _ = await rig.agent("bob", url=opts.url, bus_kw={"renew_sec": opts.renew_sec})
     return bob
 
 
@@ -126,7 +135,7 @@ async def test_after_a_lost_socket_an_ended_follow_stops_counting_once_the_repla
     url = await proxy.start()
     try:
         login = rig.logins["bob"]
-        bob = await _bob(rig, monkeypatch, url, renew_sec=2.0)
+        bob = await _bob(rig, monkeypatch, BobOpts(url, renew_sec=2.0))
         await until(lambda: follow._replays and _follows() and login.calls >= 2, timeout=15,
                     what="a renewal's replay that proves the login service")
         calls = login.calls
@@ -148,7 +157,7 @@ async def test_at_a_scheduled_renewal_follows_never_drops(rig: Rig, monkeypatch:
     await _streams(rig)
     await _publish(rig, TRUST_SUBJECT, _follow_record())
     login = rig.logins["bob"]
-    await _bob(rig, monkeypatch, renew_sec=0.7)
+    await _bob(rig, monkeypatch, BobOpts(renew_sec=0.7))
     await until(_follows, timeout=10, what="the follow counting")
     seen: list[bool] = []
     end = time.monotonic() + 4.0
@@ -167,7 +176,7 @@ async def test_against_an_older_login_service_a_lost_socket_resets_no_follow(
     await _streams(rig)
     await _publish(rig, TRUST_SUBJECT, _follow_record())
     login = rig.logins["bob"]
-    bob = await _bob(rig, monkeypatch, every_login=False)
+    bob = await _bob(rig, monkeypatch, BobOpts(every_login=False))
     await until(_follows, timeout=10, what="the follow counting")
     await _drop(bob)
     await until(lambda: login.calls == 2 and bob._connected, timeout=15, what="the reconnect")
@@ -194,7 +203,7 @@ async def test_goals_and_keys_come_back_after_a_gap(rig: Rig, monkeypatch: pytes
     url = await proxy.start()
     try:
         login = rig.logins["bob"]
-        bob = await _bob(rig, monkeypatch, url)
+        bob = await _bob(rig, monkeypatch, BobOpts(url))
 
         def state() -> tuple[str, int]:
             rec, keys = bob.goal_record("home"), ownerkeys.record_of(KEYS_OWNER)
