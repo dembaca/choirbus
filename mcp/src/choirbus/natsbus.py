@@ -2297,7 +2297,7 @@ def _nats_text(e: NatsError) -> str:
     not one short printable line stays the type name."""
     if _CONTROL_LINE.search(str(e)):
         return f"{CONTROL_LINE_WHY}: {CONTROL_LINE_STEP}"
-    redacted = secret_scan.redact(str(e))
+    redacted = secret_scan.redact(str(e)) or ""
     return redacted if _NATS_TEXT.fullmatch(redacted) else type(e).__name__
 
 

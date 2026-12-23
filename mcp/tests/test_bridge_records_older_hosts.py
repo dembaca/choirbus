@@ -139,7 +139,7 @@ PROVEN = {
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # #1447 (0.132.0): `_nats_text` passes on one short printable line only; no reader of a bridge
         # record changed: the tags pass again
-        "37755cda2920fb3e0ee1fb7651e12c087e4bb6290e9bc37cbfb8cf79ccdc6f2c",
+        "2d40656c04090080d3320bdbf1a8b49bf679bee0537bc927ac5be58f70cfd118",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
