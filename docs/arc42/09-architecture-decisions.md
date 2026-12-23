@@ -9286,7 +9286,7 @@ to pass one to the model.
 
 - One dependency more, `pypdf`, loaded in the reader's process only: a server's start is no slower.
 - The bridge is updated before the hosts; the other way round agents see a note
-  ([upgrade notes](../operator-guide/upgrade-notes.md#upgrading-to-01320-the-bridge-before-the-hosts-for-documents)).
+  ([upgrading guide](../guides/upgrading-guide.md#upgrading-to-01320-the-lobby-is-set-not-assumed)).
 - The reader is separated by a process, not by a sandbox: it runs as the server's user, may read
   that user's files and open connections if a parser of pure Python were taken over. Under corral the
   server's sandbox holds for it too.
