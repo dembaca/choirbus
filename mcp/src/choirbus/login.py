@@ -138,6 +138,8 @@ LOCK_POLL_SEC = 0.2
 # How long the login waits for another process's store lock before it stops with an error and the
 # next reconnect tries again; a store that cannot lock at all goes on, as before (#427).
 LOCK_WAIT_SEC = 30.0
+# #1365: the dialog's sign-in tries the entry's lock this long, then its token is taken in without it.
+DIALOG_LOCK_WAIT_SEC = 2.0
 # `rotate` waits much shorter: the prompt hook gives its one call to the route 3 s
 # (CB_BUS_MAX_TIME, within the hook's 4 s), and a longer wait would read as "no server answers".
 ROTATE_LOCK_WAIT_SEC = 1.5
@@ -576,6 +578,9 @@ class Login:
         # and the event that wakes a poll for it.
         self._handoff: tuple[dict[str, Any], tuple[float, float]] | None = None
         self._woken = asyncio.Event()
+        self._give_way_at = 0.0  # until when a wait for the entry's lock holds that token back (#1365)
+        # A rotation's removals and a sign-in stored without the entry's lock take turns (#1365).
+        self._storing = asyncio.Lock()
         self._lock = asyncio.Lock()
         self._cooldown_until = 0.0
         self._cooldown_why = ""
@@ -658,53 +663,66 @@ class Login:
 
     async def _from_store(self, human: str) -> str:
         """The stored login under its entry's lock: refresh it, else a new approval unless the
-        host cools down."""
+        host cools down. A wait that gave way to the dialog's sign-in (#1365) only takes that in."""
         entry = keystore.refresh_entry(self.settings.issuer, self.settings.client_id, human)
-        async with self._file_lock(entry, follow=human):
-            # #1260: holding the lock, no approval of another process runs: a mark left now is
-            # stale (its process was killed), and must not hold a later follower for its span.
-            await self._io(self._drop_stale_mark, human)
-            # `rotate` may have run while this waited for the lock (it takes no `self._lock`): the
-            # store is empty now, and an approval would bind a new login to the old key.
-            if (token := await self._kept_or_handed(human)) is not None:
-                return token
-            # The mark on the host, whoever left it: a cooldown another process set
-            # while this one was running counts too, so it is read before every
-            # decision to start an approval, not once per object (measured in the
-            # lab: three Keycloak links in two minutes for what the human saw as one
-            # agent).
-            await self._io(self._load_cooldown, human)
-            # Loaded only now: another process may have refreshed meanwhile,
-            # and its stored token is the one to use, never the old one.
-            refresh = await self._io(self._stored_refresh, human)
-            if refresh:
-                try:
-                    await self._refresh(refresh, human)
-                    await self._io(self._clear_cooldown, human)
-                    return self._tokens.access
-                except _InvalidGrant:
-                    log.info("login: the refresh token is no longer valid, asking for a new approval")
-                    await self._io(self._drop_refresh, human)
-            wait = self._cooldown_until - self._now()
-            if wait > 0:
-                # The first error, where this process saw it: "failed" alone hides
-                # whether Keycloak was down or no DM could go out.
-                cause = f" ({self._cooldown_cause})" if self._cooldown_cause else ""
-                raise CoolingDown(f"the last approval {self._cooldown_why}{cause}; "
-                                  f"a new one starts in {int(wait) + 1} s")
+        while True:
+            async with self._file_lock(entry, follow=human) as locked:
+                if locked:
+                    return await self._under_lock(human)
+                # Without the lock nothing stored is refreshed and nothing approved (#427), and the
+                # other process's mark stays. None: the sign-in was cancelled, wait again.
+                async with self._storing:
+                    token = await self._kept_or_handed(human)
+                if token is not None:
+                    return token
+
+    async def _under_lock(self, human: str) -> str:
+        """`_from_store` with the entry's lock held (or none to take)."""
+        # #1260: holding the lock, no approval of another process runs: a mark left now is
+        # stale (its process was killed), and must not hold a later follower for its span.
+        await self._io(self._drop_stale_mark, human)
+        # `rotate` may have run while this waited for the lock (it takes no `self._lock`): the
+        # store is empty now, and an approval would bind a new login to the old key.
+        if (token := await self._kept_or_handed(human)) is not None:
+            return token
+        # The mark on the host, whoever left it: a cooldown another process set
+        # while this one was running counts too, so it is read before every
+        # decision to start an approval, not once per object (measured in the
+        # lab: three Keycloak links in two minutes for what the human saw as one
+        # agent).
+        await self._io(self._load_cooldown, human)
+        # Loaded only now: another process may have refreshed meanwhile,
+        # and its stored token is the one to use, never the old one.
+        refresh = await self._io(self._stored_refresh, human)
+        if refresh:
             try:
-                await self._approve(human)
-            except LoginError as exc:
-                # Any failure, not only a denial: else every call would
-                # send a new DM and leave a new session open in Keycloak.
-                if self._cooldown_until <= self._now():
-                    if isinstance(exc, NoRole):
-                        await self._io(self._cool_down, "lacked the realm role", human, "", exc)
-                    else:
-                        await self._io(self._cool_down, "failed", human, str(exc), exc)
-                raise
-            await self._io(self._clear_cooldown, human)
-            return self._tokens.access
+                await self._refresh(refresh, human)
+                await self._io(self._clear_cooldown, human)
+                return self._tokens.access
+            except _InvalidGrant:
+                log.info("login: the refresh token is no longer valid, asking for a new approval")
+                # Only the refused one: a dialog's sign-in may be stored by now (#1365).
+                await self._io(self._drop_refresh, human, refresh)
+        wait = self._cooldown_until - self._now()
+        if wait > 0:
+            # The first error, where this process saw it: "failed" alone hides
+            # whether Keycloak was down or no DM could go out.
+            cause = f" ({self._cooldown_cause})" if self._cooldown_cause else ""
+            raise CoolingDown(f"the last approval {self._cooldown_why}{cause}; "
+                              f"a new one starts in {int(wait) + 1} s")
+        try:
+            await self._approve(human)
+        except LoginError as exc:
+            # Any failure, not only a denial: else every call would
+            # send a new DM and leave a new session open in Keycloak.
+            if self._cooldown_until <= self._now():
+                if isinstance(exc, NoRole):
+                    await self._io(self._cool_down, "lacked the realm role", human, "", exc)
+                else:
+                    await self._io(self._cool_down, "failed", human, str(exc), exc)
+            raise
+        await self._io(self._clear_cooldown, human)
+        return self._tokens.access
 
     async def _kept_or_handed(self, human: str) -> str | None:
         """A login that needs no approval: after `rotate` the one in memory, else the dialog's
@@ -735,7 +753,7 @@ class Login:
 
     @contextlib.asynccontextmanager
     async def _file_lock(self, entry: str, wait: float | None = None,
-                         follow: str = "") -> AsyncIterator[None]:
+                         follow: str = "") -> AsyncIterator[bool]:
         """The store's lock for this token's entry (flock for a HostFile), taken
         without blocking the event loop. When the store itself cannot lock (`try_lock` raises
         `KeyStoreError` or `OSError`: there is no lock to take), the login goes on as before;
@@ -745,16 +763,19 @@ class Login:
         runs is followed instead (#1260, RT-6.34 step 10): while the store's approval mark of that
         human says one waits, the wait lasts until its deadline (`_follow_mark`), so one approval
         serves every session on the store; the lock's holder stores the token, and this process
-        reads it once the lock is free."""
+        reads it once the lock is free. False only where that wait gave way to the dialog's
+        sign-in (#1365): the lock is another's, and nothing but that token may be taken in."""
         handle: object | None = None
+        gave_way = False
         try:
             handle = await self._wait_or_follow(entry, LOCK_WAIT_SEC if wait is None else wait, follow)
+            gave_way = handle is None
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("login: the store's lock is not taken (%s)", type(exc).__name__)
         finally:
             self._other_until = 0.0  # no longer waiting for another process's approval
         try:
-            yield
+            yield not gave_way
         finally:
             if handle is not None:
                 try:
@@ -762,17 +783,21 @@ class Login:
                 except OSError:
                     pass
 
-    async def _wait_or_follow(self, entry: str, wait: float, follow: str) -> object:
+    async def _wait_or_follow(self, entry: str, wait: float, follow: str) -> object | None:
         """`_file_lock`'s wait: the lock's handle once it is free; a LoginError after `wait`, or
-        after the deadline of another process's approval this one follows (`follow`, #1260).
-        `try_lock`'s KeyStoreError or OSError passes through."""
+        after the deadline of another process's approval this one follows (`follow`, #1260). A
+        login's wait (`follow`) that has the dialog's token to take in ends with None after
+        DIALOG_LOCK_WAIT_SEC instead (#1365). `try_lock`'s KeyStoreError or OSError passes through."""
         deadline = time.monotonic() + wait
         next_read = 0.0
         while (handle := await self._io(self._store.try_lock, entry)) is None:
             if follow and time.monotonic() >= next_read:
                 next_read = time.monotonic() + APPROVAL_MARK_READ_SEC
                 deadline = max(deadline, await self._io(self._follow_mark, follow))
-            if time.monotonic() >= deadline:
+            if follow and self._handoff is not None:  # the person signed in here (#1365)
+                if time.monotonic() >= self._give_way_at:
+                    return None
+            elif time.monotonic() >= deadline:
                 # Never refresh or approve without the lock: two processes would ask twice,
                 # and the later refresh would drop the other's token (#427).
                 raise LoginError(
@@ -848,9 +873,12 @@ class Login:
         except (keystore.KeyStoreError, OSError) as exc:
             log.warning("refresh token not stored: %s", type(exc).__name__)
 
-    def _drop_refresh(self, human: str) -> None:
+    def _drop_refresh(self, human: str, refused: str | None = None) -> None:
+        """The stored refresh token removed; with `refused`, only while that one is still stored."""
         if not human or self._kept is not None:  # after `rotate` nothing is written to the store
             return
+        if refused is not None and self._stored_refresh(human) != refused:
+            return  # a newer login took its place (#1365)
         try:
             self._store.delete(self._entry(human))
         except (keystore.KeyStoreError, OSError) as exc:
@@ -1200,7 +1228,7 @@ class Login:
             "client_id": self.settings.client_id})
         body = _json(resp)
         if resp.status_code == 200:
-            await self._accept(body, human, sent)
+            await self._accept(body, human, sent, used=refresh_token)
             return
         if body.get("error") == "invalid_grant":
             raise _InvalidGrant
@@ -1217,9 +1245,13 @@ class Login:
         goes through the same checks and store as a device approval's (`_accept`: the person, the
         issuer, the client, the realm role), taken in by the approval that waits in this process
         (its poll is woken), else by a token request of its own, which no cooldown holds back:
-        the person signed in themselves. The username on success; LoginError (WrongHuman,
-        NoRole, ...) when the token is refused, or when this process keeps its login in memory
-        after a rotate (a new login would bind to the old key)."""
+        the person signed in themselves. Another process's lock on the entry holds it back
+        DIALOG_LOCK_WAIT_SEC at most (#1365, `_wait_or_follow`). The username on success;
+        LoginError (WrongHuman, NoRole, ...) when the token is refused, when a token is held
+        already, or when this process keeps its login in memory after a rotate (a new login
+        would bind to the old key). A token not taken in is dropped: never stored, and not
+        revoked, since it is the right person's (`_first_look`) and a revocation ends the
+        client in their whole Keycloak session (#1315)."""
         token_url = (await self._discover())["token_endpoint"]
         sent = (self._now(), self._wall())
         resp = await self._post(token_url, {"grant_type": "authorization_code", "code": code,
@@ -1229,32 +1261,40 @@ class Login:
         if resp.status_code != 200:
             raise LoginError(f"the sign-in's code was refused ({_error_of(body, resp)})")
         await self._first_look(body)
-        self._handoff = (body, sent)
+        handoff = self._handoff = (body, sent)
+        self._give_way_at = time.monotonic() + DIALOG_LOCK_WAIT_SEC
         self._woken.set()
         try:
             await self.access_token()
         finally:
-            left, self._handoff = self._handoff, None
-            if left is not None:  # not taken in (a fresh token was held, or a rotate): never kept
-                refresh = left[0].get("refresh_token")
-                if isinstance(refresh, str) and refresh:
-                    await self._revoke(refresh)
-        if left is not None:
+            left = self._handoff is handoff  # not another dialog's, which stays for its own call
+            if left:
+                self._handoff = None
+        if left:
             raise LoginError(ROTATED_RESTART if self._kept is not None else "already signed in")
         return self._user
 
     async def _first_look(self, body: dict[str, Any]) -> None:
-        """The dialog's token before it reaches a waiting approval: another person, or one
-        without the realm role, is revoked and refused here, so the device login goes on, with no
-        cooldown (the person may still approve it). `_accept` checks everything again."""
+        """The dialog's token before it reaches a waiting approval: another person, one without
+        the realm role, or one of another issuer or client is revoked and refused here, so the
+        device login goes on, with no cooldown (the person may still approve it), and the dialog
+        says why even where another call takes the token in. `_accept` checks everything again."""
         access, refresh = body.get("access_token"), body.get("refresh_token")
         claims = payload_of(access) if isinstance(access, str) and access else {}
-        refused = _not_theirs(claims, self._human().strip())
+        refused = _not_theirs(claims, self._human().strip()) or self._not_ours(claims)
         if refused is None:
             return
         if isinstance(refresh, str) and refresh:
             await self._revoke(refresh)
         raise refused
+
+    def _not_ours(self, claims: dict[str, Any]) -> LoginError | None:
+        """Why a token is not this login's issuer's and client's, None when it is."""
+        if str(claims.get("iss", "")).rstrip("/") != self.settings.issuer:
+            return LoginError("the access token comes from another issuer")
+        if claims.get("azp") != self.settings.client_id:
+            return LoginError("the access token was issued to another client")
+        return None
 
     async def _take_handoff(self, human: str) -> str:
         """The dialog's token response, taken in under the token request's locks."""
@@ -1277,11 +1317,13 @@ class Login:
             for t in (nap, woken):
                 t.cancel()
 
-    async def _accept(self, body: dict[str, Any], human: str, sent: tuple[float, float]) -> None:
+    async def _accept(self, body: dict[str, Any], human: str, sent: tuple[float, float],
+                      used: str = "") -> None:
         """A token response: the token's issuer, client and person are checked
         first; only then is the new refresh token stored. `sent` is the monotonic
         and the wall time the request went out: the lifetime counts from there,
-        never from the answer, so a slow answer only shortens it."""
+        never from the answer, so a slow answer only shortens it. `used` is the refresh token a
+        refresh sent: the stored entry is removed for another person only while it holds that."""
         access, refresh = body.get("access_token"), body.get("refresh_token")
         if not isinstance(access, str) or not access:
             raise LoginError("the token response has no access token")
@@ -1292,7 +1334,8 @@ class Login:
         if not human or not isinstance(who, str) or who.casefold() != human.casefold():
             await self._revoke(refresh)
             self._tokens = _Tokens()
-            await self._io(self._drop_refresh, human)
+            if used:  # an approval or the dialog used none: what is stored by now is not theirs (#1365)
+                await self._io(self._drop_refresh, human, used)
             log.error("login refused: the approving person is not the responsible human; tokens dropped")
             if self._notifier is not None:
                 try:
@@ -1301,10 +1344,8 @@ class Login:
                     log.warning("login: the human was not told (%s)", type(exc).__name__)
             raise WrongHuman("the approving person is not the responsible human")
         try:
-            if str(claims.get("iss", "")).rstrip("/") != self.settings.issuer:
-                raise LoginError("the access token comes from another issuer")
-            if claims.get("azp") != self.settings.client_id:
-                raise LoginError("the access token was issued to another client")
+            if (foreign := self._not_ours(claims)) is not None:
+                raise foreign
             access_info = claims.get("realm_access")
             roles = access_info.get("roles") if isinstance(access_info, dict) else None
             if not isinstance(roles, list) or ROLE not in roles:
@@ -1474,7 +1515,7 @@ class Login:
             # without a person there is none to hold here (a second flock of the same file in this
             # process would only wait for itself).
             lock = self._file_lock(self._entry(human), ROTATE_LOCK_WAIT_SEC) if human else contextlib.nullcontext()
-            async with lock:
+            async with lock, self._storing:
                 self._rotate_at.append(now)  # counted once a removal is attempted
                 failed = await self._remove_held(human)
         except LoginError as exc:  # the lock held by another process (an approval waiting)
