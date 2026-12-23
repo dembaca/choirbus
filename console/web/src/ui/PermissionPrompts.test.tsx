@@ -169,7 +169,7 @@ describe("RT-6.13 in doubt no button, only the terminal", () => {
     expect(offerOf(p)).toBeNull()
     expect(render([p])).not.toContain("<button")
     const { api, sent } = fakeApi()
-    for (const b of ["allow", "deny"] as const) await expect(answerPrompt(api, "ann.k", p, b, null)).rejects.toThrow()
+    for (const b of ["allow", "deny"] as const) await expect(answerPrompt({ api: api, anchor: "ann.k", hostKey: null }, p, b)).rejects.toThrow()
     expect(sent).toEqual([])
   })
 
@@ -202,18 +202,18 @@ describe("RT-6.13 an allow without a valid signature never counts, at \"Off\" ne
   it("no gesture, no passkey or no anchor: nothing is sent", async () => {
     const cancelled = fakeApi()
     vi.mocked(sign).mockRejectedValueOnce(new PasskeyError("cancelled", "no gesture was made"))
-    await expect(answerPrompt(cancelled.api, "ann.k", row(), "allow", null)).rejects.toThrow("no gesture")
+    await expect(answerPrompt({ api: cancelled.api, anchor: "ann.k", hostKey: null }, row(), "allow")).rejects.toThrow("no gesture")
     const none = fakeApi([])
-    await expect(answerPrompt(none.api, "ann.k", row(), "allow", null)).rejects.toThrow("no passkey")
+    await expect(answerPrompt({ api: none.api, anchor: "ann.k", hostKey: null }, row(), "allow")).rejects.toThrow("no passkey")
     const unknown = fakeApi()
-    await expect(answerPrompt(unknown.api, "", row(), "allow", null)).rejects.toThrow("anchor")
+    await expect(answerPrompt({ api: unknown.api, anchor: "", hostKey: null }, row(), "allow")).rejects.toThrow("anchor")
     expect([...cancelled.sent, ...none.sent, ...unknown.sent]).toEqual([])
   })
 
   it("every allow asks the passkey anew", async () => {
     const { api } = fakeApi()
-    await answerPrompt(api, "ann.k", row(), "allow", null)
-    await answerPrompt(api, "ann.k", row(), "allow", null)
+    await answerPrompt({ api: api, anchor: "ann.k", hostKey: null }, row(), "allow")
+    await answerPrompt({ api: api, anchor: "ann.k", hostKey: null }, row(), "allow")
     expect(sign).toHaveBeenCalledTimes(2)
   })
 })
@@ -226,7 +226,7 @@ describe("RT-6.43 what is sent (shared vectors)", () => {
     const post = JSON.parse(c.post) as Record<string, string>
     vi.useFakeTimers({ now: Number(signed.iat) * 1000 })
     const { api, sent } = fakeApi([String(signed.key)])
-    await answerPrompt(api, V.chains.owner, c.row, "allow", null)
+    await answerPrompt({ api: api, anchor: V.chains.owner, hostKey: null }, c.row, "allow")
     vi.useRealTimers()
     const [rp, key, raw] = vi.mocked(sign).mock.calls[0]
     expect([rp, key]).toEqual([V.chains.pins.rp_id, signed.key])
@@ -241,7 +241,7 @@ describe("RT-6.43 what is sent (shared vectors)", () => {
 
   it("a deny takes no gesture and names the prompt, never by its salt", async () => {
     const { api, sent } = fakeApi()
-    await answerPrompt(api, "", row(), "deny", null)
+    await answerPrompt({ api: api, anchor: "", hostKey: null }, row(), "deny")
     expect(promptBody(sent[0])).toEqual({ agent: "agent1", request: "abcde", behavior: "deny",
       prompt_ref: "1e29d970061e37f1ee00e760e14b5a2516a0e127ab70cbb5bbb9a70b2b7d45d4" })
     expect(sign).not.toHaveBeenCalled()
@@ -251,7 +251,7 @@ describe("RT-6.43 what is sent (shared vectors)", () => {
     const { api } = fakeApi(["AAAA", "BBBB"])
     for (const [remembered, key] of [["BBBB", "BBBB"], ["CCCC", "AAAA"]]) {
       vi.mocked(sign).mockClear()
-      await allowProof(api, "ann.k", row(), offerOf(row())!, remembered)
+      await allowProof({ api, anchor: "ann.k", hostKey: remembered }, row(), offerOf(row())!)
       expect(vi.mocked(sign).mock.calls[0][1]).toBe(key)
     }
   })

@@ -44,15 +44,20 @@ const signableText = (call: string, description: string): boolean =>
   call !== "" && call !== "{}" && !/\p{Cs}/u.test(call + description)
   && new TextEncoder().encode(call + description).length <= PROMPT_MAX_BYTES
 
-/** What the two buttons act on, or null: no button. The server's `answerable` and the host's `signed`
- * are both needed, and the row must be one the page can sign exactly as it draws it. In doubt: none. */
+/** The server's word and the host's: both are needed. */
+const offered = (p: PermissionPrompt): boolean => p.state === "open" && p.answerable === true && p.allow === "signed"
+
+/** The request, the tool and the home in a form the page can sign. */
+const named = (p: PermissionPrompt): boolean => TOOL.test(p.tool ?? "") && ID.test(p.id) && p.home !== ""
+
+/** What the two buttons act on, or null: no button. The row must be one the page can sign exactly as it
+ * draws it. In doubt: none. */
 export function offerOf(p: PermissionPrompt): Offer | null {
-  if (p.state !== "open" || p.answerable !== true || p.allow !== "signed") return null
+  if (!offered(p) || !named(p)) return null
   const { tool, call, description } = p
   const salt = saltOf(p.salt)
-  if (salt === null || tool === null || call === null || description === null) return null
-  if (!TOOL.test(tool) || !ID.test(p.id) || p.home === "") return null
-  return signableText(call, description) ? { tool, salt, call, description } : null
+  if (salt === null || call === null || description === null) return null
+  return signableText(call, description) ? { tool: tool!, salt, call, description } : null
 }
 
 const OUTCOME: Record<PromptOutcome, string> = {
@@ -69,9 +74,11 @@ export function whereOf(p: PermissionPrompt): string {
   return p.allow === "plain" ? "Answer in the DM or at the terminal." : "Answer at the terminal."
 }
 
+/** Who answers from this browser: the person's anchor and the passkey picked beside the buttons. */
+export interface Answerer { api: ConsoleApi; anchor: string; hostKey: string | null }
+
 /** The passkey's gesture over this one prompt. The key list is read now: a removed key does not sign. */
-export async function allowProof(api: ConsoleApi, anchor: string, p: PermissionPrompt, o: Offer,
-                                 hostKey: string | null): Promise<string> {
+export async function allowProof({ api, anchor, hostKey }: Answerer, p: PermissionPrompt, o: Offer): Promise<string> {
   if (!anchor) throw new Error("your login's anchor is not known yet")
   const view = await api.keysList()
   const listed = view.keys.map((k) => k.credential_id)
@@ -84,13 +91,12 @@ export async function allowProof(api: ConsoleApi, anchor: string, p: PermissionP
 }
 
 /** One answer: sign and send an allow, or send a deny that names the prompt on screen. */
-export async function answerPrompt(api: ConsoleApi, anchor: string, p: PermissionPrompt, behavior: "allow" | "deny",
-                                   hostKey: string | null): Promise<PromptSent> {
+export async function answerPrompt(by: Answerer, p: PermissionPrompt, behavior: "allow" | "deny"): Promise<PromptSent> {
   const o = offerOf(p)
   if (o === null) throw new Error("this prompt is answered at the terminal")
   const head = { agent: p.agent, request: p.id }
-  if (behavior === "deny") return api.answerPrompt({ ...head, behavior, promptRef: await promptRef(o.salt) })
-  return api.answerPrompt({ ...head, behavior, proof: await allowProof(api, anchor, p, o, hostKey) })
+  if (behavior === "deny") return by.api.answerPrompt({ ...head, behavior, promptRef: await promptRef(o.salt) })
+  return by.api.answerPrompt({ ...head, behavior, proof: await allowProof(by, p, o) })
 }
 
 /** What the row says after a click, and whether the buttons may be used again. */
@@ -179,20 +185,35 @@ function Prompt({ p, api, operator, onAnswered, focused, nowMs }: {
   const whole = p.call !== null && p.description !== null
   return (
     <li ref={row} className={"asks__item prompts__item" + (focused ? " asks__item--focus" : "")}>
-      <div className="prompts__head">
-        <span className="chip chip--for-me" title="a tool permission prompt of your own agent">for you</span>
-        <span className="chip">permission</span>
-        {p.tool !== null && <strong className="prompts__tool"><Drawn text={p.tool} /></strong>}
-        <span><Drawn text={p.name || p.agent} /></span>
-        {p.name && p.name !== p.agent && <span className="muted small"><Drawn text={p.agent} /></span>}
-        {p.home && <span className="muted">in <Drawn text={p.home} /></span>}
-        <span className="prompts__age num muted">{since(p.asked * 1000, nowMs)}</span>
-        <span className={p.state === "open" ? "chip" : "chip chip--muted"}>{stateWord(p)}</span>
-      </div>
+      <Head p={p} nowMs={nowMs} />
       {whole ? <Whole call={p.call!} description={p.description!} /> : <Cut p={p} />}
       <Answer p={p} api={api} operator={operator} onAnswered={onAnswered} />
     </li>
   )
+}
+
+/** The tool, the agent and the home on top, then the age and what became of it. */
+function Head({ p, nowMs }: { p: PermissionPrompt; nowMs: number }) {
+  return (
+    <div className="prompts__head">
+      <span className="chip chip--for-me" title="a tool permission prompt of your own agent">for you</span>
+      <span className="chip">permission</span>
+      {p.tool !== null && <strong className="prompts__tool"><Drawn text={p.tool} /></strong>}
+      <Who p={p} />
+      <span className="prompts__age num muted">{since(p.asked * 1000, nowMs)}</span>
+      <span className={p.state === "open" ? "chip" : "chip chip--muted"}>{stateWord(p)}</span>
+    </div>
+  )
+}
+
+/** The agent's name, its id where that differs (it is what is signed), and the home. */
+function Who({ p }: { p: PermissionPrompt }) {
+  const name = p.name || p.agent
+  return (<>
+    <span><Drawn text={name} /></span>
+    {name !== p.agent && <span className="muted small"><Drawn text={p.agent} /></span>}
+    {p.home && <span className="muted">in <Drawn text={p.home} /></span>}
+  </>)
 }
 
 /** The call first, the description after it, both whole, in no box that scrolls or folds. */
@@ -218,23 +239,15 @@ function Cut({ p }: { p: PermissionPrompt }) {
   </>)
 }
 
-function Answer({ p, api, operator, onAnswered }: {
-  p: PermissionPrompt
-  api: ConsoleApi
-  operator: Operator | null
-  onAnswered: () => void
-}) {
+/** One click at a time on one prompt, and what it came to. */
+function useAnswer(by: Answerer, p: PermissionPrompt, onAnswered: () => void) {
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<Said | null>(null)
-  const offer = offerOf(p)
-  const signer = useSigner(api, operator, NO_ASKS)
-  const { hostKey, pick } = useHostKey(signer, offer !== null)
-  const far = p.call === null ? 0 : outsideAscii(p.call, p.description ?? "")
   async function answer(behavior: "allow" | "deny") {
     setBusy(true)
     setSaid(null)
     try {
-      setSaid(saidOf(await answerPrompt(api, operator?.anchor ?? "", p, behavior, hostKey), behavior))
+      setSaid(saidOf(await answerPrompt(by, p, behavior), behavior))
       onAnswered()
     } catch (error: unknown) {
       setSaid(failedOf(error))
@@ -242,13 +255,23 @@ function Answer({ p, api, operator, onAnswered }: {
       setBusy(false)
     }
   }
-  const off = busy || said?.again === false
+  return { said, off: busy || said?.again === false, answer }
+}
+
+function Answer({ p, api, operator, onAnswered }: {
+  p: PermissionPrompt
+  api: ConsoleApi
+  operator: Operator | null
+  onAnswered: () => void
+}) {
+  const offer = offerOf(p)
+  const signer = useSigner(api, operator, NO_ASKS)
+  const { hostKey, pick } = useHostKey(signer, offer !== null)
+  const { said, off, answer } = useAnswer({ api, anchor: operator?.anchor ?? "", hostKey }, p, onAnswered)
   return (
     <div className="prompts__answer">
-      {far > 0 && <p className="prompts__far small">{far} {far === 1 ? "character" : "characters"} outside ASCII</p>}
-      {offer === null && p.state === "open" && <p className="prompts__where small">{whereOf(p)}</p>}
-      {p.last === "refused" && p.state === "open" && said === null
-        && <p className="prompts__refused small">The host refused the last signature.</p>}
+      <Far p={p} />
+      {p.state === "open" && <OpenNote p={p} buttons={offer !== null} answered={said !== null} />}
       {offer !== null && (<>
         {pick && <HostKeyPick pick={pick} />}
         <div className="prompts__buttons">
@@ -258,10 +281,30 @@ function Answer({ p, api, operator, onAnswered }: {
             onClick={() => { void answer("deny") }}>Deny</button>
         </div>
       </>)}
-      <p className="prompts__said small" role="status">
-        {said?.text}
-        {said?.login && <> <a href={said.login}>Sign in again</a></>}
-      </p>
+      <SaidLine said={said} />
     </div>
+  )
+}
+
+/** The count of characters outside ASCII, above the buttons. */
+function Far({ p }: { p: PermissionPrompt }) {
+  const far = p.call === null ? 0 : outsideAscii(p.call, p.description ?? "")
+  if (far === 0) return null
+  return <p className="prompts__far small">{far} {far === 1 ? "character" : "characters"} outside ASCII</p>
+}
+
+function OpenNote({ p, buttons, answered }: { p: PermissionPrompt; buttons: boolean; answered: boolean }) {
+  return (<>
+    {!buttons && <p className="prompts__where small">{whereOf(p)}</p>}
+    {p.last === "refused" && !answered && <p className="prompts__refused small">The host refused the last signature.</p>}
+  </>)
+}
+
+function SaidLine({ said }: { said: Said | null }) {
+  return (
+    <p className="prompts__said small" role="status">
+      {said?.text}
+      {said?.login && <> <a href={said.login}>Sign in again</a></>}
+    </p>
   )
 }
