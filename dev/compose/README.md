@@ -220,6 +220,7 @@ settings or state), its device login answered as alice, every channel in
 Run on 2026-12-23, rows 18 to 21 and 1 to 16, on the quick start stack of a trial merge of `dev` at `a5c2eca20`
 with #1331 (`16ee9bb0`), #1308 (`d0bd95de`), #1320 (`e11d2f48`) and #1358 (`09b76761`): all passed, rows 5
 (the emergency brake) and 6 not run.
+Counter-check the same day on plain `dev` at `a5c2eca20`: rows 18 to 21 each fail (row 21 at the answer, 403 `no_right`).
 
 Run on 2026-12-10, against `feat/745-console-sets` at `80d39000` (#745 on `release/0.115.0`) with row 16, on a
 fresh stack with `./seed.sh --quickstart`: 215 checks passed, none failed, 2 not run (row 5's negative checks and

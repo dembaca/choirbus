@@ -1039,16 +1039,38 @@ async def row10() -> None:
             await x.__aexit__()
 
 
+def _reads(body: Any) -> bool:
+    """A /v1/goals answer says the console reads the bus for this login: without that an answer
+    with no goal proves nothing."""
+    reading = body.get("reading") if isinstance(body, dict) else None
+    return isinstance(reading, dict) and "not reading the bus" not in str(reading.get("reason"))
+
+
+def console_goals_read(user: str, timeout: float = 60, settle: float = 5) -> tuple[int, Any]:
+    """`/v1/goals` for `user` once the console reads the bus for them, and `settle` seconds later,
+    so that the records their reader has on connecting are in; (status, JSON or text)."""
+    browser = console_browser(user)
+    path = "/v1/goals?by=home&scope=everyone"
+    end = time.monotonic() + timeout
+    status, body = 0, None
+    while time.monotonic() < end:
+        status, body = console_fetch(browser, "GET", path)
+        if status != 200 or _reads(body):
+            break
+        time.sleep(2)
+    time.sleep(settle)
+    return console_fetch(browser, "GET", path)
+
+
 async def _row10_outsiders(row: str, public_id: str, private_id: str) -> None:
     """mallory is a member without an agent or a home here: the console answers her, with her own
     sphere alone, so neither goal (ADR-035 point 5, #1347). erin, in no group, gets a session but no
     reader of the bus (row 5 has her refused at the Homes page), so no goal at all."""
-    status, body = await asyncio.to_thread(console_goals, "mallory", 6)
-    check(row, status == 200 and isinstance(body, dict) and not {public_id, private_id} & set(_goal_ids(body)),
-          "mallory (a member of neither home) reads the console and gets neither goal", (status, str(body)[:200]))
+    status, body = await asyncio.to_thread(console_goals_read, "mallory")
+    check(row, status == 200 and _reads(body) and not {public_id, private_id} & set(_goal_ids(body)),
+          "mallory (a member of neither home) reads the console and gets neither goal", (status, str(body)[:300]))
     status, body = await asyncio.to_thread(console_goals, "erin", 6)
-    reason = str((body.get("reading") or {}).get("reason")) if isinstance(body, dict) else ""
-    check(row, status in (401, 403) or (not _goal_ids(body) and "not reading the bus" in reason),
+    check(row, status in (401, 403) or (not _goal_ids(body) and not _reads(body)),
           "erin (outside the members group) gets no goal from the console", (status, str(body)[:300]))
 
 
@@ -1744,12 +1766,15 @@ async def row16() -> None:
 
 
 async def _heard(row: str, name: str, **env: str) -> Agent | None:
-    """A logged-in session on the bus, its warning gone once the bridge is heard."""
+    """A logged-in session on the bus, its warning gone once the bridge is heard; None, and the
+    session ended, when it does not get on the bus."""
     a = await logged_in(name, row, **env)
     if a is None:
         return None
     info = await a.on_bus()
-    check(row, info.get("on_bus") is True, f"{name} on the bus", info)
+    if not check(row, info.get("on_bus") is True, f"{name} on the bus", info):
+        await a.__aexit__()
+        return None
     for _ in range(40):
         if not info.get("warning"):
             break
@@ -1866,7 +1891,10 @@ async def _row20_without(row: str, a: Agent) -> None:
     check(row, isinstance(got, dict) and "_error" not in got and await _mm_copy(HOME_CH, token) is not None,
           "no lobby: a post in the home reaches Mattermost", got)
     got = await _lobby_post(a, f"{token} to lobby")
-    check(row, not (isinstance(got, dict) and got.get("id")), "no lobby: a post to ~agents is refused", got)
+    said = json.dumps(got, default=str).lower()
+    check(row, not (isinstance(got, dict) and got.get("id")) and ("agents" in said or "lobby" in said),
+          "no lobby: a post to ~agents is refused, naming the channel or the lobby", got)
+    say(f"   (the refusal: {said[:300]})")
 
 
 async def _row20_with(row: str, a: Agent) -> None:
