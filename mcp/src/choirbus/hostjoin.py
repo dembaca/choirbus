@@ -17,7 +17,7 @@ RT-6.57); a join file that is there earns one start notice. From the URL:
   and always a trusted human (``CB_TRUSTED_HUMANS``, which a hand-set list adds to, never
   replaces). A hand-set responsible human or owner (``CB_OWNER``) that differs keeps the
   session off the bus. The login's check against the responsible human (RT-6.34 step 5)
-  stays as it is, so a login approved by anyone else is refused and revoked. Without
+  stays as it is, so a login approved by anyone else is refused. Without
   ``?owner=``, ``CB_JOIN_URL`` needs the responsible human set by hand beside it
   (``CB_RESPONSIBLE_HUMAN``, or today's fallback through the trusted humans and ``CB_OWNER``,
   RT-6.8 step 1).

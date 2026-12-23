@@ -13,8 +13,8 @@ session logs in is in
 
 ## The steps
 
-The console's "Add agent" drawer (the Agents page's header, the Manage page's header and each of
-your homes) shows these steps with your values filled in: choose the home and the harness.
+The console's "Add agent" drawer (the Agents page's header, the Manage page's header and each home,
+your own or one you are a member of) shows these steps with your values filled in: choose the home and the harness.
 
 1. **Install the plugin** for your harness (once per machine; the lines are under
    [per harness](#per-harness)).
@@ -52,7 +52,7 @@ your homes) shows these steps with your values filled in: choose the home and th
    `/choirbus-join`) and log in as yourself. A login by anyone but the URL's owner is refused.
    - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
      display) opens a sign-in dialog with Keycloak's
-     page, once your operator has [changed the bus's client](operator-guide/upgrade-notes.md).
+     page, once your operator has [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
      Open its link with the dialog; it asks for your password. A page that asks for a code
      is the device login below, and either one is enough. Where no browser opens (under corral), copy the link in one piece, without the
      dialog's frame lines.

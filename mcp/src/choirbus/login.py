@@ -22,9 +22,10 @@ corral that file is in the sandbox's own home).
 After every approval and every refresh the token's issuer and client are
 checked and its `preferred_username` must be the session's responsible human
 (`owners.responsible_human`): only that human can approve the login. Another
-person's token (or any, should no responsible human be set) is refused: its
-refresh token is revoked in Keycloak, the tokens are dropped here, the refusal
-is logged and told to the human, and `WrongHuman` is raised. Without a
+person's token (or any, should no responsible human be set) is refused: the
+tokens are dropped here, never stored and not revoked (a revocation ends the
+client in the approver's whole Keycloak session, #1317), the refusal is logged
+and told to the human, and `WrongHuman` is raised. Without a
 responsible human no approval starts in the first place (`LoginError`). The refresh token is stored per (issuer, client,
 human) under a file lock, so sessions of one OS user take turns. The host does not check the token's
 signature; the login service does.
@@ -102,9 +103,18 @@ _ROTATED_KEY = ("Host key rotated for this console only: its key and any stored 
                 "or outside corral); other consoles' keys on this machine stay")
 # #1315: nothing is revoked at Keycloak. A revocation ends the client's place in the whole Keycloak
 # session, so every login approved in that browser session ended with it, other stores' and hosts'.
+# How a person ends all their agents' logins (#1317, #1378), word for word as the console says it: only
+# the application's Remove access does; before Keycloak 26.5 a sign-out under the account page's sessions
+# leaves the agents' offline logins running.
+END_LOGINS = ("open your Keycloak account page, Applications, there the application with your agents' "
+              "client ID (your operator knows it), and choose Remove access. This ends them on every "
+              "machine; each agent then needs a new approval.")
+# The sign-out after it, for the next approval: in a browser still signed in, that joins the same
+# Keycloak session, which the login service refuses for 30 minutes once it was used as a copy.
+SIGN_OUT_FIRST = ("Before you approve, sign out of that page or use a private window: in the same browser "
+                  "session the bus may refuse the new login for up to 30 minutes.")
 _REVOKE_HINT = ("The old login is not revoked at Keycloak and stays valid until it runs out: if the key was "
-                "copied, end its Keycloak session too (account page, Sessions), which also ends the logins of "
-                "your other agents approved in that browser session; each then asks for a new approval.")
+                "copied, end all your agents' logins: " + END_LOGINS)
 _ROTATED_REST = (" Running agents keep the old key until they restart: restart every agent of this console on "
                  "this machine, this one too (in Claude Code /mcp, the choirbus server, reconnect is enough); "
                  "each starts with a new key, the first asks for a new approval. "
@@ -980,13 +990,11 @@ class Login:
             if not isinstance(doc, dict) or str(doc.get("issuer", "")).rstrip("/") != self.settings.issuer:
                 raise LoginError("Keycloak's discovery document names another issuer")
             found: dict[str, str] = {}
-            for key in ("device_authorization_endpoint", "token_endpoint", "revocation_endpoint",
-                        "authorization_endpoint"):
+            for key in ("device_authorization_endpoint", "token_endpoint", "authorization_endpoint"):
                 value = doc.get(key)
-                if value is None and key in ("revocation_endpoint", "authorization_endpoint"):
-                    # optional: without a revocation endpoint a wrong person's token is only
-                    # dropped here; without an authorization endpoint there is no sign-in through
-                    # the dialog (ADR-040), the device login stays
+                if value is None and key == "authorization_endpoint":
+                    # optional: without it there is no sign-in through the dialog (ADR-040), the
+                    # device login stays
                     continue
                 if not isinstance(value, str):
                     raise LoginError(f"Keycloak's discovery document has no {key}")
@@ -1406,8 +1414,8 @@ class Login:
         DIALOG_LOCK_WAIT_SEC at most (#1365, `_wait_or_follow`). The username on success;
         LoginError (WrongHuman, NoRole, ...) when the token is refused, when a token is held
         already, or when this process keeps its login in memory after a rotate (a new login
-        would bind to the old key). A token not taken in is dropped: never stored, and not
-        revoked, since it is the right person's (`_first_look`) and a revocation ends the
+        would bind to the old key). A token not taken in, or refused, is dropped: never stored, and not
+        revoked, since a revocation ends the
         client in their whole Keycloak session (#1315)."""
         token_url = (await self._discover())["token_endpoint"]
         sent = (self._now(), self._wall())
@@ -1433,17 +1441,15 @@ class Login:
 
     async def _first_look(self, body: dict[str, Any]) -> None:
         """The dialog's token before it reaches a waiting approval: another person, one without
-        the realm role, or one of another issuer or client is revoked and refused here, so the
-        device login goes on, with no cooldown (the person may still approve it), and the dialog
-        says why even where another call takes the token in. `_accept` checks everything again."""
-        access, refresh = body.get("access_token"), body.get("refresh_token")
+        the realm role, or one of another issuer or client is refused here and dropped, not revoked
+        (#1317), so the device login goes on, with no cooldown (the person may still approve it), and
+        the dialog says why even where another call takes the token in. `_accept` checks everything
+        again."""
+        access = body.get("access_token")
         claims = payload_of(access) if isinstance(access, str) and access else {}
         refused = _not_theirs(claims, self._human().strip()) or self._not_ours(claims)
-        if refused is None:
-            return
-        if isinstance(refresh, str) and refresh:
-            await self._revoke(refresh)
-        raise refused
+        if refused is not None:
+            raise refused
 
     def _not_ours(self, claims: dict[str, Any]) -> LoginError | None:
         """Why a token is not this login's issuer's and client's, None when it is."""
@@ -1480,18 +1486,15 @@ class Login:
         first; only then is the new refresh token stored. `sent` is the monotonic
         and the wall time the request went out: the lifetime counts from there,
         never from the answer, so a slow answer only shortens it. `used` is the refresh token a
-        refresh sent: the stored entry is removed for another person only while it holds that."""
+        refresh sent: the stored entry is removed for another person only while it holds that. A
+        refused token is dropped, never stored and not revoked (#1317): a revocation ends the client
+        in the approver's whole Keycloak session, their own agents' logins of it too."""
         access, refresh = self._tokens_of(body)
         claims = payload_of(access)
         who = claims.get("preferred_username")
         if not human or not isinstance(who, str) or who.casefold() != human.casefold():
-            await self._refuse_person(refresh, human, used)
-        try:
-            lifetime = self._checked_lifetime(body, claims, sent[1])
-        except LoginError:
-            # Never stored, so never used: revoked, or its session stays open in Keycloak.
-            await self._revoke(refresh)
-            raise
+            await self._refuse_person(human, used)
+        lifetime = self._checked_lifetime(body, claims, sent[1])
         await self._keep_refresh(refresh, human)
         self._tokens = _Tokens(access=access, expires_at=sent[0] + lifetime,
                                wall_until=sent[1] + lifetime)
@@ -1507,9 +1510,9 @@ class Login:
             raise LoginError("the token response has no refresh token (is the offline_access scope allowed?)")
         return access, refresh
 
-    async def _refuse_person(self, refresh: str, human: str, used: str) -> NoReturn:
-        """Another person's token response: revoked, the login dropped, the human told."""
-        await self._revoke(refresh)
+    async def _refuse_person(self, human: str, used: str) -> NoReturn:
+        """Another person's token response: dropped, not revoked (#1317), the login dropped, the
+        human told."""
         self._tokens = _Tokens()
         if used:  # an approval or the dialog used none: what is stored by now is not theirs (#1365)
             await self._io(self._drop_refresh, human, used)
@@ -1541,21 +1544,6 @@ class Login:
             self._kept = refresh
             return
         await self._io(self._store_refresh, refresh, human)
-
-    async def _revoke(self, refresh_token: str) -> None:
-        """A refresh token that is not kept (another person's, or a token that
-        failed its checks) is revoked in Keycloak, best effort."""
-        try:
-            url = (await self._discover()).get("revocation_endpoint")
-            if not url:
-                log.warning("login: Keycloak offers no revocation endpoint; the token is only dropped here")
-                return
-            resp = await self._post(url, {"token": refresh_token, "token_type_hint": "refresh_token",
-                                          "client_id": self.settings.client_id})
-            if resp.status_code != 200:
-                log.warning("login: the dropped token was not revoked (HTTP %s)", resp.status_code)
-        except LoginError as exc:
-            log.warning("login: the dropped token was not revoked (%s)", exc)
 
     async def run(self) -> None:
         """Background task: log in once at start (a stored refresh token needs

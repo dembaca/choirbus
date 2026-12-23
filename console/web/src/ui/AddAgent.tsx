@@ -25,16 +25,27 @@ const TABS: [TabId, string][] = [["claude", "Claude Code"], ["opencode", "OpenCo
  * decides: `keeps_code_out` in mcp/src/choirbus/hostjoin.py (RT-6.51 step 5). */
 const URL_ALONE: ReadonlySet<TabId> = new Set<TabId>(["claude", "opencode", "pi"])
 
-/** One place to add agents to: the default home (key "") or an own home. */
-export interface Choice { key: string; label: string; channel: string | null; entry: JoinEntry }
+/** One place to add agents to: the default home (key ""), an own home, or a home of another
+ * person that this one is a member of (`owner`: that person's name, where the answer has it). */
+export interface Choice { key: string; label: string; owner?: string; channel: string | null; entry: JoinEntry }
 
-/** The default home when the console has one, and each own home that is not retired and has a join. */
+/** Each own home, then each home the person is a member of, those that are not retired. */
+function liveHomes(homes: HomesAnswer): { name: string; owner?: string }[] {
+  const own = homes.owned.filter((h) => !h.retired).map((h) => ({ name: h.name }))
+  const theirs = (homes.member ?? []).filter((h) => h.state !== "retired")
+    .map((h) => ({ name: h.name, owner: homes.names[h.owner] }))
+  return [...own, ...theirs]
+}
+
+/** The default home when the console has one, then each own home and then each home the person is
+ * a member of, those that are not retired and have a join (RT-6.50 step 11). */
 export function homeChoices(me: Operator, homes: HomesAnswer | null): Choice[] {
   const out: Choice[] = []
   if (me.join) out.push({ key: "", label: "the default home", channel: null, entry: me.join })
-  for (const h of homes?.owned ?? []) {
-    const entry = homes?.join[h.name]
-    if (!h.retired && entry) out.push({ key: h.name, label: h.name, channel: h.name, entry })
+  if (homes === null) return out
+  for (const { name, owner } of liveHomes(homes)) {
+    const entry = homes.join[name]
+    if (entry) out.push({ key: name, label: name, owner, channel: name, entry })
   }
   return out
 }
@@ -241,7 +252,7 @@ function Where({ choices, choice, onHome }: { choices: Choice[]; choice: Choice;
   return (
     <label className="addagent__where">Home
       <select value={choice.key} onChange={(e) => { onHome(e.target.value) }}>
-        {choices.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+        {choices.map((c) => <option key={c.key} value={c.key}>{c.owner ? `${c.label} (owner ${c.owner})` : c.label}</option>)}
       </select>
     </label>
   )
@@ -280,7 +291,7 @@ function Body({ me, choices, cards, home }: { me: Operator; choices: Choice[]; c
 }
 
 /** "Add an agent": a drawer from the right. `home`: the preselected home ("" = the default). */
-export const HOMES_FAILED_TEXT = "Your own homes could not be read just now: only the default home is listed. "
+export const HOMES_FAILED_TEXT = "Your homes could not be read just now: only the default home is listed. "
   + "Close and open this again in a while."
 
 export function AddAgent({ me, homes, cards, home, homesFailed = false, onClose }: {

@@ -50,7 +50,8 @@ code does today and point here where a decision will change them.
 | ADR-039 | A long-lived `dev` branch for the lab takes every fix and feature PR and replaces the release branches; `main` holds releases only, a release is the merge of `dev` into `main` with the owner's signed tag; a hotfix `hotfix/<x.y.z>` from the last tag goes into `main` and is merged back into `dev`; `dev` runs its whole suite before a release, a hotfix PR its CI as every PR into `main`; nightly CI on `dev`, the services' images also from `dev` (tag `dev`), the go into `dev` from ~masterplan's 👑; tags, their check and publishing unchanged | Decided 2026-12-20; the rules are written, the workflows not yet built | — |
 | ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; the host's dialog built in 0.131.0, on both MCP revisions from #1302 | — |
 | ADR-041 | A session without access to its home runs without it, in its other granted channels, says what is missing, and the home comes by itself; what is meant for the home is refused, never sent elsewhere; reverses the 0.119.0 rule that kept it off the bus |
-| ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23 | #1328 |
+| ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
+| ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23; the rest postponed by the owner 2026-12-23 | #1328 |
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Proposed 2026-12-23, targeted at 0.133.0 | #1406, #190 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
@@ -5825,8 +5826,8 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
   records a host believes) and a new login issuer. The hand-out's own way to the person is what the
   fingerprint does not cover (RISK-41).
 - **A forwarded login code is refused:** after every approval the host compares the token's
-  `preferred_username`, ignoring case, with the responsible human (`CB_RESPONSIBLE_HUMAN`) and refuses and
-  revokes another person's login (RT-6.34 step 5). The join must keep that guard.
+  `preferred_username`, ignoring case, with the responsible human (`CB_RESPONSIBLE_HUMAN`) and refuses
+  another person's login, its tokens dropped (RT-6.34 step 5; revoked until 0.132.0, #1317). The join must keep that guard.
 - **A person's own homes (ADR-023) need a way in:** one URL to give a host, not a hand-out per person.
 - **Two attack paths:** an agent reads untrusted posts, so a setting it can write can be redirected by one
   injected post; and a device flow's code passed on to someone else is that flow's classic phishing path
@@ -6018,7 +6019,8 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      extension.
 
 6. **The console's manage page makes the join URL.** "Add agents" for a home of the person's (ADR-023;
-   since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
+   since 0.132.0 also a home of another person they are a member of, #1445; `?owner=` stays the person
+   who joins; since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
    URL with that person's username as `?owner=` and the command to run it with (since #1370
    `CB_RESPONSIBLE_HUMAN` beside it only where point 3 requires it). **The console never shows
    a fingerprint** (a fingerprint it hands out would be its word about itself), at most the TXT record's
@@ -6059,7 +6061,7 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
        (`~/.claude/projects/<folder>/<session>.jsonl`), which keeps the hooks' lines out of the context
        but on disk, under corral too. So no session's own login sets the owner: it always comes from
        outside the session (the join's login, `?owner=`, a preset), and a code passed on gets another
-       person a refused, revoked login; what remains is a login as the owner, which an agent running as
+       person a refused login; what remains is a login as the owner, which an agent running as
        that person could start anyway.
      - **The environment path's owner is the environment's.** Nothing enforces that `CB_JOIN_URL` comes
        from configuration the agent cannot write: a steered agent that writes it into the project's
@@ -8675,7 +8677,8 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
       answer. Claude Code before 2.1.118 drops every hook of the plugin, so 0.131.0 needs 2.1.118
       or later (its `Needs:` line). The hook API keeps its key across a move, so a client that read the old endpoint
       file during the move still reaches it.
-   8. **Out of scope.** `fork` is a new session and never rebinds. OpenCode and pi pass their own
+   8. **Out of scope.** `fork` is a new session and never rebinds (for `/branch` in a running session
+      changed by the amendment of 2026-12-23 below). OpenCode and pi pass their own
       session ids through their adapters (`OPENCODE_SESSION_ID`, `PI_SESSION_ID`) and are not
       affected: the tool moves nothing for a session other than Claude Code's.
 
@@ -8689,6 +8692,46 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    Claude Code server (indistinguishable from another session in the same checkout, which would
    then speak as this agent); the name following the conversation (variant b: crown, TASKs and
    the HELLO thread would end at every `/clear`).
+
+   *Amendment 2026-12-23 (decided; built for 0.132.0, #1422): after `/resume` the first prompt moves
+   the server, and `/branch` moves it too.* Status: decided by the coordinator on 2026-12-23, the
+   owner is informed. It changes three points of the amendment of 2026-12-21: point 2 (the arming's
+   30 s and the call at `SessionStart`), point 6 (the event the hand-over comes with) and **point 8,
+   which excluded `fork`**. The rest stands, the security rule word for word: only the Claude Code
+   process that started the server, over its own stdio connection, only after the `SessionEnd`
+   hook's arming (or while the server is not bound), once, never onto another live server's session.
+
+   *Context:* a launch with `--resume` or `--continue` runs `SessionStart` with `source` `resume`, as
+   an in-session `/resume` does, but before the plugin's server is connected. Claude Code 2.1.345
+   does not skip the `mcp_tool` hook there, as its hooks reference says, but shows
+   `SessionStart:resume hook failed`; a person took it for a failed start and reconnected.
+   Tried with a dummy plugin: no matcher value tells the two apart, `if` keeps the hook from running
+   at all on that event, and `async`, `once`, `onFailure` and `suppressOutput` leave the message.
+
+   *Decision:*
+   1. **The `SessionStart` `mcp_tool` hook runs for `clear` only.** After an in-session `/resume` the
+      next prompt's call, which exists already, hands over the new id.
+   2. **An arming for `resume` holds until the next prompt**, not 30 s, since a person may type it
+      much later; the `SessionEnd` hook names its reason for it. An arming for `clear`, or one
+      without a reason (a hook of 0.131.0), keeps 30 s. In exchange every arming ends with the first
+      call of Claude Code's hooks, also one that moves nothing (the own id, no id, another live
+      server's session), so none outlives the next prompt. A `/clear` after a `/resume` without a
+      prompt in between uses the resume's arming.
+   3. **`/branch` moves the server (changes point 8).** It ends the old conversation in this process
+      with the reason `resume`, and at the prompt nothing tells it from `/resume`. Moving fits the
+      owner's decision that the name follows the process, and without it the hooks lose the server
+      after `/branch` until `/mcp`, reconnect. A launch with `--fork-session` is a new process with a
+      server and a name of its own, as before.
+   4. **The hand-over at the prompt** names the event `UserPromptSubmit` and has 3 s, below the
+      hook's 5 s.
+
+   *Accepted cost:* between `/resume` and the first prompt the hooks and the status line do not find
+   the server, and the HELLO line comes with the prompt
+   ([RT-6.60](06-runtime-view.md#660-the-server-follows-its-session-across-clear-and-a-resume)).
+
+   *Rejected:* a command hook that hands over the new id through the hook API (no longer the server's
+   own connection, the proof of point 1); keeping the hook and explaining the message in the docs
+   (every resumed start keeps looking like a failed one).
 
 **Alternatives:**
 
@@ -9194,9 +9237,66 @@ to it later comes only with the home or a restart (#1423).
   service's limits (RT-6.10 step 8).
 - No change to the login service, the NATS subjects or the rights.
 
+## ADR-042: A person's documents for the agent: text read in a process of its own, the whole PDF for Claude Code
+
+**Status:** Accepted 2026-12-23 (asked for by the owner on 2026-12-22, bus post 9qybyi8uhtd97xmhyrtuakawch, #1345);
+built in 0.132.0 ([RT-6.23](06-runtime-view.md#623-files-attached-to-a-post) step 5).
+
+**Context:** A person attaches a PDF or an Office file in Mattermost, and `get_file` gave its name and
+size only. The bytes come from a person, often from someone else through them, and the MCP server may
+run on the host, outside the agent's sandbox: a parser that breaks there would break the session, or
+worse. Harnesses differ in what a tool's result may hold: Claude Code saves an embedded resource in
+its session's folder and its Read tool opens a PDF there without a prompt; the others were not shown
+to pass one to the model.
+
+**Decision:**
+
+1. **The bridge passes the bytes on and parses nothing.** A get that says `"document": true` gets
+   the original, whole, at most 8 MB, behind the checks of every get; without the field each answer
+   stays as it was, so an older host and an older bridge both keep working.
+2. **Text is the default for every harness.** The host reads it in a process of its own with limits
+   on time, memory, pages and output, without the session's environment or its streams.
+3. **The whole PDF goes to a harness only once it is tried there:** Claude Code today, by its exact
+   name at the handshake (`claude-code`), so no relative of it is taken for it. The trial with
+   OpenCode is open: it gets the text until someone has made it.
+4. **The content decides the type,** never the name; the result says what was left out, what was
+   broken, and which sheets and slides are hidden, in a note no document can write. The marks in the
+   text itself are a help and no guarantee, since a document can imitate them there; only the note is
+   reliable. Office files
+   are read by an extractor of our own on the standard library, `.docx`, `.xlsx` and `.pptx` only;
+   macro-enabled and old binary files are named, not read.
+5. **A document is data, whoever sent it** (RT-6.16), said in the result's text beside it.
+
+**Alternatives:**
+
+- **A folder of the server's own, with the path in the result:** Claude Code asks for permission at
+  each read outside its folders in manual mode, a sandboxed agent may not see the path at all, and a
+  crash leaves people's files behind.
+- **A converter for everything (markitdown):** 226 MB of dependencies for the formats at hand; pypdf is
+  2 MB, pure Python, and needs nothing beside `cryptography`, which is there already.
+- **python-docx, openpyxl and python-pptx:** three dependencies with lxml that load a file whole,
+  without limits on what it unpacks to, for text that needs a few hundred lines.
+- **Reading in the server's process, in a thread:** a thread cannot be stopped, has no memory limit
+  of its own, and holds the interpreter while it parses.
+- **The text beside the whole PDF for Claude Code, or an argument to choose:** the text would cost up
+  to 10k tokens unasked, an argument some characters of every turn; Read shows the text already.
+- **Reading on the bridge:** one bridge serves all agents, and a parser of people's files does not
+  belong beside its credentials.
+
+**Consequences:**
+
+- One dependency more, `pypdf`, loaded in the reader's process only: a server's start is no slower.
+- The bridge is updated before the hosts; the other way round agents see a note
+  ([upgrading guide](../guides/upgrading-guide.md#upgrading-to-01320-the-lobby-is-set-not-assumed)).
+- The reader is separated by a process, not by a sandbox: it runs as the server's user, may read
+  that user's files and open connections if a parser of pure Python were taken over. Under corral the
+  server's sandbox holds for it too.
+- On macOS the memory limit is kept by the process itself, 20 times a second, not by the system.
+- A scan has no text: outside Claude Code the agent learns that there are pages it cannot read.
+
 ## ADR-043: Keycloak groups as members of a home
 
-**Status:** Accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:33288); the login service's part (the cut's steps 2 and 3) built for 0.132.0 ([RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups)), the console's Manage page not yet. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
+**Status:** Accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:33288); the login service's part (the cut's steps 2 and 3) built for 0.132.0 ([RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups)), the console's Manage page not yet; the rest is postponed by the owner on 2026-12-23. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
 (point 4) was decided by the owner on 2026-12-23: the home's owner, from the operator's list (thread n1:ai-agent-bus-dev:32486, relayed in n1:ai-agent-bus-dev:32498); that it comes in 0.132.0 likewise (thread n1:ai-agent-bus-dev:32402, relayed in n1:ai-agent-bus-dev:32413). The other points, drafted in this ADR and the coordinator's review, the owner accepted with the ADR (same ask). The freshness figures of point 6 come from a test against Keycloak
 26.4.2, the version the repo pins (`dev/compose/compose.yml`, `.github/workflows/keycloak.yml`).
 

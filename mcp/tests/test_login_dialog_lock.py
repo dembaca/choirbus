@@ -143,7 +143,7 @@ async def test_another_issuers_or_clients_token_is_refused_before_the_waiting_st
     script, store, b, holder, start = await _a_waits_b_starts(_Foreign(claims))
     with pytest.raises(login.LoginError, match="another (issuer|client)"):
         await _signin(b)
-    assert script.revoked == ["code-refresh-1"] and b._handoff is None and stored(store) is None
+    assert script.revoked == [] and b._handoff is None and stored(store) is None
     assert not start.done()
     await _end(holder, start)
 
@@ -152,7 +152,7 @@ async def test_another_persons_sign_in_leaves_the_waiting_start_waiting():
     script, store, b, holder, start = await _a_waits_b_starts(CodeScript(code_user="mallory"))
     with pytest.raises(login.WrongHuman):
         await _signin(b)
-    assert script.revoked == ["code-refresh-1"] and stored(store) is None and not start.done()
+    assert script.revoked == [] and stored(store) is None and not start.done()
     await _end(holder, start)
 
 

@@ -215,6 +215,71 @@
         "http://127.0.0.1/*"
       ],
       "webOrigins": []
+    },
+    {
+      "clientId": "agent-bus-noroles",
+      "name": "No roles scope (test only, #1317)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "consentRequired": true,
+      "fullScopeAllowed": false,
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "true"
+      },
+      "defaultClientScopes": [
+        "basic"
+      ],
+      "optionalClientScopes": [
+        "offline_access"
+      ],
+      "protocolMappers": [
+        {
+          "name": "audience agent-bus",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "agent-bus-noroles",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "preferred_username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ],
+      "redirectUris": [
+        "http://127.0.0.1/*"
+      ],
+      "webOrigins": []
     }
   ],
   "users": [
@@ -262,6 +327,25 @@
       "realmRoles": [
         "offline_access"
       ],
+      "groups": [
+        "members"
+      ]
+    },
+    {
+      "username": "nora",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "nora@example.test",
+      "firstName": "Nora",
+      "lastName": "Example",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "nora-test-pw",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [],
       "groups": [
         "members"
       ]
