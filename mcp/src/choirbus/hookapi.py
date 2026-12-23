@@ -757,8 +757,7 @@ class HookAPI:
         """One check of a long poll: the inbox connected first (it is the one
         that rings the next), then wake() in its slot."""
         await _inbox_open()
-        with owners.no_wait():
-            return await self._run(wake, client, query, payload)
+        return await self._run(wake, client, query, payload)
 
     async def _long_poll(self, client: ChatPort, query: Mapping[str, str],
                          payload: Mapping[str, Any], reader: asyncio.StreamReader) -> Reply:
