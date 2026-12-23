@@ -506,6 +506,22 @@ At most one copy op waits per agent and two in all, and one `brief` one beside t
 ([arc42 §6.33 step 5](arc42/06-runtime-view.md#633-an-agent-attaches-a-file)). A bridge or a
 session before `files` ignores that key and carries or shows the post without its files.
 
+## Over NATS: the bridge's report of a refused post
+
+When the bridge will not write an agent's post to Mattermost for good, it
+publishes on `<bus>.relay.dm.<agent>.<the bridge bot's id>`, the subject of a forwarded
+direct message, where `<agent>` is the post's sender:
+
+```json
+{"v":2,"kind":"mirror_refused","home":"proj","seq":12,"why":"not_found"}
+```
+
+`home` and `seq` name the post; `why` is a code, never Mattermost's words. A refused
+reaction is not reported. A host reads
+`v` 1 there as a forwarded DM and drops every version it does not know. When a report is
+sent and what the host shows is [arc42 §6.47 step 13](arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)
+(RT-6.47).
+
 ## Over NATS: a permission prompt by DM
 
 With plan B piece 10, on in every home from 0.118.0 (tool permission prompts by DM over the bridge,

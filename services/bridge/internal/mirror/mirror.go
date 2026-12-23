@@ -155,6 +155,8 @@ type Mirror struct {
 	Copies *Copies
 	// PostLinks links the post ids in a mirrored text; nil leaves them text.
 	PostLinks PostLinks
+	// Reports (report.go) tells the agent of a final refusal; nil tells nobody.
+	Reports *Reports
 	// A person's answers from the console (answer.go, RT-6.42 step 14): the
 	// account records, the usernames and the last answers; without all three
 	// no note is posted, logged. Notes finds a note posted before a crash;
@@ -696,7 +698,7 @@ func (m *Mirror) replyTarget(ctx context.Context, cid, sender, linked string, se
 	if err != nil {
 		return Target{}, false, err
 	}
-	why := t.Why
+	why, code := t.Why, t.Code
 	if ok && msg.MMRoot != "" && t.RootID != "" {
 		// A reply to a reply joins its thread: the thread's root passes the
 		// same check, so no reply lands in another agent's thread.
@@ -705,7 +707,7 @@ func (m *Mirror) replyTarget(ctx context.Context, cid, sender, linked string, se
 		if err != nil {
 			return Target{}, false, err
 		}
-		why = rt.Why
+		why, code = rt.Why, rt.Code
 	}
 	if ok {
 		return t, false, nil
@@ -714,5 +716,14 @@ func (m *Mirror) replyTarget(ctx context.Context, cid, sender, linked string, se
 		m.Copies.Record(m.Home, seq, Copy{Sender: sender, Attached: []string{},
 			Refused: refuseAll(msg.Files, WhyNotMirrored), Why: why})
 	}
-	return Target{}, true, m.save(ctx, seq, Post{})
+	return Target{}, true, m.skipRefused(ctx, sender, seq, msg, code)
+}
+
+// skipRefused moves past a refused message and then reports it (report.go).
+func (m *Mirror) skipRefused(ctx context.Context, sender string, seq uint64, msg message.Msg, code string) error {
+	if err := m.save(ctx, seq, Post{}); err != nil {
+		return err
+	}
+	m.report(sender, seq, msg, code)
+	return nil
 }

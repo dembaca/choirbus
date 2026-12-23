@@ -11,6 +11,7 @@ package mirror
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 )
@@ -23,7 +24,8 @@ type Target struct {
 	Webhook                     bool   // from_webhook or override_username in its props
 	AuthorName                  string // the author's username
 	AuthorBot                   bool   // Mattermost's is_bot of the author
-	Why                         string // set on a refusal: the reason, as logged (#1304)
+	Why                         string // set on a refusal: the reason the agent is told (#1304)
+	Code                        string // set with Why: the reason's code in a report (report.go)
 }
 
 // ThreadRoot is the root a reply to the post goes under: Mattermost threads
@@ -49,45 +51,53 @@ func SeqRef(seq uint64) string { return strconv.FormatUint(seq, 10) }
 // looks like a sequence.
 func MMRef(post string) string { return "m" + post }
 
+// whyNoTarget is the one reason an agent is told for a named post that does not
+// exist, is deleted, cannot be read or is in another channel (#1435): telling them
+// apart would say that a post id exists elsewhere. The log keeps the exact one.
+const whyNoTarget = "the post is not in this channel or cannot be read"
+
 // target checks the Mattermost post `id` a message of sender names: ok only
 // when it may be written to (above). linked is the Mattermost username of
 // the sender's proven bot (Links.ShownAs), "" when none is proven. An error
-// is a read that may pass (a 5xx, a 429, the network): the reader tries the
+// is a read that may pass (a 401, a 5xx, a 429, the network): the reader tries the
 // message again; every other refusal is logged and skips the message.
 func (m *Mirror) target(ctx context.Context, channelID, sender, linked, id string) (Target, bool, error) {
-	refuse := func(why string, args ...any) (Target, bool, error) {
+	refuse := func(code, why string, args ...any) (Target, bool, error) {
 		m.Log.Warn("bridge: a reply or reaction naming a Mattermost post is not written",
 			append([]any{"home", m.Home, "agent", sender, "post", id, "why", why}, args...)...)
-		return Target{Why: why}, false, nil
+		if code == CodeTargetUnreadable {
+			why = whyNoTarget
+		}
+		return Target{Why: why, Code: code}, false, nil
 	}
 	if m.Targets == nil {
-		return refuse("no post lookup")
+		return refuse(CodeTargetUnreadable, "no post lookup")
 	}
 	t, err := m.Targets.Target(ctx, id)
 	if err != nil {
-		if transient(err) {
+		if transient(err) || tokenInvalid(err) {
 			return Target{}, false, err
 		}
-		return refuse("not readable", "error", err)
+		return refuse(CodeTargetUnreadable, "not readable", "error", err)
 	}
 	switch {
 	case t.ID != id:
-		return refuse("another post came back")
+		return refuse(CodeTargetUnreadable, "another post came back")
 	case t.ChannelID != channelID:
-		return refuse("a post of another channel")
+		return refuse(CodeTargetUnreadable, "a post of another channel")
 	case t.DeleteAt != 0:
-		return refuse("deleted")
+		return refuse(CodeTargetUnreadable, "deleted")
 	case t.Type != "":
-		return refuse("not an ordinary post")
+		return refuse(CodeTargetNotOrdinary, "not an ordinary post")
 	case t.Webhook:
-		return refuse("a webhook's post")
+		return refuse(CodeTargetWebhook, "a webhook's post")
 	case t.AuthorBot && (linked == "" || !strings.EqualFold(t.AuthorName, linked)):
 		own, err := m.ownCopy(ctx, sender, t.ID)
 		if err != nil {
 			return Target{}, false, err
 		}
 		if !own {
-			return refuse("a bot's post, not the sender's own and not a copy of this home's")
+			return refuse(CodeTargetBot, "a bot's post, not the sender's own and not a copy of this home's")
 		}
 	}
 	return t, true, nil
@@ -120,4 +130,11 @@ func (m *Mirror) ownCopy(ctx context.Context, sender, id string) (bool, error) {
 		return len(p.Answers) == 0, nil
 	}
 	return p.Asker == sender, nil
+}
+
+// tokenInvalid says Mattermost refused the bridge's token (401): it says nothing about
+// the post, so the read is tried again, as a write is. A 403 is about the post and final.
+func tokenInvalid(err error) bool {
+	var st interface{ HTTPStatus() int }
+	return errors.As(err, &st) && st.HTTPStatus() == 401
 }
