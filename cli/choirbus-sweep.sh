@@ -131,7 +131,7 @@ STATE_RE='^(askmode|asks|channel|coord|gate|last|listen|nonce|notice|presence|re
 # those whose server is gone.
 # `.env.tmp` too: a signal between the temp file and its `os.replace`
 # leaves one, and nothing else would ever remove it (review of #34).
-ENDPOINT_RE='^endpoint-(sid-)?[0-9a-f]{16}\.env(\.tmp)?$'
+ENDPOINT_RE='^endpoint-(sid-)?[0-9a-f]{16}(\.env|\.[0-9]+\.clash)(\.tmp)?$'
 is_state_file() { [[ "$(basename "$1")" =~ $STATE_RE ]]; }
 # Per-agent state keyed by the NATS name (RT-6.1 step 7, RT-6.2 step 9): any kind, by
 # pattern (natsbus.NAME_HASH_LEN characters of lower-case base32, no prefix since #274),
@@ -415,11 +415,12 @@ if (( untied > 0 )); then
 fi
 
 # --- 3. endpoint files of servers that are gone ------------------------------
-# A crashed MCP server leaves its endpoint file (RT-6.17). Removed once its
+# A crashed MCP server leaves its endpoint file, or its clash file (RT-6.17). Removed once its
 # CB_BUS_PID is no longer alive and the file is an hour old: a server starting
 # right now may not have been seen alive yet.
 gone=0
-for f in "$STATE_DIR"/endpoint-*.env "$STATE_DIR"/endpoint-*.env.tmp; do
+for f in "$STATE_DIR"/endpoint-*.env "$STATE_DIR"/endpoint-*.env.tmp \
+         "$STATE_DIR"/endpoint-*.clash "$STATE_DIR"/endpoint-*.clash.tmp; do
   [[ "$(basename "$f")" =~ $ENDPOINT_RE ]] || continue
   is_live "$(field "$f" CB_BUS_PID MM_BUS_PID)" && continue
   [[ -n "$(find "$f" -mmin +60 2>/dev/null)" ]] || continue
