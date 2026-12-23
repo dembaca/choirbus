@@ -6,6 +6,7 @@ package admin
 // owner it was set under owns the home. A change goes over the group record's own revision.
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,6 +16,12 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
+
+// groupViewDeadline bounds the reads of the groups' people in one answer of a home's groups (GET
+// and PATCH): up to MaxHomeGroups groups are read one after another, and the console gives up
+// after 10 s and then takes a change already saved for failed. Past it the rows not yet read say
+// members_unread; the write is never undone.
+const groupViewDeadline = 3 * time.Second
 
 // noRealmNote is what a home's groups say without the realm client (ADR-043 point 7).
 const noRealmNote = "group members not listed: the login service has no read right on the realm (CB_AUTH_REALM_CLIENT_ID)"
@@ -114,8 +121,10 @@ func (h *handler) getGroups(w http.ResponseWriter, r *http.Request, gc groupCall
 }
 
 // groupsView is the view of the record g of the home c, with each counting group's people where
-// the realm can be read.
+// the realm can be read within groupViewDeadline.
 func (h *handler) groupsView(r *http.Request, c directory.Channel, g directory.HomeGroups) groupsView {
+	ctx, cancel := context.WithTimeout(r.Context(), groupViewDeadline)
+	defer cancel()
 	a := h.store.AllowedGroups()
 	v := groupsView{Home: c.Name, State: groupState(c), Groups: []groupRow{}, Allowed: a.Listed(),
 		AllowedParent: a.Parent(), MembersListed: h.store.ReadsGroupPeople()}
@@ -126,7 +135,7 @@ func (h *handler) groupsView(r *http.Request, c directory.Channel, g directory.H
 	for _, e := range g.Groups {
 		row := groupRow{Path: e.Path, Owner: e.Owner, By: e.By, At: e.At, Allowed: a.Allows(e.Path),
 			Counts: slices.Contains(counting, e.Path), PreviousOwner: e.Owner != c.Owner}
-		h.rowMembers(r, &row)
+		h.rowMembers(ctx, &row)
 		v.Groups = append(v.Groups, row)
 	}
 	if !v.MembersListed && len(g.Groups) > 0 {
@@ -135,12 +144,13 @@ func (h *handler) groupsView(r *http.Request, c directory.Channel, g directory.H
 	return v
 }
 
-// rowMembers adds a counting group's people, or says they could not be read.
-func (h *handler) rowMembers(r *http.Request, row *groupRow) {
+// rowMembers adds a counting group's people, or says they could not be read (also once the
+// answer's deadline has passed).
+func (h *handler) rowMembers(ctx context.Context, row *groupRow) {
 	if !row.Counts || !h.store.ReadsGroupPeople() {
 		return
 	}
-	got, err := h.store.GroupAnchors(r.Context(), row.Path)
+	got, err := h.store.GroupAnchors(ctx, row.Path)
 	if err != nil {
 		h.cfg.Log.Warn("home group's people unread", "path", row.Path, "reason", err.Error())
 		row.MembersUnread = true
