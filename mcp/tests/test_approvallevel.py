@@ -385,6 +385,14 @@ def test_what_is_no_setting_is_not_taken(raw: bytes) -> None:
     assert approvallevel.offer(raw, sender=ME) is False
 
 
+@pytest.mark.parametrize("broken", [{"iat": "soon"}, {"iat": -1}, {"signer": 5}, {"signer_key": None}])
+def test_a_record_that_does_not_say_who_and_when_leaves_the_owners_in_force(broken: dict[str, Any]) -> None:
+    _offer(_record("host"))
+    obj = _chat_approvals_obj(signer=ME, **_times(NOW + 5)) | broken
+    assert approvallevel.offer(_raw(obj), sender=ME, now=NOW + 60) is False
+    assert _now().level == "host"
+
+
 def test_a_malformed_setting_does_no_harm_to_the_follow_beside_it() -> None:
     now = int(time.time())
     subject = f"trust.{HOME}.{ME}"
