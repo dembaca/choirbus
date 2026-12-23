@@ -415,6 +415,50 @@ async def test_a_connection_that_dies_during_the_drain_is_lost_at_once(
     assert [h.get("lost", False) for h in hellos] == [False, True] and login.calls == 2
 
 
+@pytest.mark.parametrize("feeds", [True, False])  # after the drain, and where there is nothing to drain
+async def test_a_gap_during_a_planned_renewal_is_a_loss_and_told_once(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, feeds: bool) -> None:
+    """A gap, a missing echo or a failed flush wakes the supervisor while the renewal still closes a living
+    connection (#1348): the renewal answers it, so its hello says `lost`, and no second reconnect follows."""
+    hellos = _spy_hellos(monkeypatch)
+    login = rig.logins["bob"]
+    bob, _ = await rig.agent("bob")
+    real_answers, asked = bob._answers, []
+
+    async def answers(nc: Any) -> bool:
+        alive = await real_answers(nc)
+        asked.append(alive)
+        if len(asked) == (2 if feeds else 1):
+            bob._gap("home")
+        return alive
+
+    monkeypatch.setattr(bob, "_answers", answers)
+    if not feeds:
+        monkeypatch.setattr(bob, "_feeds", lambda: [])
+    _renew(bob)
+    await until(lambda: login.calls >= 2 and bob._connected, timeout=15, what="the renewal")
+    await asyncio.sleep(2.5)  # past the wait before an unplanned reconnect
+    assert all(asked) and len(asked) == (2 if feeds else 1)
+    assert [h.get("lost", False) for h in hellos] == [False, True] and login.calls == 2
+
+
+async def test_a_stop_during_a_planned_renewal_is_no_loss(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    bob, _ = await rig.agent("bob")
+    monkeypatch.setattr(bob, "_supervise", None)
+    for t in bob._tasks:
+        t.cancel()  # the renewal runs here alone
+    real_drain = bob._drain_feeds
+
+    async def drain() -> Any:
+        bob._stopping = True  # as stop() begins
+        bob._wake.set()
+        return await real_drain()
+
+    monkeypatch.setattr(bob, "_drain_feeds", drain)
+    await bob._close_for_renewal()
+    assert bob._nc is None and not bob._lost
+
+
 async def test_a_renewal_whose_drain_ran_out_of_time_is_not_lost(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """A slow handler holds the drain up to DRAIN_SEC on a living connection: a planned renewal still."""
     monkeypatch.setattr(natsbus, "DRAIN_SEC", 0.3)

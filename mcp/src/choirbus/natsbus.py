@@ -3238,23 +3238,29 @@ class NatsBus:
         round trip within RENEW_CHECK_SEC first: a dead one the host has not noticed yet (a WLAN
         change) makes this a lost connection (#1363), so the hello says `lost`, and it closes at
         once. From a living one what came already is handed over before the close (#1348), and it is
-        asked again then: one that died meanwhile is lost too. A wake that came until the close (that
-        loss, a gap) is answered by the connection the supervisor makes next."""
+        asked again then: one that died meanwhile is lost too."""
         self._planned = False
         self._ready.clear()  # a send now waits for the new connection
         async with self._send_lock:  # queued before any send that comes after the renewal began
             await self._judge_old()
             if self._lost or not self._feeds():
-                await self._close_old()
-                self._wake.clear()
+                await self._close_renewed()
                 return
         left = await self._drain_feeds()  # without the lock: a handler may send
         async with self._send_lock:
             await self._judge_old()
-            await self._close_old()
-            self._wake.clear()
+            await self._close_renewed()
         for t in left:
             t.cancel()
+
+    async def _close_renewed(self) -> None:
+        """The close, then the wakes that came since the renewal began: each is a loss (a gap, a missing
+        echo, a failed flush, a drop), answered by the connection the supervisor makes next, so its hello
+        says `lost`. None is a renewal's: the timer of this one has ended (_renew_after), and the next is
+        only started by _open. A stop's wake is no loss."""
+        await self._close_old()
+        self._lost |= self._wake.is_set() and not self._stopping
+        self._wake.clear()
 
     async def _judge_old(self) -> None:
         """A connection that does not answer before its renewal's close is a lost one; a handler still
