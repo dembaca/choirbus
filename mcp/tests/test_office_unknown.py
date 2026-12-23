@@ -46,6 +46,21 @@ def test_it_is_counted_in_every_part_text_comes_from(parts):
     assert _read(parts).summary == _note(1)
 
 
+SYMBOL = '<w:sym w:font="Wingdings" w:char="F0FE"/>'
+EMOJI = '<w16se:symEx xmlns:w16se="w16se" w16se:font="Segoe UI Emoji" w16se:char="1F60A"/>'
+
+
+@pytest.mark.parametrize("run, note", [
+    (SYMBOL, "not shown: symbols"), (SYMBOL * 2, "not shown: symbols"), (EMOJI, "not shown: symbols"),
+    (f'<mc:AlternateContent xmlns:w16se="w16se"><mc:Choice Requires="w16se">{EMOJI}</mc:Choice></mc:AlternateContent>', _note(1)),
+    (f"<w:rPr>{SYMBOL}</w:rPr>", ""), ('<a:sym xmlns:a="a" typeface="Wingdings"/>', "")],
+    ids=["a symbol", "two", "an emoji", "an emoji without its fallback", "formatting", "a font"])
+def test_a_character_named_by_its_number_is_noted(run, note):
+    """An arrow or a ticked box in a form: without the note an agent would miss just the tick."""
+    got = _read(docx(f"<w:p><w:r><w:t>Yes</w:t></w:r><w:r>{run}</w:r></w:p>"))
+    assert (got.text, got.summary) == ("Yes", note)
+
+
 def test_a_part_that_only_lists_things_counts_none():
     parts = xlsx(ROW, styles=TEXT)
     parts["xl/workbook.xml"] = str(parts["xl/workbook.xml"]).replace("<sheets>", f"{TEXT}<sheets>")

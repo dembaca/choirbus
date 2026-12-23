@@ -177,9 +177,10 @@ class Package:
 # --- running text: Word's and PowerPoint's share the elements' names -------------------------------
 
 _SKIP = {"del", "moveFrom", "pPr", "rPr"}  # what is deleted, formatting
+SYMBOLS = "symbols"  # characters named by a number in a font: arrows, ticked boxes
 _LEFT_OUT = {"blip": "images", "imagedata": "images", "chart": "charts", "relIds": "diagrams",
              "OLEObject": "embedded objects", "oleObj": "embedded objects",
-             "slicer": "slicers", "timeslicer": "slicers", "contentPart": "ink"}
+             "slicer": "slicers", "timeslicer": "slicers", "contentPart": "ink", "symEx": SYMBOLS}
 _SHAPES = ("sp", "wsp", "grpSp", "graphicFrame", "cxnSp", "pic", "anchor", "inline")
 _SIGNS = {"tab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
 
@@ -324,6 +325,10 @@ class Flow(Xml):
         if self._rows:
             self._rows[-1].append(one_line(text))
 
+    def _symbol(self, attrs: Attrs) -> None:
+        if attrs.get("char"):  # Word's; DrawingML has a <sym> too, a mere font
+            self.out.miss(SYMBOLS)
+
     def _reference(self, attrs: Attrs) -> None:
         self._add(_note_mark(attrs))
 
@@ -335,7 +340,7 @@ class Flow(Xml):
         self._mark = f"{one_line(attrs.get('author', ''))}: "
 
     _STARTS = {**dict.fromkeys(_SHAPES, _shape), "cNvPr": _shape_named, "docPr": _shape_named,
-               "compatExt": _control,
+               "compatExt": _control, "sym": _symbol,
                "r": _new_run, "p": _paragraph, "t": _run, "text": _comment, "tr": _row, "tc": _cell,
                "footnoteReference": _reference, "endnoteReference": _reference,
                "footnote": _note, "endnote": _note, "comment": _author}

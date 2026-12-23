@@ -43,10 +43,10 @@ _KNOWN = {
     _OPEN + "package/2006/content-types": "-", _OPEN + "package/2006/relationships": "-",
 }
 # Microsoft's extensions: the formats that know them, and the few elements that count. The others are
-# told without a name, since some are called like one of the format's own (x15:workbookPr). One whose
-# elements show text that is told nowhere stays out, so that the fallback is read, which has it: Word's
-# symex, an emoji (w16se:symEx) with the character itself in the fallback.
+# told without a name, since some are called like one of the format's own (x15:workbookPr).
+_SYMBOLS = _MS + "word/2015/wordml/symex"
 _EXTENSIONS = {
+    _SYMBOLS: ("w", "symEx"),
     **{_MS + x: ("w", "") for x in ("word/2010/wordprocessingDrawing", "word/2012/wordprocessingDrawing", "word/2012/wordml",
                                     "word/2018/wordml")},
     **{_MS + x: ("w", "contentPart") for x in ("word/2010/wordml", "word/2010/wordprocessingInk")},
@@ -68,6 +68,10 @@ _EXTENSIONS = {
     _MS + "drawing/2014/chartex": ("wxp", "chart"), _MS + "drawing/2015/9/8/chartex": ("wxp", "chart"),
 }
 
+
+# Known, but no reason to choose an alternative: an emoji (w16se:symEx) names its character by a number,
+# and the fallback has the character itself.
+_UNREAD = {_SYMBOLS}
 
 # The elements that count, by namespace; None: all.
 _COUNT: dict[str, frozenset[str] | None] = {
@@ -153,6 +157,7 @@ class _Reader:
     def _pass(self, tag: str) -> None:
         if not self._passed:
             self._held, self._choice = False, bool(self._around) and tag in _CHOICES
+        self._held |= tag == _SYMBOLS + "}symEx"  # a character, though not as text
         self._passed += 1
 
     def end(self, tag: str) -> None:
@@ -228,7 +233,7 @@ class _Reader:
 
     def _knows(self, prefix: str) -> bool:
         space = (self._prefixes.get(prefix) or [""])[-1]
-        return self._rules is not None and space in self._rules.spaces
+        return self._rules is not None and space in self._rules.spaces and space not in _UNREAD
 
     def _attrs(self, tag: str, raw: Attrs) -> Attrs:
         """The attributes the format has, a relationship's as `r:<name>`. Word's own are qualified,
