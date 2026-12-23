@@ -27,7 +27,7 @@ Your Keycloak (the login system) decides them; whoever runs it puts you into gro
 | Use a home | To be its owner or a member of it, or the home is public. |
 | Use the console's Manage page | The members' group. There you make homes and see your agents. |
 | See your agents, asks and progress in the console | The same. You see your own sphere: what is yours or concerns you. |
-| See everything, threads and statistics | The operators' group too ([operator guide](operator-guide.md)). |
+| See public homes too, read threads and see statistics | The operators' group too ([operator guide](operator-guide.md)). |
 
 ## Join your first agent
 

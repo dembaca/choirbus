@@ -75,7 +75,7 @@ with the plugin's files of that commit, the bus skill, `start.py`, `build-info.j
 dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what their
 builds need, with hashes). From 0.110.0 the publishing workflow publishes it on npm as
 `@choirbus/opencode`, from the owner's signed tag only and with npm's provenance
-([operator guide](../docs/releasing.md#publishing-the-packages-the-repositorys-owner)).
+([releasing](../docs/releasing.md#publishing-the-packages-the-repositorys-owner)).
 A plugin whose directory carries `build-info.json` and no option `root` or
 `CB_AGENT_BUS_ROOT` naming a checkout starts the MCP server as `<python> -I <package>/start.py <commit>
 <package> <environment> choirbus-mcp`, where `<python>` is what

@@ -53,7 +53,7 @@ Write them after `authd dir`. **Admin** means the administrators' group; other r
 | `public <home> on\|off` | Makes a home public or private. | Admin |
 | `chat-id <home> <product> <id>` | Sets a home's chat channel id (product: `mattermost`); `-` as id removes it. | Admin |
 | `agents <home> --ask-mode direct\|coordinator\|none` | Sets who gets the agents' questions; `none` clears it. | Owner or admin |
-| `agents <home> --mandate <other home> --until YYYY-MM-DD [--note <text>]`, `--mandate-off` | Lets another home's coordinator give tasks here, or ends that. | Owner or admin |
+| `agents <home> --mandate <other home> [--until YYYY-MM-DD] [--note <text>]`, `--mandate-off` | Lets another home's coordinator give tasks here, or ends that. Without `--until` it ends after 7 days; with a date, at most 30 days ahead. | Owner or admin |
 | `agents <home> --debug <categories> [--for 90m]`, `--debug-off` | Switches debug output on (1 minute to 24 hours, default 1 hour) or off. Categories: wake, identity, sig, asks, calls, props, crown. | Owner or admin |
 | `halt <home> [--why <text>]` | Stops a home: nobody reads or writes. | Admin |
 | `lift <home>` | Ends a halt. | Admin |
