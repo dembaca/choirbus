@@ -162,7 +162,9 @@ async def test_the_rotate_route_answers_what_it_did_beside_the_state(api, monkey
     monkeypatch.setenv("CORRAL_SANDBOX", "1")
     _nonce()
     got = (await h.post("/v1/login/rotate", json={"nonce": NONCE})).json()
-    assert got["rotated"] == login.ROTATED and got["state"] == "starting" and "bus" in got
+    assert got["rotated"] == login.ROTATED and "bus" in got
+    # with no login to keep it says at once how to get back (#1310)
+    assert got["state"] == "error" and got["reason"] == login.ROTATED_RESTART
 
 
 async def test_the_rotate_route_takes_a_valid_nonce_once(api, monkeypatch):  # noqa: F811
