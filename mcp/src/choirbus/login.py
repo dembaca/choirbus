@@ -106,7 +106,8 @@ _REVOKE_HINT = ("The old login is not revoked at Keycloak and stays valid until 
                 "copied, end its Keycloak session too (account page, Sessions), which also ends the logins of "
                 "your other agents approved in that browser session; each then asks for a new approval.")
 _ROTATED_REST = (" Running agents keep the old key until they restart: restart every agent of this console on "
-                 "this machine, this one too; each starts with a new key, the first asks for a new approval. "
+                 "this machine, this one too (in Claude Code /mcp, the choirbus server, reconnect is enough); "
+                 "each starts with a new key, the first asks for a new approval. "
                  + _REVOKE_HINT + " A copied key: rotate in a session of every other console on this machine "
                  "too; the store keeps the old shared key for hosts before 0.131.0, and after this rotate no "
                  "console takes it over.")
@@ -127,7 +128,7 @@ ROTATE_CAP_REASON = "Host key not rotated: twice this hour already; restart the 
 # After a rotation this process's login lives in memory only (Login._refresh_kept); when it ends,
 # no new approval starts: it would bind a new login to the old key.
 ROTATED_RESTART = ("the host key was rotated and this agent's login has ended: restart it for the new "
-                   "key and a new approval")
+                   "key and a new approval (in Claude Code /mcp, the choirbus server, reconnect is enough)")
 ROTATE_EPHEMERAL = ("No host key is kept here (CB_LOGIN_NKEY=ephemeral): every start makes a new one. "
                     "Restart the agent for a new key.")
 # RT-6.34 step 11: the server's answer to a post, a file or a label that carries the waiting
@@ -571,7 +572,6 @@ class Login:
         self._capped = False
         self._asked = False
         self._ended = False
-        self._seed_mark: loginwait.SeedMark | None = None
         self._read_at = 0.0  # when a waiting approval next looks for a stored login
         self._watch: asyncio.Task[None] | None = None
         # RT-6.34 step 9: what the last token request ended in, for `state()`.
@@ -633,9 +633,7 @@ class Login:
         seed stays here."""
         with self._nkey_guard:  # one key, whichever thread asks first
             if self._nkey is None:
-                seed = self._device_seed()
-                self._seed_mark = loginwait.SeedMark(self._nkey_store, self._seed_entry(), seed)
-                self._nkey = nkeys.from_seed(seed.encode("ascii"))
+                self._nkey = nkeys.from_seed(self._device_seed().encode("ascii"))
         kp = self._nkey
 
         def sign(nonce: bytes) -> bytes:
@@ -707,7 +705,6 @@ class Login:
         # store is empty now, and an approval would bind a new login to the old key.
         if (token := await self._kept_or_handed(human)) is not None:
             return token
-        await self._refuse_rotated_key()
         # The mark on the host, whoever left it: a cooldown another process set
         # while this one was running counts too, so it is read before every
         # decision to start an approval, not once per object (measured in the
@@ -742,15 +739,6 @@ class Login:
             # Only the refused one: a dialog's sign-in may be stored by now (#1365).
             await self._io(self._drop_refresh, human, refresh)
             return None
-
-    async def _refuse_rotated_key(self) -> None:
-        """A key another session rotated since this one loaded it takes no stored login and asks
-        for no new one: either would bind a new login to the old key (#1310, RT-6.34 step 10)."""
-        if await self._key_rotated():
-            raise LoginError(ROTATED_RESTART)
-
-    async def _key_rotated(self) -> bool:
-        return self._seed_mark is not None and await self._io(self._seed_mark.rotated)
 
     async def _refuse_while_capped(self, human: str) -> None:
         """ApprovalCapped once too many approvals expired, unless the person asked for this one."""
@@ -1292,7 +1280,7 @@ class Login:
     async def pick_up(self) -> None:
         """A login stored since this session's last attempt: refreshed under the entry's lock.
         Never an approval, and no request to Keycloak while the store holds none."""
-        if self._ok or self._busy or self._kept is not None:
+        if self._has_or_seeks_a_login():
             return
         human = self._human().strip()
         if not human or not await self._io(self._stored_refresh, human):
@@ -1303,9 +1291,14 @@ class Login:
                 self._ok, self._last_error = True, None
                 log.warning("login: ready")
 
+    def _has_or_seeks_a_login(self) -> bool:
+        """A token held, a request under way, or (after `rotate`) a login kept in memory only."""
+        return self._ok or bool(self._busy) or self._kept is not None
+
     async def _adopt_stored(self, human: str) -> bool:
-        """Whether a login in the store was taken, under the entry's lock. Not after a rotate."""
-        if self._kept is not None or await self._key_rotated():
+        """Whether a login in the store was taken, under the entry's lock. Never by the session
+        that rotated: its login lives in memory only."""
+        if self._kept is not None:
             return False
         return await self._from_stored(human) is not None
 
@@ -1650,16 +1643,26 @@ class Login:
     async def ask_if_capped(self) -> str:
         """`/choirbus:join` while no approval starts by itself (#1310): the person asked, so one
         starts (`again`), and the answer waits a moment for its code. `again`'s result."""
-        human = self._human().strip()
-        if self._ok or not human or await self._io(self._expired, human) < loginwait.EXPIRED_MAX:
+        if not await self._stopped_by_the_cap():
             return ""
         self._capped = True
         if why := self.again():
             return why
         until = time.monotonic() + ASK_SHOW_SEC
-        while self._busy and self._pending is None and time.monotonic() < until:
+        while self._code_still_coming() and time.monotonic() < until:
             await asyncio.sleep(0.05)
         return ""
+
+    async def _stopped_by_the_cap(self) -> bool:
+        """Without a token, with a person, and too many approvals expired."""
+        human = self._human().strip()
+        if self._ok or not human:
+            return False
+        return await self._io(self._expired, human) >= loginwait.EXPIRED_MAX
+
+    def _code_still_coming(self) -> bool:
+        """A request under way that shows no code yet."""
+        return bool(self._busy) and self._pending is None
 
     async def rotate(self) -> str:
         """`/choirbus:join rotate` (RT-6.34 step 10): the host key's seed and the stored refresh

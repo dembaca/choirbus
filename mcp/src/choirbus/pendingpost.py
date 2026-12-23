@@ -110,9 +110,9 @@ class Announcer:
     then ends it, best effort."""
 
     def __init__(self, console: str, create: dict[str, Any], post: Post,
-                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-                 accepted: Callable[[], Awaitable[None]] | None = None) -> None:
-        self._accepted = accepted
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+        # Called once the console accepted the row (#1310); set before `run`.
+        self.accepted: Callable[[], Awaitable[None]] | None = None
         self._console = console.rstrip("/")
         self._url = self._console + PATH
         self._create = create
@@ -133,8 +133,8 @@ class Announcer:
 
     async def _announce(self) -> None:
         renew = await self._open()
-        if renew and self._accepted is not None:
-            await self._accepted()
+        if renew and self.accepted is not None:
+            await self.accepted()
         while renew:
             await self._sleep(renew)
             try:
@@ -256,8 +256,9 @@ class Announced:
                 log.info("join pending: no body (%s)", type(exc).__name__)
                 made = None
             if made:
-                self._task = asyncio.create_task(Announcer(made[0], made[1], self._post,
-                                                          accepted=self._accepted).run())
+                announcer = Announcer(made[0], made[1], self._post)
+                announcer.accepted = self._accepted
+                self._task = asyncio.create_task(announcer.run())
 
     async def _stop(self) -> None:
         """Cancel the announcement: its end is sent in the background, the login goes on at once."""

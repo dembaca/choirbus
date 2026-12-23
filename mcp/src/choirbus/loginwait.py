@@ -1,6 +1,6 @@
 """What the sessions of one store tell each other about a device approval, beside the lock and the
 `wait_` mark (#1310, RT-6.34 step 10): who holds it (`who_`), how many expired unanswered
-(`tries_`), whether this process's host key was rotated since it loaded it, and the texts for it.
+(`tries_`), and the texts for it.
 
 Every value read here is only text from a file of the store: cleaned, capped and checked before it
 is shown. None holds a link, a code or a session id.
@@ -8,11 +8,9 @@ is shown. None holds a link, a code or a session id.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import time
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from . import keystore
@@ -111,28 +109,3 @@ def count_expired(store: keystore.KeyStore, entry: str) -> int:
     except (keystore.KeyStoreError, OSError) as exc:
         log.warning("login: the expired approval was not counted (%s)", type(exc).__name__)
     return count
-
-
-class SeedMark:
-    """The host key this process loaded, as a digest: `rotated()` says whether the store holds
-    another one or a rotate's mark by now. A key that never reached the store (a failed load or
-    save) is never called rotated."""
-
-    def __init__(self, store: keystore.KeyStore, entry: str, seed: str) -> None:
-        self._load: Callable[[], str | None] = lambda: store.load(entry)
-        self._digest = _digest(seed)
-        self._stored = self._now() == self._digest
-
-    def _now(self) -> str:
-        try:
-            value = self._load()
-        except (keystore.KeyStoreError, OSError):
-            return ""
-        return _digest(value) if value else ""
-
-    def rotated(self) -> bool:
-        return self._stored and self._now() not in ("", self._digest)
-
-
-def _digest(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()

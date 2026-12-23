@@ -9,6 +9,7 @@ import os
 import subprocess
 import threading
 import time
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -63,14 +64,20 @@ class Clock:
         return time.time() + self.offset
 
 
-def _session(store, script, clock=None, gate=None, notifier=None, nkey_store="ephemeral"):
-    """One agent's login on the shared store; with `gate` its approval polls only once it is set."""
-    clock = clock or Clock()
-    sleep = (lambda s: gate.wait()) if gate else (lambda s: asyncio.sleep(0))
-    return login.Login(login.Settings(ISSUER, "agent-bus", nkey_store), store=store,
-                       human=lambda: "alice",
+@dataclass
+class _How:
+    """With `gate` the approval polls only once it is set."""
+    gate: asyncio.Event | None = None
+    notifier: _Quiet | pendingpost.Announced | None = None
+
+
+def _session(store, script, clock=None, how=None):
+    """One agent's login on the shared store."""
+    clock, how = clock or Clock(), how or _How()
+    sleep = (lambda s: how.gate.wait()) if how.gate else (lambda s: asyncio.sleep(0))
+    return login.Login(login.Settings(ISSUER, "agent-bus"), store=store, human=lambda: "alice",
                        http=httpx.AsyncClient(transport=httpx.MockTransport(script)),
-                       notifier=notifier or _Quiet(), sleep=sleep, now=clock.now, wall=clock.wall)
+                       notifier=how.notifier or _Quiet(), sleep=sleep, now=clock.now, wall=clock.wall)
 
 
 async def _until(cond):
@@ -117,7 +124,7 @@ async def _told(monkeypatch, tmp_path, lg):
 async def _waiting_pair(store, script, notifier=None):
     """One session's approval waits, a second follows it; (first, second, gate, their tasks)."""
     gate = asyncio.Event()
-    first = _session(store, script, gate=gate, notifier=notifier)
+    first = _session(store, script, how=_How(gate, notifier))
     second = _session(store, script)
     a = asyncio.create_task(first.access_token())
     await _until(lambda: store.load(MARK) is not None)
@@ -322,7 +329,7 @@ async def test_a_waiting_approval_ends_when_a_login_appears_in_the_store(refused
         async def settled(self, outcome):
             note.append(outcome)
 
-    lg = _session(store, script, clock, notifier=Note())
+    lg = _session(store, script, clock, _How(notifier=Note()))
     task = asyncio.create_task(lg.access_token())
     await _until(lambda: lg.pending() is not None)
     put(store, "refresh-secret-0")

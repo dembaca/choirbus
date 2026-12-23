@@ -8689,8 +8689,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    device approval names itself in the store (`who_`: end, project, harness; no link, code or
    session id), so another session says who waits instead of naming a lock; after 3 expired
    approvals on a store none starts by itself and only `/choirbus:join` requests one; a waiting
-   session takes a login it finds in the store; a session whose host key another one rotated takes
-   none ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) step 10). The login service,
+   session takes a login it finds in the store ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) step 10). The login service,
    its theft guard and the console's route are unchanged, and the test rig's stand-in login
    follows the protocol.
 
