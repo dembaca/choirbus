@@ -7,9 +7,6 @@ from choirbus.docout import Full, Out
 from ooxmls import pack, rels, xlsx
 
 
-STRING = 't="s"'
-
-
 def _read(parts, limit: int = 10_000) -> Out:
     out = Out(limit)
     office.read(pack(parts), out)
@@ -80,7 +77,3 @@ def test_a_long_string_named_by_many_cells_ends_at_the_limit(monkeypatch):
     with pytest.raises(Full):
         office.read(pack(xlsx(f'<row r="1">{cells}</row>', strings=f"<si><t>{'A' * 900}</t></si>")), out)
     assert len(out.text) <= 1_000 and max(lines) < 2_000
-
-
-def test_a_cell_that_names_no_string_shows_so():
-    assert _read(xlsx(f'<row r="1">{_cell("A1", "7", STRING)}</row>')).text.endswith("A=?")

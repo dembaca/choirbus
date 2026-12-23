@@ -94,3 +94,7 @@ def test_the_type_may_stand_for_the_extension_and_names_may_be_written_as_window
 def test_other_content_is_refused_with_its_reason(data, why):
     with pytest.raises(Refused, match=why):
         office.read(data, Out())
+
+
+def test_notes_without_text_leave_no_heading_for_the_next_slide():
+    assert _read(pptx(slide(line("a")), slide(line("b")), notesSlide=slide(""))).text == "--- slide 1\na\n--- slide 2\nb"

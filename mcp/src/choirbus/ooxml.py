@@ -24,6 +24,7 @@ TOTAL_MAX = 128 * 1024 * 1024  # and all parts together
 DEPTH_MAX = 256  # nested XML elements
 
 Attrs = dict[str, str]
+ON, OFF = ("1", "true", "on"), ("0", "false", "off")
 
 
 # --- XML -------------------------------------------------------------------------------------
@@ -83,6 +84,23 @@ class Each(Xml):
 
     def start(self, tag: str, attrs: Attrs) -> None:
         self._see(tag, attrs)
+
+
+class _Root(Xml):
+    """The first element's attributes."""
+
+    attrs: Attrs | None = None
+
+    def start(self, tag: str, attrs: Attrs) -> None:
+        if self.attrs is None:
+            self.attrs = attrs
+
+
+def root(data: bytes) -> Attrs:
+    """The attributes of a part's first element."""
+    first = _Root()
+    parse(data, first)
+    return first.attrs or {}
 
 
 # --- the zip ---------------------------------------------------------------------------------
@@ -179,18 +197,23 @@ class Package:
 
 _SKIP = {"Fallback", "del", "moveFrom", "pPr", "rPr"}  # a copy, what is deleted, formatting
 _LEFT_OUT = {"blip": "images", "imagedata": "images", "chart": "charts", "relIds": "diagrams",
-             "OLEObject": "embedded objects", "oleObj": "embedded objects"}
+             "OLEObject": "embedded objects", "oleObj": "embedded objects",
+             "slicer": "slicers", "timeslicer": "slicers", "contentPart": "ink"}
+_SHAPES = ("sp", "wsp", "grpSp", "graphicFrame", "cxnSp", "pic", "anchor", "inline")
 _SIGNS = {"tab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
 
 
 class Flow(Xml):
     """Writes paragraphs and tables as lines. Each paragraph has its own buffer, so one inside
-    another (a text box anchored in it) becomes a line of its own."""
+    another (a text box anchored in it) becomes a line of its own. What a person does not see, a
+    hidden run or shape, is marked."""
 
     def __init__(self, out: Out) -> None:
         self._out = out
         self._skip = 0
         self._on = False
+        self._vanish = False  # the run is hidden text
+        self._shapes: list[bool] = []  # the shapes around, hidden or not
         self._mark = ""  # what the next paragraph begins with
         self._paragraphs: list[list[str]] = []
         self._cells: list[list[str]] = []
@@ -198,13 +221,18 @@ class Flow(Xml):
 
     def start(self, tag: str, attrs: Attrs) -> None:
         if self._skip or tag in _SKIP:
-            self._skip += 1
+            self._skipped(tag, attrs)
             return
         if tag in _LEFT_OUT:
             self._out.miss(_LEFT_OUT[tag])
         self._add(_SIGNS.get(tag, ""))
         if tag in self._STARTS:
             self._STARTS[tag](self, attrs)
+
+    def _skipped(self, tag: str, attrs: Attrs) -> None:
+        if tag == "vanish" and self._skip == 1:  # the run's own formatting, not an older one kept in it
+            self._vanish = attrs.get("val") not in OFF
+        self._skip += 1
 
     def end(self, tag: str) -> None:
         if self._skip:
@@ -231,13 +259,39 @@ class Flow(Xml):
         self._mark = ""
 
     def _paragraph_end(self) -> None:
-        self._emit("".join(self._paragraphs.pop()))
+        text = "".join(self._paragraphs.pop())
+        if text.strip() and self._in_hidden():
+            text = f"(hidden) {text}"
+        self._emit(text)
+
+    def _shape(self, _: Attrs) -> None:
+        self._shapes.append(self._in_hidden())  # a group's shapes are hidden with it
+
+    def _shape_end(self) -> None:
+        self._shapes.pop()
+
+    def _shape_named(self, attrs: Attrs) -> None:
+        if self._shapes and attrs.get("hidden") in ON:
+            self._shapes[-1] = True
+
+    def _control(self, _: Attrs) -> None:
+        """The shape is a form control's copy: hidden itself, while the control is seen."""
+        if self._shapes:
+            self._shapes[-1] = False
+
+    def _in_hidden(self) -> bool:
+        return bool(self._shapes) and self._shapes[-1]
+
+    def _new_run(self, _: Attrs) -> None:
+        self._vanish = False
 
     def _run(self, _: Attrs) -> None:
         self._on = True
+        self._add("[hidden: " if self._vanish else "")
 
     def _run_end(self) -> None:
         self._on = False
+        self._add("]" if self._vanish else "")
 
     def _comment(self, attrs: Attrs) -> None:  # PowerPoint's <text>: a paragraph and its run in one
         self._paragraph(attrs)
@@ -271,7 +325,10 @@ class Flow(Xml):
     def _author(self, attrs: Attrs) -> None:
         self._mark = f"{attrs.get('author', '')}: "
 
-    _STARTS = {"p": _paragraph, "t": _run, "text": _comment, "tr": _row, "tc": _cell,
+    _STARTS = {**dict.fromkeys(_SHAPES, _shape), "cNvPr": _shape_named, "docPr": _shape_named,
+               "compatExt": _control,
+               "r": _new_run, "p": _paragraph, "t": _run, "text": _comment, "tr": _row, "tc": _cell,
                "footnoteReference": _reference, "endnoteReference": _reference,
                "footnote": _note, "endnote": _note, "comment": _author}
-    _ENDS = {"p": _paragraph_end, "t": _run_end, "text": _comment_end, "tr": _row_end, "tc": _cell_end}
+    _ENDS = {**dict.fromkeys(_SHAPES, _shape_end),
+             "p": _paragraph_end, "t": _run_end, "text": _comment_end, "tr": _row_end, "tc": _cell_end}

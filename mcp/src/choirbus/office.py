@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from . import sheets
 from .docout import MACROS, OLD_BINARY, XLSB, Out, Refused
-from .ooxml import Attrs, Each, Flow, Package, Xml, parse
+from .ooxml import OFF, Attrs, Each, Flow, Package, parse, root
 
 OLE = bytes.fromhex("d0cf11e0a1b11ae1")
 
@@ -45,16 +45,6 @@ def _docx(package: Package, out: Out) -> None:
         parse(package.read(part), Flow(out))
 
 
-class _Root(Xml):
-    """The first element's attributes."""
-
-    attrs: Attrs | None = None
-
-    def start(self, tag: str, attrs: Attrs) -> None:
-        if self.attrs is None:
-            self.attrs = attrs
-
-
 def _pptx(package: Package, out: Out) -> None:
     main = package.main()
     rels = package.rels(main)
@@ -71,14 +61,14 @@ def _pptx(package: Package, out: Out) -> None:
 
 
 def _slide(package: Package, part: str, n: int, out: Out) -> None:
-    data, root = package.read(part), _Root()
-    parse(data, root)
-    hidden = (root.attrs or {}).get("show") in ("0", "false")
+    data = package.read(part)
+    hidden = root(data).get("show") in OFF
     out.line(f"--- slide {n}" + (" (hidden)" if hidden else ""))
     parse(data, Flow(out))
     for kind, extra in package.named(part, "notesSlide", "comments"):
         out.head("notes:" if kind == "notesSlide" else "comments:")
         parse(package.read(extra), Flow(out))
+        out.head("")  # nothing came: no heading for the next slide
 
 
 def read(data: bytes, out: Out) -> None:
