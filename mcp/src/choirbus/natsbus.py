@@ -2067,10 +2067,13 @@ def crown_holder(claims: Mapping[str, int], presence: Mapping[str, tuple[float, 
 def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
                 since: Mapping[str, int | tuple[int, int]], *, fresh_presence: bool = False,
                 trusted: tuple[str, ...] = (), trusted_cut: bool = False,
-                session: str = "", lobby_name: str = "", project: str = "") -> str:
+                session: str = "", lobby_name: str = "", project: str = "", lost: bool = False) -> str:
     """The CONNECT `auth_token` the login service reads (callout.Hello). It holds the
     access token: never log it. A `since` value is a sequence, or the bus's
-    (sequence, server time) pair (#213): the hello carries the sequence only."""
+    (sequence, server time) pair (#213): the hello carries the sequence only. `lost` says the
+    previous connection of this process was lost, not renewed (#1363, RT-6.35 step 3a): the
+    login service then makes the consumers it restarts paused until this connection has
+    subscribed. An older login service ignores the field."""
     hello: dict[str, Any] = {"token": token}
     if home:
         hello["home"] = home
@@ -2090,6 +2093,16 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
         hello["session"] = session  # #163: the session's own part of the name, when the key is shared
     if project:
         hello["project"] = project  # #413: the host's project word of its readable name
+    if lost:
+        hello["lost"] = True
+    if known := _since_known(since, fresh_presence):
+        hello["since"] = known
+    return json.dumps(hello, separators=(",", ":"))
+
+
+def _since_known(since: Mapping[str, int | tuple[int, int]], fresh_presence: bool) -> dict[str, int]:
+    """The hello's `since`: the positive sequences of `since` and, for a new session,
+    PRESENCE_FRESH_KEY."""
     known = {}
     for ch, value in since.items():
         seq = value[0] if isinstance(value, tuple) else value
@@ -2097,9 +2110,7 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
             known[ch] = seq
     if fresh_presence:
         known[PRESENCE_FRESH_KEY] = 1  # the login service reads the presence stream afresh (RT-6.35)
-    if known:
-        hello["since"] = known
-    return json.dumps(hello, separators=(",", ":"))
+    return known
 
 
 # --- the bus ---------------------------------------------------------------------------------------
@@ -2470,6 +2481,9 @@ AnswerCallback = Callable[[AnswerEvent], Awaitable[None] | None]
 NoticeCallback = Callable[[Notice], Awaitable[None] | None]
 FatalCallback = Callable[[NatsBusError], Awaitable[None] | None]
 DM_SINCE = "@dm"  # the key of `since` for direct messages (no channel name can look like it)
+# The start of the hello's `since` key for a channel's people (`<name>_hu_<channel>`, RT-6.42):
+# "@hu." and the channel (consumers.SinceHu), sent only from this process's own hand-overs (#1363)
+HU_SINCE = "@hu."
 
 
 def _drop_subscriptions(nc: Any) -> None:
@@ -2547,6 +2561,11 @@ class NatsBus:
         self._ready = asyncio.Event()  # cleared during a planned reconnect: sends wait for it
         self._ready.set()
         self._planned = False
+        # #1363 (RT-6.35 step 3a): the previous connection of this process was lost, not renewed
+        # on schedule; the hello says so until a connection has logged in and subscribed
+        self._lost = False
+        # the newest BUS stream sequence handed to the agent in this process, on any consumer
+        self._bus_handed = 0
         self._tasks: list[asyncio.Task[None]] = []
         self._renew_task: asyncio.Task[None] | None = None
         self._gap_task: asyncio.Task[None] | None = None
@@ -2730,6 +2749,24 @@ class NatsBus:
                 out[ch] = (self._last_seq[ch], self._last_time.get(ch, 0))
         return out
 
+    def _hello_since(self) -> dict[str, tuple[int, int]]:
+        """The hello's `since` (RT-6.35 step 3): `since()` and the people's cursors of this
+        process under HU_SINCE + channel (#1363; never from a read mark, so a new session starts
+        its people with new messages). After a lost connection (`_lost`) every consumer whose
+        key has no cursor yet starts after the newest BUS sequence this process handed over
+        (`_bus_handed`): a post the host never got on such a channel came after the last one it
+        got anywhere, and without a start its kept consumer would have sent the gap's posts to
+        the dead socket alone. Nothing is filled before the first hand-over."""
+        out = self.since()
+        people = {HU_SINCE + ch: f"hu.{ch}" for ch in self.channels}
+        for key, mark in people.items():
+            if self._last_seq.get(mark):
+                out[key] = (self._last_seq[mark], self._last_time.get(mark, 0))
+        if self._lost and self._bus_handed:
+            for key in [*self.channels, *people, DM_SINCE]:
+                out.setdefault(key, (self._bus_handed, 0))
+        return out
+
     def _handed(self, where: str, stream_seq: int, at: int) -> None:
         """The message at `stream_seq` (server time `at`, ms) was handed over: the cursor
         follows it (#213). Called only once the delivered event's callback returned, so a
@@ -2737,6 +2774,7 @@ class NatsBus:
         before it: a reconnect or the host's read mark brings it again."""
         self._last_seq[where] = stream_seq
         self._last_time[where] = at
+        self._bus_handed = max(self._bus_handed, stream_seq)
 
     def _stream_reset(self, where: str, consumer_seq: int, stream_seq: int, at: int) -> None:
         """A BUS stream made anew restarts its sequences, as a presence consumer made anew does
@@ -2827,11 +2865,11 @@ class NatsBus:
         self._own_echo_wall = time.time()
         token = await self._login.access_token()
         key = self._login.nkey()
-        hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self.since(),
+        hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self._hello_since(),
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
                             trusted_cut=self._s.trusted_cut, session=self._session,
                             lobby_name=self._s.lobby_channel if self._s.lobby else "",
-                            project=project_word())
+                            project=project_word(), lost=self._lost)
         del token
         refused: list[str] = []
         self._feeds_denied.clear()
@@ -2887,6 +2925,7 @@ class NatsBus:
             self._nc = None
             raise
         self._connected = True
+        self._lost = False  # logged in and subscribed: the next hello says lost only after a new loss
         self._member_now.set()  # announce the memberships again on this connection
         if nc.is_closed:  # lost while subscribing
             self._connected = False
@@ -3028,6 +3067,7 @@ class NatsBus:
             if self._stopping:
                 return
             planned = self._planned
+            self._lost |= not planned  # a lost connection (a gap, an echo, a flush, a dead socket)
             if planned:
                 self._planned = False
                 self._ready.clear()  # a send now waits for the new connection
@@ -4418,17 +4458,20 @@ class NatsBus:
             return
         anchor, answer = sender
         if gap:
-            # The consumer starts with new messages and keeps its position (no `since`):
-            # a reconnect brings nothing back, Mattermost has what was lost (RT-6.42 step 9).
+            # A new session's consumer starts with new messages; within the process a reconnect
+            # restarts it from the people's cursor (HU_SINCE, #1363), but a gap on this connection
+            # is not reconnected for: Mattermost has what was lost (RT-6.42 step 9).
             log.warning("nats bus: gap on the people of %s: read on Mattermost", channel)
             if self.on_person_gap is not None:
                 self.on_person_gap(channel)
         at = int(ack.time * 1000)  # ms, as `_last_time` holds server time
         if ack.stream_seq <= self._last_seq.get(key, 0):
             # A BUS stream made anew restarts its sequences: the consumer's first delivery (1)
-            # with a NEWER time is not a repeat then. A person's key (`hu.<channel>`) is no
-            # `since` key and the host keeps no mark for it: a restart starts their consumer
-            # with new messages (RT-6.42 step 9).
+            # with a NEWER time is not a repeat then. A person's key (`hu.<channel>`) goes into
+            # the hello as HU_SINCE + channel only within this process (#1363); the host keeps no
+            # read mark for it, so a new session starts their consumer with new messages
+            # (RT-6.42 step 9). A repeat of a replay that also reached another connection of
+            # this process is dropped here, by stream sequence.
             if ack.consumer_seq == 1 and at > self._last_time.get(key, 0):
                 self._last_seq.pop(key, None)
                 self._last_time.pop(key, None)
