@@ -23,12 +23,14 @@ from typing import Any
 
 import pytest
 from test_attest_nats import body as attestation
+from test_crown_after_sleep import BOT as HOME_BOT
+from test_crown_after_sleep import _crowned, _item, home  # noqa: F401 — home: a fixture
 from test_crown_listening import LEASE, _holder, _log, _run, _unknown, clock  # noqa: F401 — clock: a fixture
 from test_crown_nats import NAME_A, NAME_ME, _two
 from test_lost_posts import _drop, _spy_hellos
 from test_natsbus import T0, FakeMsg, Rig, _api, _consumer_specs, _presence, _presence_reply, _unit_bus, until
 
-from choirbus import lease, natsbus
+from choirbus import channel, lease, natsbus, server
 from choirbus.natsbus import NatsBus, encode_claim, encode_presence
 
 PAUSE_SEC = 1.0  # the stand-in's pause: the login service's is 10 s (consumers.DefaultPauseAfterLoss)
@@ -123,6 +125,63 @@ async def test_two_gap_reconnects_are_at_least_the_interval_apart(monkeypatch: p
     assert bus._wake.is_set() and bus._lost
 
 
+async def test_a_late_start_of_the_replay_is_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A login slower than the pause: the remade consumer's first deliveries went to the dead
+    connection again, so the first one seen is not 1 but, here, 4, below the last. A smaller number
+    proves a consumer made anew, which starts at 1: a gap, also as the first delivery after a lost
+    login, with the same interval between two reconnects."""
+    mono = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: mono[0])
+    bus, _ = _unit_bus()
+    for n in range(1, 8):
+        await _deliver(bus, n)
+    bus._lost, bus._stood = True, True
+    bus._before_login()  # the login says lost: its first delivery is otherwise no jump
+    bus._lost = False
+    await _deliver(bus, 4, sseq=40, pending=3)
+    assert bus._wake.is_set() and bus._lost and not bus.synced
+    bus._wake.clear()
+    bus._lost = False
+    mono[0] += 10
+    await _deliver(bus, 3, sseq=41, pending=2)  # made anew again within the interval: no second reconnect
+    assert not bus._wake.is_set() and bus._lost
+
+
+async def test_a_replay_that_starts_at_1_is_no_gap() -> None:
+    """The control: a consumer made anew whose first delivery is 1 reconnects nobody."""
+    bus, _ = _unit_bus()
+    for n in range(1, 8):
+        await _deliver(bus, n)
+    await _deliver(bus, 1, sseq=40, pending=3)
+    assert not bus._wake.is_set() and not bus._lost
+
+
+async def test_the_last_delivery_once_more_is_no_gap() -> None:
+    """The same delivery reaching the process twice (a second subscription): the same delivery
+    number and stream sequence again is no consumer made anew, so no gap."""
+    bus, _ = _unit_bus()
+    for n in range(1, 4):
+        await _deliver(bus, n)
+    await _deliver(bus, 3)
+    assert not bus._wake.is_set() and not bus._lost
+
+
+async def test_the_bus_says_once_per_replay_that_its_view_is_known_again() -> None:
+    """on_synced: the first delivery with nothing pending after the view was unknown (the start, a
+    consumer made anew), once each; the deliveries after it say nothing."""
+    bus, _ = _unit_bus()
+    told: list[int] = []
+    bus.on_synced = lambda: told.append(bus._presence_cseq)
+    await _deliver(bus, 1, pending=1)
+    await _deliver(bus, 2)
+    await _deliver(bus, 3)
+    assert told == [2]
+    await _deliver(bus, 1, sseq=40, pending=1)  # made anew: unknown until its replay is read
+    await _deliver(bus, 2, sseq=41)
+    await _deliver(bus, 3, sseq=42)
+    assert told == [2, 2]
+
+
 # --- during the pause -------------------------------------------------------------------------------
 
 async def test_the_own_echo_check_waits_out_the_pause(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,11 +238,16 @@ async def test_nobody_takes_the_crown_while_its_view_is_unknown(clock: list[floa
 
 # --- against a real nats-server ---------------------------------------------------------------------
 
+def _lost_login(call: int, ref: list[NatsBus]) -> bool:
+    """Whether login number call is a later one whose hello says lost."""
+    return call >= 2 and bool(ref) and ref[0]._lost
+
+
 def _paused_presence(rig: Rig, ref: list[NatsBus]) -> Any:
     """The login service's step at each login after the first: a hello that says lost makes the
     presence consumer anew, paused for PAUSE_SEC (consumers/manager.go startsOver, pause.go add)."""
     async def at_login(call: int) -> None:
-        if call < 2 or not ref or not ref[0]._lost:
+        if not _lost_login(call, ref):
             return
         bus = ref[0]
         ((_s, name, cfg),) = [s for s in _consumer_specs(bus.name, ["home"], {}) if s[0] == "PRESENCE"]
@@ -237,3 +301,30 @@ async def test_renewals_with_presence_traffic_make_no_gap(rig: Rig, monkeypatch:
     await until(lambda: login.calls >= 4 and bob._connected, timeout=30, what="three renewals")
     assert not any(h.get("lost", False) for h in hellos)
     assert "gap on presence" not in caplog.text
+
+
+# --- a person's post while the view was unknown -----------------------------------------------------
+
+async def test_a_post_held_while_the_view_was_unknown_is_pushed_once_it_is_known(
+        home: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811 — the fixture
+    """RT-6.6 step 5, RT-6.12 step 3: after a drop the post consumers' and the presence consumer's
+    pauses end almost together, so a person's plain post can come before the replay is through. The
+    holder is in a turn: its crown counts as not held while the view is unknown, and the post is held
+    for the digest. Once the view is known again (lease.view_returned, which the bus's on_synced
+    starts) it is pushed marked for_crown, once; a second return pushes nothing again."""
+    state = [lease.NatsState("unknown")]
+    monkeypatch.setattr(lease, "_nats_home", "agents")
+    monkeypatch.setattr(lease, "nats_state", lambda: state[0])
+    pusher = server._pusher
+    _crowned()
+    item = _item("deploy now?")
+    assert not lease.crown_held(HOME_BOT) and not await server._push_addressed(item)
+    pusher.held.append(item)
+    await lease.view_returned()  # still unknown: nothing is judged
+    assert pusher.connection.sent == [] and pusher.held == [item]
+    state[0] = lease.NatsState("ok", lease.CrownView(me=HOME_BOT, holder=HOME_BOT))
+    await lease.view_returned()
+    assert pusher.connection.sent == [channel.notification(item)] and pusher.held == []
+    assert pusher.connection.sent[0]["meta"]["for_crown"] == "true"
+    await lease.view_returned()
+    assert len(pusher.connection.sent) == 1
