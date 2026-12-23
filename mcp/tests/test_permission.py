@@ -51,6 +51,17 @@ def test_prompt_shows_untrusted_text_as_code():
     assert len(long) < 13000 and "⋯ cut" in long
 
 
+def test_on_a_pinned_host_the_prompt_invites_a_no_and_no_yes():
+    """RT-6.13 steps 2 and 10: a yes there approves nothing (ADR-022 point 5), a no refuses."""
+    text = permission.prompt(REQUEST, pinned=True)
+    assert "`no abcde`" in text and "👎" in text and "terminal" in text
+    assert "yes abcde" not in text and "👍" not in text
+    plain = permission.prompt(REQUEST)
+    assert plain.endswith("Reply `yes abcde` or `no abcde`, or 👍 / 👎 on this post. "
+                          "The terminal can answer too; the first answer wins.")
+    assert plain.splitlines()[:-1] == text.splitlines()[:-1]
+
+
 def _shown(tool, args):
     return json.loads(permission.preview(tool, json.dumps(args)))
 
@@ -270,6 +281,7 @@ SECRET_REQUEST = REQUEST | {
 
 @pytest.fixture
 def logged(relay, monkeypatch):
+    monkeypatch.setattr("choirbus.stats._uid", BOT)  # the log's key (identity.settle sets it)
     return relay
 
 

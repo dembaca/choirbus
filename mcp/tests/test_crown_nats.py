@@ -19,7 +19,7 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, turnend, usage
+from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, stats, turnend, usage
 from choirbus.buserror import BusRuntimeError
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
@@ -114,6 +114,7 @@ class World:
         self.inner.channel = HOME
         bot(self.inner, BOT, "agent-me", 1000, tag=TAG[NAME_ME])
         lease.use_nats(HOME, self.port)
+        stats.set_user(NAME_ME)  # the counters' and the crown log's key (identity.settle sets it)
         _fill_in(fake)
 
     def attest_all(self) -> None:

@@ -244,7 +244,7 @@ RISK-42). `.github/workflows/publish.yml` publishes the OpenCode plugin as
 `@choirbus/opencode` and the pi extension as `@choirbus/pi`, public, on a pushed `v*`
 tag. The scope `@choirbus` is the owner's answer of 2026-12-04 on the bus (ask
 n1:ai-agent-bus-dev:8155), the name the repository will be renamed to. Not run yet: the
-first publish waits for the owner's setup (the operator guide, *Publishing the
+first publish waits for the owner's setup (the setup guide, *Publishing the
 packages*). From 0.110.0 every version comes only from the workflow, with provenance; the
 one exception is a placeholder `0.0.0` of each package, with no code and no provenance,
 which the owner publishes by hand once because npm takes a trusted publisher only for a
