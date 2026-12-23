@@ -236,11 +236,12 @@ connection. A run whose agent still had no consumers at its last connection
 exits 1, and aborted CONNECTs a later one cured are counted and printed.
 
 Isolation: each run gets its own 0700 temporary directory, its own JetStream
-store and an ephemeral port, and the host's `CB_*`/`MM_*` are stripped. A rig
-killed with SIGKILL leaves its nats-server and session processes behind (they
-are no process group of the rig's own), but they hold no shared port or store,
-so the next run is unaffected. `pgrep -fl 'bus-testrig-'` lists them (the
-nats-server's conf path and the sessions' state directories name it) and
+store and an ephemeral port, and the host's `CB_*`/`MM_*` are stripped. The
+nats-server ends with the rig, also when the rig is killed with SIGKILL
+(`natsproc.py`, which the bus's and the console's tests start theirs with, too;
+#1377). Session processes such a kill leaves behind are no process group of the
+rig's own, but they hold no shared port or store, so the next run is unaffected:
+`pgrep -fl 'bus-testrig-'` lists them (their state directories name it) and
 `pkill -f 'bus-testrig-'` stops them; a stray one costs a process, not a run. If
 another process takes the probed port before the first start, the server starts
 again on a fresh one; a restart keeps its port, since the clients hold it, and
@@ -345,6 +346,7 @@ testrig/
     proc.py             the operating-system faults, and where they cannot be produced
     runner.py           a run's bookkeeping, the percentiles, the report, the summary
     natsrig.py          the NATS transport: nats-server, the login service's part, the run
+    natsproc.py         starts a nats-server that ends with its process, on 127.0.0.1 only (also the tests')
     natsserver.py       the shim a NATS-home session runs (a stand-in login)
     coord.py            hard stops of the coordinator and the take-over
   scripts/ci_fault_check.py  the CI check that a fault changes the numbers
