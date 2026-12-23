@@ -3,7 +3,7 @@ with one connection and across a renewal's overlap of two (RT-6.43 step 4)."""
 
 from __future__ import annotations
 
-from console_server.nats_read import Dedupe
+from console_server.dedupe import Dedupe
 
 C = "svc-own-name"
 
