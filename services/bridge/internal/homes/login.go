@@ -33,6 +33,10 @@ type answer struct {
 	Members []string `json:"members"`
 	// GroupsUnread: the home's Keycloak groups were not read in time (RT-6.61 step 7).
 	GroupsUnread bool `json:"groups_unread"`
+	// TooLarge: the home's groups past their bound, each dropped out alone (#1432);
+	// GroupsUnreadOther: beside it, a group was also unread for another reason.
+	TooLarge          []string `json:"too_large"`
+	GroupsUnreadOther bool     `json:"groups_unread_other"`
 }
 
 func (l NATSLogin) ask(ctx context.Context, subject string, body any) (answer, error) {
@@ -99,5 +103,6 @@ func (l NATSLogin) People(ctx context.Context, home string) (PeopleAnswer, error
 			out = append(out, anchor)
 		}
 	}
-	return PeopleAnswer{Anchors: out, GroupsUnread: a.GroupsUnread}, nil
+	return PeopleAnswer{Anchors: out, GroupsUnread: a.GroupsUnread, TooLarge: a.TooLarge,
+		UnreadOther: a.GroupsUnreadOther}, nil
 }
