@@ -24,7 +24,7 @@ type Target struct {
 	Webhook                     bool   // from_webhook or override_username in its props
 	AuthorName                  string // the author's username
 	AuthorBot                   bool   // Mattermost's is_bot of the author
-	Why                         string // set on a refusal: the reason, as logged (#1304)
+	Why                         string // set on a refusal: the reason the agent is told (#1304)
 	Code                        string // set with Why: the reason's code in a report (report.go)
 }
 
@@ -51,6 +51,11 @@ func SeqRef(seq uint64) string { return strconv.FormatUint(seq, 10) }
 // looks like a sequence.
 func MMRef(post string) string { return "m" + post }
 
+// whyNoTarget is the one reason an agent is told for a named post that does not
+// exist, is deleted, cannot be read or is in another channel (#1435): telling them
+// apart would say that a post id exists elsewhere. The log keeps the exact one.
+const whyNoTarget = "the post is not in this channel or cannot be read"
+
 // target checks the Mattermost post `id` a message of sender names: ok only
 // when it may be written to (above). linked is the Mattermost username of
 // the sender's proven bot (Links.ShownAs), "" when none is proven. An error
@@ -60,6 +65,9 @@ func (m *Mirror) target(ctx context.Context, channelID, sender, linked, id strin
 	refuse := func(code, why string, args ...any) (Target, bool, error) {
 		m.Log.Warn("bridge: a reply or reaction naming a Mattermost post is not written",
 			append([]any{"home", m.Home, "agent", sender, "post", id, "why", why}, args...)...)
+		if code == CodeTargetUnreadable {
+			why = whyNoTarget
+		}
 		return Target{Why: why, Code: code}, false, nil
 	}
 	if m.Targets == nil {
@@ -76,9 +84,9 @@ func (m *Mirror) target(ctx context.Context, channelID, sender, linked, id strin
 	case t.ID != id:
 		return refuse(CodeTargetUnreadable, "another post came back")
 	case t.ChannelID != channelID:
-		return refuse(CodeTargetOtherChannel, "a post of another channel")
+		return refuse(CodeTargetUnreadable, "a post of another channel")
 	case t.DeleteAt != 0:
-		return refuse(CodeTargetDeleted, "deleted")
+		return refuse(CodeTargetUnreadable, "deleted")
 	case t.Type != "":
 		return refuse(CodeTargetNotOrdinary, "not an ordinary post")
 	case t.Webhook:

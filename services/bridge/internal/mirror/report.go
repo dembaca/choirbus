@@ -11,15 +11,13 @@ import (
 // text from it (mcp: refusals.REASONS) and says a general sentence for one it does
 // not know. Never Mattermost's own words or an address.
 const (
-	CodeRefused            = "refused"   // Mattermost's 400
-	CodeNotFound           = "not_found" // 404
-	CodeTooLarge           = "too_large" // 413
-	CodeTargetUnreadable   = "target_unreadable"
-	CodeTargetOtherChannel = "target_other_channel"
-	CodeTargetDeleted      = "target_deleted"
-	CodeTargetNotOrdinary  = "target_not_ordinary"
-	CodeTargetWebhook      = "target_webhook"
-	CodeTargetBot          = "target_bot"
+	CodeRefused           = "refused"           // Mattermost's 400
+	CodeNotFound          = "not_found"         // 404
+	CodeTooLarge          = "too_large"         // 413
+	CodeTargetUnreadable  = "target_unreadable" // also another channel's and a deleted one (#1435)
+	CodeTargetNotOrdinary = "target_not_ordinary"
+	CodeTargetWebhook     = "target_webhook"
+	CodeTargetBot         = "target_bot"
 )
 
 // Reports tells an agent that its post was not written to Mattermost

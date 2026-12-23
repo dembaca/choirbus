@@ -333,6 +333,38 @@ func TestARefusedReplyIsRecordedWithItsReason(t *testing.T) {
 	}
 }
 
+// #1435: a post id the agent names itself must not tell it that the post exists
+// elsewhere: unknown, deleted, unreadable and another channel's give one reason
+// and code, whatever kind of post the other channel holds; the log keeps the case.
+func TestAPostThatIsNotHereGetsOneReason(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		target Target
+		err    error
+		logged string
+	}{
+		"unknown":               {err: statusErr(404), logged: "not readable"},
+		"no right to read":      {err: statusErr(403), logged: "not readable"},
+		"another post":          {target: Target{ID: personNote, ChannelID: "chan"}, logged: "another post came back"},
+		"deleted":               {target: Target{ID: personPost, ChannelID: "chan", DeleteAt: 1}, logged: "deleted"},
+		"other channel":         {target: Target{ID: personPost, ChannelID: "elsewhere"}, logged: "a post of another channel"},
+		"other channel webhook": {target: Target{ID: personPost, ChannelID: "elsewhere", Webhook: true}, logged: "a post of another channel"},
+		"other channel system":  {target: Target{ID: personPost, ChannelID: "elsewhere", Type: "system_join_channel"}, logged: "a post of another channel"},
+		"other channel bot":     {target: Target{ID: personPost, ChannelID: "elsewhere", AuthorBot: true}, logged: "a post of another channel"},
+	} {
+		m, _, _, tg, logs := targetMirror(t)
+		tg.posts = map[string]Target{personPost: tc.target}
+		tg.err = tc.err
+		got, ok, err := m.target(ctx, "chan", "agent-a", "", personPost)
+		if err != nil || ok || got.Why != whyNoTarget || got.Code != CodeTargetUnreadable {
+			t.Errorf("%s: %+v %v %v", name, got, ok, err)
+		}
+		if !strings.Contains(logs.String(), tc.logged) {
+			t.Errorf("%s: log %q", name, logs.String())
+		}
+	}
+}
+
 // #1304: a reply Mattermost itself refuses (the thread deleted between the
 // check and the write) is recorded with its reason too.
 func TestAReplyMattermostRefusesIsRecordedWithItsReason(t *testing.T) {
