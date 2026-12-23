@@ -189,10 +189,10 @@ func (h *Handler) refusedLocked(p *prompt, outcome string) (again bool) {
 
 // logDropped logs, once a minute per agent, why a prompt that asked for more is taken as terminal:
 // the reason alone, never the call, the description or the salt.
-func (h *Handler) logDropped(agent, id string, o *offer) {
+func (h *Handler) logDropped(k key, o *offer) {
 	if o.dropped != "" {
-		h.warn("dropped "+agent, "permission: the prompt's text is not handed on; it is answered at the terminal",
-			"agent", agent, "id", id, "reason", o.dropped)
+		h.warn("dropped "+k.agent, "permission: the prompt's text is not handed on; it is answered at the terminal",
+			"agent", k.agent, "id", k.id, "reason", o.dropped)
 	}
 }
 
@@ -202,17 +202,19 @@ func (h *Handler) answerLine(agent string, r request, toOwner bool) string {
 	if r.offer == nil {
 		return ""
 	}
-	h.logDropped(agent, r.ID, r.offer)
-	return "\n\n" + howToAnswer(r.ID, r.offer, h.consoleLink(agent, r.ID, toOwner), r.Text)
+	k := key{agent, r.ID}
+	h.logDropped(k, r.offer)
+	l := dmLine{id: r.ID, link: h.consoleLink(k, toOwner), sizeShown: sizeShownRE.MatchString(r.Text)}
+	return "\n\n" + l.howToAnswer(r.offer.allow)
 }
 
 // consoleLink is the prompt on the console's Asks page: for the owner alone, and only where the bridge
 // knows the console and writes the text messages, without which there is nothing to sign.
-func (h *Handler) consoleLink(agent, id string, toOwner bool) string {
+func (h *Handler) consoleLink(k key, toOwner bool) string {
 	if !toOwner || !h.linksOn() {
 		return ""
 	}
-	return mirror.PromptLink(h.Console, agent, id)
+	return mirror.PromptLink(h.Console, k.agent, k.id)
 }
 
 func (h *Handler) linksOn() bool { return h.Console != "" && h.recordsOn() }
@@ -220,36 +222,43 @@ func (h *Handler) linksOn() bool { return h.Console != "" && h.recordsOn() }
 // sizeShownRE finds a value the host's DM shows as its size (permission.preview).
 var sizeShownRE = regexp.MustCompile(`‹[^›]*\d+ (chars|items)[^›]*›`)
 
-// howToAnswer is the DM's line on how to answer, by allow (point 12), added after the link guard and the
-// defused mentions so its own link stays whole. Only `plain` invites a yes in the DM; without a link
-// (link "") `signed` is answered as `terminal`.
-func howToAnswer(id string, o *offer, link, dmText string) string {
-	switch {
-	case o.allow == allowPlain:
-		return plainLine(id, link)
-	case o.allow == allowSigned && link != "":
-		return signedLine(id, link, sizeShownRE.MatchString(dmText))
-	}
-	return "To allow it, answer at the terminal; a yes here does not count. " + denyHere(id)
+// dmLine is what the DM's line on how to answer says: the request id, the console's link ("" for none)
+// and whether the DM shows a value as its size.
+type dmLine struct {
+	id, link  string
+	sizeShown bool
 }
 
-func denyHere(id string) string { return "To deny it: `no " + id + "` or 👎 here." }
+// howToAnswer is the DM's line on how to answer, by allow (point 12), added after the link guard and the
+// defused mentions so its own link stays whole. Only `plain` invites a yes in the DM; without a link
+// `signed` is answered as `terminal`.
+func (l dmLine) howToAnswer(allow string) string {
+	switch {
+	case allow == allowPlain:
+		return l.plain()
+	case allow == allowSigned && l.link != "":
+		return l.signed()
+	}
+	return "To allow it, answer at the terminal; a yes here does not count. " + l.deny()
+}
 
-func signedLine(id, link string, sizeShown bool) string {
-	line := "To allow it, sign in the console: " + link + ", or answer at the terminal. " + denyHere(id)
-	if sizeShown {
+func (l dmLine) deny() string { return "To deny it: `no " + l.id + "` or 👎 here." }
+
+func (l dmLine) signed() string {
+	line := "To allow it, sign in the console: " + l.link + ", or answer at the terminal. " + l.deny()
+	if l.sizeShown {
 		line += " The console shows the whole call."
 	}
 	return line
 }
 
-// plainLine is today's line of a host that pins no key, where a yes in the DM counts, and the link
-// to read the prompt in the console.
-func plainLine(id, link string) string {
-	line := "Reply `yes " + id + "` or `no " + id + "`, or 👍 / 👎 on this post. " +
+// plain is today's line of a host that pins no key, where a yes in the DM counts, and the link to
+// read the prompt in the console.
+func (l dmLine) plain() string {
+	line := "Reply `yes " + l.id + "` or `no " + l.id + "`, or 👍 / 👎 on this post. " +
 		"The terminal can answer too; the first answer wins."
-	if link != "" {
-		line += "\nRead it in the console: " + link
+	if l.link != "" {
+		line += "\nRead it in the console: " + l.link
 	}
 	return line
 }

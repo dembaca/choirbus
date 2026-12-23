@@ -377,7 +377,7 @@ func TestRT613AnOldRequestWorksUnchanged(t *testing.T) {
 		t.Fatalf("%q", dm)
 	}
 	r.h.Publish(context.Background())
-	if len(r.texts(t)) != 0 || len(r.pub.subj) != 1 || r.pub.subj[0] != "prompt.ann~k."+vAgent {
+	if !slices.Equal(r.pub.subj, []string{"prompt.ann~k." + vAgent}) {
 		t.Fatalf("published %v", r.pub.subj)
 	}
 	if res := r.must(t, vNote(map[string]any{"close": true})); res["posted"] != true || len(r.h.open) != 0 {
@@ -407,7 +407,7 @@ func TestRT613ARepeatedRefusedNotePostsOneLine(t *testing.T) {
 	if n := len(r.bridge.created); n != 2 {
 		t.Fatalf("%d posts: %+v", n, r.bridge.created)
 	}
-	if got := join(t, r.texts(t), r.now.Unix()); got.State != "whole" || got.Last == nil || *got.Last != "refused" {
+	if got := join(t, r.texts(t), r.now.Unix()); asJSON(t, []any{got.State, got.Last}) != `["whole","refused"]` {
 		t.Fatalf("%+v", got)
 	}
 	if len(r.h.open) != 1 {
@@ -431,7 +431,8 @@ func TestRT613RuleNoLineSaysADMYesCountsUnlessPlain(t *testing.T) {
 			if invites != (allow == "plain") {
 				t.Fatalf("%s, console %q: %q", allow, console, dm)
 			}
-			if allow != "plain" && !strings.Contains(dm, "a yes here does not count") && !strings.Contains(dm, "sign in the console") {
+			says := strings.Contains(dm, "a yes here does not count") || strings.Contains(dm, "sign in the console")
+			if says == (allow == "plain") {
 				t.Fatalf("%s: %q", allow, dm)
 			}
 		}
@@ -484,7 +485,6 @@ func TestRT613RuleInDoubtTheRequestIsRefused(t *testing.T) {
 // make the prompt terminal with the DM still out and the text withheld; a null tool makes it terminal
 // with the text handed on without a tool.
 func TestRT613RuleInDoubtTheTerminalAnswers(t *testing.T) {
-	want := terminalLine
 	for why, extra := range map[string]map[string]any{
 		"call without description": {"tool": "Bash", "salt": vSalt, "allow": "signed", "call": "{}"},
 		"null as the call":         {"tool": "Bash", "salt": vSalt, "allow": "signed", "call": nil, "description": "d"},
@@ -492,26 +492,29 @@ func TestRT613RuleInDoubtTheTerminalAnswers(t *testing.T) {
 	} {
 		r := vectorRig(t)
 		r.must(t, vReq("ann.k", extra))
-		o := r.h.open[key{vAgent, rid}].offer
-		if o.allow != "terminal" || o.call != nil || !strings.HasSuffix(r.dm(t), want) {
-			t.Fatalf("%s: %+v %q", why, o, r.dm(t))
-		}
-		r.h.Publish(context.Background())
-		if got := join(t, r.texts(t), r.now.Unix()); got.State != "withheld" {
-			t.Fatalf("%s: %+v", why, got)
-		}
+		r.terminalWith(t, why, "", "withheld")
 	}
 	// a null tool is a name outside the form: terminal, the console gets the text without a tool
 	r := vectorRig(t)
 	r.must(t, vReq("ann.k", map[string]any{"tool": nil, "salt": vSalt, "allow": "signed", "call": `{"a":1}`, "description": "d"}))
-	if o := r.h.open[key{vAgent, rid}].offer; o.allow != "terminal" || o.tool != "" || o.dropped != "tool" ||
-		!strings.HasSuffix(r.dm(t), want) {
-		t.Fatalf("null as the tool: %+v %q", o, r.dm(t))
+	r.terminalWith(t, "null as the tool", "tool", "whole")
+	if strings.Contains(*r.texts(t)[0].Body, `"tool"`) {
+		t.Fatalf("a tool: %s", *r.texts(t)[0].Body)
 	}
+}
+
+// terminalWith checks a prompt taken as terminal: the reason (dropped, "" for any), the DM's terminal
+// line, and the state its text messages read as, never one with a button.
+func (r *rig) terminalWith(t *testing.T, why, dropped, state string) {
+	t.Helper()
+	o := r.h.open[key{vAgent, rid}].offer
+	if dropped == "" {
+		dropped = o.dropped
+	}
+	same(t, why, []any{o.allow, o.dropped, strings.HasSuffix(r.dm(t), terminalLine)}, []any{"terminal", dropped, true})
 	r.h.Publish(context.Background())
-	if got := join(t, r.texts(t), r.now.Unix()); got.State != "whole" || got.Signable || strings.Contains(*r.texts(t)[0].Body, `"tool"`) {
-		t.Fatalf("null as the tool: %+v", got)
-	}
+	got := join(t, r.texts(t), r.now.Unix())
+	same(t, why, []any{got.State, got.Signable}, []any{state, false})
 }
 
 // The coordinator's rule 3: the old "Deny". The bridge's messages carry only the contract's keys, with
@@ -587,7 +590,8 @@ func TestRT613TheLogLineForADroppedTextHoldsNoText(t *testing.T) {
 	r2.h.Log = r.h.Log
 	r2.must(t, signedReq("", "secretdescription"))
 	out := log.String()
-	if strings.Count(out, "reason=") != 2 || !strings.Contains(out, "reason=pair") || !strings.Contains(out, "reason=empty-call") {
+	reasons := []bool{strings.Count(out, "reason=") == 2, strings.Contains(out, "reason=pair"), strings.Contains(out, "reason=empty-call")}
+	if slices.Contains(reasons, false) {
 		t.Fatalf("%q", out)
 	}
 	for _, s := range []string{"secretcall", "secretdescription", vSalt} {

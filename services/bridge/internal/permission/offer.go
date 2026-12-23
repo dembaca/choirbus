@@ -109,8 +109,11 @@ func wellFormed(raw []byte) bool {
 func (f rawFields) take(dec *json.Decoder) bool {
 	k, err := dec.Token()
 	key, _ := k.(string)
+	if err != nil || f.has(key) {
+		return false
+	}
 	var v json.RawMessage
-	if err != nil || f.has(key) || dec.Decode(&v) != nil {
+	if dec.Decode(&v) != nil {
 		return false
 	}
 	f[key] = v
