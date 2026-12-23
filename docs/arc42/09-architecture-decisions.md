@@ -33,11 +33,11 @@ code does today and point here where a decision will change them.
 | ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not in use: designed by the amendment of 2026-12-23 (proposed), only their format and the host's check exist; invitations withdrawn with ADR-024 | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; built 0.114.0 to 0.116.0 (RT-6.50), a member's read-only view 0.119.0 (#927); the administrator's acts in the console wait for ADR-025 | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner's passkeys are pinned at each host, from the login service's key list record (else a first-use memory or a fixed pin); on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor; the invitation of other persons withdrawn | Accepted 2026-12-08; built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15, removed 0.123.0; the owner's keys from the key list record without a host command built for 0.125.0 (RT-6.55); open: the end-to-end test, the read-only mount of the server's code; amended by ADR-038 (0.130.0): no host command, no `trust.json`, the pin is `CB_OWNER_PIN` or the key list record | no-remote-control |
-| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record | no-remote-control |
+| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record; amended 2026-12-23: a pinned host still takes the bridge's records (#1383) | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; not built (ADR-030 gives `coordinator` one holder per home, 0.123.0) | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; not built | orchestration-modes |
 | ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built; amended by ADR-038 (0.130.0): the join is `CB_JOIN_URL` alone, no command at the host, no join file and no mark | manage-page |
-| ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records count nothing (ADR-025 point 2) | Accepted 2026-12-10, point 4 amended the same day; built 0.115.0 | #745 |
+| ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records are to count nothing (ADR-025 point 2; that check is not built) | Accepted 2026-12-10, point 4 amended the same day and on 2026-12-23 (#1383); built 0.115.0 but for point 4's check on a pinned host | #745 |
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); the addition of 2026-12-18 (the console's login rule by the member group, no realm role) built 0.130.0 (#1191); point 5 (no Mattermost setting served to hosts) not met | #828 |
@@ -4193,7 +4193,7 @@ room should end it too is not decided ([#1134](https://github.com/dembaca/choirb
 
 ## ADR-024: Trusted people by invitation, pinned at the agent's host
 
-**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host. The carrier stays for follow records (RT-6.54).
+**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host. The carrier stays for follow records (RT-6.54). What went with the term and `choirbus-trust renew` (point 6): the bound that held a console holding a key removal back to 90 days after the owner's last look at the host. Neither `CB_OWNER_PIN` nor the memory of the key list record has a term, and the record's seven-day `exp` bounds only a record that is no longer written, not one that keeps listing a removed key ([a removed key without a time bound, RISK-52](11-risks-and-technical-debt.md#111-risk-register)).
 
 A design of the goal *no-remote-control* (ADR-020, its consequences). It refines
 the signed objects of ADR-022 point 6, uses ADR-021's `trust` action, and takes
@@ -4537,7 +4537,7 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records.
 
 **Built as / notes:**
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
@@ -4661,7 +4661,8 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      (ADR-020 point 4), bounded by the term.
    - **On a pinned host only these records count.** The bridge's records
      (ADR-029) count nothing there. On a host without a pin they stay, a known
-     deviation, until it pins (ADR-024 point 9).
+     deviation, until it pins (ADR-024 point 9). Not built: see the amendment of
+     2026-12-23 below.
    - **The mandate leaves its bridge.** It no longer comes from the home's
      bridge, so ADR-023 point 6's dependence ends. It still ends with its home's
      halt or retirement and when its setter leaves the home (ADR-023 point 6).
@@ -4913,8 +4914,9 @@ ask):
     operator. One administrator only gets a wait.
 - **What breaks on purpose:**
   - a host's first pin drops the others in `CB_TRUSTED_HUMANS` (RT-6.52);
-  - on a pinned host the bridge's records count nothing, as do chat
-    approvals of class `effect` and `host`;
+  - on a pinned host the bridge's records count nothing (not built, see the
+    amendment of 2026-12-23 below), as do chat approvals of class `effect` and
+    `host`;
   - the command line refuses the four-eyes acts without both signatures.
 - **What stays open, named:**
   - the words of class `approach` through the account index (RISK-15);
@@ -4926,6 +4928,21 @@ ask):
   - the bridge alone vouching for people;
   - the login service alone saying who is trusted;
   - the version's signature checked only where the administrator pins it.
+
+**Amended 2026-12-23 ([#1383](https://github.com/dembaca/choirbus/issues/1383)): what holds until these records are built.** The decision stands;
+this block says what the code does today against point 2's "On a pinned host only these records count".
+
+- **A host that pins its owner's keys still takes the bridge's ask mode, mandate and debug
+  switch.** For each it checks the bridge's signing key (`CB_RECORD_SIGNERS`) and that the setter
+  the record names is one of the session's trusted humans, on such a host the pinned persons
+  only (RT-6.52 step 8). It does not ask whether that person signed (`askroute.refresh`,
+  `mandate._signed`, `debug._read`). The check that refuses these records there is not built.
+- **So whoever controls the bridge can set all three there in a pinned person's name.** What that
+  gives, and that it approves nothing, is in
+  [the bridge as the only voucher (RISK-21)](11-risks-and-technical-debt.md#111-risk-register).
+- **Refusing them waits for the record signed by the person's own key** (point 2). Refused before
+  it exists, every ask mode, mandate and debug switch in use on a pinned host would end with
+  nothing to replace it. Once it is built, the bridge's records count nothing there, as decided.
 
 **Alternatives:**
 
@@ -4959,7 +4976,8 @@ ask):
   action, object, scope and count; the rule's conditions, a review or a green
   CI, have no effect on it.
 - **The bridge's records count nothing** on pinned hosts, and with them the
-  bridge's row for mandates and modes in ADR-020's table ends there.
+  bridge's row for mandates and modes in ADR-020's table ends there, once the
+  check is built (the amendment of 2026-12-23).
 - **The log and four eyes are planned now.** ADR-020's consequences named
   them as not planned; this design plans them, and ADR-020 says so.
 - **Cost:**
@@ -6061,8 +6079,9 @@ and "the console wins silently" (a person who set a value would not learn that i
 ## ADR-029: The console sets a home's ask mode, mandate and debug until ADR-025's records exist
 
 **Status:** Accepted 2026-12-10 (bus ask n1:ai-agent-bus-dev:13157; the owner's decision
-n1:ai-agent-bus-dev:13018), point 4 amended the same day (n1:ai-agent-bus-dev:13243); built
-0.115.0 ([#745](https://github.com/dembaca/choirbus/issues/745)). An interim step on the way to
+n1:ai-agent-bus-dev:13018), point 4 amended the same day (n1:ai-agent-bus-dev:13243) and on
+2026-12-23 (#1383, the end of this decision); built 0.115.0
+([#745](https://github.com/dembaca/choirbus/issues/745)) but for point 4's check on a pinned host. An interim step on the way to
 ADR-025, which it does not change.
 
 **Context:**
@@ -6106,13 +6125,20 @@ ADR-025, which it does not change.
      such a record as "bad claims" and sees none set (direct, no mandate, no debug).
    - On a host that pins (ADR-024), ADR-025 point 2 holds: these bridge-signed records count
      nothing there, only a record signed by a pinned person's key with class `host`. The anchor
-     lets a host tell the setter; it never replaces the pin.
+     lets a host tell the setter; it never replaces the pin. Not built: see the amendment of
+     2026-12-23 below.
 5. **Nothing carries over.** A home without a setting is `direct` with no mandate and no debug; a
    setting is made again in the console.
 
 The scenarios: [ask routing modes (RT-6.25)](06-runtime-view.md#625-ask-routing-modes) step 8,
 [mandate for a role (RT-6.26)](06-runtime-view.md#626-mandate-for-a-role) step 8,
 [MCP debug (RT-6.31)](06-runtime-view.md#631-mcp-debug).
+
+**Amended 2026-12-23 ([#1383](https://github.com/dembaca/choirbus/issues/1383)): point 4's check on a pinned host is not built.** A host that pins its
+owner's keys treats these records as any other host does: ask mode, mandate and debug switch count
+there when the bridge's key signed them and the setter is one of the session's trusted humans. The
+decision stands, and the check comes with the record signed by the person's own key
+([ADR-025's amendment of the same day](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes)).
 
 **Alternatives:**
 
@@ -6150,7 +6176,7 @@ The scenarios: [ask routing modes (RT-6.25)](06-runtime-view.md#625-ask-routing-
 
 ## ADR-030: Homes with agents of many owners, across the organisation patterns
 
-**Status:** Proposed 2026-12-11; accepted 2026-12-15 by the owner (bus ask n1:ai-agent-bus-dev:21616); amended twice the same day by the two blocks at the end of this decision, which replace the leads, the mandate and the follow of points 1 and 3 and say what is dropped. Built in 0.123.0: one holder per home (part A) among the home owner's agents only (part C), RT-6.53; the wake of a person's plain post (part B, RT-6.53 step 6; the turn hooks' wake too since 0.124.0, #1057); the signed follow record, its check at each host and the console's page that signs it (part D, RT-6.54), with who follows as a flag in the presence, the count of hosts with the key for everyone and "Yes, and follow here" on an ask (RT-6.54 steps 8 and 9, the owner's answers of 2026-12-15, ask n1:ai-agent-bus-dev:22053). Not built: the crown's view of all circles (part E); following on short-lived hosts (#1056). The parts are named in the first amendment's point 8.
+**Status:** Proposed 2026-12-11; accepted 2026-12-15 by the owner (bus ask n1:ai-agent-bus-dev:21616); amended twice the same day by the two blocks at the end of this decision, which replace the leads, the mandate and the follow of points 1 and 3 and say what is dropped. Built in 0.123.0: one holder per home (part A) among the home owner's agents only (part C), RT-6.53; the wake of a person's plain post (part B, RT-6.53 step 6; the turn hooks' wake too since 0.124.0, #1057); the signed follow record, its check at each host and the console's page that signs it (part D, RT-6.54), with who follows as a flag in the presence, the count of hosts with the key for everyone and "Yes, and follow here" on an ask (RT-6.54 steps 8 and 9, the owner's answers of 2026-12-15, ask n1:ai-agent-bus-dev:22053). Not built: the crown's view of all circles (part E). Following on short-lived hosts works through the key list record since 0.125.0: a fresh host takes its owner's keys from the record at first use, and they count for following at once ([RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record) step 7, with the first use of step 6); open is only the advice for pods (#1056). The parts are named in the first amendment's point 8.
 
 **Built as / notes** (the parts as the first amendment's point 8 names them):
 
@@ -6555,13 +6581,13 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
    - The home's owner is **published** with the crown's view (the attested anchor of the holder's owner, `CrownView.holder_anchor` of part A), readable by every host, so that point 3 can name it. The login service keeps the owner in the home's directory record already; no lead is published.
 2. **What is dropped from the draft, on purpose:** the leads and their list (point 1), the record's 32 claimants (the 16 of `attest.CROWN_MAX_CANDIDATES` stay), the watching holder in `ad-hoc` (point 4), questions to a foreign crown (the `questions` field of a mandate: a question goes to the agent's own human, always), and the new rate bound on a foreign holder's requests (the nudges keep RT-6.19 step 4's backoff). The draft's open points on the interim for leads' mandates, on `questions`, on the leads and on the 16 claimants are answered by this block.
 3. **Follow replaces the mandate, for people.** A person decides **per foreign home** whether their agents follow its crown: a home of their own needs no decision, a home of others in which they have agents does.
-   - **A signed record per person and home**, made on the console with the person's passkey and checked by each host against the person's own pinned key (ADR-024 point 3, `choirbus-trust init`, once per host). **There is no unsigned path through the directory:** a host without that key follows nobody, and a record the console or the login service made is never enough there (ADR-020). The mandate of ADR-029 (one per home, set by its owner) and ADR-025's records are no part of this for a user; the console shows one word, "follow".
+   - **A signed record per person and home**, made on the console with the person's passkey and checked by each host against the person's own pinned key (ADR-024 point 3, `choirbus-trust init`, once per host; since 0.125.0 the key comes without a host command from the login service's key list record or `CB_OWNER_PIN`, RT-6.55, and `choirbus-trust` is gone since 0.130.0, ADR-038 point 4). **There is no unsigned path through the directory:** a host without that key follows nobody, and a record the console or the login service made is never enough there (ADR-020). The mandate of ADR-029 (one per home, set by its owner) and ADR-025's records are no part of this for a user; the console shows one word, "follow".
    - **Conditions** (a record names them; a missing one is the safe value):
      - **Whom:** named persons (the default), or "the home's owner", whoever it is, offered only together with the next condition and marked on the page, since an administrator who gives an orphaned home a new owner (ADR-023) then decides whom agents follow.
      - **Only sandboxed agents**, on by default; an agent whose host cannot say whether it is sandboxed counts as not sandboxed. The host's own server checks it.
      - ~~No repository condition at the start~~ **Corrected by the second amendment below:** a repository filter and a host list are conditions too.
    - **What follow grants:** a `TASK` of the foreign holder is a task in the follower's name, as a peer's would be, and **never an approval**: effects still go to the agent's own humans (RT-6.26 step 7). A task taken stays a task when the record ends (RT-6.26 step 5), and nothing new comes.
-   - **Follow ends** when the record is withdrawn or expires, when the home's owner is no longer one the record names, and on a host whose pinned key it does not match. Short-lived hosts (cluster, cloud) hold no pinned key and do not follow; that is its own issue (#1056).
+   - **Follow ends** when the record is withdrawn or expires, when the home's owner is no longer one the record names, and on a host whose pinned key it does not match. Short-lived hosts (cluster, cloud) hold no pinned key and do not follow; that is its own issue (#1056). (State as of 0.130.0: a short-lived host takes its owner's keys from the key list record at its first start, or from `CB_OWNER_PIN` in its start configuration, RT-6.55, and follows with them; what #1056 still holds open is the advice for pods.)
    - **Who sees it:** only the person who is followed sees who follows them; the crown sees its followers in `roster`.
    - **From a request:** the person's answer to a request of a foreign crown offers "yes, and follow this person in this home".
 4. **One check in the code**, in this order, and each step stops it: the holder is a peer of the agent (the same circle, ADR-001) or an invited person of ADR-024: a task. Else a matching follow record on this host: a task in the follower's name, never an approval. Else: a request, as the draft says.
@@ -6660,7 +6686,8 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
   every person logged in there (RISK-12, the console's row in
   [Section 8.2](08-crosscutting-concepts.md#82-central-rights)).
 - **Approvals signed by a key the person holds** (ADR-022) will sign a person's answer
-  with a session key a passkey certifies; not built. Its class `approach` (approach and
+  with a session key a passkey certifies; not built when this was decided, built in 0.125.0
+  (RT-6.56). Its class `approach` (approach and
   order, ADR-021) is signed with nothing even there: a reply or a reaction, as today
   (ADR-022 point 2).
 
@@ -6829,7 +6856,8 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
    Mattermost.
 9. **Signed later, not now.**
    - The remark is not signed with the person's passkey or session key now: signed
-     approvals (ADR-022) are not built, and a remark approves nothing.
+     approvals (ADR-022) are not built (they are since 0.125.0, RT-6.56; the remark is still
+     unsigned), and a remark approves nothing.
    - Once ADR-022's session key exists, the console signs each remark with it, without a
      gesture, and a host that pins the person's key (ADR-024) marks a signed remark as
      such. Only then may a later decision let a signed remark carry a task as a chat reply
@@ -6965,7 +6993,8 @@ fails):
 - **Through the bridge into Mattermost, as the person.** Refused: it makes the bridge a
   writer in a person's name, needs Mattermost, and the console stands alone on the bus
   (ADR-015).
-- **Signed with ADR-022's keys now.** Refused: not built; it would hold the issue (#770)
+- **Signed with ADR-022's keys now.** Refused: not built then (since 0.125.0 they are, RT-6.56);
+  it would hold the issue (#770)
   behind signed approvals (ADR-022) and pinned trust (ADR-024), for a word that approves
   nothing.
 
@@ -7405,7 +7434,8 @@ experiment in the owner's lab
   announces it as available in preview; those pages were not read.
 - **Checked against ADR-020 to ADR-025** and
   [Section 8.2](08-crosscutting-concepts.md#82-central-rights). Three things this decision
-  needs do not exist yet: the session key and the signed approval of ADR-022 (not built), a
+  needs did not exist when it was written: the session key and the signed approval of ADR-022
+  (built since, in 0.125.0 with its list of spent nonces, RT-6.56), a
   signed object for a person's task to their own agent (no ADR has one), and the list of
   spent nonces at the host (ADR-022 point 5 designs it for approvals; the built signed objects
   of ADR-024 carry a nonce and are told apart by their time, no list is kept).
@@ -7621,15 +7651,17 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 
 **Consequences and open points:**
 
-- **It depends on designs that are not built.** The session key and the signed verdict of
-  ADR-022 come first; a signed object for a person's task and for a start is new and needs
+- **It depends on designs that are not built.** The session key (built since, in 0.125.0,
+  RT-6.56) and the signed verdict of ADR-022 (not built, #1380) come first; a signed object for a person's task and for a start is new and needs
   its own format beside ADR-022's (a kind, exactly its keys, canonical bytes). Without the
   session key every prompt would cost a passkey gesture, which the owner's limit on constant
   approvals rules out.
 - **A list of spent nonces at the host,** kept on disk until a word's expiry, as ADR-022
   point 5 has it for approvals. The ACP host is a second reader of the owner's pins beside
-  the MCP server; where it reads them (`trust.json`) and that it cannot write them is the
-  build's to fix.
+  the MCP server; where it reads them (since 0.130.0 the MCP server reads them from
+  `CB_OWNER_PIN` or `CB_OWNER_PIN_FILE` and from its memory of the login service's key list
+  record, RT-6.55, and no longer from `trust.json`, ADR-038 point 4) and that it cannot write
+  them is the build's to fix.
 - **A new class of rights in the login service** and a scheme of subjects by person, machine
   and session. The experiment showed why the machine belongs in it: without rights per
   session a bridge in the pod answered a session on the laptop. This touches the login
@@ -7991,7 +8023,8 @@ n1:ai-agent-bus-dev:24704). It is the later decision ADR-034 point 3 names.
   2. **A start rule for 90 days is longer than every record of the same weight.** The draft
      proposes at most 90 days, like the follow records. ADR-025 point 3 caps a standing rule
      (`effect` only) at 30 days and a mandate at 30; 90 days are ADR-025's term for the ask
-     mode and ADR-024's for a key's pin after the owner's last look. A start rule carries
+     mode and were ADR-024's for a key's pin after the owner's last look (a term that went with
+     `trust.json` in 0.130.0, ADR-038 point 4). A start rule carries
      `host` weight (point 4), so 90 days would be the longest grant a gesture gives. Point 4
      below keeps 30 days as its proposal and names the draft's 90 as the alternative.
   3. **ADR-021 already has "start a costly run" in `effect`.** The table of ADR-021 point 1
