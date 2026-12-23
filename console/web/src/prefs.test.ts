@@ -19,6 +19,11 @@ describe("what the console remembers per person (#283)", () => {
   beforeEach(() => { vi.stubGlobal("window", { localStorage: fakeStorage() }) })
   afterEach(() => { vi.unstubAllGlobals() })
 
+  it("keeps the version grouping per person (#1409)", () => {
+    savePrefs("vera", { ...DEFAULT_PREFS, by: "version" })
+    expect(loadPrefs("vera").by).toBe("version")
+  })
+
   it("keeps the panel, the grouping, the folded groups and the scope per person", () => {
     savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded", graphHeight: null,
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
@@ -190,6 +195,11 @@ describe("the channel header's deep link (RT-6.6 step 7, #541)", () => {
     expect(deepLinkOf("?group=home")).toEqual({ group: "home" })
     expect(deepLinkOf(`?group=home&open=${"x".repeat(65)}`)).toEqual({ group: "home" })
     expect(deepLinkOf("?group=home&open=a%0Ab")).toEqual({ group: "home" })
+  })
+
+  it("opens the list grouped by version (#1409)", () => {
+    expect(deepLinkOf("?group=version")).toEqual({ group: "version" })
+    expect(linkedPrefs(DEFAULT_PREFS, deepLinkOf("?group=version")).by).toBe("version")
   })
 
   it("the next move drops the link from the address", () => {
