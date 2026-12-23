@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 KIND = "chat-approvals"
 ALL = signedobj.APPROVAL_LEVELS[0]
 UNREADABLE = "unreadable"  # Checked.kind of a record that claims KIND and that this release cannot read
-KEPT_MAX = 8       # records kept of one person: those with the highest `iat` stay
+KEPT_MAX = 8       # records kept of one person: the owner's own before others, then the highest `iat`
 PEOPLE_MAX = 32    # people kept while the owner's keys are not read yet; after that the owner alone
 FORM = 1
 LOCK_SEC = 1.0     # how long `current` waits, in its thread, for another session's lock of the entry
@@ -83,6 +83,7 @@ def _no_home() -> str:
 _home: Callable[[], str] = _no_home
 _lock = threading.Lock()
 _kept: dict[str, dict[str, pinning.Checked]] = {}  # anchor -> digest -> a record from that person's own subject
+_dropped = -1  # the highest `iat` of a record that had to go before the pins could say whose it was (_drop)
 
 
 def bind(home: Callable[[], str]) -> None:
@@ -94,10 +95,11 @@ def bind(home: Callable[[], str]) -> None:
 
 def reset() -> None:
     """Forget what the carrier brought and the bound home (tests; a server that starts anew has neither)."""
-    global _home
+    global _home, _dropped
     _home = _no_home
     with _lock:
         _kept.clear()
+        _dropped = -1
 
 
 # --- what the carrier brings --------------------------------------------------------------------
@@ -110,7 +112,7 @@ def offer(raw: bytes, *, sender: str = "", now: float | None = None) -> bool:
     if c is None:
         return False
     try:
-        if _keep(c, sender):
+        if _keep(c, sender, int(time.time() if now is None else now)):
             _look(now, 0.0)
     except Exception as exc:  # noqa: BLE001 — the carrier's other records go on; `current` judges again
         log.info("signed approvals: a record was not judged as it came: %s", type(exc).__name__)
@@ -143,7 +145,7 @@ def _unreadable(raw: bytes) -> pinning.Checked | None:
         return None
 
 
-def _keep(c: pinning.Checked, sender: str) -> bool:
+def _keep(c: pinning.Checked, sender: str, now: int) -> bool:
     """Kept in memory, bounded: from the signer's own subject, and only the owner's once the pins name them."""
     if not sender or c.obj["signer"] != sender:
         return False
@@ -155,9 +157,31 @@ def _keep(c: pinning.Checked, sender: str) -> bool:
         _make_room(owner, sender)
         mine = _kept.setdefault(sender, {})
         mine[c.digest] = c
-        while len(mine) > KEPT_MAX:
-            del mine[min(mine, key=lambda d: int(mine[d].obj["iat"]))]
+        if len(mine) > KEPT_MAX:
+            _drop(mine, state, now)
         return c.digest in mine
+
+
+def _drop(mine: dict[str, pinning.Checked], state: trust.State, now: int) -> None:
+    """One record goes: one the owner's keys did not sign before one they did, then the oldest. So forged
+    ones with high numbers push out no withdrawal before it is stored. One that did not verify may still
+    be the owner's (the key list is not read yet): nothing older than it counts then (`_judge`). One of the
+    future is not: it could not count, and it would keep what the owner signs now from counting."""
+    global _dropped
+    gone = min(mine, key=lambda d: (_signed(mine[d], state, now), int(mine[d].obj["iat"])))
+    iat = int(mine[gone].obj["iat"])
+    if iat <= now + signedobj.SKEW_SEC and not _signed(mine[gone], state, now):
+        _dropped = max(_dropped, iat)
+    del mine[gone]
+
+
+def _signed(c: pinning.Checked, state: trust.State, now: int) -> bool:
+    """Whether a key of this host's owner that counts for approvals signed it, by the pins as they are now."""
+    try:
+        pinning.chat_approvals(c, pinning.Host(state, now))
+    except SignedObjectError:
+        return False
+    return True
 
 
 def _make_room(owner: str, sender: str) -> None:
@@ -183,11 +207,8 @@ def _newest(state: trust.State, now: int) -> list[pinning.Checked]:
     for c in mine:
         if top and c.obj["iat"] < top[0].obj["iat"]:
             break
-        try:
-            pinning.chat_approvals(c, pinning.Host(state, now))
-        except SignedObjectError:
-            continue  # not the owner's word: the owner's own record stays in force
-        top.append(c)
+        if _signed(c, state, now):  # else not the owner's word: the owner's own record stays in force
+            top.append(c)
     return top
 
 
@@ -283,15 +304,18 @@ def _judge(state: trust.State, now: int, wait: float) -> Level:
     owner = _owner(state)
     if not owner:
         return Level(why=f"the owner's keys cannot be used: {state.problem or 'this host pins none'}")
+    home = _home()
+    not_now = _not_now(home)  # before the records are read: what ends the replay meanwhile is not among them
     top = _newest(state, now)
     ahead = bool(top) and top[0].obj["iat"] > now + signedobj.SKEW_SEC
     seen = None if ahead else _mark(top)
     mark = _remember(owner, seen, now, wait)  # without a home or a record too: a new host's entry starts now
-    home = _home()
-    if why := _not_now(home):
-        return Level(why=why, home=home)
+    if not_now:
+        return Level(why=not_now, home=home)
     if why := "the newest signed setting is of the future by this host's clock" if ahead else _unlike(seen, mark, now):
         return Level(why=why, act=True, home=home)
+    if top and top[0].obj["iat"] < _dropped:
+        return Level(why="a newer setting came that this host could not check and keep: sign it again", act=True, home=home)
     return _in_force(top, home, now)
 
 

@@ -304,6 +304,19 @@ def test_nothing_is_loosened_before_the_carrier_was_read_from_its_start_to_its_e
     assert _now().level == "none"
 
 
+def test_a_replay_that_ends_while_it_is_judged_counts_only_at_the_next_look(monkeypatch: pytest.MonkeyPatch) -> None:
+    approvallevel.offer(_record("none"), sender=ME, now=NOW + 60)
+    remember = approvallevel._remember
+
+    def meanwhile(*a: Any) -> Any:
+        follow.delivered(0, first=True)                         # a withdrawal may have come with it, not read here
+        return remember(*a)
+
+    monkeypatch.setattr(approvallevel, "_remember", meanwhile)
+    assert _now().level == "all"
+    assert _now().level == "none"
+
+
 def test_after_a_lost_connection_the_carrier_is_read_anew_also_without_the_proof_a_follow_waits_for() -> None:
     _offer(_record("none"))
     follow.lost()
@@ -377,6 +390,30 @@ def test_a_flood_costs_no_unbounded_memory_and_no_lock(host: SimpleNamespace, mo
     monkeypatch.setattr(approvallevel, "_look", lambda *_a: pytest.fail("a stranger's record was judged"))
     approvallevel.offer(raw, sender=ANN)
     assert set(approvallevel._kept) == {ME}
+
+
+def test_forged_records_with_high_numbers_push_out_no_withdrawal() -> None:
+    loose, withdrawn = _record("none"), _record("all", 5)
+    forged = [_record("none", 1000 + i, ANN_PC) for i in range(approvallevel.KEPT_MAX + 2)]  # not the owner's key
+    _offer(loose, *forged)
+    assert _now().level == "none"                               # forged ones end nothing either
+    _offer(withdrawn, *forged)
+    assert _entry() == (NOW + 5, _digest(withdrawn)) and _now().level == "all"
+    _restart()
+    _offer(loose)                                               # the carrier holds only the older one now
+    assert _now().level == "all" and "a newer signed setting was seen" in _now().why
+
+
+def test_what_went_before_the_owners_keys_were_read_lets_no_older_one_count(host: SimpleNamespace) -> None:
+    _offer(_record("none"))
+    assert _now().level == "none"
+    pins, host.state = host.state, trust.State(True, (), problem="no record read yet")
+    _offer(_record("all", 5), *(_record("none", 1000 + i, ANN_PC) for i in range(approvallevel.KEPT_MAX)))
+    host.state = pins
+    _offer(_record("none"))                                     # kept again, but a newer one went unread
+    assert _entry()[0] == NOW and _now().level == "all" and "could not check" in _now().why
+    _offer(_record("host", 60))                                 # signed again
+    assert _now().level == "host"
 
 
 @pytest.mark.parametrize("raw", [b"", b"[]", b"not json", b'"x"', bytes(9000), b'{"object":1,"proofs":[]}',
