@@ -123,6 +123,7 @@ def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch
         bus._stopping = False
         bus._wake = asyncio.Event()
         bus._planned = False
+        bus._lost = False
         bus._ready = asyncio.Event()
         bus._send_lock = asyncio.Lock()
         calls = []
@@ -1608,8 +1609,11 @@ async def test_connect_json_and_reconnect_with_fresh_token_and_since(
     assert bob._nc is not None
     bob._nc._transport.close()  # the server closes the connection at expiry; here, the socket
     await until(lambda: bob_login.calls == 2 and bob._connected, timeout=10)
-    # after its first presence read a reconnect is no new session: no "@presence"
-    assert hellos[-1]["token"] == "tok-2" and hellos[-1]["since"] == {"home": seen}
+    # after its first presence read a reconnect is no new session: no "@presence"; the socket was
+    # lost, so the hello says so and starts the consumers without a cursor after the newest
+    # post handed over (#1363, RT-6.35 step 3a)
+    assert hellos[-1]["token"] == "tok-2" and hellos[-1]["lost"] is True
+    assert hellos[-1]["since"] == {"home": seen, "@dm": seen, "@hu.home": seen}
     await alice.post("home", "after")
     await until(lambda: any(e.message.text == "after" for e in b_ev))
     texts = [e.message.text for e in b_ev if e.where == "home"]
