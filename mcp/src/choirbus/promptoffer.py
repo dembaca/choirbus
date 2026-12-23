@@ -1,6 +1,6 @@
 """What a permission prompt offers the person (RT-6.13; ADR-022's amendment of 2026-12-23, points 1, 2, 5 and
 13; #1380): the call as text, whether it may be signed for in the console, and the keys of the request that say
-so. Nothing calls this yet.
+so. The server asks it only while the bridge names piece 14 (`server._permission_over_nats`), which none does yet.
 
 A wrong "whole" lets a person sign a call they did not see in full. So `signed` needs every check here to pass,
 and in doubt, on an error or after `permission.CHECK_SEC` the terminal alone answers (`terminal`). A host that
@@ -200,6 +200,10 @@ class Offer:
         if self.call is not None and self.description is not None:
             out |= {"call": self.call, "description": self.description}
         return out
+
+    def as_pinned(self) -> Offer:
+        """The offer of a host that pinned a key while it was made: `plain` would invite a yes that counts no more."""
+        return replace(self, allow=TERMINAL) if self.allow == PLAIN else self
 
     def open_prompt(self, home: str, agent: str, request: str, asked: Asked) -> approvals.OpenPrompt:
         """What `approvals.verify_verdict` compares a verdict with."""

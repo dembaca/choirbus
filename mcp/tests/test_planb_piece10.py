@@ -87,7 +87,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
         assert kind == "permission" and bus is fake
         w.requests.append(dict(payload or {}))
         if w.refuse:
-            raise requests.RequestError(w.refuse)
+            raise requests.RequestError(w.refuse, refused=True)  # the bridge's own word
         return {"v": 1, "post": PROMPT} if payload and payload["op"] == "prompt" else {"v": 1, "posted": True}
 
     monkeypatch.setattr(requests, "request", request)

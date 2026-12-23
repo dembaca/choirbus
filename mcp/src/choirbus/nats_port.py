@@ -148,6 +148,8 @@ from . import (
     natsbus,
     natsfiles,
     owners,
+    permission,
+    promptoffer,
     records,
     refusals,
     release,
@@ -219,6 +221,7 @@ PEOPLE_CHECK_SEC = 10.0  # how often the bridge's signals are looked at (RT-6.42
 UNAPPROVED_SEC = 86400.0  # how long the reads remember an event without approver: an ask's 24 h
 PEOPLE_MARGIN_MS = 60_000  # the catch-up on Mattermost reads this much before the last people event
 PERMISSION_PIECE = 10  # plan B's piece of permission prompts by DM over the bridge (RT-6.13 step 7)
+SIGNED_PROMPT_PIECE = 14  # and of prompts the console shows whole and answers (RT-6.13 step 11, #1380)
 PEOPLE_PIECE = 11  # plan B's piece of people's events where no bridge signal is fresh (RT-6.42 step 12)
 # People's history through the bridge (plan B piece 5b, RT-6.42 step 11): the bridge answers
 # the oldest `limit` posts from `since` on, so a read of the newest posts asks for a full page
@@ -954,6 +957,8 @@ class NatsPort:
         # Plan B piece 10 (RT-6.13 step 7): a person's direct message carried by the bridge,
         # (anchor, message), for the permission relay's verdict; nothing else reads the lane.
         self.on_permission: Callable[[str, natsbus.PersonMessage], Awaitable[None]] | None = None
+        # An answer to a permission prompt from the console, (anchor, verdict); it must not wait (step 11).
+        self.on_permission_verdict: Callable[[str, natsbus.ConsoleVerdict], None] | None = None
         # The session's channel names: the composition root gives them (the home, the lobby, the
         # project channel and the guests as configured); without them the first home, `agents`
         # and the settings' guests.
@@ -1133,6 +1138,7 @@ class NatsPort:
                 refusals.reports.keyed(key)
                 bus.on_mirror_refused = refusals.reports.report  # RT-6.47 step 13
                 bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
+                bus.on_verdict = self._on_console_verdict  # and one to a permission prompt (RT-6.13 step 11)
                 bus.card_source = self._card
                 bus.dm_source = self._dm_on  # plan B piece 3: stated in every presence
                 bus.trust_source = self._trust_flags  # RT-6.54 step 8
@@ -5588,6 +5594,13 @@ class NatsPort:
         bus = self._live()
         return bus is not None and bus.connected and PERMISSION_PIECE in bus.bridge_pieces(self._s.home)
 
+    def permission_console(self) -> bool:
+        """Whether that bridge also takes the keys for a prompt answered in the console (its `pieces`
+        name 14, RT-6.13 step 11). A bridge without it refuses a request that has them."""
+        bus = self._live()
+        return self.permission_bridge() and bus is not None and \
+            SIGNED_PROMPT_PIECE in bus.bridge_pieces(self._s.home)
+
     def permission_unrelayed(self) -> bool:
         """Piece 10 on and no bridge for it: the prompts stay in the terminal (bus_info)."""
         return self.piece10() and not self.permission_bridge()
@@ -5626,12 +5639,42 @@ class NatsPort:
             return False
         return self._person_approves(anchor)
 
-    async def permission_prompt(self, request_id: str, anchor: str, name: str, text: str) -> str:
+    def permission_asked(self, anchor: str) -> promptoffer.Asked:
+        """The person `anchor` a prompt goes to beside the agent's owner as attested now ("" without a
+        fresh attestation, so nobody is), this host's pins and its clock. The anchors stay as the login
+        service and the pin spell them; no letter's case is changed (ADR-022's amendment, point 8)."""
+        att = self._own_attestation()
+        return promptoffer.Asked(to=anchor, owner=att.owner_anchor if att is not None else "",
+                                 pins=trust.load(), now=int(time.time()))
+
+    def permission_owner(self, anchor: str, to: str) -> bool:
+        """Whether `anchor`, the sender of a verdict from the console, may answer a prompt that went `to`
+        this person: they are the same, the agent's attested owner, and may refuse one."""
+        return anchor == to == self.permission_asked(to).owner and self.permission_refuses(anchor)
+
+    def permission_verify(self, proof: bytes, request_id: str, to: str, offer: promptoffer.Offer | None,
+                          sender: str) -> approvals.VerifiedVerdict:
+        """The signed allow in `proof` for this session's own prompt `request_id`, which went `to` this
+        person with `offer`, or a SignedObjectError; its nonce is spent then. It waits for a lock:
+        only in a thread (`permission.in_thread`)."""
+        asked = self.permission_asked(to)
+        prompt = None if offer is None else offer.open_prompt(
+            self._s.home.lstrip("~").lower(), self.own_name(), request_id, asked)
+        return approvals.verify_verdict(proof, prompt, sender, asked.pins, asked.now, self._nonces)
+
+    def permission_body(self, request_id: str, anchor: str, name: str, text: str) -> dict[str, str]:
+        """The keys every `prompt` request has."""
+        return {"op": "prompt", "channel": self._s.home, "id": request_id,
+                "to": anchor, "name": name, "text": for_people(text)}
+
+    async def permission_prompt(self, request_id: str, anchor: str, name: str, text: str,
+                                offer: promptoffer.Offer | None = None) -> str:
         """The prompt as a request to the bridge, `<req>.permission.<agent>` (op `prompt`): it
         DMs `text` to the Mattermost account the login service's record binds to `anchor`
         (named `name`), under this agent's own bot or the bridge bot, and answers the
-        prompt post's Mattermost id. No Mattermost call here; raises NatsPortError without a
-        bridge for piece 10, RequestError when it refused or did not answer."""
+        prompt post's Mattermost id. `offer` adds what the console gets (step 11). No Mattermost
+        call here; raises NatsPortError without a bridge for piece 10, RequestError when it
+        refused (`refused`) or did not answer."""
         from . import requests
 
         if why := self.alone():
@@ -5639,23 +5682,37 @@ class NatsPort:
         if not self.permission_bridge():
             raise NatsPortError("no fresh word from the bridge says it relays permission prompts "
                                 f"in ~{self._s.home} (plan B piece 10): the prompt stays in the terminal")
-        result = await requests.request(self._require(), "permission",  # type: ignore[arg-type]
-                                        {"op": "prompt", "channel": self._s.home, "id": request_id,
-                                         "to": anchor, "name": name, "text": for_people(text)})
+        payload = self.permission_body(request_id, anchor, name, text) | (offer.keys() if offer is not None else {})
+        result = await requests.request(self._require(), "permission", payload)  # type: ignore[arg-type]
         post = result.get("post") if isinstance(result, dict) else None
         if not isinstance(post, str) or not _ID.fullmatch(post):
             raise NatsPortRefusal("the bridge's answer to a permission prompt names no Mattermost post")
         return post
 
-    async def permission_note(self, request_id: str, text: str, *, close: bool) -> None:
+    async def permission_note(self, request_id: str, text: str, *, close: bool, outcome: str = "") -> None:
         """A line under the prompt `request_id` (op `note`): the verdict, the terminal's answer,
-        an id that is not open; `close` makes the bridge forget the prompt. Raises as
-        permission_prompt does."""
+        an id that is not open; `close` makes the bridge forget the prompt. `outcome` says what became
+        of it, for the console, and goes out only to a bridge that names piece 14 (step 11); a line about
+        a refused signature goes to no other, which would post every one. Raises as permission_prompt does."""
         from . import requests
 
+        told = {"outcome": outcome} if outcome and self.permission_console() else {}
+        if outcome == permission.REFUSED and not told:
+            raise NatsPortError("no fresh word from the bridge says it knows signed answers (plan B piece 14)")
         await requests.request(self._require(), "permission",  # type: ignore[arg-type]
                                {"op": "note", "channel": self._s.home, "id": request_id,
-                                "text": for_people(text), "close": close})
+                                "text": for_people(text), "close": close, **told})
+
+    def _on_console_verdict(self, ev: natsbus.VerdictEvent) -> None:
+        """A person's answer to a permission prompt from the console (RT-6.13 step 11): to the
+        permission relay when it names this agent in its home. Every session of the home hears it;
+        another agent's is nothing to log."""
+        if ev.where != self._s.home or ev.verdict.agent != self.own_name() or not self.piece10():
+            return
+        if self.on_permission_verdict is None:
+            log.debug("nats: dropped an answer to a permission prompt: no permission relay")
+            return
+        self.on_permission_verdict(ev.anchor, ev.verdict)
 
     async def _on_person_dm(self, ev: natsbus.PersonEvent) -> None:
         """A person's direct message the bridge carried to this agent (plan B piece 10, RT-6.13

@@ -1,5 +1,5 @@
 """A signed approval at the asking host (ADR-022 points 3 to 5, #1047; RT-6.11 step 8, RT-6.56), and the
-check of a signed permission verdict (its amendment of 2026-12-23, #1380), which nothing calls yet.
+check of a signed permission verdict (its amendment of 2026-12-23, #1380; RT-6.13 step 11).
 
 A person's approval of an `effect` or `host` ask is an object they signed with a key only they hold;
 the asking agent's own server checks it, by its own clock, against the keys it pinned (`trust.State`,

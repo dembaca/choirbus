@@ -52,13 +52,18 @@ class RequestError(NatsBusError):
     ``code`` is the answer's machine-readable case when it carried one (the bridge's
     ``code`` field, e.g. ``not_this_channel``), else empty: a caller that must tell one
     refusal from another matches the code, never the text, which a reword would break
-    (RT-6.42 step 11)."""
+    (RT-6.42 step 11).
+
+    ``refused`` is True only when the bridge itself answered with an error; after any other
+    failure it may have done what was asked."""
 
     code: str
+    refused: bool
 
-    def __init__(self, message: str, *, code: str = "") -> None:
+    def __init__(self, message: str, *, code: str = "", refused: bool = False) -> None:
         super().__init__(message)
         self.code = code
+        self.refused = refused
 
 
 def default_timeout(kind: str) -> float:
@@ -101,7 +106,7 @@ def _decode_answer(body: bytes | bytearray, request: str, kind: str) -> dict[str
         code = answer.get("code")
         if not isinstance(code, str) or not _CODE.fullmatch(code):
             code = ""
-        raise RequestError(str(error)[:200], code=code)
+        raise RequestError(str(error)[:200], code=code, refused=True)
     return answer
 
 
