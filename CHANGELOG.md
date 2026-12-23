@@ -3,6 +3,8 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.132.0
+
 ## 0.131.0
 
 Needs: a console of 0.118.0 or later.
