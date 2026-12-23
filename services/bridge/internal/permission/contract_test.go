@@ -433,8 +433,12 @@ func newest(t *testing.T, list []vecBody, now int64) []message {
 	var held []message
 	for _, b := range list {
 		var m message
-		taken := ruleOf(func() { m = readMessage(b.Subject, b.raw(t)) }) == "ok"
-		if fresh := m.exp > now && now-b.Stored <= 1800; taken && fresh {
+		rule := ruleOf(func() {
+			m = readMessage(b.Subject, b.raw(t))
+			need(m.exp > now, "stale")
+			need(now-b.Stored <= 1800, "stale")
+		})
+		if rule == "ok" {
 			held = append(slices.DeleteFunc(held, func(o message) bool { return o.part == m.part }), m)
 		}
 	}
