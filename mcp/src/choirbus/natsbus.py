@@ -102,6 +102,13 @@ MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
 PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has not read the presence stream
 RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew a minute before
+# #1363 (RT-6.35 step 3a): at a scheduled renewal the old connection must answer a round trip
+# within this, else it was already dead (a WLAN change not noticed yet) and the hello says lost
+RENEW_CHECK_SEC = 2.0
+# #1363 (RT-6.35 step 3a): a person's event whose server time lies more than this before the
+# connection's setup (by the wall clock, which runs on through a sleep) is a late one: marked
+# `replayed`, as the bridge's replay of the outage marked it; a short drop marks nothing
+PEOPLE_LATE_SEC = 60.0
 SEND_WAIT_SEC = 10.0  # a send waits this long for a planned reconnect
 KEYS_STREAM = "KEYS"  # the owner's key list record's own stream (RT-6.55), consumer `<name>_keys`
 TRUST_STREAM = "TRUST"  # consumers.TrustStream: the carrier of the follow records (RT-6.54)
@@ -199,14 +206,20 @@ def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
 _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
 
+# The deliver subjects a login service denies to the agent's own name, and what the session lacks then.
+_HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
-def goals_refused(text: str, name: str) -> bool:
-    """Whether a server error is the refused subscription on `deliver.<name>.goals`
-    alone: the login service denies it when that login did not make or check the
-    agent's goals consumer for its home (RT-6.46 step 4). The session then reads no
-    goal record; any other refused deliver subject still means a name mismatch."""
+
+def feed_refused(text: str, name: str) -> str:
+    """"goals" or "trust" when a server error is the refused subscription on exactly
+    `deliver.<name>.goals` or `deliver.<name>.trust`, else "": the login service denies
+    each when that login did not make or check the agent's consumer of it for its home,
+    so also when its home is not granted (a halted one; RT-6.46 step 4, RT-6.52 step
+    10a). The session then reads none of it on that connection; any other
+    refused deliver subject still means a name mismatch."""
     m = _SUBSCRIBE_DENIED_RE.search(text)
-    return m is not None and m.group(1) == f"{DELIVER}.{name}.goals"
+    return next((f for f in _HOME_FEEDS if m and m.group(1) == f"{DELIVER}.{name}.{f}"), "")
+
 
 _KINDS = ("post", "reaction", "unreaction")
 # Plan B piece 8 (RT-6.33 step 5, #411): a post names at most this many Mattermost files, the
@@ -2061,10 +2074,13 @@ def crown_holder(claims: Mapping[str, int], presence: Mapping[str, tuple[float, 
 def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
                 since: Mapping[str, int | tuple[int, int]], *, fresh_presence: bool = False,
                 trusted: tuple[str, ...] = (), trusted_cut: bool = False,
-                session: str = "", lobby_name: str = "", project: str = "") -> str:
+                session: str = "", lobby_name: str = "", project: str = "", lost: bool = False) -> str:
     """The CONNECT `auth_token` the login service reads (callout.Hello). It holds the
     access token: never log it. A `since` value is a sequence, or the bus's
-    (sequence, server time) pair (#213): the hello carries the sequence only."""
+    (sequence, server time) pair (#213): the hello carries the sequence only. `lost` says the
+    previous connection of this process was lost, not renewed (#1363, RT-6.35 step 3a): the
+    login service then makes the consumers it restarts paused until this connection has
+    subscribed. An older login service ignores the field."""
     hello: dict[str, Any] = {"token": token}
     if home:
         hello["home"] = home
@@ -2084,6 +2100,16 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
         hello["session"] = session  # #163: the session's own part of the name, when the key is shared
     if project:
         hello["project"] = project  # #413: the host's project word of its readable name
+    if lost:
+        hello["lost"] = True
+    if known := _since_known(since, fresh_presence):
+        hello["since"] = known
+    return json.dumps(hello, separators=(",", ":"))
+
+
+def _since_known(since: Mapping[str, int | tuple[int, int]], fresh_presence: bool) -> dict[str, int]:
+    """The hello's `since`: the positive sequences of `since` and, for a new session,
+    PRESENCE_FRESH_KEY."""
     known = {}
     for ch, value in since.items():
         seq = value[0] if isinstance(value, tuple) else value
@@ -2091,9 +2117,7 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
             known[ch] = seq
     if fresh_presence:
         known[PRESENCE_FRESH_KEY] = 1  # the login service reads the presence stream afresh (RT-6.35)
-    if known:
-        hello["since"] = known
-    return json.dumps(hello, separators=(",", ":"))
+    return known
 
 
 # --- the bus ---------------------------------------------------------------------------------------
@@ -2396,6 +2420,8 @@ class PersonEvent:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch
     message: PersonMessage
+    # #1363: older than the connection's setup by PEOPLE_LATE_SEC: a replay after an outage
+    replayed: bool = False
 
 
 @dataclass(frozen=True)
@@ -2464,6 +2490,9 @@ AnswerCallback = Callable[[AnswerEvent], Awaitable[None] | None]
 NoticeCallback = Callable[[Notice], Awaitable[None] | None]
 FatalCallback = Callable[[NatsBusError], Awaitable[None] | None]
 DM_SINCE = "@dm"  # the key of `since` for direct messages (no channel name can look like it)
+# The start of the hello's `since` key for a channel's people (`<name>_hu_<channel>`, RT-6.42):
+# "@hu." and the channel (consumers.SinceHu), sent only from this process's own hand-overs (#1363)
+HU_SINCE = "@hu."
 
 
 def _drop_subscriptions(nc: Any) -> None:
@@ -2541,6 +2570,13 @@ class NatsBus:
         self._ready = asyncio.Event()  # cleared during a planned reconnect: sends wait for it
         self._ready.set()
         self._planned = False
+        # #1363 (RT-6.35 step 3a): the previous connection of this process was lost, not renewed
+        # on schedule; the hello says so until a connection has logged in and subscribed, and only
+        # once one has stood in this process (`_stood`): a first connect that failed lost nothing
+        self._lost = False
+        self._stood = False
+        # the newest BUS stream sequence handed to the agent in this process, on any consumer
+        self._bus_handed = 0
         self._tasks: list[asyncio.Task[None]] = []
         self._renew_task: asyncio.Task[None] | None = None
         self._gap_task: asyncio.Task[None] | None = None
@@ -2552,6 +2588,7 @@ class NatsBus:
         self._flush_task: asyncio.Task[None] | None = None
         self._last_echo_reconnect = -1e18
         self._echo_backoff = 0.0  # the wait after an echo reconnect that brought no echo back; 0: none yet
+        self._feeds_denied: set[str] = set()  # of _HOME_FEEDS, what this connection's credential denies
         self._stale: set[str] = set()  # channels with a gap, dropped until the reconnect
         # channel (or "@dm") -> last stream sequence handed to the agent: the host's read mark
         # at the start (#213), and this process's own hand-overs since (a reconnect)
@@ -2602,7 +2639,7 @@ class NatsBus:
         self._trust_flags: dict[str, tuple[bool, bool]] = {}
         from . import ownerkeys  # RT-6.55: which owner's key list record counts at this host
 
-        ownerkeys.bind(self._own_owner_anchor)
+        ownerkeys.bind(self._own_owner_anchor, self._own_login)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -2649,6 +2686,7 @@ class NatsBus:
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
         self._own_echo_wall = time.time()  # the same moment by the wall clock, which runs on through a sleep (#539)
+        self._open_wall = self._own_echo_wall  # when the current connection was set up (#1363)
         # RT-6.42: account -> (stream sequence, server time, record); None: a message there that
         # does not decode (a stray answer erased it): unbound and no approver, fail closed.
         self._accounts: dict[str, tuple[int, float, AccountRecord | None]] = {}
@@ -2723,6 +2761,24 @@ class NatsBus:
                 out[ch] = (self._last_seq[ch], self._last_time.get(ch, 0))
         return out
 
+    def _hello_since(self) -> dict[str, tuple[int, int]]:
+        """The hello's `since` (RT-6.35 step 3): `since()` and the people's cursors of this
+        process under HU_SINCE + channel (#1363; never from a read mark, so a new session starts
+        its people with new messages). After a lost connection (`_lost`) every consumer whose
+        key has no cursor yet starts after the newest BUS sequence this process handed over
+        (`_bus_handed`): a post the host never got on such a channel came after the last one it
+        got anywhere, and without a start its kept consumer would have sent the gap's posts to
+        the dead socket alone. Nothing is filled before the first hand-over."""
+        out = self.since()
+        people = {HU_SINCE + ch: f"hu.{ch}" for ch in self.channels}
+        for key, mark in people.items():
+            if self._last_seq.get(mark):
+                out[key] = (self._last_seq[mark], self._last_time.get(mark, 0))
+        if self._lost and self._bus_handed:
+            for key in [*self.channels, *people, DM_SINCE]:
+                out.setdefault(key, (self._bus_handed, 0))
+        return out
+
     def _handed(self, where: str, stream_seq: int, at: int) -> None:
         """The message at `stream_seq` (server time `at`, ms) was handed over: the cursor
         follows it (#213). Called only once the delivered event's callback returned, so a
@@ -2730,6 +2786,7 @@ class NatsBus:
         before it: a reconnect or the host's read mark brings it again."""
         self._last_seq[where] = stream_seq
         self._last_time[where] = at
+        self._bus_handed = max(self._bus_handed, stream_seq)
 
     def _stream_reset(self, where: str, consumer_seq: int, stream_seq: int, at: int) -> None:
         """A BUS stream made anew restarts its sequences, as a presence consumer made anew does
@@ -2818,15 +2875,17 @@ class NatsBus:
         self._synced = False  # the stored presences are read again from this connection
         self._own_echo = time.monotonic()  # a new connection gets the window to see its own presence
         self._own_echo_wall = time.time()
+        self._open_wall = self._own_echo_wall  # a person's event older than this is late (#1363)
         token = await self._login.access_token()
         key = self._login.nkey()
-        hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self.since(),
+        hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self._hello_since(),
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
                             trusted_cut=self._s.trusted_cut, session=self._session,
                             lobby_name=self._s.lobby_channel if self._s.lobby else "",
-                            project=project_word())
+                            project=project_word(), lost=self._lost & self._stood)
         del token
         refused: list[str] = []
+        self._feeds_denied.clear()
         hooks = _DialHooks(hello, key, refused)
         nc = await connect_in_order(self._s, lambda servers, window: self._dial(servers, window, hooks))
         del hello
@@ -2860,6 +2919,8 @@ class NatsBus:
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if refused:
                 raise NameMismatch("the credential's agent name is not the computed one; nothing sent")
+            # Before the presence, which states whether this host follows (RT-6.54 step 8)
+            self._tell_carrier()
             # #699: this presence states the status now, so an early one still kept from the
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
@@ -2877,6 +2938,8 @@ class NatsBus:
             self._nc = None
             raise
         self._connected = True
+        self._lost = False  # logged in and subscribed: the next hello says lost only after a new loss
+        self._stood = True
         self._member_now.set()  # announce the memberships again on this connection
         if nc.is_closed:  # lost while subscribing
             self._connected = False
@@ -2904,12 +2967,16 @@ class NatsBus:
 
         async def error(exc: Exception) -> None:
             text = str(exc)
-            if goals_refused(text, self.name):
-                # RT-6.46 step 4: this login did not make or check the agent's goals
-                # consumer for its home, so the credential denies its subject. No goal
-                # record on this connection; not a name mismatch.
-                log.info("nats bus: no goal record on this connection (the login service "
-                         "denies deliver.<name>.goals until it has made the goals consumer)")
+            if feed := feed_refused(text, self.name):
+                # RT-6.46 step 4, RT-6.52 step 10a: this login did not make or check the
+                # agent's consumer for its home, so the credential denies its subject. None
+                # of it on this connection; not a name mismatch.
+                self._feeds_denied.add(feed)
+                if feed == "trust":
+                    self._tell_carrier()
+                log.info("nats bus: no %s on this connection (the login service denies "
+                         "deliver.<name>.%s until it has made the %s consumer for a home)",
+                         _HOME_FEEDS[feed], feed, feed)
                 return
             if "permissions violation" in text.lower():
                 refused.append("permissions violation")
@@ -3014,13 +3081,9 @@ class NatsBus:
             if self._stopping:
                 return
             planned = self._planned
+            self._lost |= not planned  # a lost connection (a gap, an echo, a flush, a dead socket)
             if planned:
-                self._planned = False
-                self._ready.clear()  # a send now waits for the new connection
-            if planned:
-                # A send under way is not cut off: the old connection closes when it is done.
-                async with self._send_lock:
-                    await self._close_old()
+                await self._close_for_renewal()
             else:
                 await self._close_old()
             # The server being away is retried soon; a login failure, which may need a
@@ -3062,6 +3125,30 @@ class NatsBus:
                         await asyncio.sleep(wait)
             finally:
                 self._ready.set()
+
+    async def _close_for_renewal(self) -> None:
+        """The scheduled renewal's close: sends wait for the new connection, and a send under way is
+        not cut off (the old connection closes when it is done). The old connection must answer a
+        round trip within RENEW_CHECK_SEC first: a dead one the host has not noticed yet (a WLAN
+        change) makes this a lost connection (#1363), so the hello says `lost`."""
+        self._planned = False
+        self._ready.clear()  # a send now waits for the new connection
+        async with self._send_lock:  # queued before any send that comes after the renewal began
+            if not await self._answers(self._nc):
+                log.info("nats bus: the connection did not answer before its renewal: taken as lost")
+                self._lost = True
+            await self._close_old()
+
+    @staticmethod
+    async def _answers(nc: NatsClient | None) -> bool:
+        """Whether `nc` answers a round trip within RENEW_CHECK_SEC."""
+        if nc is None or getattr(nc, "is_closed", False):
+            return False
+        try:
+            await asyncio.wait_for(nc.flush(timeout=int(RENEW_CHECK_SEC) + 1), RENEW_CHECK_SEC)
+        except Exception:  # noqa: BLE001 — a timeout, a closed or broken connection: no answer
+            return False
+        return True
 
     async def _close_old(self) -> None:
         old, self._nc, self._connected = self._nc, None, False
@@ -3770,6 +3857,13 @@ class NatsBus:
             return None
         return att.home
 
+    def _tell_carrier(self) -> None:
+        """Whether this connection gets the trust objects: without them the end of a follow would
+        not arrive, so no kept record counts meanwhile (follow.carrier, RT-6.54 step 3)."""
+        from . import follow  # as in _on_trust_msg
+
+        follow.carrier("trust" not in self._feeds_denied)
+
     async def _on_trust_msg(self, msg: Any) -> None:
         """A person's signed object from the carrier (`<trust>.<home>.<anchor>`). A follow record
         (RT-6.54) is judged here against the host's pins and kept in memory (follow.offer): it
@@ -4105,6 +4199,11 @@ class NatsBus:
         att = self.attestation_of(self.name)
         return att.owner_anchor if att is not None else ""
 
+    def _own_login(self) -> str:
+        """The person of this host's own Keycloak login (the token's `preferred_username`), whom the
+        login service must attest as the owner for the owner's keys to count (RT-6.55 step 7a, #1397)."""
+        return self._owner
+
     def _on_account_msg(self, account: str, msg: Any, ack: Any) -> None:
         """RT-6.42 step 3: the newest message counts; one that does not decode erases the record
         (unbound, no approver) until the login service writes it again. Since 0.118.0 it writes
@@ -4397,17 +4496,20 @@ class NatsBus:
             return
         anchor, answer = sender
         if gap:
-            # The consumer starts with new messages and keeps its position (no `since`):
-            # a reconnect brings nothing back, Mattermost has what was lost (RT-6.42 step 9).
+            # A new session's consumer starts with new messages; within the process a reconnect
+            # restarts it from the people's cursor (HU_SINCE, #1363), but a gap on this connection
+            # is not reconnected for: Mattermost has what was lost (RT-6.42 step 9).
             log.warning("nats bus: gap on the people of %s: read on Mattermost", channel)
             if self.on_person_gap is not None:
                 self.on_person_gap(channel)
         at = int(ack.time * 1000)  # ms, as `_last_time` holds server time
         if ack.stream_seq <= self._last_seq.get(key, 0):
             # A BUS stream made anew restarts its sequences: the consumer's first delivery (1)
-            # with a NEWER time is not a repeat then. A person's key (`hu.<channel>`) is no
-            # `since` key and the host keeps no mark for it: a restart starts their consumer
-            # with new messages (RT-6.42 step 9).
+            # with a NEWER time is not a repeat then. A person's key (`hu.<channel>`) goes into
+            # the hello as HU_SINCE + channel only within this process (#1363); the host keeps no
+            # read mark for it, so a new session starts their consumer with new messages
+            # (RT-6.42 step 9). A repeat of a replay that also reached another connection of
+            # this process is dropped here, by stream sequence.
             if ack.consumer_seq == 1 and at > self._last_time.get(key, 0):
                 self._last_seq.pop(key, None)
                 self._last_time.pop(key, None)
@@ -4427,13 +4529,18 @@ class NatsBus:
             self._handed(key, ack.stream_seq, at)
             return
         try:
-            res = self._on_person(PersonEvent(channel, anchor, ack.stream_seq, ack.time, message))
+            res = self._on_person(PersonEvent(channel, anchor, ack.stream_seq, ack.time, message,
+                                              self._late(ack.time)))
             if inspect.isawaitable(res):
                 await res
         except Exception as exc:
             log.warning("nats bus: person callback failed: %s", type(exc).__name__)
             return  # not handed: a repeat is handed again
         self._handed(key, ack.stream_seq, at)
+
+    def _late(self, server_time: float) -> bool:
+        """Whether a person's event of `server_time` is a late one (PEOPLE_LATE_SEC, #1363)."""
+        return server_time < self._open_wall - PEOPLE_LATE_SEC
 
     def _person_sender(self, channel: str, subject: str) -> tuple[str, bool] | None:
         """The sender of a message on the people consumer of `channel` and whether it is a

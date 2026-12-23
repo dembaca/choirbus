@@ -235,6 +235,7 @@ async def test_an_ask_over_nats_is_answered_by_a_trusted_persons_reply_and_react
     async def keep(m: Any) -> None:
         seen.append(m)
     sub = await rig.admin.subscribe(f"bus.ch.{HOME}.{rig.names['alice']}", cb=keep)
+    await rig.admin.flush()  # the subscription is the server's before another connection publishes
     out = json.loads(await server.ask_human(need="Merge #42?", decision="merge #42 into main",
                                             human=PEOPLE, answers=["go", "no-go"]))
     ask = str(out["ask"])
@@ -350,6 +351,9 @@ async def test_a_restart_without_a_bot_takes_the_read_mark_and_the_open_asks_to_
     a new login and so a new NATS name, and takes over the predecessor's open ask and read mark."""
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "flip-restart-session")
     monkeypatch.setattr(session_file, "_key_fds", {})
+    # a predecessor's state is taken over only within one known installation (#1333)
+    monkeypatch.setenv("CB_LOGIN_ISSUER", "https://kc.example/realms/bus")
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "agent-bus")
     first, second = rig.names["alice"], rig.names["alice2"]
     async with _session(rig, monkeypatch) as a:
         ask = str(json.loads(await server.ask_human(need="Ship it?", human=PEOPLE, answers=["go", "no-go"]))["ask"])

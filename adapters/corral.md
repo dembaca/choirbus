@@ -50,7 +50,7 @@ What a corral user sees when the entries are still in `~/.config/corral/config.y
   `CORRAL_AGENT`, not from what the session is, and the message's "the plugin is missing"
   is wrong for a session that had no relay on purpose (#429). Removing the block stops it;
   the relay notice itself went with plan B piece 14d step 3.
-- **The sandbox gets neither the console's settings nor `CB_NATS_HOMES` and the
+- **The sandbox gets neither the console's settings nor the
   `CB_LOGIN_*` values:** `bus_info` shows no `over_nats`, and the session gets no bus: in
   a sandbox the server registers no bot, and `session_start` refuses (RT-6.18 step 13).
   With the settings, it runs over NATS without a bot (every plan B piece is on from 0.118.0).
@@ -98,7 +98,7 @@ providers:
   env:
     passthrough:
       - CB_JOIN_URL              # the console's join URL (RT-6.51), set in your shell on the host
-      - CB_RESPONSIBLE_HUMAN     # where the join URL names no ?owner=, or the login's code passes the model (OpenCode or pi without a UI)
+      - CB_RESPONSIBLE_HUMAN     # where the join URL names no ?owner=, or the login's code passes the model (Cursor, Codex, Vibe, a cloud session, OpenCode or pi without a UI)
       - CB_SETTINGS_FINGERPRINT  # only to have the console's settings checked (RT-6.48)
       - CB_OWNER_PIN             # only for a fixed set of your passkeys (RT-6.55)
       - CB_TRUSTED_HUMANS        # who may approve beside the owner

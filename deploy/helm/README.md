@@ -2,7 +2,7 @@
 
 The chart installs the central services of a Choirbus installation
 ([ADR-033](../../docs/arc42/09-architecture-decisions.md#adr-033-a-helm-chart-for-the-central-components)).
-How to install, update and run it is the [operator guide](../../docs/operator-guide.md); this page
+How to install, update and run it is the [setup guide](../../docs/operator-guide.md); this page
 is for installing from a checkout and for trying the chart on a throwaway cluster.
 
 ## A lab or a pre-release installation

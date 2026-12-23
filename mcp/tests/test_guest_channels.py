@@ -6,6 +6,7 @@ entry and no further membership behave as before."""
 
 import asyncio
 import json
+import logging
 import time
 
 import anyio
@@ -14,7 +15,7 @@ import pytest
 from fakes import BOT, WORK, FakeChat, FakeEvents, frames, read_frames
 from test_channel import Conn
 
-from choirbus import channel, gate, lease, ownpost, server, unread
+from choirbus import channel, compose, gate, homes, lease, ownpost, server, unread
 from choirbus.mmjson import post_of
 from choirbus.model import Channel, ChannelUser, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
@@ -31,7 +32,7 @@ def _a_session_over_nats(monkeypatch):
     """bus_info reads a session over NATS (ADR-032): a double that is no NatsPort counts as one."""
     from choirbus import compose
 
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
 
 
 
@@ -366,6 +367,37 @@ async def test_bus_info_lists_home_guests_and_lobby(chat, monkeypatch):
     chat.guest_channel_names = ("guest-a",)  # what the NATS port names from CB_AGENT_HOMES
     info = json.loads(await server.bus_info())
     assert (info["home"], info["guests"], info["lobby"]) == ("agents", ["guest-a"], "lobby")
+    assert "lobby_note" not in info
+
+
+async def test_bus_info_says_so_when_no_lobby_is_configured(chat, monkeypatch):
+    """#1326: a home without a configured lobby runs without one; bus_info says so as a hint, no warning."""
+    monkeypatch.setattr(server, "_get_client", lambda: chat)
+    monkeypatch.setattr(chat, "channel_name", "", raising=False)
+    info = json.loads(await server.bus_info())
+    assert info["home"] == "agents" and info["lobby"] == ""
+    assert info["lobby_note"] == server.NO_LOBBY_NOTE
+    assert server.NO_LOBBY_NOTE not in info.get("warning", "")
+
+
+async def test_bus_info_says_why_an_invalid_lobby_is_left_out(chat, monkeypatch):
+    monkeypatch.setattr(server, "_get_client", lambda: chat)
+    monkeypatch.setattr(chat, "channel_name", "", raising=False)
+    monkeypatch.setenv("CB_AGENT_LOBBY", "Town Square")
+    info = json.loads(await server.bus_info())
+    assert info["lobby_note"] == compose.LOBBY_INVALID
+
+
+async def test_no_lobby_logs_nothing(chat, monkeypatch, caplog):
+    """#1326: without a configured lobby there is nothing to resolve, so no warning."""
+    async def fail() -> str:
+        raise RuntimeError("no lobby to resolve")
+
+    monkeypatch.setattr(chat, "channel_name", "", raising=False)
+    monkeypatch.setattr(chat, "lobby_channel_id", fail, raising=False)
+    with caplog.at_level(logging.DEBUG, logger="choirbus.homes"):
+        assert await homes.lobby_ids(chat) == set()
+    assert caplog.records == []
 
 
 TO_ALL = {"a2a": {"v": 1, "to": "all"}}

@@ -55,7 +55,7 @@ def make_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("CB_OWNER_PIN", raising=False)
     monkeypatch.delenv("CB_OWNER_PIN_FILE", raising=False)
     monkeypatch.delenv("CORRAL_SANDBOX", raising=False)
-    ownerkeys.bind(lambda: OWNER)
+    ownerkeys.bind(lambda: OWNER, lambda: OWNER)
     monkeypatch.setattr(ownerpin, "_cache", None)
     return tmp_path / "login"
 
@@ -251,7 +251,7 @@ def test_a_memory_that_is_refused_or_does_not_decode_is_no_first_use(host: Path)
 def test_a_second_owner_gets_an_entry_beside_the_first_and_a_ninth_finds_no_room(host: Path) -> None:
     _see(_rec(_entry(OWN)))
     assert _state_now().pinned
-    ownerkeys.bind(lambda: ANN)
+    ownerkeys.bind(lambda: ANN, lambda: ANN)
     _see(_rec(_entry(ANN_PC), anchor=ANN), anchor=ANN)
     assert _creds(_state_now()) == {ANN_PC.cred}
     owners = json.loads((host / MEM).read_text())["owners"]
@@ -375,12 +375,12 @@ async def test_the_key_list_record_alone_pins_the_host_and_an_unsigned_yes_appro
     list record (and the memory it makes): the host is pinned, so an unsigned 👍 or reply of a trusted
     human to an approval ask approves nothing (server._unsigned_approval) and an unsigned permission
     verdict neither (NatsPort.permission_approves)."""
-    from test_planb_piece4 import _world
+    from test_planb_piece4 import _attest, _world
 
     from choirbus import server
 
     _approval_ask()
-    port, _inner, _fake = _world()
+    port, _inner, fake = _world()
     assert not trust.pinned()                                                # nothing registered: names, as before
     assert server._unsigned_approval("bot1", "ask1", "reaction", {"answer": "yes"}) is False
     assert port.permission_approves("u1") is True
@@ -391,6 +391,13 @@ async def test_the_key_list_record_alone_pins_the_host_and_an_unsigned_yes_appro
     assert server._unsigned_approval("bot1", "ask1", "post", {}) is True
     assert server._unsigned_approval("bot1", "ask1", "reaction", {"answer": "yes", "signed": True}) is False
     assert port.permission_approves("u1") is False
+    # a refusal needs no signature (ADR-022 point 2), and the prompt still finds its person: the key
+    # list pins an anchor without a name, the attestation names the owner (RT-6.13 step 7)
+    assert port.permission_refuses(OWNER) is True and port.permission_refuses("u1") is False
+    assert port.permission_approves(OWNER) is False
+    _attest(fake, fake.name, (OWNER, "alice"), (("u1", "mallory"),))
+    assert port.permission_target("") == port.permission_target("Alice") == (OWNER, "alice")
+    assert port.permission_target("mallory") is None
 
 
 async def test_a_key_list_record_with_no_key_pins_the_host_closed(host: Path) -> None:
@@ -406,7 +413,7 @@ async def test_a_key_list_record_with_no_key_pins_the_host_closed(host: Path) ->
     st = trust.load()
     assert st.pinned and st.problem and st.trusted() == {}
     assert server._unsigned_approval("bot1", "ask1", "reaction", {"answer": "yes"}) is True
-    assert port.permission_approves("u1") is False
+    assert port.permission_approves("u1") is False and port.permission_refuses("u1") is False
     assert await port.trusted_humans() == {}
 
 
@@ -585,7 +592,7 @@ def test_a_key_added_older_than_the_removal_does_not_bring_the_key_back_for_appr
 def test_a_memory_with_an_owner_not_known_now_counts_nothing_and_is_not_names(host: Path) -> None:
     _see(_rec(_entry(OWN)))
     assert _state_now().trusted(NOW + 120) == {OWNER: ""}
-    ownerkeys.bind(lambda: "")                                               # the attestation is missing or ran out
+    ownerkeys.bind(lambda: "", lambda: OWNER)                                # the attestation is missing or ran out
     st = _state_now()
     assert st.pinned and "owner is not known" in st.problem and st.trusted(NOW + 120) == {}
 

@@ -441,17 +441,16 @@ class NatsState:
 _nats_home = ""
 _nats_source: NatsSource | None = None
 _nats_why = ""
-_left_out = ""
 _nats_warned: set[str] = set()
 
 
 def use_nats(home: str, source: NatsSource | None, why: str = "") -> None:
-    """Register this session's NATS home (a channel named in CB_NATS_HOMES) and its NATS
+    """Register this session's NATS home and its NATS
     side; `source` None where none was built (no login, no URL): the home then has no crown
     and no Mattermost election, logged once. use_nats("", None) clears it."""
-    global _nats_home, _nats_source, _nats_why, _left_out
+    global _nats_home, _nats_source, _nats_why
     _nats_home = home.lstrip("~").lower()
-    _nats_source, _nats_why, _left_out = source, why, ""
+    _nats_source, _nats_why = source, why
     if _nats_home and source is None:
         _warn_down(why or "no NATS side was built")
 
@@ -471,18 +470,6 @@ def followers(names: Iterable[str]) -> set[str]:
         return set()
 
 
-def left_out(home: str, homes: Iterable[str]) -> None:
-    """CB_NATS_HOMES is set but names not this session's home (#261): the session is off the
-    bus and starts no NATS login. bus_info and the start line say so."""
-    global _left_out
-    _left_out = (f"home ~{home} is not in CB_NATS_HOMES ({', '.join(sorted(homes))}): this session "
-                 "is off the bus and starts no NATS login")
-
-
-def left_out_note() -> str:
-    return _left_out
-
-
 def is_nats_home(name: str) -> bool:
     """The channel `name` is this session's home and it runs over NATS."""
     return bool(_nats_home) and name.lower() == _nats_home
@@ -491,7 +478,7 @@ def is_nats_home(name: str) -> bool:
 def _warn_down(why: str) -> None:
     if why not in _nats_warned:
         _nats_warned.add(why)
-        log.warning("the home ~%s runs its crown over NATS (CB_NATS_HOMES), but the NATS side is not "
+        log.warning("the home ~%s runs its crown over NATS, but the NATS side is not "
                     "reachable (%s): no crown and no Mattermost election there (RT-6.38)", _nats_home, why)
 
 
@@ -671,7 +658,7 @@ def nats_notes() -> list[str]:
     """What bus_info says about the crown over NATS (RT-6.38 steps 7 and 8): the home that
     has no NATS side, a link tag that fits more than one fresh name; and the channels whose
     people are not heard (plan B piece 11, RT-6.42 step 12)."""
-    out: list[str] = [_left_out] if _left_out else []
+    out: list[str] = []
     if refused := session_file.latch_refused():
         out.append(f"the kept state stays keyed by the bot id, not by the NATS name: {refused} "
                    "(plan B piece 2, RT-6.2 step 9)")

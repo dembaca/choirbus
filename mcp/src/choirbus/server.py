@@ -245,7 +245,7 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     # for it (RT-6.34). Where the owner came from CB_JOIN_URL's ?owner= alone, it starts once the
     # client named itself (_login_after_name, RT-6.51 step 5).
     logging_in = _start_login()
-    # A home that runs over NATS (CB_NATS_HOMES, RT-6.36): its bus starts when the login is ready.
+    # Every home runs over NATS (RT-6.36, #1326): its bus starts when the login is ready.
     _start_nats()
     # The status line's file (RT-6.10 step 3): the bus at a glance, every 5 s when it changed.
     status = asyncio.create_task(statusfile.run(_status_fields, _status_file))
@@ -368,7 +368,7 @@ async def _nats_start() -> None:
         # RT-6.18 step 13: the session's key and its open login asks are settled at the server's
         # start, since nobody calls session_start for a corral session; session_start does it when
         # it comes first.
-        if compose.all_channels_listed(client):
+        if compose.has_nats_side(client):
             identity.settle(client)
         if client is not None and port is not None:
             _arrive(client)
@@ -663,7 +663,7 @@ def _instructions() -> str:
            "its posts in Mattermost (only through a bridge's copies); reach them with ask_human "
            "(RT-6.36). A post's shown_as is its "
            "NATS sender's bot, to show and to DM (to=), never an identity. "
-           if compose.nats_homes_from_env() else "")
+           if config.env("CB_NATS_URL").strip() else "")  # #1326: no CB_NATS_HOMES decides
         + ("No Mattermost bot (ADR-032): session_start only answers no_bot, or why the session "
            "is off. ")
         # RT-6.48 step 10: only where a console serves the settings, so no other variant pays for it.
@@ -1502,7 +1502,7 @@ async def session_start(
         raise
     # RT-6.10 step 8: settled at the server's start, or here when this comes first; since 0.118.0
     # every session with a NATS side holds no bot.
-    if compose.all_channels_listed(client):
+    if compose.has_nats_side(client):
         identity.settle(client)
         return _out("session_start", {"registered": False, "no_bot": identity.NO_BOT_STATE})
     return _out("session_start", {"registered": False, "refused": NO_REGISTRATION})
@@ -1510,8 +1510,8 @@ async def session_start(
 
 # ADR-032 (0.118.0, #831): what session_start says to a session that is not on the bus over NATS.
 NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a session runs over "
-                   "NATS alone, so each of its channels must be listed in CB_NATS_HOMES and its "
-                   "NATS login must hold; bus_info says why it is off the bus")
+                   "NATS alone, so it needs a home and its NATS login must hold; bus_info says "
+                   "why it is off the bus")
 
 
 @tool()
@@ -1649,6 +1649,12 @@ def _on_the_bus(client: BusClient) -> bool:
     return bool(identity.key_now(client)) and (port is None or port.started)
 
 
+# #1326: a session with a home and no configured lobby runs without one; said once in bus_info, a
+# hint, so nobody looks for a lobby after the update (since 0.132.0 no name `agents` is assumed).
+NO_LOBBY_NOTE = ("no lobby: the console serves none and CB_AGENT_LOBBY is unset, so this session "
+                 "runs with its home and guests alone (#1326)")
+
+
 async def _no_bot_info(client: BusClient) -> dict[str, Any]:
     """bus_info of a session on NATS (RT-6.18 step 13): the NATS name the session is known by, why its
     state is not keyed by that name (session_file.latch_refused) and why its heartbeat does not
@@ -1668,6 +1674,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         "announced": _announced(identity.nats_name(client) or ""),  # #665
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
         "lobby": client.channel_name,
+        **({} if client.channel_name else {"lobby_note": compose.lobby_problem() or NO_LOBBY_NOTE}),  # #1326: a hint
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
         **_closed_line(),  # RT-6.50 step 8: halted or retired homes
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
@@ -1767,11 +1774,11 @@ def _off_how(client: BusClient | None = None) -> str:
         return STALE_HOW
     if hostsettings.gate():
         return hostsettings.HOW
-    if client is not None and compose.all_channels_listed(client):
+    if client is not None and compose.has_nats_side(client):
         return LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
-    return ("list the session's channels in CB_AGENT_HOMES and CB_NATS_HOMES and join a "
+    return ("give the session a home (a join URL with ?home=, or CB_AGENT_HOMES) and join a "
             "console (/choirbus:join); no Mattermost bot registers since 0.118.0 (ADR-032)")
 
 
@@ -1826,14 +1833,13 @@ def _status_off_why() -> str:
 
 
 def _status_conn(client: BusClient) -> tuple[str, str | None]:
-    """conn and why of a session with a client: online on the bus, else off for a home left
-    out or a failed login, else connecting (why "login" while the login waits for a person)."""
+    """conn and why of a session with a client: online on the bus, else off for a failed login,
+    else connecting (why "login" while the login waits for a person). A home left out of
+    CB_NATS_HOMES (why "home") is gone since 0.132.0 (#1326)."""
     if lease.has_left():
         return "off", "left"  # RT-6.59: the session left with /choirbus:leave
     if _on_the_bus(client):
         return "online", None
-    if lease.left_out_note():
-        return "off", "home"
     state = login_info()["state"]
     if state in ("error", "cooling"):
         return "off", "login"
@@ -1870,8 +1876,8 @@ async def _status_fields() -> dict[str, Any]:
 
 def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     """Why a session is not on the bus (#427, #527 row 9): the MCP handshake the NATS bus's
-    start waits for, the NATS login it waits for (or why none runs, #1275), or a home left out
-    of CB_NATS_HOMES; without a client, the error's own text."""
+    start waits for, the NATS login it waits for (or why none runs, #1275); without a client,
+    the error's own text."""
     reason = str(exc)
     if client is None:
         return reason
@@ -1879,10 +1885,8 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
         return "left with /choirbus:leave; /choirbus:join brings it back"  # RT-6.59
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
-    if compose.all_channels_listed(client):
+    if compose.has_nats_side(client):
         return _login_wait_reason()
-    if left_out := lease.left_out_note():
-        return left_out  # the home is not in CB_NATS_HOMES: no NATS login starts (#261)
     return reason
 
 
@@ -1971,7 +1975,7 @@ async def bus_info_dict() -> dict[str, Any]:
     # On the bus once the credential's channel record came: until then (a login the service refused
     # or holds connects and waits for it, RT-6.48 step 20) bus_info is the quick off-bus answer, with
     # the start stage's report in for_person, never a wait for the bus's reads.
-    if client is not None and compose.all_channels_listed(client) and _on_the_bus(client):
+    if client is not None and compose.has_nats_side(client) and _on_the_bus(client):
         return await _no_bot_info(client)
     if exc is None:  # a client with no NATS side: it is not on the bus (ADR-032)
         exc = RuntimeError(NO_REGISTRATION)
@@ -3605,6 +3609,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                                                    where=where, answers=answers))
     # Always top-level, its thread its own: only a reply there answers it, not
     # a later post in a shared thread; too late after 24 h (RT-6.11).
+    pinned = trust.pinned()  # as the ask goes out (#1397)
     post = await client.post(text, props=shown)
     asks.add(me.id, post.id, to, post.id, title=head, question=human, blocking=blocking,
              answers=answers or None, kind=kind, at=post.create_at / 1000 if post.create_at else 0,
@@ -3612,7 +3617,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
              # shows it only to the asked human and those the asking agent trusts)
              card={"context": context, "recommendation": recommendation, "decision": decision,
                    "where": where},
-             typed=_typed_dict(typed))
+             typed=_typed_dict(typed), pinned=pinned)
     # RT-6.9: coord marks a question to the 👑 (RT-6.25), else it reached a human.
     # forwarded: the server's ask for a question the 👑 left open, which counts already.
     stats.record("ask", id=post.id, **({"coord": 1} if human else {}), **({"forwarded": 1} if forwarded else {}))
@@ -3655,7 +3660,10 @@ async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> st
                  f"{wait} min. The question has it in full."),
         recommendation="", decision="", where=f"ask {question}",
         blocking=asks.questions(me.id).get(question, "").endswith(" 1"),
-        answers=[], root_id=question, forwarded=True)
+        # #1352: only a question goes to a 👑, so it stays one for the human: class approach,
+        # which takes no signature, with its alternatives.
+        answers=asks.answers_of(me.id, question), root_id=question, forwarded=True,
+        kind=askroute.QUESTION, typed=askclass.Typed("approach"))
     asks.resolve(me.id, question)
     stats.record("forwarded", id=question)  # RT-6.9: the question closes; the new ask reached a human
     try:
@@ -4152,21 +4160,24 @@ def _note_heard(events: list[Any], items: list[dict[str, Any]], *, pushed: bool 
 
 def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> bool:
     """Whether a trusted human's unsigned answer, a reply or a reaction (a console answer v1 is
-    one too), is one that approves nothing: the host pins (ADR-024, RT-6.52) and the thread
-    holds an open ask for an approval. A plain refusal (👎 on an ask with no answers of its own)
-    and a remark need no signature, and a question (RT-6.25) is of the class `approach`, which
+    one too), is one that approves nothing: the host pins (ADR-024, RT-6.52), or it did when an ask
+    of the thread went out (#1397), and the thread holds an open ask for an approval. A plain
+    refusal (👎 on an ask with no answers of its own) and a remark need no signature, and a question (RT-6.25) is of the class `approach`, which
     words still answer. On an ask with answers 👎 picks the second one, which the ask records as
     what it approved: it is signed like any answer, but the second answer of an ask whose answers
     are exactly go / no-go is its no-go: a refusal, no signature (ADR-021 point 4). It is judged by
     the stored answers, not the class: an ask made before a host pinned, or by an older host, may
     carry free alternatives."""
-    if not trust.pinned() or item.get("signed") is True:  # RT-6.56: signed, and checked at this host
+    thread = kind != "reaction"
+    if item.get("signed") is True:  # RT-6.56: signed, and checked at this host
+        return False
+    if not asks.wants_signature(uid, root, thread=thread):  # no pin, neither now nor when the ask went out
         return False
     if kind == "reaction" and (not (item.get("answer") or item.get("choice"))
                                or (item.get("answer") == "no" and (not item.get("chosen")
                                                                    or asks.go_no_go(uid, root)))):
         return False  # a remark, or a plain 👎 (on a two-answer ask 👎 picks the second answer: signed)
-    return asks.approval_open(uid, root, thread=kind != "reaction")
+    return asks.approval_open(uid, root, thread=thread)
 
 
 # RT-6.52 (#1153): what an agent does with an unsigned answer; `unsigned` alone read as "no right".
@@ -4175,14 +4186,24 @@ UNSIGNED_HINT = ("this host pins keys, so an approval counts only signed (RT-6.5
                  "or to give the go at your terminal; if the bridge's link to the console is already in the "
                  "ask's thread (RT-6.11 step 11), do not repeat it, otherwise say it as before")
 
+# #1397: the pin is gone, so no signature can be checked here either: the way out is a new ask.
+WAS_PINNED_HINT = ("this host pinned keys when this ask went out and pins none now, so an unsigned yes does not "
+                   "approve it and a signed one cannot be checked here (RT-6.52); a no counts: close this ask "
+                   "with resolve_ask and ask anew, or let the person give the go at your terminal")
+
 
 def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any]) -> None:
     """RT-6.52: on a pinned host a trusted human's answer that is not signed approves nothing
     (ADR-022 point 5): marked `not_approver` and `unsigned`, with `unsigned_hint` saying where a
-    signed answer comes from (#1153); the ask stays waiting as for any not_approver (RT-6.42 step 9)."""
+    signed answer comes from (#1153); the ask stays waiting as for any not_approver (RT-6.42 step 9).
+    With the pin gone since the ask went out (#1397) it is no `unsigned`, which tells the agent to keep the
+    ask open for a signature: nothing here could check one, so the hint says to ask anew."""
     if uid and root and cls == gate.TRUSTED and not item.get("not_approver") \
             and _unsigned_approval(uid, root, kind, item):
         item["not_approver"] = True
+        if not trust.pinned():
+            item["unsigned_hint"] = WAS_PINNED_HINT
+            return
         item["unsigned"] = True
         item["unsigned_hint"] = UNSIGNED_HINT
         askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
@@ -4869,72 +4890,109 @@ async def _permission_over_nats(port: Any, params: dict[str, Any], rid: str, too
         permission.note("not relayed", rid, tool, "responsible human not attested")
         return
     anchor, name = target
-    text = permission.prompt(params)
+    credential = await permission.credential_prompt(params)
+    pinned = trust.pinned()
+    text = permission.prompt(params, pinned=pinned, credential=credential)
     stats.record("post", chars=len(text), w="other")
     post_id = await port.permission_prompt(rid, anchor, name, text)
-    _relay.add(rid, post_id, tool, to=anchor, name=name)
+    # #1397: kept with the prompt, so a pin that goes away never makes an unsigned yes to it count
+    _relay.add(rid, post_id, tool, to=anchor, name=name, pinned=pinned or trust.pinned())
     permission.note("dm posted", rid, tool, "over the bridge")
 
 
-async def _permission_line(port: Any, rid: str, text: str) -> None:
-    """A line under a prompt the bridge DMed, which closes it there (RT-6.13 step 7); a failure
-    is logged, never raised."""
+async def _permission_line(port: Any, rid: str, text: str, *, close: bool = True) -> bool:
+    """A line under a prompt the bridge DMed, which closes it there unless `close` is false
+    (RT-6.13 steps 7 and 10): whether it was posted; a failure is logged, never raised."""
     stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
     try:
-        await port.permission_note(rid, text, close=True)
+        await port.permission_note(rid, text, close=close)
     except Exception as exc:  # noqa: BLE001 — a note, never the verdict
         log.info("permission prompt %s: no line under it: %s", rid, type(exc).__name__)
+        return False
+    return True
 
 
-def _refused_approver() -> str:
-    """Why a verdict's sender may not approve: on a host that pins keys no unsigned verdict does
-    (ADR-022 point 5, RT-6.52), else the sender is no trusted approver (RT-6.42 step 9)."""
-    return ("an unsigned verdict approves nothing on a host that pins keys (RT-6.52)" if trust.pinned()
-            else "not a trusted approver")
+async def _tell_unsigned_yes(port: Any, rid: str, pending: permission.Pending) -> None:
+    """The line that a yes does not count here, once per prompt (RT-6.13 step 10). `told` is set before
+    the request, so two answers close together send one; a line that failed clears it, so a later yes
+    tries again."""
+    if pending.told:
+        return
+    pending.told = True
+    pending.told = await _permission_line(port, rid, permission.unsigned_yes(rid, pinned=trust.pinned()),
+                                          close=False)
+
+
+UNSIGNED_VERDICT = "an unsigned verdict approves nothing on a host that pins keys (RT-6.52)"
+
+
+def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
+    """What a person's direct message says of a prompt, (behavior, request id): a reaction on an
+    open prompt's post, or `yes <id>` / `no <id>`. None for anything else."""
+    if message.kind == "reaction":
+        rid = _relay.for_post(message.mm)
+        if rid is None:
+            permission.note("unknown id", "", reason="a reaction on a post that is no open prompt")
+            return None
+        behavior = {"yes": "allow", "no": "deny"}.get(asks.answer_of(message.emoji or "") or "")
+        return (behavior, rid) if behavior else None  # another emoji on a prompt: a remark
+    if message.kind != "post":
+        return None  # an unreaction withdraws nothing: the first answer went to Claude Code
+    parsed = permission.parse(message.text)
+    if parsed is None:
+        permission.note("not a verdict", "", reason="a direct message that is no yes or no with an id")
+    return parsed
+
+
+def _verdict_refused(port: Any, anchor: str, message: natsbus.PersonMessage, behavior: str,
+                     pending: permission.Pending) -> str:
+    """Why this verdict on an open prompt does not count, "" when it does (RT-6.13 steps 7 and 10).
+    Only a deny goes without `permission_approves`: a refusal needs no signature (ADR-022 point 2). A
+    prompt that went out while the host pinned takes no unsigned yes after the pin is gone either (#1397)."""
+    if anchor != pending.to:
+        return "not the responsible human"
+    if (message.kind == "post" and message.mm_root is not None and message.mm_root != pending.post_id) \
+            or (message.kind == "reaction" and message.mm != pending.post_id):
+        # A reply counts in the prompt's own thread only. A top-level `yes <id>` names the id
+        # alone: one bridge serves the home, and it carries such a post only from the DM of
+        # that very prompt (RT-6.13 step 7).
+        return "not under the prompt"
+    if not port.permission_refuses(anchor):
+        return "not a trusted approver"
+    if behavior == "deny":
+        return ""
+    return "" if _unsigned_yes_counts(port, anchor, pending) else UNSIGNED_VERDICT
+
+
+def _unsigned_yes_counts(port: Any, anchor: str, pending: permission.Pending) -> bool:
+    """Whether the host pins no key now and pinned none when the prompt went out (#1397)."""
+    return not pending.pinned and bool(port.permission_approves(anchor))
 
 
 async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> None:
     """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7): a verdict
     only from the very person the prompt went to, one of this session's attested trusted
-    anchors who approves (RT-6.42 step 9), within the prompt's 24 h; anything else approves
-    nothing and reaches no agent. Never a Mattermost call."""
+    anchors who approves (RT-6.42 step 9), within the prompt's 24 h; on a host that pins keys a
+    refusal alone (step 10). Anything else approves nothing and reaches no agent. Never a
+    Mattermost call."""
     port = compose.nats_port_of(_get_client())
     if port is None:
         return
-    if message.kind == "reaction":
-        rid = _relay.for_post(message.mm)
-        if rid is None:
-            permission.note("unknown id", "", reason="a reaction on a post that is no open prompt")
-            return
-        behavior = {"yes": "allow", "no": "deny"}.get(asks.answer_of(message.emoji or "") or "")
-        if behavior is None:
-            return  # another emoji on a prompt: a remark
-    elif message.kind == "post":
-        parsed = permission.parse(message.text)
-        if parsed is None:
-            permission.note("not a verdict", "", reason="a direct message that is no yes or no with an id")
-            return
-        behavior, rid = parsed
-    else:
-        return  # an unreaction withdraws nothing: the first answer went to Claude Code
+    verdict = _verdict_of(message)
+    if verdict is None:
+        return
+    behavior, rid = verdict
     pending = _relay.get(rid)
     if pending is None or not pending.to:
         permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
         await _permission_line(port, rid, f"No open permission prompt `{rid}`: answered in the terminal, "
                                           "or more than 24 h old.")
         return
-    if anchor != pending.to:
-        permission.note("verdict refused", rid, pending.tool, "not the responsible human")
-        return
-    if (message.kind == "post" and message.mm_root is not None and message.mm_root != pending.post_id) \
-            or (message.kind == "reaction" and message.mm != pending.post_id):
-        # A reply counts in the prompt's own thread only. A top-level `yes <id>` names the id
-        # alone: one bridge serves the home, and it carries such a post only from the DM of
-        # that very prompt (RT-6.13 step 7).
-        permission.note("verdict refused", rid, pending.tool, "not under the prompt")
-        return
-    if not port.permission_approves(anchor):
-        permission.note("verdict refused", rid, pending.tool, _refused_approver())
+    refused = _verdict_refused(port, anchor, message, behavior, pending)
+    if refused:
+        permission.note("verdict refused", rid, pending.tool, refused)
+        if refused == UNSIGNED_VERDICT:  # the right person: say why, the prompt stays open
+            await _tell_unsigned_yes(port, rid, pending)
         return
     if _relay.take(rid) is None:  # expired since the check above
         return

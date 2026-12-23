@@ -123,6 +123,7 @@ def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch
         bus._stopping = False
         bus._wake = asyncio.Event()
         bus._planned = False
+        bus._lost = False
         bus._ready = asyncio.Event()
         bus._send_lock = asyncio.Lock()
         calls = []
@@ -1260,6 +1261,12 @@ def live_nats() -> bool:
     return os.environ.get("CB_TEST_NATS") == "1"
 
 
+def _denied_feeds(who: str, name: str) -> str:
+    """The credential's deny list on its own deliver subjects, "" for none (callout/perms.go)."""
+    feeds = {"dave": ("goals",), "erin": ("goals", "trust"), "frank": ("trust",)}.get(who, ())
+    return ", deny: [" + ", ".join(f'"deliver.{name}.{feed}"' for feed in feeds) + "]" if feeds else ""
+
+
 @pytest.fixture
 async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     if not live_nats():
@@ -1269,14 +1276,17 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         pytest.fail("nats-server 2.15.3 not found: set CB_NATS_SERVER=<path> or put it on PATH")
     # carol's credential is what an older login service granted: presence.<name> (RT-6.37)
     # dave's credential is one whose login did not make its goals consumer (RT-6.46 step 4)
-    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin(), "dave": FakeLogin()}
+    # erin's is one whose home is not granted, as a halted one (goals and trust denied);
+    # frank's one whose login did not make its trust consumer (RT-6.52 step 10a)
+    logins = {"alice": FakeLogin(), "bob": FakeLogin(), "carol": FakeLogin(), "dave": FakeLogin(),
+              "erin": FakeLogin(), "frank": FakeLogin()}
     names = {w: agent_name(w, lg.nkey().public_key) for w, lg in logins.items()}
     admin_pw = os.urandom(8).hex()
     users = [f'{{user: admin, password: "{admin_pw}"}}']
     for w, lg in logins.items():
         n = names[w]
         # exactly what callout/perms.go grants for the channel `home`
-        deny = f', deny: ["deliver.{n}.goals"]' if w == "dave" else ""
+        deny = _denied_feeds(w, n)
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '
@@ -1599,8 +1609,11 @@ async def test_connect_json_and_reconnect_with_fresh_token_and_since(
     assert bob._nc is not None
     bob._nc._transport.close()  # the server closes the connection at expiry; here, the socket
     await until(lambda: bob_login.calls == 2 and bob._connected, timeout=10)
-    # after its first presence read a reconnect is no new session: no "@presence"
-    assert hellos[-1]["token"] == "tok-2" and hellos[-1]["since"] == {"home": seen}
+    # after its first presence read a reconnect is no new session: no "@presence"; the socket was
+    # lost, so the hello says so and starts the consumers without a cursor after the newest
+    # post handed over (#1363, RT-6.35 step 3a)
+    assert hellos[-1]["token"] == "tok-2" and hellos[-1]["lost"] is True
+    assert hellos[-1]["since"] == {"home": seen, "@dm": seen, "@hu.home": seen}
     await alice.post("home", "after")
     await until(lambda: any(e.message.text == "after" for e in b_ev))
     texts = [e.message.text for e in b_ev if e.where == "home"]
@@ -1692,15 +1705,57 @@ async def test_the_trust_consumer_delivers_the_stream_subject_to_the_handler(
     assert seen == [(b"one", "ann.lee"), (b"two", "bob")]
 
 
-def test_only_the_goals_subject_counts_as_goals_refused() -> None:
-    """RT-6.46 step 4: only the refused subscription on the agent's own goals subject is
-    tolerated; another refused deliver subject is still a name mismatch."""
-    ok = 'nats: permissions violation for subscription to "deliver.agent-a.goals"'
-    assert natsbus.goals_refused(ok, "agent-a")
-    assert natsbus.goals_refused(ok.upper().replace("DELIVER.AGENT-A.GOALS", "deliver.agent-a.goals"), "agent-a")
-    assert not natsbus.goals_refused(ok, "agent-b")
-    assert not natsbus.goals_refused('nats: permissions violation for subscription to "deliver.agent-a.dm"', "agent-a")
-    assert not natsbus.goals_refused('nats: permissions violation for publish to "deliver.agent-a.goals"', "agent-a")
+@pytest.mark.parametrize("who", ["erin", "frank"])
+async def test_a_denied_trust_subject_is_no_name_mismatch(
+        rig: Rig, who: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.50 step 8, RT-6.52 step 10a: the login service denies `deliver.<name>.trust` when that
+    login made no trust consumer, with `.goals` when the home is not granted (a halted one).
+    The bus starts all the same, with one line, gets its other deliver subjects, and no
+    follow record counts on that connection."""
+    from choirbus import follow
+
+    monkeypatch.setattr(follow, "_denied", False)
+    caplog.set_level(logging.INFO, logger="choirbus.natsbus")
+    agent, events = await rig.agent(who)
+    assert agent._connected and agent.fatal is None
+    assert follow._denied
+    assert caplog.text.count("no trust object on this connection") == 1
+    alice, _ = await rig.agent("alice")
+    await alice.post("home", f"for {who}")
+    await until(lambda: any(e.message.text == f"for {who}" for e in events), what=f"{who} reads the channel")
+
+
+async def test_a_reconnect_that_may_read_the_carrier_lets_the_follows_count_again(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.54 step 3: the denial is the connection's; the next one that is granted the trust
+    subject takes it back."""
+    from choirbus import follow
+
+    monkeypatch.setattr(follow, "_denied", False)
+    alice, _ = await rig.agent("alice")
+    assert not follow._denied
+    alice._feeds_denied.add("trust")
+    alice._tell_carrier()
+    assert follow._denied
+    assert alice._nc is not None
+    alice._nc._transport.close()
+    await until(lambda: rig.logins["alice"].calls == 2 and alice._connected, timeout=10)
+    assert not follow._denied
+
+
+def test_only_the_goals_and_trust_subjects_are_tolerated() -> None:
+    """RT-6.46 step 4, RT-6.52 step 10a: only the refused subscriptions on the agent's own goals
+    and trust subjects are tolerated; another refused deliver subject is still a name mismatch."""
+    def denied(subject: str, act: str = "subscription") -> str:
+        return natsbus.feed_refused(f'nats: permissions violation for {act} to "{subject}"', "agent-a")
+
+    assert denied("deliver.agent-a.goals") == "goals"
+    assert denied("deliver.agent-a.trust") == "trust"
+    assert natsbus.feed_refused('NATS: PERMISSIONS VIOLATION FOR SUBSCRIPTION TO "deliver.agent-a.trust"', "agent-a") == "trust"
+    for other in ("deliver.agent-b.goals", "deliver.agent-b.trust", "deliver.agent-a.dm", "deliver.agent-a.keys",
+                  "deliver.agent-a.presence", "deliver.agent-a.ch.trust", "deliver.agent-a.trust.x"):
+        assert denied(other) == "", other
+    assert denied("deliver.agent-a.goals", "publish") == "" == denied("deliver.agent-a.trust", "publish")
 
 
 async def test_a_refused_publish_is_not_a_success(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
@@ -2899,6 +2954,7 @@ async def test_a_request_goes_to_the_bridge_and_its_answer_comes_back(rig: Rig) 
                         "result": {"ok": True}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         out = await requests.request(bus, "history", {"channel": "home"}, timeout=5)
     finally:
@@ -2926,6 +2982,7 @@ async def test_a_not_built_answer_is_an_error_not_a_success(rig: Rig) -> None:
                         "error": "not built"}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="not built"):
             await requests.request(bus, "file", timeout=5)
@@ -2989,6 +3046,7 @@ async def test_request_itself_takes_the_kinds_default_timeout(
                         "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         await requests.request(bus, "history")
         await requests.request(bus, "file", timeout=5)
@@ -3014,6 +3072,7 @@ async def test_a_multi_part_answer_is_collected_until_its_last_part(rig: Rig) ->
                             "part": part, "last": last, "result": {"part": part}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         out = await requests.request(bus, "file", timeout=5)
     finally:
@@ -3034,6 +3093,7 @@ async def test_a_part_gap_or_a_missing_last_is_an_error(rig: Rig) -> None:
                         "part": 2, "last": True, "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=gap)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="expected 1"):
             await requests.request(bus, "history", timeout=5)
@@ -3048,6 +3108,7 @@ async def test_a_part_gap_or_a_missing_last_is_an_error(rig: Rig) -> None:
                         "part": 1, "last": False, "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=never_last)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="stopped after part 1"):
             await requests.request(bus, "history", timeout=1)
@@ -3074,6 +3135,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 
     monkeypatch.setattr(requests, "MAX_PARTS", 3)
     sub = await rig.admin.subscribe("req.>", cb=too_many)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="more than 3 parts"):
             await requests.request(bus, "file", timeout=5)
@@ -3093,6 +3155,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
                             "result": "x" * 30}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=too_big)
+    await rig.admin.flush()  # the server holds it before another connection sends
     try:
         with pytest.raises(requests.RequestError, match="file answer is larger than its kind may be"):
             await requests.request(bus, "file", timeout=5)
