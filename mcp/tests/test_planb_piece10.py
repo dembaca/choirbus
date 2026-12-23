@@ -207,19 +207,49 @@ async def test_on_a_pinned_host_an_unsigned_yes_gets_a_line_and_the_prompt_stays
     assert _verdicts(world) == [] and server._relay.get("abcde") is not None
     (note,) = world.ops("note")
     assert note["id"] == "abcde" and note["close"] is False
-    assert "does not count" in note["text"] and "terminal" in note["text"] and "`no abcde`" in note["text"]
+    assert "does not count" in note["text"] and "`no abcde` as a new message" in note["text"]
+    assert "applies unless the terminal answered first" in note["text"] and "open" not in note["text"]
     assert ("verdict refused", "abcde", UNSIGNED) in world.notes
     await server._permission_answer("dembaca", NO)
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
 
 
-async def test_on_a_pinned_host_a_line_that_fails_leaves_the_prompt_open(
+async def test_on_a_pinned_host_a_line_that_fails_leaves_the_prompt_open_and_a_later_yes_tries_again(
         world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     _pin(monkeypatch)
     await _prompted(world)
-    world.refuse = "no open prompt"
+    world.refuse = "mattermost is down"
     await server._permission_answer("dembaca", YES)
     assert _verdicts(world) == [] and server._relay.get("abcde") is not None
+    world.refuse = ""
+    await server._permission_answer("dembaca", UP)
+    assert len(world.ops("note")) == 2  # the failed one and the one that went out
+    await server._permission_answer("dembaca", YES)
+    assert len(world.ops("note")) == 2 and _verdicts(world) == []
+
+
+async def test_on_a_pinned_host_the_line_comes_once_per_prompt_also_for_two_answers_at_once(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 10: the second yes comes while the bridge has not answered the first one's line."""
+    _pin(monkeypatch)
+    await _prompted(world)
+    asked, answered = asyncio.Event(), asyncio.Event()
+    lines: list[str] = []
+
+    async def slow(rid: str, text: str, *, close: bool) -> None:
+        lines.append(text)
+        asked.set()
+        await answered.wait()
+
+    monkeypatch.setattr(world.port, "permission_note", slow)
+    first = asyncio.create_task(server._permission_answer("dembaca", UP))
+    await asyncio.wait_for(asked.wait(), 5)
+    await asyncio.wait_for(server._permission_answer("dembaca", YES), 5)  # waits for no bridge
+    answered.set()
+    await first
+    await server._permission_answer("dembaca", YES)
+    assert lines == [permission.unsigned_yes("abcde")]
+    assert world.notes.count(("verdict refused", "abcde", UNSIGNED)) == 3 and _verdicts(world) == []
 
 
 @pytest.mark.parametrize("case", [

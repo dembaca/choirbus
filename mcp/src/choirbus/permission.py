@@ -184,8 +184,9 @@ def _how_to_answer(rid: str, pinned: bool) -> str:
 
 def unsigned_yes(rid: str) -> str:
     """The line under a prompt whose yes did not count on a host that pins keys (RT-6.13 step 10)."""
-    return (f"A yes here does not count: this host pins your key. Allow it at the terminal, or deny it "
-            f"with `no {rid}`. The prompt is still open.")
+    # a new message: the bridge carries a post once, so an edited `yes` is not read again
+    return (f"A yes here does not count: this host pins your key. Allow it at the terminal, or deny it by "
+            f"sending `no {rid}` as a new message; it applies unless the terminal answered first.")
 
 
 def prompt(params: Mapping[str, Any], *, pinned: bool = False) -> str:
@@ -213,6 +214,7 @@ class Pending:
     # to, and their attested name; "" for a prompt DMed on Mattermost.
     to: str = ""
     name: str = ""
+    told: bool = False  # the line that an unsigned yes does not count is out (RT-6.13 step 10)
 
 
 class Relay:

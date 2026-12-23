@@ -4880,14 +4880,26 @@ async def _permission_over_nats(port: Any, params: dict[str, Any], rid: str, too
     permission.note("dm posted", rid, tool, "over the bridge")
 
 
-async def _permission_line(port: Any, rid: str, text: str, *, close: bool = True) -> None:
+async def _permission_line(port: Any, rid: str, text: str, *, close: bool = True) -> bool:
     """A line under a prompt the bridge DMed, which closes it there unless `close` is false
-    (RT-6.13 steps 7 and 10); a failure is logged, never raised."""
+    (RT-6.13 steps 7 and 10): whether it was posted; a failure is logged, never raised."""
     stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
     try:
         await port.permission_note(rid, text, close=close)
     except Exception as exc:  # noqa: BLE001 — a note, never the verdict
         log.info("permission prompt %s: no line under it: %s", rid, type(exc).__name__)
+        return False
+    return True
+
+
+async def _tell_unsigned_yes(port: Any, rid: str, pending: permission.Pending) -> None:
+    """The line that a yes does not count here, once per prompt (RT-6.13 step 10). `told` is set before
+    the request, so two answers close together send one; a line that failed clears it, so a later yes
+    tries again."""
+    if pending.told:
+        return
+    pending.told = True
+    pending.told = await _permission_line(port, rid, permission.unsigned_yes(rid), close=False)
 
 
 UNSIGNED_VERDICT = "an unsigned verdict approves nothing on a host that pins keys (RT-6.52)"
@@ -4953,7 +4965,7 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> Non
     if refused:
         permission.note("verdict refused", rid, pending.tool, refused)
         if refused == UNSIGNED_VERDICT:  # the right person: say why, the prompt stays open
-            await _permission_line(port, rid, permission.unsigned_yes(rid), close=False)
+            await _tell_unsigned_yes(port, rid, pending)
         return
     if _relay.take(rid) is None:  # expired since the check above
         return
