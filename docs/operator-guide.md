@@ -695,6 +695,19 @@ one. A host accepts the current and the next one for the time of the change.
 **Check:** a restarted session's `bus_info.settings.fingerprint_source` says `dns`,
 `ask_mode.signed` is `true`.
 
+### A person's lost passkey
+
+The person removes a lost passkey on the console's "Your signing keys" page; the login service
+then drops it from their key list record, and their hosts stop counting it
+([the key list record (RT-6.55)](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
+Nothing at the host bounds that in time: a console or login service that holds the removal back
+keeps the key counting ([a removed key without a time bound, RISK-52](arc42/11-risks-and-technical-debt.md#111-risk-register)).
+Whoever does not want to rely on that sets `CB_OWNER_PIN` on the host to a pin line without the
+lost key and restarts the session; the key then no longer counts there, whatever the record
+says (RT-6.55 step 8). With `CB_OWNER_PIN_FILE` already set, a new line in that file is enough,
+no restart. **Check:** in `bus_info.trust.keys` the lost key must not be under `keys`; while the record
+still lists it, its label is under `unpinned`.
+
 ## Back up and restore
 
 **Goal:** the bus survives the loss of its volume.
