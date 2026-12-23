@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from conftest import ROOT
+from hook_rig import ROOT
 
 from choirbus import hookapi, rebind, session_file, statusfile
 from choirbus import server as choirbus_server

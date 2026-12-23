@@ -93,7 +93,7 @@ def test_the_type_may_stand_for_the_extension_and_names_may_be_written_as_window
     (b"\x7fELF", "neither a PDF nor an Office file"),
     (b"", "neither a PDF nor an Office file"),
     (pack({"a.txt": "x"}), "no Word, Excel or PowerPoint file"),
-])
+], ids=["old-office", "encrypted", "elf", "empty", "plain-zip"])  # a zip holds its time: not an id
 def test_other_content_is_refused_with_its_reason(data, why):
     with pytest.raises(Refused, match=why):
         office.read(data, Out())
