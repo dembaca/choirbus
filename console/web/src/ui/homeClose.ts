@@ -14,7 +14,7 @@ export interface Hit {
 
 export function hitOf(target: Element): Hit {
   return {
-    overlay: target.closest("[role=dialog], .drawer") !== null,
+    overlay: target.closest("[role=dialog], [role=alertdialog], .drawer") !== null,
     home: target.closest("[data-home]")?.getAttribute("data-home") ?? null,
     row: target.closest("[data-row]") !== null,
     control: target.closest("button, a, input, select, textarea, label, summary") !== null,

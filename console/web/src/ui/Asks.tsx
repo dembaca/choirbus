@@ -14,6 +14,7 @@ import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
 import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./AskSign"
+import { useWaived, WAIVED_MARK } from "./waived"
 import "./Asks.css"
 
 export type { Sign } from "./AskSign"
@@ -215,6 +216,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const counts = useCounts(api, counted, operator)
   const offers = useFollowOffers(api, operator, onFollow)
   const signer = useSigner(api, operator, asks)
+  const waived = useWaived(api, asks)
   const [login, loginStale] = useLoginGate(operator)
   const focused = focusedAsk(all, focus)
   const focusKey = focused ? askKey(focused) : null
@@ -257,6 +259,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
           const fresh = freshOf(count, reads, ask.id)
           return (
             <AskRow key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
+              waived={waived(ask)}
               onThread={thread}
               total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
               <Unfolded api={api} ask={ask} fresh={fresh}
@@ -369,8 +372,9 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, state, row }: {
 }
 
 /** One ask's row and, unfolded, its detail (the children). */
-function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children }: {
+function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived }: {
   ask: Ask
+  waived: boolean
   /** null: no thread here (a member's read-only view, ADR-035). */
   onThread: ((ask: Ask) => void) | null
   cards: readonly AgentCard[]
@@ -404,6 +408,7 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
             {ask.human ?? "no listed human"} · {ask.kind}
             {overNats(ask) && <> · <span title="asked over NATS; answer it here where its buttons show, else on its copy in Mattermost">over NATS</span></>}
           </span>
+          <WaivedNote show={waived} />
         </span>
         <span className="asks__age num muted">{since(ask.at)}</span>
         <span className="asks__state">
@@ -585,6 +590,11 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
  * so its decision is shown as what it asked, never as what an answer would approve. */
 export function approvalHeading(expired: boolean): string {
   return expired ? "It asked for approval of:" : "This counts as your approval of:"
+}
+
+/** The note of an ask an approval without a signature is enough for (RT-6.52 step 1b), else nothing. */
+function WaivedNote({ show }: { show: boolean }) {
+  return show ? <span className="asks__waived"><span className="chip">{WAIVED_MARK}</span></span> : null
 }
 
 /** The chip of an open ask whose host dropped an unsigned answer (#1265), else nothing. */
