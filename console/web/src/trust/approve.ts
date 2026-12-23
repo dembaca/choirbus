@@ -80,7 +80,7 @@ async function sessionFor(s: Signing, home: string, now: number) {
 export async function proofFor(what: ApprovalFor, s: Signing, hostKey: string | null = null): Promise<string | null> {
   const { ask, choice } = what
   if (!needsProof(ask, choice)) return null
-  if (s.keys.length === 0) throw new Error("no passkey is listed for you: add one on the page \"Your signing keys\"")
+  if (s.keys.length === 0) throw new Error("no passkey is listed for you: add one on the page \"Your Passkeys\"")
   const now = seconds(s)
   if (ask.typed?.class === "host") {
     const key = hostKey ?? s.keys[0] ?? ""

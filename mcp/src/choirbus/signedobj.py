@@ -14,8 +14,8 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
   kinds for inviting other persons (`invitation`, `acceptance`, `renewal`, `removal`,
   `withdrawal`) left with 0.123.0: an object of one of them is of an unknown kind and refused.
   Beside them the person's own settings: `follow` (ADR-030, RT-6.54) and `chat-approvals`, which
-  approvals need a signature (ADR-025's amendment of 2026-12-23, #1379). The second is a format
-  only: no host acts on it yet, every reader drops it;
+  approvals need a signature (ADR-025's amendment of 2026-12-23, #1379). The host checks and
+  remembers the second (`approvallevel.py`), but no approval reads it yet;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
   EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
   the host's own clock.

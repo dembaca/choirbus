@@ -22,7 +22,7 @@ export function keysHomes(cards: AgentCard[] | undefined, homes: string[], perso
   return homes.filter((h) => cards?.some((c) => c.home === h && c.for === person && versionAtLeast(c.version)) === true)
 }
 
-/** A person's own keys (ADR-024 as amended by ADR-038, RT-6.55): "Your signing keys", the login service's key list that
+/** A person's own keys (ADR-024 as amended by ADR-038, RT-6.55): "Your Passkeys", the login service's key list that
  * the hosts of the person's agents read. Shown to everyone with a home and a known anchor; an operator, who sees
  * the agent cards, is told when no agent of theirs runs a release that reads the list yet. */
 export function TrustPanel({ api, me, cards, homes }: {
@@ -48,7 +48,7 @@ export function trustHomeNames(data: HomesAnswer): string[] {
   return [...new Set(live.map((h) => h.name))]
 }
 
-/** "Your signing keys" in the Yours view (the canvas): for a person who owns a home or belongs to one (their agents may
+/** "Your Passkeys" in the Yours view (the canvas): for a person who owns a home or belongs to one (their agents may
  * run in either), also outside the operators group. */
 export function TrustSection({ api, me, cards, data }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null

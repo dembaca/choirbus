@@ -21,7 +21,7 @@ import httpx
 import pytest
 
 from choirbus import joinfile
-from console_server import auth, homes, join, served
+from console_server import app, auth, homes, join, served
 from console_server.app import Console
 from console_server.nats_read import PersonReader
 from test_http import get
@@ -356,9 +356,10 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
     cookie, authd = await homes_login(secure)
     authd.answers[("GET", "/v1/my-agents")] = (200, {"agents": [
         {"name": "agent-a", "home": "dev", "last_login": 1790000000, "owner": "pat.k", "trusted": ["x.k"],
-         "alias": "pat-bus-ab12", "follows": False, "pinned": True},
+         "alias": "pat-bus-ab12", "follows": False, "pinned": True,
+         "approvals": {"level": "host", "until": 1790500000, "iat": 1790000000, "asks": ["n1:dev:7"]}},
         {"name": "agent-b", "alias": "Not A Name!", "follows": "yes", "pinned": True},
-        {"name": "agent-c", "alias": 7, "pinned": True},
+        {"name": "agent-c", "alias": 7, "pinned": True, "approvals": {"level": "later"}},
         {"home": "dev"}, "junk"]}, {})
     status, _h, body = await get(secure, "/v1/my-agents?owner=someone-else", cookie=cookie)
     assert status == 200
@@ -366,7 +367,8 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
     assert json.loads(body) == {"agents": [
         # RT-6.54 step 8: the two follow flags pass as two booleans, both or neither
         {"name": "agent-a", "home": "dev", "last_login": 1790000000, "alias": "pat-bus-ab12",
-         "follows": False, "pinned": True},
+         "follows": False, "pinned": True,
+         "approvals": {"level": "host", "until": 1790500000, "iat": 1790000000}},  # RT-6.52 step 13
         {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}]}
     method, path, bearer, _m, _b = authd.calls[-1]
     assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")
@@ -374,6 +376,19 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
     authd.answers[("GET", "/v1/my-agents")] = (403, {"error": "no"}, {})
     status, _h, body = await get(secure, "/v1/my-agents", cookie=cookie)
     assert status == 403 and json.loads(body) == {"error": "no"}
+
+
+@pytest.mark.parametrize("said, want", [
+    ({"level": "all"}, True), ({"level": "all", "iat": 7}, True), ({"level": "none", "until": 9, "iat": 2**53 - 1}, True),
+    (None, False), (True, False), ("host", False), ([], False), ({}, False), ({"iat": 7}, False),
+    ({"level": "later", "until": 9, "iat": 7}, False), ({"level": ["all"]}, False), ({"level": True}, False),
+    ({"level": "host"}, False), ({"level": "host", "iat": 7}, False), ({"level": "all", "until": 9}, False),
+    ({"level": "all", "iat": True}, False), ({"level": "all", "iat": "7"}, False), ({"level": "all", "iat": None}, False),
+    ({"level": "all", "iat": 7.0}, False), ({"level": "all", "iat": 0}, False), ({"level": "all", "iat": 2**53}, False),
+    ({"level": "host", "until": True, "iat": 7}, False), ({"level": "host", "until": -9, "iat": 7}, False)])
+def test_the_level_an_agent_states_passes_only_whole(said: object, want: bool) -> None:
+    """RT-6.52 step 13: a statement with one malformed part is left out, never repaired."""
+    assert app._approvals_field({"approvals": said}) == ({"approvals": said} if want else {})
 
 
 async def test_an_older_login_service_without_the_route_is_no_outage(secure: Console) -> None:
@@ -448,6 +463,20 @@ async def test_each_act_goes_to_its_one_route(secure: Console) -> None:
     assert [(m, p, im) for m, p, _a, im, _b in authd.calls] == [
         ("GET", "/v1/directory/channels/dev", ""),
         ("PATCH", "/v1/directory/channels/dev/members", '"7"')]
+    # a member without a resolved name leaves by id, over the same route and revision
+    authd.calls.clear()
+    status, _doc = await post(secure, "/v1/homes/act",
+                              {"act": "members", "home": "dev", "remove": ["f:ldap-1:gone"]},
+                              cookie, origin=site)
+    assert status == 200
+    assert json.loads(authd.calls[1][4]) == {"remove": ["f:ldap-1:gone"]}
+    # only the owner keeps members: the login service's refusal comes through
+    authd.answers[("PATCH", "/v1/directory/channels/dev/members")] = (
+        403, {"error": "only the channel's owner keeps its members"}, {})
+    status, doc = await post(secure, "/v1/homes/act",
+                             {"act": "members", "home": "dev", "remove": ["sub-mal"]},
+                             cookie, origin=site)
+    assert (status, doc) == (403, {"error": "only the channel's owner keeps its members"})
 
 
 async def test_an_act_is_checked_before_it_leaves(secure: Console) -> None:
@@ -460,6 +489,11 @@ async def test_an_act_is_checked_before_it_leaves(secure: Console) -> None:
                  {"act": "handover", "home": "dev"},
                  {"act": "handover", "home": "dev", "to": "a b"},
                  {"act": "members", "home": "dev"},
+                 {"act": "members", "home": "dev", "remove": []},
+                 {"act": "members", "home": "dev", "remove": "sub-mal"},
+                 {"act": "members", "home": "dev", "remove": ["a b"]},
+                 {"act": "members", "home": "dev", "remove": ["x" * 256]},
+                 {"act": "members", "home": "dev", "add": ["sub-mal"]},       # no adding by id
                  {"act": "halt", "home": "dev", "why": "x" * 201},
                  {"act": "purpose", "home": "dev"},
                  {"act": "purpose", "home": "dev", "purpose": None},

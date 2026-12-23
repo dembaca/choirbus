@@ -99,7 +99,8 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         url = f"nats://127.0.0.1:{port}"
         for _ in range(100):
             try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
+                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
+                                    reconnect_time_wait=0.1)
                 break
             except Exception:
                 await asyncio.sleep(0.1)
