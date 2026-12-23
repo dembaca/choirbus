@@ -57,7 +57,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import a2a, asks, attest, lease, owners, release, session_file, stats
+from . import a2a, askclass, asks, attest, lease, owners, release, session_file, stats
 from . import config
 from .model import Mark, Post
 
@@ -85,7 +85,7 @@ ENV_SOURCE = "env"
 
 # --- the floor: actions with effect (step 1) -------------------------------------------
 # The plural nouns "tags" and "pushes" name things, not actions, and do not lift; every
-# other form does. One list, tested in test_ask_route.py. A hit makes an ask an approval whatever
+# other form does. One list, tested in test_ask_route.py and test_ask_words.py. A hit makes an ask an approval whatever
 # the agent declared; a word that only looks like one leans to approval too.
 # External writes: a forge or tracker changed, or a message sent outside the bus.
 # "the open PRs" or "write tests for the PR" name none.
@@ -98,40 +98,105 @@ _SEND_VERBS = (r"(?:send\w*|sent|post(?:s|ed|ing)?|writ\w*|repl(?:y|ies|ied)|not
                r"|e-?mail\w*|messag\w*)")
 _OUTSIDE = (r"(?:slack|teams|e-?mails?|mails?|customers?|upstream|external\w*"
             r"|mailing[ -]lists?)")
+# The German verbs (#1379), in the forms an agent asks with: the infinitive, the first and third person,
+# the passive. Not the second person ("mergst du"), the person's own act, nor a participle that tells a
+# state ("ist gemergt") or stands before its noun.
+_GAP = r"(?:[^.?!\n]|\.(?=\d))"  # within a sentence; the dot of a version ends none
+_END = r"(?=\s*(?:[.,;:!?)\n]|(?:und|and|oder)\b|$))"  # a split verb's second part ends its clause ("rolle … aus")
+_TRUNK = r"(?:main|master|dev)"
+
+
+def _passive(participles: str) -> str:
+    return (rf"|\b(?:wird|werden|werde|würden?)\b{_GAP}{{0,60}}\b(?:{participles})\b"
+            rf"|\b(?:{participles})\b[^.?!,;:\n]{{0,40}}\b(?:wird|werden|würden?)\b")
+
+
 FLOOR: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("merge", re.compile(r"\bmerg(?:e|es|ed|ing)\b", re.I)),
-    ("deploy", re.compile(r"\b(?:deploy\w*|roll(?:s|ed|ing)?[ -]?out|ausroll\w*)\b", re.I)),
+    ("merge", re.compile(
+        r"\b(?:merg(?:e|es|ed|ing|en|t)|squash(?:e[ns]|ing|t)?)\b" + _passive("gemerge?t")
+        + rf"|\b(?:branch\w*|zweig\w*|PRs?|pull[ -]requests?|{_TRUNK})\b{_GAP}{{0,60}}\bzusammen(?:(?:zu)?führen|geführt)\b"
+        rf"|\b(?:into|in|nach|auf)\s+`?{_TRUNK}`?\s+(?:übernehmen|übernommen|bringen|gebracht)\b"
+        rf"|\b(?:land|bring)(?:s|ing)?\b{_GAP}{{0,60}}\b(?:into|to|on)\s+`?{_TRUNK}\b", re.I)),
+    ("deploy", re.compile(
+        r"\b(?:deploy\w*|roll(?:s|ed|ing)?[ -]?out|ausroll\w*|einspielen|einzuspielen|auszurollen"
+        r"|(?<!in )(?<!of )sync(?:s|ed|ing|e|en|t)?|synchronisieren?|in betrieb (?:zu )?nehmen"
+        r"|(?:terraform|tofu)\s+(?:apply|destroy)|kubectl\s+(?:apply|create|set|patch|scale|rollout|replace|edit|drain)"
+        r"|helm\s+(?:upgrade|install|rollback))\b" + _passive("ausgerollt|eingespielt|synchronisiert|in betrieb genommen")
+        + rf"|\brol(?:le|len|lt)\b{_GAP}{{0,60}}\baus\b{_END}|\bspiel(?:e|en|t)\b{_GAP}{{0,60}}\bein\b{_END}"
+        rf"|\bterraform\b{_GAP}{{0,60}}\banwenden\b"
+        rf"|\b(?:put|go|goes|going|bring|ship)\b{_GAP}{{0,40}}(?:\blive\b(?!\s+\w)|\blive (?:on|in|at|now|today|tonight)\b"
+        r"|\bto (?:the )?production\b)", re.I)),
     ("release", re.compile(r"\b(?:releas(?:e|es|ed|ing)|tag(?:ged|ging)?|publish\w*"
-                           r"|veröffentlich\w*)\b", re.I)),
-    ("install", re.compile(r"\b(?:(?:un|re)?install\w*|installier\w*)\b", re.I)),
+                           r"|veröffentlich\w*|tagg(?:en|e|t)|frei(?:zu)?geben)\b" + _passive("getaggt|freigegeben")
+                           + rf"|\bgebe\b{_GAP}{{0,60}}\bfrei\b{_END}", re.I)),
+    ("install", re.compile(r"\b(?:(?:un|re)?install\w*|(?:de)?installier\w*)\b"
+                           r"|\b(?:updat(?:e|ing)|upgrad(?:e|ing)|aktualisieren?)\b[^.?!\n]{0,20}\bplugins?\b", re.I)),
     ("delete", re.compile(r"\b(?:delet\w*|remov\w*|destroy\w*|wip(?:e|es|ed|ing)\b|purg\w*"
-                          r"|lösch\w*|entfern\w*)|\brm\s+-", re.I)),
-    ("push", re.compile(r"\bpush(?:ed|ing)?\b", re.I)),
+                          r"|lösch\w*|entfern\w*)|\brm\s+-" + _passive("gelöscht|geleert|abgeräumt")
+                          + rf"|\b(?:abräumen|abzuräumen)\b|\bleeren\b{_END}|\bräume\b{_GAP}{{0,60}}\bab\b{_END}"
+                          r"|\b(?:drop(?:s|ping)?|truncat(?:e|ing))\b[^.?!\n]{0,30}"
+                          r"\b(?:tables?|databases?|schemas?|volumes?|buckets?|branch(?:es)?|data)\b", re.I)),
+    ("push", re.compile(r"\b(?:push(?:ed|ing|en|e|t)?|hoch(?:zu)?schieben)\b" + _passive("gepusht|hochgeschoben"), re.I)),
     ("external write", re.compile(rf"\b{_FORGE_VERBS}[^.?!\n]{{0,40}}?\b{_FORGE}\b", re.I)),
     ("external write", re.compile(rf"\b{_SEND_VERBS}\b[^.?!\n]{{0,40}}?\b{_OUTSIDE}\b", re.I)),
+    ("external write", re.compile(
+        rf"\b{_FORGE}\b[^.?!\n]{{0,40}}?\b(?:an(?:zu)?legen|erstellen|eröffnen|öffnen|schließen|kommentieren"
+        r"|aktualisieren|einreichen)\b"
+        rf"|\b(?:erstelle|eröffne|öffne|schließe|kommentiere|aktualisiere|lege)\b[^.?!\n]{{0,40}}?\b{_FORGE}\b"
+        # "in das Issue schreiben", but "die Tests für den PR schreiben" is work here
+        rf"|\b(?:in|an|unter)\s+(?:\w+\s+)?{_FORGE}\b[^.?!\n]{{0,20}}?\bschreiben\b"
+        rf"|\bschreibe\b[^.?!\n]{{0,40}}?\b(?:in|an|unter)\s+(?:\w+\s+)?{_FORGE}\b"
+        r"|\b(?:slack|teams|e-?mails?|mails?|kund(?:e|en|in|innen)|upstream)\b[^.?!\n]{0,40}?"
+        r"\b(?:(?:ver|zu)?schicken|(?:ver)?senden|schreiben|antworten)\b"
+        r"|\badd(?:s|ed|ing)?\b[^.?!\n]{0,60}?\b(?:to|on) (?:[^\s.?!]+ ){0,4}?(?:issues?|PRs?|pull[ -]requests?|tickets?)\b", re.I)),
     ("spending", re.compile(r"\b(?:spen[dt]\w*|pa(?:y|ys|ying|id|yment\w*)\b|purchas\w*"
                             r"|buy\w*|bought|subscri\w*|invoic\w*|bezahl\w*|kauf\w*)"
+                            r"|\b(?:(?:nach)?bestellen?|buchen?|abonnieren?)\b"
                             r"|[$€£]\s?\d|\d\s?(?:[€$£]|(?:EUR|USD|CHF)\b)", re.I)),
+    # The verb, not the noun ("after a restart", "nach einem Neustart").
+    ("restart", re.compile(r"(?<!\ba )(?<!\bthe )(?<!\bafter )(?<!\beach )(?<!\bevery )(?<!\bno )(?<!\bon )\brestart(?:ing)?\b"
+                           r"|\b(?:be|is|are|gets?) restarted\b|\brestarts (?:the|it|all)\b|\bneu\s?(?:zu)?starten\b"
+                           rf"|\bstarte\b{_GAP}{{0,60}}\bneu\b{_END}" + _passive("neu ?gestartet")
+                           + r"|\bgo\b[^.?!\n]{0,20}\b(?:restart|neustart)\b", re.I)),
 )
+
+
+def named(*texts: str) -> askclass.Named:
+    """Every action with effect the texts name (FLOOR), in its order, each with the word that does."""
+    return tuple((name, word) for name, rx in FLOOR if (word := askclass.search(rx, *texts)))
 
 
 def floor(*texts: str) -> str | None:
     """The first action with effect the texts name (FLOOR), None for none."""
-    text = " ".join(t for t in texts if t)
-    return next((name for name, rx in FLOOR if rx.search(text)), None)
+    return next((name for name, rx in FLOOR if askclass.search(rx, *texts)), None)
+
+
+# A question of nothing but these asks for a go to what stands beside it ("Go ahead as described?").
+_GO_WORDS = frozenset(
+    "go ahead ok okay yes as described proposed recommended above below so wie vorgeschlagen beschrieben empfohlen oben"
+    " unten machen wir es das ist in ordnung einverstanden all right fine with you shall should can may i we do it this"
+    " that proceed continue start please now ja weiter weitermachen loslegen starten soll sollen ich darf kann bitte"
+    " jetzt für dich passt".split())
+
+
+def bare_go(*texts: str) -> bool:
+    """Whether the texts ask for a go and say not for what (#1379)."""
+    return all(w in _GO_WORDS for w in re.findall(r"\w+", " ".join(texts).lower()))
 
 
 def decided(need: str, decision: str, answers: list[str],
-            asked: str = "") -> tuple[str, ...]:
+            asked: str = "", described: tuple[str, ...] = ()) -> tuple[str, ...]:
     """What the floor reads (step 1, RT-6.11): what a human's answer picks and
     reacts to. The decision, the answers and `asked`, the need's questions
     (server._asked: its sentences ending in ?, without code, quotes and URLs);
     all of need without a decision, when it is the question itself. Its other
     sentences beside a decision are the situation, like context: they may tell
-    what is merged, released or installed."""
-    if not decision.strip():
-        return (need, " ".join(answers))
-    return (decision, asked, " ".join(answers))
+    what is merged, released or installed. Behind a bare go-ahead (`bare_go`: "Go ahead
+    as described?") what is described is what the answer releases: the need's other
+    sentences and `described`, the context and the recommendation, count too (#1379)."""
+    picks = " ".join(answers)
+    texts = (decision, asked, picks) if decision.strip() else (need, picks)
+    return (*texts, need, *described) if bare_go(decision, asked or need) else texts
 
 
 def classify(declared: str, *texts: str) -> tuple[str, str | None]:

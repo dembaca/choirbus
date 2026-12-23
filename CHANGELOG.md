@@ -13,6 +13,11 @@ Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed an
 
 ### Changed
 
+- **An ask's class is read from more words ([RT-6.11 step 9](docs/arc42/06-runtime-view.md#611-asking-a-human), [RT-6.25 step 1](docs/arc42/06-runtime-view.md#625-ask-routing-modes), [ADR-021](docs/arc42/09-architecture-decisions.md#adr-021-the-classes-of-what-an-agent-asks-a-human-for), #1379):** only stricter, no ask gets a lower class than before.
+  - The German verbs count (*mergen*, *ausrollen*, *löschen*, *Issue anlegen*, *neu starten* and others), and so do *squash*, *sync*, `kubectl apply`, `terraform apply`, `helm upgrade` and a restart: a question that names one is an approval, and on a host that pins keys its yes needs a signature. A few more harmless questions become approvals too.
+  - An ask declared `write` or `run` that names another action gets that action, so a person no longer signs a "write" for a merge; for these two `object` and `scope` are read as well. Any other declared action stays.
+  - "Go ahead as described?" is judged by its context and recommendation.
+  - `ask_human` tells the agent in `class_set` which class and action the server set in place of the declared ones, and by which word of the ask; a refusal that follows from it names the word too.
 - **The console's "Add agent" drawer and the `/join` page ask for `CB_RESPONSIBLE_HUMAN` only where the harness needs it ([RT-6.51 step 11](docs/arc42/06-runtime-view.md#651-joining-with-one-url), #1370):** Cursor, Codex and Vibe have a tab of their own.
 
 ### Fixed

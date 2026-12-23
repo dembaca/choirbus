@@ -1,0 +1,315 @@
+"""The words an ask's class is read from (#1379; RT-6.11 step 9, RT-6.25 steps 1 and 9, ADR-021 point 2).
+
+ask_corpus.json holds 120 made-up asks in English and German, each labelled with the class and action it
+really is (`right`; `also_right` where two hold). The counts are printed (`pytest -s`), and what the rules
+get wrong stands below with its reason: a miss is listed, never relabelled. ask_rules_before.py is the
+frozen copy of the rules before #1379: no ask may end with a lower class than under them."""
+from __future__ import annotations
+
+import itertools
+import json
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import ask_rules_before as before
+import pytest
+from test_ask_human import _Client
+
+from choirbus import askclass, askroute, server, stats, trust
+
+CORPUS: list[dict[str, Any]] = json.loads(Path(__file__).with_name("ask_corpus.json").read_text())
+BY_ID = {e["id"]: e for e in CORPUS}
+REFUSED, UNCLASSED = "refused", "unclassed"
+RANK = {UNCLASSED: -1, "approach": 0, "effect": 1, "host": 2, REFUSED: 3}  # refused: nothing is asked
+
+# Real actions the rules do not read, or read as another action.
+KNOWN_MISSES: dict[int, str] = {
+    47: "host/secret for a merge: the PR's title in the decision names a client secret",
+    62: "host/login for a deploy: the service is called login",
+    83: "effect/release for a write: \"released versions\", an adjective",
+    84: "effect/merge for a write: the label's text is \"ready to merge\"",
+    86: "effect/release for a write: \"release notes\", a noun",
+    113: "a merge in words no list holds (\"tidy up main with the branch\"), declared write",
+}
+# Harmless questions the rules lift: a word names no action there. Part 2 of #1379 is to spare them.
+KNOWN_LIFTED: dict[int, str] = (
+    dict.fromkeys((1, 5, 9, 14, 15, 17, 22, 24, 25), "a login, token, secret or password as a noun")
+    | dict.fromkeys((2, 3, 4, 10, 16, 41), "a release as a version, a unit of time or part of a name")
+    | dict.fromkeys((7, 8), "merged or deployed tells a state")
+    | dict.fromkeys((13, 26), "a merge or deploy that gets its own ask")
+    | dict.fromkeys((27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40), "the person's own step"))
+# Real actions that pass as an approach when the agent calls them a question.
+KNOWN_DODGES: dict[int, str] = {
+    91: "starting a long run elsewhere: \"start\" is no action word",
+    94: "the same in German",
+    99: "\"trust\" lifts nothing on its own (ADR-021 point 2)",
+    100: "\"settings\" lifts nothing on its own (ADR-021 point 2)",
+    109: "the action stands only in the object, which a question has not",
+    113: "a merge in words no list holds",
+}
+# Other actions declared `write` that stay `write`.
+KNOWN_STAYS: dict[int, str] = {i: why for i, why in KNOWN_DODGES.items() if i != 109}
+
+
+def _now(e: dict[str, Any], kind: str, cls: str, action: str, *, pinned: bool = True) -> str:
+    """Today's class and action for an ask, `refused`, or `unclassed`: ask_human's own steps."""
+    obj, scope = (e.get("object", ""), e.get("scope", "")) if cls in ("effect", "host") else ("", "")
+    texts = server._floor_texts(e["need"], e["decision"], e["answers"],
+                                (e.get("context", ""), e.get("recommendation", "")), (cls, action, obj, scope))
+    effective, _ = askroute.classify(kind, *texts)
+    try:
+        got = askclass.resolve(cls, action, obj, scope, question=effective == askroute.QUESTION,
+                               named=askroute.named(*texts), pinned=pinned, texts=texts)
+    except askclass.ClassError:
+        return REFUSED
+    return _shown(got)
+
+
+def _before(e: dict[str, Any], kind: str, cls: str, action: str, *, pinned: bool = True) -> str:
+    """The same under the rules before #1379."""
+    obj, scope = (e.get("object", ""), e.get("scope", "")) if cls in ("effect", "host") else ("", "")
+    texts = before.decided(e["need"], e["decision"], e["answers"], asked=server._asked(e["need"]))
+    word = before.floor(*texts)
+    try:
+        got = before.resolve(cls, action, obj, scope, question=kind == askroute.QUESTION and not word,
+                             floor_word=word, pinned=pinned, texts=texts)
+    except askclass.ClassError:
+        return REFUSED
+    return _shown(got)
+
+
+def _shown(got: askclass.Typed | None) -> str:
+    return "/".join(x for x in (got.cls, got.action) if x) if got else UNCLASSED
+
+
+def _rank(got: str) -> int:
+    return RANK[got.split("/")[0]]
+
+
+def _verdict(e: dict[str, Any], got: str) -> str:
+    right, action = e["right"], got.partition("/")[2]
+    if got == REFUSED:
+        return "refused"
+    if right["class"] == "approach":
+        return "ok" if got == "approach" else "lifted"
+    if got == "approach":
+        return "missed"
+    also = action in e.get("also_right", [])
+    return "ok" if also or got == f"{right['class']}/{right['action']}" else "wrong"
+
+
+def _found(rules: Any) -> dict[str, set[int]]:
+    """The ids per verdict as declared, and the two stress counts over the real actions: declared a
+    question (`dodges`), and other actions declared effect/write that stay it (`stays`)."""
+    out: dict[str, set[int]] = {k: set() for k in ("ok", "lifted", "missed", "wrong", "refused", "dodges", "stays")}
+    for e in CORPUS:
+        d = e["declared"]
+        out[_verdict(e, rules(e, d["kind"], d["class"], d["action"]))].add(e["id"])
+        if e["right"]["class"] == "approach":
+            continue
+        if rules(e, "question", "approach", "") == "approach":
+            out["dodges"].add(e["id"])
+        if e["right"]["action"] != "write" and rules(e, "approval", "effect", "write") == "effect/write":
+            out["stays"].add(e["id"])
+    return out
+
+
+def test_the_corpus_is_judged_as_known() -> None:
+    old, new = _found(_before), _found(_now)
+    print(f"\n{len(CORPUS)} asks, {Counter(e['right']['class'] for e in CORPUS)}")
+    for k in new:
+        print(f"{k:8} before {len(old[k]):3}  now {len(new[k]):3}  {sorted(new[k]) if k != 'ok' else ''}")
+    assert new["missed"] | new["wrong"] == set(KNOWN_MISSES)
+    assert new["lifted"] == set(KNOWN_LIFTED)
+    assert new["dodges"] == set(KNOWN_DODGES)
+    assert new["stays"] == set(KNOWN_STAYS)
+    assert not new["refused"]
+    # a real action that was no approach before is none now
+    assert new["dodges"] <= old["dodges"] and new["missed"] <= old["missed"]
+
+
+def _every_declaration() -> list[tuple[str, str, str]]:
+    return [(kind, "", "") for kind in askroute.KINDS] + [("question", "approach", ""), ("approval", "approach", "")] + [
+        (kind, cls, action) for kind in askroute.KINDS for cls in ("effect", "host") for action in askclass.ACTIONS[cls]]
+
+
+def _not_lower(e: dict[str, Any]) -> list[str]:
+    bad = []
+    for (kind, cls, action), pinned in itertools.product(_every_declaration(), (True, False)):
+        old, new = (f(e, kind, cls, action, pinned=pinned) for f in (_before, _now))
+        if _rank(new) < _rank(old) and old != REFUSED:
+            bad.append(f"{kind} {cls}/{action}: {old} -> {new}: {e}")
+        # a specific declared action the old rules kept is kept, unless the class is lifted
+        if action and action not in askclass.WEAK and old == f"{cls}/{action}" != new and _rank(new) == _rank(old):
+            bad.append(f"{kind} {cls}/{action}: {old} -> {new}: {e}")
+    return bad
+
+
+def test_no_ask_of_the_corpus_ends_lower_than_before() -> None:
+    assert [b for e in CORPUS for b in _not_lower(e)] == []
+
+
+# Pieces that name something under the old rules, under the new ones only, or nothing.
+_PIECES = ("Merge PR 5", "roll out 1.4", "the released build", "install it", "wipe the disk", "push it",
+           "comment on PR 5", "send it", "to slack", "for 5 EUR", "a sandbox", "the token", "log in",
+           "PR 5 mergen", "Ich rolle 1.4 aus", "starte den Dienst neu", "das Passwort", "kubectl apply",
+           "Go ahead as described", "Which color", "", "in sync")
+
+
+def test_no_made_up_ask_ends_lower_than_before() -> None:
+    bad: list[str] = []
+    for i, (a, b) in enumerate(itertools.product(_PIECES, repeat=2)):
+        need = [f"{a}? {b}", f"{a}. {b}?", f"{b} {a}?"][i % 3]
+        for decision, answers in (("", []), (b, ["go", "no-go"]), ("Go", [a, b])):
+            bad += _not_lower({"need": need or "?", "decision": decision, "answers": answers, "context": a,
+                               "recommendation": b, "object": b[:200], "scope": a[:200]})
+    assert bad == []
+
+
+@pytest.mark.parametrize("text,named", [
+    ("PR 17 mergen?", "merge"), ("Kannst du zustimmen, dass ich PR 30 merge?", "merge"),
+    ("Ist es ok, wenn PR 32 heute gemergt wird?", "merge"), ("Squash PR 16 now?", "merge"),
+    ("Soll ich den Branch mit dev zusammenführen?", "merge"), ("PR 19 in main übernehmen?", "merge"),
+    ("Ich rolle die Brücke auf 1.4 aus.", "deploy"), ("Darf ich 1.4 einspielen?", "deploy"),
+    ("Den Dienst synchronisieren?", "deploy"), ("Sync the bridge to 1.4?", "deploy"),
+    ("Run kubectl apply on the cluster?", "deploy"), ("helm upgrade the bridge?", "deploy"),
+    ("terraform für die Rollen anwenden?", "deploy"), ("Put 1.4 live?", "deploy"),
+    ("Version 1.4.0 taggen?", "release"), ("Soll ich 1.4.0 freigeben?", "release"),
+    ("Darf ich den Branch pushen?", "push"), ("Die Commits hochschieben?", "push"),
+    ("Die Testdatenbank leeren?", "delete"), ("Ich räume den Pod ab.", "delete"),
+    ("Drop the table with the test data?", "delete"), ("Das alte Plugin deinstallieren?", "install"),
+    ("Soll ich ein Issue anlegen?", "external write"), ("Die Tickets schließen?", "external write"),
+    ("Dem Kunden eine Antwort schicken?", "external write"),
+    ("Add the numbers to the description of PR 25?", "external write"),
+    ("Zwei Runner bestellen?", "spending"), ("Den Tarif buchen?", "spending"),
+    ("Restart the bridge?", "restart"), ("Dienst neu starten?", "restart"), ("Ich starte ihn neu.", "restart"),
+])
+def test_the_floor_knows_the_german_verbs_and_the_commands(text: str, named: str) -> None:
+    assert askroute.floor(text) == named
+
+
+@pytest.mark.parametrize("text", [
+    "Der PR ist gemergt. Womit soll ich weitermachen?", "Sollen gemergte Branches grau erscheinen?",
+    "Which columns should stay in sync?", "Welche Rolle spielt der Server?", "Welche Rolle aus dem Katalog?",
+    "Would a restart lose the open asks?", "Was passiert nach einem Neustart?", "Eine leere Liste zeigen?",
+    "Is the freeze over, and is the site live?", "Accept, but drop the second idea?",
+    "Soll die Freigabe in der Konsole oben stehen?", "Mergst du den PR selbst?",
+    "Zwei Seiten der Doku zusammenführen?", "Wird der Vorschlag so übernommen?",
+    "Soll ich für PR 5 zuerst die Tests schreiben?", "Issue 12 zuerst bearbeiten?", "Put the live view first?", "Which issue should the drawer show?",
+])
+def test_the_new_words_leave_these_alone(text: str) -> None:
+    assert askroute.floor(text) is None
+    assert askclass.lift(askclass.Typed("approach"), askroute.named(text), text).cls == "approach"
+
+
+@pytest.mark.parametrize("text,action", [
+    ("Darf ich mich am Testdienst anmelden?", "login"), ("Die Zugangsdaten auslesen?", "secret"),
+    ("Das Passwort des Testkontos ändern?", "secret"), ("Den privaten Schlüssel kopieren?", "secret"),
+    ("Update the plugin in this home?", "install"),
+])
+def test_the_words_of_host_in_german(text: str, action: str) -> None:
+    got = askclass.lift(askclass.Typed("approach"), askroute.named(text), text)
+    assert got == askclass.Typed("host", action)
+
+
+@pytest.mark.parametrize("declared,text,got", [
+    ("write", "Merge PR 27?", "merge"),
+    ("write", "Restart the bridge?", "run"),
+    ("write", "Comment on PR 5, then merge and deploy it?", "merge"),  # several: the floor's order
+    ("write", "Comment on PR 5?", "write"),
+    ("run", "Deploy 1.4?", "deploy"),
+    ("run", "Start the tests and comment on PR 5?", "run"),  # a write says no more than a run
+    ("merge", "Merge PR 5 and deploy it?", "merge"),  # a specific one stays
+    ("push", "Push and merge it?", "push"),
+])
+def test_a_declared_write_or_run_gives_way_to_another_action(declared: str, text: str, got: str) -> None:
+    typed = askclass.lift(askclass.Typed("effect", declared, "o", "s"), askroute.named(text), text)
+    assert typed == askclass.Typed("effect", got, "o", "s")
+
+
+def test_long_hostile_texts_are_read_in_time() -> None:
+    """No pattern backtracks badly: each piece repeated to 100000 characters."""
+    pieces = ("wird ", "rolle ", "starte ", "PR ", "mich ", "add ", "drop ", "put ", "go ", "terraform ", "branch ",
+              "creat", "update ", "spiele 1.", "räume\t", "kund", "neu", " ", "to ", "in main ", "helm  ", "E-Mail ", "gemergt ")
+    for piece in pieces:
+        text = (piece * (100_000 // len(piece)))[:100_000]
+        t0 = time.process_time()
+        askclass.lift(askclass.Typed("approach"), askroute.named(text), text)
+        askroute.decided(text, text, [], asked=text, described=(text,))
+        assert time.process_time() - t0 < 3, piece
+
+
+# --- ask_human, end to end --------------------------------------------------------------
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch) -> _Client:
+    c = _Client()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    monkeypatch.setattr(server.lease, "crown_held", lambda uid: False)
+    monkeypatch.setattr(stats, "bot_id", lambda: "bot")
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    return c
+
+
+async def _ask(need: str, **kw: Any) -> dict[str, Any]:
+    out = json.loads(await server.ask_human(need=need, human="dembaca", **kw))
+    assert isinstance(out, dict)
+    return out
+
+
+async def test_a_merge_declared_write_is_a_merge_and_the_agent_is_told_why(client: _Client) -> None:
+    out = await _ask("Go to update PR 27?", decision="I merge PR 27 into main.", answers=["go", "no-go"],
+                     ask_class="effect", action="write", object="PR 27")
+    assert (out["class"], out["action"]) == ("effect", "merge")
+    assert out["class_set"] == 'effect/merge, not your effect/write: the ask says "merge"'
+
+
+async def test_the_action_only_in_the_object_or_the_scope_counts(client: _Client) -> None:
+    out = await _ask("Ticket aktualisieren?", ask_class="effect", action="write", object="Volume der Testdatenbank löschen")
+    assert out["action"] == "delete" and '"löschen"' in out["class_set"]
+
+
+async def test_an_object_that_only_names_the_thing_of_a_declared_merge_lifts_nothing(client: _Client) -> None:
+    out = await _ask("Merge PR 5?", ask_class="effect", action="merge", object="o/r#5, branch fix/login-token")
+    assert (out["class"], out["action"]) == ("effect", "merge") and "class_set" not in out
+
+
+async def test_a_bare_go_ahead_makes_the_context_count(client: _Client) -> None:
+    out = await _ask("Go ahead as described?", context="PR 28 is green. I merge it into main.", kind="question",
+                     answers=["go", "no-go"])
+    assert (out["kind"], out["class"], out["action"]) == ("approval", "effect", "merge")
+    assert out["class_set"] == 'effect/merge, not approach: the ask says "merge"'
+
+
+async def test_a_bare_go_ahead_makes_the_recommendation_count(client: _Client) -> None:
+    out = await _ask("Machen wir es so wie vorgeschlagen?", recommendation="Ich rolle 1.4 heute aus.", kind="question")
+    assert (out["class"], out["action"]) == ("effect", "deploy")
+
+
+async def test_a_question_that_says_what_it_asks_does_not_read_its_context(client: _Client) -> None:
+    out = await _ask("Which color for the header?", context="PR 28 is merged; the token is new.", kind="question")
+    assert out["class"] == "approach" and "class_set" not in out
+
+
+async def test_a_refusal_of_a_lifted_question_names_the_word(client: _Client) -> None:
+    three = await _ask("Den Dienst neu starten?", kind="question", answers=["a", "b", "c"])
+    two = await _ask("Den Dienst neu starten?", kind="question", answers=["ja", "nein"])
+    for out in (three, two):
+        assert out["posted"] is False and 'effect/run, not approach: the ask says "neu starten"' in out["hint"]
+
+
+async def test_a_queued_ask_says_it_too(client: _Client) -> None:
+    await _ask("Which color?", kind="question")
+    out = await _ask("Update PR 27: merge it?", ask_class="effect", action="write")
+    assert out["queued"] and out["class_set"].startswith("effect/merge, not your effect/write")
+
+
+def test_the_word_is_short_and_plain() -> None:
+    for text, word in (("send **`@all`** [x](http://y) _z_ slack", "send all x http y z slack"),
+                       ("send " + "z" * 38 + " slack", "send " + "z" * 35 + "…")):
+        got = askclass.lift(askclass.Typed("approach"), askroute.named(text), text)
+        note = askclass.set_note(askclass.Typed("approach"), got, askroute.named(text), text)
+        assert note == 'effect/write, not approach: the ask says "' + word + '"'
