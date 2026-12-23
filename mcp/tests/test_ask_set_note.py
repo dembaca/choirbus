@@ -182,11 +182,12 @@ def test_the_words_of_the_delete_are_short_and_plain() -> None:
     assert note.count('"') == 2 and len(words) <= askclass.WORD_MAX + 1 and not set(words) & set("@`*_[]<>~:/#|\\\n")
 
 
-@pytest.mark.parametrize("need,said", [("Merge PR 27?", MERGE), ("Merge PR 27 and delete its branch?", DELETE)])
+@pytest.mark.parametrize("case", [("Merge PR 27?", MERGE), ("Merge PR 27 and delete its branch?", DELETE)])
 async def test_a_signature_binds_the_note(client: _Client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-                                               need: str, said: str) -> None:
+                                               case: tuple[str, str]) -> None:
     """From ask_human's own card through the digest and the host's check: a yes signed over the card with
     the note approves; one signed over the same card without it does not."""
+    need, said = case
     await _ask(need, context="Ready.", **WRITE)
     card = asks.card(BOT, ASK)
     ask = _open()

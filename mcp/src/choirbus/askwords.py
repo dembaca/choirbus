@@ -40,6 +40,7 @@ _NOUN = re.compile(r"\s+(?!(?:a|after|again|already|an|and|are|as|at|be|before|b
 _DOES = re.compile(r"(?:\b(?:that|which|who|PR(?:\s+#?\d+)?)\s+|#\d+\s+|[(:]\s*)$", re.I)
 # "label it as ready to merge", "with the next release", "no merge", "you merge it": a text, a time, or not the agent's.
 _NOT_ASKED = re.compile(r"\b(?:as ready (?:to|for)|next|last|nächste[nmrs]?|letzte[nmrs]?|no|kein(?:e|en)?|you)\s+$", re.I)
+_CLAUSE = re.compile(r"[.,;:?!()\n]")
 _BRANCH = re.compile(r"\b(?:fix|feat|feature|chore|docs|refactor|test)/$", re.I)
 
 
@@ -50,15 +51,16 @@ def _told(word: str, before: str, after: str) -> bool:
     return bool(_NOUN.match(after) or _STATE.search(before) or (_IS.search(before) and _CLOSES.match(after)))
 
 
+def _thing(name: str, after: str) -> bool:
+    """Whether what follows makes the word part of a thing's name."""
+    return bool(_THING.match(after)) and (name in _THING_OF or after[0] in "-/")
+
+
 def _asks(name: str, m: re.Match[str]) -> bool:
     """Whether a hit asks for the act; in doubt it does."""
     word, before, after = m[0], m.string[max(0, m.start() - 40):m.start()], m.string[m.end():m.end() + 40]
-    thing = _THING.match(after)
-    if thing and (name in _THING_OF or after[0] in "-/"):
-        return False
-    if word.endswith("s") and _DOES.search(before):
-        return False
-    return not (_NOT_ASKED.search(before) or _BRANCH.search(before) or _told(word, before, after))
+    return not any((_thing(name, after), word.endswith("s") and _DOES.search(before), _NOT_ASKED.search(before),
+                    _BRANCH.search(before), _told(word, before, after)))
 
 
 def _matches(rx: re.Pattern[str], texts: tuple[str, ...]) -> Iterator[re.Match[str]]:
@@ -90,12 +92,10 @@ def phrase(name: str, rx: re.Pattern[str], *texts: str) -> str:
     if best is None or not best[1]:
         return ""
     m = best[0]
-    rest = re.match(r"[^.,;:?!()\n]*", m.string[m.end():m.end() + WORD_MAX + 1])
-    if rest and rest[0].strip():
-        return plain(m[0] + rest[0])
+    rest = _CLAUSE.split(m.string[m.end():m.end() + WORD_MAX + 1])[0]
     # a German verb stands last: "den alten Branch löschen"
-    lead = re.split(r"[.,;:?!()\n]", m.string[max(0, m.start() - WORD_MAX):m.start()])[-1].split()[-3:]
-    return plain(" ".join([*lead, m[0]]))
+    lead = [] if rest.strip() else _CLAUSE.split(m.string[max(0, m.start() - WORD_MAX):m.start()])[-1].split()[-3:]
+    return plain(" ".join([*lead, m[0] + rest]))
 
 
 def plain(words: str) -> str:
