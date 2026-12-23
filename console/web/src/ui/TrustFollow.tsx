@@ -300,9 +300,9 @@ function MemberName({ m, owner }: { m: MemberHome; owner: string }) {
 /** The row's "Tasks from", with what the person's own agents there state as its tooltip; empty where nothing can
  * be signed, so nothing is known. */
 function FollowCell({ look, stated }: { look: FollowLook | null; stated: string | null }) {
-  if (look === null) return <div className="home-row__cell" />
+  if (look === null) return <div className="home-row__cell home-row__tasks" />
   return (
-    <div className="home-row__cell" title={stated ?? undefined}>
+    <div className="home-row__cell home-row__tasks" title={stated ?? undefined}>
       <span className="home-row__label">Tasks from</span>
       <span className={`home-row__value${look.value === "Off" ? " home-row__value--default" : ""}`}>{look.value}</span>
       {look.until && <span className="home-row__note">until {look.until}</span>}

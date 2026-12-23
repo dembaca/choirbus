@@ -370,9 +370,9 @@ describe("Coordination Settings and Debug", () => {
 
   it("shows the current settings, who set them and when", () => {
     const html = both(home({ agents: set }))
-    expect(html).toContain('Ask mode: Coordinator first (<span title="2026-12-08T09:00:00Z">set by andreas.dembach 2026-12-08</span>)')
-    expect(html).toContain('Accept tasks from: <span role="img" aria-label="Coordinator">👑</span> of ops until 2026-12-20, ship it (<span title="2026-12-08T09:05:00Z">set by dion 2026-12-08</span>)')
-    expect(html).toContain('Debug: wake, asks until 2026-12-08T10:00:00Z (<span title="2026-12-08T09:00:00Z">set by dion 2026-12-08</span>)')
+    expect(html).toContain('Ask mode: Coordinator first (<span title="2026-12-08T09:00:00Z">set by andreas.dembach</span>)')
+    expect(html).toContain('Accept tasks from: <span role="img" aria-label="Coordinator">👑</span> of ops until 2026-12-20, ship it (<span title="2026-12-08T09:05:00Z">set by dion</span>)')
+    expect(html).toContain('Debug: wake, asks until 2026-12-08T10:00:00Z (<span title="2026-12-08T09:00:00Z">set by dion</span>)')
     expect(html).toContain("End mandate")
     expect(html).not.toContain("<details open")               // Debug is folded until asked for
   })

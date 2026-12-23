@@ -8,7 +8,7 @@ import { useApprovals } from "./useApprovals"
 import { useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
-import { BotIcon, Crown, PencilIcon, TrashIcon } from "./icons"
+import { BotIcon, CrossIcon, Crown, PencilIcon, TrashIcon } from "./icons"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -56,7 +56,7 @@ const AGENTS_EMPTY: AgentsDraft = {}
 /** "set by <name> <time>" for a setting's record, or "not set". */
 export function setBy(who: AgentsBy | undefined): string {
   // `by` is the setter's username as the login service wrote it, no sub to look up
-  return who ? `set by ${who.by} ${who.at.slice(0, 10)}` : "not set"
+  return who ? `set by ${who.by}` : "not set"
 }
 
 /** `setBy` with the full time of the record as its tooltip. */
@@ -344,7 +344,7 @@ export function MembersSetting({ home, names, draft, setDraft, onAct }: {
             <span>{personName(names, sub)}</span>
             {sub !== home.owner && (
               <button type="button" className="homes-person__x" aria-label={`Remove ${personName(names, sub)} from ${h}`}
-                onClick={() => { onAct({ act: "members", home: h, remove: [sub] }) }}>×</button>
+                onClick={() => { onAct({ act: "members", home: h, remove: [sub] }) }}><CrossIcon /></button>
             )}
           </li>
         ))}
@@ -529,7 +529,7 @@ function TasksCell(p: CellProps) {
   const m = p.home.agents?.mandate
   const dated = m?.until && mandateLook(m, p.now)?.tone !== "expired"
   return (
-    <div className="home-row__cell">
+    <div className="home-row__cell home-row__tasks">
       <span className="home-row__label">Tasks from</span>
       <span className="home-row__value">{m ? <span><Crown /> of {m.home}</span> : "Coordinator"}</span>
       {dated && <span className="home-row__note">until {m.until}</span>}
