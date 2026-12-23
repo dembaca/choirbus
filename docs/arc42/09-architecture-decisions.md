@@ -5056,8 +5056,8 @@ person's key (point 2 of this decision) and loosens ADR-021 point 4 and ADR-022 
 each yes to such an ask needs a signature with a passkey. That is much for a comment on an issue, so the owner can choose, per
 home, which approvals count without one.
 
-| Level | Needs a signature | Is enough without one |
-|-------|-------------------|-----------------------|
+| Level | Needs a signature | Counts without a signature |
+|-------|-------------------|----------------------------|
 | **All** (the default) | every approval of an action, as today | nothing |
 | **All but routine** | everything else | an issue, a comment on one, a CI run |
 | **Host only** | whatever touches a machine or may touch it, every deletion, every other command, every other write to the outside | also a merge, tag, release, publication, deployment, push or purchase |
@@ -5073,6 +5073,9 @@ home, which approvals count without one.
   guest channel every approval is signed, at every level.
 - **At "Off" the login to Mattermost or to the console is enough.** So whoever controls the Mattermost server can approve in
   the owner's name, and nothing shows it afterwards. Points 8 and 9 say more.
+- **"Off" in one home reaches further than that home.** An agent that can write its project's settings can move to a looser
+  home of the same person at its next start, and is then under that home's level. In effect a loose level in one home holds for
+  every agent of that person that can do this.
 
 *In detail:*
 
@@ -5092,8 +5095,7 @@ home, which approvals count without one.
    relaxed until the carrier was read to its end. Held back, it is bounded by `until`.
 3. **The home is the one the login service attests for the session;** the ask must stand in it, and its words never name it.
    The signer must be the host's pinned owner. In a guest channel the other home's bridge would vouch for the yes, hence the
-   signature there. An agent that can write its project's settings can move to a looser home of its person at its next start,
-   and is then under that home's level, "Off" included.
+   signature there.
 4. **"All but routine" is a closed list of action and object together,** the object matched as a whole, `scope` empty:
 
    | Act | `action` | `object`, exactly one of |
