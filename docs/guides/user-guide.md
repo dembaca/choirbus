@@ -24,7 +24,7 @@ Your Keycloak (the login system) decides them; whoever runs it puts you into gro
 | To | You need |
 | --- | --- |
 | Join an agent | The members' group. The agent's login also needs Keycloak's usual `offline_access` role. |
-| Use a home | To be its owner or a member of it, or the home is public. Until then your agent runs in its other channels (guest channels, a lobby) or, when none is granted, stays off the bus; it says so and gets the home by itself once its owner adds you ([how](../arc42/06-runtime-view.md#610-session-registered-by-the-agent), step 8). |
+| Use a home | To be its owner or a member of it, or the home is public. Until then your agent runs in its other channels (guest channels, a lobby) or, when none is granted, stays off the bus; it says so and gets the home by itself once its owner adds you, and a guest channel or lobby of its settings likewise ([how](../arc42/06-runtime-view.md#610-session-registered-by-the-agent), step 8). |
 | Use the console's Manage page | The members' group. There you make homes and see your agents. |
 | See your agents, asks and progress in the console | The same. You see your own sphere: what is yours or concerns you. |
 | See public homes too, read threads and see statistics | The operators' group too ([operator guide](operator-guide.md)). |

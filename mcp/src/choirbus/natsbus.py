@@ -1966,11 +1966,11 @@ HOME_GRANTED, HOME_CLOSED, HOME_MISSING = "granted", "closed", "missing"
 
 
 # A session whose home is away and that has no other channel (RT-6.10 step 8): no lobby is assumed (#1326).
-# "None granted", not "no lobby": one may be configured. The ids of a guest channel or the lobby are read
-# at the start and when the home comes or goes (NatsPort.resolve), so one granted alone later is not seen.
+# "None granted", not "no lobby": one may be configured. Whichever a later credential grants first, the home,
+# a guest channel or the lobby, brings the session on the bus (#1423).
 NONE_GRANTED = "guest channel or lobby: none granted that it can use"
-ALONE = (f"until then this session is off the bus, since it has no other channel ({NONE_GRANTED}); the home comes "
-         "by itself, without a restart; a guest channel or lobby granted later comes with it or with a restart")
+ALONE = (f"until then this session is off the bus, since it has no other channel ({NONE_GRANTED}); the home, or a "
+         "guest channel or lobby of its settings granted later, comes by itself, without a restart")
 
 
 def _meanwhile(home: str, alone: bool) -> str:
@@ -2860,6 +2860,10 @@ class NatsBus:
         self._looks_until = 0.0  # till when a missing home is looked for sooner; 0: not (any more)
         self._client_ip = ""  # this host as the server's INFO last named it; never logged
         self.on_home_grant: Callable[[str], None] | None = None  # the verdict changed (the port)
+        # The guests and the lobby of the settings the last judged channel record names, with their chat
+        # ids; None before the first. Judged with the home, so the port never sees one without the other.
+        self.other_grants: dict[str, str] | None = None
+        self.on_other_grants: Callable[[], None] | None = None  # they changed (the port)
         self._last_anchor: dict[str, str] = {}  # account -> the anchor of its last record that decoded
 
     def __repr__(self) -> str:
@@ -2917,14 +2921,16 @@ class NatsBus:
         key has no cursor yet starts after the newest BUS sequence this process handed over
         (`_bus_handed`): a post the host never got on such a channel came after the last one it
         got anywhere, and without a start its kept consumer would have sent the gap's posts to
-        the dead socket alone. Nothing is filled before the first hand-over."""
+        the dead socket alone. Nothing is filled before the first hand-over, nor for a guest or the
+        lobby the last credential did not grant: what stood there before it comes is not new (#1423)."""
         out = self.since()
         people = {HU_SINCE + ch: f"hu.{ch}" for ch in self.channels}
         for key, mark in people.items():
             if self._last_seq.get(mark):
                 out[key] = (self._last_seq[mark], self._last_time.get(mark, 0))
         if self._lost and self._bus_handed:
-            for key in [*self.channels, *people, DM_SINCE]:
+            fed = [ch for ch in self.channels if not self._not_granted(ch)]
+            for key in [*fed, *(HU_SINCE + ch for ch in fed), DM_SINCE]:
                 out.setdefault(key, (self._bus_handed, 0))
         return out
 
@@ -3611,16 +3617,31 @@ class NatsBus:
             if exp <= max(self._server_now, ack.time):  # past its time: as if it never came
                 log.warning("nats bus: ignored an expired channel record (seq %d)", ack.stream_seq)
             else:
-                self._keep_home_id(chans)
+                self._keep_ids(chans)
                 self._chan_record = (ack.stream_seq, ack.time, chans)
+                self._forget_cursors()
                 self._chan_event.set()
 
-    def _keep_home_id(self, chans: dict[str, str]) -> None:
-        """A home in use stays when its chat id goes (its owner turned Mattermost off for it): still
+    def _keep_ids(self, chans: dict[str, str]) -> None:
+        """A channel in use stays when its chat id goes (its owner turned Mattermost off for it): still
         granted, it keeps the id of the record before, by which the session knows it (RT-6.10 step 8)."""
-        home = self._s.home
-        if chans.get(home) == "" and self._chan_record is not None:
-            chans[home] = self._chan_record[2].get(home, "")
+        before = self._chan_record[2] if self._chan_record is not None else {}
+        for ch, cid in chans.items():
+            chans[ch] = cid or before.get(ch, "")
+
+    def _not_granted(self, ch: str) -> bool:
+        """Whether the channel record read last leaves out this guest or the lobby; the own home has a
+        verdict of its own (home_grant)."""
+        return ch != self._s.home and self._chan_record is not None and ch not in self._chan_record[2]
+
+    def _forget_cursors(self) -> None:
+        """RT-6.10 step 8 (#1423): a guest or the lobby that is not granted loses its hand-over cursors, so
+        that at its return the hello names no start and nothing said meanwhile is replayed."""
+        for ch in self.channels:
+            if self._not_granted(ch):
+                for key in (ch, f"hu.{ch}"):
+                    self._last_seq.pop(key, None)
+                    self._last_time.pop(key, None)
 
     def closed_homes(self) -> tuple[ClosedHome, ...]:
         """The homes of this agent the login service closed (RT-6.50 step 8), from its newest
@@ -3726,8 +3747,8 @@ class NatsBus:
         """Announce each membership on its own: a channel the login service did not grant
         (a guest the human is not in) is refused, and the others go out all the same."""
         for ch in list(self._memberships):
-            if ch == self._s.home and self._home_away():
-                continue  # announced again once the home is granted (_set_home_grant)
+            if self._home_away() if ch == self._s.home else self._not_granted(ch):
+                continue  # announced again once it is granted (_set_home_grant, or at that connection)
             try:
                 await self._publish(f"{self._s.presence}.member.{ch}.{self.name}", encode_claim())
                 # Recorded here as well: the echo of the presence consumer comes later, and
@@ -4925,7 +4946,8 @@ class NatsBus:
         self._judge_home()
 
     def _judge_home(self) -> None:
-        """RT-6.10 step 8: what this credential says of the own home, once per pair of its records
+        """RT-6.10 step 8: what this credential says of the own home and, with it, of the guests and the
+        lobby, once per pair of its records
         and only when everything stored was read: the login service writes the channel record, then,
         for a halted or retired home, the home state record, both before it answers the login. So
         a home in neither is not granted. An expired home state record changes no verdict: the
@@ -4939,14 +4961,27 @@ class NatsBus:
         if judged == self._home_judged:
             return
         self._home_judged = judged
-        if record[2].get(home):  # granted without a chat id: not there yet (_keep_home_id)
+        if record[2].get(home):  # granted without a chat id: not there yet (_keep_ids)
             verdict = HOME_GRANTED
         else:
             closed = any(h.channel == home for h in self.closed_homes())
             verdict = HOME_CLOSED if closed else HOME_MISSING
+        others = {ch: record[2][ch] for ch in other_channels(self._s, record[2])}
+        moved, self.other_grants = others != self.other_grants, others  # before the verdict is told
         self._home_known.set()
         if verdict != self._home_grant:
             self._set_home_grant(verdict)
+        if moved:
+            self._tell_other_grants()
+
+    def _tell_other_grants(self) -> None:
+        """The guests and the lobby granted are others than before (#1423): the port follows."""
+        log.info("nats bus: guest channels and lobby granted: %s", ", ".join(sorted(self.other_grants or {})) or "none")
+        if self.on_other_grants is not None:
+            try:
+                self.on_other_grants()
+            except Exception as exc:  # noqa: BLE001 — the presence stream is read on all the same
+                log.warning("nats bus: on_other_grants callback failed: %s", type(exc).__name__)
 
     def _set_home_grant(self, verdict: str) -> None:
         """The verdict changed: the home's goal record and what was said of its asks count no more,
