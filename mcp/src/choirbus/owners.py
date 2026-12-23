@@ -377,10 +377,12 @@ async def settle(client: ChatPort, user_ids: Iterable[str]) -> None:
     """RT-6.16 step 1, #1420: before a sender is judged, wait (at most about 5 s) while the
     port has not read what it judges them by. It decides nothing: the judgement that follows
     is the usual one, in doubt foreign. A port without the wait judges at once."""
-    ids = {u for u in user_ids if u}
     mark = _hurried.get()
+    if mark and mark[0]:
+        return
+    ids = {u for u in user_ids if u}
     wait = getattr(client, "await_senders", None)
-    if ids and wait is not None and not (mark and mark[0]):
+    if ids and wait is not None:
         await wait(ids)
 
 
