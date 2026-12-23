@@ -3440,7 +3440,7 @@ async def ask_human(
     without @.
 
     kind: question (approach, order, who does X) or approval (default); a merge,
-    deploy, release, install, delete, push, external write, spending or restart in
+    deploy, release, install, delete, push, external write, spending, restart or stop in
     decision, answers or need's questions (all of need without a decision; behind a bare
     "go ahead?" context and recommendation too) makes it an approval. In ask mode
     coordinator a question goes to your 👑: advice (RT-6.25). only_human: only the
@@ -3448,7 +3448,8 @@ async def ask_human(
 
     ask_class (RT-6.11): effect or host with action, object, scope (a refusal names them);
     approach for a question. The server only lifts it; an action the ask names replaces a
-    declared write or run (class_set). With pinned keys effect and host need a signed answer.
+    declared write or run (class_set). A merge's object: only the PR ("PR 5"). With pinned
+    keys effect and host need a signed answer.
     """
     _done_typing()
     if bad := _ask_args_bad(root_id, dict(need=need, context=context, recommendation=recommendation,
@@ -3480,12 +3481,14 @@ async def ask_human(
     # RT-6.25: the server's floor decides the class, then the mode whom it goes to.
     texts = _floor_texts(need, decision, answer_list, (context, recommendation), (ask_class, action, object, scope))
     effective, floored = askroute.classify(kind, *texts)
-    note = _class_note(kind, ask_class, action, texts, (need, object, scope))
+    titled = askroute.titled((ask_class, action, object), texts, (need, scope))
+    note = _class_note(kind, ask_class, action, texts, (need, object, scope), titled=titled)
     if hint := _approval_hint(effective, answer_list):
         return _unposted(hint, note)
     if shape := _ask_shape(need, context, recommendation, decision, where, answer_list, note.person):
         return _out("ask_human", {"posted": False, "hint": shape})
-    typed, effective, hint = _typed_ask(ask_class, action, object, scope, effective, texts, answer_list)
+    typed, effective, hint = _typed_ask(ask_class, action, object, scope, effective, texts, answer_list,
+                                        titled=titled)
     if hint:
         return _unposted(hint, note)
     route = await _ask_route(client, me, effective, only_human)
@@ -3808,7 +3811,7 @@ def _floor_texts(need: str, decision: str, answers: list[str], described: tuple[
 
 
 def _class_note(kind: str, declared: str, action: str, texts: tuple[str, ...],
-                beside: tuple[str, ...]) -> askclass.SetNote:
+                beside: tuple[str, ...], *, titled: bool = False) -> askclass.SetNote:
     """RT-6.11 step 9: what the agent and the person are told when the server set another class or action
     than declared (a question without a class is an approach), and the ask's word that did; empty for
     nothing set, nothing declared, or a declaration that is refused. The person is also told of a delete
@@ -3820,8 +3823,9 @@ def _class_note(kind: str, declared: str, action: str, texts: tuple[str, ...],
     if cls and not askclass.known(cls, action):
         return askclass.SetNote()
     base, named = askclass.Typed(cls or "approach", action), askroute.named(*texts)
-    note = askclass.set_note(base, named, *texts) if cls else askclass.SetNote()
-    delete = askclass.delete_note(askroute.delete_asked(*texts, *beside), askclass.lift(base, named, *texts).action)
+    note = askclass.set_note(base, named, *texts, titled=titled) if cls else askclass.SetNote()
+    delete = askclass.delete_note(askroute.delete_asked(*texts, *beside),
+                                  askclass.lift(base, named, *texts, titled=titled).action)
     return askclass.SetNote(note.agent, " ".join(p for p in (note.person, delete) if p))
 
 
@@ -3836,13 +3840,15 @@ def _unposted(hint: str, note: askclass.SetNote) -> str:
 
 
 def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,
-               decided: tuple[str, ...], answer_list: list[str]) -> tuple[askclass.Typed | None, str, str]:
+               decided: tuple[str, ...], answer_list: list[str], *,
+               titled: bool = False) -> tuple[askclass.Typed | None, str, str]:
     """RT-6.11 step 1 (ADR-021): the class the server sets for an ask_human call, from what the agent
     declared and the floor's words; with the kind (a class of effect or host is an approval, whatever
     kind was declared) and, when it is refused, the hint for the agent naming what is allowed."""
     try:
         typed = askclass.resolve(declared, action, obj, scope, question=effective == askroute.QUESTION,
-                                 named=askroute.named(*decided), pinned=trust.pinned(), texts=decided)
+                                 named=askroute.named(*decided), pinned=trust.pinned(), texts=decided,
+                                 titled=titled)
     except askclass.ClassError as exc:
         return None, effective, str(exc)
     if typed and typed.cls != "approach" and (declared.strip() or trust.pinned()) \

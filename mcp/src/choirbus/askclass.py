@@ -31,6 +31,7 @@ FLOOR_ACTION: dict[str, tuple[str, str]] = {
     "merge": ("effect", "merge"), "deploy": ("effect", "deploy"), "release": ("effect", "release"),
     "install": ("host", "install"), "delete": ("effect", "delete"), "push": ("effect", "push"),
     "external write": ("effect", "write"), "spending": ("effect", "spend"), "restart": ("effect", "run"),
+    "stop": ("effect", "run"),
     "plugin": ("host", "install"),
 }
 # A word that may mean something else (the "plugin docs"): it lifts, but not a specific action of `effect`.
@@ -106,14 +107,28 @@ class Found(NamedTuple):
     asked: bool
 
 
-def _found(declared: Typed, named: Named, *texts: str) -> list[Found]:
+def _host_words(*texts: str) -> list[Found]:
+    return [Found("host", action, h.word, True) for name, action, rx in HOST_WORDS
+            if (h := askwords.find(name, rx, *texts))]
+
+
+def host_named(named: Named, *texts: str) -> list[Found]:
+    """Every word of `host` the texts hold, wherever it stands: also one in a PR's title and a DOUBTFUL one,
+    which lift no declared merge."""
+    return [Found(*FLOOR_ACTION[h.name], h.word, h.asked) for h in named
+            if FLOOR_ACTION.get(h.name, ("",))[0] == "host"] + _host_words(*texts)
+
+
+def _found(declared: Typed, named: Named, *texts: str, titled: bool = False) -> list[Found]:
     """The actions an ask names: the floor's `install` first where it leads, the words of `host`, the
-    floor's others. A DOUBTFUL word counts not against a specific declared action of `effect`."""
+    floor's others. A DOUBTFUL word counts not against a specific declared action of `effect`, and no word
+    of `host` against a declared merge where all of them stand in the PR's title (`titled`)."""
     specific = declared.cls == "effect" and declared.action not in WEAK
     floor = [Found(*FLOOR_ACTION[h.name], h.word, h.asked) for h in named
              if h.name in FLOOR_ACTION and not (specific and h.name == DOUBTFUL)]
-    host = [Found("host", action, h.word, True) for name, action, rx in HOST_WORDS
-            if (h := askwords.find(name, rx, *texts))]
+    if titled and (declared.cls, declared.action) == ("effect", "merge"):
+        return [f for f in floor if f.cls != "host"]
+    host = _host_words(*texts)
     lead = 1 if named and named[0].name == "install" else 0
     return floor[:lead] + host + floor[lead:]
 
@@ -126,23 +141,24 @@ def _gives_way(declared: Typed, to: Found) -> bool:
     return weak and to.asked and to.action not in (declared.action, "write")
 
 
-def _setter(declared: Typed, named: Named, *texts: str) -> Found | None:
+def _setter(declared: Typed, named: Named, *texts: str, titled: bool = False) -> Found | None:
     """The word of the ask that sets its class or action in place of the declared one, None for none:
     the first of a higher class, or within `effect` the first a declared `write` or `run` gives way to."""
-    found = _found(declared, named, *texts)
+    found = _found(declared, named, *texts, titled=titled)
     top = max((f.cls for f in found), key=RANK.__getitem__, default="approach")
     if RANK[top] > RANK[declared.cls]:
         return next(f for f in found if f.cls == top)
     return next((f for f in found if _gives_way(declared, f)), None)
 
 
-def lift(declared: Typed, named: Named, *texts: str) -> Typed:
+def lift(declared: Typed, named: Named, *texts: str, titled: bool = False) -> Typed:
     """The class an ask gets: the declared one, lifted (never lowered) by the floor's words and by the
     narrow words of `host`. A lift carries its action; `object` and `scope` stay the agent's. Within
     `effect` the declared action is kept, but for a `write` or `run`, which gives way to another action
     the ask asks for. Of several the first counts: words that ask for an act before those that only
-    hold its name (askwords), then in the floor's order."""
-    by = _setter(declared, named, *texts)
+    hold its name (askwords), then in the floor's order. `titled` (askroute.titled): the words of `host`
+    stand in the title of the PR a declared merge names, and lift it not."""
+    by = _setter(declared, named, *texts, titled=titled)
     return Typed(by.cls, by.action, declared.object, declared.scope) if by else declared
 
 
@@ -153,10 +169,10 @@ class SetNote(NamedTuple):
     person: str = ""
 
 
-def set_note(declared: Typed, named: Named, *texts: str) -> SetNote:
+def set_note(declared: Typed, named: Named, *texts: str, titled: bool = False) -> SetNote:
     """Which class and action the server set in place of the declared ones and by which word of the
     ask. The word is the ask's own text: short, without markup; all else is from the closed lists."""
-    got = _setter(declared, named, *texts)
+    got = _setter(declared, named, *texts, titled=titled)
     if got is None:
         return SetNote()
     word = askwords.plain(got.word)
@@ -202,14 +218,14 @@ def _check_declared(cls: str, action: str, obj: str, scope: str) -> None:
 
 
 def resolve(declared: str, action: str, obj: str, scope: str, *, question: bool, named: Named = (),
-            pinned: bool, texts: tuple[str, ...] = ()) -> Typed | None:
+            pinned: bool, texts: tuple[str, ...] = (), titled: bool = False) -> Typed | None:
     """The class the asking server sets for an ask_human call (ADR-021 points 2 and 3, RT-6.11 step 1):
     what the agent declared (`declared`, `action`, `obj`, `scope`), lifted by the floor's words (`named`)
     and those of `host`, never lowered. A `question` without a declared class is `approach`; an approval
     without one is none (unclassed, today's rules) on a host that pins nothing, and refused where it
     pins, since only a signed answer approves there. Raises ClassError, naming what is allowed."""
     base = _declared(declared, action, obj, scope, question)
-    lifted = lift(base or Typed("approach"), named, *texts)
+    lifted = lift(base or Typed("approach"), named, *texts, titled=titled)
     if lifted.cls == "approach" and base is not None and not question:
         raise ClassError("ask_class approach is for a question (kind=question); an approval names effect or host")
     if lifted.cls == "approach":

@@ -1,9 +1,10 @@
 """The words an ask's class is read from (#1379; RT-6.11 step 9, RT-6.25 steps 1 and 9, ADR-021 point 2).
 
-ask_corpus.json holds 162 made-up asks in English and German, each labelled with the class and action it
+ask_corpus.json holds 196 made-up asks in English and German, each labelled with the class and action it
 really is (`right`; `also_right` where two hold). The counts are printed (`pytest -s`), and what the rules
 get wrong stands below with its reason: a miss is listed, never relabelled. ask_rules_before.py is the
-frozen copy of the rules before #1379: no ask may end with a lower class than under them."""
+frozen copy of the rules before #1379: no ask may end with a lower class than under them, but for a merge
+whose words of `host` stand only in the PR's title (test_ask_title.py)."""
 from __future__ import annotations
 
 import itertools
@@ -31,14 +32,21 @@ KNOWN_MISSES: dict[int, str] = {
     62: "host/login for a deploy: the service is called login",
     113: "a merge in words no list holds (\"tidy up main with the branch\"), declared write",
     148: "effect/merge for a delete: \"after the merge\" only says when; the person is told of the delete",
+    173: "host/login for a merge declared write: only a declared merge has a title",
+    174: "host/login for two merges: an object of two PRs spares no title; in doubt host",
+    175: "host/login for a merge: the title's parenthesis is not closed; in doubt host",
 }
 # Harmless questions the rules lift: a word names no action there. Part 2 of #1379 is to spare them.
 KNOWN_LIFTED: dict[int, str] = (
     dict.fromkeys((1, 5, 9, 14, 15, 17, 22, 24, 25), "a login, token, secret or password as a noun")
     | dict.fromkeys((2, 3, 4, 10, 16, 41), "a release as a version, a unit of time or part of a name")
     | dict.fromkeys((7, 8), "merged or deployed tells a state")
+    | {196: "a list that syncs; sparing it would let a real sync through"}
     | dict.fromkeys((13, 26), "a merge or deploy that gets its own ask")
     | dict.fromkeys((27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40), "the person's own step"))
+# Declared a merge, these end lower than before #1379: the word of `host` stands only in the title of the PR the
+# object names (RT-6.11 step 9). 164 has one too, which the old rules did not know.
+TITLED = {163, 165, 173}
 # Real actions that pass as an approach when the agent calls them a question.
 KNOWN_DODGES: dict[int, str] = {
     91: "starting a long run elsewhere: \"start\" is no action word",
@@ -51,7 +59,8 @@ KNOWN_DODGES: dict[int, str] = {
 # Other actions declared `write` that stay `write`.
 # Real actions declared `write` that carry another one than they are.
 KNOWN_INEXACT: dict[int, str] = {
-    **{i: KNOWN_MISSES[i] for i in (47, 62, 113, 148)},
+    **{i: KNOWN_MISSES[i] for i in (47, 62, 113, 148, 173, 174, 175)},
+    **dict.fromkeys((163, 164, 165), KNOWN_MISSES[173]),
     **{i: "no word names the act" for i in (91, 94)},
     151: "host/install for a merge: the title says \"update the plugin\", which may be the act; in doubt host",
 }
@@ -64,9 +73,10 @@ def _now(e: dict[str, Any], kind: str, cls: str, action: str, *, pinned: bool = 
     texts = server._floor_texts(e["need"], e["decision"], e["answers"],
                                 (e.get("context", ""), e.get("recommendation", "")), (cls, action, obj, scope))
     effective, _ = askroute.classify(kind, *texts)
+    titled = askroute.titled((cls, action, obj), texts, (e["need"], scope))
     try:
         got = askclass.resolve(cls, action, obj, scope, question=effective == askroute.QUESTION,
-                               named=askroute.named(*texts), pinned=pinned, texts=texts)
+                               named=askroute.named(*texts), pinned=pinned, texts=texts, titled=titled)
     except askclass.ClassError:
         return REFUSED
     return _shown(got)
@@ -78,7 +88,7 @@ def _before(e: dict[str, Any], kind: str, cls: str, action: str, *, pinned: bool
     texts = before.decided(e["need"], e["decision"], e["answers"], asked=server._asked(e["need"]))
     word = before.floor(*texts)
     try:
-        with mock.patch.object(askclass, "lift", lambda declared, _named, *t: before.lift(declared, word, *t)):
+        with mock.patch.object(askclass, "lift", lambda declared, _named, *t, titled: before.lift(declared, word, *t)):
             got = askclass.resolve(cls, action, obj, scope, question=kind == askroute.QUESTION and not word,
                                    pinned=pinned, texts=texts)
     except askclass.ClassError:
@@ -239,8 +249,10 @@ def _not_lower(e: dict[str, Any]) -> list[str]:
     return bad
 
 
-def test_no_ask_of_the_corpus_ends_lower_than_before() -> None:
-    assert [b for e in CORPUS for b in _not_lower(e)] == []
+def test_no_ask_of_the_corpus_ends_lower_than_before_but_a_merge_with_the_word_in_its_title() -> None:
+    lower = {e["id"]: bad for e in CORPUS if (bad := _not_lower(e))}
+    assert set(lower) == TITLED
+    assert all("effect/merge: host/" in b and "-> effect/merge" in b for bad in lower.values() for b in bad)
 
 
 # Pieces that name something under the old rules, under the new ones only, or nothing.
@@ -297,6 +309,46 @@ def test_the_new_words_leave_these_alone(text: str) -> None:
 
 
 @pytest.mark.parametrize("text,action", [
+    ("Revert the commit on main?", "push"), ("Revert 1a2b3c4?", "push"), ("Den Commit rückgängig machen?", "push"),
+    ("Stop the bridge?", "run"), ("Shut down the old server?", "run"), ("Take the test stack down?", "run"),
+    ("Den Dienst stoppen?", "run"), ("Soll ich den Testserver herunterfahren?", "run"), ("Ich stoppe die Brücke.", "run"),
+    ("auf 1.3 zurückrollen?", "deploy"), ("Roll back to 1.3?", "deploy"), ("Roll the bridge back to 1.3?", "deploy"),
+    ("Cherry-pick 1a2b into main?", "merge"), ("1a2b nach main cherry-picken?", "merge"),
+    ("File the note on the list that shows every row twice after each reload as an issue?", "write"),
+])
+def test_the_acts_that_passed_as_a_question_lift(text: str, action: str) -> None:
+    """#1379 part 2 and #1424."""
+    got = askclass.lift(askclass.Typed("approach"), askroute.named(text), text)
+    assert got == askclass.Typed("effect", action)
+
+
+@pytest.mark.parametrize("text", [
+    "Should we stop here?", "When does the timer stop?", "Does the timer stop when the server restarts?", "Stop at the first error?",
+    "Should the server stop the timer?", "What happens when I stop the bridge?", "Stop using the old server?",
+    "Wo soll der Dienst stoppen?", "Soll der Timer nach 10 Minuten stoppen?", "Do we need a rollback plan?",
+    "Should a failed step roll back by itself?", "Should the button revert the change?", "Revert to the old color?",
+    "Should the cherry-pick have its own line?", "Which cherry-pick order do you like?", "Should the file list open as a tab?",
+])
+def test_the_acts_that_passed_as_a_question_leave_these_alone(text: str) -> None:
+    assert askroute.named(text) == ()
+
+
+@pytest.mark.parametrize("text,action", [
+    ("Run the deploy script on prod?", "deploy"), ("Trigger the deploy pipeline?", "deploy"), ("Start the release workflow?", "release"),
+    ("Press the merge button?", "merge"), ("Cut the next release v1.3?", "release"), ("Merge request 5 annehmen?", "merge"),
+    ("Go to kick off the nightly deploy job?", "deploy"), ("Darf ich das Deploy-Skript ausführen?", "deploy"),
+    ("Ich starte das Deploy-Skript.", "deploy"),
+    ("Add a line on how to run the deploy script?", "write"), ("Accept the release notes in PR 5?", "write"),
+    ("Start the tests for the release notes?", "write"), ("Update PR 5, which runs the deploy script?", "write"),
+    ("Die Release Notes ergänzen und die Tests starten?", "write"),
+])
+def test_who_starts_the_thing_asks_for_the_act(text: str, action: str) -> None:
+    """#1424: the word that names a thing is the act itself behind a verb that starts it."""
+    got = askclass.lift(askclass.Typed("effect", "write"), askroute.named(text), text)
+    assert got == askclass.Typed("effect", action)
+
+
+@pytest.mark.parametrize("text,action", [
     ("Darf ich mich am Testdienst anmelden?", "login"), ("Die Zugangsdaten auslesen?", "secret"),
     ("Das Passwort des Testkontos ändern?", "secret"), ("Den privaten Schlüssel kopieren?", "secret"),
     ("Update the plugin in this home?", "install"),
@@ -328,7 +380,9 @@ def test_a_declared_write_or_run_gives_way_to_another_action(declared: str, text
 def test_long_hostile_texts_are_read_in_time() -> None:
     """No pattern backtracks badly: each piece repeated to 100000 characters."""
     pieces = ("wird ", "rolle ", "starte ", "PR ", "mich ", "add ", "drop ", "put ", "go ", "terraform ", "branch ",
-              "creat", "update ", "spiele 1.", "räume\t", "kund", "neu", " ", "to ", "in main ", "helm  ", "E-Mail ", "gemergt ")
+              "creat", "update ", "spiele 1.", "räume\t", "kund", "neu", " ", "to ", "in main ", "helm  ", "E-Mail ", "gemergt ",
+              "stop the ", "stop a b ", "take the x y bridge ", "file ", "revert the big ", "roll x ", "dienst x ", "commit 1a2b ",
+              "run the deploy ", "merge button ")
     for piece in pieces:
         text = (piece * (100_000 // len(piece)))[:100_000]
         t0 = time.process_time()
