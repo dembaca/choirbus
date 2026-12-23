@@ -872,6 +872,18 @@ func TestHomeListNamesThePeople(t *testing.T) {
 
 // A member sees the homes she belongs to, read-only (#927): name, owner, the owner's anchor
 // (RT-6.54: whose crown a follow record names) and state, the owner's name beside it, and nothing of the record's other people; a person outside the home sees none.
+// carolsMemberRow checks a member row of carol's home: five fields, a direct member's, carol's
+// anchor as the owner's.
+func carolsMemberRow(t *testing.T, m map[string]any, anchor string) {
+	t.Helper()
+	if len(m) != 5 || m["direct"] != true {
+		t.Fatalf("a member row carries more or is no direct one: %v", m)
+	}
+	if m["owner"] != "sub-carol" || m["owner_anchor"] != anchor {
+		t.Fatalf("a member row has another owner or anchor: %v", m)
+	}
+}
+
 func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	e := setupHomes(t, Config{})
 	e.create(t, e.console("carol", false), "mine")
@@ -898,15 +910,14 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	}
 	states := map[string]string{}
 	for _, m := range got.Member {
-		// name, owner, the owner's anchor and state: nothing else. The anchor is the identity
+		// name, owner, the owner's anchor, state and that she is a direct member (no group gives
+		// it here, so no groups, ADR-043): nothing else. The anchor is the identity
 		// record's (here the one the setup wrote), what a follow record names (RT-6.54 step 1)
 		want, _, ok, err := e.store.Identity(ctx(t), "sub-carol")
 		if err != nil || !ok || want.Anchor == "" {
 			t.Fatalf("carol's identity: %+v %v %v", want, ok, err)
 		}
-		if len(m) != 4 || m["owner"] != "sub-carol" || m["owner_anchor"] != want.Anchor {
-			t.Fatalf("a member row carries more, another owner or another anchor: %v", m)
-		}
+		carolsMemberRow(t, m, want.Anchor)
 		states[m["name"].(string)], _ = m["state"].(string)
 	}
 	if states["mine"] != "active" || states["other"] != "halted" {

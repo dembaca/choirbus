@@ -17,7 +17,8 @@ import "./AgentList.css"
 export const EMPTY = "–"
 
 export const BY_LABEL: Record<GroupBy, string> = {
-  home: "Home", repo: "Repo", owner: "Owner", status: "Status", none: "None",
+  home: "Home", repo: "Repo", owner: "Owner", status: "Status", version: "Version",
+  none: "None",
 }
 const BY_NOUN: Partial<Record<GroupBy, [string, string]>> = {
   home: ["home", "homes"], repo: ["repo", "repos"], owner: ["owner", "owners"],
@@ -323,6 +324,11 @@ export function StateBar({ states, total }: { states: Record<string, number>; to
   )
 }
 
+/** "older than v0.131.0" on a version group behind the console's pinned release (#1409). */
+function OlderNote({ than }: { than?: string }) {
+  return than ? <span className="chip">older than {than}</span> : null
+}
+
 function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, onOpenAgent }: {
   item: Shown
   by: GroupBy
@@ -350,6 +356,7 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
             {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
           </span>
           <span className="group__name mono" title={g.label}>{g.label}</span>
+          <OlderNote than={g.olderThan} />
           <StateBar states={g.states} total={g.total} />
           <span className="group__facts muted">{g.reachable} of {g.total} reachable</span>
           {g.working > 0 && <span className="group__facts muted">{g.working} working</span>}

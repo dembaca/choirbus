@@ -442,7 +442,7 @@ export function httpApi(base: string): ConsoleApi {
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
       const body = await res.json() as Partial<JoinPending>
-      return { entries: body.entries ?? [], sign_in: body.sign_in ?? null }
+      return { entries: body.entries ?? [], sign_in: body.sign_in ?? null, agent_logins: body.agent_logins ?? null }
     },
     async homesAct(body: HomeAct): Promise<void> {
       const path = "/v1/homes/act"

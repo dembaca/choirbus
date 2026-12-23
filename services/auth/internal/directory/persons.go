@@ -38,10 +38,17 @@ func (p Persons) Anchor(ctx context.Context, sub string) (string, bool, error) {
 // record that cannot be read opens nothing and is logged by its key; a read
 // of the bucket that fails is an error, no partial list.
 func (p Persons) Visible(ctx context.Context, sub string) ([]string, error) {
+	return p.VisibleOf(ctx, Who{Sub: sub})
+}
+
+// VisibleOf is Visible for who as the token presents them: the homes its group claim gives count
+// as memberships (ADR-043 point 5, RT-6.61).
+func (p Persons) VisibleOf(ctx context.Context, who Who) ([]string, error) {
+	sub := who.Sub
 	if err := checkKey(sub); err != nil {
 		return nil, err
 	}
-	out, err := p.Readable(ctx, sub)
+	out, err := p.ReadableOf(ctx, who)
 	if err != nil {
 		return nil, err
 	}
@@ -64,16 +71,32 @@ func (p Persons) Visible(ctx context.Context, sub string) ([]string, error) {
 // the person: a goal record carries a home's whole plan and work, and an agent's word on
 // whom it obeys is no membership. Fails closed like Visible.
 func (p Persons) Readable(ctx context.Context, sub string) ([]string, error) {
-	if err := checkKey(sub); err != nil {
+	return p.ReadableOf(ctx, Who{Sub: sub})
+}
+
+// ReadableOf is Readable for who as the token presents them: a home its group claim gives is a
+// membership (ADR-043 point 5, RT-6.61).
+func (p Persons) ReadableOf(ctx context.Context, who Who) ([]string, error) {
+	return p.homesOf(ctx, who, func(c Channel) bool { return c.Public || slices.Contains(c.Members, who.Sub) })
+}
+
+// homesOf lists, sorted, the open homes that in says who belongs to, or that one of the token's
+// groups gives (ADR-043 point 5). A read that fails is an error, no partial list.
+func (p Persons) homesOf(ctx context.Context, who Who, in func(Channel) bool) ([]string, error) {
+	if err := checkKey(who.Sub); err != nil {
 		return nil, err
 	}
 	all, err := p.Store.ListChannels(ctx)
 	if err != nil {
 		return nil, err
 	}
+	via, err := p.Store.groupHomes(ctx, all, who)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, c := range all {
-		if checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil && (c.Public || slices.Contains(c.Members, sub)) {
+		if openHome(c) && (in(c) || via[c.Name] != nil) {
 			out = append(out, c.Name)
 		}
 	}
@@ -173,21 +196,19 @@ type SphereAgent struct {
 // agents, which the callout's path never meets: it writes the anchor (enrolPerson) before it reads
 // the sphere. Fails closed: a read that fails is an error, no partial sphere.
 func (p Persons) Sphere(ctx context.Context, sub string) (Sphere, error) {
-	if err := checkKey(sub); err != nil {
-		return Sphere{}, err
-	}
-	all, err := p.Store.ListChannels(ctx)
+	return p.SphereOf(ctx, Who{Sub: sub})
+}
+
+// SphereOf is Sphere for who as the token presents them: a home its group claim gives is in the
+// sphere as a membership is, and nothing more (ADR-043 points 1 and 8, RT-6.61): no trust, no
+// answer right of its own.
+func (p Persons) SphereOf(ctx context.Context, who Who) (Sphere, error) {
+	sub := who.Sub
+	homes, err := p.homesOf(ctx, who, func(c Channel) bool { return c.Owner == sub || slices.Contains(c.Members, sub) })
 	if err != nil {
 		return Sphere{}, err
 	}
-	var sp Sphere
-	for _, c := range all {
-		if checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil && (c.Owner == sub || slices.Contains(c.Members, sub)) {
-			sp.Homes = append(sp.Homes, c.Name)
-		}
-	}
-	slices.Sort(sp.Homes)
-	sp.Homes = slices.Compact(sp.Homes)
+	sp := Sphere{Homes: homes}
 	if len(sp.Homes) > SphereHomesMax {
 		sp.Homes, sp.Cut = sp.Homes[:SphereHomesMax], true
 	}
@@ -281,4 +302,9 @@ func (p Persons) trust(ctx context.Context, sub string, read func(context.Contex
 		log.Warn("trust records that cannot be read open nothing", "keys", unreadable)
 	}
 	return got, nil
+}
+
+// openHome: a well-formed channel that is neither halted nor retired.
+func openHome(c Channel) bool {
+	return checkChannel(c.Name) == nil && c.Halt == nil && c.Retired == nil
 }

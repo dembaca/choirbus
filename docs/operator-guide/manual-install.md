@@ -5,7 +5,7 @@ The [Helm chart](../operator-guide.md#install-with-the-chart) is the supported w
 This appendix is for a NATS server of your own beside the chart, and for an installation that
 runs the services without it. It also describes what the chart renders. Keycloak, Mattermost,
 the keys, the directory and a person's access are the same either way: the
-[operator guide](../operator-guide.md) has them.
+[setup guide](../operator-guide.md) has them.
 
 Start the parts in this order: NATS, Keycloak, the login service, the bridge, the console. Each
 service runs as exactly one instance, reads only its environment, and takes every secret as a
@@ -189,13 +189,13 @@ The unattended metrics page is extra: the metrics user, `CB_CONSOLE_METRICS_LIST
 
 ## A host without a console
 
-Without a console, a person's host takes ten values by hand, out of band:
+Without a console, a person's host takes these values by hand, out of band:
 
 | Setting | Value in the example |
 |---|---|
 | `CB_AGENT_LOBBY` | `agents`, equal to `CB_AUTH_LOBBY` |
 | `CB_AGENT_HOMES` | their home, `payments-dev` (per project) |
-| `CB_NATS_HOMES` | every channel of their session, `payments-dev,agents` |
+| `CB_NATS_HOMES` | only on a host before 0.132.0: every channel of their session, `payments-dev,agents` |
 | `CB_NATS_URL` | `tls://nats.example.test:4222` |
 | `CB_LOGIN_ISSUER` | `https://auth.example.test/realms/example` |
 | `CB_LOGIN_CLIENT_ID` | `agent-bus` |
