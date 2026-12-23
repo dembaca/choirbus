@@ -105,6 +105,9 @@ var renamed = map[string][]string{
 	// New with the orphan check (ADR-023 point 5): no old spelling.
 	"CB_AUTH_REALM_CLIENT_ID":   nil,
 	"CB_AUTH_REALM_SECRET_FILE": nil,
+	// New with a home's Keycloak groups (ADR-043 point 3, 0.132.0): no old spelling.
+	"CB_AUTH_HOME_GROUPS_FILE":  nil,
+	"CB_AUTH_HOME_GROUP_PARENT": nil,
 	"CB_AUTHD_DIR_API":          {"AUTHD_DIR_API"},
 	"CB_AUTHD_DIR_CA_FILE":      {"AUTHD_DIR_CA_FILE"},
 	// The stats channel the STATS import reads (RT-6.45): the MCP server's

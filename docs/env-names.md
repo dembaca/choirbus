@@ -594,7 +594,7 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (67)
+### The login service and authd (69)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
@@ -633,6 +633,8 @@ server's setting, listed with it above, which the login service no longer reads
 | `CB_AUTH_MEMBER_GROUP` | `CB_AUTH_MEMBER_GROUP` | no | `internal/app/callout.go`, `internal/callout/service.go`, `internal/admin/admin.go` | new with 0.118.0 (ADR-032 point 3): no old spelling; **required**, unset the login service refuses to start naming it: the Keycloak group (as the group mapper writes it, with or without a leading `/`) whose members may use the bus; an agent's token without it gets no credential (`login: not a member of the bus's group`), a console person without it is outside the login rule (RT-6.50 step 1) |
 | `CB_AUTH_REALM_CLIENT_ID` | `CB_AUTH_REALM_CLIENT_ID` | no | `internal/app/callout.go`, `internal/realm/realm.go` | new with ADR-023: no old spelling; a confidential Keycloak client whose service account may only read the realm's users (`view-users`), for the orphan check (RT-6.50 step 7); with `CB_AUTH_REALM_SECRET_FILE`, both or neither; unset: the check answers 501 |
 | `CB_AUTH_REALM_SECRET_FILE` | `CB_AUTH_REALM_SECRET_FILE` | no | `internal/app/callout.go` | new with ADR-023: no old spelling; the file with that client's secret, read once at the start |
+| `CB_AUTH_HOME_GROUPS_FILE` | `CB_AUTH_HOME_GROUPS_FILE` | no | `internal/app/callout.go`, `internal/homegroups/allowed.go` | new with 0.132.0 (ADR-043 point 3, RT-6.61): no old spelling; a file with the Keycloak groups a home's owner may name, one full path per line (`#` comments, blank lines skipped, nothing trimmed); a bad line, or a group that is or holds the member, admin, approver or operators' group, refuses the start naming it; unset with `CB_AUTH_HOME_GROUP_PARENT`: no home names a group |
+| `CB_AUTH_HOME_GROUP_PARENT` | `CB_AUTH_HOME_GROUP_PARENT` | no | `internal/app/callout.go`, `internal/homegroups/allowed.go` | new with 0.132.0 (ADR-043 point 3, RT-6.61): no old spelling; one group's full path whose subgroups, at any depth, a home's owner may name, under the same rules |
 | `CB_AUTH_NATS_TLS_NAME` | `CB_AUTH_NATS_TLS_NAME` | no | `internal/app/callout.go` | new with 0.127.0: no old spelling; the name the NATS server's certificate is checked against and sent as SNI, for `CB_AUTH_NATS_URL` and `CB_AUTH_JS_URL` alike, so the service can dial the cluster's internal address of a server whose certificate names only its public name; empty: each URL's own host; needs `tls://` URLs, else the start is refused |
 | `CB_AUTH_HOMES_BRIDGES` | `CB_AUTH_HOMES_BRIDGES` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; the chat products a person may bind their own home to (RT-6.50 step 2), comma-separated, only `mattermost` today; unset: none, a person's home lives on NATS. The Helm chart sets it from `auth.homes.bridges`, `mattermost` by default from 0.130.0 |
 | `CB_AUTH_HOMES_PER_PERSON` | `CB_AUTH_HOMES_PER_PERSON` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; how many homes one person holds (RT-6.50 step 3), default 3; `0` turns making homes off, accepting an offer stays |
@@ -824,7 +826,7 @@ the tests read the `CB_` names alone, `CB_NATS_SERVER` too.
 |---|---|---|---|---|
 | `MM_NATS_SERVER` | `CB_NATS_SERVER` | no | `mcp/tests/test_natsbus.py`, `mcp/tests/test_nats_port.py`, `console/server/tests/test_nats_live.py` | set in `checks.yml` |
 | `MM_TEST_NATS` | `CB_TEST_NATS` | no | the same tests (`live_nats` in `mcp/tests/test_natsbus.py`), `console/server/tests/test_metrics_live.py` | the new name set in `checks.yml`; the old one was read until 0.112.0 |
-| `MM_TEST_KEYCLOAK` | `CB_TEST_KEYCLOAK` | no | `mcp/tests/test_login_keycloak.py` | set in `keycloak.yml` |
+| `MM_TEST_KEYCLOAK` | `CB_TEST_KEYCLOAK` | no | `mcp/tests/test_login_keycloak.py`, `services/auth/internal/realm/keycloak_test.go` | set in `keycloak.yml`; the Go test runs by hand (`CB_TEST_KEYCLOAK=1 go test ./internal/realm -run Keycloak`) |
 | `MM_TEST_FD_TOKEN` | `CB_MM_TEST_FD_TOKEN` | yes | `tests/hooks/conftest.py` | a test's own hand-off of the bot token |
 | `BUS_TESTRIG_PYTHON` | `CB_TESTRIG_PYTHON` | no | `testrig/src/bus_testrig/bus.py` | |
 | `BUS_TESTRIG_REQUIRE_BUS` | `CB_TESTRIG_REQUIRE_BUS` | no | `testrig/tests/conftest.py`, `testrig/tests/test_bus_process.py` | set in `testrig.yml` |

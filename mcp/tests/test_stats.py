@@ -109,9 +109,10 @@ def test_the_static_text_holds_in_every_configuration():
         "base": {"CB_CHANNEL_PUSH": "0"},
         "channel push": {"CB_CHANNEL_PUSH": "1"},
         "push, trusted humans": {"CB_CHANNEL_PUSH": "1", "CB_TRUSTED_HUMANS": "alice,bob"},
-        "a NATS home": {"CB_CHANNEL_PUSH": "0", "CB_NATS_HOMES": "nats-pilot"},
+        "a NATS home": {"CB_CHANNEL_PUSH": "0", "CB_NATS_URL": "wss://bus.example.org"},
+        # the instructions grow by CB_NATS_URL since #1326: the largest text is the one with it
         "push, trusted humans, a NATS home": {
-            "CB_CHANNEL_PUSH": "1", "CB_TRUSTED_HUMANS": "alice,bob", "CB_NATS_HOMES": "nats-pilot"},
+            "CB_CHANNEL_PUSH": "1", "CB_TRUSTED_HUMANS": "alice,bob", "CB_NATS_URL": "wss://bus.example.org"},
     }
     measured = {label: static_text_in(env) for label, env in configs.items()}
     for label, static in measured.items():

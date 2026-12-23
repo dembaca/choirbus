@@ -38,6 +38,9 @@ type fakes struct {
 	counts    map[string]int  // anchor -> how many accounts are bound (default: 1 with an owner, else 0)
 	pending   map[string]bool // anchor -> its binding may still come
 	people    []string
+	unread    bool           // the answers say groups_unread
+	answers   []PeopleAnswer // the next answers of People, then people and unread
+	asked     int            // how often People was asked
 
 	owners   map[string]string
 	bound    map[string]string // uid -> the anchor its account is bound to (as oidc, auth data = uid)
@@ -159,7 +162,17 @@ func (l fLogin) ReportPeople(_ context.Context, home, id string, rep PeopleRepor
 	l.f.ev("people")
 	return l.f.peopleErr
 }
-func (l fLogin) People(context.Context, string) ([]string, error) { return l.f.people, nil }
+func (l fLogin) People(context.Context, string) (PeopleAnswer, error) {
+	l.f.mu.Lock()
+	defer l.f.mu.Unlock()
+	l.f.asked++
+	if len(l.f.answers) > 0 {
+		a := l.f.answers[0]
+		l.f.answers = l.f.answers[1:]
+		return a, nil
+	}
+	return PeopleAnswer{Anchors: l.f.people, GroupsUnread: l.f.unread}, nil
+}
 
 type fAccounts struct{ f *fakes }
 
