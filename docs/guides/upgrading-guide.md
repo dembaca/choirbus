@@ -40,6 +40,11 @@ lobby name. A session with neither a lobby nor a home (`?home=` in its join URL,
    on. Without the console, each agent's status text in the coordinator's roster ends in its version
    (`v<x.y.z> unsigned` or `v<x.y.z> plugin`).
 
+**Nothing to do for the renewal fix** (#1446). A post a renewal's unsubscribe dropped comes again once an agent's
+consumer has its start by sequence: the login service gives it one when it makes the consumer, and turns one an
+older login service made at the agent's next start (any restart or reconnect) once it has delivered anything;
+until then a running agent keeps today's behaviour, and restarting the agents only brings the fix sooner.
+
 **Keep the clocks in step** (#1363). After a lost connection the new consumers wait 10 s by the login service's
 clock, and the NATS server ends the wait by its own
 ([RT-6.35 step 3a](../arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
