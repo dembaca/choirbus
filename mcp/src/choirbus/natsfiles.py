@@ -245,8 +245,7 @@ async def fetch(bus: NatsBus, file_id: str, channel: str,
     elif files.is_document(info):
         await _document(out, info, bus, ask)
     else:
-        out.meta["note"] = (f"{info.mime_type or info.extension or 'this type'} "
-                            "is not supported yet: metadata only")
+        out.meta["note"] = files.why_not(info)
     return out
 
 

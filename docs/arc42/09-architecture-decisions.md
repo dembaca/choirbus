@@ -8729,7 +8729,9 @@ to pass one to the model.
    on time, memory, pages and output, without the session's environment or its streams.
 3. **The whole PDF goes to a harness only once it is tried there:** Claude Code today. The trial with
    OpenCode is open: it gets the text until someone has made it.
-4. **The content decides the type,** never the name; the result says what was left out.
+4. **The content decides the type,** never the name; the result says what was left out. Office files
+   are read by an extractor of our own on the standard library, `.docx`, `.xlsx` and `.pptx` only;
+   macro-enabled and old binary files are named, not read.
 5. **A document is data, whoever sent it** (RT-6.16), said in the result's text beside it.
 
 **Alternatives:**
@@ -8739,6 +8741,8 @@ to pass one to the model.
   crash leaves people's files behind.
 - **A converter for everything (markitdown):** 226 MB of dependencies for the formats at hand; pypdf is
   2 MB, pure Python, and needs nothing beside `cryptography`, which is there already.
+- **python-docx, openpyxl and python-pptx:** three dependencies with lxml that load a file whole,
+  without limits on what it unpacks to, for text that needs a few hundred lines.
 - **Reading in the server's process, in a thread:** a thread cannot be stopped, has no memory limit
   of its own, and holds the interpreter while it parses.
 - **The text beside the whole PDF for Claude Code, or an argument to choose:** the text would cost up

@@ -19,6 +19,7 @@ import asyncio
 import base64
 import contextlib
 import html
+import io
 import json
 import os
 import re
@@ -29,6 +30,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -458,9 +460,29 @@ def small_pdf(text: str) -> bytes:
                   % (table, len(out)))
 
 
+def small_docx(text: str) -> bytes:
+    """A Word file of one paragraph."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override '
+                   'PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+                   'wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("_rels/.rels",
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship '
+                   'Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+                   'Target="word/document.xml"/></Relationships>')
+        z.writestr("word/document.xml",
+                   '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r>'
+                   f"<w:t>{text}</w:t></w:r></w:p></w:body></w:document>")
+    return out.getvalue()
+
+
 async def documents_row(h: Agent, row: str, ch: str, tok: str) -> None:
     """RT-6.23 step 5: a document's text, read on the agent's host from the bytes the bridge serves."""
-    for name, mime, content in (("smoke.pdf", "application/pdf", small_pdf("row 4 pdf")),):
+    word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    for name, mime, content in (("smoke.pdf", "application/pdf", small_pdf("row 4 pdf")),
+                                ("smoke.docx", word, small_docx("row 4 docx"))):
         fid = upload(ch, tok, name, mime, content)
         mm("POST", "/posts", {"channel_id": ch, "message": f"row 4 {name}", "file_ids": [fid]}, token=tok)
         served = await h.call("get_file", file_id=fid)

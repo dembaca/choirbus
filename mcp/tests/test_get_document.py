@@ -157,7 +157,7 @@ async def test_every_other_harness_gets_the_text(monkeypatch, client):
 
 async def test_what_only_calls_itself_a_pdf_is_never_handed_on(monkeypatch):
     (text,) = await _get(monkeypatch, "claude-code", b"MZ\x00\x00")
-    assert json.loads(text)["note"] == "not read: its bytes are no PDF; metadata only"
+    assert json.loads(text)["note"] == "not read: its bytes are neither a PDF nor an Office file; metadata only"
 
 
 async def test_a_trusted_humans_document_is_data_too(monkeypatch):
@@ -192,12 +192,13 @@ def test_the_limits_are_the_bridges():
     assert encoded < natsfiles.DOCUMENT_TOTAL <= encoded * 1.2 and requests.FILE_TOTAL < encoded
 
 
-def test_what_the_host_asks_for_the_bridge_serves():
+def test_both_sides_name_the_same_types():
     go = (BRIDGE / "documents.go").read_text()
     block = go[go.index("documentExt = "):]
-    served = set(re.findall(r'"([a-z./+-]+)":', block))
-    assert files.DOCUMENT_EXT <= served and "application/pdf" in served
-    assert files.is_document(FileInfo(id=FILE_ID, extension="pdf"))
+    assert set(re.findall(r'"([a-z]+)":\s+true', block)) == files.DOCUMENT_EXT
+    office = {files.OOXML_MIME + kind for kind in re.findall(r'ooxmlMime \+ "([a-z.]+)":', block)}
+    assert {"application/pdf"} | office == files.DOCUMENT_MIME
+    assert files.is_document(FileInfo(id=FILE_ID, extension="pptx"))
     assert files.is_document(FileInfo(id=FILE_ID, mime_type="application/pdf; x=1"))
 
 

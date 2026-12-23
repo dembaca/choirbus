@@ -79,7 +79,7 @@ async def test_an_encrypted_pdf_opens_with_an_empty_password_only(algorithm):
 
 
 async def test_the_content_decides_not_the_name():
-    assert await documents.read(b"MZ\x00\x00") == {"refused": "its bytes are no PDF"}
+    assert await documents.read(b"MZ\x00\x00") == {"refused": "its bytes are neither a PDF nor an Office file"}
 
 
 async def test_the_text_is_one_every_client_takes():

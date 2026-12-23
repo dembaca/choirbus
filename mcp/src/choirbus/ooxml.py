@@ -1,0 +1,277 @@
+"""The parts of an Office file and their running text (RT-6.23 step 5), with the standard library
+alone. Runs in the reader's own process only (`doctext`).
+
+The file is a zip of XML parts and comes from anyone. So: the entries are counted before the zip's
+list is built, the bytes while they are unpacked, never as a header says; nothing is written to disk
+and a name in the archive is only looked up in its list; an XML part with a DTD is refused, so there
+is no entity to expand or load; no macro and no formula runs, no link is followed."""
+
+from __future__ import annotations
+
+import io
+import posixpath
+import struct
+import zipfile
+from collections.abc import Callable
+from xml.parsers import expat
+
+from .docout import Out, Refused
+
+ENTRIES_MAX = 5_000
+DIRECTORY_MAX = 2 * 1024 * 1024  # the bytes of the zip's own list
+PART_MAX = 64 * 1024 * 1024  # unpacked bytes really read: one part,
+TOTAL_MAX = 128 * 1024 * 1024  # and all parts together
+DEPTH_MAX = 256  # nested XML elements
+
+Attrs = dict[str, str]
+
+
+# --- XML -------------------------------------------------------------------------------------
+
+
+class Xml:
+    """What a part's elements are told to, by their local names; this one ignores them."""
+
+    def start(self, tag: str, attrs: Attrs) -> None: ...
+
+    def end(self, tag: str) -> None: ...
+
+    def text(self, data: str) -> None: ...
+
+
+def _attrs(raw: Attrs) -> Attrs:
+    """Attributes by their local names, a relationship's as `r:<name>`."""
+    out = {}
+    for name, value in raw.items():
+        space, _, local = name.rpartition("}")
+        out[("r:" if "relationships" in space else "") + local] = value
+    return out
+
+
+def parse(data: bytes, to: Xml) -> None:
+    """Tell one XML part to `to`. A DTD is refused as it begins, before any entity is declared."""
+    parser = expat.ParserCreate(namespace_separator="}")
+    parser.buffer_text = True
+    depth = 0
+
+    def dtd(*_: object) -> None:
+        raise Refused("its XML has a DTD")
+
+    def start(tag: str, raw: Attrs) -> None:
+        nonlocal depth
+        depth += 1
+        if depth > DEPTH_MAX:
+            raise Refused("its XML is nested too deep")
+        to.start(tag.rpartition("}")[2], _attrs(raw))
+
+    def end(tag: str) -> None:
+        nonlocal depth
+        depth -= 1
+        to.end(tag.rpartition("}")[2])
+
+    parser.StartDoctypeDeclHandler = dtd
+    parser.StartElementHandler, parser.EndElementHandler = start, end
+    parser.CharacterDataHandler = to.text
+    parser.Parse(data, True)
+
+
+class Each(Xml):
+    """Calls back at each element's start: enough for the parts that only list things."""
+
+    def __init__(self, see: Callable[[str, Attrs], None]) -> None:
+        self._see = see
+
+    def start(self, tag: str, attrs: Attrs) -> None:
+        self._see(tag, attrs)
+
+
+# --- the zip ---------------------------------------------------------------------------------
+
+
+def _check_directory(data: bytes) -> None:
+    """The size of the zip's list, from its end record: `ZipFile` builds the whole list at once."""
+    at = data.rfind(b"PK\x05\x06", max(0, len(data) - 65_557))
+    if at < 0 or len(data) < at + 22:
+        raise Refused("a broken zip")
+    entries, size = struct.unpack("<HL", data[at + 10:at + 16])
+    # A second, 64-bit end record would overrule these numbers; no file of 8 MB needs one.
+    second = data[max(0, at - 20):at].startswith(b"PK\x06\x07")
+    if any((entries > ENTRIES_MAX, size > DIRECTORY_MAX, second)):
+        raise Refused("a zip with too many entries")
+
+
+def _key(name: str) -> str:
+    """A part's name as it is looked up: the case does not count, and some writers use `\\`."""
+    return name.replace("\\", "/").lower()
+
+
+class Package:
+    """The parts of an Office file."""
+
+    def __init__(self, data: bytes) -> None:
+        _check_directory(data)
+        self._zip = zipfile.ZipFile(io.BytesIO(data))
+        self._parts = {_key(i.filename): i for i in self._zip.infolist()}
+        self._unpacked = 0
+
+    def __contains__(self, name: str) -> bool:
+        return _key(name) in self._parts
+
+    def read(self, name: str) -> bytes:
+        """One part, unpacked in steps and counted, whatever its header says."""
+        part = self._parts.get(_key(name))
+        if part is None:
+            raise Refused("an Office file with a part missing")
+        # only these two unpack in bounded steps, and the format allows no other
+        if part.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise Refused("a zip with a compression no Office file has")
+        out = bytearray()
+        with self._zip.open(part) as f:
+            while chunk := f.read(65_536):
+                out += chunk
+                self._unpacked += len(chunk)
+                if len(out) > PART_MAX or self._unpacked > TOTAL_MAX:
+                    raise Refused("it unpacks to too much")
+        return bytes(out)
+
+    def rels(self, part: str) -> dict[str, tuple[str, str]]:
+        """The parts this one names, by id: (type, name in the zip). External ones are left out."""
+        folder, base = posixpath.split(part)
+        name = f"{folder}/_rels/{base}.rels".lstrip("/")
+        out: dict[str, tuple[str, str]] = {}
+
+        def see(tag: str, attrs: Attrs) -> None:
+            if tag == "Relationship" and attrs.get("TargetMode") != "External":
+                target = posixpath.normpath(posixpath.join("/", folder, attrs.get("Target", "")))
+                out[attrs.get("Id", "")] = (attrs.get("Type", "").rsplit("/", 1)[-1], target.lstrip("/"))
+
+        if name in self:
+            parse(self.read(name), Each(see))
+        return out
+
+    def named(self, part: str, *kinds: str) -> list[tuple[str, str]]:
+        """The parts of these types this one names and the zip has, each once."""
+        return [x for x in dict.fromkeys(self.rels(part).values()) if x[0] in kinds and x[1] in self]
+
+    def main(self) -> str:
+        for _, target in self.named("", "officeDocument"):
+            return target
+        raise Refused("no Word, Excel or PowerPoint file")
+
+    def main_type(self) -> str:
+        """The main part's content type, lower case: what the file is."""
+        main = _key(self.main())
+        by_name: Attrs = {}
+        by_extension: Attrs = {}
+
+        def see(tag: str, attrs: Attrs) -> None:
+            kind = attrs.get("ContentType", "").lower()
+            if tag == "Override":
+                by_name[attrs.get("PartName", "").lower().lstrip("/")] = kind
+            elif tag == "Default":
+                by_extension[attrs.get("Extension", "").lower()] = kind
+
+        parse(self.read("[Content_Types].xml"), Each(see))
+        return by_name.get(main) or by_extension.get(main.rpartition(".")[2], "")
+
+
+# --- running text: Word's and PowerPoint's share the elements' names -------------------------------
+
+_SKIP = {"Fallback", "del", "moveFrom", "pPr", "rPr"}  # a copy, what is deleted, formatting
+_LEFT_OUT = {"blip": "images", "imagedata": "images", "chart": "charts", "relIds": "diagrams",
+             "OLEObject": "embedded objects", "oleObj": "embedded objects"}
+_SIGNS = {"tab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
+
+
+class Flow(Xml):
+    """Writes paragraphs and tables as lines. Each paragraph has its own buffer, so one inside
+    another (a text box anchored in it) becomes a line of its own."""
+
+    def __init__(self, out: Out) -> None:
+        self._out = out
+        self._skip = 0
+        self._on = False
+        self._mark = ""  # what the next paragraph begins with
+        self._paragraphs: list[list[str]] = []
+        self._cells: list[list[str]] = []
+        self._rows: list[list[str]] = []
+
+    def start(self, tag: str, attrs: Attrs) -> None:
+        if self._skip or tag in _SKIP:
+            self._skip += 1
+            return
+        if tag in _LEFT_OUT:
+            self._out.miss(_LEFT_OUT[tag])
+        self._add(_SIGNS.get(tag, ""))
+        if tag in self._STARTS:
+            self._STARTS[tag](self, attrs)
+
+    def end(self, tag: str) -> None:
+        if self._skip:
+            self._skip -= 1
+        elif tag in self._ENDS:
+            self._ENDS[tag](self)
+
+    def text(self, data: str) -> None:
+        if self._on and not self._skip:
+            self._add(data)
+
+    def _add(self, text: str) -> None:
+        if text and self._paragraphs:
+            self._paragraphs[-1].append(text)
+
+    def _emit(self, text: str) -> None:
+        if self._cells:
+            self._cells[-1].append(text)
+        elif text.strip():
+            self._out.line(text.strip("\n"))
+
+    def _paragraph(self, _: Attrs) -> None:
+        self._paragraphs.append([self._mark])
+        self._mark = ""
+
+    def _paragraph_end(self) -> None:
+        self._emit("".join(self._paragraphs.pop()))
+
+    def _run(self, _: Attrs) -> None:
+        self._on = True
+
+    def _run_end(self) -> None:
+        self._on = False
+
+    def _comment(self, attrs: Attrs) -> None:  # PowerPoint's <text>: a paragraph and its run in one
+        self._paragraph(attrs)
+        self._run(attrs)
+
+    def _comment_end(self) -> None:
+        self._run_end()
+        self._paragraph_end()
+
+    def _row(self, _: Attrs) -> None:
+        self._rows.append([])
+
+    def _row_end(self) -> None:
+        self._emit("| " + " | ".join(self._rows.pop()) + " |")
+
+    def _cell(self, _: Attrs) -> None:
+        self._cells.append([])
+
+    def _cell_end(self) -> None:
+        text = " / ".join(x for x in self._cells.pop() if x.strip())
+        if self._rows:
+            self._rows[-1].append(text.replace("\n", " "))
+
+    def _reference(self, attrs: Attrs) -> None:
+        self._add(f"[note {attrs.get('id', '')}]")
+
+    def _note(self, attrs: Attrs) -> None:
+        if attrs.get("type", "normal") == "normal":  # the others are the lines between text and notes
+            self._mark = f"[note {attrs.get('id', '')}] "
+
+    def _author(self, attrs: Attrs) -> None:
+        self._mark = f"{attrs.get('author', '')}: "
+
+    _STARTS = {"p": _paragraph, "t": _run, "text": _comment, "tr": _row, "tc": _cell,
+               "footnoteReference": _reference, "endnoteReference": _reference,
+               "footnote": _note, "endnote": _note, "comment": _author}
+    _ENDS = {"p": _paragraph_end, "t": _run_end, "text": _comment_end, "tr": _row_end, "tc": _cell_end}

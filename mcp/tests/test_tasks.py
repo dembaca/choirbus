@@ -803,7 +803,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1265 (0.131.0): UNSIGNED_HINT, the instructions and SKILL.md: not again where the bridge's link already stands (RT-6.11 step 11).
 # ADR-040 (0.131.0): the tool `join`'s docstring and commands/join.md (call it when the hook offers the dialog).
 # #1313 (0.131.0): commands/me.md, roster.md and status.md point to jq, /choirbus:join and /mcp, no script.
-_MODEL_TEXT_SHA256 = "b79e7a1ed909379cb8f6313e0a37d2556c88450431a8887df91efe87f252d98f"
+# #1345 (0.132.0): get_file's docstring names the PDF, whole or as text, and the Office files.
+_MODEL_TEXT_SHA256 = "ed02cd875e67274d87649d0c30b7d9946655f737c75166f2d24eb061b4b07f58"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

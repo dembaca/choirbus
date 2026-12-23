@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, Sequence
 
-from . import documents
+from . import docout, documents
 from .model import Refused
 
 if TYPE_CHECKING:
@@ -42,8 +42,14 @@ _TEXT_EXT = {"txt", "md", "markdown", "csv", "tsv", "json", "jsonl", "ndjson", "
              "rs", "java", "kt", "rb", "php", "c", "h", "cpp", "sql", "diff", "patch", "properties"}
 # A document by its extension or declared type; the bridge serves the same ones (documents.go).
 # This only says what to ask for: its reader judges the content.
-DOCUMENT_EXT = {"pdf"}
-DOCUMENT_MIME = {"application/pdf"}
+DOCUMENT_EXT = {"pdf", "docx", "dotx", "xlsx", "xltx", "pptx", "potx", "ppsx"}
+OOXML_MIME = "application/vnd.openxmlformats-officedocument."
+DOCUMENT_MIME = {"application/pdf"} | {OOXML_MIME + kind for kind in (
+    "wordprocessingml.document", "wordprocessingml.template", "spreadsheetml.sheet", "spreadsheetml.template",
+    "presentationml.presentation", "presentationml.template", "presentationml.slideshow")}
+_NOT_READ = {**dict.fromkeys(("doc", "dot", "xls", "xlt", "ppt", "pot", "pps"), docout.OLD_BINARY),
+             **dict.fromkeys(("docm", "dotm", "xlsm", "xltm", "pptm", "potm", "ppsm"), docout.MACROS),
+             "xlsb": docout.XLSB}
 
 
 def hint(f: FileInfo) -> dict[str, Any]:
@@ -75,6 +81,13 @@ def _mime(f: FileInfo) -> str:
 def is_document(f: FileInfo) -> bool:
     """Whether the file calls itself one whose content a document's request serves (RT-6.23 step 5)."""
     return f.extension in DOCUMENT_EXT or _mime(f) in DOCUMENT_MIME
+
+
+def why_not(f: FileInfo) -> str:
+    """The note for a file whose content is not asked for (RT-6.23 step 6)."""
+    if why := _NOT_READ.get(f.extension):
+        return f"not read: {why}; metadata only"
+    return f"{f.mime_type or f.extension or 'this type'} is not supported yet: metadata only"
 
 
 def kind(f: FileInfo) -> str:

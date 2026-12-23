@@ -58,7 +58,8 @@ def _reader(data: bytes) -> Reader:
     if data.startswith(b"%PDF-"):
         from . import pdftext
         return pdftext.read
-    raise Refused("its bytes are no PDF")
+    from . import office
+    return office.read
 
 
 def answer(data: bytes) -> dict[str, str]:
@@ -77,7 +78,7 @@ def answer(data: bytes) -> dict[str, str]:
         return {"refused": TOO_LARGE}
     except Exception as exc:  # noqa: BLE001 - a broken file breaks its parser in any way
         return {"refused": f"broken or not a valid file ({type(exc).__name__})"}
-    return {"text": out.text, "note": "; ".join(out.notes)}
+    return {"text": out.text, "note": out.summary}
 
 
 def main() -> None:
