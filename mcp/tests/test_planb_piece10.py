@@ -222,17 +222,18 @@ async def test_on_a_pinned_host_a_line_that_fails_leaves_the_prompt_open(
     assert _verdicts(world) == [] and server._relay.get("abcde") is not None
 
 
-@pytest.mark.parametrize("anchor,answer,reason", [
-    ("kim.x", NO, "not the responsible human"),
-    (natsbus.UNBOUND, NO, "not the responsible human"),
-    ("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no abcde", mm_root="q" * 26), "not under the prompt"),
-    ("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde", mm_root="q" * 26), "not under the prompt"),
+@pytest.mark.parametrize("case", [
+    ("kim.x", "no abcde", None, "not the responsible human"),
+    (natsbus.UNBOUND, "no abcde", None, "not the responsible human"),
+    ("dembaca", "no abcde", "q" * 26, "not under the prompt"),
+    ("dembaca", "yes abcde", "q" * 26, "not under the prompt"),
 ])
 async def test_on_a_pinned_host_a_refusal_keeps_the_checks_of_who_and_where(
-        world: World, monkeypatch: pytest.MonkeyPatch, anchor: str, answer: PersonMessage, reason: str) -> None:
+        world: World, monkeypatch: pytest.MonkeyPatch, case: tuple[str, str, str | None, str]) -> None:
+    anchor, text, root, reason = case
     _pin(monkeypatch)
     await _prompted(world)
-    await server._permission_answer(anchor, answer)
+    await server._permission_answer(anchor, PersonMessage("post", ANSWER, "x", text=text, mm_root=root))
     assert _verdicts(world) == [] and world.ops("note") == [] and server._relay.get("abcde") is not None
     assert ("verdict refused", "abcde", reason) in world.notes
 
