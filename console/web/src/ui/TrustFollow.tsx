@@ -328,6 +328,14 @@ function MemberRow({ m, owner, stated, follow, now, open, onToggle, onAddAgent, 
   )
 }
 
+/** "Leave it": keeps that the notice was put away for the home's new owner; what changed, by home. */
+function leftFollow(anchor: string, m: MemberHome, was: SavedFollow | undefined): Record<string, SavedFollow> {
+  if (was === undefined || m.owner_anchor === undefined) return {}
+  const s = { ...was, left: m.owner_anchor }
+  saveFollow(anchor, m.name, s)
+  return { [m.name]: s }
+}
+
 /** The notice that a followed home has another owner now: follow the new one, or leave it. */
 function EndedNotice({ home, owner, onFollow, onLeave }: { home: string; owner: string; onFollow: () => void; onLeave: () => void }) {
   return (
@@ -356,11 +364,8 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
     liveParts(m, approvals)?.edit(name)
   }
   const leave = (m: MemberHome): void => {
-    const was = saved[m.name]
-    if (was === undefined || m.owner_anchor === undefined) return
-    const s = { ...was, left: m.owner_anchor }
-    saveFollow(anchor, m.name, s)
-    setSaved((all) => ({ ...all, [m.name]: s }))
+    const s = leftFollow(anchor, m, saved[m.name])
+    setSaved((all) => ({ ...all, ...s }))
   }
   return (
     <section className="homes-card" aria-label="Homes of other people">
