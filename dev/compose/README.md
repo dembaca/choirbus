@@ -217,10 +217,11 @@ settings or state), its device login answered as alice; it runs without a Matter
 | 20 | no lobby name assumed (#1326): without `CB_AGENT_LOBBY` the session has its home, a `lobby_note`, no warning, and a post to `~agents` is refused; with it, and a leftover `CB_NATS_HOMES`, a post reaches the lobby and the variable is named in one log line; with neither home nor lobby it says "the session has no home" | pass |
 | 21 | the answer right for the first agent in a new home (#1349, RT-6.43 step 14), on the quick start profile only (otherwise not run): carol (a member), then alice (an operator), makes a home, logs in at the console, joins an agent there; its ask is answered in that same session, without a new login, and the agent gets the answer. The home is retired after | pass |
 
-Run on 2026-12-23, rows 18 to 21 and 1 to 16, on the quick start stack of a trial merge of `dev` at `a5c2eca20`
-with #1331 (`16ee9bb0`), #1308 (`d0bd95de`), #1320 (`e11d2f48`) and #1358 (`09b76761`): all passed, rows 5
-(the emergency brake) and 6 not run.
-Counter-check the same day on plain `dev` at `a5c2eca20`: rows 18 to 21 each fail (row 21 at the answer, 403 `no_right`).
+Run on 2026-12-23, rows 10 and 18 to 21 (81 checks) and then rows 1 to 9 and 11 to 16 (173 checks), on a fresh
+quick start stack of this branch at `40a4f79ac` (`dev` at `f44cddd8a` merged in): none failed, 2 not run (row 5's
+negative checks and row 6), no known failure; `forgeries_refused` 92 of 92. Row 17 was not run in this round.
+Counter-check the same day on plain `dev` at `a5c2eca20`, before the four features were merged: rows 18 to 21
+each fail (row 21 at the answer, 403 `no_right`).
 
 Run on 2026-12-10, against `feat/745-console-sets` at `80d39000` (#745 on `release/0.115.0`) with row 16, on a
 fresh stack with `./seed.sh --quickstart`: 215 checks passed, none failed, 2 not run (row 5's negative checks and
