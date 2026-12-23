@@ -1,0 +1,61 @@
+/* The permission prompts (RT-6.43 step 15): the call and the description whole and wrapped, in no box that
+   scrolls or folds, the buttons below the last line. */
+.prompts { margin-bottom: 12px; }
+.prompts__item { padding: 12px 14px; min-width: 0; }
+.prompts__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; overflow-wrap: anywhere; }
+.prompts__tool { font-family: var(--mono); }
+.prompts__age { margin-left: auto; }
+
+.prompts__text {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-variant-ligatures: none;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+.prompts__note { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.prompts__description { margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: var(--radius); }
+.prompts__description h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.prompts__description .prompts__text { margin-top: 6px; border: 0; padding: 0; background: none; }
+
+/* text in the order of its characters, whatever their script (Drawn.tsx) */
+.drawn { direction: ltr; unicode-bidi: isolate-override; }
+/* a character shown by its number: filled, so that the same letters typed look different */
+.drawn__code, .drawn__spaces {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: var(--danger);
+  color: var(--surface);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  word-break: normal;
+}
+.drawn__far { background: var(--ask-bg); color: var(--ask-text); border-bottom: 2px solid var(--ask-fill); }
+
+.prompts__answer { margin-top: 8px; }
+.prompts__answer p { margin: 4px 0; }
+.prompts__far { color: var(--ask-text); }
+.prompts__refused { color: var(--danger); }
+.prompts__buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.prompts__buttons button {
+  min-width: 112px;
+  padding: 8px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-weight: 600;
+  cursor: pointer;
+}
+.prompts__buttons .prompts__allow { border-color: var(--btn); background: var(--btn); color: var(--on-btn); }
+.prompts__buttons button:disabled { opacity: .55; cursor: not-allowed; }
+.prompts__buttons button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.prompts__said:empty { display: none; }

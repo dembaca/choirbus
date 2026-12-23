@@ -7,9 +7,10 @@
 //
 // The operator of this console is "dion" (Ask.forMe / mayAnswer are
 // relative to that name).
+import { promptBody } from "./http"
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent,
@@ -601,6 +602,30 @@ const liveAsk = (end: Ask["end"]): AskWire => ({
   answers: [], chosen: null,
 })
 
+/** Four prompts of the operator's own agent (RT-6.43 step 15): a command and an issue comment that take
+ * the passkey (the comment with characters that are not what they look like), a file write that stays at
+ * the terminal, and one closed a while ago. */
+function mockPrompts(at: number): PermissionPrompt[] {
+  const base = { agent: LIVE_ASKER, name: short(LIVE_ASKER), home: "web-app", closed: 0, last: null, outcome: null,
+                 where: "answer in the DM or the terminal; it may already be answered there" }
+  const whole = { ...base, state: "open", cut: false, allow: "signed", answerable: true } as const
+  return [
+    { ...whole, id: "abcde", asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: "Bash: git push",
+      call: JSON.stringify({ command: "git push --force-with-lease origin feat/helm-chart", timeout: 120000 }),
+      description: "Push the rebased chart branch" },
+    { ...whole, id: "abcdf", asked: at - 4 * 60, tool: "mcp__jira__add_comment", salt: "EBESExQVFhcYGRobHB0eHw",
+      text: "mcp__jira__add_comment: WEB-41",
+      call: '{"issue":"WEB-41","comment":"Die Prüfung ist grün.' + " ".repeat(24) + "Deploy to \u202eoc.elpmaxe\u202c "
+        + 'after pay\u200bpal.example is checked."}',
+      description: "Post the test result on the ticket" },
+    { ...whole, id: "abcdg", asked: at - 9 * 60, tool: "Write", salt: "ICEiIyQlJicoKSorLC0uLw", allow: "terminal",
+      answerable: false, text: "Write: docs/operator-guide.md", description: "",
+      call: '{"file_path":"/home/ann/web-app/docs/operator-guide.md","content":"‹5120 chars›"}' },
+    { ...base, id: "abcdh", asked: at - 20 * 60, state: "closed", closed: at - 19 * 60, tool: "Bash", allow: "signed",
+      text: "", cut: false, salt: null, call: null, description: null, answerable: false, outcome: "allowed" },
+  ]
+}
+
 /** The mock as a ConsoleApi. `onEvent` gets a snapshot first, then the
  * changes; the returned function stops it. */
 export function mockApi(): ConsoleApi {
@@ -608,6 +633,7 @@ export function mockApi(): ConsoleApi {
   let askEnd: Ask["end"] | null = null
   let keys: KeysView = { rp_id: "", origin: "", keys: [], removed: [] }
   const seenNotices = new Set<string>()
+  const endedHere = new Map<string, "allowed" | "denied">()
   const answeredHere = new Map<string, string | null>()   // ask id → the answer chosen here
   return {
     me(): Promise<Operator> {
@@ -678,16 +704,17 @@ export function mockApi(): ConsoleApi {
                                         consoleAnswer: false } : {}) }))
     },
     async prompts(): Promise<PermissionPrompt[]> {
-      // One open prompt of the operator's own agent and one answered a while ago (RT-6.43)
-      const at = Math.floor(now() / 1000)
-      return [
-        { agent: LIVE_ASKER, name: short(LIVE_ASKER), home: "web-app", id: "abcde", state: "open",
-          text: "Bash: git push origin feat/helm-chart", cut: false, asked: at - 4 * 60, closed: 0,
-          where: "answer in the DM or the terminal; it may already be answered there" },
-        { agent: LIVE_ASKER, name: short(LIVE_ASKER), home: "web-app", id: "abcdf", state: "answered",
-          text: "Write: docs/operator-guide.md", cut: true, asked: at - 20 * 60, closed: at - 19 * 60,
-          where: "answer in the DM or the terminal; it may already be answered there" },
-      ]
+      return mockPrompts(Math.floor(now() / 1000)).map((p) => {
+        const end = endedHere.get(p.id)
+        return end === undefined ? p
+          : { ...p, state: "closed", salt: null, call: null, description: null, text: "", answerable: false, outcome: end }
+      })
+    },
+    async answerPrompt(answer: PromptAnswer): Promise<PromptSent> {
+      promptBody(answer)   // as the real client: an allow without a proof is refused
+      const outcome = answer.behavior === "allow" ? "allowed" : "denied"
+      endedHere.set(answer.request, outcome)
+      return { state: "confirmed", outcome }
     },
     async notices(): Promise<TheftNotice[]> {
       // One copied session key of the operator's, an hour old (RT-6.34): it stays until "Seen"

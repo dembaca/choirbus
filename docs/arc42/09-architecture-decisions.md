@@ -3711,7 +3711,7 @@ prompt (the owner's post in the same thread). How that is done, below, the owner
 Built of it: the checks of points 1 and 13 for file content and credentials, which the DM uses (0.132.0, #1393,
 `permission.file_content`, `credential_path`, `credential_call`); and, used by nothing yet, the shared vectors, the digest
 (point 2) and the object (point 3) at the host and in the page's code, and the host's check (point 8,
-`approvals.verify_verdict`), and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the rest is not built.
+`approvals.verify_verdict`), the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`), and the console's page (points 10 to 12, the page's side); the rest is not built.
 Two marks name what came after the owner's acceptance, and neither loosens anything: *Settled* is the coordinator's word
 ([below](#settled-before-building-the-signed-permission-verdict)), *Contract* closes a gap found while the vectors were written and holds with them. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)

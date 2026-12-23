@@ -655,7 +655,7 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 
 10. **Class `host` (0.125.0, ADR-021 point 1, #1108).** Every permission prompt is an ask of the class `host`: the server's floor puts it there, whatever the prompt says. On a host that pins keys an unsigned yes approves nothing (`permission_approves`, RT-6.52). A refusal needs no signature (ADR-022 point 2; since 0.132.0, #1382, before it was dropped too): a `no <id>` or 👎 sends `deny` and closes the prompt as in step 4, after every other check of step 7 (`permission_refuses`: the very person the prompt went to, under that prompt, an open id, within 24 h, a trusted anchor, which there is a pinned one). The DM says so instead of inviting a yes (`permission.prompt`), and an unsigned yes that passes those checks gets a line under the prompt (op `note` with `close` false): it does not count, allow it at the terminal or deny it by sending `no <id>` as a new message (the bridge carries each post once, so a `yes` edited into a no is not read). The prompt stays open. The line comes once per prompt (`Pending.told`, set before the request, so two answers close together send one); where the bridge refused it or did not answer, a later yes tries again. Whether the host pins is judged when the prompt goes out and again when the answer comes: a prompt asked before the host pinned takes no unsigned yes after it, and one asked while it pinned takes none after the pin is gone (`Pending.pinned`, in memory as the prompt itself, since 0.132.0, #1397; the line then says that the host pinned keys when it sent the prompt). A no counts in both cases. The prompt record (step 9) shows such a prompt as `answered` from that yes on, since the bridge carried an answer. A signed verdict over the bus for a `host` ask is the passkey's gesture of RT-6.56, which the prompt record does not carry yet, so there the answer comes at the terminal.
 
-    *Planned (#1380), of which only the host's check of a signed verdict exists (`approvals.verify_verdict`), and nothing calls it yet:* the console shows a prompt of up to 4 KiB in full, the agent's owner allows it there with a fresh passkey gesture when the call leaves nothing out (file content is answered at the terminal), and the DM links to it ([the signed permission verdict, the amendment of 2026-12-23 to ADR-022](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)). The bodies are settled as shared vectors (`tests/vectors/permission-prompt.json`). Until then this step describes what happens.
+    *Planned (#1380), of which the host's check of a signed verdict exists (`approvals.verify_verdict`, nothing calls it yet) and the console's page ([RT-6.43 step 15](#643-the-operator-watches-the-flock-in-the-console)):* the console shows a prompt of up to 4 KiB in full, the agent's owner allows it there with a fresh passkey gesture when the call leaves nothing out (file content is answered at the terminal), and the DM links to it ([the signed permission verdict, the amendment of 2026-12-23 to ADR-022](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)). The bodies are settled as shared vectors (`tests/vectors/permission-prompt.json`). Until then this step describes what happens.
 
 ### Error Handling
 
@@ -2374,12 +2374,21 @@ The rule that an operator reads the guest channels of agents that trust them onl
     and it was stored at most 30 minutes ago, and only when the asking agent's fresh attestation names this
     login's anchor as its owner. The text is plain text: line breaks kept, every other control or direction
     character as a visible mark. The page shows each prompt under the asks with the chip "for you", the agent,
-    the home, its age and "answer in the DM or the terminal; it may already be answered there"; the Asks number
-    in the top bar counts the open ones. **Nothing is answered here**: no route, no publish right and no
-    button; a verdict is still the DM's or the terminal's (RT-6.13). *Planned, not built (#1380):* the whole text up to
-    4 KiB, and an answer with the passkey where the call leaves nothing out; file content stays at the terminal ([the signed permission verdict, the amendment of 2026-12-23 to
-    ADR-022](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)). The route to the page and its states:
-    [the table in ADR-015](09-architecture-decisions.md#the-consoles-route-for-a-permission-prompts-answer).
+    the home, its age and its state; the Asks number in the top bar counts the open ones.
+    **The page (0.132.0, #1380)** draws a prompt whose row carries the whole text as
+    [point 11 of the signed permission verdict](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)
+    says: the tool, agent and home, the call, the fixed note under it, then the description under the page's
+    own heading, both whole and wrapped, in the order of their characters. Every control, format, direction,
+    invisible or combining character and every unusual space is a box with its number, a run of more than 8
+    spaces one with its count; characters outside ASCII are marked and counted. "Allow" and "Deny" stand
+    below only where the row is `open`, `answerable` and `signed` and the page can sign exactly what it draws;
+    otherwise the line says to answer at the terminal (or, for `plain`, in the DM or there). "Allow" takes a
+    fresh gesture of the person's passkey over the digest of the drawn strings and is never sent without it,
+    at any level of signed approvals; "Deny" is a click that names the prompt by `prompt_ref`. The DM's link
+    (`?view=asks&agent=…&prompt=…`) marks its row, or says that no open prompt with this id is there for this
+    person. **Planned, not built (#1380):** the server's side of it (the text on the list and the route of
+    [the table in ADR-015](09-architecture-decisions.md#the-consoles-route-for-a-permission-prompts-answer)); until then no row
+    is answerable and a verdict is the DM's or the terminal's (RT-6.13).
 
 ### Error Handling
 
