@@ -15,11 +15,11 @@
 // goes to the server's `/login` route (the mock never 401s), once per page
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
-  AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
+  AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
   GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent, KeysView, Operator,
 } from "./types"
-import { AnswerRefused, KeysRefused, TrustRefused } from "./types"
+import { PROMPT_OUTCOMES, AnswerRefused, KeysRefused, TrustRefused } from "./types"
 
 /** The wire contract: snake_case where the ADR spells it that way. Only
  * the fields the app maps itself are declared; everything else passes
@@ -117,6 +117,36 @@ interface WireThread {
   posts: Post[]
   /** The next page's cursor; null or absent on the last page. */
   next?: string | null
+}
+
+const textOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null)
+const wordOf = <T extends string>(v: unknown, words: readonly T[]): T | null => words.find((w) => w === v) ?? null
+
+/** A row of `/v1/prompts`. A key that is missing or has another type is null, and only a literal
+ * `true` is answerable: in doubt the terminal. */
+export function promptOf(row: Partial<PermissionPrompt>): PermissionPrompt {
+  return {
+    ...(row as PermissionPrompt),
+    tool: textOrNull(row.tool), allow: wordOf(row.allow, ["plain", "signed", "terminal"] as const),
+    salt: textOrNull(row.salt), call: textOrNull(row.call), description: textOrNull(row.description),
+    answerable: row.answerable === true, last: wordOf(row.last, ["refused"] as const),
+    outcome: wordOf(row.outcome, PROMPT_OUTCOMES),
+  }
+}
+
+/** The body of `/v1/prompts/answer`: exactly the route's keys. An allow without a proof is never
+ * built, at any level of signed approvals. */
+export function promptBody(a: PromptAnswer): Record<string, string> {
+  const head = { agent: a.agent, request: a.request, behavior: a.behavior }
+  if (a.behavior === "deny") return { ...head, prompt_ref: a.promptRef }
+  if (typeof a.proof !== "string" || a.proof === "") throw new Error("an allow needs a signature; nothing was sent")
+  return { ...head, proof: a.proof }
+}
+
+function promptSentOf(status: number, got: { state?: unknown; outcome?: unknown }): PromptSent {
+  if (status !== 200) return { state: "sent" }
+  if (got.state === "confirmed") return { state: "confirmed", outcome: wordOf(got.outcome, PROMPT_OUTCOMES) }
+  return got.state === "refused" ? { state: "refused" } : { state: "sent" }
 }
 
 /** A 503: the console is not ready yet — after a restart its readiness
@@ -354,7 +384,20 @@ export function httpApi(base: string): ConsoleApi {
       return rows.map(askOf)
     },
     async prompts(): Promise<PermissionPrompt[]> {
-      return (await json<{ prompts: PermissionPrompt[] }>(strip, "/v1/prompts")).prompts
+      return (await json<{ prompts: Partial<PermissionPrompt>[] }>(strip, "/v1/prompts")).prompts.map(promptOf)
+    },
+    async answerPrompt(answer: PromptAnswer): Promise<PromptSent> {
+      const path = "/v1/prompts/answer"
+      const body = promptBody(answer)   // throws for an allow without a proof: nothing is sent
+      const res = await call(`${strip}${path}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+      const got = await res.json().catch(() => ({})) as { state?: unknown; outcome?: unknown; login?: unknown }
+      if (res.status === 200 || res.status === 202) return promptSentOf(res.status, got)
+      const login = typeof got.login === "string" && got.login.startsWith("/login") ? got.login : null
+      throw new AnswerRefused(typeof got.state === "string" ? got.state : String(res.status), res.status, login)
     },
     async notices(): Promise<TheftNotice[]> {
       return await json<TheftNotice[]>(strip, "/v1/notices")

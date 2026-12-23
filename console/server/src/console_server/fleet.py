@@ -950,6 +950,15 @@ class Fleet:
         att = self._fresh_attestation(agent)
         return att is not None and bool(att.home) and att.home == home
 
+    def verdict_home(self, agent: str, anchor: str | None) -> str:
+        """The home a console verdict to `agent`'s permission prompt goes to (#1380): the one its
+        fresh attestation states, when that names `anchor` as its OWNER (a trusted person answers
+        no prompt); else ""."""
+        att = self._fresh_attestation(agent)
+        if att is None or agent not in self.own(anchor):
+            return ""
+        return att.home or ""
+
     def answer_target(self, anchor: str | None, ask_id: str
                       ) -> tuple[str, natsbus.OpenAsk] | None:
         """The ask a console answer names (RT-6.43 step 14): (the asking agent, its open ask)

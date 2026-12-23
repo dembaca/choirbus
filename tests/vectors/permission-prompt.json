@@ -4442,6 +4442,42 @@
     "publishes": null
    },
    {
+    "why": "a deny that names another prompt, on a cut one",
+    "given": {
+     "row": "cut: the second message is missing"
+    },
+    "body": "{\"agent\":\"agent-a\",\"request\":\"abcde\",\"behavior\":\"deny\",\"prompt_ref\":\"6d08338cf02cd9742501a90e46e84d1423651a31ae067d9cd26d7f51110da923\"}",
+    "status": 404,
+    "answer": {
+     "state": "unknown"
+    },
+    "publishes": null
+   },
+   {
+    "why": "a deny that names another prompt, on one without the text",
+    "given": {
+     "row": "without the text"
+    },
+    "body": "{\"agent\":\"agent-a\",\"request\":\"abcde\",\"behavior\":\"deny\",\"prompt_ref\":\"6d08338cf02cd9742501a90e46e84d1423651a31ae067d9cd26d7f51110da923\"}",
+    "status": 404,
+    "answer": {
+     "state": "unknown"
+    },
+    "publishes": null
+   },
+   {
+    "why": "a deny that names the cut prompt",
+    "given": {
+     "row": "cut: the second message is missing"
+    },
+    "body": "{\"agent\":\"agent-a\",\"request\":\"abcde\",\"behavior\":\"deny\",\"prompt_ref\":\"1e29d970061e37f1ee00e760e14b5a2516a0e127ab70cbb5bbb9a70b2b7d45d4\"}",
+    "status": 409,
+    "answer": {
+     "state": "not_offered"
+    },
+    "publishes": null
+   },
+   {
     "why": "the text is cut",
     "given": {
      "row": "cut: the second message is missing"
@@ -4582,8 +4618,7 @@
     "body": "{\"agent\":\"agent-a\",\"request\":\"abcde\",\"behavior\":\"allow\",\"proof\":\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpoWjJWdWRDSTZJbUZuWlc1MExXRWlMQ0ppWldoaGRtbHZjaUk2SW1Gc2JHOTNJaXdpWTJ4aGMzTWlPaUpvYjNOMElpd2laR2xuWlhOMElqb2lPVE5qTnpFeE1EazNNR00zTTJSa00yVTJNak5rT0RjeFpEVTFNR0U0T1RGbE1UUXhZbU5oTkRZeE5ERTFNREZoTjJFd05XRTBPR1JtTTJFeE9EQTNZaUlzSW1WNGNDSTZNVGd3TURBd01EWXdNQ3dpYUc5dFpTSTZJbkJ5YjJwbGEzUXRlQ0lzSW1saGRDSTZNVGd3TURBd01EQXdNQ3dpYTJWNUlqb2lXVE5LYkZwRE1XaGliVFIwWWtkR2QyUkhPWGNpTENKcmFXNWtJam9pYzJsbmJtVmtMWFpsY21ScFkzUWlMQ0p1YjI1alpTSTZJa1ZDUlZORmVGRldSbWhqV1VkU2IySklRakJsU0hjaUxDSnlaWEYxWlhOMElqb2lZV0pqWkdVaUxDSnphV2R1WlhJaU9pSmhibTR1YXlJc0luUnZiMndpT2lKQ1lYTm9JaXdpZGlJNk1YMCIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVVYWmljME5xV0RaaVVuTkpTMHRNWXpkTlgwaEZjemt0TFVoTU5FNWtVakJ3WDNSTU1GOW9iVXBUVFNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJUUN3aTJ4a2gzM0FFUzVMYi1Mei0wZ3pFeUQxSmlyYS15T09kWTRFdkEwUURnSWdZRExjTGJEMl90Z3hzNzBNVUg1b3lOUU5aejB2V3NoRGtTNXphQWZlekQ4In19LCJ2IjoxfQ\"}",
     "status": 403,
     "answer": {
-     "state": "no_right",
-     "login": "/login?fresh=1"
+     "state": "no_right"
     },
     "publishes": null
    },

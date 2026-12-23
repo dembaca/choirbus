@@ -207,7 +207,7 @@ func wholeNumber(v json.RawMessage) bool {
 		return true
 	}
 	n, err := strconv.ParseInt(string(v), 10, 64)
-	return intRE.Match(v) && err == nil && max(n, -n) < 1<<53
+	return intRE.Match(v) && err == nil && n > -(1<<53) && n < 1<<53
 }
 
 // request is a permission request as read: the keys of today, for a prompt with the new keys its

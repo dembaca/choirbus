@@ -8,7 +8,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from conftest import ROOT
+from hook_rig import ROOT
 
 LIB = ROOT / "cli" / "choirbus-lib.sh"
 

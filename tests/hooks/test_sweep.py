@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from conftest import ROOT
+from hook_rig import ROOT
 
 SWEEP = "cli/choirbus-sweep.sh"
 DEAD_PID = "999999"  # far above any pid in use on a test machine

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 
-from conftest import IN_PROJECT, ME
+from hook_rig import IN_PROJECT, ME
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"

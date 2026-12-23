@@ -3,11 +3,12 @@
 command whole, whatever it names.
 
 This is no shell. It takes every word the command could mean by a file: as written, without quotes and
-backslashes, with the variables this process knows put in and with all variables taken out, each alternative
-of `{a,b}`, the parts around `=`, `:`, `,` and `@`, and the files a wildcard finds now. Each is judged by
-permission.py's lists, by name and by where it leads on this host, a relative one from the workspace. A word
-too many costs a button. What it cannot see: a name put together by a variable set in the command, by a command
-inside the word (`.e$(true)nv`), a range (`.en{v..v}`), a script or an encoding, and a relative path after a `cd`.
+backslashes, with the variables this process knows put in, with all variables taken out, with the default of
+`${X:-…}` in its place, each alternative of `{a,b}` and of zsh's `(a|b)`, the parts around `=`, `:`, `,` and `@`,
+and the files a wildcard finds now. What only the shell will know, a variable, `$(…)` or a range `{a..z}` inside a
+word, may stand for anything there (`.e$(true)nv`). Each is judged by permission.py's lists, by name and by where it
+leads on this host, a relative one from the workspace. A word too many costs a button. What it cannot see: a file
+named by a variable, a command, a script or an encoding alone, and a relative path after a `cd`.
 
 It looks at the file system, so it can hang: only through `permission.in_time`, where an error is a yes too."""
 from __future__ import annotations
@@ -22,6 +23,7 @@ from . import permission, session_file
 
 WORDS_MAX = 64 * 1024  # characters of a command with its variables put in
 BRACES_MAX = 256       # words one `{a,b}` word may stand for
+WILD_MAX = 4096        # characters of a word with a wildcard: more is no path, and slow to read
 FILES_MAX = 1000       # files one wildcard may find
 
 _QUOTED = r"'[^']*'|\"(?:[^\"\\]|\\.)*\""
@@ -30,12 +32,18 @@ _QUOTES = re.compile(r"'([^']*)'|\"((?:[^\"\\]|\\.)*)\"|\\(.)", re.S)
 _IN_QUOTES = re.compile(rf"{_QUOTED}|\\.", re.S)
 _ENCODED = re.compile(r"\$'[^']*\\")          # $'\x2eenv': a name written as numbers
 _VARIABLE = re.compile(r"\$\{[^{}]*\}|\$\(\s*\)|``|\$\w+|\$[@*#?!-]")
-_BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")
+_BRACE = re.compile(r"\{([^{},]*,[^{}]*)\}")
 _JOINED = re.compile(r"\\\s")                 # a line that goes on: Claude Code folds the break to a blank
 _PARTS = re.compile(r"[;|&<>(){}=:,@`]+")     # what may stand right before or after a path
 _OPTION = re.compile(r"--?\w")
 _WILD = re.compile(r"[*?\[]")
-_CLASS = re.compile(r"\[[^\]]*\]")
+_CLASS = re.compile(r"\[[^\[\]]*\]")
+_DEFAULT = re.compile(r"\$\{\w+:?[-=+?]([^{}]*)\}")   # ${X:-.env}
+_COMMAND = re.compile(r"\$\([^()]*\)|`[^`]*`")
+_RANGE = re.compile(r"\{\w+\.\.\w+(?:\.\.\w+)?\}")
+_GROUP = re.compile(r"\(([^(){}\s|]*\|[^(){}\s]*)\)")  # zsh's (a|b)
+_ANY = "\ue000"                               # stands for what only the shell will know
+_NESTED_MAX = 8                              # `$(…)` in one another
 
 # A file for each listed name, and the listed folders: what a wildcard is held against.
 _SAMPLES = sorted({name.replace("*", stem) for name in permission.CREDENTIAL_NAMES for stem in ("", "x")}
@@ -48,17 +56,27 @@ def names_credentials(command: str) -> bool:
     words: set[tuple[str, bool]] = set()
     for text in _readings(command):
         words.update(_words(text), _bare_words(text))
+    if any(len(word) > WILD_MAX and _WILD.search(word) for word, _ in words):
+        raise ValueError("a wildcard too long to look for")
     paths = _parts(word for word, _ in words)
     return (any(map(_wildcard_names, paths)) or _any_file(paths)
             or any(map(_wildcard_finds, _parts(word for word, finds in words if finds))))
 
 
 def _readings(command: str) -> set[str]:
-    """The command as written, with the variables put in, and with all of them taken out."""
-    texts = {command, os.path.expandvars(command), _VARIABLE.sub("", command)}
+    """The command as written, with the variables put in, with all of them taken out, with the defaults it names,
+    and with _ANY for all that only the shell will know."""
+    texts = {command, os.path.expandvars(command), _VARIABLE.sub("", command), _DEFAULT.sub(r"\1", command),
+             _open(command)}
     if _ENCODED.search(command) or sum(map(len, texts)) > WORDS_MAX:
         raise ValueError("no command to judge by its words")
     return texts
+
+
+def _open(command: str) -> str:
+    for _ in range(_NESTED_MAX):
+        command = _COMMAND.sub(_ANY, command)
+    return _VARIABLE.sub(_ANY, _RANGE.sub(_ANY, command))
 
 
 def _words(text: str) -> Iterator[tuple[str, bool]]:
@@ -72,8 +90,10 @@ def _words(text: str) -> Iterator[tuple[str, bool]]:
 
 def _bare_words(text: str) -> list[tuple[str, bool]]:
     """The words as if there were no quotes: for quotes that do not pair up and a command inside them."""
-    both = f"{text} {_JOINED.sub('', text)}"
-    return [(word, False) for word in re.sub(r"[\"'\\]", "", both).split()]
+    both = re.sub(r"[\"'\\]", "", f"{text} {_JOINED.sub('', text)}")
+    groups = _GROUP.sub(lambda m: "{" + m[1].replace("|", ",") + "}", both)
+    groups = re.sub(r"[()]", "", groups)  # zsh's .en(v)
+    return [(one, False) for word in f"{both} {groups}".split() for one in _braces(word)]
 
 
 def _braces(word: str) -> list[str]:
@@ -103,11 +123,16 @@ def _parts(words: Iterable[str]) -> set[str]:
 
 def _wildcard_names(word: str) -> bool:
     """Whether a wildcard with a letter of its own could stand for a listed name (`.en*`, `*.pe?`)."""
-    return any(map(_named_by, filter(_WILD.search, word.casefold().split("/"))))
+    return any(map(_named_by, word.casefold().split("/")))
 
 
 def _named_by(part: str) -> bool:
-    return bool(re.search(r"\w", _CLASS.sub("", part)) and fnmatch.filter(_SAMPLES, part))
+    if _ANY in part:
+        own, part = r"[\w.]", part.replace(_ANY, "*")
+    else:
+        own = r"\w"
+    part = part.replace("[^", "[!")
+    return bool(_WILD.search(part) and re.search(own, _CLASS.sub("", part)) and fnmatch.filter(_SAMPLES, part))
 
 
 def _wildcard_finds(word: str) -> bool:
@@ -116,8 +141,16 @@ def _wildcard_finds(word: str) -> bool:
         return False
     if "**" in word or len([p for p in word.split("/") if _WILD.search(p)]) > 1:
         return True
-    found = glob.glob(os.path.join(session_file.project_dir(), os.path.expanduser(word)))
+    found = glob.glob(_from_here(word.replace("[^", "[!")))
     return len(found) > FILES_MAX or _any_file(found)
+
+
+def _from_here(word: str) -> str:
+    """The wildcard as a whole path; a `[` in the workspace's or the home's own path is none."""
+    if word.startswith("~"):
+        home, slash, rest = word.partition("/")
+        return glob.escape(os.path.expanduser(home)) + slash + rest
+    return os.path.join(glob.escape(str(session_file.project_dir())), word)
 
 
 def _any_file(paths: Iterable[str]) -> bool:
