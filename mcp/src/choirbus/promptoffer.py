@@ -296,7 +296,7 @@ def _of_the_rest(tool: str, description: object) -> list[str]:
     if not isinstance(description, str):
         return [*out, UNREADABLE]
     found = {MARKED: bool(_MARK.search(description)), UNREADABLE: not _utf8(description),
-             CREDENTIAL_TEXT: callsecrets.in_text(description)}
+             CREDENTIAL_TEXT: not _too_long("", description) and callsecrets.in_text(description)}
     return out + [reason for reason, holds in found.items() if holds]
 
 
@@ -317,7 +317,8 @@ def _credential(tool: str, args: dict[str, Any], call: str) -> Callable[[], bool
     """The check for `permission.in_time`: whether the call touches a file that usually holds credentials, or
     seems to hold one itself (point 13)."""
     def check() -> bool:
-        return (callsecrets.in_call(args, call) or permission.credential_call(tool, args)
+        plain = {k: callsecrets.without_pwd(v) if isinstance(v, str) else v for k, v in args.items()}
+        return (callsecrets.in_call(args, call) or permission.credential_call(tool, plain if tool == "Bash" else args)
                 or any(map(shellpaths.names_credentials, _commands(tool, list(_nodes(args))))))
     return check
 

@@ -347,10 +347,15 @@ def test_a_wildcard_in_a_workspace_with_brackets_in_its_path(tmp_path: Path, mon
 @pytest.mark.parametrize("command", [
     "curl -u admin:pw x", "curl -uadmin:pw x", "curl --user a:pw x", "http -a u:pw x", "mysql -phunter x", "mysql -u root -phunter",
     "sshpass -p hunter ssh h", "sshpass -phunter ssh h", "docker login -u a -p hunter r", "mkdir -p x; sshpass -p hunter ssh h",
-    "redis-cli -a hunter", "unzip -P hunter a.zip", "x --password hunter", "x --password=hunter", 'x --pass"word" hunter', "x --token abc",
+    "redis-cli -a hunter", "unzip -P hunter a.zip", "a:token=abc x", "x --a --password b", "x --password hunter", "x --password=hunter", 'x --pass"word" hunter', "x --token abc",
     "curl -H 'X-Api-Key: abc' x", "curl -H 'Authorization: token abc' x", "curl -b 'Cookie: a=b' x", "DB_PASS=abc run",
     "PGPASSWORD=abc psql", "AWS_SECRET_ACCESS_KEY=abc x", "curl 'https://x.example/?access_token=abc'",
-    "openssl enc -passin pass:abc", "psql postgres://u:p/w@h/x", "echo ghp_" + "a1" * 18])
+    "openssl enc -passin pass:abc", "psql postgres://u:p/w@h/x", "echo ghp_" + "a1" * 18,
+    "curl -su admin:pw x", "curl -kLsu a:pw x", "curl --proxy-user a:pw x", "curl -u :pw x", "curl \\\n -u \\\n a:pw x",
+    "SSHPASS=abc x", "mongosh -p hunter x", "x -phunter2", "x --dbpass abc", "OPENAI_KEY=abc x", "MYSQL_PWD=abc x", "docker login -phunter r", "sshpass -p 12345 x",
+    "psql -c \"ALTER USER a WITH PASSWORD 'x'\"", "mysql -e \"create user a identified by 'x'\"", "echo glpat-" + "a" * 20,
+    "echo AIza" + "a" * 35, "echo npm_" + "a" * 36, "echo sk_live_" + "a" * 24, "echo hvs." + "a" * 24, "echo pypi-" + "a" * 24,
+    "curl https://hooks.slack.com/services/T0/B0/x"])
 def test_a_command_that_holds_a_credential(command: str) -> None:
     assert reasons("Bash", {"command": command}) == ("credential",)
     assert make("Bash", {"command": command}).call is None
@@ -361,7 +366,10 @@ def test_a_command_that_holds_a_credential(command: str) -> None:
     "mkdir -p a/b && ls", "docker run -p 8080:80 x", "docker run -u 1000:1000 x", "git log -p a", "ssh -p 22 h", "ps -p 123",
     "pytest -q -p no:cacheprovider", "find . -path ./x -print", "cp -p a b", "npx -p typescript tsc", "grep -rn token src",
     "pytest -k password", "git commit -m 'fix(token): drop it'", "git show 8e563ee3c3291b0e6ae41a369e847b081d7aa749",
-    "npm i @a/b@1", "sort --key=2 f", "x --max-tokens 5", "git push git@github.com:a/b.git", "curl http://localhost:8080/x"])
+    "npm i @a/b@1", "sort --key=2 f", "x --max-tokens 5", "git push git@github.com:a/b.git", "curl http://localhost:8080/x",
+    "docker run -v $PWD:/w x", "docker run -v ${PWD}:/w x", "nc -l -p 8080", "docker run -p 127.0.0.1:8080:80 x",
+    "docker run -p 53:53/udp x", "git -C x log --oneline -p a", "git stash show -p x", "date -u +%H:%M", "bypass=1", "sort_key=x",
+    "docker run -u $(id -u):$(id -g) x"])
 def test_a_command_that_holds_none(command: str) -> None:
     assert reasons("Bash", {"command": command}) == ()
 
@@ -369,7 +377,8 @@ def test_a_command_that_holds_none(command: str) -> None:
 @pytest.mark.parametrize("args", [
     {"secret_key": "x"}, {"secretKey": "x"}, {"api key": "x"}, {"pin": 1234}, {"headers": {"Authorization": "token x"}},
     {"env": [{"name": "DB_PASSWORD", "value": "x"}]}, {"env": [{"key": "DB_PASS", "value": 5}]}, {"args": ["--password", "x"]}, {"args": ["-u", "root", "--password", "x"]}, {"access key": "x"},
-    {"headers": [["Authorization", "x"]]}, {"header": ["X-Api-Key", 5]}, {"credentials": {"user": "x"}}])
+    {"headers": [["Authorization", "x"]]}, {"header": ["X-Api-Key", 5]}, {"credentials": {"user": "x"}},
+    {"tokens": ["x"]}, {"api_keys": ["x"]}, {"auth": "x"}, {"type": "password", "text": "x"}, {"name": "Your password", "value": "x"}])
 def test_an_argument_that_holds_a_credential(args: Obj) -> None:
     got = make("mcp__x__y", args)
     assert (got.reasons, got.call) == (("credential",), None)
@@ -377,7 +386,7 @@ def test_an_argument_that_holds_a_credential(args: Obj) -> None:
 
 def test_an_argument_that_holds_none() -> None:
     for args in ({"max_tokens": 5}, {"token": None}, {"secret": True}, {"labels": ["token", "a", "b"]}, {"title": "Key: value"},
-                 {"name": "x", "value": "y"}, {"sha": "8e563ee3c3291b0e6ae41a369e847b081d7aa749"}):
+                 {"name": "x", "value": "y"}, {"issueKey": "AB-1"}, {"auth": True}, {"type": "text", "text": "password"}, {"sha": "8e563ee3c3291b0e6ae41a369e847b081d7aa749"}):
         assert reasons("mcp__x__y", args) == (), args
 
 

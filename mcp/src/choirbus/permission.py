@@ -100,7 +100,7 @@ PATH_LIKE = re.compile(r"~?/|\.\.?[\\/]|file:|[a-z]:[\\/]", re.I)
 # Any other tool's string longer than this, or spanning lines, shows as its size.
 SHORT_CHARS = 200
 # Claude Code relays a longer value as its start and end around this marker.
-ELIDED = re.compile(r"\s*⋯ (\d+) code points elided ⋯\s*")
+ELIDED = re.compile(r"⋯ (\d+) code points elided ⋯")
 # A key and, when it is a string, the start of its value and its closing quote, in a preview
 # that Claude Code cut so that it no longer parses.
 PAIR = re.compile(r'"((?:[^"\\]|\\.)*)"\s*:\s*(?:"((?:[^"\\]|\\.)*)("?))?')
@@ -194,9 +194,13 @@ def _fenced(text: str) -> str:
 
 
 def _chars(text: str) -> int:
-    """The length of the value Claude Code relayed, elided part included. Of a number of absurd length its
-    start is enough: `int` refuses one of more than 4300 digits."""
-    return len(ELIDED.sub("", text)) + sum(int(n[:15]) for n in ELIDED.findall(text))
+    """The length of the value Claude Code relayed, elided part included, the blanks around the marker not. Of a
+    number of absurd length its start is enough: `int` refuses one of more than 4300 digits."""
+    first, *rest = ELIDED.split(text)  # text, number, text, …
+    if not rest:
+        return len(text)
+    between = sum(len(part.strip()) for part in rest[1:-1:2])
+    return len(first.rstrip()) + between + len(rest[-1].lstrip()) + sum(int(n[:15]) for n in rest[::2])
 
 
 def _size(text: str) -> str:
@@ -268,16 +272,22 @@ def _is_number(value: Any) -> bool:
 def _is_path(node: _Node) -> bool:
     """A value under a key that names a path, or one that starts like a path under a key that
     names no content. An array's items are judged, not it."""
+    if isinstance(node.value, dict):
+        return _names_path(node.key) and not any(_may_be_path(n) for c in node.children() for n in _nodes(c))
+    return _may_be_path(node)
+
+
+def _may_be_path(node: _Node) -> bool:
+    """_is_path, but an object under a key that names a path always is one: it is, or it holds one. So a look
+    into an object never looks into the objects in it again: nested ones took twice as long with each level."""
     if _names_path(node.key):
-        return isinstance(node.value, str) or _path_in_doubt(node)
+        return isinstance(node.value, (str, dict)) or _path_number(node)
     return isinstance(node.value, str) and not node.content and bool(PATH_LIKE.match(node.value))
 
 
-def _path_in_doubt(node: _Node) -> bool:
-    """Under a key that names a path a number (but a count: `max_files`), or an object that names
-    no path of its own, may be one that cannot be read."""
-    if isinstance(node.value, dict):
-        return not any(_is_path(n) for c in node.children() for n in _nodes(c))
+def _path_number(node: _Node) -> bool:
+    """Under a key that names a path a number (but a count: `max_files`) may be one that cannot be read; so may
+    an object that names no path of its own (_is_path)."""
     return _is_number(node.value) and not _snake(node.key).endswith(PATH_LISTS)
 
 
@@ -486,7 +496,8 @@ def _read(text: str) -> _Call:
         args = None
     if isinstance(args, dict):
         return _Call(args, list(_nodes(_Node("", args))), [])
-    top, pairs = _Node("", text), PAIR.findall(text)
+    # Each escaped quote may start a search to the end; a longer text shows only as its size in any case.
+    top, pairs = _Node("", text), PAIR.findall(text) if len(text) <= PREVIEW_CHARS else []
     return _Call(None, [top, *(top.child(k, v) for k, v, _ in pairs)], pairs)
 
 

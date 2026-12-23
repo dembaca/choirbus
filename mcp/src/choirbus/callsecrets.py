@@ -16,43 +16,64 @@ from . import permission, secret_scan
 
 # A name in snake case (permission._snake) that names a secret. `max_tokens` and a bare `key` or `auth` name none.
 _SECRET = re.compile(
-    r"passw|passphrase|passcode|kennwort|geheim|secret|token$"
-    r"|(?:^|_)(?:pass|pwd|pw|pin|otp|psk|token|jwt|bearer|creds?|credentials?|authorization|cookies?"
-    r"|(?:api|access|private|auth|account|master|signing|encryption|shared|license)_?key)(?:_|$)")
+    r"passw|passphrase|passcode|kennwort|geheim|secret|token$|(?<!com)(?<!by)pass$"
+    r"|(?:^|_)(?:pass|pwd|pw|pin|otp|psk|token|jwt|bearer|creds?|credentials?|authorization|cookies?|apikey"
+    r"|(?:api|access|private|auth|account|master|signing|encryption|shared|license)_key)(?:_|$)")
+_SOME_KEY = re.compile(r"(?:^|_)([a-z0-9]+)_key$")  # OPENAI_KEY, but none of these:
+_PLAIN_KEYS = frozenset(
+    "issue project parent epic board space primary foreign unique sort partition cache row group object file s3 public "
+    "host index hot short idempotency dedup routing".split())
 # `NAME=value`, `Name: value`, `"name": "value"`; JSON's null, true and false are no value.
-_NAMED = re.compile(r"([\w.-]{1,64})[\"']?\s{0,8}[:=]\s{0,8}(?!(?:null|true|false)\b)[\"']?[^\s\"',;}\]]")
+_NAMED = re.compile(r"([\w.-]{1,64})[\"']?\s{0,8}[:=](?=\s{0,8}(?!(?:null|true|false)\b)[\"']?[^\s\"',;}\]])")
 # `--name value`, `-name value`.
-_OPTION = re.compile(r"(?<!\S)--?(\w[\w.-]{1,63})[ \t]{1,8}\S")
-# `-u user:password` of curl, `-a` of httpie; `-u 1000:1000` is a user's and a group's number.
-_USER = re.compile(r"(?<!\S)(?:-[ua]|--user|--auth)[ \t=]{0,8}(?!\d{1,10}:\d{1,10}(?!\S))[^\s:]{1,256}:\S")
-# `-p value` or `-pvalue`, but no port and no protocol's number.
-_DASH_P = re.compile(r"(?<!\S)-p(?:[ \t]{1,8}|(?=[^\s\"'}\]]{0,256}[^A-Za-z\s\"'}\]]))(?!\d{1,5}(?::\d{1,5}){1,2}(?!\S))\S")
-# Where `-p` right after the command has another meaning: taken out before `_DASH_P` looks.
-_OTHER_P = re.compile(r"(?<![\w-])(?:mkdir|cp|ssh|ps|pytest|git (?:log|show|diff|add)|npx|cargo \w{1,20})"
-                      r"(?:[ \t]{1,8}-[A-Za-z]{1,8}){0,4}[ \t]{1,8}-p(?=[ \t])")
-# Commands with an option of their own for it, whatever it looks like.
-_COMMANDS = re.compile(r"(?<![\w-])(?:(?:mysql\w{0,16}|mariadb|sshpass|7za?)\b[^;|&\n]{0,512}?\s-p\S"
-                       r"|redis-cli\b[^;|&\n]{0,512}?\s-a[ \t]{0,8}\S|(?:un)?zip\b[^;|&\n]{0,512}?\s-P[ \t]{0,8}\S)")
-_VALUES = frozenset({"value", "values", "val"})
+_OPTION = re.compile(r"(?<!\S)--?(\w[\w.-]{1,63})(?=[ \t]{1,8}\S)")
+# `-u user:password` of curl, also `-su`, `-a` of httpie; not a user's and a group's number, not date's `-u +%H:%M`.
+_USER = re.compile(r"(?<!\S)-(?:[A-Za-z]{0,8}[uU]|a|-(?:proxy-)?user|-auth)[ \t=]{0,8}(?!\+|\d{1,10}:\d{1,10}(?!\S))"
+                   r"[^\s:)]{0,256}:\S")
+# What `-p` takes beside a password: a port, a mapping of ports, a process.
+_PORTS = r"(?:[\d.]{1,15}:)?(?:\d{0,5}:)?\d{1,7}(?:-\d{1,5})?(?:/(?:tcp|udp))?(?![^\s\"'}\],;)])"
+# `-p value` or `-pvalue`.
+_DASH_P = re.compile(rf"(?<!\S)-p(?:[ \t]{{1,8}}|(?=[^\s\"'}}\]]{{0,256}}[^A-Za-z\s\"'}}\]]))(?!{_PORTS})\S")
+# Where `-p` has another meaning: taken out before `_DASH_P` looks.
+_OTHER_P = re.compile(r"(?<![\w-])(?:git\b[^;|&\n]{0,512}?|(?:mkdir|cp|ssh|ps|pytest|npx|cargo \w{1,20})"
+                      r"(?:[ \t]{1,8}-[A-Za-z]{1,8}){0,4})[ \t]{1,8}-p(?=[ \t])")
+# Commands with an option of their own for it, whatever it looks like, and SQL's words.
+_COMMANDS = re.compile(r"(?<![\w-])(?:(?:mysql\w{0,16}|mariadb|7za?)\b[^;|&\n]{0,512}?\s-p\S"
+                       r"|(?:sshpass|login)\b[^;|&\n]{0,512}?\s-p[ \t]{0,8}\S"
+                       r"|redis-cli\b[^;|&\n]{0,512}?\s-a[ \t]{0,8}\S|(?:un)?zip\b[^;|&\n]{0,512}?\s-P[ \t]{0,8}\S)"
+                       r"|(?i:\b(?:password|identified\s{1,8}by)\s{1,8}\\{0,2}['\"][^\s'\"])")
+# Tokens known by their start that secret_scan does not know, and Slack's webhooks.
+_SHAPES = re.compile(r"(?<![A-Za-z0-9])(?:glpat-[\w-]{10}|AIza[\w-]{20}|npm_[A-Za-z0-9]{20}|[sr]k_(?:live|test)_[A-Za-z0-9]{8}"
+                     r"|hvs\.[\w-]{10}|pypi-[\w-]{16})|hooks\.slack\.com/services/\w")
+_PWD = re.compile(r"\$\{?(?:OLD)?PWD\b\}?")  # the shell's folder, no password
+_VALUES = frozenset({"value", "values", "val", "text", "content", "data", "input"})
+
+
+def without_pwd(text: str) -> str:
+    """A text with `$PWD` as the folder it is: `pwd` names a password everywhere else."""
+    return _PWD.sub(".", text)
 
 
 def in_text(text: str) -> bool:
     """Whether a text seems to hold a credential; one with a line too long to judge does."""
+    text = without_pwd(text)
     if secret_scan.findings(text, file=True) != []:
         return True
-    return any(map(_in_words, {text, re.sub(r"[\"'\\]", "", text)}))
+    return any(map(_in_words, {text, re.sub(r"[\"'\\]", "", re.sub(r"\\\s+", " ", text))}))
 
 
 def _in_words(text: str) -> bool:
-    if any(p.search(text) for p in (_USER, _COMMANDS, secret_scan._USERINFO_SLASH, secret_scan._USERINFO_BARE)):
+    known = (_USER, _COMMANDS, _SHAPES, secret_scan._USERINFO_SLASH, secret_scan._USERINFO_BARE)
+    if any(p.search(text) for p in known) or _DASH_P.search(_OTHER_P.sub(" ", text)):
         return True
-    return bool(_DASH_P.search(_OTHER_P.sub(" ", text))) or any(
-        names_secret(m[1]) for pattern in (_NAMED, _OPTION) for m in pattern.finditer(text))
+    return any(names_secret(m[1]) for pattern in (_NAMED, _OPTION) for m in pattern.finditer(text))
 
 
 def names_secret(name: str) -> bool:
     """Whether what stands under this name would be a secret."""
-    return bool(_SECRET.search(permission._snake(name)))
+    snake = permission._snake(name)
+    some = _SOME_KEY.search(snake)
+    return bool(_SECRET.search(snake)) or (some is not None and some[1] not in _PLAIN_KEYS)
 
 
 def in_call(args: dict[str, Any], call: str) -> bool:
@@ -64,18 +85,30 @@ def in_call(args: dict[str, Any], call: str) -> bool:
 
 
 def _named_so(node: permission._Node) -> bool:
-    filled = isinstance(node.value, str) or permission._is_number(node.value)
-    return filled and (node.secret or names_secret(node.key))
+    """A string or a number under a key that names a secret; a string also under `auth` or the plural (`api_keys`)."""
+    if isinstance(node.value, str):
+        name = permission._snake(node.key)
+        return node.secret or name == "auth" or names_secret(name) or names_secret(name.removesuffix("s"))
+    return permission._is_number(node.value) and (node.secret or names_secret(node.key))
 
 
 def _paired(value: Any) -> bool:
-    if isinstance(value, dict):  # {"name": "DB_PASSWORD", "value": …}
-        return any(permission._snake(k) in _VALUES for k in value) and any(_names(value.values()))
-    if not isinstance(value, list):
-        return False
-    words = [v for v in value if isinstance(v, str)]  # ["--password", …], ["Authorization", …]
-    return in_text(" ".join(words)) or (len(value) == 2 and any(_names(value[:1])))
+    if isinstance(value, dict):
+        return _object_of_two(value)
+    return isinstance(value, list) and _array_of_two(value)
+
+
+def _object_of_two(value: dict[str, Any]) -> bool:
+    """`{"name": "DB_PASSWORD", "value": …}`, `{"type": "password", "text": …}`"""
+    beside = [v for k, v in value.items() if permission._snake(k) not in _VALUES]
+    return len(beside) < len(value) and any(_names(beside))
+
+
+def _array_of_two(value: list[Any]) -> bool:
+    """`["--password", …]`, also among more, and `["Authorization", …]`"""
+    words = " ".join(v for v in value if isinstance(v, str))
+    return in_text(words) or (len(value) == 2 and any(_names(value[:1])))
 
 
 def _names(values: Any) -> Iterator[bool]:
-    return (names_secret(v) for v in values if isinstance(v, str) and re.fullmatch(r"[\w.-]{1,64}", v))
+    return (names_secret(v) for v in values if isinstance(v, str) and len(v) <= 64)
