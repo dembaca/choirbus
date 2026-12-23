@@ -2,7 +2,7 @@
 
 The approval reaches the human two ways, never a channel. Only the agent's own
 human (the responsible human) can approve its login; anyone else's approval is
-refused and revoked (`login.Login._accept`), so the texts tell the human to
+refused (`login.Login._accept`), so the texts tell the human to
 approve only a login they just started themselves.
 
 Every text gives the plain verification link and the code together: the human
@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TextIO
 
 from . import asks
-from .login import span_text
+from .login import END_LOGINS, SIGN_OUT_FIRST, span_text
 
 if TYPE_CHECKING:
     from .login import DeviceGrant
@@ -46,7 +46,7 @@ log = logging.getLogger(__name__)
 
 STDERR_TEXT = (
     "choirbus: login approval for this agent: open {link}, log in as yourself and "
-    "type the code {code} shown here. Only the agent's own human can approve its login; anyone else's approval is refused and revoked. So approve only a login you "
+    "type the code {code} shown here. Only the agent's own human can approve its login; anyone else's approval is refused. So approve only a login you "
     "just started yourself: one started elsewhere would run in your name. Valid for {span}."
 )
 STDERR_REFUSED = ("choirbus: login refused: the person who approved is not the responsible "
@@ -99,18 +99,17 @@ class Shown:
 ASK_TITLE = "A login approval waits in your direct messages"
 NOTICE_SESSION = (
     "Login of your agent {agent}: its Keycloak session was used from two networks in turn, so the "
-    "bus refuses it now. If that was not you, end the session in Keycloak (account page, Sessions, "
-    "log out), then start a new login."
+    "bus refuses it now. If that was not you, end all your agents' logins: " + END_LOGINS + " "
+    + SIGN_OUT_FIRST
 )
 NOTICE_HOST_KEY = (
     "Login of your agent {agent}: its host key was used from two networks in turn, so a copy may be "
     "in use. The key is not refused (that would lock you out): rotate the host key: type "
     "`/choirbus:join rotate` in a session of the same console on that machine, in the same corral "
     "sandbox (or outside corral, as it ran); then restart that console's agents there "
-    "and end the Keycloak session (account page, Sessions): a copy of the token could otherwise "
-    "keep refreshing, since the rotate revokes nothing; that also ends the logins of your other agents "
-    "approved in that browser session, and each asks for a new approval. Rotate every other console's key on that machine as well: the store keeps the "
-    "old shared key for hosts before 0.131.0, which run on with it."
+    "and end all your agents' logins, since the rotate revokes nothing and a copy of the token could "
+    "otherwise keep refreshing: " + END_LOGINS + " Rotate every other console's key on that machine as "
+    "well: the store keeps the old shared key for hosts before 0.131.0, which run on with it."
 )
 
 

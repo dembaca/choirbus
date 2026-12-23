@@ -375,7 +375,7 @@ def state(tmp_path, monkeypatch):
 # What a person reads (RT-6.34 steps 4 and 5): only the agent's own human can approve; the
 # old "whoever approves becomes this agent's owner" was never what the code does.
 OWN_HUMAN_ONLY = ("Only the agent's own human can approve its login; anyone else's approval is "
-                  "refused and revoked. So approve only a login you just started yourself: one "
+                  "refused. So approve only a login you just started yourself: one "
                   "started elsewhere would run in your name.")
 # The owner's go of 2026-12-04: the plain link, and the person types the code shown at their own
 # machine; Keycloak opened with the complete link skips its code page (RISK-29).
@@ -521,8 +521,7 @@ def _discovery(**changes):
 @pytest.mark.parametrize("changes", [
     {"issuer": "https://evil.example.test/realms/bus"},
     {"token_endpoint": "https://evil.example.test/token"},
-    {"device_authorization_endpoint": "http://kc.example.test/device"},
-    {"revocation_endpoint": "https://evil.example.test/revoke"}])
+    {"device_authorization_endpoint": "http://kc.example.test/device"}])
 async def test_discovery_must_name_the_issuer_and_stay_on_its_host(changes):
     def handler(request):
         return httpx.Response(200, json=_discovery(**changes))
@@ -560,24 +559,15 @@ async def test_a_response_without_a_refresh_token_is_a_clear_error():
         await mk(transport=httpx.MockTransport(NoRefresh()), notifier=Note()).access_token()
 
 
-async def test_a_wrong_person_is_revoked_in_keycloak_and_dropped():
+async def test_a_wrong_person_is_dropped_not_revoked():
+    """#1317: a revocation ends the client in the approver's whole Keycloak session, their own
+    agents' logins of it too, so another person's token is only dropped: never stored, no call to
+    the revocation endpoint (the discovery document still names one)."""
     script, store = Script(user="mallory"), keystore.Ephemeral()
     with pytest.raises(login.WrongHuman):
         await mk(store, transport=httpx.MockTransport(script), notifier=Note()).access_token()
-    assert script.revoked == ["refresh-secret-1"]
+    assert script.revoked == []
     assert stored(store) is None and stored(store, "mallory") is None
-
-
-async def test_a_failing_revocation_does_not_hide_the_refusal(caplog):
-    class NoRevoke(Script):
-        def __call__(self, request):
-            if request.url.path.endswith("/revoke"):
-                return httpx.Response(503)
-            return super().__call__(request)
-
-    with caplog.at_level(logging.WARNING), pytest.raises(login.WrongHuman):
-        await mk(transport=httpx.MockTransport(NoRevoke(user="mallory")), notifier=Note()).access_token()
-    assert "not revoked" in caplog.text
 
 
 @pytest.mark.parametrize("links", [
@@ -961,7 +951,7 @@ async def test_after_the_machine_slept_the_tokens_own_expiry_counts():
     assert second != first and script.refreshed == ["refresh-secret-1"]
 
 
-async def test_any_failed_approval_cools_down_and_revokes_the_token_it_got():
+async def test_any_failed_approval_cools_down_and_drops_the_token_it_got_unrevoked():
     class NoRole(Script):
         def _tokens(self):
             self.n += 1
@@ -974,7 +964,7 @@ async def test_any_failed_approval_cools_down_and_revokes_the_token_it_got():
     lg = mk(store, transport=httpx.MockTransport(script), notifier=note, now=lambda: clock[0])
     with pytest.raises(login.LoginError, match="realm role"):
         await lg.access_token()
-    assert script.revoked == ["refresh-secret-1"] and stored(store) is None
+    assert script.revoked == [] and stored(store) is None  # #1317
     assert note.events == ["waiting", "settled:failed"]
     with pytest.raises(login.LoginError, match="a new one starts in"):
         await lg.access_token()
@@ -1301,7 +1291,7 @@ async def test_an_odd_time_in_the_token_is_a_login_error_and_nothing_is_stored(c
     lg = mk(store, transport=httpx.MockTransport(script), notifier=Note(), now=lambda: clock[0])
     with pytest.raises(login.LoginError, match=match):
         await lg.access_token()
-    assert stored(store) is None and script.revoked == ["refresh-secret-1"]
+    assert stored(store) is None and script.revoked == []
     with pytest.raises(login.LoginError, match="a new one starts in"):
         await lg.access_token()
     assert script.device_requests == 1
@@ -1320,7 +1310,7 @@ async def test_an_odd_time_on_a_refresh_is_a_login_error():
     lg = mk(store, transport=httpx.MockTransport(script), notifier=Note())
     with pytest.raises(login.LoginError, match="exp is not a usable time"):
         await lg.access_token()
-    assert script.revoked == ["refresh-secret-1"] and stored(store) == "refresh-secret-0"
+    assert script.revoked == [] and stored(store) == "refresh-secret-0"
 
 
 async def test_the_cooldown_names_the_error_that_set_it(tmp_path):
