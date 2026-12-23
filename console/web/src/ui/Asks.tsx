@@ -408,7 +408,7 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
             {ask.human ?? "no listed human"} · {ask.kind}
             {overNats(ask) && <> · <span title="asked over NATS; answer it here where its buttons show, else on its copy in Mattermost">over NATS</span></>}
           </span>
-          {waived && <span className="asks__waived"><span className="chip">{WAIVED_MARK}</span></span>}
+          <WaivedNote show={waived} />
         </span>
         <span className="asks__age num muted">{since(ask.at)}</span>
         <span className="asks__state">
@@ -590,6 +590,11 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
  * so its decision is shown as what it asked, never as what an answer would approve. */
 export function approvalHeading(expired: boolean): string {
   return expired ? "It asked for approval of:" : "This counts as your approval of:"
+}
+
+/** The note of an ask an approval without a signature is enough for (RT-6.52 step 1b), else nothing. */
+function WaivedNote({ show }: { show: boolean }) {
+  return show ? <span className="asks__waived"><span className="chip">{WAIVED_MARK}</span></span> : null
 }
 
 /** The chip of an open ask whose host dropped an unsigned answer (#1265), else nothing. */
