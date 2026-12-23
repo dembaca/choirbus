@@ -166,11 +166,16 @@ def lost() -> None:
         _caught_up = False
 
 
-def carrier(readable: bool) -> None:
+def carrier(readable: bool, *, home: bool = True) -> None:
     """Whether the bus's connection may read the trust carrier (NatsBus._open). While the login
-    service denies it, an end or a narrower record would not arrive, so nothing kept counts."""
-    global _denied
+    service denies it, an end or a narrower record would not arrive, so nothing kept counts; nor
+    after it until the replay is through, where one is sure to come: the `home` itself was not
+    granted, so its consumer went and is made anew with it (#1348), or a replay was seen (replayed).
+    Set back at the denial, since the replay may come before the next connection is told readable."""
+    global _caught_up, _denied
     _denied = not readable
+    if _denied and (_replays or not home):
+        _caught_up = False
 
 
 def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:

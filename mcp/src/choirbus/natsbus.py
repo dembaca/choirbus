@@ -4036,7 +4036,8 @@ class NatsBus:
         not arrive, so no kept record counts meanwhile (follow.carrier, RT-6.54 step 3)."""
         from . import follow  # as in _on_trust_msg
 
-        follow.carrier("trust" not in self._feeds_denied)
+        # both feeds denied: the home is not granted, not only a consumer that was not made
+        follow.carrier("trust" not in self._feeds_denied, home=not self._feeds_denied >= set(_HOME_FEEDS))
 
     async def _on_trust_msg(self, msg: Any) -> None:
         """A person's signed object from the carrier (`<trust>.<home>.<anchor>`). A follow record
