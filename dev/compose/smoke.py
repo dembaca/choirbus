@@ -19,6 +19,7 @@ import asyncio
 import base64
 import contextlib
 import dataclasses
+import hashlib
 import html
 import io
 import json
@@ -38,7 +39,8 @@ from pathlib import Path
 from typing import Any
 
 import approve
-from choirbus import attest, ownerpin
+from choirbus import attest, ownerpin, pinning, signedobj
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -162,8 +164,12 @@ def mm(method: str, path: str, body: Any = None, token: str | None = None) -> An
 
 
 def alice_token() -> str:
-    """alice's personal access token, made once by the admin (a person posts as herself)."""
-    f = SECRETS / "mm-alice.token"
+    return person_token("alice")
+
+
+def person_token(user: str) -> str:
+    """The person's personal access token, made once by the admin (a person posts as herself)."""
+    f = SECRETS / f"mm-{user}.token"
     if f.exists():
         old = f.read_text().strip()
         try:
@@ -171,7 +177,7 @@ def alice_token() -> str:
             return old
         except urllib.error.HTTPError:
             pass  # an earlier stack's token: a new one below
-    uid = mm("GET", "/users/username/alice")["id"]
+    uid = mm("GET", f"/users/username/{user}")["id"]
     t = mm("POST", f"/users/{uid}/tokens", {"description": "local stack smoke"})["token"]
     f.write_text(t + "\n")
     f.chmod(0o600)
@@ -648,7 +654,11 @@ async def _thread_with(a: Agent, root_id: str, token: str, timeout: float = 30) 
 
 
 def _alice_react(post_id: str, emoji: str) -> None:
-    tok = alice_token()
+    _react("alice", post_id, emoji)
+
+
+def _react(user: str, post_id: str, emoji: str) -> None:
+    tok = person_token(user)
     uid = mm("GET", "/users/me", token=tok)["id"]
     mm("POST", "/reactions", {"user_id": uid, "post_id": post_id, "emoji_name": emoji}, token=tok)
 
@@ -2331,10 +2341,248 @@ async def row21() -> None:
         await _row21_person(row, user)
 
 
+SIGNER = "dana"  # row 22's person, and no other row's: her hosts stay pinned (seed.sh)
+WAIVED = "Your approval here is enough"
+MERGE = {"need": "Merge PR 118 into dev?", "ask_class": "effect", "action": "merge", "object": "org/app#118"}
+HOOK = {"need": "Turn off the turn-end hook?", "ask_class": "host", "action": "settings", "object": "the turn-end hook"}
+
+
+class _Passkey:
+    """A software passkey: it signs as a browser's would for the console's own address."""
+
+    def __init__(self) -> None:
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.cred = signedobj.b64u(os.urandom(16))
+
+    def public(self) -> dict[str, str]:
+        spki = self.key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+        return {"cred": self.cred, "pub": signedobj.b64u(spki), "alg": "ES256", "label": "smoke row 22"}
+
+    def sign(self, proof: str, obj: dict[str, Any], life: int = 600) -> bytes:
+        """The envelope of `obj` (its life and nonce added) with this key's assertion as `proof`."""
+        obj = {"v": 1, **obj, "exp": obj["iat"] + life, "nonce": signedobj.b64u(os.urandom(16))}
+        digest = hashlib.sha256(signedobj.canonical(obj)).digest()
+        client = json.dumps({"type": "webauthn.get", "challenge": signedobj.b64u(digest), "origin": CONSOLE}).encode()
+        auth = hashlib.sha256(b"localhost").digest() + b"\x05" + bytes(4)  # the person was there and verified
+        sig = self.key.sign(auth + hashlib.sha256(client).digest(), ec.ECDSA(hashes.SHA256()))
+        return pinning.make_envelope(obj, {proof: {
+            "authenticator_data": signedobj.b64u(auth), "client_data_json": signedobj.b64u(client),
+            "signature": signedobj.b64u(sig)}})
+
+
+@dataclasses.dataclass
+class _Signed:
+    """Row 22: dana's agent in her home, her passkey and her anchor."""
+    row: str
+    home: str
+    a: Agent
+    name: str
+    key: _Passkey = dataclasses.field(default_factory=_Passkey)
+    anchor: str = ""
+    browser: Any = None  # her newest console session: the console keeps four of a person
+
+    def agents_page(self) -> dict:
+        """What the console's `GET /v1/my-agents` says of the agent's approvals: the agent's own word
+        from its presence, as the login service and the console pass it on."""
+        _status, body = console_fetch(self.browser, "GET", "/v1/my-agents")
+        rows = body.get("agents", []) if isinstance(body, dict) else []
+        return next((r.get("approvals") or {} for r in rows if r.get("name") == self.name), {})
+
+    async def info(self, part: str) -> dict:
+        info = await self.a.call("bus_info")
+        return (info.get(part) or {}) if isinstance(info, dict) else {}
+
+    async def info_until(self, part: str, done: Callable[[dict], bool], timeout: float = 60) -> dict:
+        """bus_info's `part` once it is `done`, or as it is when the time ends."""
+        end = time.monotonic() + timeout
+        while not done(got := await self.info(part)) and time.monotonic() < end:
+            await asyncio.sleep(1)
+        return got
+
+    async def register(self) -> bool:
+        """dana's first passkey, by the console's route of her keys page; it pins her running host."""
+        self.browser = console_browser(SIGNER)
+        homes_list(self.browser)  # a member's anchor may come with the login service's answer to it
+        me = await _until(lambda: console_fetch(self.browser, "GET", "/v1/me")[1].get("anchor"), 30)
+        if not check(self.row, bool(me), "the console states dana's anchor"):
+            return False
+        self.anchor = str(me)
+        env = self.key.sign("new_key_assertion", {"kind": "first-key", "anchor": self.anchor, "key": self.key.public(),
+                                                  "rp": "localhost", "origin": CONSOLE, "iat": int(time.time())})
+        got = console_fetch(self.browser, "POST", "/v1/keys/act", {"act": "put", "envelope": signedobj.b64u(env)})
+        check(self.row, got[0] == 200, "dana registers a passkey (POST /v1/keys/act)", got)
+        # a run before this one left her key list empty: pinned with a problem, until this key is read
+        trust = await self.info_until("trust", lambda t: t.get("pinned") is True and not t.get("problem"))
+        return check(self.row, trust.get("pinned") is True and not trust.get("problem"),
+                     "her running agent's host is pinned to it", trust)
+
+    async def set_level(self, level: str) -> int:
+        """dana signs a setting for her home and sends it by the console's route; its number once the
+        host and the console's list say so, 0 when they do not."""
+        iat = int(time.time())
+        until = iat + 86400
+        env = self.key.sign("assertion", {"kind": "chat-approvals", "signer": self.anchor, "signer_key": self.key.cred,
+                                          "default": "all", "homes": [{"home": self.home, "level": level}],
+                                          "until": until, "iat": iat})
+        self.browser = console_browser(SIGNER)  # the login service takes it within ten minutes of a login
+        got = console_fetch(self.browser, "POST", "/v1/trust/send", {"home": self.home, "envelope": env.decode()})
+        check(self.row, got == (200, {"sent": True}), f"dana signs and sends the level {level!r} (POST /v1/trust/send)", got)
+        ends = datetime.fromtimestamp(until, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        said = await self.info_until("signed_approvals", lambda a: a.get("until") == ends)
+        host = check(self.row, (said.get("level"), said.get("until")) == (level, ends),
+                     f"bus_info.signed_approvals says {level!r} and until when", said)
+        want = {"level": level, "until": until, "iat": iat}
+        page = await _until(lambda: self.agents_page() == want, 75, step=3)
+        page_ok = check(self.row, bool(page), f"GET /v1/my-agents says {level!r}, until and the number, from the presence",
+                        self.agents_page())
+        return iat if host and page_ok else 0
+
+    async def ask(self, what: str, **ask: str) -> tuple[str, dict]:
+        """ask_human to dana; the ask's id and its copy in Mattermost, "" when either is missing."""
+        token = f"smoke-22-{time.time_ns()}"
+        got = await self.a.call("ask_human", human=SIGNER, answers=["go", "no-go"], context=f"Row 22, {token}.", **ask)
+        ident = str(got.get("ask") or "") if isinstance(got, dict) else ""
+        post = await _mm_copy(self.home, token) if ident else None
+        if not check(self.row, bool(ident and post), f"{what}: posted, and its copy is in Mattermost", got):
+            return "", {}
+        return ident, post or {}
+
+    async def thumbs_up(self, user: str, ask: str, post: dict) -> dict:
+        """`user`'s 👍 on the copy, a new one also where theirs stands already; the event the agent gets."""
+        uid = mm("GET", f"/users/username/{user}")["id"]
+        if any(r["user_id"] == uid for r in mm("GET", f"/posts/{post['id']}/reactions") or []):
+            mm("DELETE", f"/users/{uid}/posts/{post['id']}/reactions/+1", token=person_token(user))
+            await asyncio.sleep(3)
+        _react(user, post["id"], "+1")
+        return await events_until(self.a, lambda e: e.get("kind") == "reaction" and e.get("ask") == ask) or {}
+
+    def refused(self, ev: dict, what: str, hint: str = "") -> None:
+        """The owner's 👍 came, and approves nothing. The host marks an answer so only while its ask is open."""
+        check(self.row, ev.get("answer") == "yes" and ev.get("from_trusted_human") is True and ev.get("unsigned") is True
+              and ev.get("not_approver") is True and "signature_waived" not in ev and not ev.get("signed")
+              and hint in str(ev.get("unsigned_hint")), f"{what}: her 👍 comes and approves nothing, the ask is open", ev)
+
+
+def _answer_field(post: dict) -> str:
+    """The card's `Answer` field in the Mattermost post, "" without one."""
+    cards = (post.get("props") or {}).get("attachments") or []
+    return next((str(f.get("value")) for c in cards for f in c.get("fields") or [] if f.get("title") == "Answer"), "")
+
+
+async def _row22_all_then_host(s: _Signed) -> int:
+    """Nothing signed: the 👍 approves nothing, also after the level is `host`, since the ask went out before."""
+    ask, post = await s.ask("no setting signed", **MERGE)
+    if not ask:
+        return 0
+    answer = _answer_field(post)
+    check(s.row, bool(answer) and WAIVED not in json.dumps(post), "no setting signed: the card has no line of a waived signature",
+          answer)
+    s.refused(await s.thumbs_up(SIGNER, ask, post), "no setting signed")
+    iat = await s.set_level("host")
+    if iat:
+        s.refused(await s.thumbs_up(SIGNER, ask, post), "the same ask after the level is host")
+    await s.a.call("resolve_ask", post_id=ask)
+    return iat
+
+
+async def _waived_ask(s: _Signed, what: str) -> tuple[str, dict]:
+    """A merge at the level `host`: the card says that no signature is needed, and the presence names it."""
+    ask, post = await s.ask(what, **MERGE)
+    if not ask:
+        return ask, post
+    check(s.row, f"{WAIVED}. It approves only: merge org/app#118" in _answer_field(post) and SIGN_LINE not in post["message"],
+          f"{what}: the card in Mattermost says that the 👍 is enough and for what, with no signature line",
+          (_answer_field(post), post["message"]))
+    named = await _until(lambda: s.agents_page().get("asks") == [ask], 75, step=3)
+    check(s.row, bool(named), f"{what}: GET /v1/my-agents names it in approvals.asks", s.agents_page())
+    return ask, post
+
+
+async def _row22_waived(s: _Signed, iat: int) -> None:
+    ask, post = await _waived_ask(s, "a merge at host")
+    if ask:
+        ev = await s.thumbs_up(SIGNER, ask, post)
+        check(s.row, ev.get("signature_waived") == f"impact at level host, setting {iat}" and ev.get("answer") == "yes"
+              and ev.get("from_trusted_human") is True and not any(ev.get(k) for k in ("signed", "unsigned", "not_approver")),
+              "a merge at host: her 👍 counts, marked signature_waived with the setting's number and never signed", ev)
+        await s.a.call("resolve_ask", post_id=ask)
+    ask, post = await s.ask("an act on the machine at host", **HOOK)
+    if ask:
+        check(s.row, bool(_answer_field(post)) and WAIVED not in json.dumps(post),
+              "an act on the machine at host: the card has no such line", _answer_field(post))
+        s.refused(await s.thumbs_up(SIGNER, ask, post), "an act on the machine at host")
+        await s.a.call("resolve_ask", post_id=ask)
+
+
+async def _row22_others_and_withdrawn(s: _Signed) -> None:
+    """One waived ask: another member's 👍 approves nothing, and after the withdrawal dana's does not either."""
+    ask, post = await _waived_ask(s, "a second merge at host")
+    if not ask:
+        return
+    ev = await s.thumbs_up(WALK_PERSON, ask, post)
+    check(s.row, ev.get("answer") == "yes" and ev.get("from_trusted_human") is False
+          and (ev.get("post") or {}).get("author") != SIGNER and not any(ev.get(k) for k in ("signature_waived", "signed")), "the 👍 of another member comes and approves nothing", ev)
+    if await s.set_level("all"):
+        s.refused(await s.thumbs_up(SIGNER, ask, post), "the waived ask after the withdrawal", "and now it needs one")
+    await s.a.call("resolve_ask", post_id=ask)
+
+
+async def _row22_member(row: str, browser: Any, home: str) -> bool:
+    """carol, a member of the bus dana does not trust, becomes a member of the home; Mattermost's admin
+    puts her in its channel, where the bridge would only within 15 minutes."""
+    console_browser(WALK_PERSON)  # the directory takes a person by name after a first login
+    got = homes_act(browser, {"act": "members", "home": home, "add_names": [WALK_PERSON]})
+    check(row, got[0] == 200, f"dana adds {WALK_PERSON} to ~{home}", got)
+    cid = channel_id(home)
+    mm("POST", f"/channels/{cid}/members", {"user_id": mm("GET", f"/users/username/{WALK_PERSON}")["id"]})
+    people = await _until(lambda: {SIGNER, WALK_PERSON} <= set(_members(cid)), 90, step=2)
+    return check(row, bool(people), f"dana and {WALK_PERSON} are in the home's Mattermost channel", _members(cid))
+
+
+async def _row22_agent(row: str, browser: Any, home: str) -> None:
+    a = await _heard(row, "smoke-waived", approver=SIGNER, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=SIGNER)
+    if a is None:
+        return
+    s = _Signed(row, home, a, str((await a.call("get_me")).get("username")))
+    try:
+        if not await _row22_member(row, browser, home) or not await s.register():
+            return
+        said = await s.info("signed_approvals")
+        check(row, said.get("level") == "all", "no setting signed: bus_info.signed_approvals says 'all'", said)
+        if iat := await _row22_all_then_host(s):
+            await _row22_waived(s, iat)
+            await _row22_others_and_withdrawn(s)
+    finally:
+        got = console_fetch(console_browser(SIGNER), "POST", "/v1/keys/act", {"act": "remove", "credential_id": s.key.cred})
+        check(row, got[0] == 200, "dana removes the passkey", got)
+        await a.__aexit__()
+
+
+async def row22() -> None:
+    """Signed approvals (#1379, RT-6.11 step 12, RT-6.52 steps 12 and 13): on a host pinned to dana's
+    passkey her 👍 in Mattermost approves a merge only where the setting she signed said so when the
+    ask went out and says so when the 👍 comes. The passkey is a software one, and no page of the
+    console signs the setting yet: the row builds the record and sends it by the console's own route."""
+    row = "22"
+    say("\n== 22. a 👍 without a signature counts only where its owner signed that it does (#1379)")
+    home = f"waive-{int(time.time())}"
+    browser = console_browser(SIGNER)
+    got = homes_act(browser, {"act": "create", "name": home, "bridges": ["mattermost"], "purpose": "smoke row 22"})
+    if not check(row, got[0] == 201, f"dana makes ~{home}", got):
+        return
+    try:
+        cid = await _until(lambda: (_owned(browser, home).get("chat_ids") or {}).get("mattermost"), 60)
+        if check(row, bool(cid), "the bridge makes its Mattermost channel"):
+            await _row22_agent(row, browser, home)
+    finally:
+        got = homes_act(console_browser(SIGNER), {"act": "retire", "home": home})
+        check(row, got[0] == 200, f"dana retires ~{home}", got)
+
+
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
     "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16, "17": row17,
-    "18": row18, "19": row19, "20": row20, "21": row21}
+    "18": row18, "19": row19, "20": row20, "21": row21, "22": row22}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go
