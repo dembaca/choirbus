@@ -108,7 +108,8 @@ def _gives_way(declared: Typed, action: str) -> bool:
     """Whether a declared action of `effect` gives way to another one of it that the ask names (#1379):
     only `write` and `run` do, and a `run` not to a `write`, which says no more. A specific declared
     action (`merge`, say) stays, whatever else is named."""
-    return declared.cls == "effect" and declared.action in WEAK and action not in (declared.action, "write")
+    weak = declared.cls == "effect" and declared.action in WEAK
+    return weak and action not in (declared.action, "write")
 
 
 def lift(declared: Typed, named: Named, *texts: str) -> Typed:
@@ -116,11 +117,13 @@ def lift(declared: Typed, named: Named, *texts: str) -> Typed:
     narrow words of `host`. A lift carries its action; `object` and `scope` stay the agent's. Within
     `effect` the declared action is kept, but for a `write` or `run`, which gives way to the first
     other action the ask names, in the floor's order."""
-    out = declared
-    for cls, action, _word in _found(named, *texts):
-        if RANK[cls] > RANK[out.cls] or (cls == out.cls and out == declared and _gives_way(declared, action)):
-            out = Typed(cls, action, out.object, out.scope)
-    return out
+    found = [(cls, action) for cls, action, _word in _found(named, *texts)]
+    top = max((cls for cls, _ in found), key=RANK.__getitem__, default="approach")
+    if RANK[top] > RANK[declared.cls]:
+        actions = [action for cls, action in found if cls == top]
+    else:
+        actions = [action for cls, action in found if cls == declared.cls and _gives_way(declared, action)]
+    return Typed(higher(top, declared.cls), actions[0], declared.object, declared.scope) if actions else declared
 
 
 def set_note(declared: Typed, got: Typed | None, named: Named, *texts: str) -> str:

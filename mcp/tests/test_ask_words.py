@@ -135,14 +135,21 @@ def _every_declaration() -> list[tuple[str, str, str]]:
         (kind, cls, action) for kind in askroute.KINDS for cls in ("effect", "host") for action in askclass.ACTIONS[cls]]
 
 
+def _worse(declared: str, old: str, new: str) -> bool:
+    """Lower than before, or a specific declared action the old rules kept, changed within its class."""
+    if old == REFUSED:
+        return False
+    if _rank(new) != _rank(old):
+        return _rank(new) < _rank(old)
+    kept = old == declared and declared.partition("/")[2] not in ("", *askclass.WEAK)
+    return kept and new != old
+
+
 def _not_lower(e: dict[str, Any]) -> list[str]:
     bad = []
     for (kind, cls, action), pinned in itertools.product(_every_declaration(), (True, False)):
         old, new = (f(e, kind, cls, action, pinned=pinned) for f in (_before, _now))
-        if _rank(new) < _rank(old) and old != REFUSED:
-            bad.append(f"{kind} {cls}/{action}: {old} -> {new}: {e}")
-        # a specific declared action the old rules kept is kept, unless the class is lifted
-        if action and action not in askclass.WEAK and old == f"{cls}/{action}" != new and _rank(new) == _rank(old):
+        if _worse(f"{cls}/{action}", old, new):
             bad.append(f"{kind} {cls}/{action}: {old} -> {new}: {e}")
     return bad
 
