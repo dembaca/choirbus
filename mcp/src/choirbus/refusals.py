@@ -40,6 +40,8 @@ REASONS = {
     "target_bot": "the post it names is another bot's",
 }
 
+_WHAT = re.compile("post|reaction")
+_WHY = re.compile(r"(?s).{0,64}")  # a code of REASONS, or one this host does not know
 _HOME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _EMOJI = re.compile(r"[a-z0-9_+-]{1,64}")
 _TARGET = re.compile(r"n1:[a-z0-9][a-z0-9_-]{0,63}:[0-9]{1,19}|[a-z0-9]{26}")
@@ -65,9 +67,9 @@ def _matches(rx: re.Pattern[str], value: Any) -> bool:
 
 def parse(obj: Mapping[str, Any]) -> Refusal:
     """The report's body, strict; anything else raises ValueError, whose text never holds it."""
-    what, why = obj.get("what"), obj.get("why")
-    if obj.get("kind") != KIND or what not in ("post", "reaction") or not isinstance(why, str):
+    if obj.get("kind") != KIND:
         raise ValueError("not a refusal report")
+    what, why = _field(obj, "what", _WHAT), _field(obj, "why", _WHY)
     home, seq = _post_named(obj)
     if what == "post":
         return Refusal(home, seq, what, why)
