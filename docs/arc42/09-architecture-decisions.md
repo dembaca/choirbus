@@ -4332,6 +4332,18 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      host and runs on names; that cannot be told from a real second installation.
      The settings fingerprint, which covers issuer and client, guards against a
      forged change, not under `tls-only`; there `CB_OWNER_PIN` keeps the keys fixed.
+   - **The owner is the host's own login** (2026-12-23, #1397, 0.132.0). The memory
+     is looked up by the owner the login service attests, so a captured one could
+     name another person and leave the host running on names. The host now takes
+     that owner only when their anchor is the username of its own Keycloak login;
+     otherwise nothing counts, with or without a memory. Keycloak counts as
+     trusted, the login service only at a host's first use. A person who logs in
+     on an installation another one used is like a new host beside the earlier
+     entry, and an ask or a permission prompt that went out while the host pinned
+     takes no unsigned yes after the pin is gone
+     ([RT-6.55 step 7a](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record),
+     [RT-6.52 step 8](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
+     A changed issuer or client id stays open (#1400).
    - **Approvals only from first keys or signed in.** A key counts for approvals
      when the host saw it at first use, or when a `key-added` (point 5) signed by
      a key that counted for approvals then brought it in. A key new on the
