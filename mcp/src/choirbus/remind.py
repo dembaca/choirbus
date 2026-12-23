@@ -191,6 +191,18 @@ def _lock(uid: str) -> int | None:
     return fd
 
 
+def hold(uid: str) -> None:
+    """No reminder for the asks open now (RT-6.10 step 8: their home went away), also once it is
+    back: the agent is told of them instead."""
+    lock = _lock(uid)
+    try:
+        sent, stop = _read(uid)
+        _write(uid, sent, stop | {pid for pid, *_ in asks.waiting(uid)})
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
 async def _advance(client: ChatPort, uid: str) -> None:
     """RT-6.11 step 2: for each target whose open asks are all answered (the
     rule that stops the reminders), the next queued ask is posted. An expired
@@ -249,6 +261,6 @@ async def _tick(client: ChatPort, uid: str, now: float) -> float | None:
             if when < asked + asks.APPROVAL_SEC:
                 nxt = when if nxt is None else min(nxt, when)
     finally:
-        _write(uid, sent, stop)
+        _write(uid, sent, stop | (_read(uid)[1] & ids))  # and what hold() stopped meanwhile
     return None if nxt is None else max(0.0, nxt - now)
 

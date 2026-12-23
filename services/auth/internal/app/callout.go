@@ -29,6 +29,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/envname"
+	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 	"github.com/dembaca/choirbus/services/auth/internal/homes"
 	"github.com/dembaca/choirbus/services/auth/internal/notices"
 	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
@@ -98,6 +99,9 @@ type Settings struct {
 	// CB_AUTH_REALM_SECRET_FILE, both or neither; neither: no orphan check.
 	RealmClientID   string
 	RealmSecretFile string
+	// HomeGroups are the groups a home's owner may name (ADR-043 point 3, RT-6.61), read at the
+	// start from CB_AUTH_HOME_GROUPS_FILE and CB_AUTH_HOME_GROUP_PARENT; nil: none.
+	HomeGroups *homegroups.Allowed
 }
 
 // loadDurations reads the request timeout and the token leeway. The timeout stays at
@@ -255,7 +259,7 @@ func LoadSettings(env *envname.Env) (Settings, bool, error) {
 		}
 		s.Callout.Console.Metrics = on
 	}
-	if err := checkConsole(get, &s); err != nil {
+	if err := cmp.Or(checkConsole(get, &s), homeGroupsSettings(get, &s)); err != nil {
 		return Settings{}, true, err
 	}
 	s.Callout = s.Callout.WithDefaults()
@@ -354,12 +358,8 @@ func withRealm(c *admin.Config, rc *realm.Client) {
 	}
 }
 
-// newAdmin builds the admin handler, with the orphan check when configured.
-func newAdmin(acfg admin.Config, s Settings, v admin.Verifier, dir *directory.Store) (http.Handler, error) {
-	rc, err := newRealm(s)
-	if err != nil {
-		return nil, err
-	}
+// newAdmin builds the admin handler, with the orphan check when the realm client rc is set.
+func newAdmin(acfg admin.Config, rc *realm.Client, v admin.Verifier, dir *directory.Store) (http.Handler, error) {
 	withRealm(&acfg, rc)
 	return admin.New(acfg, v, dir)
 }
@@ -407,6 +407,83 @@ func homesSettings(get func(string) string, s *Settings) error {
 		}
 	}
 	return nil
+}
+
+// openDirectory opens the directory and the realm's read right, the orphan check's and the home
+// groups' (ADR-023, ADR-043), and gives the directory the home groups.
+func openDirectory(ctx context.Context, js jetstream.JetStream, s Settings, log *slog.Logger) (*directory.Store, *realm.Client, error) {
+	dir, err := directory.Open(ctx, js, s.DirectoryBucket, s.DirectoryImported)
+	if err != nil {
+		return nil, nil, err
+	}
+	rc, err := newRealm(s)
+	if err != nil {
+		return nil, nil, err
+	}
+	dir.UseHomeGroups(s.HomeGroups, groupReader(ctx, s, rc, log))
+	return dir, rc, nil
+}
+
+// homeGroupsSettings reads the operator's allowed home groups (ADR-043 point 3): a bad line of the
+// list, a bad parent, or a group that is or holds one of the bus's own role groups refuses the
+// start.
+func homeGroupsSettings(get func(string) string, s *Settings) error {
+	a, err := homegroups.Load(homegroups.Source{File: get("CB_AUTH_HOME_GROUPS_FILE"), Parent: get("CB_AUTH_HOME_GROUP_PARENT")})
+	if err == nil {
+		err = a.Reserved([]homegroups.Role{{Setting: "CB_AUTH_MEMBER_GROUP", Group: s.MemberGroup},
+			{Setting: "CB_AUTH_DIRECTORY_ADMIN_GROUP", Group: s.DirectoryAdminGroup}, {Setting: "CB_AUTH_APPROVER_GROUP", Group: s.Token.ApproverGroup},
+			{Setting: "CB_AUTH_OPERATOR_GROUP", Group: s.Callout.Console.OperatorGroup}})
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrConfig, err)
+	}
+	s.HomeGroups = a
+	return nil
+}
+
+// groupReader is the read of a home group's people for the directory (ADR-043 point 7): the realm
+// client's, or nil without it. It says at the start what is missing: groups allowed without the
+// realm client, or a member group that is no group of the realm (the reviewer's first build
+// point). Neither stops the start: the groups grant at each credential all the same, only the
+// bridge adds no group people (groups_unread).
+func groupReader(ctx context.Context, s Settings, rc *realm.Client, log *slog.Logger) directory.GroupReader {
+	if !s.HomeGroups.On() {
+		return nil
+	}
+	if rc == nil {
+		log.Warn("home groups are allowed, but the realm client is not set: the bridge adds no group members to a home's channel and the owner's view lists none",
+			"setting", "CB_AUTH_REALM_CLIENT_ID", "groups", s.HomeGroups.Listed(), "parent", s.HomeGroups.Parent())
+		return nil
+	}
+	exp := homegroups.NewExpander(rc, s.MemberGroup)
+	checkMemberGroup(ctx, exp, log)
+	return exp
+}
+
+// checkMemberGroup reads the member group once at the start and says clearly when it is no group
+// of the realm.
+func checkMemberGroup(ctx context.Context, exp *homegroups.Expander, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	size, err := exp.CheckMemberGroup(ctx)
+	switch {
+	case err == nil:
+		log.Info("home groups on", "member_group", exp.MemberGroup(), "member_group_size", size, "bound", homegroups.MaxMemberGroup)
+	case errors.Is(err, homegroups.ErrNoGroup):
+		log.Error("CB_AUTH_MEMBER_GROUP is no group of the realm: no home's group people reach the bridge (groups_unread) until it names a real group by its path; a role or a client role is no group",
+			"setting", "CB_AUTH_MEMBER_GROUP", "read_as", exp.MemberGroup(), "reason", err.Error())
+	default:
+		log.Warn("the member group could not be read at the start: home group people stay unread until the realm answers",
+			"setting", "CB_AUTH_MEMBER_GROUP", "read_as", exp.MemberGroup(), "reason", err.Error())
+	}
+}
+
+// useDirectory gives the callout the directory's anchors and trust, and the allowed home groups
+// (RT-6.61).
+func useDirectory(svc *callout.Service, dir *directory.Store, a *homegroups.Allowed, log *slog.Logger) {
+	svc.SetAnchors(directory.Anchors{Store: dir, Log: log})
+	svc.SetHomeGroups(a)
+	svc.SetTrust(directory.Trust{Store: dir})
 }
 
 // memberSettings checks the bus's member group (ADR-032 point 3): required.
@@ -621,7 +698,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("JetStream: %w", err)
 	}
-	dir, err := directory.Open(startCtx, js, s.DirectoryBucket, s.DirectoryImported)
+	dir, rc, err := openDirectory(startCtx, js, s, log)
 	if err != nil {
 		return err
 	}
@@ -655,8 +732,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
-	svc.SetAnchors(directory.Anchors{Store: dir, Log: log})
-	svc.SetTrust(directory.Trust{Store: dir})
+	useDirectory(svc, dir, s.HomeGroups, log)
 	trustIndex := &directory.TrustIndex{Store: dir, Log: log}
 	svc.SetTrustIndex(trustIndex)
 	// A session alternating between networks is refused, a host key reported (#154 step 3).
@@ -701,7 +777,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		acfg.KeysChanged = svc.KeysRecordFor // RT-6.55 step 4: the record follows each change of a key list
 		acfg.Relying = s.ConsoleRelying
 		withPerson(&acfg, pv, s.Callout.Console.ClientID, svc.EnrolMember)
-		h, err := newAdmin(acfg, s, v, dir)
+		h, err := newAdmin(acfg, rc, v, dir)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrConfig, err)
 		}

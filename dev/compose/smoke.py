@@ -205,9 +205,6 @@ def agent_env(home: Path, **extra: str) -> dict[str, str]:
         "CB_AGENT_HOMES": f"{HOME_CH},core-infra",
         "CB_NATS_URL": NATS_URL,
         "CB_NATS_CA_FILE": str(SECRETS / "ca.pem"),
-        # Every channel the session is in, the lobby included: only then may it
-        # run without a Mattermost bot (piece 14a). The STATS go on NATS alone (#542).
-        "CB_NATS_HOMES": f"{HOME_CH},core-infra,agents",
         "CB_LOGIN_ISSUER": ISSUER,
         "CB_LOGIN_CLIENT_ID": "agent-bus",
         "CB_TRUSTED_HUMANS": "alice",
@@ -555,8 +552,8 @@ async def row5() -> None:
     check(row, status == 403 and "not a member of the bus's group" in str(body),
           "erin (outside the members group) gets no Homes page at the console", (status, str(body)[:200]))
     # An agent publishing on another agent's subject runs in row 12 (forger.py, #660).
-    skip(row, "the emergency brake, a home outside CB_NATS_HOMES: need a brake file and a "
-              "session started that way; next run")
+    skip(row, "the emergency brake, a channel outside the "
+              "credential's membership: need a brake file and a session started that way; next run")
 
 
 async def row6() -> None:
@@ -917,9 +914,8 @@ def console_goals(user: str, timeout: float = 45, want: str = "") -> tuple[int, 
 
 
 PRIVATE_CH = "ops-private"
-# The session of a private home: its home is that channel alone, and every channel it is in is a
-# NATS home (the lobby too, as for the others).
-PRIVATE_ENV = {"CB_AGENT_HOMES": PRIVATE_CH, "CB_NATS_HOMES": f"{PRIVATE_CH},agents"}
+# The session of a private home: its home is that channel alone.
+PRIVATE_ENV = {"CB_AGENT_HOMES": PRIVATE_CH}
 
 
 def _goal_ids(body: Any) -> dict[str, dict]:
@@ -1461,7 +1457,7 @@ _WALK_ENV: dict[str, str] = {}  # row 14's join, set once "Add agents" gave the 
 
 async def _walk_session(row: str, name: str, cid: str, since: int, first: bool) -> None:
     """A session of the walker in the joined home: on the bus without a bot, a post that reaches
-    Mattermost; `first`: also the join's NATS home and its approval."""
+    Mattermost; `first`: also the join's approval."""
     a = walker(name, approver=WALK_PERSON, env=_WALK_ENV)
     await a.__aenter__()
     try:
@@ -1472,10 +1468,6 @@ async def _walk_session(row: str, name: str, cid: str, since: int, first: bool) 
         check(row, info.get("on_bus") is True and "bot" not in info,
               f"{name}: on the bus in the new home, without a bot",
               {k: info.get(k) for k in ("on_bus", "home", "bot", "reason")})
-        if first:
-            join = (info.get("settings") or {}).get("join") or {}
-            check(row, join.get("home_added_to_nats") is True,
-                  f"{name}: the join's home joined CB_NATS_HOMES, not served by the console (RT-6.51 step 6)", join)
         token = f"smoke-walk-{name}-{int(time.time())}"
         sent = await a.call("post_message", message=f"{token} from carol's agent")
         check(row, isinstance(sent, dict) and "id" in sent, f"{name}: post_message", sent)
@@ -1606,6 +1598,78 @@ async def row15() -> None:
     finally:
         r = dir_cmd("lift", HOME_CH)
         check(row, r.returncode == 0, f"alice lifts ~{HOME_CH}", (r.returncode, r.stderr[-400:]))
+
+
+MISSING = "access to your home"  # natsbus.home_missing_text
+# The faster look at a home not granted is about every 2 min; what a session holds otherwise is
+# renewed every 14 min, and a home taken away shows only then.
+GRANT_SEC, LOSS_SEC = 5 * 60, 16 * 60
+
+
+async def _home_event(a: Agent, granted: str, timeout: float) -> dict | None:
+    return await events_until(a, lambda e: e.get("kind") == "home_access" and e.get("granted") == granted, timeout)
+
+
+async def row17() -> None:
+    """A session whose person is no member of its home (RT-6.10 step 8, #1348): alice makes a
+    private home; carol's session of that home is on the bus in the lobby alone, says what is missing
+    and sends nothing meant for the home anywhere; alice adds carol and the home comes by itself,
+    with no restart; alice removes her and it goes again. Takes up to about 20 minutes: a home
+    taken away shows at the session's next credential."""
+    row = "17"
+    say("\n== 17. a session without access to its home (RT-6.10 step 8)")
+    home, person = f"grant-{int(time.time())}", WALK_PERSON
+    # with alice as its owner, as ~web-app has her: only an owner keeps a home's members
+    owner = json.loads(dir_cmd("show", HOME_CH, "--json").stdout or "{}").get("owner", "")
+    # and with Mattermost on: without the channel the bridge then makes, nothing can be sent there
+    r = dir_cmd("create", home, "--bridge", "mattermost", "--owner", owner)
+    if not check(row, bool(owner) and r.returncode == 0, f"alice makes her private home ~{home} (authd dir create)",
+                 (r.returncode, r.stderr[-400:])):
+        return
+    try:
+        a = await logged_in("smoke-no-home", row, approver=person, CB_AGENT_HOMES=home,
+                            CB_TRUSTED_HUMANS=person)
+        if a is None:
+            return
+        try:
+            await _row17_away(row, a, home, start=True)
+            r = dir_cmd("members", "add", home, person)
+            check(row, r.returncode == 0, f"alice adds {person} to ~{home}", (r.returncode, r.stderr[-400:]))
+            came = await _home_event(a, "true", GRANT_SEC)
+            check(row, came is not None, "the home comes by itself, told by one event", a.log()[-800:])
+            info = await a.call("bus_info")
+            check(row, isinstance(info, dict) and MISSING not in json.dumps(info), "bus_info names nothing missing", info)
+            sent = await a.call("post_message", message="row 17: in the home now")
+            check(row, isinstance(sent, dict) and str(sent.get("id", "")).startswith(f"n1:{home}:"),
+                  "a post goes to the home", sent)
+            r = dir_cmd("members", "rm", home, person)
+            check(row, r.returncode == 0, f"alice removes {person} from ~{home}", (r.returncode, r.stderr[-400:]))
+            check(row, await _home_event(a, "false", LOSS_SEC) is not None,
+                  "the home goes at the next credential, told by one event", a.log()[-800:])
+            await _row17_away(row, a, home)
+        finally:
+            await a.__aexit__()
+    finally:
+        r = dir_cmd("retire", home, "--yes")
+        check(row, r.returncode == 0, f"alice retires ~{home}", (r.returncode, r.stderr[-400:]))
+
+
+async def _row17_away(row: str, a: Agent, home: str, start: bool = False) -> None:
+    """On the bus without the home: said, refused, and nothing in the lobby instead."""
+    when = "at the start" if start else "after the removal"
+    info = await a.on_bus()
+    check(row, info.get("on_bus") is True and MISSING in str(info.get("reason")),
+          f"{when}: on the bus, bus_info says the access is missing", info)
+    token = f"row17-{int(time.time())}"
+    sent = await a.call("post_message", message=f"{token} must not be sent")
+    check(row, MISSING in json.dumps(sent), f"{when}: a post without a channel is refused with it", sent)
+    lobby = await a.call("post_message", message=f"{token} lobby", channel_id="~agents")
+    check(row, isinstance(lobby, dict) and str(lobby.get("id", "")).startswith("n1:agents:"),
+          f"{when}: a post in the lobby by its name goes out", lobby)
+    seen = _posts(await a.call("list_recent", channel_id="~agents", per_page=60))
+    texts = [str(p.get("message", "")) for p in seen]
+    check(row, any(f"{token} lobby" in t for t in texts) and not any("must not be sent" in t for t in texts),
+          f"{when}: the refused post is not in the lobby", texts[-5:])
 
 
 MANDATE_HOME = "core-infra"  # the home whose 👑 the mandate names: one the bridge carries (seed.sh)
@@ -2034,7 +2098,7 @@ async def row21() -> None:
 
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
-    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16,
+    "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16, "17": row17,
     "18": row18, "19": row19, "20": row20, "21": row21}
 
 

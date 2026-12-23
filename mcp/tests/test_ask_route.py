@@ -262,7 +262,7 @@ async def test_the_inbox_hands_a_switch_to_no_agent():
 
 @pytest.mark.asyncio
 async def test_bus_info_shows_the_mode_and_its_source(monkeypatch):
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)  # on the bus (ADR-032)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)  # on the bus (ADR-032)
     class _Info(_Client):
         trusted_source = "CB_TRUSTED_HUMANS"
         channel_name = "agents"
@@ -564,6 +564,29 @@ async def test_the_fallback_asks_the_human_linked_and_closes_the_question(monkey
     item = (await server._event_items([event]))[0]
     assert item["kind"] == "ask_route" and item["from_agent"] is False
     assert item["from_trusted_human"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answers", [[], ["LRU", "LFU"]], ids=["open", "alternatives"])
+async def test_the_forwarded_question_stays_a_question(monkeypatch, answers):
+    """RT-6.25 step 6, #1352: what the server forwards is a question (class `approach`) with the
+    question's own alternatives, so a pinned host does not hold it for a signature (RT-6.52)."""
+    from choirbus import trust
+    c = _Client()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    monkeypatch.setattr(server, "_inbox", WebSocketInbox(client=c))
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    q = "q" * 26
+    asks.add(BOT, q, "agent-coord", q, title="Which cache?", question="dembaca", kind="question",
+             answers=answers or None, typed={"class": "approach"})
+    c.post_id = "f" * 26
+    aid = await server._ask_fallback(c, q, "dembaca", "agent-coord")
+    assert asks.kinds(BOT).get(aid) == "question" and asks.typed_class(BOT, aid) == "approach"
+    assert not asks.approval_open(BOT, aid) and asks.held_asks(BOT) == {}
+    assert asks.answers_of(BOT, aid) == answers
+    ask = c.posted[0]
+    assert ask["props"].get("ask_answers", []) == answers
+    assert _fields(ask)["Answer"] == asks.answer_line(answers, False)
 
 
 # --- the 👑 is a peer of this session (RT-6.25 steps 3, 5, 6; ADR-001) -------------------

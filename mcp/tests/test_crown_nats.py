@@ -19,7 +19,7 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, turnend, usage
+from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, stats, turnend, usage
 from choirbus.buserror import BusRuntimeError
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
@@ -114,6 +114,7 @@ class World:
         self.inner.channel = HOME
         bot(self.inner, BOT, "agent-me", 1000, tag=TAG[NAME_ME])
         lease.use_nats(HOME, self.port)
+        stats.set_user(NAME_ME)  # the counters' and the crown log's key (identity.settle sets it)
         _fill_in(fake)
 
     def attest_all(self) -> None:
@@ -948,15 +949,18 @@ async def test_compose_registers_a_home_it_could_not_build_a_port_for(
     port = compose.nats_port_of(client)
     assert isinstance(port, NatsPort) and lease.is_nats_home("agents")
     assert lease.nats_state().kind == "unknown"  # a port that is not up yet: not readable, not down
-    monkeypatch.delenv("CB_NATS_HOMES")
-    with pytest.raises(BusRuntimeError, match="names no home"):
+    monkeypatch.delenv("CB_NATS_HOMES")  # #1326: read by nothing, the port is still built
+    assert isinstance(compose.nats_port_of(compose.client_from_env()), NatsPort)
+    monkeypatch.delenv("CB_AGENT_LOBBY")  # no home and no lobby: no channel to run on
+    monkeypatch.delenv("CB_AGENT_HOMES", raising=False)
+    with pytest.raises(BusRuntimeError, match="has no home"):
         compose.client_from_env()
     assert not lease.is_nats_home("agents")
 
 
 async def test_bus_info_says_so_when_the_crown_is_not_reachable(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: True)  # on the bus (ADR-032)
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)  # on the bus (ADR-032)
     inner = make(bus=False)[1]
     lease.use_nats(HOME, None, "no login")
 

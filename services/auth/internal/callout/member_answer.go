@@ -41,12 +41,12 @@ type memberDir struct {
 // agent that is hers or trusts her asks (Persons.Answerable, read at every issue like an
 // operator's), cut to the sphere's homes (inSphere). No remark yet. A directory read that fails
 // is the error, which refuses the credential.
-func memberScope(ctx context.Context, dir memberDirectory, sub string, now time.Time) (directory.Sphere, memberAnswer, error) {
-	sp, err := dir.Sphere(ctx, sub)
+func memberScope(ctx context.Context, dir memberDirectory, who directory.Who, now time.Time) (directory.Sphere, memberAnswer, error) {
+	sp, err := sphereOf(ctx, dir, who) // the token's group claim counts for the sphere only (ADR-043 point 8)
 	if err != nil {
 		return sp, memberAnswer{}, fmt.Errorf("%w: sphere: %v", token.ErrDirectory, err)
 	}
-	answerable, err := dir.Answerable(ctx, sub)
+	answerable, err := dir.Answerable(ctx, who.Sub)
 	if err != nil {
 		return sp, memberAnswer{}, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
 	}

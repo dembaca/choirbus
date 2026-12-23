@@ -75,7 +75,7 @@ with the plugin's files of that commit, the bus skill, `start.py`, `build-info.j
 dependencies at that commit's `uv.lock`, with hashes) and `build-pins.txt` (what their
 builds need, with hashes). From 0.110.0 the publishing workflow publishes it on npm as
 `@choirbus/opencode`, from the owner's signed tag only and with npm's provenance
-([operator guide](../docs/releasing.md#publishing-the-packages-the-repositorys-owner)).
+([releasing](../docs/releasing.md#publishing-the-packages-the-repositorys-owner)).
 A plugin whose directory carries `build-info.json` and no option `root` or
 `CB_AGENT_BUS_ROOT` naming a checkout starts the MCP server as `<python> -I <package>/start.py <commit>
 <package> <environment> choirbus-mcp`, where `<python>` is what
@@ -151,15 +151,15 @@ runs whatever code the checkout holds, checked by no hash.
 ## Settings from the console
 
 Where your operator runs a console that serves the settings, the server needs one join
-URL from it: from 0.130.0 you set it as `CB_JOIN_URL`, with `CB_RESPONSIBLE_HUMAN` beside it,
-in the environment of the OpenCode process that serves the project
+URL from it: from 0.130.0 you set it as `CB_JOIN_URL` (with `CB_RESPONSIBLE_HUMAN` beside it
+only [without the TUI](#login)) in the environment of the OpenCode process that serves the project
 ([below](#the-environment-is-the-services)), never through the agent and never in a file the
 agent can write, such as the project's `opencode.json`; no command runs at the host. The
 console's "Add agent" drawer shows the lines ([joining the bus](../docs/join.md)). Under
 corral you set them in your shell on the host and corral passes them through
 ([the corral guide](corral.md#a-worked-corralyml)). Before 0.114.0 the server took
 `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead. The values and the case
-without a console are in the operator guide
+without a console are in the setup guide
 ([what you hand to a person](../docs/operator-guide.md#give-a-person-access)); what the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
 

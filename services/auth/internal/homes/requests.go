@@ -29,12 +29,17 @@ const (
 )
 
 // Members is the answer to a members request: the home's owner and members as
-// anchors, the ones the account records carry.
+// anchors, the ones the account records carry. Members are the direct members,
+// then the people of the home's groups (ADR-043 point 7, RT-6.61), so a bridge
+// of an older release, which decodes the answer leniently, adds them alike.
+// GroupsUnread says that the home's groups count but their people could not be
+// read: Members then holds the direct members only, never fewer.
 type Members struct {
-	V       int      `json:"v"`
-	Channel string   `json:"channel"`
-	Owner   string   `json:"owner"`
-	Members []string `json:"members"`
+	V            int      `json:"v"`
+	Channel      string   `json:"channel"`
+	Owner        string   `json:"owner"`
+	Members      []string `json:"members"`
+	GroupsUnread bool     `json:"groups_unread,omitempty"`
 }
 
 // ChatIDRequest is the body of a chat id request. People is the bridge's report on who it added
@@ -124,7 +129,7 @@ func (s *Server) members(ctx context.Context, home string, _ []byte) any {
 		s.Log.Info("homes", "event", "members refused", "channel", home, "reason", err.Error())
 		return Answer{V: 1, Error: public(err)}
 	}
-	return Members{V: 1, Channel: home, Owner: got.Owner, Members: got.Members}
+	return Members{V: 1, Channel: home, Owner: got.Owner, Members: got.Members, GroupsUnread: got.GroupsUnread}
 }
 
 func (s *Server) chatID(ctx context.Context, home string, data []byte) any {
