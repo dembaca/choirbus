@@ -6019,7 +6019,8 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      extension.
 
 6. **The console's manage page makes the join URL.** "Add agents" for a home of the person's (ADR-023;
-   since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
+   since 0.132.0 also a home of another person they are a member of, #1445; `?owner=` stays the person
+   who joins; since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
    URL with that person's username as `?owner=` and the command to run it with (since #1370
    `CB_RESPONSIBLE_HUMAN` beside it only where point 3 requires it). **The console never shows
    a fingerprint** (a fingerprint it hands out would be its word about itself), at most the TXT record's
