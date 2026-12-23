@@ -2190,25 +2190,26 @@ def _asked(need: str) -> str:
 
 
 def _ask_shape(need: str, context: str, recommendation: str, decision: str, where: str,
-               answers: list[str]) -> str:
+               answers: list[str], note: str = "") -> str:
     """Why an ask's shape is refused, '' when it passes: more than one question (RT-6.11), or
     too long for its full card (_card_too_long, #667 part 2)."""
     if _questions(f"{need} {context}") > 1:
         return ("one question per ask: ask the most important one now, wait for the "
                 "answer, then the next — it may settle the rest")
-    return _card_too_long(need, context, recommendation, decision, where, answers)
+    return _card_too_long(need, context, recommendation, decision, where, answers, note)
 
 
 def _card_too_long(need: str, context: str, recommendation: str, decision: str, where: str,
-                   answers: list[str]) -> str:
+                   answers: list[str], note: str = "") -> str:
     """Why an ask is too long for its full card (#667 part 2), '' when it fits: its texts
     together over natsbus.ASK_CARD_TEXT_MAX characters, counted as written (before spaces are
     collapsed, so the asks file, which keeps each part up to that bound as written, never cuts
     what the card shows: review of #667 part 2); an answer over ASK_ANSWER_MAX (the card keeps
     answers by the record's rule, which cuts a longer one); or its card, encoded with the
     longest id a home can give, over ASK_CARD_MAX_BYTES (text of three bytes a character, CJK,
-    passes the first and not the last). Checked before an ask is posted or queued."""
-    head, ctx = _title_and_context(need, context)
+    passes the first and not the last). `note`, the server's own line, counts too. Checked before
+    an ask is posted or queued."""
+    head, ctx = _title_and_context(need, context, note)
     if long := next((a for a in answers if len(" ".join(a.split())) > natsbus.ASK_ANSWER_MAX), ""):
         return (f"answers: {long[:40]!r}… is over {natsbus.ASK_ANSWER_MAX} characters: keep each "
                 "answer short, the detail goes into context")
@@ -2225,11 +2226,13 @@ def _card_too_long(need: str, context: str, recommendation: str, decision: str, 
     return ""
 
 
-def _title_and_context(need: str, context: str) -> tuple[str, str]:
+def _title_and_context(need: str, context: str, note: str = "") -> tuple[str, str]:
     """The bold title of an ask and its context, with the rest of `need` as the
-    first paragraph (RT-6.11 step 1); for the direct and the queued post alike."""
+    first paragraph (RT-6.11 step 1); for the direct and the queued post alike.
+    `note`, what the server set in the agent's place (RT-6.11 step 9), stands before
+    all of it: a text too long for a reader is cut at its end."""
     head, rest = _headline(need)
-    return head, f"{rest}\n\n{context}" if rest and context.strip() else rest or context
+    return head, "\n\n".join(p for p in (note, rest, context) if p.strip())
 
 
 # What in an ask holds no question of its own (RT-6.11 step 1): a code span or
@@ -3408,7 +3411,7 @@ async def ask_human(
     note = _class_note(kind, ask_class, action, texts)
     if hint := _approval_hint(effective, answer_list):
         return _unposted(hint, note)
-    if shape := _ask_shape(need, context, recommendation, decision, where, answer_list):
+    if shape := _ask_shape(need, context, recommendation, decision, where, answer_list, note.person):
         return _out("ask_human", {"posted": False, "hint": shape})
     typed, effective, hint = _typed_ask(ask_class, action, object, scope, effective, texts, answer_list)
     if hint:
@@ -3436,14 +3439,14 @@ async def ask_human(
             "need": need, "context": context, "recommendation": recommendation,
             "decision": decision, "where": where, "blocking": blocking,
             "answers": answer_list, "who": who, "link": root_id, "kind": effective,
-            "only_human": only_human, "typed": _typed_dict(typed)})
+            "only_human": only_human, "typed": _typed_dict(typed), "note": note.person})
         out = {"posted": False, "queued": True, "id": qid, "position": position, "behind": behind,
                **({"answers": answer_list} if answer_list else {}),
                "hint": f"{target} still has your ask {behind} open: this one is posted when it is "
                        "answered or resolved; you get an ask_posted event; resolve_ask "
                        f"{qid} withdraws it", "kind": effective, **_class_out(kind, effective, floored, note)}
         return _out("ask_human", _with_unmentioned(out | route, everyone, ask=True))
-    head, context = _title_and_context(need, context)
+    head, context = _title_and_context(need, context, note.person)
     out = await _post_ask(client, me, to=target, head=head, need=need, context=context,
                           recommendation=recommendation, decision=decision, where=where,
                           blocking=blocking, answers=answer_list, root_id=root_id,
@@ -3525,7 +3528,7 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
                 "need", "context", "recommendation", "decision", "where")]
             answers = [(await _unmention(client, a))[0]
                        for a in asks.normalize_answers(e["answers"])]
-            head, context = _title_and_context(need, ctx)
+            head, context = _title_and_context(need, ctx, e.get("note", ""))
             out = await _post_ask(
                 client, me, to=target, head=head, need=need, context=context,
                 recommendation=rec, decision=dec, where=where,
@@ -3732,27 +3735,27 @@ def _floor_texts(need: str, decision: str, answers: list[str], described: tuple[
     return (*texts, obj, scope) if weak else texts
 
 
-def _class_note(kind: str, declared: str, action: str, texts: tuple[str, ...]) -> str:
-    """RT-6.11 step 9: what the agent is told when the server set another class or action than it
-    declared (a question without a class is an approach), and the ask's word that did; '' for nothing
+def _class_note(kind: str, declared: str, action: str, texts: tuple[str, ...]) -> askclass.SetNote:
+    """RT-6.11 step 9: what the agent and the person are told when the server set another class or action than it
+    declared (a question without a class is an approach), and the ask's word that did; empty for nothing
     set, nothing declared, or a declaration that is refused."""
     cls, action = declared.strip().lower(), action.strip().lower()
     if not cls and kind.strip().lower() == askroute.QUESTION:
         cls = "approach"
     if not askclass.known(cls, action):
-        return ""
+        return askclass.SetNote()
     base, named = askclass.Typed(cls, action), askroute.named(*texts)
     return askclass.set_note(base, askclass.lift(base, named, *texts), named, *texts)
 
 
-def _class_out(kind: str, effective: str, floored: str | None, note: str) -> dict[str, str]:
+def _class_out(kind: str, effective: str, floored: str | None, note: askclass.SetNote) -> dict[str, str]:
     """What the server's words changed, for ask_human's result (RT-6.11 step 9, RT-6.25 step 1)."""
     return ({"kind_declared": kind} if effective != kind.strip().lower() else {}) \
-        | ({"floor": floored} if floored else {}) | ({"class_set": note} if note else {})
+        | ({"floor": floored} if floored else {}) | ({"class_set": note.agent} if note.agent else {})
 
 
-def _unposted(hint: str, note: str) -> str:
-    return _out("ask_human", {"posted": False, "hint": f"{hint}. The server set {note}" if note else hint})
+def _unposted(hint: str, note: askclass.SetNote) -> str:
+    return _out("ask_human", {"posted": False, "hint": f"{hint}. The server set {note.agent}" if note.agent else hint})
 
 
 def _typed_ask(declared: str, action: str, obj: str, scope: str, effective: str,

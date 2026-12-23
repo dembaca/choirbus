@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import NamedTuple
 
 CLASSES = ("approach", "effect", "host")  # lowest first: the higher one counts when an ask touches two
 RANK = {c: i for i, c in enumerate(CLASSES)}
@@ -126,16 +127,29 @@ def lift(declared: Typed, named: Named, *texts: str) -> Typed:
     return Typed(higher(top, declared.cls), actions[0], declared.object, declared.scope) if actions else declared
 
 
-def set_note(declared: Typed, got: Typed | None, named: Named, *texts: str) -> str:
-    """For the asking agent: which class and action the server set in place of the declared ones and by
-    which word of the ask, '' when it set none. The word is the ask's own text: short, without markup."""
+class SetNote(NamedTuple):
+    """That the server set another class or action than declared, '' twice when it did not: for the
+    asking agent (ask_human's result) and for the person (the first paragraph of the ask's context)."""
+    agent: str = ""
+    person: str = ""
+
+
+def set_note(declared: Typed, got: Typed | None, named: Named, *texts: str) -> SetNote:
+    """Which class and action the server set in place of the declared ones and by which word of the
+    ask. The word is the ask's own text: short, without markup; all else is from the closed lists."""
     if got is None or (got.cls, got.action) == (declared.cls, declared.action):
-        return ""
+        return SetNote()
     word = next(w for cls, action, w in _found(named, *texts) if (cls, action) == (got.cls, got.action))
     word = " ".join(re.sub(r"[^\w\s$€£.-]|_|\.(?!\d)", " ", word).split())
     word = word if len(word) <= WORD_MAX else word[:WORD_MAX].rstrip() + "…"
     was = f"your {declared.cls}/{declared.action}" if declared.action else "approach"
-    return f'{got.cls}/{got.action}, not {was}: the ask says "{word}"'
+    agent = f'{got.cls}/{got.action}, not {was}: the ask says "{word}"'
+    if got.cls == declared.cls:
+        what, said = f"Action set by the server: {got.action}", declared.action
+    else:
+        what = f"Class and action set by the server: {got.cls}, {got.action}"
+        said = f"{declared.cls}, {declared.action or 'no action'}"
+    return SetNote(agent, f'{what} (from "{word}" in the ask; the agent said {said}).')
 
 
 def _declared(declared: str, action: str, obj: str, scope: str, question: bool) -> Typed | None:

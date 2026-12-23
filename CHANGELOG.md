@@ -18,6 +18,7 @@ Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed an
   - An ask declared `write` or `run` that names another action gets that action, so a person no longer signs a "write" for a merge; for these two `object` and `scope` are read as well. Any other declared action stays.
   - "Go ahead as described?" is judged by its context and recommendation.
   - `ask_human` tells the agent in `class_set` which class and action the server set in place of the declared ones, and by which word of the ask; a refusal that follows from it names the word too.
+  - The person reads it before answering: the ask's context then begins with a line of the server's own, `Action set by the server: merge (from "merge" in the ask; the agent said write).`, in the post, its copy in Mattermost and the console. The line is part of what a signed approval covers; no console or bridge needs an update for it.
 - **The console's "Add agent" drawer and the `/join` page ask for `CB_RESPONSIBLE_HUMAN` only where the harness needs it ([RT-6.51 step 11](docs/arc42/06-runtime-view.md#651-joining-with-one-url), #1370):** Cursor, Codex and Vibe have a tab of their own.
 
 ### Fixed

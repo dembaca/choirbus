@@ -320,5 +320,5 @@ def test_the_word_is_short_and_plain() -> None:
     for text, word in (("send **`@all`** [x](http://y) _z_ slack", "send all x http y z slack"),
                        ("send " + "z" * 38 + " slack", "send " + "z" * 35 + "…")):
         got = askclass.lift(askclass.Typed("approach"), askroute.named(text), text)
-        note = askclass.set_note(askclass.Typed("approach"), got, askroute.named(text), text)
+        note = askclass.set_note(askclass.Typed("approach"), got, askroute.named(text), text).agent
         assert note == 'effect/write, not approach: the ask says "' + word + '"'
