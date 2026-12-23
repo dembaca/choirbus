@@ -84,14 +84,10 @@ def _asks(name: str, m: re.Match[str]) -> bool:
     return not (_thing(name, after) or _WHEN.search(before)) or (name in _THING_OF and _started(m, before, after))
 
 
-def readings(texts: tuple[str, ...]) -> tuple[str, ...]:
-    """The texts as they are read: as one, and then each by itself (a form that ends a clause ends one of
-    them too)."""
-    return (" ".join(t for t in texts if t), *(t for t in texts if t))
-
-
 def _matches(rx: re.Pattern[str], texts: tuple[str, ...]) -> Iterator[re.Match[str]]:
-    for text in readings(texts):
+    """What rx finds in the texts, read as one and then each by itself (a form that ends a clause
+    ends one of them too)."""
+    for text in (" ".join(t for t in texts if t), *(t for t in texts if t)):
         yield from rx.finditer(text)
 
 

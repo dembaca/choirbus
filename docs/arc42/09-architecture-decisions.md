@@ -3167,19 +3167,6 @@ anchors stay and have to be named, not denied.
      in, install, permission rule. Words that turn up in ordinary asks ("key",
      "trust", "settings", as in "the release keys" or "a key question") lift
      nothing on their own; the agent's declared class and action decide there.
-   - **A word of `host` in the title of the PR to merge does not lift**
-     (since 0.132.0, #1379). A merge is `effect`; "Merge #5 (the CLI logs
-     in itself)?" became `host` by a word of the PR's title. Where the
-     declared action is `merge`, the object names one PR and nothing else, and
-     every such word stands in the parenthesis right behind that PR, the ask
-     stays a merge, unless the parenthesis or the text beside it holds a sign
-     of a second act (RT-6.11 step 9). In doubt it is `host`.
-     The server recognises a title by form and place; it cannot check that it
-     is the PR's real one. That is acceptable for three reasons. The approval
-     a person signs is for the action `merge` on that PR only. An agent could
-     leave the title out, or put it into the context, which is not read, so
-     the word there protects nobody. And the check for a second act keeps an
-     honest mixed ask at `host`.
    - **A lift carries its action.** The word that lifted names the action (the
      floor's "merge" is the action `merge`, "install" is `install`). A word
      that asks for an act names the action before one that only holds its name

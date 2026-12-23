@@ -57,7 +57,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import a2a, askclass, asks, asktitle, askwords, attest, lease, owners, release, session_file, stats
+from . import a2a, askclass, asks, askwords, attest, lease, owners, release, session_file, stats
 from . import config
 from .model import Mark, Post
 
@@ -208,23 +208,6 @@ def named(*texts: str) -> askclass.Named:
 def floor(*texts: str) -> str | None:
     """The first action with effect the texts name (`named`), None for none."""
     return next((h.name for h in named(*texts)), None)
-
-
-_HOST = (*(rx for _, _, rx in askclass.HOST_WORDS),
-         *(rx for name, rx in FLOOR if askclass.FLOOR_ACTION[name][0] == "host"))
-
-
-def titled(typed: tuple[str, str, str], texts: tuple[str, ...], beside: tuple[str, ...]) -> bool:
-    """Whether the words of `host` in an ask lift it not, since all of them stand in the title of the one PR a
-    declared merge names (asktitle, RT-6.11 step 9). `typed` is the declared class, action and object, `beside`
-    what else must hold no such word and ask for no second act: the whole need and the scope."""
-    from .natsbus import card_text  # as the card shows the object
-
-    cls, action, obj = typed
-    if (cls.strip().lower(), action.strip().lower()) != ("effect", "merge"):
-        return False
-    of = asktitle.pr(card_text(obj, askclass.TEXT_MAX + 1) or "")
-    return of is not None and asktitle.only_in(of, _HOST, *dict.fromkeys((*askwords.readings(texts), *beside)))
 
 
 def delete_asked(*texts: str) -> str:

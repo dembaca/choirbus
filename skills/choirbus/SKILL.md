@@ -172,7 +172,7 @@ name merge, deploy, release, install, delete, push, restart, stop, an external w
 **Class (RT-6.11):** `ask_class` `effect` (merge, tag, release, publish, deploy, push, delete, write, spend, run) or `host`
 (tool, run, sandbox, secret, login, install, trust, permission, settings) with its `action`, `object`, `scope`; `approach` for a
 question. Your server lifts a class by the ask's words, never lowers it, and sets the action they name over a declared `write`
-or `run` (`class_set`): declare a merge as `merge`, `object` only the PR (`PR 5`). A refusal names the actions. Where keys are pinned
+or `run` (`class_set`): declare a merge as `merge`. A refusal names the actions. Where keys are pinned
 only a signed answer approves `effect` or `host`; refusing and `approach` need none.
 A human sets it: `ask-mode coordinator` in the home; once the registrar's
 keys are pinned only its owner, in the console (`signed: true`).

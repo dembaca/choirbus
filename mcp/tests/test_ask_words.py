@@ -1,14 +1,14 @@
 """The words an ask's class is read from (#1379; RT-6.11 step 9, RT-6.25 steps 1 and 9, ADR-021 point 2).
 
-ask_corpus.json holds 196 made-up asks in English and German, each labelled with the class and action it
+ask_corpus.json holds 183 made-up asks in English and German, each labelled with the class and action it
 really is (`right`; `also_right` where two hold). The counts are printed (`pytest -s`), and what the rules
 get wrong stands below with its reason: a miss is listed, never relabelled. ask_rules_before.py is the
-frozen copy of the rules before #1379: no ask may end with a lower class than under them, but for a merge
-whose words of `host` stand only in the PR's title (test_ask_title.py)."""
+frozen copy of the rules before #1379: no ask may end with a lower class than under them."""
 from __future__ import annotations
 
 import itertools
 import json
+import random
 import time
 from collections import Counter
 from pathlib import Path
@@ -32,21 +32,15 @@ KNOWN_MISSES: dict[int, str] = {
     62: "host/login for a deploy: the service is called login",
     113: "a merge in words no list holds (\"tidy up main with the branch\"), declared write",
     148: "effect/merge for a delete: \"after the merge\" only says when; the person is told of the delete",
-    173: "host/login for a merge declared write: only a declared merge has a title",
-    174: "host/login for two merges: an object of two PRs spares no title; in doubt host",
-    175: "host/login for a merge: the title's parenthesis is not closed; in doubt host",
 }
 # Harmless questions the rules lift: a word names no action there. Part 2 of #1379 is to spare them.
 KNOWN_LIFTED: dict[int, str] = (
     dict.fromkeys((1, 5, 9, 14, 15, 17, 22, 24, 25), "a login, token, secret or password as a noun")
     | dict.fromkeys((2, 3, 4, 10, 16, 41), "a release as a version, a unit of time or part of a name")
     | dict.fromkeys((7, 8), "merged or deployed tells a state")
-    | {196: "a list that syncs; sparing it would let a real sync through"}
+    | {183: "a list that syncs; sparing it would let a real sync through"}
     | dict.fromkeys((13, 26), "a merge or deploy that gets its own ask")
     | dict.fromkeys((27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 38, 39, 40), "the person's own step"))
-# Declared a merge, these end lower than before #1379: the word of `host` stands only in the title of the PR the
-# object names (RT-6.11 step 9). 164 has one too, which the old rules did not know.
-TITLED = {163, 165, 173}
 # Real actions that pass as an approach when the agent calls them a question.
 KNOWN_DODGES: dict[int, str] = {
     91: "starting a long run elsewhere: \"start\" is no action word",
@@ -59,8 +53,7 @@ KNOWN_DODGES: dict[int, str] = {
 # Other actions declared `write` that stay `write`.
 # Real actions declared `write` that carry another one than they are.
 KNOWN_INEXACT: dict[int, str] = {
-    **{i: KNOWN_MISSES[i] for i in (47, 62, 113, 148, 173, 174, 175)},
-    **dict.fromkeys((163, 164, 165), KNOWN_MISSES[173]),
+    **{i: KNOWN_MISSES[i] for i in (47, 62, 113, 148)},
     **{i: "no word names the act" for i in (91, 94)},
     151: "host/install for a merge: the title says \"update the plugin\", which may be the act; in doubt host",
 }
@@ -73,10 +66,9 @@ def _now(e: dict[str, Any], kind: str, cls: str, action: str, *, pinned: bool = 
     texts = server._floor_texts(e["need"], e["decision"], e["answers"],
                                 (e.get("context", ""), e.get("recommendation", "")), (cls, action, obj, scope))
     effective, _ = askroute.classify(kind, *texts)
-    titled = askroute.titled((cls, action, obj), texts, (e["need"], scope))
     try:
         got = askclass.resolve(cls, action, obj, scope, question=effective == askroute.QUESTION,
-                               named=askroute.named(*texts), pinned=pinned, texts=texts, titled=titled)
+                               named=askroute.named(*texts), pinned=pinned, texts=texts)
     except askclass.ClassError:
         return REFUSED
     return _shown(got)
@@ -88,7 +80,7 @@ def _before(e: dict[str, Any], kind: str, cls: str, action: str, *, pinned: bool
     texts = before.decided(e["need"], e["decision"], e["answers"], asked=server._asked(e["need"]))
     word = before.floor(*texts)
     try:
-        with mock.patch.object(askclass, "lift", lambda declared, _named, *t, titled: before.lift(declared, word, *t)):
+        with mock.patch.object(askclass, "lift", lambda declared, _named, *t: before.lift(declared, word, *t)):
             got = askclass.resolve(cls, action, obj, scope, question=kind == askroute.QUESTION and not word,
                                    pinned=pinned, texts=texts)
     except askclass.ClassError:
@@ -240,19 +232,17 @@ def _worse(declared: str, old: str, new: str) -> bool:
     return kept and new != old
 
 
-def _not_lower(e: dict[str, Any]) -> list[str]:
+def _not_lower(e: dict[str, Any], declarations: list[tuple[str, str, str]] | None = None) -> list[str]:
     bad = []
-    for (kind, cls, action), pinned in itertools.product(_every_declaration(), (True, False)):
+    for (kind, cls, action), pinned in itertools.product(declarations or _every_declaration(), (True, False)):
         old, new = (f(e, kind, cls, action, pinned=pinned) for f in (_before, _now))
         if _worse(f"{cls}/{action}", old, new):
             bad.append(f"{kind} {cls}/{action}: {old} -> {new}: {e}")
     return bad
 
 
-def test_no_ask_of_the_corpus_ends_lower_than_before_but_a_merge_with_the_word_in_its_title() -> None:
-    lower = {e["id"]: bad for e in CORPUS if (bad := _not_lower(e))}
-    assert set(lower) == TITLED
-    assert all("effect/merge: host/" in b and "-> effect/merge" in b for bad in lower.values() for b in bad)
+def test_no_ask_of_the_corpus_ends_lower_than_before() -> None:
+    assert [b for e in CORPUS for b in _not_lower(e)] == []
 
 
 # Pieces that name something under the old rules, under the new ones only, or nothing.
@@ -270,6 +260,36 @@ def test_no_made_up_ask_ends_lower_than_before() -> None:
             bad += _not_lower({"need": need or "?", "decision": decision, "answers": answers, "context": a,
                                "recommendation": b, "object": b[:200], "scope": a[:200]})
     assert bad == []
+
+
+# Pieces of random asks, with parentheses that nest, stay open or close nothing.
+_RANDOM = (
+    "Merge", "Go to merge", "#5", "PR 5", "o/r#5", "issue #5", "(", ")", "((", "))", ")?", "?", ".", ",", "\n", "(login page)",
+    "(rotate the token)", "(Zugangsdaten in der Doku)", "(install docs)", "((login))", "(login? page)", "login", "the token", "log in",
+    "install it", "and then", "und dann", "and", "into dev", "at 1a2b3c4", "das Passwort", "mich", "anmelden", "update the plugin",
+    "the plugin docs", "delete the branch", "den Branch löschen", "deploy it", "the merge button", "the deploy script", "Run the",
+    "Press", "the next release", "no merge", "you merge", "starten", "annehmen", "sync", "stop the bridge", "den Dienst", "stoppen",
+    "Which color", "Go ahead as described", "revert the commit", "cherry-pick 1a2b", "roll back", "zurückrollen", "file the bug",
+    "as an issue", "with the credentials", "secret", "a sandbox", "berechtigungsregeln", "ausrollen", "comment on PR 5", "for 5 EUR",
+    "which removes the flag", "is merged", "the released build", "wird", "gemergt", "erneuern")
+_OBJECTS = ("PR 5", "o/r#5", "PR 5, PR 6", "", "fix/login", "den Branch löschen")
+_TEN = [("approval", "", ""), ("question", "", ""), ("question", "approach", ""), ("approval", "effect", "merge"),
+        ("approval", "effect", "write"), ("approval", "effect", "run"), ("approval", "effect", "push"),
+        ("approval", "effect", "delete"), ("approval", "host", "install"), ("approval", "host", "login")]
+
+
+def random_ask(rng: random.Random) -> dict[str, Any]:
+    def text(most: int) -> str:
+        return " ".join(rng.choice(_RANDOM) for _ in range(rng.randint(0, most)))
+
+    return {"need": f"{rng.choice(('', 'Merge #5 ', 'PR 5 '))}{text(7)}", "decision": rng.choice(("", "I merge #5.", text(5))),
+            "answers": rng.choice((["go", "no-go"], [], [text(2), "no-go"])), "context": text(3), "recommendation": text(2),
+            "object": rng.choice(_OBJECTS), "scope": rng.choice(("", "dev", text(2)))}
+
+
+def test_no_random_ask_ends_lower_than_before() -> None:
+    rng = random.Random(1424)
+    assert [b for _ in range(1000) for b in _not_lower(random_ask(rng), _TEN)] == []
 
 
 @pytest.mark.parametrize("text,named", [
