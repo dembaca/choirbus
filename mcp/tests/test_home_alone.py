@@ -16,7 +16,7 @@ from test_natsbus import Rig, until
 from test_planb_piece12 import GUEST_ID, IDS, _history, rig  # noqa: F401 — the live fixture
 from test_planb_piece5b import Bridge
 
-from choirbus import compose, hookapi, identity, lease, natsbus, nats_port, server, startstage
+from choirbus import compose, hookapi, identity, lease, login, natsbus, nats_port, server, startstage
 from choirbus.nats_port import NatsPort, NatsPortError
 from choirbus.natsbus import NatsSettings
 
@@ -163,6 +163,44 @@ async def test_a_refused_login_with_the_home_alone_names_the_likely_cause(sessio
     assert server._status_conn(client)[0] == "connecting"
 
 
+class _Login:
+    """A running login in one state."""
+
+    def __init__(self, snap: login.LoginState) -> None:
+        self.snap = snap
+
+    def state(self) -> login.LoginState:
+        return self.snap
+
+
+HELD = [(login.LoginState("waiting", by="link", left=60), "waiting for the device login", ("connecting", "login")),
+        (login.LoginState("cooling", why="was declined", again_in=30), "the last approval was declined", ("off", "login")),
+        (login.LoginState("error", error=login.LoginError("x")), "the last login failed", ("off", "login"))]
+
+
+@pytest.mark.parametrize(("snap", "says", "conn"), HELD)
+@pytest.mark.parametrize("ids", [None, {"home": ""}])  # the start gave up once; on NATS without any channel
+async def test_a_login_that_waits_or_failed_is_the_reason(
+        session: Any, monkeypatch: pytest.MonkeyPatch, ids: dict[str, str] | None, snap: login.LoginState, says: str,
+        conn: tuple[str, str]) -> None:
+    """The home's owner cannot help while the login itself is held: its own reason comes first."""
+    port = _port((), ids, natsbus.HOME_MISSING if ids else "")
+    port._record_late, port._up = ids is None, ids is not None
+    client = session(port)
+    monkeypatch.setattr(login, "_current", _Login(snap))
+    info = await server.bus_info_dict()
+    assert info["on_bus"] is False and info["reason"].startswith(says) and info["how"] == server.LOGIN_HOW
+    assert server._status_conn(client) == conn
+    assert (await hookapi._bus_line(server))["reason"].startswith(says)
+    assert not port.started  # without a channel it is off the bus all the same
+    if ids is None:
+        assert port.alone() == "" and "lobby_note" not in info
+    else:
+        assert OFF in port.alone() and "no channel at all" in info["lobby_note"]
+    monkeypatch.setattr(login, "_current", _Login(login.LoginState("token")))
+    assert (await server.bus_info_dict())["reason"] == port.alone() != ""
+
+
 # --- live --------------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -191,7 +229,9 @@ async def test_the_home_comes_by_itself_to_a_session_without_any_channel(world: 
     send refused, and on it with the credential that names the id, without a restart."""
     w = world
     w.no_chat = True
+    w.port._record_late = True  # an earlier try gave up: over with the start that succeeds
     await w.start("home")
+    assert w.port._record_late is False
     bus: Any = w.port._bus
     assert not w.port.started and w.port.failure is None and bus._looks_until > 0
     info = await server.bus_info_dict()
@@ -205,6 +245,7 @@ async def test_the_home_comes_by_itself_to_a_session_without_any_channel(world: 
     (event,) = await w.events()
     assert event["granted"] == "true"
     await until(lambda: w.port.started, what="the session on the bus")
+    assert w.port._record_late is False
     info = await server.bus_info_dict()
     assert info["on_bus"] is True and "reason" not in info and startstage.current() == []
     assert info["lobby_note"] == server.NO_LOBBY_NOTE

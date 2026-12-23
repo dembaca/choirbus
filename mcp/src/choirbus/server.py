@@ -1680,9 +1680,10 @@ NO_LOBBY_NOTE = f"{NO_LOBBY}, so this session runs with its home and guests alon
 
 
 def _alone(client: BusClient) -> str:
-    """Why the session has no channel at all and is off the bus (NatsPort.alone, RT-6.10 step 8), else ''."""
+    """Why the session has no channel at all and is off the bus (NatsPort.alone, RT-6.10 step 8), else '';
+    '' too while the login waits or failed, since that has to be settled first and says so itself."""
     port = compose.nats_port_of(client)
-    return port.alone() if port is not None else ""
+    return port.alone() if port is not None and not login.held() else ""
 
 
 def _port_without_home(client: BusClient) -> NatsPort | None:
@@ -1947,7 +1948,7 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
     if compose.has_nats_side(client):
-        return _alone(client) or _login_wait_reason()
+        return str(login_info()["reason"]) if login.held() else _alone(client) or _login_wait_reason()
     return reason
 
 
@@ -2047,7 +2048,7 @@ async def bus_info_dict() -> dict[str, Any]:
         "reason": _off_bus_reason(client, exc),
         "login": login_info(for_model=True),
         "how": _off_how(client),
-        **(_lobby_note(client) if client is not None and _alone(client) else {}),
+        **(_lobby_note(client) if client is not None and _port_without_home(client) else {}),
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
         **_cli_line(),  # #673: the shell clients' folder
         "release": release.info(VERSION),

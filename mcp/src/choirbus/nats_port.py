@@ -1138,6 +1138,7 @@ class NatsPort:
                 self._guests_moved()
                 self._watch = asyncio.create_task(self._watch_people())
                 startstage.clear("nats")
+                self._record_late = False
                 self._homes_task = asyncio.create_task(self._check_homes_when_read(bus))
                 self._home_was = natsbus.HOME_GRANTED  # what the start assumed: a home away is a change
                 self._on_home_grant()
@@ -1235,10 +1236,13 @@ class NatsPort:
         since #1326 no lobby is assumed): its home is away and no guest channel or lobby is granted;
         or, once a start gave up waiting for the channel record, it asks for its home alone, and the
         login service lets nobody in whom it grants no channel: the likely cause, not a certain one,
-        since any refused login looks the same from here."""
+        since any refused login looks the same from here. That guess is not made while the login itself
+        waits or failed (login.held)."""
+        from .login import held
+
         if self._granted_ids() is not None:
             return "" if self.others() else self.home_away()
-        if not (self._record_late and self._asks_home_alone()):
+        if not (self._record_late and self._asks_home_alone()) or held():
             return ""
         return ("the login service has not let this session in; the likely cause: it has no guest channel and no "
                 f"lobby, so it gets in only with its home ~{self._s.home}, and access to that is missing: its owner "
