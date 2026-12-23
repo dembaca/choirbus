@@ -3328,7 +3328,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 
 ### Sequence
 
-1. **The record.** The person signs `foreign-requests` on the Manage page with the passkey: a default, a level per home, the approved persons per home, a term (ADR-045 point 2). It goes over the trust carrier as `chat-approvals` does (RT-6.52 step 12); the host judges it the same way, and a verified record counts also on a host whose store has no entry yet.
+1. **The record.** The person signs `foreign-requests` on the Manage page with the passkey: a default, a level per home, the approved persons per home, a term (ADR-045 point 2). It goes over the trust carrier as `chat-approvals` does (RT-6.52 step 12); the host judges it the same way. On a host whose store has no entry yet, "Nobody" counts at once; a more open level only once the person has signed again (on the Manage page "Renew" is enough), and until then "as today".
 2. **Tasks first.** A post is judged for `followed` (RT-6.54) and `mandated` (RT-6.26) before the gate; such a post is a task and passes at every level. One whose follow is not settled yet is held without an ask until it is.
 3. **What else is outside the setting.** An author with this host's owner's anchor (own agents); an answer to the agent's own question (a reply by whom its root or DM addressed, up to 24 hours after its last post there); a post without a mention that wakes the crown or a circle (RT-6.53 step 6); guest channels and the lobby. An account without an anchor (`-`) is always refused.
 4. **The level.** The home's own entry, or the default. No record: **as today**, with no wait. A store that knows a record, the carrier not read to its end: held, at most 15 minutes. Past `until`: "as today", except "Nobody", which holds until a newer record. A public home reads "Home members" as "People I approve", and persons always count so until the bridge marks members.
@@ -3349,7 +3349,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 1 | A record signed by another key than a pinned one, off the schema, older than the newest seen | Refused; the record in force stays, or "as today" without one |
 | 1 | The host runs a release before this one | It drops the kind; today's rule holds there |
 | 1 | The page signs "Require Signed Approvals" and this record, and the second gesture fails | The first stays signed; the page marks the other row unsigned |
-| 1 | A carrier holds the newest record back from a new host | An older verified record counts there, until its `until` |
+| 1 | A carrier holds the newest record back from a new host | Only an older "Nobody" counts there; a more open level waits for a record signed after the host's first entry: "as today" until then |
 | 4 | The carrier is not read to its end within 15 minutes | As today |
 | 4 | The owner of this host or the author's attestation cannot be read | As today |
 | 5 | The stored entry cannot be written | The post is held for this session only and no ask goes out |

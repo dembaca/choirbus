@@ -10031,11 +10031,12 @@ the coordinator. Two questions are open with the owner: the default (point 1) an
    a host before this release drops a kind it does not know and so keeps today's rule.
    - Carrier and host check are those of `chat-approvals`: the person's subject on the trust carrier, the
      signer this host's pinned owner, a key that counts for approvals; the newest record seen and its
-     digest are kept in the login store, so an older record never comes back. **A verified record counts
-     also without an entry in the store** (unlike `chat-approvals`, which stays at its strictest until the
-     person signs again): otherwise a new host would never apply "Nobody". The host then writes the entry.
-     Known limit: a carrier that holds the newest record back from a new host can make an older one count
-     there, bounded by its `until`.
+     digest are kept in the login store, so an older record never comes back. **A host without an entry
+     in the store** writes one with the present time, as for `chat-approvals`. A verified record's
+     "Nobody" counts there at once, since it only narrows; a more open level counts only once the person
+     has signed again after that time, and until then "as today" holds. "Renew" on the Manage page is
+     enough for that. So a carrier that holds the newest record back can make no older, looser one count
+     on a new host.
    - No new subject, stream or right, and no new record beside this kind ([the rights matrix, section
      8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
    - **A yes to one person lives in the record:** "Yes, and here" signs a new record with the person
