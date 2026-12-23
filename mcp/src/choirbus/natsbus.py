@@ -2643,7 +2643,7 @@ class NatsBus:
         self._trust_flags: dict[str, tuple[bool, bool]] = {}
         from . import ownerkeys  # RT-6.55: which owner's key list record counts at this host
 
-        ownerkeys.bind(self._own_owner_anchor)
+        ownerkeys.bind(self._own_owner_anchor, self._own_login)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -4217,6 +4217,11 @@ class NatsBus:
         """This session's owner anchor as its attestation record names it, '' while none is known."""
         att = self.attestation_of(self.name)
         return att.owner_anchor if att is not None else ""
+
+    def _own_login(self) -> str:
+        """The person of this host's own Keycloak login (the token's `preferred_username`), whom the
+        login service must attest as the owner for the owner's keys to count (RT-6.55 step 7a, #1397)."""
+        return self._owner
 
     def _on_account_msg(self, account: str, msg: Any, ack: Any) -> None:
         """RT-6.42 step 3: the newest message counts; one that does not decode erases the record

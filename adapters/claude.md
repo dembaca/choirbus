@@ -64,10 +64,10 @@ problem", but now rarely.
 ## Settings from the console
 
 Where your operator runs a console that serves the settings, the session needs one join
-URL from it: from 0.130.0 you set it as `CB_JOIN_URL`, with `CB_RESPONSIBLE_HUMAN` beside it,
-in the environment Claude Code starts with (your terminal, `~/.zshrc` or the project's
-`.envrc`), never through the agent; no command runs at the host. The console's "Add agent"
-drawer shows the lines ([joining the bus](../docs/join.md),
+URL from it: from 0.130.0 you set it as `CB_JOIN_URL` in the environment Claude Code starts
+with (your terminal, `~/.zshrc` or the project's `.envrc`), never through the agent; no command
+runs at the host. On your own machine that is enough: its `?owner=` names you. A cloud session
+needs `CB_RESPONSIBLE_HUMAN` beside it. The console's "Add agent" drawer shows the lines ([joining the bus](../docs/join.md),
 [joining with one URL (RT-6.51)](../docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
 The fingerprint comes from your operator's DNS record, or from `CB_SETTINGS_FINGERPRINT`.
 It and `CB_OWNER_PIN` protect only where the agent cannot write them: not in the project's

@@ -4332,6 +4332,18 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      host and runs on names; that cannot be told from a real second installation.
      The settings fingerprint, which covers issuer and client, guards against a
      forged change, not under `tls-only`; there `CB_OWNER_PIN` keeps the keys fixed.
+   - **The owner is the host's own login** (2026-12-23, #1397, 0.132.0). The memory
+     is looked up by the owner the login service attests, so a captured one could
+     name another person and leave the host running on names. The host now takes
+     that owner only when their anchor is the username of its own Keycloak login;
+     otherwise nothing counts, with or without a memory. Keycloak counts as
+     trusted, the login service only at a host's first use. A person who logs in
+     on an installation another one used is like a new host beside the earlier
+     entry, and an ask or a permission prompt that went out while the host pinned
+     takes no unsigned yes after the pin is gone
+     ([RT-6.55 step 7a](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record),
+     [RT-6.52 step 8](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
+     A changed issuer or client id stays open (#1400).
    - **Approvals only from first keys or signed in.** A key counts for approvals
      when the host saw it at first use, or when a `key-added` (point 5) signed by
      a key that counted for approvals then brought it in. A key new on the
@@ -5974,7 +5986,8 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
 
 6. **The console's manage page makes the join URL.** "Add agents" for a home of the person's (ADR-023;
    since 0.117.0 the "Add agent" drawer with the steps per harness, #799; RT-6.50 step 11) shows the join
-   URL with that person's username as `?owner=` and the command to run it with. **The console never shows
+   URL with that person's username as `?owner=` and the command to run it with (since #1370
+   `CB_RESPONSIBLE_HUMAN` beside it only where point 3 requires it). **The console never shows
    a fingerprint** (a fingerprint it hands out would be its word about itself), at most the TXT record's
    name and the operator's step that publishes it. The operator gets the record's line from
    `console-settings-fingerprint`, run from a checkout of the release, after comparing the six values
@@ -8958,7 +8971,10 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      never stops the host's login: the row is missing, nothing more. The owner's page reads
      `GET /v1/join-pending` (a login required): the entries whose owner is the person's username,
      each with home, host, project, harness, source address and time but never its id, and
-     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served). It
+     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served), and
+     since 0.132.0 (#1378) `agent_logins`, where the person ends all their agents' logins: `page`,
+     the same issuer + `/account/applications`, and `client_id`, the served `CB_LOGIN_CLIENT_ID`
+     (null unless both are served), which the notice of a copied login shows. It
      polls every 15 s while the console is open, on every view; no dismiss in 0.131.0.
    **Added 2026-12-23 (#1365):** the dialog's sign-in does not wait for another process's lock on
    the stored login (another session's device approval): after 2 s its token, checked as every

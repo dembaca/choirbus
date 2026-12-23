@@ -163,9 +163,10 @@ or types the command in Claude Code on that machine. Where a runbook or a person
 refresh token by its session and client, so the rotate's revocation ended every login approved in
 the same browser session, on other stores and machines too. `/choirbus:join rotate` now removes
 the key and the stored login on this store only; the old token stays valid until it runs out. For
-a copied key, the person also ends its Keycloak session on the account page (Sessions), which ends
-the other agents' logins of that browser session too; each then asks for a new approval. Nothing
-to configure.
+a copied key, the person also
+[ends all their agents' logins](../join.md#end-all-your-agents-logins) on their Keycloak account
+page (*Applications*, *Remove access*); the page's *Sessions*, which 0.131.0's own texts name, end
+no agent login before Keycloak 26.5. Nothing to configure.
 
 **The crown keeps its place at the 23-hour renewal** (#1242,
 [RT-6.38 step 1](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)): before, a crown holder's
@@ -231,8 +232,9 @@ remove them from launchers and `.envrc` files when convenient. Their old names `
 server reads ([ADR-038](../arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)).
 These are the hosts' steps, best done before they update:
 
-1. **The join:** set `CB_JOIN_URL` (the line the console's "Add agent" drawer shows) in each
-   project's environment, where the agent cannot write it. `join.json` is no longer read.
+1. **The join:** set `CB_JOIN_URL`, and for some harnesses `CB_RESPONSIBLE_HUMAN` beside it (the
+   console's "Add agent" drawer shows what yours needs), in each project's environment, where the
+   agent cannot write it. `join.json` is no longer read.
 2. **The pin:** a host pinned by `trust.json` moves to the key list memory, which takes the
    record's current list at its first use. Who wants a fixed set copies the console's `cbpin1-…`
    line from "Your signing keys" into `CB_OWNER_PIN` first. With a key list record a host approves
