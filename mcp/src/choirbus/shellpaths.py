@@ -6,8 +6,8 @@ This is no shell. It takes every word the command could mean by a file: as writt
 backslashes, with the variables this process knows put in and with all variables taken out, each alternative
 of `{a,b}`, the parts around `=`, `:`, `,` and `@`, and the files a wildcard finds now. Each is judged by
 permission.py's lists, by name and by where it leads on this host, a relative one from the workspace. A word
-too many costs a button. What it cannot see: a name put together by a variable set in the command, a script or
-an encoding, and a relative path after a `cd`.
+too many costs a button. What it cannot see: a name put together by a variable set in the command, by a command
+inside the word (`.e$(true)nv`), a range (`.en{v..v}`), a script or an encoding, and a relative path after a `cd`.
 
 It looks at the file system, so it can hang: only through `permission.in_time`, where an error is a yes too."""
 from __future__ import annotations

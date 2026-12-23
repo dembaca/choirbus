@@ -33,7 +33,7 @@ code does today and point here where a decision will change them.
 | ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not in use: designed by the amendment of 2026-12-23 (accepted 2026-12-23), only their format and the host's check exist; invitations withdrawn with ADR-024 | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; built 0.114.0 to 0.116.0 (RT-6.50), a member's read-only view 0.119.0 (#927); the administrator's acts in the console wait for ADR-025 | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner's passkeys are pinned at each host, from the login service's key list record (else a first-use memory or a fixed pin); on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor; the invitation of other persons withdrawn | Accepted 2026-12-08; built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15, removed 0.123.0; the owner's keys from the key list record without a host command built for 0.125.0 (RT-6.55); open: the end-to-end test, the read-only mount of the server's code; amended by ADR-038 (0.130.0): no host command, no `trust.json`, the pin is `CB_OWNER_PIN` or the key list record | no-remote-control |
-| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record; amended 2026-12-23: a pinned host still takes the bridge's records (#1383); amendment of 2026-12-23 accepted, not built: which approvals need a signature, four levels per home, "Off" among them (#1379) | no-remote-control |
+| ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record; amended 2026-12-23: a pinned host still takes the bridge's records (#1383); amendment of 2026-12-23 accepted and built: which approvals need a signature, four levels per home, "Off" among them (#1379) | no-remote-control |
 | ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; not built (ADR-030 gives `coordinator` one holder per home, 0.123.0) | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; not built | orchestration-modes |
 | ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built; amended by ADR-038 (0.130.0): the join is `CB_JOIN_URL` alone, no command at the host, no join file and no mark | manage-page |
@@ -2264,7 +2264,9 @@ does not, and the person had to go to the terminal. The full text is
 #### The console's route for a permission prompt's answer
 
 **Not built** (#1380). The routes, most keys and most states are the coordinator's of 2026-12-23, as are [the bodies between the other parts](#settled-before-building-the-signed-permission-verdict).
-Added while the contract was written: the row's `closed`, the `prompt_ref` in the request, both limits counted for each `behavior`, the `outcome` beside `confirmed`, and `refused`.
+Added while the contract was written, and confirmed: the row's `closed`, the `prompt_ref` in the request, both limits counted for each `behavior`, the `outcome` beside `confirmed`, and `refused`.
+*Settled* (bus post n1:ai-agent-bus-dev:36308): `proof` before `body`, where the repeat is looked up, the ten seconds, and `{}` under `not_offered`. Rows and answers as data: the part `route` of
+[`permission-prompt.json`](../../tests/vectors/permission-prompt.json).
 
 `GET /v1/prompts` lists the prompts of the record and those of the text messages, each prompt once. A row keeps today's keys and gains these, always present:
 
@@ -2272,7 +2274,8 @@ Added while the contract was written: the row's `closed`, the `prompt_ref` in th
 |-----|-------|
 | `text`, `cut` | As today, from the record; `""` and `false` for a prompt the record does not list (it names 8, an agent may have 16 open) |
 | `state` | `open` while a text message says so, whatever the record says; `closed` once a `closed` message does; without either the record's `open`, `answered` or `expired` |
-| `tool`, `allow` | From the text message; `null` without one, `tool` also when the bridge left it out |
+| `asked`, `closed` | As today, from the record; for a prompt it does not list, `asked` from the text message, and once closed the time it closed. `closed` is that time as the `closed` message has it |
+| `tool`, `allow` | From the text message; `null` without one, for a `closed` prompt and where two parts differ in it, `tool` also when the bridge left it out |
 | `salt`, `call`, `description` | Texts, unchanged, never through `prompts.visible`, when the messages are whole; else all three `null` |
 | `answerable` | `true` when the row is `open` and whole, `allow` is `signed`, the call is not `{}`, and the agent is reachable and states release 0.132.0 or later. Both buttons need it. A hint: the route checks again |
 | `last` | `"refused"` after a refused signature, else `null` |
@@ -2287,19 +2290,22 @@ The server adds `v` and `kind`, publishes the rest unchanged, and takes the home
 | 401 | — | No session |
 | 403 | `not_operator` | A session that may answer nothing, as for an ask |
 | 415 | `media_type` | Not `application/json` |
-| 413, 400 | `body` | Over its bound; not exactly these keys in their form, a `deny` without `prompt_ref` among them |
-| 409 | `proof` | An `allow` without a `proof`, or a `deny` with one |
+| 409 | `proof` | An `allow` without the key `proof`, or a `deny` with it, whatever else is wrong with the keys |
+| 413, 400 | `body` | Over its bound; every other fault of form: `proof` `null`, empty or no strict base64url, an `allow` with a `prompt_ref`, a `deny` without one, an unknown key |
+| the first's | the first's | The same answer came within a minute: its result again, nothing published |
 | 404 | `unknown` | No open prompt with this id for this person, or the `prompt_ref` is another prompt's. One answer for gone, never was and not yours |
-| 409 | `not_offered` | The row is not whole, or `allow` is not `signed` |
+| 409 | `not_offered` | The row is not whole, `allow` is not `signed`, or the call is `{}` |
 | 409 | `agent_gone`, `agent_release` | The agent is not reachable; its release is older than 0.132.0 or unknown |
 | 403 | `login_stale`, `no_right` | The login's answer right ended; it has none in that home. With `login`, the path of a new login, as for an ask |
-| 429 | `rate` | More than six a minute for each person and `behavior`, or one in ten seconds for each person, prompt and `behavior`: a no never waits for a yes |
+| 429 | `rate` | More than six a minute for each person and `behavior`; or one in ten seconds, a yes for each `proof`, a no for each person and prompt. So a new gesture after `refused` goes at once, and a no never waits for a yes |
 | 503 | `unavailable` | Nothing reached the agent, or that cannot be told; try again |
 | 200 | `confirmed` | The prompt closed within 5 seconds, with its `outcome` (`null` for none), which may be another's answer |
 | 200 | `refused` | The host refused the signature within 5 seconds: a text message newer than the publish carries `last` |
 | 202 | `sent` | Neither came: "sent, not confirmed" |
 
-The same answer again within a minute gets the first result and publishes nothing, as for an ask.
+- **Before `proof`** come only a body of more than 8192 bytes (413) and one that is no strict JSON object (400), a doubled key at any depth among them: its keys cannot be read.
+- **The same answer** is the same body by its keys and values, `proof` included. It gets the first result also when the prompt is gone by then.
+- **A try that reached nobody** (503, or 403 from NATS) is no repeat, but it counts for both limits, as for an ask: the same body goes again after ten seconds.
 
 **The Progress view and the goal record** (#326, 2026-11-28, built 0.108.0;
 [RT-6.46](06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus), RT-6.43 step 13). The fourth view draws
@@ -3183,7 +3189,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-021: The classes of what an agent asks a human for
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1108): the three classes, the typed action and the server's floor, in `ask_human`, the v3 ask card and the host's check (RT-6.11 step 9, RT-6.25 step 9, RT-6.56); the owner's rules that spare asks (point 6) and the statistics per class (point 5) are not built ([accepted, built at the host from 0.132.0, without a page to sign it yet](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The classes of actions of the goal *no-remote-control* (ADR-020, its consequences).
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1108): the three classes, the typed action and the server's floor, in `ask_human`, the v3 ask card and the host's check (RT-6.11 step 9, RT-6.25 step 9, RT-6.56); the owner's rules that spare asks (point 6) and the statistics per class (point 5) are not built ([accepted, built from 0.132.0, signed on the console's Manage page](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The classes of actions of the goal *no-remote-control* (ADR-020, its consequences).
 
 **Built as / notes:**
 - The owner confirmed the cut into three classes on 2026-12-08 (bus ask n1:ai-agent-bus-dev:12141); the order of the designs was confirmed in bus ask n1:ai-agent-bus-dev:12105. The cut was first the input record's own proposal.
@@ -3373,7 +3379,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not in use, its design is the amendment of 2026-12-23 below (accepted 2026-12-23), which says what of it exists; the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15 ([accepted, built at the host from 0.132.0, without a page to sign it yet](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not in use, its design is the amendment of 2026-12-23 below (accepted 2026-12-23), which says what of it exists; the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15 ([accepted, built from 0.132.0, signed on the console's Manage page](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
 
 **Built as / notes:**
 - It starts from the input record's section 7.4, rank 3, and its "middle way", which the owner called acceptable on 2026-12-06, and from the experiment beside it ([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
@@ -3711,7 +3717,10 @@ prompt (the owner's post in the same thread). How that is done, below, the owner
 Built of it: the checks of points 1 and 13 for file content and credentials, which the DM uses (0.132.0, #1393,
 `permission.file_content`, `credential_path`, `credential_call`); and, used by nothing yet, the shared vectors, the digest
 (point 2) and the object (point 3) at the host and in the page's code, and the host's check (point 8,
-`approvals.verify_verdict`), what a host offers for a prompt (points 1, 2, 5 and 13, `promptoffer.py`, with `tests/vectors/permission-call.json`), and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the rest is not built.
+`approvals.verify_verdict`), what a host offers for a prompt (points 1, 2, 5 and 13, `promptoffer.py`, with `tests/vectors/permission-call.json`), and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the
+bridge's part (points 4, 5 and 12: the strict reading of the new keys, the text messages and their closing, the DM's line
+and link, the verdict skipped; [RT-6.13 step 10](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
+dormant until the bridge announces piece 14; the rest is not built.
 Two marks name what came after the owner's acceptance, and neither loosens anything: *Settled* is the coordinator's word
 ([below](#settled-before-building-the-signed-permission-verdict)), *Contract* closes a gap found while the vectors were written and holds with them. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
@@ -3820,7 +3829,7 @@ host asked.
      `last` `refused`. The console joins parts of the same `salt`, `size` and `call_size`; the sum must be `size`
      bytes, and call and description each valid UTF-8, else it shows the prompt as cut.
    - *Contract:* **how it is split.** Up to 2048 bytes are one part. Of more, part 1 holds exactly the first 2048 bytes, also when
-     that cuts a character, and part 2 the rest. A message that breaks this, or any rule of the vectors, counts as not there.
+     that cuts a character, and part 2 the rest, at least one byte. A message that breaks this, or any rule of the vectors, counts as not there.
    - *Contract:* **how it is put together.** The newest message of each part counts while its `exp` is ahead and it was stored
      at most 30 minutes ago. If one of them is `closed`, the prompt is closed. The parts must also agree in `parts`, `tool`, `allow` and
      `asked`; `last` counts from either, since the two are not written in one step. A prompt shown as cut has no button.
@@ -3832,7 +3841,7 @@ host asked.
    - **Rights:** none new. The bridge may publish `<prompt>.*.*`, the owner's login reads `<prompt>.<its token>.*`,
      and `~` is in no agent's name.
    - **How long:** written with the prompt and again every 10 minutes while it is open. Once it closes, the bridge
-     overwrites both parts with `kind` `closed` and an `outcome`, so the text is gone at once. After a crash of
+     overwrites every part it wrote (*Settled*) with `kind` `closed` and an `outcome`, so the text is gone at once. After a crash of
      the bridge it is gone 35 minutes after the last write.
      *Settled:* the body is `v` 1, `kind`, `outcome`, `closed` (when), `iat` and `exp` (30 minutes), written once. `outcome` is
      `allowed`, `denied`, `lapsed` or `terminal`; a prompt that ran out after 24 hours gets `lapsed`. After a closing note without one it
@@ -3851,12 +3860,16 @@ host asked.
 
    The request `note` gets `outcome`: `allowed`, `denied`, `lapsed`, `terminal` or `refused` (the prompt stays open).
    - *Contract:* `refused` comes with `close` false, each other outcome with `close` true; any other pair is refused.
+     *Settled:* a note is read as strictly as a prompt: another `op`, a home or an `id` out of form, a `text` that is empty or no text, and
+     `close` `null` are refused.
    - *Settled:* `tool`, `salt` and `allow` come together or not at all, `salt` with `terminal` too. `text` then ends before the line on how to answer: the
      bridge adds its own (point 12). *Contract:* the host leaves `call` and `description` out as well when the request would be over the bridge's 64 KiB.
    - *Settled:* **a fault in the text costs the button, not the DM.** With only one of `call` and `description`, more than
      4096 bytes, no text or no UTF-8, an empty call, or `signed` without a text or with `{}`, the bridge takes the prompt as `terminal`, hands neither on
      and logs a line. A tool's name outside point 1's form makes it `terminal` too; the console then gets no `tool`, and
-     the name stands in the DM's text. An unknown key refuses the request as today. *Contract:* so does every other fault, a doubled key among them, and a
+     the name stands in the DM's text. `null` for `tool`, `call` or `description` is a wrong type and no missing key: `terminal`, and the DM goes
+     out. (In Go a `*string` is nil for both, so the reader has to ask for the key.) **The log line names the fault, never the call, the description or
+     the salt.** An unknown key refuses the request as today. *Contract:* so does every other fault, a doubled key among them, and a
      key in another case is an unknown one; with a tool's name left out the call still goes on.
    - *Settled:* **the host knows the prompt before it asks.** It registers the prompt before the request goes out and forgets it only on an explicit
      refusal. If the bridge's reply is lost, the DM and the button may be there, and an answer to them counts.
@@ -3873,7 +3886,8 @@ host asked.
 
 7. **The carrier is the console answer's subject,** `<bus>.ans.<home>.<anchor>`, with a body kind of its own:
    `{"v":1,"kind":"verdict","agent","request","behavior","proof"}`, at most 8 KiB. *Settled:* `allow` always has a `proof`, `deny` never; a `deny` names its
-   prompt by `prompt_ref` ([below](#settled-before-building-the-signed-permission-verdict)). A body with another key, a doubled one or `null` for one is dropped.
+   prompt by `prompt_ref` ([below](#settled-before-building-the-signed-permission-verdict)). A body with another key, a doubled one or `null` for one is dropped. Doubled keys count at every depth, here
+   and in every body of this design.
    - The right is there (the login service gives it for the homes of the person's own agents), the payload limit is
      there, and the sender is the subject's anchor.
    - An older bridge refuses the kind as not the fields of an answer, logs it at a bounded rate and goes on; an
@@ -3984,7 +3998,7 @@ host asked.
 
 #### Settled before building (the signed permission verdict)
 
-By the coordinator on 2026-12-23 (bus thread n1:ai-agent-bus-dev:34184, bus post n1:ai-agent-bus-dev:36153), after the owner's acceptance and apart from it. Nothing here
+By the coordinator on 2026-12-23 (bus thread n1:ai-agent-bus-dev:34184, bus posts n1:ai-agent-bus-dev:36153 and n1:ai-agent-bus-dev:36308), after the owner's acceptance and apart from it. Nothing here
 loosens the design.
 
 1. **A call without arguments** (`{}`): the terminal (point 1).
@@ -4001,11 +4015,14 @@ loosens the design.
     number without it is covered by `allow`, which it does not send.
 11. **A verdict needs no fresh login,** as an answer to an ask needs none since 0.127.0. The gesture is the proof.
 12. **The record says `answered` after an unsigned yes** (#1398): the text message corrects it. The last build step closes the issue, with a sentence for older hosts in the upgrade guide.
+13. **After the review of the vectors:** `null` is a wrong type and no missing key, notes are read strictly, the log line holds no text (point 5), doubled keys are refused at every depth (point 7), and the
+    bridge writes over every part it wrote (point 4). The *Contract* sentences are confirmed.
 
 *A no names its prompt.* A `deny` may lie on the stream longer than its prompt was open, and Claude Code's five letters can come again. The prompt itself is
 in no stream, so there is no time to compare. So a `deny` carries `prompt_ref`: the SHA-256, in lower-case hex, of the ASCII text
 `choirbus.permission.prompt_ref.v1:` and the 16 bytes of the salt.
 
+- **Who may say it:** the prompt's owner, by the subject's anchor, for this agent's open prompt with this id, whatever its `allow` says. From anyone else, or for another agent, it is ignored.
 - **It does not match the open prompt:** the host ignores the no. **It is missing:** the no counts. **It is malformed, or an `allow` carries one:** the body is dropped.
 - **Never the salt itself.** The answer lies on `BUS` for 14 days, readable by the home's agents. With an `allow`'s digest beside it, the salt would let them confirm a guessed command (point 2).
 - **No prompt's digest is made from the same bytes:** read as a prompt, the text's bytes 17 to 20 are a length of more than a billion bytes, and a prompt has at most 4096.
@@ -4720,7 +4737,7 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is accepted and built at the host, the page that signs it is not.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is accepted and built: the host from 0.132.0, and the console's Manage page that signs it.
 
 **Built as / notes:**
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
@@ -5173,14 +5190,15 @@ this block says what the code does today against point 2's "On a pinned host onl
 - **The goal's designs are complete** with this one. What comes next is the
   build tasks the six ADRs name.
 
-**Amendment 2026-12-23 (accepted, partly built; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
+**Amendment 2026-12-23 (accepted, built; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
 Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format, and the
 host's check, memory and line in `bus_info` (points 1, 2, 3 and 10;
 [RT-6.52 steps 1a and 12](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)), and the asking host's
 part (points 4 to 7; [RT-6.11 step 12](06-runtime-view.md#611-asking-a-human)): a signed setting loosens what it says. In each agent's
 presence and in the person's list of their agents: the level, `until`, the number and the open asks for which an unsigned approval
-is enough (point 11; [RT-6.52 step 13](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)). Not built: the page
-(point 11), so nobody can sign a setting yet. Decided by the owner on the way there:
+is enough (point 11; [RT-6.52 step 13](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)). The console's page
+signs and shows it (point 11; RT-6.52 steps 1a to 1c): the box, a level per home and the note on the Asks page. Decided by the owner
+on the way there:
 that there is a setting per home with a default for all homes, on the console's Manage page (thread n1:ai-agent-bus-dev:33626),
 that it has four levels, "Off" among them (ask n1:ai-agent-bus-dev:33834), and how the page looks and names them (ask
 n1:ai-agent-bus-dev:34844). It stands here as one more record set by a person's key (point 2 of this decision) and loosens

@@ -39,6 +39,7 @@
 .asks__meta { overflow-wrap: anywhere; }
 .asks__age { text-align: right; }
 .asks__state { white-space: nowrap; }
+.asks__waived { display: block; margin-top: 4px; }
 .asks__state .chip + .chip { margin-left: 4px; }
 
 /* the thread button with the red count at its corner */

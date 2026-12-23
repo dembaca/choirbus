@@ -17,7 +17,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-import prompt_vectors
+import prompt_route_vectors
 import pytest
 
 from choirbus import approvals, keystore, natsbus, signedobj, trust
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FILE = ROOT / "tests" / "vectors" / "permission-prompt.json"
 WRITE = os.environ.get("CB_WRITE_PROMPT_VECTORS") == "1"
 if WRITE:
-    FILE.write_text(json.dumps(prompt_vectors.build(), indent=1, ensure_ascii=False) + "\n")
+    FILE.write_text(json.dumps(prompt_route_vectors.build(), indent=1, ensure_ascii=False) + "\n")
 VECTORS = json.loads(FILE.read_text())
 Obj = dict[str, Any]
 
@@ -129,7 +129,7 @@ def size_fault(given: list[Any]) -> str | None:
 def read_prompt(raw: bytes) -> tuple[Obj, str | None]:
     """(what the bridge goes on with, why it dropped something)."""
     obj = read_object(raw, 64 * 1024)
-    need(obj.get("op") in ("prompt", "note"), "op")
+    need(obj.get("op") == "prompt", "op")
     new = "tool salt allow" if {"tool", "salt", "allow", "call", "description"} & set(obj) else ""
     keys(obj, f"op channel id to name text {new}", "call description" if new else "")
     need(text(obj["channel"], natsbus.CHANNEL_RE), "channel")
@@ -151,6 +151,10 @@ def read_prompt(raw: bytes) -> tuple[Obj, str | None]:
 def read_note(raw: bytes) -> tuple[bool, str | None]:
     obj = read_object(raw, 64 * 1024)
     keys(obj, "op channel id text", "close outcome")
+    need(obj["op"] == "note", "op")
+    need(text(obj["channel"], natsbus.CHANNEL_RE), "channel")
+    need(text(obj["id"], REQUEST), "id")
+    need(isinstance(obj["text"], str) and obj["text"].strip(), "text")
     close = obj.get("close", False)
     need(isinstance(close, bool), "close")
     if "outcome" in obj:
@@ -346,7 +350,9 @@ def test_the_name_of_a_prompt_is_the_hash_of_its_salt_and_no_prompts_digest() ->
 
 @pytest.mark.parametrize("case", VECTORS["prompt_refs"]["denies"]["cases"], ids=ids)
 def test_a_deny_counts_for_the_prompt_it_names_or_when_it_names_none(case: Obj) -> None:
-    own = ref_of(unb64u(VECTORS["prompt_refs"]["denies"]["salt"]))
+    """From the owner alone, for this agent's open prompt, whatever `allow` offers."""
+    mine = VECTORS["prompt_refs"]["denies"]
+    own = ref_of(unb64u(mine["salt"]))
 
     def effect() -> str:
         try:
@@ -354,7 +360,8 @@ def test_a_deny_counts_for_the_prompt_it_names_or_when_it_names_none(case: Obj) 
         except Bad:
             return "dropped"
         assert got["behavior"] == "deny"
-        return "denied" if got.get("prompt_ref", own) == own else "ignored"
+        same = (case["sender"], got["agent"], got["request"], got.get("prompt_ref", own))
+        return "denied" if same == (mine["owner"], mine["agent"], mine["id"], own) else "ignored"
 
     assert effect() == case["effect"]
 
@@ -400,6 +407,7 @@ def test_a_prompt_goes_all_the_way_and_the_host_takes_its_verdict(chain: Obj, tm
     assert read_note(chain["note"].encode()) == (True, "allowed")
     after = join([*chain["messages"], *chain["closed"]], CHAINS["now"])
     assert (after["state"], after["outcome"], after["call"]) == ("closed", "allowed", None)
+    assert [m["subject"] for m in chain["closed"]] == [m["subject"] for m in chain["messages"]]  # every part it wrote
 
 
 @pytest.mark.parametrize("case", CHAINS["spoiled"], ids=ids)
@@ -440,11 +448,12 @@ def test_the_vectors_cover_every_rule_and_are_what_their_maker_makes() -> None:
     prompts = VECTORS["requests"]["prompts"]
     assert rules(prompts) == head | {"op", "channel", "id", "to", "name", "text", "salt", "allow"}
     assert rules(prompts, "dropped") == {"pair", "offer", "empty-call", "text-size", "type", "encoding", "tool"}
-    assert rules(VECTORS["requests"]["notes"]) == {"ok", "keys", "close", "outcome", "outcome-close"}
+    assert rules(VECTORS["requests"]["notes"]) == {
+        "ok", "keys", "close", "outcome", "outcome-close", "op", "channel", "id", "text", "duplicate-key"}
     assert rules(VECTORS["messages"]["cases"]) == head | {
         "subject", "body-size", "version", "number", "kind", "salt", "tool", "allow", "text-size", "call-size", "empty-call",
         "parts", "part", "data", "data-size", "offer", "last", "times", "outcome"}
     assert rules(VECTORS["joined"]["cases"], "state") == {"whole", "withheld", "cut", "closed", "none"}
     assert rules(VECTORS["verdicts"]["cases"]) == head | {
         "body-size", "version", "number", "kind", "agent", "request", "behavior", "proof", "prompt-ref"}
-    assert VECTORS == json.loads(json.dumps(prompt_vectors.build()))
+    assert VECTORS == json.loads(json.dumps(prompt_route_vectors.build()))
