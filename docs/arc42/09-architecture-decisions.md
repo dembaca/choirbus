@@ -1641,7 +1641,8 @@ only at first; it answers asks since 0.111.0 and writes a home's settings since 
 part by ADR-028 (the console's address from a join URL, the fingerprint from DNS) and ADR-032 (no Mattermost: its
 names ignored, the bridge writes the prompt record). A member's own view is ADR-035, the remark in an ask's thread
 ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is proposed, not built,
-and so is the one of 2026-12-23 (permission prompts in full, answered with the passkey).
+and so is the one of 2026-12-23 (permission prompts in full, answered with the passkey), but for the checks the
+DM uses already (0.132.0, #1393).
 Condensed on 2026-12-16 (#839): the decisions and their reasons stand below; the history of how each was reached is
 in the git history of this file.
 
@@ -2227,8 +2228,8 @@ does not, and the person had to go to the terminal. The full text is
 - **Shown in full up to 4096 bytes,** exactly as the host sent it, to the agent's owner alone as before: the call
   first, then apart from it how the agent describes it. A longer text stays cut to 500 characters.
 - **Long values of tools that write no file are shown whole,** such as an issue comment; the DM keeps their size.
-- **No "Allow" where content is left out** (file content, a masked or elided part) or where the call touches a file
-  that usually holds credentials: the page points to the terminal. File content is never shown in the console: its line
+- **No "Allow" where content is left out** (file content, a masked or elided part, a value hidden as a credential) or
+  where the call touches a file that usually holds credentials: the page points to the terminal. File content is never shown in the console: its line
   breaks and indentation are lost before the host gets it.
 - **"Allow" takes a fresh passkey gesture, "Deny" a click,** each for this one prompt, and only where the host offers a
   signature. Everywhere else the view stays read only.
@@ -2315,7 +2316,7 @@ console can serve.
    Code's GitHub marketplace follows the default branch unchecked (the next block narrows it). This replaced the
    owner's choice of 2026-11-26 that a host may keep a signed host copy; `CB_RELEASE_SIGNERS` and `CB_RELEASE_URL`
    stay only among the refused old names, and ADR-011 describes what was.
-5. **The person's host, and a guide for the operator:** one text-only operator guide from NATS to the console (the
+5. **The person's host, and a guide for the operator:** one text-only setup guide from NATS to the console (the
    fingerprint command, the order of a key rotation); the registrar setup on one legacy page; Claude Code, OpenCode
    and pi the verified harnesses, Cursor and Codex "bot setup only"; a channel's owner adds a person by username,
    which the login service resolves through the accounts it keeps (the directory stores the Keycloak identity); the
@@ -2362,7 +2363,7 @@ pin moved back takes hosts back at their next plugin update.
    which the console cannot read (hence the v0.111.0 bound); the marketplace is `choirbus` by default
    (`CB_CONSOLE_MARKETPLACE_NAME`), so the plugin's id `choirbus@choirbus` and people's rules stay; switching costs a
    `/plugin marketplace remove choirbus` first.
-5. **Commands for the person, never a prompt:** the operator guide and `adapters/claude.md` give the lines; **auto-update
+5. **Commands for the person, never a prompt:** the setup guide and `adapters/claude.md` give the lines; **auto-update
    stays off as the project's rule** (the owner, 2026-12-06, ask n1:ai-agent-bus-dev:10129, #643), since Claude Code
    checks no signature before a new plugin version loads; the team repository's entry carries `"autoUpdate": false`,
    and managed hosts get `strictKnownMarketplaces`. An agent proposes and runs none of these and edits no
@@ -3616,10 +3617,12 @@ now also writes a hint record on its own subject `presence.askhint.<home>.<agent
   nothing: the ask record is unchanged. Only the proof digest of `_decode_answer` in
   `mcp/tests/older_hosts.py` was renewed, since it covers the source file.
 
-**Amendment 2026-12-23 (proposed, not built; #1380): the signed permission verdict.** Status: the owner decided on
+**Amendment 2026-12-23 (proposed; #1380): the signed permission verdict.** Status: the owner decided on
 2026-12-23 that the console shows a permission prompt of up to 4 KiB in full, that the agent's owner answers it there
-with the passkey, and that the direct message (DM) stays and links to exactly this prompt. How that is done, below, is
-proposed. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
+with the passkey (bus ask n1:ai-agent-bus-dev:32452), and that the direct message (DM) stays and links to exactly this
+prompt (the owner's post in the same thread). How that is done, below, is
+proposed. Built of it: the checks of points 1 and 13 for file content and credentials, which the DM uses (0.132.0, #1393,
+`permission.file_content`, `credential_path`, `credential_call`); the rest is not built. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
 and [the risks](11-risks-and-technical-debt.md#111-risk-register) link here.
 
@@ -3635,7 +3638,7 @@ host asked.
      `input_preview` as a JSON object and writes it out again with every value whole. It is **not the DM's preview**
      (`permission.preview`): the DM goes on showing a value of more than 200 characters as its size, since Mattermost
      keeps every post, while the call holds the whole comment an agent wants to post. Only file content and what
-     belongs to a credential file (point 13) become a size here too. A `Bash` call carries the agent's
+     point 13 hides as a credential become a size here too. A `Bash` call carries the agent's
      description among its arguments; the host takes it out of the call. If it is not the same text as the
      description below, no signature is offered.
    - **the description:** the agent's own words about the call.
@@ -3651,7 +3654,8 @@ host asked.
      - Claude Code left something out: its mark for an elided part (it cuts each field at 3,500 characters),
        `[REDACTED]` or `(value unserializable)`;
      - call and description together are over 4096 bytes of UTF-8, or are no valid UTF-8;
-     - the call touches a file that usually holds credentials (point 13).
+     - the call touches a file that usually holds credentials, or a value is hidden as a credential (point 13).
+       **A hidden value counts as left out:** such a prompt gets no button for a signed yes in the console.
 
      A command that holds one of the marks itself loses the button too, which is harmless.
    - **File content is answered at the terminal.** Claude Code folds line breaks and indentation to single spaces before
@@ -3660,18 +3664,19 @@ host asked.
      - *The four file tools* (`CONTENT_TOOLS`: `Write`, `Edit`, `MultiEdit`, `NotebookEdit`): always.
      - *Any other tool but `Bash`,* since MCP tools write files too: a call that holds a path **and** a long value, anywhere in its
        arguments, also in different branches. A key named `patch` or `diff` counts without a path.
-     - *A path* is a value under a key that names one. Today's `PATH_KEYS` are `file_path`, `notebook_path` and `path`. Proposed for this
-       check alone: every key that ends in `path`, `file`, `filename`, `file_name`, `dir`, `directory` or `folder`, in any
-       case and in camel case too, and the keys `source`, `destination`, `dest` and `target`. A value under any other
-       key counts when it looks like a path: it starts with `/`, `~/`, `./`, `../`, `file:` or a drive letter.
-       The DM's list stays, because it decides which values the DM shows whole.
+     - *A path* is a value under a key that names one: every key that ends in `path`, `paths`, `file`, `files`, `filename`,
+       `file_name`, `dir`, `directory` or `folder`, in any case and in camel case too (`profile` is none), and the keys
+       `source`, `destination`, `dest` and `target`. A value under any other key that names no content
+       counts when it looks like a path: it starts with `/`, `~/`, `./`, `../`, `file:` or a drive letter.
+       `PATH_KEYS` (`file_path`, `notebook_path`, `path`) stays a list of its own, because it decides which values the DM shows whole
+       whatever their length.
      - *A long value* is one of more than 200 characters, or one under a key that names content, whatever its length:
-       `CONTENT_KEYS` today (`content`, `old_string`, `new_string`, `new_source`, `edits`), proposed also `text`, `body`, `data`,
-       `new_text`, `old_text`, `new_str`, `old_str`, `lines`, `insert`, `replacement`.
-     - *Nested arguments:* today `_shown` walks objects and arrays and judges each string alone; a string in an array
-       goes by the array's key. So twenty lines of 50 characters each in an array pass whole, also into today's DM, and a
-       long key does too. The check here walks the same way, but adds up the strings of an array and takes a key of
-       more than 200 characters for a long value.
+       `CONTENT_KEYS` (`content`, `contents`, `file_text`, `old_string`, `new_string`, `new_source`, `edits`, `text`, `body`, `data`,
+       `new_text`, `old_text`, `new_str`, `old_str`, `lines`, `insert`, `replacement`, `patch`, `diff`), camel case too.
+     - *Nested arguments:* the check walks objects and arrays; a value in an array goes by the array's key, and what lies
+       under a key that names content is content. The strings and numbers of an array are added up (an array of paths alone is
+       none of content), and a key of more than 200 characters counts as a long value.
+     - *The lists of names are closed* (#1393): a further gap is described in RT-6.13 step 2, not patched.
      - **What the host cannot judge by is line breaks:** they are spaces when the text arrives. Only the length and the names of
        the keys are left, and a real line break from an older Claude Code counts as long.
      - **What the rule misses:** a tool whose path sits under an unknown key and does not look like one
@@ -3821,23 +3826,28 @@ host asked.
     - Answered or expired: the line under the prompt in the DM stays as today.
 
 13. **Files that usually hold credentials.** Their content does not leave the host for a prompt, neither in the DM nor to
-    the console, and the prompt stays at the terminal (a `Bash` command is the exception, below). The repository has no list of such paths today:
-    `secret_scan.py` knows credentials by their shape, not files by their name. Proposed is a new
-    `permission.credential_path`:
+    the console, and the prompt stays at the terminal (a `Bash` command is the exception, below).
+    `secret_scan.py` knows credentials by their shape; the files are known by their name, in
+    `permission.credential_path` (since 0.132.0, #1393, for the DM):
     - **Names,** in any case: `.env`, `.env.*`, `*.env`, `.envrc`, `.netrc`, `.npmrc`, `.pypirc`, `.pgpass`, `.my.cnf`, `.git-credentials`,
       `.htpasswd`, `credentials*`, `secret*`, `kubeconfig`, `*.tfvars`, `*.tfstate*`, `id_rsa*`, `id_ecdsa*`, `id_ed25519*`,
       `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `*.gpg`, `*.asc`, `*.creds`, `*.nk`, `*.seed`.
     - **Folders** anywhere in the path: `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.config/gcloud`,
       `.config/gh`, `secrets`, and the bus's own login store and state folder.
     - What a path is, point 1 says. It is judged as written and as it resolves on the host, so a link to such a file counts too.
-    - **On a match every value but the paths is shown as its size in the DM,** short ones too, and nothing goes to the console: today a tool other than the four
-      file tools shows a value of up to 200 characters, also when it goes into an `.env`.
-    - **The content is judged as well:** what `secret_scan.findings` takes for a credential in any value counts as a match, a long
-      comment included. It runs with its rules for files (`file=True`); its rule for any long run of characters would take every
+      The look at the host's file system runs in a thread for at most 1 s; without an answer the path counts as such a file.
+    - **On a match every value but the paths is shown as its size in the DM,** short ones too, and nothing goes to the console.
+    - **The content is judged as well:** what `secret_scan.findings` takes for a credential, in a long comment too. Beside any
+      path it counts as a match; in a call without a path the DM hides that value alone, wholly, and title, repository
+      and issue number stay. It runs with its rules for files (`file=True`); its rule for any long run of characters would take every
       commit hash for a credential.
+    - **Keys that name a secret:** every string and number under a key whose last part is `password`, `passwd`, `passphrase`,
+      `secret`, `token`, `api_key`, `private_key`, `credential` or `credentials` (snake case, camel case too) is shown as its size, also inside an
+      object or array there, with or without a path, for every tool but `Bash`. `max_tokens` stays visible; that `page_token` goes too is accepted.
+    - **Each value hidden here counts as left out** (point 1): `allow` is `terminal`, the console shows no button for a signed yes.
     - **A list like this cannot be complete.** A password in `config.yml` or `notes.txt` is on no list and may have no
-      known shape. **In doubt the terminal:** a path that cannot be read as one (missing for a file tool, no string, with a
-      variable or a wildcard) or a line too long to judge counts as a match. A false match (`.env.example`) costs only the button.
+      known shape. **In doubt the terminal:** a path that cannot be read as one (missing for a file tool, a number or an object that names no path, with a
+      variable or a wildcard) or, beside a path, a line too long to judge counts as a match. A false match (`.env.example`) costs only the button.
     - **A `Bash` command is a case of its own.** Today the whole command goes to the DM, whatever file it names, and that
       stays: without the command there is no decision. `cat .env` shows no content; `echo KEY=… > .env` does, and the
       host cannot take it out reliably. What holds with this amendment: if a word of the command matches the list or
@@ -3906,7 +3916,7 @@ know whole, so its owner would see no prompt at all until the console is updated
    - Then `verdicts`: good; wrong home, agent, request, tool, digest, class, behavior, origin, key; expired; no user
      verification; a session key.
 2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (the call built apart from
-   the DM's preview, the description, what is left out, the check for file content, `credential_path`, salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
+   the DM's preview, the description, what is left out by the checks that are there, `file_content` and `credential_call`, the latter through `in_time`; salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
    `MAX_PIECE`, which still calls 14 "registration ends"), `nats_port.py` (piece 14, the new keys),
    `server.py` (the verdict's way to `_pusher.verdict`, outcomes). Tests for every row of point 9, every reason of point 1,
    the check for file content with nested objects, arrays, long keys and what it misses, and every pattern of point 13, also through a link.
@@ -5819,7 +5829,7 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      hand, `CB_SETTINGS_FINGERPRINT` or the one `choirbus join <url> --fingerprint <hash>` recorded (a
      test stack without DNS uses these; both set and different keeps the session off the bus); (2) the TXT
      record. Where a hand-set one and a record both exist, the hand-set one wins and the start notice says
-     it can be removed once the record is published (the operator guide's migration step). **The join URL
+     it can be removed once the record is published (the setup guide's migration step). **The join URL
      never carries a fingerprint:** a taken-over console's manage page could otherwise hand out its own.
    - **No match, or none at all:** off the bus. A failed lookup counts as no fingerprint, never as a
      match. The console's cache is read only when the console does not answer, checked against the
@@ -5843,7 +5853,7 @@ thread 18zb88t56pf78e7nhcj8sftgzr ("accepted; do it").
      `CB_SETTINGS_FINGERPRINT=tls-only` by hand on one host; never by the join URL or anything the console
      serves. The host follows the served values without a comparison and reads no cache; the start notice
      says at every start that the settings are not checked, by the operator's choice, and that `tls-only`
-     is never set on a post's word. The operator guide documents the accepted risk: a console breach
+     is never set on a post's word. The setup guide documents the accepted risk: a console breach
      reaches every such host.
    - **TLS only cannot be slipped in by DNS:** a lookup that returns both `tls-only` and an `fp=` record
      keeps the session off the bus; `choirbus join` writes a mark "fingerprint required" beside the join
@@ -7161,7 +7171,7 @@ the place to offboard).
   lost their bot path; each removed name has its refusal test. The testrig's stand-in bridge reads the
   login service's anchor record (`presence.anchor.<token>.v1`) instead of the Mattermost account record.
 - **Docs:** RT-6.10 step 8, RT-6.18 step 13, RT-6.39 step 5, RT-6.42 step 3, RT-6.43 step 1, RT-6.50
-  steps 1 and 2, the operator guide, `docs/env-names.md`, `SKILL.md`, the MCP instructions, the hook
+  steps 1 and 2, the setup guide, `docs/env-names.md`, `SKILL.md`, the MCP instructions, the hook
   texts and the site describe the bus without Mattermost on the hosts.
 
 ## ADR-033: A Helm chart for the central components
@@ -7172,7 +7182,7 @@ chart from the signed tag since 0.124.0 (#811); open: the emergency brake's file
 smoke test in CI (point 11), the roll-out (point 12). Amended 2026-12-17 and 2026-12-19 (the blocks at
 the end).
 
-How to install with it is [the operator guide's chapter 13](../operator-guide.md#install-with-the-chart).
+How to install with it is [the setup guide's chapter 13](../operator-guide.md#install-with-the-chart).
 
 **Context:**
 
@@ -7226,7 +7236,7 @@ far more than one instance of each service needs.
      them as Secret references and refuses to render without them.
    - **The directory's import mark:** a value `auth.directoryImported` renders
      `CB_AUTH_DIRECTORY_IMPORTED`, false for a first install (nothing to import since ADR-032); the
-     operator guide says when to switch it on.
+     setup guide says when to switch it on.
 4. **Secret mounts.** A Secret file is owned by root and the services refuse it, so each pod that mounts
    a seed or key runs an init container that copies it from the Secret volume (`defaultMode: 0440`)
    into an in-memory `emptyDir` with mode 0400, as uid 65532 with `fsGroup` 65532: read through the
@@ -7236,7 +7246,7 @@ far more than one instance of each service needs.
    (`existingSecret`, `…Key`); the chart creates no Secret with a value of the bus's keys.
 5. **Upgrades.**
    - The login service has `strategy: Recreate`, pinned by CI beside its replica count.
-   - The release order (the NATS rights, the login service, the bridge, the console; the operator
+   - The release order (the NATS rights, the login service, the bridge, the console; the setup
      guide's chapter 12) is kept by what makes the race safe, not by sequence: the login service retries
      until the reloaded NATS configuration is in, and one started before a right exists repairs at the
      next reload. A hash of the NATS configuration on the login service's pod template and a readiness
@@ -7251,7 +7261,7 @@ far more than one instance of each service needs.
 6. **State of the bundled NATS.** A StatefulSet with a volume claim and `max_file_store` as values, sized
    by the example (at least 1 GiB each for the bus and statistics streams, 64 MiB for the ask cards, plus
    the buckets). The claim carries `helm.sh/resource-policy: keep`, so `helm uninstall` leaves the state;
-   the operator guide says to back it up. The NATS image is pinned by digest. The upstream nats-io chart
+   the setup guide says to back it up. The NATS image is pinned by digest. The upstream nats-io chart
    as a subchart is an option left to a trial; the chart's own templates are the default, since the
    example configuration is ours to keep in step.
 7. **Exposure and certificates.**
@@ -7279,7 +7289,7 @@ far more than one instance of each service needs.
      without a restart is unchecked. The admin listener's TLS settings (`CB_AUTH_ADMIN_*`) are values.
 8. **Bring your own NATS** (`nats.bundled: false`). The auth callout covers the whole server, so it must
    be a server dedicated to the bus (NATS's operator and JWT mode with an account of its own is
-   unsupported). The chart's NOTES and the operator guide list what the operator sets up from the
+   unsupported). The chart's NOTES and the setup guide list what the operator sets up from the
    example: JetStream and limits for the tenant account, the `AUTH` account, `auth_callout` (issuer,
    callout user, curve key), the full `auth_users` list with the static users' permissions copied
    exactly, TLS with `handshake_first`, `authorization.timeout` above `CB_AUTH_REQUEST_TIMEOUT`, the
@@ -7311,7 +7321,7 @@ far more than one instance of each service needs.
    - **The chart's version equals the release's** (`version` and `appVersion` in `Chart.yaml`, checked by
      `publish.yml` against the tag and by doc-check); a chart-only fix is a patch release.
    - **What the provenance proves:** which workflow built an artifact, not that the owner's tag is the one
-     built; so the chart's OCI annotation names the tag's commit, and the operator guide shows
+     built; so the chart's OCI annotation names the tag's commit, and the setup guide shows
      `gh attestation verify oci://…` beside `git verify-tag`. A new GHCR package starts private: the owner
      makes `charts/choirbus` public once.
    - The builds on `main` stay, without a chart; the lab trials a release branch from the repository's
@@ -7329,9 +7339,9 @@ far more than one instance of each service needs.
     login service's single replica and `Recreate`; `kubeconform`. A smoke test in a kind cluster with the
     bundled NATS and the seeded Keycloak of `dev/compose` (one agent gets a credential, a post goes
     through) belongs to a release's full suite; it exists as `deploy/helm/smoke.sh` but is no CI job yet.
-    `docs/doc-map.toml` maps `deploy/helm/` to this ADR, the operator guide and Section 7.
+    `docs/doc-map.toml` maps `deploy/helm/` to this ADR, the setup guide and Section 7.
 12. **Roll-out.** The lab first, its kustomize replaced by the chart with the lab's values in a maintenance
-    window, the old manifests kept until the operator guide's check of the working bus (chapter 11)
+    window, the old manifests kept until the setup guide's check of the working bus (chapter 11)
     passes; a second installation after the lab ran one release with it. Until then the hand-made way
     stays documented.
 
@@ -7340,7 +7350,7 @@ far more than one instance of each service needs.
 - **One place for a deployment's shape:** a change of a setting, a right or a network rule reaches every
   installation with the chart in one release.
 - **The chart is product:** a change to a component's settings or NATS rights is not done until the chart
-  renders it; the quick start and the operator guide describe the chart as the supported way.
+  renders it; the quick start and the setup guide describe the chart as the supported way.
 - **A surface to keep true:** the templates can drift from the services' code; the rendered-name check
   and the kind smoke test hold them.
 - **One more image to keep:** the init container's, pinned by digest, updated with the other pins.
@@ -7729,7 +7739,7 @@ who are no operators see more in the console (#927).
 - **The console's pages are built for 0.125.0** (point 5's views: `App.roleOf` with `member`,
   `TopBar.MEMBER_NAV` without Stats, no graph (hers since 0.131.0, #1337), no per-agent stats, the asks read only through
   `Unfolded`'s `onThread={null}` around the answer box, no threads in `Detail`;
-  `memberView.test.tsx`), with the operator guide and the site.
+  `memberView.test.tsx`), with the setup guide and the site.
 - **Read by an independent Opus subagent** before the owner's question; its two blockers (which
   credential a login gets, the fleet without other owners' presence) and its six other points
   are taken in (points 1, 2, 3, 5, 6 and the threats).
@@ -7934,7 +7944,7 @@ who are no operators see more in the console (#927).
    presence (an agent outside the sphere is not in the list, never shown offline); tests that a
    member's session never gets an operator's route and that its fleet holds only what its
    consumers deliver.
-4. The console's pages (point 5), RT-6.43 step 1, RT-6.50 step 10, the operator guide, the
+4. The console's pages (point 5), RT-6.43 step 1, RT-6.50 step 10, the setup guide, the
    site's promise of what a member sees, and a CHANGELOG entry (a minor version).
 
 **Alternatives:**
@@ -8480,7 +8490,7 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    protect only from configuration the agent cannot write, under corral its global configuration's
    fixed environment (RISK-50, RISK-48). The docs say that place, not a command.
 3. **No command at the host.** `choirbus join` and `choirbus-trust` are removed, code and docs:
-   README, `docs/join.md`, the operator guide, SKILL.md, the hook and start texts and the site.
+   README, `docs/join.md`, the setup guide, SKILL.md, the hook and start texts and the site.
    `~/.config/choirbus` holds nothing the server reads.
 4. **The host's pin is `CB_OWNER_PIN` alone.** `trust.json` and its mark are no longer read; a host
    trusts the owner's keys as `CB_OWNER_PIN` and the login service's key record give them
@@ -8993,7 +9003,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    never signs the bus's client in by itself (point 5). The device login's page uses the same
    flow, so it asks for the password every time too. The device grant stays on for the
    fallback. It is a change in the operator's Keycloak at the
-   rollout, a note in section 7 (the login service's row) and in the operator guide's upgrade
+   rollout, a note in section 7 (the login service's row) and in the setup guide's upgrade
    notes; the Helm chart makes no Keycloak client and does not change. The test realm
    (`mcp/tests/keycloak/realm.json`) and the compose seed (`dev/compose/seed.sh`) get the same;
    `keycloak.yml` proves the loopback redirect on a random port and its refusal for any other
@@ -9006,7 +9016,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    - **The console:** the route `/join/v1/pending` with its bounds, the entries in memory, the
      Agents page's row and its button.
    - **The realm:** the test realm, the compose seed, the `keycloak.yml` test, section 7 and the
-     operator guide.
+     setup guide.
    They meet in the compose smoke test. **The least for 0.131.0:** the main way with its
    `systemMessage` line, the fallback with the code in the `systemMessage` line, the realm's change;
    the console's entry, lean (no dismiss, one bound per owner and one per network), in 0.131.0 too

@@ -159,7 +159,7 @@ pick code that hosts run.
 
 Every subject, stream, consumer and key-value bucket the bus uses on NATS, and who
 may publish, subscribe or read each. This is the one list: runtime scenarios,
-[protocol.md](../protocol.md) and the operator guide say why a right is there and
+[protocol.md](../protocol.md) and the setup guide say why a right is there and
 link here for the full set. It is updated in the same change as any subject,
 stream, consumer, bucket or credential right (CLAUDE.md, *Docs move with the
 code*). Checked against the code of the 0.125.0 release branch: the agent's

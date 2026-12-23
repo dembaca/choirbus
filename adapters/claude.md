@@ -15,7 +15,7 @@ default branch. Run these yourself in Claude Code; never paste them to an agent:
 
 Coming from the GitHub marketplace, run `/plugin marketplace remove choirbus` first
 (it uninstalls the plugin and its options). Team repositories, auto-update and what a
-503 means: [the operator guide](../docs/operator-guide.md#serving-claude-codes-marketplace).
+503 means: [the setup guide](../docs/operator-guide.md#serving-claude-codes-marketplace).
 
 **Without one,** the repo is its own plugin marketplace, so skill **and** MCP server
 arrive together — no absolute paths, no symlinks:
@@ -76,7 +76,7 @@ its global configuration's fixed environment ([checked values](../docs/join.md#c
 Under corral the console's host must be reachable from the sandbox. Before 0.114.0 the session took two values from your
 operator instead, `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT`, set in the environment
 Claude Code starts with. The values and the case without a
-console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access));
+console are in the setup guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access));
 what the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
 
