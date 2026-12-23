@@ -24,33 +24,56 @@ type olderBridgeAnswer struct {
 	Members []string `json:"members"`
 }
 
+// want fails the test with the message when ok is false.
+func want(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Errorf(format, args...)
+	}
+}
+
+// must stops the test at an unexpected error.
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func membersAnswer(t *testing.T, got directory.HomeMembers) []byte {
 	t.Helper()
 	s := &Server{Dir: &fakeDir{members: got}, Log: slog.New(slog.DiscardHandler)}
 	b, err := json.Marshal(s.members(context.Background(), "dev", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	return b
+}
+
+// olderReads decodes the answer as the older bridge does.
+func olderReads(t *testing.T, b []byte) olderBridgeAnswer {
+	t.Helper()
+	var old olderBridgeAnswer
+	must(t, json.Unmarshal(b, &old))
+	return old
 }
 
 func TestAnOlderBridgeReadsTheAnswerWithGroupPeopleAsBefore(t *testing.T) {
 	b := membersAnswer(t, directory.HomeMembers{Owner: "ann", Members: []string{"ann", "bob", "grp1"}})
-	var old olderBridgeAnswer
-	if err := json.Unmarshal(b, &old); err != nil || old.V != 1 || old.Channel != "dev" || old.Owner != "ann" ||
-		!slices.Equal(old.Members, []string{"ann", "bob", "grp1"}) {
-		t.Fatalf("%s: %+v %v", b, old, err)
-	}
-	if string(b) != `{"v":1,"channel":"dev","owner":"ann","members":["ann","bob","grp1"]}` {
-		t.Fatalf("a read of all groups adds no field: %s", b)
-	}
-	b = membersAnswer(t, directory.HomeMembers{Owner: "ann", Members: []string{"ann", "bob"}, GroupsUnread: true})
+	old := olderReads(t, b)
+	want(t, old.V == 1, "%s: v %d", b, old.V)
+	want(t, old.Channel == "dev", "%s: channel %q", b, old.Channel)
+	want(t, old.Owner == "ann", "%s: owner %q", b, old.Owner)
+	want(t, slices.Equal(old.Members, []string{"ann", "bob", "grp1"}), "%s: members %v", b, old.Members)
+	want(t, string(b) == `{"v":1,"channel":"dev","owner":"ann","members":["ann","bob","grp1"]}`,
+		"a read of all groups adds no field: %s", b)
+}
+
+func TestAnUnreadGroupAnswerStaysReadableForAnOlderBridge(t *testing.T) {
+	b := membersAnswer(t, directory.HomeMembers{Owner: "ann", Members: []string{"ann", "bob"}, GroupsUnread: true})
 	var cur Members
-	if err := json.Unmarshal(b, &cur); err != nil || !cur.GroupsUnread || !slices.Equal(cur.Members, []string{"ann", "bob"}) {
-		t.Fatalf("unread: %s", b)
-	}
-	old = olderBridgeAnswer{}
-	if err := json.Unmarshal(b, &old); err != nil || old.Error != "" || !slices.Equal(old.Members, []string{"ann", "bob"}) {
-		t.Fatalf("an older bridge reads an unread answer as an error or without its direct members: %s", b)
-	}
+	must(t, json.Unmarshal(b, &cur))
+	want(t, cur.GroupsUnread, "unread not said: %s", b)
+	want(t, slices.Equal(cur.Members, []string{"ann", "bob"}), "unread: %s", b)
+	old := olderReads(t, b)
+	want(t, old.Error == "", "an older bridge reads an unread answer as an error: %s", b)
+	want(t, slices.Equal(old.Members, []string{"ann", "bob"}), "an older bridge reads an unread answer without its direct members: %s", b)
 }

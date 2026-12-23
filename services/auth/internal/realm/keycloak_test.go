@@ -30,10 +30,20 @@ func liveKeycloak(t *testing.T) string {
 	if exec.Command("docker", "info").Run() != nil {
 		t.Fatal("CB_TEST_KEYCLOAK=1 is set but docker is not available")
 	}
+	k := startKeycloak(t)
+	k.issuer = keycloakIssuer(t, k)
+	waitKeycloak(t, k)
+	return k.issuer
+}
+
+// container is the Keycloak container's name and, once known, its realm's issuer.
+type container struct{ name, issuer string }
+
+// startKeycloak runs the container, removes it at the end and gives its name.
+func startKeycloak(t *testing.T) container {
+	t.Helper()
 	realmFile, err := filepath.Abs("testdata/realm-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	name := fmt.Sprintf("cb-realm-groups-%d", time.Now().UnixNano())
 	out, err := exec.Command("docker", "run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::8080",
 		"-e", "KC_BOOTSTRAP_ADMIN_USERNAME=admin", "-e", "KC_BOOTSTRAP_ADMIN_PASSWORD=admin-test-only",
@@ -42,61 +52,73 @@ func liveKeycloak(t *testing.T) string {
 		t.Fatalf("docker run: %v %s", err, out)
 	}
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
-	port, err := exec.Command("docker", "port", name, "8080/tcp").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	return container{name: name}
+}
+
+// keycloakIssuer is the realm's issuer on the container's published port.
+func keycloakIssuer(t *testing.T, k container) string {
+	t.Helper()
+	port, err := exec.Command("docker", "port", k.name, "8080/tcp").Output()
+	must(t, err)
 	addr := strings.TrimSpace(strings.Split(string(port), "\n")[0])
-	issuer := "http://127.0.0.1:" + addr[strings.LastIndex(addr, ":")+1:] + "/realms/groups"
-	for deadline := time.Now().Add(150 * time.Second); ; {
-		if resp, err := http.Get(issuer + "/.well-known/openid-configuration"); err == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return issuer
-			}
-		}
+	return "http://127.0.0.1:" + addr[strings.LastIndex(addr, ":")+1:] + "/realms/groups"
+}
+
+// keycloakUp is whether the realm's discovery document is served.
+func keycloakUp(k container) bool {
+	resp, err := http.Get(k.issuer + "/.well-known/openid-configuration")
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// waitKeycloak waits for the realm and stops the test with the container's logs when it does not come.
+func waitKeycloak(t *testing.T, k container) {
+	t.Helper()
+	deadline := time.Now().Add(150 * time.Second)
+	for !keycloakUp(k) {
 		if time.Now().After(deadline) {
-			logs, _ := exec.Command("docker", "logs", "--tail", "30", name).CombinedOutput()
+			logs, _ := exec.Command("docker", "logs", "--tail", "30", k.name).CombinedOutput()
 			t.Fatalf("Keycloak did not start: %s", logs)
 		}
 		time.Sleep(time.Second)
 	}
 }
 
+const ann, bob, cat, dan = "0a000000-0000-4000-8000-00000000000a", "0b000000-0000-4000-8000-00000000000b",
+	"0c000000-0000-4000-8000-00000000000c", "0d000000-0000-4000-8000-00000000000d"
+
+// wantPeople checks the group's direct members, sorted.
+func wantPeople(t *testing.T, c *Client, path string, people []string) {
+	t.Helper()
+	got, err := membersOf(c, path)
+	slices.Sort(got)
+	want(t, err == nil && slices.Equal(got, people), "%s: %v %v, want %v", path, got, err, people)
+}
+
 func TestAHomeGroupsPeopleFromARealKeycloak(t *testing.T) {
 	issuer := liveKeycloak(t)
 	c, err := New(Config{Issuer: issuer, ClientID: "authd-realm", Secret: "authd-realm-test-only"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
+	wantPeople(t, c, "/teams/alpha", []string{ann, bob}) // direct members only: cat is in its subgroup
+	wantPeople(t, c, "/teams/alpha/sub", []string{cat})
+	wantPeople(t, c, "/teams/alpha/with space", []string{dan})
+	wantPeople(t, c, "/Team Blue", []string{dan})
+	wantPeople(t, c, "/bus-members", []string{ann, cat, dan})
+	_, err = membersOf(c, "/teams/none")
+	want(t, errors.Is(err, homegroups.ErrNoGroup), "a missing group: %v", err)
 	ctx := context.Background()
-	const ann, bob, cat, dan = "0a000000-0000-4000-8000-00000000000a", "0b000000-0000-4000-8000-00000000000b",
-		"0c000000-0000-4000-8000-00000000000c", "0d000000-0000-4000-8000-00000000000d"
-	for path, want := range map[string][]string{
-		"/teams/alpha":            {ann, bob}, // direct members only: cat is in its subgroup
-		"/teams/alpha/sub":        {cat},
-		"/teams/alpha/with space": {dan},
-		"/Team Blue":              {dan},
-		"/bus-members":            {ann, cat, dan},
-	} {
-		got, err := c.GroupMembers(ctx, path)
-		slices.Sort(got)
-		if err != nil || !slices.Equal(got, want) {
-			t.Errorf("%s: %v %v, want %v", path, got, err, want)
-		}
-	}
-	if _, err := c.GroupMembers(ctx, "/teams/none"); !errors.Is(err, homegroups.ErrNoGroup) {
-		t.Errorf("a missing group: %v", err)
-	}
 	e := homegroups.NewExpander(c, "bus-members")
-	if err := e.CheckMemberGroup(ctx); err != nil {
-		t.Fatalf("the member group: %v", err)
-	}
-	if got, err := e.GroupMembers(ctx, "/teams/alpha"); err != nil || !slices.Equal(got, []string{ann}) {
+	must(t, e.CheckMemberGroup(ctx))
+	got, err := e.GroupMembers(ctx, "/teams/alpha")
+	if err != nil || !slices.Equal(got, []string{ann}) {
 		t.Fatalf("bob is not in the member group: %v %v", got, err)
 	}
 	// a realm role passes token.InGroup by its short name, but is no group
-	if err := homegroups.NewExpander(c, "bus-role").CheckMemberGroup(ctx); !errors.Is(err, homegroups.ErrNoGroup) {
+	err = homegroups.NewExpander(c, "bus-role").CheckMemberGroup(ctx)
+	if !errors.Is(err, homegroups.ErrNoGroup) {
 		t.Fatalf("a role as the member group: %v", err)
 	}
 }

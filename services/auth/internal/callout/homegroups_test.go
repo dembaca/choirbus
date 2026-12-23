@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
@@ -35,6 +36,22 @@ func (l lateChannels) MembershipsFor(ctx context.Context, user, sub string, chs 
 
 func (l lateChannels) MembershipsOf(ctx context.Context, who directory.Who, chs []string) (map[string]bool, error) {
 	return l.d.MembershipsOf(ctx, who, chs)
+}
+
+// want fails the test with the message when ok is false.
+func want(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Errorf(format, args...)
+	}
+}
+
+// must stops the test at an unexpected error.
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func allowedGroups(t *testing.T, list string) *homegroups.Allowed {
@@ -82,46 +99,56 @@ func inGroups(groups ...string) func(jwt.MapClaims) {
 	return func(c jwt.MapClaims) { c["groups"] = append([]string{testrealm.MemberGroup}, groups...) }
 }
 
+// groupLogin is dave's login into teamhome with the groups in his token.
+func groupLogin(l *lab, groups ...string) error {
+	_, err := l.connect("dave", l.realm.Token("dave", inGroups(groups...)), Hello{Home: "teamhome"}, nil)
+	return err
+}
+
 func TestAnAgentGetsAHomeThroughItsTokensGroupWhileItCounts(t *testing.T) {
-	l, dir := groupAgentLab(t)
-	login := func(groups ...string) error {
-		_, err := l.connect("dave", l.realm.Token("dave", inGroups(groups...)), Hello{Home: "teamhome"}, nil)
-		return err
-	}
-	if err := login("/teams/alpha"); err != nil {
-		t.Fatalf("through the group: %v", err)
-	}
+	l, _ := groupAgentLab(t)
+	must(t, groupLogin(l, "/teams/alpha"))
 	for _, claim := range [][]string{nil, {"alpha"}, {"teams/alpha"}, {"/teams/alpha/sub"}, {"/teams/beta"}} {
-		if err := login(claim...); err == nil {
-			t.Errorf("claim %q got the home", claim)
-		}
+		want(t, groupLogin(l, claim...) != nil, "claim %q got the home", claim)
 	}
-	// a handover stops the groups at once: they were set under carol
+}
+
+// handOver gives teamhome to sub-erin.
+func handOver(t *testing.T, dir *directory.Store) {
+	t.Helper()
 	c, rev, _, _ := dir.Channel(ctx5(t), "teamhome")
 	c.Owner = "sub-erin"
-	if _, err := dir.PutChannel(ctx5(t), c, rev); err != nil {
-		t.Fatal(err)
-	}
-	if err := login("/teams/alpha"); err == nil {
-		t.Fatal("the previous owner's group still grants")
-	}
-	// a halt grants nothing through groups either, also once the owner set them anew
+	_, err := dir.PutChannel(ctx5(t), c, rev)
+	must(t, err)
+}
+
+// confirmFirstGroup is the new owner setting the first group anew.
+func confirmFirstGroup(t *testing.T, dir *directory.Store) {
+	t.Helper()
 	g, grev, _, _ := dir.HomeGroups(ctx5(t), "teamhome")
 	g.Groups[0].Owner = "sub-erin"
-	if _, err := dir.PutHomeGroups(ctx5(t), g, grev); err != nil {
-		t.Fatal(err)
-	}
-	if err := login("/teams/alpha"); err != nil {
-		t.Fatalf("the new owner's group: %v", err)
-	}
-	c, rev, _, _ = dir.Channel(ctx5(t), "teamhome")
+	_, err := dir.PutHomeGroups(ctx5(t), g, grev)
+	must(t, err)
+}
+
+func TestAHandoverStopsTheGroupsOfTheAgentsHomeAtOnce(t *testing.T) {
+	l, dir := groupAgentLab(t)
+	// a handover stops the groups at once: they were set under carol
+	handOver(t, dir)
+	want(t, groupLogin(l, "/teams/alpha") != nil, "the previous owner's group still grants")
+	confirmFirstGroup(t, dir)
+	must(t, groupLogin(l, "/teams/alpha"))
+}
+
+func TestAHaltGrantsNothingThroughGroupsEitherOnceTheOwnerSetThemAnew(t *testing.T) {
+	l, dir := groupAgentLab(t)
+	handOver(t, dir)
+	confirmFirstGroup(t, dir)
+	c, rev, _, _ := dir.Channel(ctx5(t), "teamhome")
 	c.Halt = &directory.Halt{By: "sub-erin", At: time.Now()}
-	if _, err := dir.PutChannel(ctx5(t), c, rev); err != nil {
-		t.Fatal(err)
-	}
-	if err := login("/teams/alpha"); err == nil {
-		t.Fatal("a halted home granted through its group")
-	}
+	_, err := dir.PutChannel(ctx5(t), c, rev)
+	must(t, err)
+	want(t, groupLogin(l, "/teams/alpha") != nil, "a halted home granted through its group")
 }
 
 // groupMemberLab is memberAnswerLab with grouphome of x, whose group /teams/alpha ann's token
@@ -147,41 +174,43 @@ func groupMemberLab(t *testing.T) (*cl, *directory.Store) {
 	return c, dir
 }
 
+// wantFilter checks that the consumer filters the subject.
+func wantFilter(t *testing.T, info *nats.ConsumerInfo, subject string) {
+	t.Helper()
+	if info == nil {
+		t.Fatalf("no consumer for %s", subject)
+	}
+	want(t, slices.Contains(info.Config.FilterSubjects, subject), "%s not in her sphere: %+v", subject, info)
+}
+
 // ADR-043 point 8: in a home only through a group, ann reads it as a member does, and gets no
 // answer subject there, since its agent does not trust her; the trust index opens nothing to her.
 func TestAGroupMemberReadsTheHomeButGetsNoAnswerRightOrTrust(t *testing.T) {
-	c, dir := groupMemberLab(t)
+	c, _ := groupMemberLab(t)
 	key := newHost()
 	a, err := c.reader(c.memberTok(func(m jwt.MapClaims) { m["groups"] = []string{testrealm.MemberGroup, "/teams/alpha"} }), MemberReadKind, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	login := loginToken(key)
-	gi := c.info("GOALS", consumers.PersonGoalsName("person-ann~k", login))
-	if gi == nil || !slices.Contains(gi.Config.FilterSubjects, "goals.grouphome.v1") {
-		t.Fatalf("the group's home is not in her sphere: %+v", gi)
-	}
+	wantFilter(t, c.info("GOALS", consumers.PersonGoalsName("person-ann~k", login)), "goals.grouphome.v1")
 	pres, _ := consumers.PersonConsumerNames("person-ann~k", login)
-	pi := c.info("PRESENCE", pres)
-	if pi == nil || !slices.Contains(pi.Config.FilterSubjects, "presence.x~k.agent-x3") {
-		t.Fatalf("the group home's agent is not in her sphere: %+v", pi)
-	}
+	wantFilter(t, c.info("PRESENCE", pres), "presence.x~k.agent-x3")
 	deniedEach(t, a, []string{"bus.ans.grouphome.ann~k", "bus.remark.grouphome.ann~k", "trust.grouphome.ann~k"})
-	if !c.published(t, a, "bus.ans.memberhome.ann~k", answerBody(0)) {
-		t.Error("her answer right of ADR-035 changed")
-	}
+	want(t, c.published(t, a, "bus.ans.memberhome.ann~k", answerBody(0)), "her answer right of ADR-035 changed")
+}
+
+func TestAGroupHomeIsNeitherAnswerableNorATrustHomeOfAGroupMember(t *testing.T) {
+	_, dir := groupMemberLab(t)
 	p := directory.Persons{Store: dir}
 	for name, read := range map[string]func(context.Context, string) ([]string, error){
 		"answerable": p.Answerable, "trust homes": p.TrustHomes} {
 		got, err := read(ctx5(t), "sub-ann")
-		if err != nil || slices.Contains(got, "grouphome") {
-			t.Errorf("%s: %v %v", name, got, err)
-		}
+		must(t, err)
+		want(t, !slices.Contains(got, "grouphome"), "%s: %v", name, got)
 	}
 	// without the group in her token, her sphere has no such home
-	if sp, err := p.Sphere(ctx5(t), "sub-ann"); err != nil || slices.Contains(sp.Homes, "grouphome") {
-		t.Fatalf("a sphere without the claim: %v %v", sp.Homes, err)
-	}
+	sp, err := p.Sphere(ctx5(t), "sub-ann")
+	must(t, err)
+	want(t, !slices.Contains(sp.Homes, "grouphome"), "a sphere without the claim: %v", sp.Homes)
 }
 
 // The short-name warning: only while groups are allowed, only for a claim with entries and none
@@ -215,19 +244,18 @@ func TestTheShortNameWarningNeedsAClaimWithGroups(t *testing.T) {
 func TestTheMemberRefreshTakesOnlyALiveCredentialsClaim(t *testing.T) {
 	l := newLab(t)
 	ml := consumers.MemberLogin{Person: "person-ann~k", Login: "login1", Sub: "sub-ann"}
-	if who, ok := l.svc.refreshWho(ml); !ok || who.Sub != "sub-ann" || who.Claim != nil {
-		t.Fatalf("without groups: %+v %v", who, ok)
-	}
+	who, ok := l.svc.refreshWho(ml)
+	want(t, ok, "without groups: not refreshed")
+	want(t, who.Sub == "sub-ann", "without groups: %+v", who)
+	want(t, who.Claim == nil, "without groups: %+v", who)
 	l.svc.SetHomeGroups(allowedGroups(t, "/teams/alpha\n"))
-	if _, ok := l.svc.refreshWho(ml); ok {
-		t.Fatal("a login of another replica refreshed without its claim")
-	}
+	_, ok = l.svc.refreshWho(ml)
+	want(t, !ok, "a login of another replica refreshed without its claim")
 	l.svc.members.claims.note("login1", []string{"/teams/alpha"}, time.Now().Add(time.Minute).Unix())
-	if who, ok := l.svc.refreshWho(ml); !ok || !slices.Equal(who.Claim, []string{"/teams/alpha"}) {
-		t.Fatalf("a live claim: %+v %v", who, ok)
-	}
+	who, ok = l.svc.refreshWho(ml)
+	want(t, ok, "a live claim: not refreshed")
+	want(t, slices.Equal(who.Claim, []string{"/teams/alpha"}), "a live claim: %+v", who)
 	l.svc.members.claims.note("login1", []string{"/teams/alpha"}, time.Now().Add(-time.Second).Unix())
-	if _, ok := l.svc.refreshWho(ml); ok {
-		t.Fatal("an expired credential's claim was taken")
-	}
+	_, ok = l.svc.refreshWho(ml)
+	want(t, !ok, "an expired credential's claim was taken")
 }

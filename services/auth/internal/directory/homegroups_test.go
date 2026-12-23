@@ -38,6 +38,34 @@ func (r *realmPeople) GroupMembers(_ context.Context, path string) ([]string, er
 	return r.people[path], nil
 }
 
+// want fails the test with the message when ok is false.
+func want(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Errorf(format, args...)
+	}
+}
+
+// must stops the test at an unexpected error.
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// loginAll logs each sub in with the anchor sub+".k".
+func loginAll(t *testing.T, s *Store, subs ...string) {
+	t.Helper()
+	for _, sub := range subs {
+		_, err := s.Login(ctx(t), sub, sub+".k", sub+".k")
+		must(t, err)
+	}
+}
+
+// groupMember is a person of the group's claim.
+func groupMember(claim ...string) Who { return Who{Sub: "sub-g", Claim: claim} }
+
 // groupLab: the home teamhome of sub-owner with the direct member sub-direct and the groups
 // /teams/alpha and "/Team Blue", set under sub-owner, and /teams/beta, which the operator does
 // not allow.
@@ -72,29 +100,25 @@ func reads(t *testing.T, s *Store, who Who) bool {
 
 func TestAGroupInTheClaimMakesAReaderOnlyWhileItCounts(t *testing.T) {
 	s := groupLab(t)
-	if !reads(t, s, Who{Sub: "sub-g", Claim: []string{"/teams/alpha"}}) || !reads(t, s, Who{Sub: "sub-g", Claim: []string{"/Team Blue"}}) {
-		t.Fatal("a group member was refused")
-	}
+	want(t, reads(t, s, groupMember("/teams/alpha")), "a group member was refused")
+	want(t, reads(t, s, groupMember("/Team Blue")), "a group member was refused")
 	for _, claim := range [][]string{nil, {"alpha"}, {"teams/alpha"}, {"/teams/alpha/sub"}, {"/teams"}, {"/teams/beta"}, {"/team blue"}} {
-		if reads(t, s, Who{Sub: "sub-g", Claim: claim}) {
-			t.Errorf("claim %q read the home", claim)
-		}
-	}
-	// the Sphere and the operator's lists take the claim alike
-	p := Persons{Store: s}
-	if sp, err := p.SphereOf(ctx(t), Who{Sub: "sub-g", Claim: []string{"/teams/alpha"}}); err != nil || !slices.Equal(sp.Homes, []string{"teamhome"}) {
-		t.Fatalf("sphere %v %v", sp.Homes, err)
-	}
-	if sp, _ := p.Sphere(ctx(t), "sub-g"); len(sp.Homes) != 0 {
-		t.Fatalf("a sphere without the claim holds %v", sp.Homes)
-	}
-	if got, _ := p.ReadableOf(ctx(t), Who{Sub: "sub-g", Claim: []string{"/teams/alpha"}}); !slices.Equal(got, []string{"teamhome"}) {
-		t.Fatalf("readable %v", got)
+		want(t, !reads(t, s, groupMember(claim...)), "claim %q read the home", claim)
 	}
 	// a direct member stays a member without any group (ADR-043 point 9)
-	if !reads(t, s, Who{Sub: "sub-direct"}) {
-		t.Fatal("the direct member lost the home")
-	}
+	want(t, reads(t, s, Who{Sub: "sub-direct"}), "the direct member lost the home")
+}
+
+func TestTheSphereAndTheOperatorsListsTakeTheClaimAlike(t *testing.T) {
+	s := groupLab(t)
+	p := Persons{Store: s}
+	sp, err := p.SphereOf(ctx(t), groupMember("/teams/alpha"))
+	must(t, err)
+	want(t, slices.Equal(sp.Homes, []string{"teamhome"}), "sphere %v", sp.Homes)
+	sp, _ = p.Sphere(ctx(t), "sub-g")
+	want(t, len(sp.Homes) == 0, "a sphere without the claim holds %v", sp.Homes)
+	got, _ := p.ReadableOf(ctx(t), groupMember("/teams/alpha"))
+	want(t, slices.Equal(got, []string{"teamhome"}), "readable %v", got)
 }
 
 func TestAGroupTheOperatorTakesOffTheListNoLongerCounts(t *testing.T) {
@@ -131,72 +155,84 @@ func TestAHandoverStopsTheGroupsAtOnce(t *testing.T) {
 	}
 }
 
+// wantNoGrant checks that a home edited by edit grants nothing through its group.
+func wantNoGrant(t *testing.T, edit func(*Channel)) {
+	t.Helper()
+	s := groupLab(t)
+	c, rev, _, _ := s.Channel(ctx(t), "teamhome")
+	edit(&c)
+	_, err := s.PutChannel(ctx(t), c, rev)
+	must(t, err)
+	want(t, !reads(t, s, groupMember("/teams/alpha")), "a group granted")
+	sp, err := Persons{Store: s}.SphereOf(ctx(t), groupMember("/teams/alpha"))
+	must(t, err)
+	want(t, len(sp.Homes) == 0, "sphere %v", sp.Homes)
+}
+
 func TestAHaltedRetiredOrOfferedHomeGrantsNothingThroughGroups(t *testing.T) {
 	for name, edit := range map[string]func(*Channel){
 		"halted":  func(c *Channel) { c.Halt = &Halt{By: "sub-owner", At: time.Now()} },
 		"retired": func(c *Channel) { c.Retired = &Retired{By: "sub-owner", At: time.Now()} },
 		"offered": func(c *Channel) { c.Offer = &Offer{To: "sub-new", By: "sub-owner", At: time.Now()} },
 	} {
-		t.Run(name, func(t *testing.T) {
-			s := groupLab(t)
-			c, rev, _, _ := s.Channel(ctx(t), "teamhome")
-			edit(&c)
-			if _, err := s.PutChannel(ctx(t), c, rev); err != nil {
-				t.Fatal(err)
-			}
-			if reads(t, s, Who{Sub: "sub-g", Claim: []string{"/teams/alpha"}}) {
-				t.Fatal("a group granted")
-			}
-			sp, err := Persons{Store: s}.SphereOf(ctx(t), Who{Sub: "sub-g", Claim: []string{"/teams/alpha"}})
-			if err != nil || len(sp.Homes) != 0 {
-				t.Fatalf("sphere %v %v", sp.Homes, err)
-			}
-		})
+		t.Run(name, func(t *testing.T) { wantNoGrant(t, edit) })
 	}
+}
+
+// homeMembers is the bridge's answer for teamhome.
+func homeMembers(t *testing.T, s *Store) HomeMembers {
+	t.Helper()
+	got, err := s.MembersOf(ctx(t), "teamhome", "mattermost")
+	must(t, err)
+	return got
 }
 
 func TestTheBridgesAnswerAddsOnlyGroupPeopleAlsoInTheMemberGroup(t *testing.T) {
 	s := groupLab(t)
-	for _, sub := range []string{"sub-owner", "sub-direct", "sub-both", "sub-blue"} {
-		if _, err := s.Login(ctx(t), sub, sub+".k", sub+".k"); err != nil {
-			t.Fatal(err)
-		}
-	}
+	loginAll(t, s, "sub-owner", "sub-direct", "sub-both", "sub-blue")
 	// the realm's people are already cut to the member group (homegroups.Expander): sub-notmember,
 	// in /teams/alpha but not in the member group, is not among them; /teams/beta is not allowed
 	r := &realmPeople{people: map[string][]string{"/teams/alpha": {"sub-both", "sub-direct", "sub-nologin"},
 		"/Team Blue": {"sub-blue"}, "/teams/beta": {"sub-beta"}}}
 	s.UseHomeGroups(s.AllowedGroups(), r)
-	got, err := s.MembersOf(ctx(t), "teamhome", "mattermost")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"sub-owner.k", "sub-direct.k", "sub-blue.k", "sub-both.k"} // a sub without an identity has no anchor
-	if got.Owner != "sub-owner.k" || !slices.Equal(got.Members, want) || got.GroupsUnread {
-		t.Fatalf("%+v, want members %v", got, want)
-	}
+	got := homeMembers(t, s)
+	members := []string{"sub-owner.k", "sub-direct.k", "sub-blue.k", "sub-both.k"} // a sub without an identity has no anchor
+	want(t, got.Owner == "sub-owner.k", "owner %q", got.Owner)
+	want(t, slices.Equal(got.Members, members), "members %v, want %v", got.Members, members)
+	want(t, !got.GroupsUnread, "groups unread")
+}
+
+// wantUnread checks that a failed read through r keeps the direct members and says unread.
+func wantUnread(t *testing.T, s *Store, r GroupReader, direct []string) {
+	t.Helper()
+	s.UseHomeGroups(s.AllowedGroups(), r)
+	got := homeMembers(t, s)
+	want(t, slices.Equal(got.Members, direct), "members %v, want %v", got.Members, direct)
+	want(t, got.GroupsUnread, "groups not said unread")
 }
 
 func TestAFailedGroupReadKeepsTheDirectMembersAndSaysUnread(t *testing.T) {
 	s := groupLab(t)
-	for _, sub := range []string{"sub-owner", "sub-direct", "sub-both"} {
-		if _, err := s.Login(ctx(t), sub, sub+".k", sub+".k"); err != nil {
-			t.Fatal(err)
-		}
-	}
+	loginAll(t, s, "sub-owner", "sub-direct", "sub-both")
 	direct := []string{"sub-owner.k", "sub-direct.k"}
-	for name, r := range map[string]GroupReader{"no realm client": nil, "realm down": &realmPeople{err: errors.New("realm down")}} {
-		s.UseHomeGroups(s.AllowedGroups(), r)
-		got, err := s.MembersOf(ctx(t), "teamhome", "mattermost")
-		if err != nil || !slices.Equal(got.Members, direct) || !got.GroupsUnread {
-			t.Errorf("%s: %+v %v", name, got, err)
-		}
-	}
+	t.Run("no realm client", func(t *testing.T) { wantUnread(t, s, nil, direct) })
+	t.Run("realm down", func(t *testing.T) { wantUnread(t, s, &realmPeople{err: errors.New("realm down")}, direct) })
 	// without allowed groups the answer is what it was before ADR-043
 	s.UseHomeGroups(nil, &realmPeople{err: errors.New("never asked")})
-	if got, err := s.MembersOf(ctx(t), "teamhome", "mattermost"); err != nil || got.GroupsUnread || !slices.Equal(got.Members, direct) {
-		t.Fatalf("no groups: %+v %v", got, err)
-	}
+	got := homeMembers(t, s)
+	want(t, !got.GroupsUnread, "no groups: unread")
+	want(t, slices.Equal(got.Members, direct), "no groups: %v", got.Members)
+}
+
+// touchChannel writes the channel record as the bridge and the owner do.
+func touchChannel(t *testing.T, s *Store) {
+	t.Helper()
+	c, rev, _, _ := s.Channel(ctx(t), "teamhome")
+	c.Members = append(c.Members, "sub-more")
+	c.Halt = &Halt{By: "sub-owner", At: time.Now()}
+	_, err := s.PutChannel(ctx(t), c, rev)
+	must(t, err)
+	must(t, s.SetChatID(ctx(t), "teamhome", "mattermost", "abcdefghijklmnopqrstuvwxyz"))
 }
 
 // An older login service never reads or writes a key it does not know: every channel write and
@@ -206,30 +242,20 @@ func TestAFailedGroupReadKeepsTheDirectMembersAndSaysUnread(t *testing.T) {
 func TestChannelWritesNeverTouchTheGroupRecord(t *testing.T) {
 	s := groupLab(t)
 	_, before, _, _ := s.HomeGroups(ctx(t), "teamhome")
-	c, rev, _, _ := s.Channel(ctx(t), "teamhome")
-	c.Members = append(c.Members, "sub-more")
-	c.Halt = &Halt{By: "sub-owner", At: time.Now()}
-	if _, err := s.PutChannel(ctx(t), c, rev); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SetChatID(ctx(t), "teamhome", "mattermost", "abcdefghijklmnopqrstuvwxyz"); err != nil {
-		t.Fatal(err)
-	}
+	touchChannel(t, s)
 	chs, err := s.ListChannels(ctx(t))
-	if err != nil || len(chs) != 1 || chs[0].Name != "teamhome" {
-		t.Fatalf("channels %+v %v", chs, err)
+	must(t, err)
+	if len(chs) != 1 {
+		t.Fatalf("channels %+v", chs)
 	}
-	if _, after, _, _ := s.HomeGroups(ctx(t), "teamhome"); after != before {
-		t.Fatalf("the group record moved from revision %d to %d", before, after)
-	}
+	want(t, chs[0].Name == "teamhome", "channels %+v", chs)
+	_, after, _, _ := s.HomeGroups(ctx(t), "teamhome")
+	want(t, after == before, "the group record moved from revision %d to %d", before, after)
 	raw, err := s.kv.Get(ctx(t), channelPrefix+"teamhome")
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(t, err)
 	var probe map[string]any
-	if err := json.Unmarshal(raw.Value(), &probe); err != nil || probe["groups"] != nil {
-		t.Fatalf("the channel record carries groups: %v %v", probe, err)
-	}
+	must(t, json.Unmarshal(raw.Value(), &probe))
+	want(t, probe["groups"] == nil, "the channel record carries groups: %v", probe)
 }
 
 func TestTheGroupRecordIsCheckedOnWrite(t *testing.T) {
@@ -241,23 +267,25 @@ func TestTheGroupRecordIsCheckedOnWrite(t *testing.T) {
 		"a bad home":  {Name: "H", Groups: nil},
 		"too many":    {Name: "h", Groups: make([]HomeGroup, MaxHomeGroups+1)},
 	} {
-		if _, err := s.PutHomeGroups(ctx(t), g, 0); !errors.Is(err, ErrBadKey) {
-			t.Errorf("%s: %v", name, err)
-		}
+		_, err := s.PutHomeGroups(ctx(t), g, 0)
+		want(t, errors.Is(err, ErrBadKey), "%s: %v", name, err)
 	}
-	g := HomeGroups{Name: "h", Groups: []HomeGroup{{Path: "/Team Blue", Owner: "o", By: "admin", At: at}}}
+}
+
+func TestAGroupRecordIsCreatedOnceAndWrittenAtItsRevision(t *testing.T) {
+	s, _ := open(t)
+	g := HomeGroups{Name: "h", Groups: []HomeGroup{{Path: "/Team Blue", Owner: "o", By: "admin", At: time.Now()}}}
 	rev, err := s.PutHomeGroups(ctx(t), g, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.PutHomeGroups(ctx(t), g, 0); !errors.Is(err, ErrConflict) {
-		t.Fatalf("a second create: %v", err)
-	}
-	if _, err := s.PutHomeGroups(ctx(t), g, rev+7); !errors.Is(err, ErrConflict) {
-		t.Fatalf("a stale write: %v", err)
-	}
+	must(t, err)
+	_, err = s.PutHomeGroups(ctx(t), g, 0)
+	want(t, errors.Is(err, ErrConflict), "a second create: %v", err)
+	_, err = s.PutHomeGroups(ctx(t), g, rev+7)
+	want(t, errors.Is(err, ErrConflict), "a stale write: %v", err)
 	got, grev, ok, err := s.HomeGroups(ctx(t), "h")
-	if err != nil || !ok || grev != rev || got.Groups[0].Path != "/Team Blue" {
-		t.Fatalf("%+v %d %v %v", got, grev, ok, err)
+	must(t, err)
+	want(t, ok && grev == rev, "%d %v", grev, ok)
+	if len(got.Groups) != 1 {
+		t.Fatalf("%+v", got)
 	}
+	want(t, got.Groups[0].Path == "/Team Blue", "%+v", got)
 }
