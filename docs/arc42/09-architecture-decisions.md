@@ -8764,11 +8764,29 @@ narrower than `view-users` reads a group's members.
 
 1. **A home may name Keycloak groups beside its members.** Whoever is in one of them is a member of the home,
    with exactly a member's rights: the home in their agents' credentials, the home in their sphere (ADR-035
-   point 2), the home's Mattermost channel through the bridge. Nothing more: see point 8.
+   point 2), the home's Mattermost channel through the bridge. Nothing more: see point 8. A group gives the home
+   only to people who are also in the bus's member group (`CB_AUTH_MEMBER_GROUP`). Agents and the console check
+   that at every credential already (`callout.Service.admitted`); the bridge's answer checks it too (point 7).
 2. **Full paths only** (decided). A home names a group by its full path (`/teams/alpha`, a top-level group as
    `/x`). Only a claim with that exact string counts, compared by a function of its own (for example
    `token.InPathGroup`), not by `token.InGroup`, which also takes a top-level group's short name. A short name,
    a client role or a realm role never counts.
+   - **A path for homes** has rules of its own, not `token.CheckGroup`'s, which refuses any white space while LDAP
+     groups often hold spaces. A path starts with `/` and has 1 to 8 segments split by `/`. A segment is 1 to
+     100 characters of Unicode letters, digits, marks, the space U+0020 and the punctuation `-_.,'()&+@#`, in
+     NFC, with no space at its start or end and no two spaces in a row. There is no escaping: a group whose name
+     holds `/`, `~`, a control or another white-space character cannot be named. The whole path is at most 255
+     bytes. A claim is compared byte for byte with the stored path, after the same check; a claim that fails the
+     check matches nothing.
+   - **The operator's list** is a file, one path per line, UTF-8 (a setting names the file; its name is fixed in
+     the build). Blank lines and lines starting with `#` are skipped. Nothing else is trimmed: a line with a
+     space at its start or end, or one that fails the path rules, refuses the start and names its line
+     number. No comma or space separated string, since a space is part of a name. The parent path of point 3
+     is one path in a setting of its own, under the same rules.
+   - **Short names in the token:** a mapper without full paths writes `alpha` for `/teams/alpha`, so no group
+     of a home ever counts and nobody learns why. While allowed groups are set, the login service logs a
+     warning, at most once an hour for each identity, when a token's group claim holds no entry starting with
+     `/`. The [operator guide](../operator-guide.md) tells the operator to turn the mapper's full path on.
 3. **The operator says which groups are allowed.** A setting names them, as a list of full paths, a parent path
    whose subgroups are allowed, or both (their names are fixed in the build, and go into `docs/env-names.md`
    then). Top-level groups are allowed when listed, since LDAP groups often sit at the
@@ -8788,8 +8806,19 @@ narrower than `view-users` reads a group's members.
    - **Every home owner sees the names of the allowed groups**, since the Manage page offers them to choose
      from. The operator therefore puts no group on the list whose name must stay hidden from the home owners
      (the [operator guide](../operator-guide.md) says so).
-   - A change goes over the home's record revision (`If-Match`), as a members change does, and is logged with
-     who made it.
+   - **A change goes over the group record's revision** (`If-Match` with that record's own `ETag`; a new
+     record is created only if none exists), not over the home record's, since the groups live apart
+     (point 11). It is logged with who made it. The login service reads the home record in the same request
+     and refuses the change (409) when the home is halted, retired or offered for a handover, and 403 when the
+     caller is no longer its owner.
+   - **A handover:** the group record names the owner it was set under (`owner`, a `sub`). Its groups count
+     only while that is the home's owner. When a new owner accepts the home (`acceptHome`, which today keeps
+     the members and drops the mandate), the groups stop counting at once, without a second write that could
+     fail between the two records. The new owner sees them on the Manage page as set by the previous owner, and
+     confirms each, which writes the record under their own `sub`, or removes them.
+   - **A halt or a retirement:** the groups count only while the home record is open. Every read of them
+     reads the home record first, and a halted or retired home grants nothing to anyone (`Memberships`,
+     `Sphere`). A lifted halt counts them again; a retirement ends them for good.
 5. **Access only from the token's claim** (decided). An agent's credential and a member's console credential
    grant the home when the token presented at that issue carries the group (`granted` and `Sphere` take the
    token's groups). So do the person's own Manage page calls. No admin API read and no stored state ever
@@ -8815,14 +8844,24 @@ narrower than `view-users` reads a group's members.
      agents.
 7. **People with no login at hand go through the realm client** (decided). The bridge adds a group's people
    and the owner sees who belongs, through `view-users` on the existing realm client: no new client, no new
-   role. The login service expands the groups in its `bridge.members.mattermost.<home>` answer: the owner, the
-   members, then each group's members by `sub` mapped to their anchors. A person who never logged in has no
+   role. The login service expands the groups in its `bridge.members.mattermost.<home>` answer
+   (`directory.Store.MembersOf`): the owner and the direct members as today, then each group's members by `sub`
+   mapped to their anchors, **only those who are also in the bus's member group**. The login service reads the
+   member group's members through the same client (its id by `group-by-path`, then `/groups/{id}/members`)
+   and keeps the intersection, by user id; both reads are cached alike. The build adds the test: in
+   `services/auth/internal/directory` (or wherever `MembersOf` is extended), a person in a home's group but not in
+   the member group is not in the answer, and one in both is. A person who never logged in has no
    anchor and no bound account, so the bridge cannot add them anyway. The Manage page lists, for each
    person, whether they belong directly, through which group, or both. Reads are cached briefly (for example
    60 s) and bounded per group, like `directory.MaxMembers`.
-   - **Fail closed** (decided): a read that fails changes nothing. The answer is an error, never an empty
-     group. The bridge then adds no group people in that pass, and the Manage page says the list could not be
-     read.
+   - **Fail closed** (decided): a read that fails changes nothing, and it does not take the direct members down
+     with it. Today an error answer stops `homes.Keeper.join` before it adds anyone (`People` fails, so the
+     pass returns), so the answer must not be an error. Instead it carries the owner and the direct members as
+     today, no group people, and a field `groups_unread: true`. An older bridge decodes the answer leniently
+     (`homes.NATSLogin.ask`, `json.Unmarshal` into a struct without the field) and adds the direct members as
+     before. A new bridge adds them, too, and reports the gap in its people report (`chatpeople.<home>`), so
+     the owner's Manage page says that the group members could not be read. The test with the code: a failed
+     group read gives an answer with the direct members and `groups_unread`, and `Keeper.join` adds them.
    - **Without the realm client:** groups still grant access to agents and to the console (point 5). But the
      bridge adds no group people to the Mattermost channel, and the owner's view names the groups without
      their people. The operator sees it at three places: one warning at the start when the allowed groups of
@@ -8851,7 +8890,8 @@ narrower than `view-users` reads a group's members.
     change rewrites a channel record without fields it does not know (Context), so a `groups` field would be
     lost at an older replica's next members change or halt. An older service never reads or writes a key it
     does not know. It ignores the groups, so a group member is refused there (fail closed, no loss), and it
-    never drops them. A halted or retired home grants nothing through its groups, as through its members.
+    never drops them. The record has its own revision, and point 4 says how it relates to the home record
+    (owner, handover, halt).
     Since replicas of mixed versions grant differently, the release's CHANGELOG entry says
     `Needs: 0.132.0 on every login service`. An older bridge reads the expanded `People` answer as before (same
     fields, decoded leniently). An older console shows the homes that the login service lists for the person,
