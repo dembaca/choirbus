@@ -5,6 +5,10 @@ before 0.5.0 are described in the git history.
 
 ## 0.132.0
 
+### Fixed
+
+- **After a suspected theft the console names the page that ends your agents' logins ([end all your agents' logins](docs/join.md#end-all-your-agents-logins), #1378):** the notice of a copied login or host key pointed to the *Sessions* of the Keycloak account page, where a sign-out ends no agent login before Keycloak 26.5. It now says *Applications*, the application with the agents' client ID, *Remove access*, which ends the logins of all your agents on every machine, and links there where the console serves `CB_LOGIN_ISSUER` and `CB_LOGIN_CLIENT_ID` (`GET /v1/join-pending` answers `agent_logins`). The website and the upgrade notes say the same.
+
 ## 0.131.0
 
 Needs: a console of 0.118.0 or later.

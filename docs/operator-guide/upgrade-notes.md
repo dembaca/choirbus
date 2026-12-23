@@ -121,9 +121,10 @@ or types the command in Claude Code on that machine. Where a runbook or a person
 refresh token by its session and client, so the rotate's revocation ended every login approved in
 the same browser session, on other stores and machines too. `/choirbus:join rotate` now removes
 the key and the stored login on this store only; the old token stays valid until it runs out. For
-a copied key, the person also ends its Keycloak session on the account page (Sessions), which ends
-the other agents' logins of that browser session too; each then asks for a new approval. Nothing
-to configure.
+a copied key, the person also
+[ends all their agents' logins](../join.md#end-all-your-agents-logins) on their Keycloak account
+page (*Applications*, *Remove access*); the page's *Sessions*, which 0.131.0's own texts name, end
+no agent login before Keycloak 26.5. Nothing to configure.
 
 **The crown keeps its place at the 23-hour renewal** (#1242,
 [RT-6.38 step 1](../arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats)): before, a crown holder's

@@ -1,5 +1,5 @@
 import { useState } from "react"
-import type { TheftNotice } from "../api/types"
+import type { AgentLogins, TheftNotice } from "../api/types"
 import { since } from "../clock"
 
 // The theft notice in the console (RT-6.34, the ADR-015 addition of 2026-11-29 "a theft notice
@@ -36,15 +36,28 @@ export function noticeText(n: TheftNotice): string {
   return n.kind === "host_key"
     ? `The host key of ${agent} was used from two networks in turn, so a copy may be in use. ` +
       "Rotate the host key: type /choirbus:join rotate in a session of the same console on that " +
-      "machine, in the same corral sandbox (or outside corral, as it ran); then restart that " +
-      "console's agents there and end the Keycloak session (account page, Sessions): a copy of " +
-      "the token could otherwise keep refreshing, since the rotate revokes nothing; that also ends the " +
-      "logins of your other agents approved in that browser session, and each asks for a new approval. " +
-      "Rotate every other console's key on that machine " +
-      "as well: the store keeps the old shared key for hosts before 0.131.0 and for a console that " +
-      "has no key of its own yet."
+      "machine, in the same corral sandbox (or outside corral, as it ran). Rotate every other console's " +
+      "key on that machine as well: the store keeps the old shared key for hosts before 0.131.0 and for " +
+      "a console that has no key of its own yet. The rotate revokes nothing at Keycloak, so a copy of " +
+      "the token keeps working: end all your agents' logins too, then restart every agent on that machine."
     : `The Keycloak session of ${agent} was used from two networks in turn, so the bus refuses it. ` +
-      "If that was not you, end the session in Keycloak (account page, Sessions), then start a new login."
+      "If that was not you, end all your agents' logins."
+}
+
+/** How a person ends all their agents' logins (#1378), under a copied notice. Only the application's
+ * Remove access does: before Keycloak 26.5 a sign-out under Device activity leaves the agents'
+ * offline logins running. The address and the client id are the console's own served settings,
+ * never an agent's words; without them the page is named in words. */
+function EndLogins({ at }: { at: AgentLogins | null | undefined }) {
+  return (
+    <span className="asks__meta small muted">
+      To end all your agents' logins, open {at
+        ? <><a href={at.page} target="_blank" rel="noopener noreferrer">your Keycloak account page, Applications</a>, there the application with the client ID <code>{at.client_id}</code>,</>
+        : <>your Keycloak account page, Applications, there the application with your agents' client ID (your operator knows it),</>
+      } and choose Remove access. This ends them on every machine; each agent then needs a new approval.
+      Credentials already issued work for up to 15 more minutes.
+    </span>
+  )
 }
 
 /** The state chip: a copied notice waits for its owner (the danger style, as an expired ask's),
@@ -56,8 +69,10 @@ function stateChip(n: TheftNotice) {
 }
 
 /** The list with "Seen", on the Asks page under its heading. */
-export function Notices({ notices, onSeen, onSeenAll, nowMs = Date.now() }: {
+export function Notices({ notices, agentLogins, onSeen, onSeenAll, nowMs = Date.now() }: {
   notices: readonly TheftNotice[]
+  /** Where all the agents' logins end, as the console serves it; null or absent: said in words. */
+  agentLogins?: AgentLogins | null
   /** The owner's "Seen" (`POST /v1/notices/confirm`); rejects when it was not taken. */
   onSeen: (id: string) => Promise<void>
   /** "Seen all" (`POST /v1/notices/confirm-all`): every open warning of the owner, never an ask;
@@ -98,6 +113,7 @@ export function Notices({ notices, onSeen, onSeenAll, nowMs = Date.now() }: {
               <span className="asks__main">
                 <span className="asks__need">{noticeHeadline(n)}</span>
                 <span className="asks__meta small muted">{noticeText(n)}</span>
+                {n.verdict === "copied" && <EndLogins at={agentLogins} />}
                 <span className="asks__meta small muted">{WHAT[n.kind]} · {n.verdict}</span>
               </span>
               <span className="asks__age num muted">{since(n.at, nowMs)}</span>

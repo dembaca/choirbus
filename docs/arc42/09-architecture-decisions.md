@@ -8573,7 +8573,10 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      never stops the host's login: the row is missing, nothing more. The owner's page reads
      `GET /v1/join-pending` (a login required): the entries whose owner is the person's username,
      each with home, host, project, harness, source address and time but never its id, and
-     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served). It
+     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served), and
+     since 0.132.0 (#1378) `agent_logins`, where the person ends all their agents' logins: `page`,
+     the same issuer + `/account/applications`, and `client_id`, the served `CB_LOGIN_CLIENT_ID`
+     (null unless both are served), which the notice of a copied login shows. It
      polls every 15 s while the console is open, on every view; no dismiss in 0.131.0.
    **Added 2026-12-23 (#1365):** the dialog's sign-in does not wait for another process's lock on
    the stored login (another session's device approval): after 2 s its token, checked as every

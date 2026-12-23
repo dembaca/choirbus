@@ -461,6 +461,31 @@ async def test_the_old_revocation_ended_the_other_logins_of_the_browser_session(
     assert resp.status_code == 400 and resp.json()["error"] == "invalid_grant", resp.text
 
 
+# #1378: what the console and docs/join.md tell a person after a suspected theft.
+@pytest.mark.parametrize("path,ended", [
+    ("sessions?current=true", False),  # Device activity, every session: before Keycloak 26.5 online ones only
+    (f"applications/{SSO}/consent", True)])  # Applications, Remove access
+async def test_remove_access_ends_all_the_agents_logins_signing_out_does_not(issuer, path, ended):
+    """Two logins in one Keycloak session and one in a session of its own, then the account page's own
+    call. From Keycloak 26.5 on a sign-out ends offline logins too: turn the first case with the pin."""
+    account, redirect = "account-console", f"{issuer}/account/"
+    async with httpx.AsyncClient(follow_redirects=False, timeout=30) as http:
+        browser, tokens = _Browser(http), []
+        verifier, challenge = _pkce()
+        url = _authorize_url(issuer, redirect, challenge, "a", account).replace("+offline_access", "")
+        back, _ = await _sign_in(browser, url, redirect, "alice")
+        page = (await _exchange(issuer, _code_of(back), redirect, verifier, client=account)).json()
+        for where in (browser, browser, _Browser(http)):
+            store = keystore.Ephemeral()
+            await make(issuer, store, "alice", Human("alice", browser=where), client=SSO).access_token()
+            tokens.append(stored(store, issuer, client=SSO))
+        assert len({_sid(t) for t in tokens}) == 2
+        done = await http.delete(f"{issuer}/account/{path}", headers={
+            "Authorization": f"Bearer {page['access_token']}", "Accept": "application/json"})
+        assert done.status_code == 204, done.text
+    assert [(await _refresh(issuer, t)).status_code for t in tokens] == [400 if ended else 200] * 3
+
+
 @pytest.mark.parametrize("nkey", ["ephemeral", "host"])
 async def test_both_nkey_stores_with_a_real_login(issuer, tmp_path, nkey):
     files = keystore.HostFile(tmp_path / "login")

@@ -129,6 +129,29 @@ now takes the record's current list at its first use; set `CB_OWNER_PIN` before 
 keep a fixed set. The server says once at its start when `trust.json` is still there: remove it
 and `trust.pinned`.
 
+## End all your agents' logins
+
+After a suspected theft of a login or a host key, or whenever you want every agent of yours off
+the bus:
+
+1. Open your Keycloak account page, *Applications*: `<issuer>/account/applications`, the issuer
+   being your `CB_LOGIN_ISSUER`. The console's notice of a copied login links there.
+2. Open the application with your agents' client ID (`CB_LOGIN_CLIENT_ID`). The list shows the
+   name your realm gives it; the ID stands in the opened entry.
+3. Choose *Remove access*.
+
+This ends the logins of all your agents, on every machine; each then needs a new approval.
+Credentials already issued work for up to 15 more minutes, and an access token copied before can
+fetch one last credential until it runs out (minutes, your realm's setting).
+
+For a copied host key first type `/choirbus:join rotate` in a session of every console on that
+machine, then end the logins, then restart its agents: a new approval on the old key would leave
+the copy useful.
+
+*Device activity* on the same page is no substitute. Before Keycloak 26.5 signing out there ends no
+agent login; from 26.5 on, signing out one session ends only the logins approved in that browser
+session. Run against Keycloak 26.4.2 and 26.8.1, with the calls the page makes.
+
 ## The limits that stay
 
 - Outside a sandbox an agent runs as you: only your harness's permission prompt keeps it from
