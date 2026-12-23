@@ -494,13 +494,21 @@ func (s *Store) reads(ctx context.Context, name string, who Who) (bool, error) {
 		return false, nil
 	}
 	c, _, ok, err := s.Channel(ctx, name)
-	if err != nil || !ok || c.Halt != nil || c.Retired != nil {
+	if err != nil {
 		return false, err
 	}
-	if c.Public || slices.Contains(c.Members, who.Sub) {
+	if _, closed := c.Closed(); !ok || closed {
+		return false, nil
+	}
+	if c.readsDirectly(who) {
 		return true, nil
 	}
 	return s.viaGroup(ctx, c, who)
+}
+
+// readsDirectly says whether who reads the channel without a group: it is public, or who is a member.
+func (c Channel) readsDirectly(who Who) bool {
+	return c.Public || slices.Contains(c.Members, who.Sub)
 }
 
 // ClosedHome is a halted or retired channel (RT-6.50 step 8): what the

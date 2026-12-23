@@ -428,11 +428,11 @@ func openDirectory(ctx context.Context, js jetstream.JetStream, s Settings, log 
 // list, a bad parent, or a group that is or holds one of the bus's own role groups refuses the
 // start.
 func homeGroupsSettings(get func(string) string, s *Settings) error {
-	a, err := homegroups.Load(get("CB_AUTH_HOME_GROUPS_FILE"), get("CB_AUTH_HOME_GROUP_PARENT"))
+	a, err := homegroups.Load(homegroups.Source{File: get("CB_AUTH_HOME_GROUPS_FILE"), Parent: get("CB_AUTH_HOME_GROUP_PARENT")})
 	if err == nil {
-		err = a.Reserved(map[string]string{"CB_AUTH_MEMBER_GROUP": s.MemberGroup,
-			"CB_AUTH_DIRECTORY_ADMIN_GROUP": s.DirectoryAdminGroup, "CB_AUTH_APPROVER_GROUP": s.Token.ApproverGroup,
-			"CB_AUTH_OPERATOR_GROUP": s.Callout.Console.OperatorGroup})
+		err = a.Reserved([]homegroups.Role{{Setting: "CB_AUTH_MEMBER_GROUP", Group: s.MemberGroup},
+			{Setting: "CB_AUTH_DIRECTORY_ADMIN_GROUP", Group: s.DirectoryAdminGroup}, {Setting: "CB_AUTH_APPROVER_GROUP", Group: s.Token.ApproverGroup},
+			{Setting: "CB_AUTH_OPERATOR_GROUP", Group: s.Callout.Console.OperatorGroup}})
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
@@ -476,6 +476,14 @@ func checkMemberGroup(ctx context.Context, exp *homegroups.Expander, log *slog.L
 		log.Warn("the member group could not be read at the start: home group people stay unread until the realm answers",
 			"setting", "CB_AUTH_MEMBER_GROUP", "read_as", exp.MemberGroup(), "reason", err.Error())
 	}
+}
+
+// useDirectory gives the callout the directory's anchors and trust, and the allowed home groups
+// (RT-6.61).
+func useDirectory(svc *callout.Service, dir *directory.Store, a *homegroups.Allowed, log *slog.Logger) {
+	svc.SetAnchors(directory.Anchors{Store: dir, Log: log})
+	svc.SetHomeGroups(a)
+	svc.SetTrust(directory.Trust{Store: dir})
 }
 
 // memberSettings checks the bus's member group (ADR-032 point 3): required.
@@ -724,9 +732,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrConfig, err)
 	}
-	svc.SetAnchors(directory.Anchors{Store: dir, Log: log})
-	svc.SetHomeGroups(s.HomeGroups) // RT-6.61
-	svc.SetTrust(directory.Trust{Store: dir})
+	useDirectory(svc, dir, s.HomeGroups, log)
 	trustIndex := &directory.TrustIndex{Store: dir, Log: log}
 	svc.SetTrustIndex(trustIndex)
 	// A session alternating between networks is refused, a host key reported (#154 step 3).

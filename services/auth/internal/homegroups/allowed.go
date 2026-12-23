@@ -28,23 +28,30 @@ type Allowed struct {
 	parent string
 }
 
-// Load reads the list file (path; "" for none) and the parent ("" for none); both empty is nil,
-// no groups. A line that is neither blank, a "#" comment nor a group path refuses, naming its
-// number: nothing is trimmed, since a space is part of a name.
-func Load(path, parent string) (*Allowed, error) {
+// Source is where the operator's say comes from: the list file (CB_AUTH_HOME_GROUPS_FILE, "" for
+// none) and the parent (CB_AUTH_HOME_GROUP_PARENT, "" for none).
+type Source struct {
+	File   string
+	Parent string
+}
+
+// Load reads the list file and the parent; both empty is nil, no groups. A line that is neither
+// blank, a "#" comment nor a group path refuses, naming its number: nothing is trimmed, since a
+// space is part of a name.
+func Load(src Source) (*Allowed, error) {
 	var data []byte
-	if path != "" {
-		b, err := readList(path)
+	if src.File != "" {
+		b, err := src.read()
 		if err != nil {
 			return nil, err
 		}
 		data = b
 	}
-	return Parse(data, parent)
+	return Parse(data, src.Parent)
 }
 
-func readList(path string) ([]byte, error) {
-	f, err := os.Open(path)
+func (src Source) read() ([]byte, error) {
+	f, err := os.Open(src.File)
 	if err != nil {
 		return nil, fmt.Errorf("%w: CB_AUTH_HOME_GROUPS_FILE: %v", ErrList, err)
 	}
@@ -78,7 +85,7 @@ func Parse(data []byte, parent string) (*Allowed, error) {
 }
 
 func parseLines(data []byte) ([]string, error) {
-	var out []string
+	var out lines
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 0, 4096), maxListBytes)
 	for n := 1; sc.Scan(); n++ {
@@ -86,7 +93,7 @@ func parseLines(data []byte) ([]string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if err := listLine(line, out); err != nil {
+		if err := out.check(line); err != nil {
 			return nil, fmt.Errorf("%w: CB_AUTH_HOME_GROUPS_FILE line %d: %v", ErrList, n, err)
 		}
 		out = append(out, line)
@@ -97,8 +104,11 @@ func parseLines(data []byte) ([]string, error) {
 	return out, sc.Err()
 }
 
-// listLine checks one line of the list against the path rules and the lines before it.
-func listLine(line string, before []string) error {
+// lines are the list's group lines read so far.
+type lines []string
+
+// check checks one line of the list against the path rules and the lines before it.
+func (before lines) check(line string) error {
 	if err := CheckPath(line); err != nil {
 		return fmt.Errorf("%q: %v (nothing is trimmed: a space at the start or end refuses)", line, err)
 	}
@@ -138,44 +148,38 @@ func (a *Allowed) Parent() string {
 	return a.parent
 }
 
+// Role is one of the bus's own role groups: the setting's name (CB_AUTH_MEMBER_GROUP …) and its
+// group, as the group mapper writes it, with or without the leading "/".
+type Role struct {
+	Setting string
+	Group   string
+}
+
 // Reserved refuses a list or parent that is, or holds, one of the bus's own role groups (ADR-043
-// point 3): roles maps each setting's name (CB_AUTH_MEMBER_GROUP …) to its group, as the group
-// mapper writes it, with or without the leading "/". An empty group is skipped.
-func (a *Allowed) Reserved(roles map[string]string) error {
+// point 3). A role with an empty group is skipped.
+func (a *Allowed) Reserved(roles []Role) error {
 	if a == nil {
 		return nil
 	}
-	names := make([]string, 0, len(roles))
-	for k := range roles {
-		names = append(names, k)
-	}
-	slices.Sort(names) // the same message at every start
-	for _, setting := range names {
-		if err := a.reserved(setting, roles[setting]); err != nil {
+	sorted := slices.Clone(roles)
+	slices.SortFunc(sorted, func(x, y Role) int { return strings.Compare(x.Setting, y.Setting) }) // the same message at every start
+	for _, r := range sorted {
+		if err := a.reserved(r); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (a *Allowed) reserved(setting, group string) error {
-	if group == "" {
+func (a *Allowed) reserved(r Role) error {
+	if r.Group == "" {
 		return nil
 	}
-	role := MemberGroupPath(group)
+	role := MemberGroupPath(r.Group)
 	for _, p := range slices.Concat(a.listed, []string{a.parent}) {
-		if p != "" && (p == role || strings.HasPrefix(role, p+"/")) {
-			return fmt.Errorf("%w: %q is or holds %s (%q): the bus's own role groups are never a home's group", ErrList, p, setting, group)
+		if holds(p, role) {
+			return fmt.Errorf("%w: %q is or holds %s (%q): the bus's own role groups are never a home's group", ErrList, p, r.Setting, r.Group)
 		}
 	}
 	return nil
-}
-
-// MemberGroupPath is a group setting as a full path: a short name is read as the top-level
-// group, as token.InGroup reads it.
-func MemberGroupPath(name string) string {
-	if strings.HasPrefix(name, "/") {
-		return name
-	}
-	return "/" + name
 }

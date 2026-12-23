@@ -104,3 +104,20 @@ func Has(claim []string, path string) bool {
 	}
 	return false
 }
+
+// MemberGroupPath is a group setting as a full path: a short name is read as the top-level
+// group, as token.InGroup reads it.
+func MemberGroupPath(name string) string {
+	if strings.HasPrefix(name, "/") {
+		return name
+	}
+	return "/" + name
+}
+
+// holds says whether the path p is the group g or one above it; an empty p holds nothing.
+func holds(p, g string) bool {
+	if p == "" {
+		return false
+	}
+	return p == g || strings.HasPrefix(g, p+"/")
+}

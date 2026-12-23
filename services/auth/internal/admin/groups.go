@@ -279,18 +279,27 @@ func groupsPrecondition(w http.ResponseWriter, r *http.Request, have uint64, fou
 func applyGroups(wo writeOf, by string, now time.Time) directory.HomeGroups {
 	next := directory.HomeGroups{Name: wo.c.Name}
 	for _, e := range wo.g.Groups {
-		if !slices.Contains(wo.b.Remove, e.Path) && !slices.Contains(wo.b.Add, e.Path) {
+		if !wo.touches(e.Path) {
 			next.Groups = append(next.Groups, e)
 		}
 	}
 	for _, p := range wo.b.Add {
-		if i := slices.IndexFunc(wo.g.Groups, func(e directory.HomeGroup) bool { return e.Path == p && e.Owner == wo.c.Owner }); i >= 0 {
-			next.Groups = append(next.Groups, wo.g.Groups[i])
-			continue
-		}
-		next.Groups = append(next.Groups, directory.HomeGroup{Path: p, Owner: wo.c.Owner, By: by, At: now.UTC()})
+		next.Groups = append(next.Groups, wo.added(p, by, now))
 	}
 	slices.SortFunc(next.Groups, func(a, b directory.HomeGroup) int { return strings.Compare(a.Path, b.Path) })
 	next.Groups = slices.CompactFunc(next.Groups, func(a, b directory.HomeGroup) bool { return a.Path == b.Path })
 	return next
+}
+
+// touches says whether the change removes or adds the path.
+func (wo writeOf) touches(p string) bool {
+	return slices.Contains(wo.b.Remove, p) || slices.Contains(wo.b.Add, p)
+}
+
+// added is the entry for an added path: the owner's own entry for it kept as it is, else a new one.
+func (wo writeOf) added(p, by string, now time.Time) directory.HomeGroup {
+	if i := slices.IndexFunc(wo.g.Groups, func(e directory.HomeGroup) bool { return e.Path == p && e.Owner == wo.c.Owner }); i >= 0 {
+		return wo.g.Groups[i]
+	}
+	return directory.HomeGroup{Path: p, Owner: wo.c.Owner, By: by, At: now.UTC()}
 }
