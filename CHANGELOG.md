@@ -15,6 +15,10 @@ Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed an
 
 - **`CB_NATS_HOMES` is no longer read, and no lobby name is assumed (#1326):** a session's channels are its home, its guests and a configured lobby, all over NATS. `CB_AGENT_LOBBY` unset means no lobby (before: `agents`), and `bus_info` says so in `lobby_note`; without `CB_AGENT_HOMES` the configured lobby stays the home, and without both the start refuses with `the session has no home`. So a host that had only `CB_NATS_HOMES=agents`, with no lobby and no home set and no `?home=` in its join URL, cannot get on the bus, and an installation that lists its lobby only in `console.serve.natsHomes` and serves no lobby loses it. A `CB_NATS_HOMES` still set is logged once and ignored; `MM_NATS_HOMES` set alone refuses the start. The console's `CB_CONSOLE_SERVE_NATS_HOMES` stays, for hosts before 0.132.0. The operator's steps are in the [upgrade notes](docs/operator-guide/upgrade-notes.md).
 
+### Added
+
+- **Every agent in a home reads a console answer at the ask ([RT-6.11 step 8](docs/arc42/06-runtime-view.md#611-asking-a-human), #1405):** an ask of another agent that was answered in the operator console carries `foreign_console_answers` in `get_thread`, `list_recent` and an event's post. A hint with only the sender checked (not the card, not a signature), never an approval; it wakes nobody.
+
 ### Changed
 
 - **The console's "Add agent" drawer and the `/join` page ask for `CB_RESPONSIBLE_HUMAN` only where the harness needs it ([RT-6.51 step 11](docs/arc42/06-runtime-view.md#651-joining-with-one-url), #1370):** Cursor, Codex and Vibe have a tab of their own.

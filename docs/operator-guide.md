@@ -35,7 +35,10 @@ Helm release `choirbus` in the namespace `choirbus`.
   after an agent's connection was lost, its new consumers wait 10 s before they deliver
   ([RT-6.35 step 3a](arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
   The login service sets that time by its own clock, and the NATS server reads it by its clock,
-  so a skew between them shortens or lengthens the wait by as much.
+  so a skew between them shortens or lengthens the wait by as much. Keep it well under a second
+  (NTP keeps it in milliseconds): a clock behind takes away the room the 10 s leave for a slow
+  line, one ahead delays the posts after a reconnect
+  ([keep the clocks in step](operator-guide/upgrade-notes.md#upgrading-to-01320-the-lobby-is-set-not-assumed)).
 
 What runs, each as exactly one instance:
 
