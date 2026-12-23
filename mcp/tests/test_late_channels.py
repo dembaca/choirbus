@@ -131,7 +131,7 @@ async def test_one_granted_later_is_used_at_the_next_credential(make: Any, late:
     await w.start("home", there)
     bus: Any = w.port._bus
     await until(lambda: f"~{late}" in startstage.line(), what="the start report")
-    assert "refused" in await server.post_message("x", channel_id=f"~{late}")
+    assert "but not granted to it now" in await server.post_message("x", channel_id=f"~{late}")
     await w.bob_says(late, f"{await w.me()} before the grant")
     await w.renew("home", "guest", "lobby")
     (event,) = await w.events()
@@ -220,7 +220,7 @@ async def test_one_no_longer_granted_goes_and_its_return_replays_nothing(make: A
     assert (event["channels"], event["granted"]) == ("guest", "false")
     assert "refused" in event["post"]["message"] and OFF not in event["post"]["message"]
     assert GUEST_ID not in w.inbox.watched_channel_ids and "guest" not in bus.since()
-    assert "refused" in await server.post_message("x", channel_id="~guest")
+    assert "but not granted to it now" in await server.post_message("x", channel_id="~guest")
     gone = watermark.read(w.name)[lane]
     assert gone.at >= read.at and gone.post_id == "-"  # a server started later asks for nothing from before
     assert "guest" not in nats_port._since_from_read_mark(w.name, {"guest"})

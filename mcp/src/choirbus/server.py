@@ -2161,6 +2161,9 @@ async def _channel_arg(client: ChatPort, value: str) -> tuple[str, str]:
     if want == client.work_channel_name.strip().lstrip("~").lower() and (why := lease.home_away()):
         return "", why  # RT-6.10 step 8
     yours = ", ".join(f"{c['name']} ({c['role']})" for c in own)
+    if want in (n.strip().lstrip("~").lower() for n in (*getattr(client, "guest_channel_names", ()), client.channel_name)):
+        return "", (f"~{want} is in this session's settings but not granted to it now (your person is no member of it, "
+                    f"or it is halted); it comes by itself once it is granted. Yours are {yours}")  # RT-6.10 step 8
     return "", f'unknown channel "{value.lstrip("~")}": yours are {yours}'
 
 
