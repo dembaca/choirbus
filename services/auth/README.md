@@ -14,7 +14,7 @@ Go was chosen for the service: the NATS Go client brings auth callout and user
 JWTs ready-made (the owner's decision, 2026-11-22).
 
 Setting it up with NATS, Keycloak and the bridge (Mattermost is the bridge's), in order:
-[the operator guide](../../docs/operator-guide.md).
+[the setup guide](../../docs/operator-guide.md).
 
 ## Layout
 

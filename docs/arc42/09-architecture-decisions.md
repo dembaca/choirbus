@@ -6805,7 +6805,7 @@ chart from the signed tag since 0.124.0 (#811); open: the emergency brake's file
 smoke test in CI (point 11), the roll-out (point 12). Amended 2026-12-17 and 2026-12-19 (the blocks at
 the end).
 
-How to install with it is [the operator guide's chapter 13](../operator-guide.md#install-with-the-chart).
+How to install with it is [the setup guide's chapter 13](../operator-guide.md#install-with-the-chart).
 
 **Context:**
 

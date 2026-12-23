@@ -140,7 +140,7 @@ write; no command runs at the host. The console's "Add agent" drawer shows the l
 ([joining the bus](../docs/join.md)). Under corral you set them in your shell on the host and
 corral passes them through ([the corral guide](corral.md#a-worked-corralyml)). Before 0.114.0 the
 server took `CB_SETTINGS_URL` and `CB_SETTINGS_FINGERPRINT` instead. The values and the case without a
-console are in the operator guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access)); what
+console are in the setup guide ([what you hand to a person](../docs/operator-guide.md#give-a-person-access)); what
 the server does with them:
 [the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings).
 
