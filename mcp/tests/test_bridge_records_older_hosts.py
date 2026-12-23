@@ -137,11 +137,13 @@ PROVEN = {
         # #1447 (0.132.0): natsbus names a CONNECT over max_control_line and waits long after it
         # (`control_line_exceeded`, `_reconnect_failed`, `too_large`) and imports secret_scan, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1447 (0.132.0): `_nats_text` passes on one short printable line only; no reader of a bridge
+        # record changed: the tags pass again
         # #1379 (0.132.0): signedobj gained the kind `chat-approvals`, its levels and one table of the kinds' own
         # rules, pinning its proofs, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1379 (0.132.0): NatsBus hands a `chat-approvals` to approvallevel, names the attested home to it and
         # asks it at the heartbeat, which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "56270cf40d809401b613a8762482ab663c9b5247c49e106fbd7e3e6997ed4c90",
+        "605b1d421230300ab69a4e6d61f6f2537c0d9fc2f34f6a4994dddab5cb28ff9e",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
