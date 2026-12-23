@@ -1307,3 +1307,55 @@ func TestKeeperDropsTheRetryOfAHomeNoLongerJoined(t *testing.T) {
 		t.Fatal("an overdue retry still wakes Run")
 	}
 }
+
+// RT-6.61 step 7: an answer with groups_unread while a retry is still to come neither reports nor
+// warns: the last report stands, and a full answer after it reports nothing new.
+func TestKeeperAnUnreadAnswerKeepsTheFullReport(t *testing.T) {
+	f := newFakes() // a1 (direct) and g1 (a group's) have no account
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	f.answers = []PeopleAnswer{{Anchors: []string{"a1", "g1"}}, {Anchors: []string{"a1"}, GroupsUnread: true}}
+	f.people = []string{"a1", "g1"}
+	var logs bytes.Buffer
+	k, _ := provisioned(t, f, &logs, at(t0, 0))
+	k.Now = at(t0, PeopleEvery)
+	k.Once(context.Background())
+	k.Now = at(t0, PeopleEvery+UnreadRetryEvery)
+	k.Once(context.Background())
+	if f.asked != 3 || len(f.reports) != 1 || len(f.reports[0].Missing) != 2 {
+		t.Fatalf("asked %d, reports %+v", f.asked, f.reports)
+	}
+	if n := strings.Count(logs.String(), "not in its channel"); n != 1 {
+		t.Fatalf("warned %d times: %s", n, logs.String())
+	}
+}
+
+// RT-6.61 step 7: a group that stays unread is reported once, after the last retry, over rounds.
+func TestKeeperReportsAStayingUnreadHomeOnceAfterTheLastRetry(t *testing.T) {
+	f := newFakes()
+	f.unread = true
+	f.people = []string{"a1"} // no account
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	var logs bytes.Buffer
+	k, _ := provisioned(t, f, &logs, at(t0, 0))
+	if len(f.reports) != 0 {
+		t.Fatalf("reported while a retry is due: %+v", f.reports)
+	}
+	round := time.Duration(UnreadRetries)*UnreadRetryEvery + PeopleEvery
+	for r := range 3 {
+		for i := 1; i <= UnreadRetries; i++ {
+			if len(f.reports) != min(r, 1) {
+				t.Fatalf("round %d retry %d: reports %+v", r, i, f.reports)
+			}
+			k.Now = at(t0, time.Duration(r)*round+time.Duration(i)*UnreadRetryEvery)
+			k.Once(context.Background())
+		}
+		if len(f.reports) != 1 {
+			t.Fatalf("round %d: reports %+v", r, f.reports)
+		}
+		k.Now = at(t0, time.Duration(r+1)*round)
+		k.Once(context.Background())
+	}
+	if n := strings.Count(logs.String(), "not in its channel"); n != 1 {
+		t.Fatalf("warned %d times: %s", n, logs.String())
+	}
+}

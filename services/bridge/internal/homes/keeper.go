@@ -440,6 +440,15 @@ func (k *Keeper) retryUnread(home string, unread bool) {
 	}
 }
 
+// retrying says a retry after a groups_unread answer is still to come for the home: its pass
+// neither reports nor warns, since its report lacks the groups' people, and the last report
+// stands (RT-6.61 step 7). The answer of the last retry reports.
+func (k *Keeper) retrying(home string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.retries[home] > 0
+}
+
 func (k *Keeper) retryEvery() time.Duration {
 	if k.RetryEvery > 0 {
 		return k.RetryEvery
@@ -643,9 +652,10 @@ func (k *Keeper) settled(rep PeopleReport) bool {
 // reportPeople tells the login service the outcome of a pass over a carried home, once it
 // changed and once the account records settled: the owner's page shows it. A bridge talking
 // to a login service of an older release is harmless: it ignores the field (the console then
-// says "unknown"). A failure is logged and tried again at the next pass.
+// says "unknown"). A failure is logged and tried again at the next pass. While a retry after
+// groups_unread is to come, nothing is reported (retrying).
 func (k *Keeper) reportPeople(ctx context.Context, home, id string, rep PeopleReport) {
-	if !k.Accounts.CaughtUp() || !k.settled(rep) {
+	if !k.Accounts.CaughtUp() || !k.settled(rep) || k.retrying(home) {
 		return
 	}
 	k.warnGaps(home, rep)
