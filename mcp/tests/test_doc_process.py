@@ -123,7 +123,8 @@ def test_on_linux_one_large_allocation_fails_at_once():
 
 
 def test_the_reader_writes_no_file_and_has_its_seconds(tmp_path):
-    got = _limited(f"print(resource.getrlimit(resource.RLIMIT_CPU)[1])\nopen({str(tmp_path / 'f')!r}, 'w').write('x')")
+    got = _limited(f"print(resource.getrlimit(resource.RLIMIT_CPU)[1])\n"
+                   f"with open({str(tmp_path / 'f')!r}, 'w') as f: f.write('x')")
     assert got.stdout.strip() == str(doctext.CPU_SEC)
     assert "File too large" in got.stderr and (tmp_path / "f").read_text() == ""
 
@@ -183,3 +184,28 @@ def test_a_stdio_server_reads_a_document_while_it_speaks_json_rpc():
 def test_the_wait_is_longer_than_the_readers_own():
     from choirbus import pdftext
     assert pdftext.READ_SEC < doctext.CPU_SEC <= documents.READ_SEC
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux keeps a parent's peak memory across an exec")
+def test_a_server_that_once_used_much_memory_still_reads_documents():
+    """#1483: `ru_maxrss` starts with the parent's peak there. The parent is a process of its own here, so
+    this suite's own peak stays small."""
+    parent = ("import subprocess, sys\n"
+              f"held = bytearray({doctext.MEMORY_MAX + (64 << 20)})\n"
+              "held[::4096] = b'x' * len(held[::4096])\n"
+              "del held\n"
+              "sys.exit(subprocess.run(sys.argv[1:]).returncode)\n")
+    got = subprocess.run([sys.executable, "-c", parent, *documents.READER], input=WHOLE, capture_output=True, timeout=60)
+    assert got.returncode == 0 and json.loads(got.stdout)["text"]
+
+
+def test_the_reader_ends_itself_once_its_own_memory_passes_the_limit():
+    """The watch alone, without RLIMIT_AS, on every platform: what it measures is the reader's own peak."""
+    script = ("import threading, time\n"
+              "from choirbus import doctext\n"
+              "assert doctext._peak_memory() < doctext.MEMORY_MAX // 2\n"
+              "threading.Thread(target=doctext._watch_memory, daemon=True).start()\n"
+              "held = bytearray(doctext.MEMORY_MAX + (64 << 20))\n"
+              "held[::4096] = b'x' * len(held[::4096])\n"
+              "time.sleep(10)\n")
+    assert subprocess.run([sys.executable, "-I", "-c", script], timeout=60).returncode == docout.MEMORY_EXIT

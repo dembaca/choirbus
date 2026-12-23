@@ -223,6 +223,13 @@ _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "(
 _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 
+def _take_trust_object(data: bytes, sender: str) -> bool:
+    """A record of the trust carrier to the module of its kind; False when neither takes it."""
+    from . import approvallevel, follow  # as in NatsBus._on_trust_msg
+
+    return follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
+
+
 def feed_refused(text: str, name: str) -> str:
     """"goals" or "trust" when a server error is the refused subscription on exactly
     `deliver.<name>.goals` or `deliver.<name>.trust`, else "": the login service denies
@@ -743,7 +750,8 @@ _CARD_SHED = ("capabilities", "usage", "release", "project", "task", "model", "b
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
                     shown: Mapping[str, Any] | None = None,
-                    dm_lane: bool = False, follows: bool = False, pinned: bool = False) -> bytes:
+                    dm_lane: bool = False, follows: bool = False, pinned: bool = False,
+                    approvals: Mapping[str, Any] | None = None) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -759,7 +767,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     left out when False, which every sender reads as "no lane". `follows` (RT-6.54 step 8):
     this host's follow record counts for the home's crown holder now; `pinned`: this host holds
     a live pin of its owner's key. Booleans only, no key material and nothing of the record;
-    each left out when False, which an older reader and the console read as "no".
+    each left out when False, which an older reader and the console read as "no". `approvals`
+    (RT-6.52 step 13): what approvallevel.stated says, left out on a host without pins.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -770,6 +779,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         body["name"] = bot_name
     body.update({key: True for key, on in (("dm", dm), ("dm_lane", dm_lane), ("follows", follows),
                                            ("pinned", pinned)) if on})
+    if approvals is not None:
+        body["approvals"] = dict(approvals)
     if card is not None:
         clean = clean_card(card)
         for key in _CARD_KEYS:
@@ -781,6 +792,10 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         clean_status = clean_shown(shown)
         if clean_status is not None:
             body["shown"] = clean_status
+    return _shed_presence(body)
+
+
+def _shed_presence(body: dict[str, Any]) -> bytes:
     out = _dumps(body).encode()
     for key in _CARD_SHED:  # #352: never past the stream's limit, whatever the card holds
         if len(out) <= PRESENCE_BODY_MAX:
@@ -2787,6 +2802,9 @@ class NatsBus:
         from . import ownerkeys  # RT-6.55: which owner's key list record counts at this host
 
         ownerkeys.bind(self._own_owner_anchor, self._own_login)
+        from . import approvallevel  # RT-6.52 step 12: the home whose level of signed approvals holds
+
+        approvallevel.bind(self._level_home)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -3100,10 +3118,11 @@ class NatsBus:
                 raise NameMismatch("the credential's agent name is not the computed one; nothing sent")
             # Before the presence, which states whether this host follows (RT-6.54 step 8)
             self._tell_carrier()
+            approvals = await self._watch_level()
             # #699: this presence states the status now, so an early one still kept from the
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
-            await nc.publish(self._presence_subject, self._presence_body("online"))
+            await nc.publish(self._presence_subject, self._presence_body("online", approvals))
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
                 # A host and a login service of different releases (RT-6.37): the presence
@@ -3470,11 +3489,12 @@ class NatsBus:
                 pass
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
+            approvals = await self._watch_level()  # before the presence, which states what holds now
             nc = self._nc
             sent = False
             if nc is not None and self._connected:
                 try:
-                    await nc.publish(self._presence_subject, self._presence_body("online"))
+                    await nc.publish(self._presence_subject, self._presence_body("online", approvals))
                     sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
@@ -3488,6 +3508,20 @@ class NatsBus:
                 continue
             if soon:
                 await asyncio.sleep(PRESENCE_SOON_SEC)  # a burst of changes sends one a while
+
+    @staticmethod
+    async def _watch_level() -> dict[str, Any] | None:
+        """RT-6.52 step 12: a new host's entry of the signed approvals starts once the owner's keys are
+        known, not when somebody first asks, so a setting signed after that counts at once; and a
+        record whose entry was locked as it came is stored now. Returns what the next presence states of
+        it (step 13), None on a host without pins. In a thread, never raises."""
+        from . import approvallevel  # as in _on_trust_msg
+
+        try:
+            return await approvallevel.stated()
+        except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
+            log.info("nats bus: the level of signed approvals was not read (%s): not stated", type(exc).__name__)
+            return None
 
     def presence_soon(self) -> None:
         """Plan B piece 9: the status this presence states changed, so the next presence goes
@@ -3993,11 +4027,12 @@ class NatsBus:
         raises NatsBusError when it was not sent."""
         await self._publish(f"{self._s.stats}.{self.name}", body)
 
-    def _presence_body(self, status: str) -> bytes:
+    def _presence_body(self, status: str, approvals: Mapping[str, Any] | None = None) -> bytes:
         """This agent's presence body, with the card's data card_source states now (RT-6.37):
         a change shows with the next heartbeat. A failing source sends no card, never no
         presence. The DM flag (plan B piece 3) is read the same way: a failing source states
-        none, so a DM to this agent stays on Mattermost."""
+        none, so a DM to this agent stays on Mattermost. `approvals` is what _watch_level said just
+        before; a bye states none."""
         card = None
         if self.card_source is not None:
             try:
@@ -4019,7 +4054,7 @@ class NatsBus:
         follows, pinned = self._own_trust_flags()
         return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
                                dm_lane=True,  # RT-6.36 step 7: this bus reads its DM lane
-                               follows=follows, pinned=pinned)
+                               follows=follows, pinned=pinned, approvals=approvals)
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""
@@ -4175,6 +4210,12 @@ class NatsBus:
             return None
         return att.home
 
+    def _level_home(self) -> str:
+        """The home this session's own attestation states, whose level of signed approvals holds
+        (approvallevel, RT-6.52 step 12); "" for none, and while the connection is lost: an attestation
+        is only as fresh as the last message, and a withdrawal would not arrive."""
+        return "" if self._lost else self.home_of(self.name) or ""
+
     def _tell_carrier(self) -> None:
         """Whether this connection gets the trust objects: without them the end of a follow would
         not arrive, so no kept record counts meanwhile (follow.carrier, RT-6.54 step 3)."""
@@ -4188,8 +4229,8 @@ class NatsBus:
         (RT-6.54) is judged here against the host's pins and kept in memory (follow.offer): it
         pins nothing. The state is the process's, not the connection's: a replay counts on
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
-        sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038);
-        so is a `chat-approvals`, whose format alone is built (#1379).
+        sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
+        A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12); it loosens nothing yet.
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
 
@@ -4203,12 +4244,12 @@ class NatsBus:
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
             sender = owner_of_token(str(msg.subject).rpartition(".")[2])
-            is_follow = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(
-                follow.offer, data, sender=sender)
+            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(_take_trust_object, data, sender)
         finally:
-            follow.delivered(ack.pending)  # after the record itself: the last one of a replay counts with it
-        if not is_follow:
-            log.debug("nats bus: a trust object that is no follow record dropped (seq %d)", ack.stream_seq)
+            # after the record itself: the last one of a replay counts with it
+            follow.delivered(ack.pending, first=ack.consumer_seq == 1)
+        if not taken:
+            log.debug("nats bus: a trust object of no kind this host reads dropped (seq %d)", ack.stream_seq)
 
     async def _on_goal_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, GOALS_STREAM, f"{self.name}_goals")

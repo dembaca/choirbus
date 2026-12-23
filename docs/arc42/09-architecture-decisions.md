@@ -5058,9 +5058,12 @@ this block says what the code does today against point 2's "On a pinned host onl
 - **The goal's designs are complete** with this one. What comes next is the
   build tasks the six ADRs name.
 
-**Amendment 2026-12-23 (accepted, not built; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
-Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format and the Manage page's box with the default setting
-([RT-6.52 steps 1a and 1b](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)); the level per home is not built, and no host acts on the record yet. Decided by the owner on the way there:
+**Amendment 2026-12-23 (accepted, partly built, nothing loosened yet; [#1379](https://github.com/dembaca/choirbus/issues/1379)): "Signed approvals", which approvals need a signature, per home.**
+Status: accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:35043), for 0.132.0. Built so far: the record's format, the
+host's check, memory and line in `bus_info` (points 1, 2, 3 and 10), and the level, `until` and number in each agent's presence
+and in the person's list of their agents, without the open asks, shown and signed by the console's Manage page, the default and a level per home (point 11;
+[RT-6.52 steps 1a to 1c, 12 and 13](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)). **Nothing is loosened yet:** no ask
+and no approval reads it. Decided by the owner on the way there:
 that there is a setting per home with a default for all homes, on the console's Manage page (thread n1:ai-agent-bus-dev:33626),
 that it has four levels, "Off" among them (ask n1:ai-agent-bus-dev:33834), and how the page looks and names them (ask
 n1:ai-agent-bus-dev:34844). It stands here as one more record set by a person's key (point 2 of this decision) and loosens
@@ -5111,6 +5114,10 @@ the host tells them apart.
    locked:** `all`.
    **To withdraw,** the person signs `all`, a newer record. It counts on arrival; after a start or a lost connection nothing is
    relaxed until the carrier was read to its end. Held back, it is bounded by `until`.
+   **Known limit:** the login service lets a person send only to a home where an agent of theirs runs (RT-6.52 step 10a). A home
+   without one keeps the older record on the carrier. An agent that starts there later, on a host that acted on the older record
+   and never saw the newer one, follows the older until its `until`. The page names each home the newest did not reach and sends
+   it again.
 3. **The home is the one the login service attests for the session;** the ask must stand in it, and its words never name it.
    The signer must be the host's pinned owner. In a guest channel the other home's bridge would vouch for the yes, hence the
    signature there.
@@ -5176,7 +5183,8 @@ the host tells them apart.
    too, read it and so the names and levels of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32
    messages). **An older host** drops the unknown kind and asks for a signature at every level, "Off" too, without the line of
    point 6; an older bridge carries the line as text.
-11. **On the page.** The box "Default Settings" (named "Signed Approvals" when accepted) holds "Require Signed Approvals" (the "Default setting"), the three approval classes, the end date with "Renew" (the same again for 30 days) and the
+11. **On the page.** The box "Default Settings" holds the selector "Require Signed Approvals" (the default level; the two names by the
+    owner, thread n1:masterplan:35370, relayed in n1:ai-agent-bus-dev:35411), the three approval classes, the end date with "Renew" (the same again for 30 days) and the
    person's passkeys. Each home's row shows its level; "Edit", "Coordination Settings" changes it, beside ask mode and mandate,
    "Default" following the box's setting. "Sign" signs all changes with one gesture.
    **The rows show what the agents say,** in every browser: each agent's presence states the level in its home, `until`, the

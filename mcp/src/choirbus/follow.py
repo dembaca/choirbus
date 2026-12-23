@@ -98,6 +98,10 @@ _denied = False     # the login service denies this connection the carrier (carr
 # The login service made the trust consumer anew at a later login of this process (replayed()):
 # only then does a lost connection set the carrier back to "not read to its end" (lost())
 _replays = False
+# For a record that loosens approvals (approvallevel.py), which needs more than a follow: since this
+# server's start, the last lost connection and the last denial the carrier was seen from its first
+# message (`_from_first`) to its end (`_through`), whether a replay was proved before or not.
+_from_first = _through = False
 # The refusals that say something about this host, not about the record: its pins are missing or
 # unusable, or the signing credential is not (yet) one of the owner's pinned keys.
 HOST_SIDE = frozenset({"not-pinned", "signer-key"})
@@ -110,14 +114,14 @@ _noted: dict[tuple[str, ...], None] = {}  # insertion order = age
 
 def reset() -> None:
     """Forget everything (tests, and a server that starts anew reads the carrier again)."""
-    global _caught_up, _delivered, _denied, _replays
+    global _caught_up, _delivered, _denied, _replays, _from_first, _through
     _kept.clear()
     _suspended.clear()
     _judged.clear()
     _pending_since.clear()
     _given_up.clear()
     _noted.clear()
-    _caught_up = _delivered = _denied = _replays = False
+    _caught_up = _delivered = _denied = _replays = _from_first = _through = False
 
 
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
@@ -137,13 +141,16 @@ def _record(c: pinning.Checked, state: trust.State, now: int) -> Record:
                   obj["iat"], min(obj["until"], int(pin.until)), c.digest)
 
 
-def delivered(pending: int) -> None:
+def delivered(pending: int, *, first: bool = False) -> None:
     """A delivery of the trust consumer with JetStream's count of what it still has to deliver:
-    at zero the carrier has caught up, and the kept records count from then on."""
-    global _caught_up, _delivered
+    at zero the carrier has caught up, and the kept records count from then on. `first`: it is the
+    consumer's first message, which only `carrier_unread` asks for."""
+    global _caught_up, _delivered, _from_first, _through
     _delivered = True
+    _from_first = _from_first or first
     if pending == 0:
         _caught_up = True
+        _through = _from_first
 
 
 def replayed() -> None:
@@ -161,7 +168,8 @@ def lost() -> None:
     at the next login is through (pending 0). Without that proof all stays as it is: an older
     login service replays nothing, and the follow would stay off until a restart. A scheduled
     renewal is no loss: there the kept record counts on."""
-    global _caught_up
+    global _caught_up, _from_first, _through
+    _from_first = _through = False
     if _replays:
         _caught_up = False
 
@@ -172,8 +180,10 @@ def carrier(readable: bool, *, home: bool = True) -> None:
     after it until the replay is through, where one is sure to come: the `home` itself was not
     granted, so its consumer went and is made anew with it (#1348), or a replay was seen (replayed).
     Set back at the denial, since the replay may come before the next connection is told readable."""
-    global _caught_up, _denied
+    global _caught_up, _denied, _from_first, _through
     _denied = not readable
+    if _denied:
+        _from_first = _through = False
     replay_comes = _replays or not home
     if _denied and replay_comes:
         _caught_up = False
@@ -241,6 +251,17 @@ def _suspend(c: pinning.Checked, exc: SignedObjectError, sender: str) -> None:
     if home in _suspended or len(_suspended) < HOMES_MAX:
         _suspended[home] = (max(iat, _suspended.get(home, (0, ""))[0]), str(exc))
         log.warning("follow: ~%s suspended, a newer record could not be judged here: %s", home, exc)
+
+
+def carrier_unread() -> str:
+    """Why a record that loosens approvals cannot count by what is known of the carrier, "" when it can
+    (approvallevel.py). Stricter than what a follow needs: after a lost connection or a denial the
+    carrier must be read anew from its first message to its end, also where no replay was proved before,
+    since a withdrawal may have gone to the dead socket. A login service that replays nothing leaves it
+    unread until this server starts anew."""
+    if _denied:
+        return "the login service gives this session no trust objects now"
+    return "" if _through else "the trust carrier has not been read from its start to its end yet"
 
 
 class _Unsure(Exception):
