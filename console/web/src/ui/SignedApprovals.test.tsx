@@ -7,7 +7,7 @@ import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../t
 import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf } from "./approvalsSign"
 import { ApprovalsCell, ApprovalsSelect, MemberApprovals } from "./ApprovalsHome"
-import { boxState, holding, newerElsewhere, NO_PICKS, pairHome, SKEW_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
+import { boxState, holding, newerElsewhere, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
 import { OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
 import { settlesPick, useApprovals, type Approvals } from "./useApprovals"
 
@@ -210,8 +210,8 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
 
   it("numbers a record after the highest the agents state, but not after one far ahead", async () => {
     const at = (iat: number) => agent("shop", { level: "none", until: NOW + 100, iat })
-    expect(statedNumber([at(NOW + 90), at(NOW + SKEW_SEC + 1), agent("acme")], NOW)).toBe(NOW + 90)
-    expect(statedNumber([at(NOW + SKEW_SEC)], NOW)).toBe(NOW + SKEW_SEC)
+    expect(statedNumber([at(NOW + 90), at(NOW + NUMBER_AHEAD_SEC + 1), agent("acme")], NOW)).toBe(NOW + 90)
+    expect(statedNumber([at(NOW + NUMBER_AHEAD_SEC)], NOW)).toBe(NOW + NUMBER_AHEAD_SEC)
     expect(statedNumber(undefined, NOW)).toBe(0)
     storage()
     // another browser with a fast clock signed: the withdrawal must still be the newest

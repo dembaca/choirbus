@@ -83,9 +83,9 @@ export function pairHome(s: ReturnType<typeof boxState>, open: readonly (string 
 
 /** How far ahead of the browser's clock a number an agent states may be and still be counted past: an agent's
  * word never drives the next number further than that. */
-export const SKEW_SEC = 300
+export const NUMBER_AHEAD_SEC = 300
 
 /** The highest number (`iat`) the agents state that is not further ahead than that, 0 for none. */
 export function statedNumber(mine: readonly MyAgent[] | null | undefined, now: number): number {
-  return Math.max(0, ...(mine ?? []).map((a) => a.approvals?.iat ?? 0).filter((iat) => iat <= now + SKEW_SEC))
+  return Math.max(0, ...(mine ?? []).map((a) => a.approvals?.iat ?? 0).filter((iat) => iat <= now + NUMBER_AHEAD_SEC))
 }
