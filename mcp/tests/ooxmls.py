@@ -30,8 +30,9 @@ def _spaced(xml: str) -> str:
     """The part with its real namespaces."""
     xml = re.sub(r'xmlns:(\w+)="(\w+)"', lambda m: f'xmlns:{m[1]}="{SPACES.get(m[2], m[2])}"', xml)
     first = re.search(r"<(\w+)([^>]*)", xml)
-    if first and first[1] in _FIRST and "xmlns=" not in first[2]:
-        xml = f'{xml[:first.end(1)]} xmlns="{_FIRST[first[1]]}"{xml[first.end(1):]}'
+    space = _FIRST.get(first[1]) if first else None
+    if space and "xmlns=" not in first[2]:
+        xml = f'{xml[:first.end(1)]} xmlns="{space}"{xml[first.end(1):]}'
     return xml
 
 

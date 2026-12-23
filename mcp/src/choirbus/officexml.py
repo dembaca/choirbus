@@ -175,7 +175,8 @@ class _Reader:
         if local == "AlternateContent":
             self._chosen.append(False)
             return ""
-        if not self._chosen or self._chosen[-1] or not self._fits(local, raw):
+        open_still = self._chosen[-1:] == [False]  # among alternatives, and none of them told yet
+        if not open_still or not self._fits(local, raw):
             return None
         self._chosen[-1] = True
         return ""
