@@ -156,7 +156,6 @@
 }
 .keys-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .keys-list__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.keys-console-only { font-weight: 600; }
 /* #1264: retired homes folded under "Retired" at the end of the list */
 .homes-retired { list-style: none; padding: 8px 16px; border-top: 1px solid var(--line); }
 .homes-retired summary { cursor: pointer; color: var(--muted, #667); font-size: 13px; }
@@ -164,7 +163,7 @@
 /* #1337: the pin line takes the box's width; one long word, so it breaks anywhere */
 .homes-pin textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); font-family: var(--font-mono); word-break: break-all; }
 
-/* "Signed Approvals" (#1379) */
+/* "Default Settings" (#1379) */
 .approvals { position: relative; }
 .approvals-body { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--line); }
 .approvals-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
@@ -175,6 +174,7 @@
 .approvals-classes { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; }
 .approvals-classes li[data-signed="false"] { color: var(--muted); }
 .approvals-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.approvals-missing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line); color: var(--ask-text); }
 .approvals-scrim { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgba(2, 6, 24, .45); }
 .approvals-ask { max-width: 420px; padding: 16px; background: var(--surface); border-radius: 8px; box-shadow: var(--shadow); }
 .approvals-ask h3 { margin: 0 0 8px; font-size: 15px; }

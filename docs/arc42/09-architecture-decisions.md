@@ -5176,7 +5176,7 @@ the host tells them apart.
    too, read it and so the names and levels of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32
    messages). **An older host** drops the unknown kind and asks for a signature at every level, "Off" too, without the line of
    point 6; an older bridge carries the line as text.
-11. **On the page.** The box "Signed Approvals" holds the "Default setting", the three approval classes, the end date with "Renew" (the same again for 30 days) and the
+11. **On the page.** The box "Default Settings" (named "Signed Approvals" when accepted) holds "Require Signed Approvals" (the "Default setting"), the three approval classes, the end date with "Renew" (the same again for 30 days) and the
    person's passkeys. Each home's row shows its level; "Edit", "Coordination Settings" changes it, beside ask mode and mandate,
    "Default" following the box's setting. "Sign" signs all changes with one gesture.
    **The rows show what the agents say,** in every browser: each agent's presence states the level in its home, `until`, the

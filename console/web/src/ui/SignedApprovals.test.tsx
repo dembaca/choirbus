@@ -2,9 +2,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import { TrustRefused, type HomesAnswer, type Operator } from "../api/types"
-import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
+import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
-import { approvalHomes, signApprovals, targetsOf } from "./approvalsSign"
+import { approvalHomes, sendAgain, signApprovals, targetsOf } from "./approvalsSign"
 import { boxState, holding, OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
 
 vi.mock("../trust/passkey", async (orig) => ({
@@ -17,7 +17,9 @@ const NOW = 1_800_000_000
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [] } as unknown as Operator
 const data = { owned: [{ name: "shop", retired: false }, { name: "old", retired: true }],
   member: [{ name: "acme", state: "active" }], offered: [], names: {} } as unknown as HomesAnswer
-const saved = (patch: Partial<SavedApprovals> = {}): SavedApprovals => ({ default: "most", homes: [], iat: NOW, until: NOW + 100, ...patch })
+const saved = (patch: Partial<SavedApprovals> = {}): SavedApprovals => ({
+  default: "most", homes: [], iat: NOW, until: NOW + 100, envelope: "{}", exp: NOW + 100, took: [], old: {}, failed: [], ...patch,
+})
 
 function storage(): void {
   const kept = new Map<string, string>()
@@ -30,12 +32,12 @@ afterEach(() => { vi.unstubAllGlobals() })
 const box = (now = NOW): string =>
   renderToStaticMarkup(<SignedApprovals api={mockApi()} me={me} data={data} now={now * 1000} />)
 
-describe("RT-6.52 the Manage page's Signed Approvals box (#1379)", () => {
+describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
   it("shows All, every class signed and nothing to renew where this browser signed nothing", () => {
     storage()
     const html = box()
-    expect(html).toContain("Signed Approvals")
-    expect(html).toContain("Default setting")
+    expect(html).toContain(">Default Settings<")
+    expect(html).toContain(">Require Signed Approvals<")
     expect(html).toMatch(/aria-pressed="true">All</)
     expect(html.match(/data-signed="true"/g)).toHaveLength(3)
     expect(html).toContain("Your Passkeys")
@@ -117,20 +119,64 @@ describe("RT-6.52 the Manage page's Signed Approvals box (#1379)", () => {
     expect(got.saved?.iat).toBe(NOW + 6)
   })
 
-  it("passes over a home without an agent of the person's, and reports every other failure", async () => {
+  it("passes over a home without an agent of the person's, and lists every other one that lacks the record", async () => {
     storage()
-    expect((await run(api({ acme: "refused" }))).problem).toBeNull()
-    expect((await run(api({ shop: "refused" }))).problem).toContain("Not sent to shop.")
-    expect((await run(api({ acme: "rate" }))).problem).toContain("Not sent to acme.")
-    const stale = api({ shop: "login_stale" })
-    expect(await run(stale)).toMatchObject({ saved: null, login: "/login?fresh=1" })
-    expect(stale.trustSend).toHaveBeenCalledTimes(1)
+    expect((await run(api({ acme: "refused" }))).saved).toMatchObject({ took: ["shop"], failed: [] })
+    expect((await run(api({ shop: "refused" }))).saved).toMatchObject({ took: ["acme"], failed: ["shop"] })
+    expect((await run(api({ acme: "rate" }))).saved?.failed).toEqual(["acme"])
+  })
+
+  it("keeps a withdrawal listed for a home that runs the older record and refuses the newer one", async () => {
+    storage()
+    const off = (await run(api(), { level: "none" })).saved
+    // the agent in shop has ended: the login service refuses the send, and the home holds "Off" until it ends
+    const a = api({ shop: "refused" })
+    const got = await run(a, { level: "all", last: off, targets: { required: [], other: ["shop", "acme"] } })
+    expect(got.saved).toMatchObject({ default: "all", took: ["acme"], old: { shop: off?.until } })
+    expect(lacking(loadApprovals("ann") as SavedApprovals, NOW + 1)).toEqual(["shop"])
+    expect(box(NOW + 1)).toContain("Not updated: shop")
+    expect(box(NOW + 1)).toContain(">Send again<")
+    // still so after a third record, and gone only once the old one has ended
+    const third = (await run(a, { level: "all", last: got.saved, targets: { required: [], other: ["shop"] } })).saved
+    expect(third?.old.shop).toBe(off?.until)
+    expect(lacking(third as SavedApprovals, off?.until ?? 0)).toEqual([])
+    // an agent there again: the same signed record goes, without a gesture
+    vi.mocked(sign).mockClear()
+    const back = api()
+    const sent = await sendAgain({ api: back, anchor: "ann", last: third as SavedApprovals, now: NOW + 2, targets: { required: ["shop"], other: [] } })
+    expect(sign).not.toHaveBeenCalled()
+    expect(back.trustSend.mock.calls).toEqual([[{ home: "shop", envelope: third?.envelope }]])
+    expect(lacking(sent.saved as SavedApprovals, NOW + 2)).toEqual([])
+    expect(box(NOW + 2)).not.toContain("Not updated")
+  })
+
+  it("still names the home that missed a partly sent record after a reload", async () => {
+    storage()
+    await run(api({ acme: "rate" }))
+    expect(box()).toContain("Not updated: acme")
+  })
+
+  it("lists every home not reached when the login runs out in the middle", async () => {
+    storage()
+    const stale = api({ b: "login_stale" })
+    const got = await run(stale, { targets: { required: ["a"], other: ["b", "c"] } })
+    expect(stale.trustSend).toHaveBeenCalledTimes(2)
+    expect(got).toMatchObject({ login: "/login?fresh=1", saved: { took: ["a"], failed: ["b", "c"] } })
+    expect(box()).toContain("Not updated: b, c")
+  })
+
+  it("does not let a late answer replace a newer record", () => {
+    storage()
+    saveApprovals("ann", saved({ iat: NOW + 9 }))
+    saveApprovals("ann", saved({ default: "none" }))
+    expect(loadApprovals("ann")?.iat).toBe(NOW + 9)
   })
 
   it("keeps nothing where no home took the record or the gesture was cancelled", async () => {
     storage()
-    expect((await run(api({ shop: "refused", acme: "refused" }))).saved).toBeNull()
-    expect((await run(api({ acme: "refused" }), { targets: { required: [], other: ["acme"] } })).problem).toContain("no agent of yours")
+    const nowhere = await run(api({ acme: "refused" }), { targets: { required: [], other: ["acme"] } })
+    expect(nowhere).toMatchObject({ saved: null })
+    expect(nowhere.problem).toContain("no agent of yours")
     vi.mocked(sign).mockRejectedValueOnce(new DOMException("cancelled", "NotAllowedError"))
     await expect(run(api())).rejects.toThrow("cancelled")
     expect(loadApprovals("ann")).toBeNull()

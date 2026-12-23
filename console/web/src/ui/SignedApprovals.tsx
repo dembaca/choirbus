@@ -1,15 +1,15 @@
 import { useEffect, useState } from "react"
 import type { AgentCard, ConsoleApi, HomesAnswer, KeysView, MyAgent, Operator } from "../api/types"
-import { loadApprovals, type SavedApprovals } from "../trust/approvalsStore"
+import { lacking, loadApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { APPROVAL_LEVELS, type ApprovalLevel } from "../trust/signedobj"
-import { approvalHomes, signApprovals, targetsOf } from "./approvalsSign"
+import { approvalHomes, sendAgain, signApprovals, targetsOf, type SignResult } from "./approvalsSign"
 import { TrustPanel } from "./Trust"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 
 // The box's title and the selector's label, each here alone.
-export const BOX_TITLE = "Signed Approvals"
-export const DEFAULT_LABEL = "Default setting"
+export const BOX_TITLE = "Default Settings"
+export const DEFAULT_LABEL = "Require Signed Approvals"
 
 export const LEVEL_NAMES: Record<ApprovalLevel, string> = { all: "All", most: "All but routine", host: "Host only", none: "Off" }
 
@@ -66,50 +66,68 @@ interface BoxProps {
 
 interface Note { text: string; login: string | null }
 
-/** The passkey to sign with, or why the click asks for none: an old login, or no passkey. */
+const oldLogin = (me: Operator): Note | null => me.loginFreshUntil !== undefined && Date.now() >= me.loginFreshUntil
+  ? { text: "Your login is older than 10 minutes: sign in again, then sign.", login: me.freshLogin ?? null } : null
+
+/** The passkey to sign with, or why none can. */
 function signerNow(me: Operator, view: KeysView | null): { key: string; rp: string } | Note {
-  if (me.loginFreshUntil !== undefined && Date.now() >= me.loginFreshUntil) {
-    return { text: "Your login is older than 10 minutes: sign in again, then sign.", login: me.freshLogin ?? null }
-  }
   const signer = followSignerOf(view, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
 
 type Signing = BoxProps & { view: KeysView | null }
 
-/** Signs `level` and says what came of it: the record as kept, and the line to show where a home was not reached. */
-async function signed({ api, me, data, mine = null }: Signing, level: ApprovalLevel, last: SavedApprovals | null,
-  signer: { key: string; rp: string }): Promise<{ saved: SavedApprovals | null; note: Note | null }> {
-  try {
-    const got = await signApprovals({
-      api, anchor: me.anchor ?? "", signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
-      level, homes: holding(last, nowSec())?.homes ?? [], targets: targetsOf(approvalHomes(data), mine),
-    })
-    return { saved: got.saved, note: got.problem === null ? null : { text: got.problem, login: got.login } }
-  } catch (e: unknown) { return { saved: null, note: { text: failureText(e), login: null } } }
+const targets = ({ data, mine = null }: Signing) => targetsOf(approvalHomes(data), mine)
+
+/** A record of `level`, signed now, keeping the homes' own levels this browser signed last. */
+function signNew(props: Signing, level: ApprovalLevel, last: SavedApprovals | null): Promise<SignResult> | Note {
+  const signer = signerNow(props.me, props.view)
+  if (!("key" in signer)) return signer
+  return signApprovals({
+    api: props.api, anchor: props.me.anchor ?? "", signerKey: signer.key, rp: signer.rp, now: nowSec(), last,
+    level, homes: holding(last, nowSec())?.homes ?? [], targets: targets(props),
+  })
 }
 
-/** One signing: of `level`, or, to renew, of what this browser signed last. Read from storage at the click,
- * so a tab that was left open never signs what another has replaced. */
+/** What a click starts: a level, "renew" (what this browser signed last, signed anew) or "again" (the last
+ * record to the homes that lack it: as it is while it may be sent, after that signed anew). */
+type Wanted = ApprovalLevel | "renew" | "again"
+
+function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Promise<SignResult> | Note | null {
+  if (wanted !== "renew" && wanted !== "again") return signNew(props, wanted, last)
+  if (wanted === "again" && last !== null && nowSec() < last.exp) {
+    return sendAgain({ api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props) })
+  }
+  const level = wanted === "again" ? holding(last, nowSec())?.default ?? "all" : holding(last, nowSec())?.default
+  return level === undefined ? null : signNew(props, level, last) // null: nothing left to renew
+}
+
+/** One signing or sending at a time. Read from storage at the click, so a tab that was left open never signs
+ * what another has replaced. */
 function useSigning(props: Signing, setSaved: (s: SavedApprovals | null) => void, done: () => void) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
 
-  const sign = async (wanted: ApprovalLevel | "renew"): Promise<void> => {
-    if (busy) return
-    const last = loadApprovals(props.me.anchor ?? "")
-    const level = wanted === "renew" ? holding(last, nowSec())?.default : wanted
-    if (level === undefined) { setSaved(last); return } // nothing left to renew
-    const signer = signerNow(props.me, props.view)
-    if (!("key" in signer)) { setNote(signer); return }
-    setBusy(true) // one gesture at a time
-    setNote({ text: "Waiting for your passkey…", login: null })
-    const got = await signed(props, level, last, signer)
-    if (got.saved) setSaved(got.saved)
-    // a home that was not reached keeps the change pending, so it can be signed again
-    if (got.note === null) done()
-    setNote(got.note)
+  const run = async (job: Promise<SignResult>): Promise<void> => {
+    setBusy(true)
+    setNote(null)
+    try {
+      const got = await job
+      // once kept, the record counts as signed; the homes that lack it stay listed with "Send again"
+      if (got.saved) { setSaved(got.saved); done() }
+      setNote(got.problem === null ? null : { text: got.problem, login: got.login })
+    } catch (e: unknown) { setNote({ text: failureText(e), login: null }) }
     setBusy(false)
+  }
+  const sign = (wanted: Wanted): void => {
+    if (busy) return
+    const stale = oldLogin(props.me)
+    if (stale) { setNote(stale); return }
+    const last = loadApprovals(props.me.anchor ?? "")
+    const job = start(props, wanted, last)
+    if (job === null) setSaved(last)
+    else if (job instanceof Promise) void run(job)
+    else setNote(job)
   }
   return { busy, note, sign, clear: () => { setNote(null) } }
 }
@@ -131,15 +149,17 @@ function useApprovals(props: BoxProps & { view: KeysView | null }) {
   const [picked, setPicked] = useState<ApprovalLevel | null>(null)
   const [asking, setAsking] = useState(false)
   const signing = useSigning(props, setSaved, () => { setPicked(null) })
-  const state = boxState(saved, picked, Math.floor((props.now ?? Date.now()) / 1000))
+  const now = Math.floor((props.now ?? Date.now()) / 1000)
+  const state = boxState(saved, picked, now)
   return {
-    ...state, anchor, asking, busy: signing.busy, note: signing.note,
+    ...state, anchor, asking, missing: saved === null ? [] : lacking(saved, now), busy: signing.busy, note: signing.note,
     pick: (l: ApprovalLevel) => { setPicked(l); signing.clear() },
     discard: () => { setPicked(null); signing.clear() },
-    sign: () => { if (state.asks) setAsking(true); else void signing.sign(state.level) },
-    confirmOff: () => { setAsking(false); void signing.sign("none") },
+    sign: () => { if (state.asks) setAsking(true); else signing.sign(state.level) },
+    confirmOff: () => { setAsking(false); signing.sign("none") },
     cancelOff: () => { setAsking(false) },
-    renew: () => { void signing.sign("renew") },
+    renew: () => { signing.sign("renew") },
+    again: () => { signing.sign("again") },
   }
 }
 
@@ -202,6 +222,12 @@ function Box(props: BoxProps) {
     <section className="homes-card approvals" aria-label={BOX_TITLE}>
       <Head a={a} />
       {a.anchor !== "" && <Setting a={a} />}
+      {a.missing.length > 0 && (
+        <div className="approvals-missing" role="status">
+          <span>Not updated: {a.missing.join(", ")}</span>
+          <button type="button" disabled={a.busy} onClick={a.again}>Send again</button>
+        </div>
+      )}
       {a.note && (
         <p className="homes-note homes-card__note" role="status">{a.note.text}{a.note.login && <> <a href={a.note.login}>Sign in again</a></>}</p>
       )}
@@ -213,7 +239,7 @@ function Box(props: BoxProps) {
   )
 }
 
-/** "Signed Approvals" on the Manage page (ADR-025's amendment of 2026-12-23, point 11; #1379, RT-6.52 step 1b):
+/** "Default Settings" on the Manage page (ADR-025's amendment of 2026-12-23, point 11; #1379, RT-6.52 step 1b):
  * the default setting for all homes, signed with a passkey, and the person's passkeys. For a person who owns a
  * home or belongs to one. Keyed by the anchor, which arrives after the first paint. */
 export function SignedApprovals(props: BoxProps) {

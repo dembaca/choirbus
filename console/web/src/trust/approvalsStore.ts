@@ -8,6 +8,22 @@ export interface SavedApprovals {
   homes: { home: string; level: ApprovalLevel }[]
   until: number
   iat: number
+  /** The signed record as sent, and until when it may be sent again without a new gesture. */
+  envelope: string
+  exp: number
+  /** The homes that have this record. */
+  took: string[]
+  /** Homes that hold an earlier record instead, each with the time that one ends. */
+  old: Record<string, number>
+  /** Homes a send of this record failed for. */
+  failed: string[]
+}
+
+/** The homes known to lack the newest record at `now` (seconds): those still running an earlier one, and
+ * those a send failed for while this one runs. */
+export function lacking(s: SavedApprovals, now: number): string[] {
+  const behind = Object.entries(s.old).filter(([, until]) => until > now).map(([home]) => home)
+  return [...new Set([...(now < s.until ? s.failed : []), ...behind])].sort()
 }
 
 /** How long the page signs for (point 2): 30 days; a host accepts at most 90. */
@@ -20,15 +36,25 @@ const isHome = (v: unknown): boolean => {
   return typeof e?.home === "string" && isLevel(e.level)
 }
 
+const isNames = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string")
+const isTimes = (v: unknown): boolean =>
+  v !== null && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "number")
+
+function isSaved(v: Partial<SavedApprovals> | null): v is SavedApprovals {
+  return v !== null && isLevel(v.default) && Array.isArray(v.homes) && v.homes.length <= APPROVAL_HOMES_MAX
+    && v.homes.every(isHome) && [v.until, v.iat, v.exp].every((x) => typeof x === "number")
+    && typeof v.envelope === "string" && isNames(v.took) && isNames(v.failed) && isTimes(v.old)
+}
+
 export function loadApprovals(anchor: string): SavedApprovals | null {
   try {
     const v = JSON.parse(localStorage.getItem(KEY(anchor)) ?? "null") as Partial<SavedApprovals> | null
-    return v !== null && isLevel(v.default) && Array.isArray(v.homes) && v.homes.length <= APPROVAL_HOMES_MAX
-      && v.homes.every(isHome) && typeof v.until === "number" && typeof v.iat === "number"
-      ? { default: v.default, homes: v.homes, until: v.until, iat: v.iat } : null
+    return isSaved(v) ? v : null
   } catch { return null }
 }
 
+/** Keeps `s`, unless this browser has meanwhile kept a newer record (another tab). */
 export function saveApprovals(anchor: string, s: SavedApprovals): void {
+  if ((loadApprovals(anchor)?.iat ?? 0) > s.iat) return
   try { localStorage.setItem(KEY(anchor), JSON.stringify(s)) } catch { /* private mode */ }
 }

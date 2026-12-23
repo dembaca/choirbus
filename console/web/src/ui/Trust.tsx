@@ -40,7 +40,7 @@ export function TrustPanel({ api, me, cards, homes, onKeys }: {
     <>
       {anchor === "" && <p className="homes-note">Your login's anchor is not known yet: your keys wait for it.</p>}
       {anchor !== "" && <YourKeys api={api} anchor={anchor} loginStale={stale} {...(onKeys ? { onView: onKeys } : {})} {...(me.freshLogin ? { freshLogin: me.freshLogin } : {})} />}
-      {anchor !== "" && unread && <p className="homes-note">No agent of yours runs {KEYS_FROM} or later yet: only hosts of that release read this list.</p>}
+      {anchor !== "" && unread && <p className="homes-note">No agent of yours runs {KEYS_FROM} or later yet.</p>}
     </>
   )
 }
@@ -51,7 +51,7 @@ export function trustHomeNames(data: HomesAnswer): string[] {
   return approvalHomes(data)
 }
 
-/** The "Signed Approvals" box with "Your Passkeys" in it, in the Yours view (the canvas): for a person who owns a
+/** The "Default Settings" box with "Your Passkeys" in it, in the Yours view (the canvas): for a person who owns a
  * home or belongs to one (their agents may run in either), also outside the operators group. */
 export function TrustSection({ api, me, cards, data, mine, now }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null; mine?: readonly MyAgent[] | null; now?: number
