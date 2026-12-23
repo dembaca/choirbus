@@ -19,6 +19,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from bus_testrig import natsproc
 import nats
 import nkeys
 import pytest
@@ -26,7 +27,7 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError
 
 from choirbus import a2a, natsbus
-from choirbus.login import NKey
+from choirbus.login import LoginError, NKey
 from choirbus.natsbus import (
     Event,
     GapTracker,
@@ -124,6 +125,7 @@ def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch
         bus._wake = asyncio.Event()
         bus._planned = False
         bus._lost = False
+        bus._looks_until = 0.0
         bus._ready = asyncio.Event()
         bus._send_lock = asyncio.Lock()
         calls = []
@@ -1299,7 +1301,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'websocket {{ port: {ws_port}\n host: 127.0.0.1\n no_tls: true }}\n'
                     f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = subprocess.Popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
@@ -1349,7 +1351,7 @@ async def wss_rig(tmp_path: Path) -> AsyncIterator[tuple[Rig, Path]]:
                     f'websocket {{ port: {wss_port}\n host: 127.0.0.1\n tls {{ cert_file: "{cert}", '
                     f'key_file: "{key}" }} }}\n'
                     f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = subprocess.Popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
@@ -1424,6 +1426,9 @@ async def test_post_and_reply_over_a_websocket(rig: Rig) -> None:
     tcp agent of one home see each other, so the transport is the only difference (RT-6.36)."""
     alice, a_ev = await rig.agent("alice", url=rig.ws_url)
     bob, b_ev = await rig.agent("bob")  # tcp, the same home
+    bob.login_refused = True  # #1316: an earlier refusal is forgotten at a connect that succeeds
+    await bob._open()
+    assert not bob.login_refused
     await alice.post("home", "hello over ws")
     await until(lambda: len(b_ev) == 1, what="bob got alice's ws post")
     await bob.post("home", "reply", root=b_ev[0].stream_seq)
@@ -3492,3 +3497,25 @@ async def test_a_published_membership_counts_before_its_echo_is_back() -> None:
     assert bus._members["home"][bus.name] == (0, T0)
     await _member(bus, bus.name, "home", 7, T0 + 5)  # the echo, later by the server's clock
     assert bus._members["home"][bus.name] == (7, T0 + 5)
+
+
+@pytest.mark.parametrize(("error", "refused"), [
+    (Exception("nats: 'Authorization Violation'"), True),
+    (AuthorizationError(), True),
+    (LoginError("authorization violation, the store's lock is held"), False),
+    (OSError("connection refused"), False),
+])
+async def test_only_a_refusal_by_nats_marks_the_login_as_refused(
+        monkeypatch: pytest.MonkeyPatch, error: Exception, refused: bool) -> None:
+    """#1316: the host's own login errors say their reason themselves."""
+    bus, _ = _unit_bus()
+
+    async def fail() -> None:
+        raise error
+
+    monkeypatch.setattr(bus, "_open", fail)
+    await bus.start()
+    try:
+        assert bus.login_refused is refused
+    finally:
+        await bus.stop()

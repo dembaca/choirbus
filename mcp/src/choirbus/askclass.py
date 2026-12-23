@@ -31,6 +31,7 @@ FLOOR_ACTION: dict[str, tuple[str, str]] = {
     "merge": ("effect", "merge"), "deploy": ("effect", "deploy"), "release": ("effect", "release"),
     "install": ("host", "install"), "delete": ("effect", "delete"), "push": ("effect", "push"),
     "external write": ("effect", "write"), "spending": ("effect", "spend"), "restart": ("effect", "run"),
+    "stop": ("effect", "run"),
     "plugin": ("host", "install"),
 }
 # A word that may mean something else (the "plugin docs"): it lifts, but not a specific action of `effect`.
