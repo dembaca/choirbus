@@ -20,7 +20,9 @@ type lockedRefresher struct {
 	fresh claimed
 }
 
-func (lockedRefresher) MemberLogins(context.Context) ([]consumers.MemberLogin, error) { return nil, nil }
+func (lockedRefresher) MemberLogins(context.Context) ([]consumers.MemberLogin, error) {
+	return nil, nil
+}
 
 func (l lockedRefresher) RefreshMember(ctx context.Context, _, login string, read func(context.Context) (consumers.MemberSphere, error)) (bool, error) {
 	l.svc.members.claims.note(login, l.fresh)
