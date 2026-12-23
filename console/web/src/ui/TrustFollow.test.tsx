@@ -133,7 +133,7 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     await signFollow({ api, anchor: "ann", signerKey: "b2xk", home: HOME, choice, now: NOW, rp: "console.example" })
     expect(sent(api).obj).toMatchObject({ persons: [], owner: "named", sandboxed: "no", repo: "", hosts: [] })
     expect(loadFollows("ann")["projekt-x"].on).toBe(false)
-    expect([saveLabel(choice), saveLabel({ ...choice, on: true })]).toEqual(["End the follow with passkey", "Save with passkey"])
+    expect([saveLabel(choice), saveLabel({ ...choice, on: true })]).toEqual(["Stop with passkey", "Save with passkey"])
   })
 
   it("signs a follow with a passkey from the key list when this browser holds none (RT-6.55, as the Asks page)", async () => {
@@ -207,12 +207,12 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     saveFollow("ann", "projekt-x", { ...s, until: Math.floor(Date.now() / 1000) + 86400 })
     const moved = { ...HOME, owner: "sub-bob", owner_anchor: "bob" }
     const html = renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-bob": "bob" }} member={[moved]} />)
-    for (const t of ["no longer follow its crown", "Also follow bob", "Leave it", ">new owner<"]) {
+    for (const t of ["has a new owner. Your agents no longer accept its coordinator&#x27;s tasks.", "Accept from bob", "Leave it", ">new owner<"]) {
       expect(html).toContain(t)
     }
     saveFollow("ann", "projekt-x", { ...s, until: Math.floor(Date.now() / 1000) + 86400, left: "bob" })
     const left = renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-bob": "bob" }} member={[moved]} />)
-    expect(left).not.toContain("Also follow bob")
+    expect(left).not.toContain("Accept from bob")
     expect(left).toContain(">new owner<")   // the row still says why it is off
   })
 })

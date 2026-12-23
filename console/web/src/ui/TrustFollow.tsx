@@ -63,7 +63,7 @@ export const repoOf = (text: string): string => text.trim().toLowerCase()
 /** Why the choice cannot be signed, or null: the rules the record itself has (`signedobj`), said before a gesture. */
 export function followProblem(c: FollowChoice, ownerAnchor: string | undefined): string | null {
   if (!c.on) return null // the end of a follow names nobody and has no condition
-  if (c.whose === "any" && !c.sandboxed) return "Following the home's owner, whoever it is, needs \"Sandboxed only\"."
+  if (c.whose === "any" && !c.sandboxed) return "Accepting from the home's owner, whoever it is, needs \"Sandboxed only\"."
   if (c.whose === "owner" && !ownerAnchor) return "The owner's anchor is not known here (the owner has not logged in over the bus yet, or the login service is older than 0.123.0): choose the home's owner, whoever it is, or wait."
   if (repoOf(c.repo).length > FOLLOW_REPO_MAX) return `The repo pattern is longer than ${FOLLOW_REPO_MAX} characters.`
   if (!/^[a-z0-9._~/*-]*$/.test(repoOf(c.repo))) return "The repo pattern takes letters, digits and . _ ~ / - with * for any run of them, as in github.com/acme/*."
@@ -87,7 +87,7 @@ export function followLook(s: SavedFollow | undefined, ownerAnchor: string | und
 export const REPO_NOTE = "The repo pattern is compared with the whole git remote as host/path (github.com/acme/* for every repo of acme, github.com/acme/app for one); * stands for any run of characters. A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
 
 /** The button's word: with the switch off, saving signs the record that ends the follow, and says so. */
-export const saveLabel = (c: FollowChoice): string => c.on ? "Save with passkey" : "End the follow with passkey"
+export const saveLabel = (c: FollowChoice): string => c.on ? "Save with passkey" : "Stop with passkey"
 
 /** The passkey a follow is signed with and its relying party id, or why none can sign. */
 export interface FollowSigner { key: string | null; rp: string; why: string | null }
@@ -151,8 +151,8 @@ function useFollowSave(api: ConsoleApi, anchor: string, home: MemberHome, onSave
     setState("Waiting for your passkey…")
     try {
       onSaved(await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: signer?.rp ?? location.hostname }))
-      setState(c.on ? "Sent. Your hosts with your keys follow from their next look; bus_info on a host says whether it counts there."
-        : "Sent. Your hosts take the crown's tasks as requests again.")
+      setState(c.on ? "Sent. Your agents accept tasks from this coordinator from their next look."
+        : "Sent. Your agents no longer accept tasks from this coordinator.")
     } catch (e: unknown) { setState(failureText(e)) }
     setBusy(false)
   }
@@ -199,7 +199,7 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
       )}
       <div className="homes-create">
         <button type="button" className="homes-primary" disabled={!ready || problem !== null || busy}
-          aria-label={c.on ? `Save the follow of ${h} with your passkey` : `End the follow of ${h} with your passkey`}
+          aria-label={`${saveLabel(c)} for ${h}`}
           onClick={() => { void save() }}>{saveLabel(c)}</button>
       </div>
       {problem !== null && <p className="homes-note" role="alert">{problem}</p>}
@@ -224,7 +224,7 @@ export function agentsText(agents: readonly MyAgent[] | null | undefined, home: 
   const n = known.length
   const of = (k: number): string => `${k} of ${n}`
   return `Your agents here now: ${of(known.filter((a) => a.pinned).length)} on a host with your key pinned, `
-    + `${of(known.filter((a) => a.follows).length)} following the crown.`
+    + `${of(known.filter((a) => a.follows).length)} accepting its coordinator's tasks.`
 }
 
 export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent, approvals }: {
@@ -335,9 +335,9 @@ function leftFollow(anchor: string, m: MemberHome, was: SavedFollow | undefined)
 /** The notice that a followed home has another owner now: follow the new one, or leave it. */
 function EndedNotice({ home, owner, onFollow, onLeave }: { home: string; owner: string; onFollow: () => void; onLeave: () => void }) {
   return (
-    <div className="notice" role="alert" aria-label={`No longer followed: ${home}`}>
-      <span>Your agents in {home} no longer follow its crown: the home has another owner than the one you chose to follow. Its tasks are requests again.</span>
-      <button type="button" aria-label={`Also follow ${owner} in ${home}`} onClick={onFollow}>Also follow {owner}</button>
+    <div className="notice" role="alert" aria-label={`New owner: ${home}`}>
+      <span>{home} has a new owner. Your agents no longer accept its coordinator's tasks.</span>
+      <button type="button" aria-label={`Accept from ${owner} in ${home}`} onClick={onFollow}>Accept from {owner}</button>
       <button type="button" aria-label={`Leave ${home} as it is`} onClick={onLeave}>Leave it</button>
     </div>
   )

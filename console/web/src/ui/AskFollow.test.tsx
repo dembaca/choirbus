@@ -84,7 +84,7 @@ describe("RT-6.54 step 8: what her own agents in a home state", () => {
   it("counts the agents whose presence is known, per home", () => {
     const agents = [a("a1", "projekt-x", true, true), a("a2", "projekt-x", true, false), a("a3", "projekt-x", false, false),
       a("a4", "projekt-x"), a("b1", "other", true, true)]
-    expect(agentsText(agents, "projekt-x")).toBe("Your agents here now: 2 of 3 on a host with your key pinned, 1 of 3 following the crown.")
+    expect(agentsText(agents, "projekt-x")).toBe("Your agents here now: 2 of 3 on a host with your key pinned, 1 of 3 accepting its coordinator's tasks.")
     expect(agentsText([a("a4", "projekt-x")], "projekt-x")).toBeNull()   // not known is not "0 of 1"
     expect(agentsText(undefined, "projekt-x")).toBeNull()
     expect(agentsText(agents, "empty")).toBeNull()
@@ -95,7 +95,7 @@ describe("RT-6.54 step 8: what her own agents in a home state", () => {
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: noop, removeItem: noop })
     const html = renderToStaticMarkup(<OtherHomes api={{} as never} me={me} names={{ "sub-alice": "alice" }} member={[HOME]}
       agents={[a("a1", "projekt-x", true, false)]} open="projekt-x" />)
-    expect(html).toContain("1 of 1 on a host with your key pinned, 0 of 1 following the crown.")
+    expect(html).toContain("1 of 1 on a host with your key pinned, 0 of 1 accepting its coordinator&#x27;s tasks.")
     expect(html).toContain("Accept tasks from the coordinator")                          // the form is open
     vi.unstubAllGlobals()
   })
