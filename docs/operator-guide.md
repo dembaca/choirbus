@@ -127,13 +127,37 @@ client and the groups.
    only *Service accounts roles* as its flow and the one client role `view-users` of
    `realm-management`. Its secret goes into a Secret; set `CB_AUTH_REALM_CLIENT_ID` and
    `CB_AUTH_REALM_SECRET_FILE` through `auth.extraEnv` and an extra volume. Without it the
-   check answers 501. Proposed, not built ([Keycloak groups as members of a home (ADR-043)](arc42/09-architecture-decisions.md#adr-043-keycloak-groups-as-members-of-a-home)):
-   the same client will read the members of the groups a home names, for the bridge and the
-   home owner's view. The groups a home may name are a list you set; **every home owner sees
-   the names on that list**, so put no group there whose name must stay hidden from them.
-   The group mapper must write full paths (*Full group path* on): a home counts a group only by
-   its full path (`/teams/alpha`, a top-level group as `/x`), and a token with short names
-   gives nobody a home through a group; the login service then logs a warning.
+   check answers 501. From 0.132.0 the same client reads the members of the Keycloak groups a
+   home names ([a home's Keycloak groups (RT-6.61)](arc42/06-runtime-view.md#661-a-homes-keycloak-groups)),
+   for the bridge and the home owner's view.
+6. **Optional, groups as home members** (0.132.0): the groups a home's owner may name are a
+   list you set, a file of full paths, one per line (`#` comments; nothing is trimmed, since a
+   space is part of a name), in `CB_AUTH_HOME_GROUPS_FILE`, and one parent whose subgroups are
+   all allowed, in `CB_AUTH_HOME_GROUP_PARENT`. **Every home owner sees the names on that
+   list**, so put no group there whose name must stay hidden from them. The bus's member,
+   admin, approver and operators' groups can never be listed: the start refuses. Only direct
+   members of a group count; name a subgroup to give it a home. The group mapper must write full
+   paths (*Full group path* on): a home counts a group only by its full path (`/teams/alpha`, a
+   top-level group as `/x`), and a token with short names gives nobody a home through a group;
+   the login service then logs `group claim without full paths`, once an hour per person.
+   `CB_AUTH_MEMBER_GROUP` must name a real group, not a role: the start says so when the realm
+   has no group at its path, and the bridge then adds no group people (`groups_unread`).
+   Without the realm client the start warns, the groups still grant at each credential, and the
+   bridge adds nobody through them. The bridge's members request reads a home's groups and the
+   member group within 2 s; a group not read in that time makes the answer carry the direct
+   members only, with `groups_unread`. The read goes on in the background for up to 30 s and
+   fills a cache that holds 60 s: the owner's view of the home's groups, opened again within
+   that minute, has the people (an agent's login reads no group at all: its token's claim
+   grants). The bridge's member sync asks a home only every 15 min, after the cache has expired,
+   so it does not get the people of such a group until the bridge's part of ADR-043, still to
+   come for 0.132.0, asks again soon after a `groups_unread`. The bound today: a member group
+   whose pages read within the 2 s (about 15000 people at 60 ms a page). Leaving a group takes
+   effect at the next issue: for an agent after about 19 min, for the open console's reading
+   after about 10 to 15 min, on the Manage page after 4.5 min. A group deleted in Keycloak and
+   created again with the same path gets the home again: the home names the path, so delete
+   the group from the home too. A home's group record that cannot be read grants nothing
+   through groups for that home only (logged with the home's name); `authd dir group add` or
+   `rm` replaces it.
 
 **Check:** log in with the device flow as a member and decode the access token: `aud` names
 the client, `groups` names the member group, `preferred_username` is the username, and a

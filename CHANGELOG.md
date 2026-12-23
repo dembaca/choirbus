@@ -5,6 +5,7 @@ before 0.5.0 are described in the git history.
 
 ## 0.132.0
 
+Needs: 0.132.0 on every login service
 Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed any more.
 
 ### Added
@@ -17,6 +18,7 @@ Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed an
 
 ### Added
 
+- **A home's Keycloak groups ([RT-6.61](docs/arc42/06-runtime-view.md#661-a-homes-keycloak-groups), ADR-043, #1328):** a home's owner names Keycloak groups by full path from a list the operator allows (`CB_AUTH_HOME_GROUPS_FILE`, `CB_AUTH_HOME_GROUP_PARENT`), through `/v1/homes/<home>/groups` or an administrator's `authd dir group add|rm`. A direct member of such a group whose token carries its path gets the home with a member's rights at each credential, never trust; the group alone never gives the answer right, but a person an agent of the home trusts answers there once a group makes them a member. The bridge's members answer adds the group people also in `CB_AUTH_MEMBER_GROUP`, or says `groups_unread` with the direct members when a group is not read within the request's 2 s. Such a read goes on in the background and fills the 60 s cache, which the owner's view of the home's groups uses when opened again within that minute; the bridge's member sync asks a home only every 15 min, so until the bridge's part of ADR-043 (still to come in 0.132.0) asks again soon after a `groups_unread`, a group gives its people to the bridge only while its pages read within the 2 s. Leaving a group takes effect for an agent after about 19 min, for the open console after 10 to 15 min, on the Manage page after 4.5 min; a group deleted and created again with the same path gets the home again. A login service before 0.132.0 refuses group members, so every replica needs 0.132.0. The console's page follows.
 - **Every agent in a home reads a console answer at the ask ([RT-6.11 step 8](docs/arc42/06-runtime-view.md#611-asking-a-human), #1405):** an ask of another agent that was answered in the operator console carries `foreign_console_answers` in `get_thread`, `list_recent` and an event's post. A hint with only the sender checked (not the card, not a signature), never an approval; it wakes nobody.
 
 ### Changed

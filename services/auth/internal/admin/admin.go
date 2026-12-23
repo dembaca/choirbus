@@ -179,6 +179,7 @@ func New(cfg Config, verifier Verifier, store *directory.Store) (http.Handler, e
 	mux.HandleFunc("PUT /v1/directory/accounts/mattermost/{name}", h.auth(adminOnly, h.putAccount))
 	mux.HandleFunc("DELETE /v1/directory/accounts/mattermost/{name}", h.auth(adminOnly, h.dropAccount))
 	h.homeRoutes(mux)
+	h.groupRoutes(mux)
 	h.keysRoutes(mux)
 	h.mux = mux
 	return h, nil
@@ -310,6 +311,7 @@ func (h *handler) verify(w http.ResponseWriter, r *http.Request, kind routeKind,
 		h.refuse(w, r, http.StatusUnauthorized, "token refused: "+err.Error(), "token refused: "+err.Error(), nil)
 		return id, false
 	}
+	id.HomeClaim = id.Groups // a home's groups match by exact path only (ADR-043 point 2)
 	if viaPerson {
 		// The login rule's group check (CB_AUTH_MEMBER_GROUP, ADR-032 point 3, RT-6.50 step 1) reads the
 		// groups, which go next: a console person outside the bus's group is outside the rule.
