@@ -1,5 +1,5 @@
-"""The permission prompts the console shows, read only (RT-6.43, ADR-015's amendment "permission
-prompts in the console, read only").
+"""The permission prompts the console shows (RT-6.43, ADR-015's amendments "permission prompts in
+the console, read only" and "permission prompts in full, answered with the passkey").
 
 The bridge, which relays each tool permission prompt as a DM to the agent's responsible human,
 publishes for each agent ONE record on ``prompt.<owner token>.<agent>`` in the stream ``PROMPTS``
@@ -9,9 +9,15 @@ expired) and, once closed, ``closed``. The login service gives a console login a
 own anchor's subjects only, delivered on ``deliver.person.<login>.prompts``. The console reads them
 with a strict decoder (a record outside the bridge's bounds is dropped whole) and shows a prompt
 only to the person whose anchor the subject names AND only while the asking agent's fresh
-attestation names that same anchor as its owner (``NatsView.prompts``). Nothing is answered
-here: a verdict goes through the DM or the terminal (signed answers come later, RT-6.52 step 8).
-The record is the bridge's word and the DM's text, never a verdict.
+attestation names that same anchor as its owner (``NatsView.prompts``). The record is the bridge's
+word and the DM's text, never a verdict.
+
+Beside it (0.132.0, #1380) the bridge publishes one or two TEXT messages for each prompt on
+``prompt.<owner token>.<agent>~<id>~<part>``, with the call and its description as the host sent
+them, and overwrites them with ``closed`` ones once the prompt is over
+(tests/vectors/permission-prompt.json). A message outside the rules counts as not there; a text is
+passed on unchanged, and only when its messages are whole. The page's answer is
+``console_server.verdicts``; nothing here judges a signature.
 """
 from __future__ import annotations
 
@@ -20,9 +26,10 @@ import logging
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
-from choirbus import natsbus
+from choirbus import natsbus, signedobj
 from choirbus.natsbus import parse_ack
 
 log = logging.getLogger("console.prompts")
@@ -38,6 +45,21 @@ FRESH_SEC = 30 * 60             # a record counts while exp is ahead and it was 
 _ID = re.compile(r"[a-km-z]{5}")
 _KEYS = frozenset({"v", "prompts", "iat", "exp"})
 _PROMPT_KEYS = frozenset({"id", "text", "asked", "state"})
+
+# --- the text messages (#1380) ---
+MESSAGE_MAX = 4096
+PART_BYTES = 2048
+TEXTS_MAX = 4096                # text messages one session keeps; the oldest go first, as in the stream
+LIFE_SEC = 30 * 60              # a message's exp - iat at most, and how long after it was stored it counts
+ALLOWS = ("plain", "signed", "terminal")
+OUTCOMES = ("allowed", "denied", "lapsed", "terminal")
+_TEXT_SUBJECT = re.compile(PROMPTS_PREFIX + r"\.([^.]+)\.([^.~]+)~([a-km-z]{5})~([12])")
+_TOOL = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+_TEXT_KEYS = frozenset({"v", "kind", "parts", "salt", "allow", "asked", "size", "call_size", "data",
+                        "iat", "exp"})
+_TEXT_MORE = frozenset({"tool", "last"})
+_CLOSED_KEYS = frozenset({"v", "kind", "closed", "iat", "exp"})
+_SAME = ("parts", "salt", "tool", "allow", "asked", "size", "call_size")   # what a prompt's parts share
 
 
 def warn_prefix(environ: Mapping[str, str]) -> bool:
@@ -131,23 +153,138 @@ def decode_record(subject: str, data: bytes) -> tuple[str, str, dict[str, Any]]:
     return token, agent, obj
 
 
+def _need(ok: object, rule: str) -> None:
+    if not ok:
+        raise Refused(rule)
+
+
+def _unb64u(value: Any) -> bytes:
+    try:
+        return signedobj.unb64u(value)
+    except signedobj.SignedObjectError:
+        raise Refused("not base64url") from None
+
+
+def _check_sizes(obj: Mapping[str, Any], part: int) -> None:
+    """The sizes, and that this part holds exactly its share of the bytes."""
+    _need(all(_int(obj[k]) for k in ("parts", "asked", "size", "call_size")), "a size is no number")
+    size = obj["size"]
+    _need(size <= signedobj.PROMPT_MAX_BYTES and obj["call_size"] <= size, "the text's size")
+    _need(obj["call_size"] or not size, "a text without a call")
+    _need(obj["parts"] == (1 if size <= PART_BYTES else 2) and part <= obj["parts"], "the text's parts")
+    share = min(size, PART_BYTES) if part == 1 else size - PART_BYTES
+    _need(len(_unb64u(obj["data"])) == share, "the part's bytes")
+
+
+def _check_text(obj: Mapping[str, Any], part: int) -> None:
+    _need(_TEXT_KEYS <= set(obj) <= _TEXT_KEYS | _TEXT_MORE, "a text message's keys")
+    _need(len(_unb64u(obj["salt"])) == signedobj.PROMPT_SALT_BYTES, "the salt")
+    _need("tool" not in obj or (isinstance(obj["tool"], str) and _TOOL.fullmatch(obj["tool"])), "the tool")
+    _need(obj["allow"] in ALLOWS, "allow")
+    _check_sizes(obj, part)
+    _need(obj["allow"] == "terminal" or "tool" in obj, "an offer without a tool")
+    _need(obj["allow"] != "signed" or obj["size"], "signed without a text")
+    _need(obj.get("last", "refused") == "refused", "last")
+
+
+def _check_closed(obj: Mapping[str, Any]) -> None:
+    _need(_CLOSED_KEYS <= set(obj) <= _CLOSED_KEYS | {"outcome"}, "a closed message's keys")
+    _need(obj.get("outcome", "allowed") in OUTCOMES, "the outcome")
+    _need(_int(obj["closed"]), "the closing time")
+
+
+def decode_text(subject: str, data: bytes) -> tuple[tuple[str, str, str, int], dict[str, Any]]:
+    """((owner token, agent, request id, part), the message) of one delivery, or Refused."""
+    m = _TEXT_SUBJECT.fullmatch(subject)
+    if m is None or not natsbus.owner_of_token(m[1]) or not natsbus.agent_ok(m[2]):
+        raise Refused("not a prompt message's subject")
+    part = int(m[4])
+    try:
+        obj = signedobj.loads(data, MESSAGE_MAX)
+    except signedobj.SignedObjectError as exc:
+        raise Refused(f"not strict JSON ({exc.rule})") from None
+    _need(isinstance(obj, dict) and type(obj.get("v")) is int and obj["v"] == 1, "not an object of v 1")
+    _need(obj.get("kind") in ("text", "closed"), "the kind")
+    if obj["kind"] == "text":
+        _check_text(obj, part)
+    else:
+        _check_closed(obj)
+    _need(_int(obj["iat"]) and _int(obj["exp"]) and obj["iat"] < obj["exp"] <= obj["iat"] + LIFE_SEC,
+          "the times")
+    return (m[1], m[2], m[3], part), obj
+
+
+@dataclass(frozen=True)
+class Joined:
+    """What the counting messages of one prompt are together. ``state``: ``whole`` (the call and the
+    description as sent), ``withheld`` (the host handed no text over), ``cut`` (the text is not
+    whole) or ``closed``."""
+
+    state: str
+    tool: str | None = None
+    allow: str | None = None
+    salt: str | None = None
+    call: str | None = None
+    description: str | None = None
+    last: str | None = None
+    outcome: str | None = None
+    asked: int = 0
+    closed: int = 0
+    salts: frozenset[str] = frozenset()   # of the parts held, whole or not: what a no's prompt_ref may name
+
+    @property
+    def signable(self) -> bool:
+        """The messages allow a button; the agent's release and the login decide with it."""
+        return self.state == "whole" and self.allow == "signed" and self.call != "{}"
+
+
+def _shared(parts: list[dict[str, Any]], key: str) -> Any:
+    """The parts' common value of ``key``, None where they differ."""
+    values = {p.get(key) for p in parts}
+    return values.pop() if len(values) == 1 else None
+
+
+def _join_texts(parts: list[dict[str, Any]]) -> Joined:
+    """The text messages of one prompt, in the order of their parts."""
+    first = parts[0]
+    known: dict[str, Any] = {"tool": _shared(parts, "tool"), "allow": _shared(parts, "allow"),
+                             "asked": first["asked"], "salts": frozenset(p["salt"] for p in parts)}
+    if len(parts) != first["parts"] or len({tuple(p.get(k) for k in _SAME) for p in parts}) != 1:
+        return Joined("cut", **known)
+    if not first["size"]:
+        return Joined("withheld", **known)
+    try:
+        call, description = signedobj.split_prompt(
+            b"".join(signedobj.unb64u(p["data"]) for p in parts), first["call_size"])
+    except signedobj.SignedObjectError:
+        return Joined("cut", **known)
+    return Joined("whole", salt=first["salt"], call=call, description=description,
+                  last=next((p["last"] for p in parts if "last" in p), None), **known)
+
+
 class PromptBook:
-    """One session's prompt records by (owner token, agent): the newest delivery of each."""
+    """One session's prompt records by (owner token, agent) and text messages by (owner token,
+    agent, request id, part): the newest delivery of each."""
 
     def __init__(self, stream: str = PROMPTS_STREAM, count: Callable[[], None] | None = None) -> None:
         self.stream = stream
         self.count = count
         self._records: dict[tuple[str, str], tuple[int, float, dict[str, Any]]] = {}
+        self._texts: dict[tuple[str, str, str, int], tuple[int, float, dict[str, Any]]] = {}
+        self.seq = 0            # the highest stream sequence of a text message taken
         self.refused = 0
 
     def on_delivery(self, subject: str, data: bytes, reply: str | None, consumer: str) -> bool:
-        """One delivery of this login's prompts consumer; True when a record was taken. It is
-        stamped with the stream's own timestamp (the delivery's reply), never a clock the console
-        has not read yet."""
+        """One delivery of this login's prompts consumer; True when a record or a text message was
+        taken. It is stamped with the stream's own timestamp (the delivery's reply), never a clock
+        the console has not read yet."""
         ack = parse_ack(reply, self.stream, consumer)
         if ack is None:
             return False
         try:
+            if "~" in subject.rsplit(".", 1)[-1]:
+                key, message = decode_text(subject, data)
+                return self._take_text(key, message, ack.stream_seq, ack.time)
             token, agent, rec = decode_record(subject, data)
         except Refused as exc:
             self.refused += 1
@@ -163,6 +300,18 @@ class PromptBook:
         self._records[(token, agent)] = (ack.stream_seq, ack.time, rec)
         return True
 
+    def _take_text(self, key: tuple[str, str, str, int], obj: dict[str, Any],
+                   seq: int, stored: float) -> bool:
+        old = self._texts.get(key)
+        if old is not None and old[0] >= seq:
+            return False
+        self._texts.pop(key, None)          # written anew: it goes last, the oldest is first
+        if len(self._texts) >= TEXTS_MAX:
+            del self._texts[next(iter(self._texts))]
+        self._texts[key] = (seq, stored, obj)
+        self.seq = max(self.seq, seq)
+        return True
+
     def of(self, token: str, now: float) -> dict[str, dict[str, Any]]:
         """The agents' fresh records under the owner token: exp ahead, and stored at most
         FRESH_SEC ago (both: a record that outlives its stream's 35 minutes is not shown)."""
@@ -172,24 +321,74 @@ class PromptBook:
                 out[agent] = rec
         return out
 
+    def _counting(self, key: tuple[str, str, str], now: float) -> list[tuple[int, dict[str, Any]]]:
+        """(sequence, message) of the prompt's parts that count now, in the order of the parts."""
+        out = []
+        for part in (1, 2):
+            held = self._texts.get((*key, part))
+            if held is not None and held[2]["exp"] > now and now - held[1] <= LIFE_SEC:
+                out.append((held[0], held[2]))
+        return out
+
+    def joined(self, token: str, agent: str, rid: str, now: float) -> Joined | None:
+        """The prompt's text messages put together, None when none counts."""
+        held = self._counting((token, agent, rid), now)
+        if not held:
+            return None
+        ends = [(seq, o) for seq, o in held if o["kind"] == "closed"]
+        if ends:
+            end = max(ends, key=lambda e: e[0])[1]
+            return Joined("closed", outcome=end.get("outcome"), asked=end["closed"], closed=end["closed"])
+        return _join_texts([o for _seq, o in held])
+
+    def refused_since(self, token: str, agent: str, rid: str, seq: int, now: float) -> bool:
+        """A text message of the prompt newer than ``seq`` says the host refused a signature."""
+        return any(s > seq and o.get("last") == "refused"
+                   for s, o in self._counting((token, agent, rid), now))
+
+    def texts_of(self, token: str) -> set[tuple[str, str]]:
+        """(agent, request id) of every prompt with a text message under the owner token."""
+        return {(agent, rid) for tok, agent, rid, _part in self._texts if tok == token}
+
     def __len__(self) -> int:
         return len(self._records)
 
 
+def _row(listed: Mapping[str, Any], text: Joined | None, offered: bool) -> dict[str, Any]:
+    """One prompt from its entry in the record (``{}``: the record does not list it) and its text
+    messages (None: none counts)."""
+    t = text or Joined("")
+    state = listed.get("state", "open")
+    if text is not None:
+        state = "closed" if text.state == "closed" else "open"   # the messages say it, not the record
+    return {
+        "text": visible(listed.get("text", "")), "cut": bool(listed.get("cut")),
+        "asked": listed.get("asked", t.asked), "state": state,
+        "closed": t.closed or listed.get("closed", 0),
+        "where": "answer in the DM or the terminal; it may already be answered there",
+        "tool": t.tool, "allow": t.allow, "salt": t.salt, "call": t.call,
+        "description": t.description, "answerable": offered and t.signable,
+        "last": t.last, "outcome": t.outcome,
+    }
+
+
 def rows(book: PromptBook, *, token: str, now: float, owner_of: Callable[[str], str],
-         home_of: Callable[[str], str], name_of: Callable[[str], str]) -> list[dict[str, Any]]:
-    """The page's rows, open ones first, then the closed, newest first. An agent whose fresh
-    attestation does not name this login's anchor token as its owner shows nothing."""
+         home_of: Callable[[str], str], name_of: Callable[[str], str],
+         offers: Callable[[str], bool] = lambda agent: False) -> list[dict[str, Any]]:
+    """The page's rows, open ones first, then the closed, newest first: the prompts of the records
+    and those of the text messages, each once. An agent whose fresh attestation does not name this
+    login's anchor token as its owner shows nothing. ``offers``: the agent takes a signed verdict
+    now (reachable, on a release that has it)."""
+    if not token:
+        return []
+    listed = {(agent, p["id"]): p for agent, rec in book.of(token, now).items() for p in rec["prompts"]}
     out: list[dict[str, Any]] = []
-    for agent, rec in book.of(token, now).items():
-        if not token or owner_of(agent) != token:
+    for agent, rid in [*listed, *sorted(book.texts_of(token) - set(listed))]:
+        if owner_of(agent) != token:
             continue
-        for p in rec["prompts"]:
-            out.append({
-                "agent": agent, "name": name_of(agent), "home": home_of(agent), "id": p["id"],
-                "text": visible(p["text"]), "cut": bool(p.get("cut")), "asked": p["asked"],
-                "state": p["state"], "closed": p.get("closed", 0),
-                "where": "answer in the DM or the terminal; it may already be answered there",
-            })
+        entry, text = listed.get((agent, rid), {}), book.joined(token, agent, rid, now)
+        if entry or text is not None:
+            out.append({"agent": agent, "name": name_of(agent), "home": home_of(agent), "id": rid,
+                        **_row(entry, text, offers(agent))})
     out.sort(key=lambda r: (r["state"] != "open", -r["asked"]))
     return out

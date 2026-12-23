@@ -51,7 +51,8 @@ import ssl
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from typing import Any, NamedTuple, Protocol
+from dataclasses import replace
+from typing import Any, NamedTuple, Protocol, TypeVar
 from urllib.parse import urlsplit
 
 import nkeys  # type: ignore[import-untyped]
@@ -64,11 +65,13 @@ from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, prompts, trustsend
+from . import answers, askcards, config, early, goals, groups, notices, prompts, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet
 from .stats_view import StatsBook
+
+T = TypeVar("T")
 
 # nats-py's own words for what happened (its errors are "nats: <words>", never a value of
 # ours): the log's NATS warnings said only a type name, "NATS UnexpectedEOF" (#1195).
@@ -126,6 +129,11 @@ _PUB_DENIED = re.compile(r'permissions violation for publish to "([^"]*)"')
 # .askcards and .prompts unless the login service made the login's consumer (RT-6.46 step 4,
 # #667, RT-6.43), which it does not without the stream or an anchor (#1109)
 _OPTIONAL_DENIED = re.compile(r'permissions violation for subscription to "deliver\.person\.[^."]+\.(goals|askcards|prompts)"')
+
+
+def _names(req: verdicts.Request, salts: frozenset[str]) -> bool:
+    """A no's ``prompt_ref`` names one of the prompts held under its id; an allow has none."""
+    return not req.prompt_ref or not salts or req.prompt_ref in {verdicts.prompt_ref(s) for s in salts}
 
 
 class Ended(Exception):
@@ -551,23 +559,90 @@ class View:
             return out   # refused (403 login_stale) or unavailable: nothing reached the agent
         if before or not want:
             return "sent"   # shown already, or the record cannot tell this answer apart
+        return "confirmed" if await self._until(lambda: shown() or None, wait) else "sent"
+
+    async def _until(self, shown: Callable[[], T | None], wait: float) -> T | None:
+        """`shown`'s first word that is not None, asked at every delivery, for up to `wait` s."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait
         wake = asyncio.Event()
         self.wakes.add(wake)
         try:
-            while not shown():
+            while (got := shown()) is None:
                 left = deadline - loop.time()
                 if left <= 0:
-                    return "sent"
+                    break
                 wake.clear()
                 try:
                     await asyncio.wait_for(wake.wait(), left)
                 except asyncio.TimeoutError:
                     pass
-            return "confirmed"
+            return got
         finally:
             self.wakes.discard(wake)
+
+    def _prompt_token(self) -> str:
+        """The login's anchor as the prompts' subjects name it, "" without one: the own record's
+        is already in subject form ("." as "~"), taken as it is, as Fleet.own takes it."""
+        anchor = self.anchor()
+        return anchor if anchor and anchor != NO_OWNER else ""
+
+    def _takes_verdicts(self, agent: str) -> str:
+        """"" when `agent` takes a signed verdict now, else why not (#1380)."""
+        if self.fleet.state_of(agent) == "offline":
+            return "agent_gone"
+        if not answers.release_verdicts(self.fleet.release_of(agent)):
+            return "agent_release"
+        return ""
+
+    def verdict_check(self, req: verdicts.Request) -> tuple[str, verdicts.Request | None]:
+        """Whether this login may send `req` now (#1380), from this session's own reading: ("ok",
+        the request with its agent's attested home), or a refusal: `unknown` (no open prompt with
+        this id of an agent of this person, or a no that names another prompt), `not_offered` (the
+        text is not whole, the call is `{}`, or the host offers no signed answer), `agent_gone`,
+        `agent_release` or `unavailable` (no home attested: where to send cannot be told)."""
+        token, now = self._prompt_token(), self.fleet.server_now
+        if not token or req.agent not in self.fleet.own(token):
+            return "unknown", None
+        text = self.prompt_book.joined(token, req.agent, req.request, now)
+        if text is None:
+            listed = self.prompt_book.of(token, now).get(req.agent, {}).get("prompts", [])
+            open_ = any(p["id"] == req.request and p["state"] == "open" for p in listed)
+            return ("not_offered" if open_ else "unknown"), None
+        if text.state == "closed" or not _names(req, text.salts):
+            return "unknown", None
+        if not text.signable:
+            return "not_offered", None
+        home = self.fleet.verdict_home(req.agent, token)
+        why = self._takes_verdicts(req.agent) or ("" if home else "unavailable")
+        return (why, None) if why else ("ok", replace(req, home=home))
+
+    async def answer_prompt(self, req: verdicts.Request, wait: float | None = None
+                            ) -> tuple[str, str | None]:
+        """Publish the verdict `req` (checked by verdict_check) and wait up to `wait` seconds
+        (answers.CONFIRM_WAIT_SEC) for the prompt's messages: (`confirmed`, the outcome) once it
+        closed; (`rejected`, None) when a newer message says the host refused the signature;
+        (`sent`, None) when neither came; (`refused`, None) when NATS refused the publish and
+        (`unavailable`, None) when nothing reached the bus, as `answer_ask`."""
+        wait = answers.CONFIRM_WAIT_SEC if wait is None else wait
+        token, before = self._prompt_token(), self.prompt_book.seq
+
+        def shown() -> tuple[str, str | None] | None:
+            now = self.fleet.server_now
+            text = self.prompt_book.joined(token, req.agent, req.request, now)
+            if text is not None and text.state == "closed":
+                return "confirmed", text.outcome
+            if req.behavior == "allow" and self.prompt_book.refused_since(
+                    token, req.agent, req.request, before, now):
+                return "rejected", None
+            return None
+
+        if self.reader is None:
+            return "unavailable", None
+        out = await self.reader.answer_verdict(req)
+        if out != "sent":
+            return out, None
+        return await self._until(shown, wait) or ("sent", None)
 
     async def trust_send(self, req: trustsend.Request, access: str = "") -> str:
         """Hand a signed object to this login's reader (`PersonReader.trust_send`) or, for a person
@@ -609,19 +684,18 @@ class View:
         return self.fleet.graph(anchor, allowed)
 
     def prompts(self) -> dict[str, Any]:
-        """`/v1/prompts` (RT-6.43, the permission prompts, read only): the prompts of the
-        operator's own agents the bridge relayed as DMs to this operator, from this login's own
-        prompts consumer; an agent whose fresh attestation does not name this operator as its
-        owner shows none. Nothing is answered here."""
-        anchor = self.anchor()
-        # the login's own record's anchor is already in subject form ("." as "~"), as the
-        # records' subjects name it: taken as it is, as Fleet.own takes it
-        token = anchor if anchor and anchor != NO_OWNER else ""
+        """`/v1/prompts` (RT-6.43, the permission prompts): the prompts of the operator's own
+        agents the bridge relayed as DMs to this operator, from this login's own prompts consumer,
+        those of the record and of the text messages; an agent whose fresh attestation does not
+        name this operator as its owner shows none."""
+        token = self._prompt_token()
         own = self.fleet.own(token)      # only agents whose FRESH attestation names this anchor
         return {"prompts": prompts.rows(
             self.prompt_book, token=token, now=self.fleet.server_now,
             owner_of=lambda a: token if a in own else "", home_of=self.fleet.home_of,
-            name_of=self.fleet.shown_name), "state": self.bus()["state"]}
+            name_of=self.fleet.shown_name,
+            offers=lambda a: bool(self.fleet.verdict_home(a, token)) and not self._takes_verdicts(a)),
+            "state": self.bus()["state"]}
 
     def goals(self, by: str, scope: str) -> dict[str, Any]:
         """`/v1/goals` (#326, RT-6.43 step 13): the goal records of the homes this login may
@@ -1259,16 +1333,20 @@ class PersonReader(_Publisher):
         A refused answer goes out once more when an early renewal brings a newer credential
         (#1349, ``early.Trigger.renew_for``): only then, since NATS delivered nothing of a publish it
         refused; after any other outcome the first may have arrived."""
+        return await self._send_answer(req.home, lambda: answers.body(req, name), "the answer")
+
+    async def answer_verdict(self, req: verdicts.Request) -> str:
+        """Publish a verdict on a permission prompt (#1380) as ``answer`` publishes an answer: the
+        same subject, the same right, the same outcomes."""
+        return await self._send_answer(req.home, lambda: verdicts.body(req), "the verdict")
+
+    async def _send_answer(self, home: str, body: Callable[[], bytes], what: str) -> str:
         anchor = self.anchor or ""
         if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
             return "unavailable"
-        subject = f"{self.settings.bus_subject}.ans.{req.home}.{anchor}"
-
-        def body() -> bytes:
-            return answers.body(req, name)
-
+        subject = f"{self.settings.bus_subject}.ans.{home}.{anchor}"
         since = self.early.standing
-        out = await self._send(subject, body, "the answer")
-        if out == "refused" and await self.early.renew_for(req.home, since):
-            out = await self._send(subject, body, "the answer")
+        out = await self._send(subject, body, what)
+        if out == "refused" and await self.early.renew_for(home, since):
+            out = await self._send(subject, body, what)
         return out

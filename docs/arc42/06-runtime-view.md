@@ -2375,11 +2375,21 @@ The rule that an operator reads the guest channels of agents that trust them onl
     login's anchor as its owner. The text is plain text: line breaks kept, every other control or direction
     character as a visible mark. The page shows each prompt under the asks with the chip "for you", the agent,
     the home, its age and "answer in the DM or the terminal; it may already be answered there"; the Asks number
-    in the top bar counts the open ones. **Nothing is answered here**: no route, no publish right and no
-    button; a verdict is still the DM's or the terminal's (RT-6.13). *Planned, not built (#1380):* the whole text up to
-    4 KiB, and an answer with the passkey where the call leaves nothing out; file content stays at the terminal ([the signed permission verdict, the amendment of 2026-12-23 to
-    ADR-022](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)). The route to the page and its states:
-    [the table in ADR-015](09-architecture-decisions.md#the-consoles-route-for-a-permission-prompts-answer).
+    in the top bar counts the open ones. **The page has no button yet**: a verdict is still the DM's or the
+    terminal's (RT-6.13).
+
+    **The server's side of an answer with the passkey** (0.132.0, #1380; it shows nothing new until the bridge
+    writes text messages and the host takes a verdict, both not built). The server also reads the messages
+    `<prompt>.<owner token>.<agent>~<request id>~<part>` of the same consumer, strictly and judged one by one
+    (`tests/vectors/permission-prompt.json`), keeps at most 4096 of them per login (the oldest go first), and lists
+    the prompts of the record and of these messages, each once: a text message says the prompt is open whatever
+    the record says, a `closed` one that it is over. The call and the description are passed on unchanged, and only
+    when the messages are whole. `POST /v1/prompts/answer` takes the owner's yes (with the page's signed proof,
+    passed on unread) or no, publishes it on `<bus>.ans.<home>.<anchor>` under the person's own credential, and
+    answers from what the messages then say; an allow without a proof publishes nothing. Its checks, their order
+    and its states are [the table in ADR-015](09-architecture-decisions.md#the-consoles-route-for-a-permission-prompts-answer);
+    what a prompt offers, and why file content stays at the terminal, is [the signed permission verdict (the
+    amendment of 2026-12-23 to ADR-022)](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds).
 
 ### Error Handling
 

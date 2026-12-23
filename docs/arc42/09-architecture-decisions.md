@@ -2263,7 +2263,8 @@ does not, and the person had to go to the terminal. The full text is
 
 #### The console's route for a permission prompt's answer
 
-**Not built** (#1380). The routes, most keys and most states are the coordinator's of 2026-12-23, as are [the bodies between the other parts](#settled-before-building-the-signed-permission-verdict).
+**Built in the console's server** (0.132.0, #1380; the page, the bridge's messages and the host's handling of a
+verdict are not). The routes, most keys and most states are the coordinator's of 2026-12-23, as are [the bodies between the other parts](#settled-before-building-the-signed-permission-verdict).
 Added while the contract was written: the row's `closed`, the `prompt_ref` in the request, both limits counted for each `behavior`, the `outcome` beside `confirmed`, and `refused`.
 
 `GET /v1/prompts` lists the prompts of the record and those of the text messages, each prompt once. A row keeps today's keys and gains these, always present:
