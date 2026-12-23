@@ -187,6 +187,6 @@ func (s *Service) refreshWho(ml consumers.MemberLogin) (directory.Who, bool) {
 	if !s.groups.On() {
 		return directory.Who{Sub: ml.Sub}, true
 	}
-	claim, ok := s.members.claims.of(ml.Login, s.now())
+	claim, ok := s.members.claims.of(ml.Login, ml.Sub, s.now())
 	return directory.Who{Sub: ml.Sub, Claim: claim}, ok
 }

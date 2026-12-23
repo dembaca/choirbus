@@ -95,9 +95,9 @@ func (s *Service) hintShortNames(id token.Identity) {
 }
 
 // noteClaim remembers a member login's claim for the refresh while home groups are allowed.
-func (s *Service) noteClaim(login string, claim []string, until int64) {
+func (s *Service) noteClaim(login string, id token.Identity, until int64) {
 	if s.groups.On() {
-		s.members.claims.note(login, claim, until)
+		s.members.claims.note(login, claimed{sub: id.Subject, claim: id.Groups, until: until})
 	}
 }
 
@@ -112,27 +112,30 @@ type claims struct {
 	by map[string]claimed
 }
 
+// claimed is a credential's claim, with the `sub` it was issued to and its end.
 type claimed struct {
+	sub   string
 	claim []string
 	until int64
 }
 
 // note remembers the claim of a login's credential until its end.
-func (c *claims) note(login string, claim []string, until int64) {
+func (c *claims) note(login string, got claimed) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.by == nil || len(c.by) >= claimMax {
 		c.by = map[string]claimed{}
 	}
-	c.by[login] = claimed{claim: claim, until: until}
+	c.by[login] = got
 }
 
-// of is the claim of the login's live credential; false when this replica issued none that lives.
-func (c *claims) of(login string, now time.Time) ([]string, bool) {
+// of is the claim of the login's live credential issued to sub; false when this replica issued none
+// that lives, or issued it to another `sub` under the same login key.
+func (c *claims) of(login, sub string, now time.Time) ([]string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	got, ok := c.by[login]
-	if !ok || got.until <= now.Unix() {
+	if !ok || got.sub != sub || got.until <= now.Unix() {
 		return nil, false
 	}
 	return got.claim, true

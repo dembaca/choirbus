@@ -251,11 +251,28 @@ func TestTheMemberRefreshTakesOnlyALiveCredentialsClaim(t *testing.T) {
 	l.svc.SetHomeGroups(allowedGroups(t, "/teams/alpha\n"))
 	_, ok = l.svc.refreshWho(ml)
 	want(t, !ok, "a login of another replica refreshed without its claim")
-	l.svc.members.claims.note("login1", []string{"/teams/alpha"}, time.Now().Add(time.Minute).Unix())
+	l.svc.members.claims.note("login1", liveClaim("sub-ann", time.Minute))
 	who, ok = l.svc.refreshWho(ml)
 	want(t, ok, "a live claim: not refreshed")
 	want(t, slices.Equal(who.Claim, []string{"/teams/alpha"}), "a live claim: %+v", who)
-	l.svc.members.claims.note("login1", []string{"/teams/alpha"}, time.Now().Add(-time.Second).Unix())
+	l.svc.members.claims.note("login1", liveClaim("sub-ann", -time.Second))
 	_, ok = l.svc.refreshWho(ml)
 	want(t, !ok, "an expired credential's claim was taken")
+}
+
+// RT-6.61: the member refresh takes a claim only for the `sub` it was issued to, never for another
+// person whose login key happens to be the same.
+func TestAClaimNotedForOneSubIsNotTakenForAnother(t *testing.T) {
+	l := newLab(t)
+	l.svc.SetHomeGroups(allowedGroups(t, "/teams/alpha\n"))
+	l.svc.members.claims.note("login1", liveClaim("sub-ann", time.Minute))
+	_, ok := l.svc.refreshWho(consumers.MemberLogin{Person: "person-bob~k", Login: "login1", Sub: "sub-bob"})
+	want(t, !ok, "a claim noted for another sub was taken")
+	who, ok := l.svc.refreshWho(consumers.MemberLogin{Person: "person-ann~k", Login: "login1", Sub: "sub-ann"})
+	want(t, ok && who.Sub == "sub-ann", "the claim's own sub: %v %+v", ok, who)
+}
+
+// liveClaim is the claim /teams/alpha issued to sub, ending in d.
+func liveClaim(sub string, d time.Duration) claimed {
+	return claimed{sub: sub, claim: []string{"/teams/alpha"}, until: time.Now().Add(d).Unix()}
 }

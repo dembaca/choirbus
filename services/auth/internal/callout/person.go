@@ -887,7 +887,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, chargedToPerson{err}
 	}
-	s.noteClaim(login, id.Groups, ans.exp) // the member refresh's claim (RT-6.61)
+	s.noteClaim(login, id, ans.exp) // the member refresh's claim (RT-6.61)
 	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
 		"agents", len(sp.Agents), "cut", sp.Cut, "answer_homes", ans.homes, "answer_until", ans.until)
 	uc := jwt.NewUserClaims(req.UserNkey)
