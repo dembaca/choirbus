@@ -90,6 +90,8 @@ async def test_an_unsigned_permission_verdict_approves_nothing_on_a_pinned_host(
     port, _inner, _fake = _world()
     assert await port.may_approve(person_id("u1")) is True  # a pinned person's words still count...
     assert port.permission_approves("u1") is False  # ...but an unsigned verdict never (ADR-022 point 5)
+    assert port.permission_refuses("u1") is True  # a refusal needs no signature (point 2, #1382)
+    assert port.permission_refuses("u2") is False and port.permission_refuses("") is False
 
 
 # --- the unsigned approvals the server refuses -----------------------------------------------

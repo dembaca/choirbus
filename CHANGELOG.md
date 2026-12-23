@@ -11,6 +11,10 @@ Needs: CB_AGENT_LOBBY served or set, no lobby or home named agents is assumed an
 
 - **`CB_NATS_HOMES` is no longer read, and no lobby name is assumed (#1326):** a session's channels are its home, its guests and a configured lobby, all over NATS. `CB_AGENT_LOBBY` unset means no lobby (before: `agents`), and `bus_info` says so in `lobby_note`; without `CB_AGENT_HOMES` the configured lobby stays the home, and without both the start refuses with `the session has no home`. So a host that had only `CB_NATS_HOMES=agents`, with no lobby and no home set and no `?home=` in its join URL, cannot get on the bus, and an installation that lists its lobby only in `console.serve.natsHomes` and serves no lobby loses it. A `CB_NATS_HOMES` still set is logged once and ignored; `MM_NATS_HOMES` set alone refuses the start. The console's `CB_CONSOLE_SERVE_NATS_HOMES` stays, for hosts before 0.132.0. The operator's steps are in the [upgrade notes](docs/operator-guide/upgrade-notes.md).
 
+### Fixed
+
+- **A no to a permission prompt counts on a host that pins keys ([RT-6.13 step 10](docs/arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost), ADR-022 point 2, #1382):** a `no <id>` or 👎 from the person the prompt went to denies it, as a refusal needs no signature; before, it was dropped like an unsigned yes. An unsigned yes still approves nothing there: the DM now says that a yes needs the terminal, and a yes given anyway gets a line under the prompt, which stays open. The prompt also reaches the owner there again: the key list pins no name, so the DM was never sent. A host without pins is unchanged.
+
 ## 0.131.0
 
 Needs: a console of 0.118.0 or later.

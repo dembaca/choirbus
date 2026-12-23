@@ -14,7 +14,8 @@ decision needs and no file content: a Bash command in full, for any other tool
 paths and short values, file content and long text only as their size. Claude
 Code masks well-known secrets before it sends the preview.
 A verdict counts only from a trusted human (server-verified author, RT-6.8):
-`yes <id>` / `no <id>`, or 👍/👎 on the prompt post.
+`yes <id>` / `no <id>`, or 👍/👎 on the prompt post. On a host that pins keys only the
+no counts there, a yes needs the terminal (ADR-022, step 10).
 
 Claude Code says nothing when the terminal answers first. An open dialog lets
 no turn end, so the turn's end (the Stop hook's presence idle or listening)
@@ -169,9 +170,26 @@ def preview(tool: str, text: str) -> str:
     return " ".join([*(f"{k}: {v}" for k, v in paths), f"‹input not shown: {_chars(text)} chars›"])
 
 
-def prompt(params: Mapping[str, Any]) -> str:
-    """The DM to the human: what wants to run, and how to answer. Both texts
-    come from the model's tool call: shown as code, never as markdown."""
+def _how_to_answer(rid: str, pinned: bool) -> str:
+    """The prompt's last line. On a host that pins keys a yes there carries no signature and
+    approves nothing, so it is not invited (RT-6.13 step 10)."""
+    yes, no = a2a.answer_symbol(Answer.YES), a2a.answer_symbol(Answer.NO)
+    if pinned:
+        return (f"To deny it, reply `no {rid}`, or {no} on this post. To allow it, answer at the terminal: "
+                "this host pins your key, so a yes here does not count. The first answer wins.")
+    return (f"Reply `yes {rid}` or `no {rid}`, or {yes} / {no} on this post. "
+            "The terminal can answer too; the first answer wins.")
+
+
+def unsigned_yes(rid: str) -> str:
+    """The line under a prompt whose yes did not count on a host that pins keys (RT-6.13 step 10)."""
+    return (f"A yes here does not count: this host pins your key. Allow it at the terminal, or deny it "
+            f"with `no {rid}`. The prompt is still open.")
+
+
+def prompt(params: Mapping[str, Any], *, pinned: bool = False) -> str:
+    """The DM to the human: what wants to run, and how to answer (`pinned`: whether this host
+    pins keys). Both texts come from the model's tool call: shown as code, never as markdown."""
     rid = str(params.get("request_id", ""))
     tool = re.sub(r"[^\w.:-]", "", str(params.get("tool_name", ""))) or "?"
     args = preview(tool, str(params.get("input_preview", "")))
@@ -181,8 +199,7 @@ def prompt(params: Mapping[str, Any]) -> str:
         f"{a2a.symbol(Mark.LOCK)} **Permission for `{tool}`?** · id `{rid}`",
         _fenced(str(params.get("description", ""))),
         _fenced(args),
-        f"Reply `yes {rid}` or `no {rid}`, or {a2a.answer_symbol(Answer.YES)} / {a2a.answer_symbol(Answer.NO)} on this post. "
-        "The terminal can answer too; the first answer wins.",
+        _how_to_answer(rid, pinned),
     ])
 
 
