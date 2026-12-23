@@ -119,7 +119,11 @@ func (h *Handler) closeTextsLocked(k key, p *prompt, outcome string) {
 	if h.closing == nil {
 		h.closing = map[key]*closing{}
 	}
-	h.closing[k] = &closing{owner: p.owner, outcome: outcome, parts: partsOf(len(data)), at: h.now()}
+	parts := partsOf(len(data))
+	if c := h.closing[k]; c != nil { // an earlier prompt of this id not yet written over: every chunk of both
+		parts = max(parts, c.parts)
+	}
+	h.closing[k] = &closing{owner: p.owner, outcome: outcome, parts: parts, at: h.now()}
 }
 
 // textsDueLocked is the closing messages, then the text messages that changed or are due again; h.mu is held.
@@ -169,7 +173,9 @@ func (h *Handler) openTextsLocked(k key, p *prompt, now time.Time) (recordOut, b
 	if !ok {
 		return recordOut{}, false
 	}
-	o := recordOut{agent: k.agent, sent: func() { p.textsDirty, p.textsAt = false, now }}
+	// taken now: a change while they are out (a refused signature) makes them due again at once
+	p.textsDirty, p.textsAt = false, now
+	o := recordOut{agent: k.agent, sent: func() {}, failed: func() { p.textsDirty = true }}
 	for i, b := range textMsgs(p, now) {
 		o.msgs = append(o.msgs, outMsg{h.textSubject(tok, k, i+1), b})
 	}

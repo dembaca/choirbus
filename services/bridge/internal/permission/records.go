@@ -136,10 +136,11 @@ type outMsg struct {
 // recordOut is one record, or the text messages of one prompt, due to be published; sent runs (h.mu
 // held) once all of msgs are out, else a record's own bookkeeping does.
 type recordOut struct {
-	agent string
-	msgs  []outMsg
-	empty bool
-	sent  func()
+	agent  string
+	msgs   []outMsg
+	empty  bool
+	sent   func()
+	failed func() // run (h.mu held) when it is not out; nil: nothing to undo
 }
 
 // Publish writes the records that changed, and the open ones again every RefreshEvery. A failure is
@@ -157,6 +158,7 @@ func (h *Handler) Publish(ctx context.Context) {
 		}
 		if err := h.publishAll(o.msgs); err != nil {
 			h.warn("record "+o.agent, "permission: a prompt record was not published; retrying", "agent", o.agent, "error", err)
+			h.undo(o)
 			continue
 		}
 		h.mu.Lock()
@@ -168,6 +170,14 @@ func (h *Handler) Publish(ctx context.Context) {
 				delete(h.recs, o.agent)
 			}
 		}
+		h.mu.Unlock()
+	}
+}
+
+func (h *Handler) undo(o recordOut) {
+	if o.failed != nil {
+		h.mu.Lock()
+		o.failed()
 		h.mu.Unlock()
 	}
 }

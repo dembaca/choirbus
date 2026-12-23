@@ -181,8 +181,9 @@ type prompt struct {
 	offer        *offer
 	last         string // "refused" after a refused signature
 	textsDirty   bool
-	textsAt      time.Time // when the text messages were last published
-	refusedNoted bool      // the line under the prompt for a refused signature is posted
+	textsAt      time.Time  // when the text messages were last published
+	refusedNoted bool       // the line under the prompt for a refused signature is posted
+	early        *earlyNote // a closing note that came while the DM was being sent
 }
 
 type payload struct {
@@ -344,10 +345,11 @@ func (h *Handler) prompt(ctx context.Context, agent string, r request, att prese
 	h.mu.Lock()
 	pr.home, pr.post, pr.dm, pr.account, pr.anchor, pr.name = p.Channel, post, dm, account, to, rec.Name
 	pr.poster, pr.createAt, pr.pending = poster, createAt, false
-	pr.offer, pr.textsDirty = o, o != nil
 	h.shownLocked(agent, pr, to, dmText)
 	pr.next = h.now()
+	early := takeOfferLocked(pr, o)
 	h.mu.Unlock()
+	h.closeEarly(ctx, k, pr, early)
 	return result(struct {
 		V    int    `json:"v"`
 		Post string `json:"post"`
@@ -478,30 +480,72 @@ func (h *Handler) note(ctx context.Context, agent string, r request) ([]requests
 	h.mu.Lock()
 	h.expireLocked()
 	pr := h.open[k]
-	if pr == nil || pr.pending || pr.home != p.Channel {
+	closes := p.Close != nil && *p.Close
+	if pr == nil || pr.home != p.Channel || pr.pending && !closes {
 		h.mu.Unlock()
 		return nil, errors.New("no open prompt")
+	}
+	if pr.pending { // the DM is still being sent: the prompt closes, and the note follows it, once it is out
+		pr.early = &earlyNote{text: body, outcome: outcome}
+		h.mu.Unlock()
+		return posted(false)
 	}
 	poster, dm, root := pr.poster, pr.dm, pr.post
 	again := h.refusedLocked(pr, outcome)
 	h.mu.Unlock()
 	if again {
 		// one line for refused signatures: a later one only renews the text messages
-		return result(struct {
-			V      int  `json:"v"`
-			Posted bool `json:"posted"`
-		}{1, false})
+		return posted(false)
 	}
-	if p.Close != nil && *p.Close {
-		defer h.finish(k, pr, outcome)
+	if closes {
+		h.finish(k, pr, outcome) // the text is overwritten at once, however long Mattermost takes
 	}
 	if _, err := poster.Create(ctx, dm, body, root, nil); err != nil {
+		h.unnoteRefused(pr, outcome)
 		return nil, fmt.Errorf("the note: %w", err)
 	}
+	return posted(true)
+}
+
+func posted(yes bool) ([]requests.Reply, error) {
 	return result(struct {
 		V      int  `json:"v"`
 		Posted bool `json:"posted"`
-	}{1, true})
+	}{1, yes})
+}
+
+// takeOfferLocked keeps the request's offer on a prompt whose DM is out, so its text messages follow,
+// unless a closing note came meanwhile, which it returns; h.mu is held.
+func takeOfferLocked(pr *prompt, o *offer) *earlyNote {
+	if pr.early == nil {
+		pr.offer, pr.textsDirty = o, o != nil
+	}
+	return pr.early
+}
+
+// earlyNote is a closing note that came while its prompt's DM was still being sent.
+type earlyNote struct{ text, outcome string }
+
+// closeEarly closes a prompt whose closing note came while its DM was being sent: its text was never
+// handed on, so nothing is written to the console, and the note goes under the DM now.
+func (h *Handler) closeEarly(ctx context.Context, k key, pr *prompt, early *earlyNote) {
+	if early == nil {
+		return
+	}
+	h.finish(k, pr, early.outcome)
+	if _, err := pr.poster.Create(ctx, pr.dm, early.text, pr.post, nil); err != nil {
+		h.warn("note "+k.agent, "permission: the closing note was not posted", "agent", k.agent, "error", err)
+	}
+}
+
+// unnoteRefused lets the next refused signature post its line, when this one's failed.
+func (h *Handler) unnoteRefused(pr *prompt, outcome string) {
+	if outcome != "refused" {
+		return
+	}
+	h.mu.Lock()
+	pr.refusedNoted = false
+	h.mu.Unlock()
 }
 
 // anchorOf is the anchor the account binds in home now, "" when none: with
