@@ -146,7 +146,7 @@ func lostRun(t *testing.T, tc lostCase, how lostHow) (c *cl, b *agent, got []*na
 	subs := []string{"deliver." + a.name + ".ch.home", "deliver." + a.name + ".hu.home", "deliver." + a.name + ".dm"}
 	ach := c.listen(a, subs...)
 	p1 := c.publish(tc.subject(a.name), "p1")
-	if m := take(ach, 500*time.Millisecond); len(m) != 1 || string(m[0].Data) != "p1" || m[0].Sub.Subject != deliver {
+	if m := take(ach, 500*time.Millisecond); !onlyOn(m, "p1", deliver) {
 		t.Fatalf("A: p1 not delivered on %s: %d messages", deliver, len(m))
 	}
 	if how.frozen {
@@ -165,6 +165,14 @@ func lostRun(t *testing.T, tc lostCase, how lostHow) (c *cl, b *agent, got []*na
 	bch = c.listen(b, subs...) // listen's flush: the server has the subscriptions
 	t.Logf("#1363 %s: from the login's start to B's last subscribe: %v", tc.name, time.Since(began))
 	return c, b, take(bch, lostPause+2*time.Second), p2, bch
+}
+
+// onlyOn says whether msgs is the one message data, delivered on subject.
+func onlyOn(msgs []*nats.Msg, data, subject string) bool {
+	if len(msgs) != 1 {
+		return false
+	}
+	return string(msgs[0].Data) == data && msgs[0].Sub.Subject == subject
 }
 
 func has(msgs []*nats.Msg, data string) bool { return count(msgs, data) > 0 }
@@ -257,25 +265,37 @@ func TestLostPostsAnOlderHostWithoutLostLosesAsBefore1363(t *testing.T) {
 			if until, _ := c.pausedUntil(b.name + tc.consumer); !until.IsZero() {
 				t.Fatalf("a hello without lost made %s paused until %v", tc.consumer, until)
 			}
-			// Wait until the server drops the frozen connection: B and the lab's own
-			// connections (admin, service) stay.
-			n := c.srv.NumClients()
-			deadline := time.Now().Add(lostPing*(lostPingsOut+2) + 5*time.Second)
-			for c.srv.NumClients() >= n && time.Now().Before(deadline) {
-				time.Sleep(100 * time.Millisecond)
-			}
-			if c.srv.NumClients() >= n {
-				t.Fatalf("the server never dropped the frozen connection (%d clients)", n)
-			}
+			c.waitFrozenDropped()
 			got = append(got, take(bch, 2*time.Second)...)
-			ci := c.info("BUS", b.name+tc.consumer)
 			if has(got, "p2") {
 				t.Fatalf("%s: an older host's login received p2: the pause came without Lost?", tc.name)
 			}
-			if ci.Delivered.Stream < p2 || ci.NumPending != 0 {
-				t.Fatalf("%s: p2 (seq %d) is not counted as delivered: %+v", tc.name, p2, ci.Delivered)
-			}
+			c.wantCountedDelivered(tc.name, b.name+tc.consumer, p2)
 		})
+	}
+}
+
+// waitFrozenDropped waits until the server drops the frozen connection: B and the lab's own
+// connections (admin, service) stay.
+func (c *cl) waitFrozenDropped() {
+	c.t.Helper()
+	n := c.srv.NumClients()
+	deadline := time.Now().Add(lostPing*(lostPingsOut+2) + 5*time.Second)
+	for c.srv.NumClients() >= n && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if c.srv.NumClients() >= n {
+		c.t.Fatalf("the server never dropped the frozen connection (%d clients)", n)
+	}
+}
+
+// wantCountedDelivered fails unless the consumer counts p2 as delivered with nothing pending
+// (AckNone: what went to a dead socket counts so).
+func (c *cl) wantCountedDelivered(what, consumer string, p2 uint64) {
+	c.t.Helper()
+	ci := c.info("BUS", consumer)
+	if ci.Delivered.Stream < p2 || ci.NumPending != 0 {
+		c.t.Fatalf("%s: p2 (seq %d) is not counted as delivered: %+v", what, p2, ci.Delivered)
 	}
 }
 

@@ -21,6 +21,7 @@ import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -38,25 +39,37 @@ from test_nats_port import ME  # noqa: E402 — after choirbus, as test_console_
 PAUSE_SEC = 1.0  # the stand-in's pause: the login service's is 10 s (consumers.DefaultPauseAfterLoss)
 
 
-def _people(agent: str, ch: str, start: int = 0, pause: float = 0.0) -> dict[str, Any]:
+@dataclass(frozen=True)
+class Start:
+    """Where a people's consumer starts: after the stream sequence `seq` (0: new messages), paused
+    for `pause` seconds (0: not paused)."""
+
+    seq: int = 0
+    pause: float = 0.0
+
+
+NEW = Start()
+
+
+def _people(agent: str, ch: str, start: Start = NEW) -> dict[str, Any]:
     """`<agent>_hu_<ch>` exactly as consumers/manager.go makes it: a person's posts, the console's
-    answers and remarks; from `start` + 1 when the hello's `@hu.<ch>` names one, paused for `pause`."""
+    answers and remarks; where `start` says (the hello's `@hu.<ch>` + 1, its pause)."""
     cfg: dict[str, Any] = {"durable_name": f"{agent}_hu_{ch}", "deliver_subject": f"deliver.{agent}.hu.{ch}",
                            "ack_policy": "none", "deliver_policy": "new", "inactive_threshold": HOUR_NS,
                            "filter_subjects": [f"bus.hu.{ch}.*", f"bus.ans.{ch}.*", f"bus.remark.{ch}.*"],
                            "metadata": {"agent": agent}}
-    if start:
-        cfg["deliver_policy"], cfg["opt_start_seq"] = "by_start_sequence", start + 1
-    if pause:
-        until_ = time.time() + pause
+    if start.seq:
+        cfg["deliver_policy"], cfg["opt_start_seq"] = "by_start_sequence", start.seq + 1
+    if start.pause:
+        until_ = time.time() + start.pause
         cfg["pause_until"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(until_)) + f".{int(until_ % 1 * 1e6):06d}Z"
     return cfg
 
 
-async def _make_people(rig: Rig, agent: str, ch: str, start: int = 0, pause: float = 0.0) -> None:
+async def _make_people(rig: Rig, agent: str, ch: str, start: Start = NEW) -> None:
     await rig.admin.request(f"$JS.API.CONSUMER.DELETE.BUS.{agent}_hu_{ch}", b"", timeout=5)
     await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.BUS.{agent}_hu_{ch}",
-               {"stream_name": "BUS", "config": _people(agent, ch, start, pause)})
+               {"stream_name": "BUS", "config": _people(agent, ch, start)})
 
 
 def _service(rig: Rig, ref: list[NatsBus], channels: list[str]) -> Callable[[int], Awaitable[None]]:
@@ -74,7 +87,7 @@ def _service(rig: Rig, ref: list[NatsBus], channels: list[str]) -> Callable[[int
         await _login_service(rig.admin, bus.name, channels, {k: v for k, v in since.items() if not k.startswith("@hu.")})
         for ch in channels:
             if since.get(HU_SINCE + ch):
-                await _make_people(rig, bus.name, ch, since[HU_SINCE + ch], PAUSE_SEC if bus._lost else 0.0)
+                await _make_people(rig, bus.name, ch, Start(since[HU_SINCE + ch], PAUSE_SEC if bus._lost else 0.0))
     return at_login
 
 
@@ -263,7 +276,7 @@ async def test_a_console_answer_on_both_connections_counts_once(rig: Rig, monkey
         await rig.admin.flush()
         await until(lambda: alice._last_seq.get("hu.home", 0) > 0, what="the answer handed")
         seq = alice._last_seq["hu.home"]
-        await _make_people(rig, alice.name, "home", seq - 1)  # the replay from the hello's since
+        await _make_people(rig, alice.name, "home", Start(seq - 1))  # the replay from the hello's since
         await asyncio.sleep(0.5)
         items = await w.items()
         assert [(item["ask"], item["via"], item["chosen"]) for _e, item in items] == [(ASK_ID, "console", "go")]
@@ -293,7 +306,7 @@ async def test_a_chat_answer_on_both_connections_and_by_the_bridges_replay_count
         await _person(rig, "home", {"kind": "reaction", "mm": MM2, "emoji": "+1"})
         await until(lambda: alice._last_seq.get("hu.home", 0) >= 2, what="both handed")
         first = alice._last_seq["hu.home"] - 1
-        await _make_people(rig, alice.name, "home", first - 1)  # the replay from the hello's since
+        await _make_people(rig, alice.name, "home", Start(first - 1))  # the replay from the hello's since
         await asyncio.sleep(0.5)
         fake.switched.clear()  # the bridge's signal runs out, and is back: the replay of the gap
         await port.check_people()

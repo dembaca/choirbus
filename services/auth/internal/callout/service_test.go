@@ -186,6 +186,22 @@ func newLabServer(t *testing.T, wrap func(Channels) Channels, timeout time.Durat
 	// user configured the server sends every client a nonce to sign.
 	svcUser, _ := nkeys.CreateUser()
 	svcPub, _ := svcUser.PublicKey()
+	conf := labConf(t, issuerPub, xkeyPub, svcPub)
+	srv := startLabNATS(t, conf, serverEdit)
+	l := &lab{t: t, url: srv.ClientURL(), wsURL: srv.WebsocketURL(), realm: testrealm.New(t), chat: testrealm.NewChat("alice", "gus"),
+		logs: &syncBuffer{}, brake: filepath.Join(t.TempDir(), "brake"), srv: srv, conf: conf}
+	l.chat.Channels["alice"] = []string{"home"}
+	if err := os.WriteFile(l.brake, []byte("# nobody stopped\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l.svc = newLabService(t, l, labService{ch: labChannels(l, wrap), cfg: labConfig(timeout, edit), issuer: issuer, xkey: xkey})
+	serveLab(t, l, svcUser)
+	return l
+}
+
+// labConf writes the lab server's configuration and returns its path.
+func labConf(t *testing.T, issuerPub, xkeyPub, svcPub string) string {
+	t.Helper()
 	conf := filepath.Join(t.TempDir(), "nats.conf")
 	err := os.WriteFile(conf, []byte(`
 listen: "127.0.0.1:-1"
@@ -240,6 +256,12 @@ authorization {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return conf
+}
+
+// startLabNATS starts the lab's nats-server from conf, with serverEdit's last word on its options.
+func startLabNATS(t *testing.T, conf string, serverEdit func(*server.Options)) *server.Server {
+	t.Helper()
 	opts, err := server.ProcessConfigFile(conf)
 	if err != nil {
 		t.Fatal(err)
@@ -262,18 +284,20 @@ authorization {
 		t.Fatal("nats-server not ready")
 	}
 	t.Cleanup(srv.Shutdown)
+	return srv
+}
 
-	l := &lab{t: t, url: srv.ClientURL(), wsURL: srv.WebsocketURL(), realm: testrealm.New(t), chat: testrealm.NewChat("alice", "gus"),
-		logs: &syncBuffer{}, brake: filepath.Join(t.TempDir(), "brake"), srv: srv, conf: conf}
-	l.chat.Channels["alice"] = []string{"home"}
-	if err := os.WriteFile(l.brake, []byte("# nobody stopped\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
+// labChannels is the lab's chat as the service reads its channels, through wrap when given.
+func labChannels(l *lab, wrap func(Channels) Channels) Channels {
 	var ch Channels = l.chat
 	if wrap != nil {
 		ch = wrap(ch)
 	}
+	return ch
+}
+
+// labConfig is the lab service's configuration, with edit's last word.
+func labConfig(timeout time.Duration, edit func(*Config)) Config {
 	// The limit per source is off in the lab (#652): its tests log in many
 	// times from 127.0.0.1, refusals included; limit_test.go tests the limit,
 	// and a lab that wants it sets it in edit.
@@ -281,24 +305,42 @@ authorization {
 	if edit != nil {
 		edit(&cfg)
 	}
-	svc, err := New(cfg, issuer, xkey, l.realm.Verifier(), ch, NewBrake(l.brake, nil),
+	return cfg
+}
+
+// labService is what the lab's login service is made of.
+type labService struct {
+	ch           Channels
+	cfg          Config
+	issuer, xkey nkeys.KeyPair
+}
+
+// newLabService is the lab's login service.
+func newLabService(t *testing.T, l *lab, s labService) *Service {
+	t.Helper()
+	svc, err := New(s.cfg, s.issuer, s.xkey, l.realm.Verifier(), s.ch, NewBrake(l.brake, nil),
 		slog.New(slog.NewJSONHandler(l.logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.svc = svc
+	return svc
+}
+
+// serveLab runs the lab's service as the nkey user svcUser until the test ends.
+func serveLab(t *testing.T, l *lab, svcUser nkeys.KeyPair) {
+	t.Helper()
+	svcPub, _ := svcUser.PublicKey()
 	nc, err := nats.Connect(l.url, nats.Nkey(svcPub, svcUser.Sign))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { _ = svc.Serve(ctx, nc); close(done) }()
+	go func() { _ = l.svc.Serve(ctx, nc); close(done) }()
 	t.Cleanup(func() { cancel(); <-done; nc.Close() })
 	if err := nc.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	return l
 }
 
 // agent is a host's connection: its own nkey signs the nonce, the hello
