@@ -169,6 +169,18 @@ async def test_only_the_owners_own_anchor_answers_and_nobody_else_hears_a_word(h
     assert host.claude == [] and host.is_open() and host.bridge.notes == [] and host.spent() == 0
 
 
+async def test_the_port_judges_the_sender_itself(host: Host) -> None:
+    """Behind the relay's own look at the sender: the check gets the subject's anchor, never the prompt's."""
+    asked = await host.asks()
+    prompt = server._relay.get(ID)
+    assert prompt is not None
+    proof = signedobj.unb64u(signed(asked)["proof"])
+    with pytest.raises(signedobj.SignedObjectError) as e:
+        host.port.permission_verify(proof, ID, OWNER, prompt.offer, "bob")
+    assert e.value.rule == "signer" and host.spent() == 0
+    assert host.port.permission_verify(proof, ID, OWNER, prompt.offer, OWNER).signer == OWNER
+
+
 async def test_a_prompt_that_went_to_another_trusted_person_is_not_answered_in_the_console(host: Host) -> None:
     host.pins = trust.UNPINNED
     host.fake.attestations["agent-a"] = natsbus.Attestation(OWNER, "ann", ((OWNER, "ann"), ("bob", "bob")), False, 1e12)
@@ -228,14 +240,22 @@ def test_a_verdicts_body_is_read_as_the_contract_says(case: Obj) -> None:
     assert "eyJ2" not in str(e.value) and "1e29d970" not in str(e.value)
 
 
-async def test_a_verdict_never_goes_on_as_an_answer_to_an_ask(host: Host) -> None:
+@pytest.mark.parametrize("behavior", ["allow_always", "Deny", "", None, True, ["deny"]])
+def test_a_body_that_neither_allows_nor_denies_is_none(behavior: object) -> None:
+    with pytest.raises(natsbus.MessageError):  # without a proof: the rule for one says nothing of it
+        natsbus.decode_console_verdict(json.dumps(deny(behavior=behavior)).encode())
+
+
+async def test_a_verdict_never_goes_on_as_an_answer_to_an_ask(host: Host, caplog: pytest.LogCaptureFixture) -> None:
     """Good, malformed or another agent's: neither a reaction nor a hint at another session's ask."""
     asked = await host.asks()
     answers: list[Any] = []
     host.bus.on_answer = answers.append
     kept: list[Any] = []
     host.patch.setattr(host.port, "_keep_foreign", kept.append)
-    for body in (signed(asked), signed(asked) | {"ask": 7}, deny(agent="agent-b"), _without(signed(asked), "proof"),
+    await host.answered(signed(asked))
+    assert host.claude == ["allow"] and "malformed" not in caplog.text  # no reader of answers saw it
+    for body in (signed(asked) | {"ask": 7}, deny(agent="agent-b"), _without(signed(asked), "proof"),
                  *(raw_of(c) for c in VECTORS["verdicts"]["cases"] if c["rule"] != "kind")):
         await host.answered(body)
     assert answers == [] and kept == []
