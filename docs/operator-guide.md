@@ -119,7 +119,13 @@ client and the groups.
    only *Service accounts roles* as its flow and the one client role `view-users` of
    `realm-management`. Its secret goes into a Secret; set `CB_AUTH_REALM_CLIENT_ID` and
    `CB_AUTH_REALM_SECRET_FILE` through `auth.extraEnv` and an extra volume. Without it the
-   check answers 501.
+   check answers 501. Proposed, not built ([Keycloak groups as members of a home (ADR-043)](arc42/09-architecture-decisions.md#adr-043-keycloak-groups-as-members-of-a-home)):
+   the same client will read the members of the groups a home names, for the bridge and the
+   home owner's view. The groups a home may name are a list you set; **every home owner sees
+   the names on that list**, so put no group there whose name must stay hidden from them.
+   The group mapper must write full paths (*Full group path* on): a home counts a group only by
+   its full path (`/teams/alpha`, a top-level group as `/x`), and a token with short names
+   gives nobody a home through a group; the login service then logs a warning.
 
 **Check:** log in with the device flow as a member and decode the access token: `aud` names
 the client, `groups` names the member group, `preferred_username` is the username, and a
