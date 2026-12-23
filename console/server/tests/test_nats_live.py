@@ -690,3 +690,46 @@ async def test_a_refused_answer_arrives_once_after_the_renewal(rig, monkeypatch)
     await admin.publish("bus.ans.end", b"")
     await until(lambda: "bus.ans.end" in got, what="the marker")
     assert got == ["bus.ans.ops.dion", "bus.ans.end"] and issues == [1]
+
+
+async def test_a_renewals_record_on_the_old_connection_is_not_lost(rig) -> None:
+    """RT-6.43 step 4, #1453, through the real server: the login service writes the renewal's record before the
+    new connection subscribes, so only the old one gets it, and its callback is still busy when
+    the old one is to be closed."""
+    admin: NatsClient = rig["admin"]
+    r: PersonReader = rig["good"]
+    await make_consumers(admin, r)
+    await publish_record(admin, r)
+    r.renew_sec = 600.0
+    dial, arrived, conns = r.dial, asyncio.Event(), []
+
+    async def recording(access, lost):
+        nc = await dial(access, lost)
+        subscribe = nc.subscribe
+        old = not conns
+
+        async def busy(subject, cb):
+            async def later(msg) -> None:
+                if old and len(conns) > 1 and msg.subject == r.record_subject:
+                    arrived.set()
+                    await asyncio.sleep(0.5)    # the close comes first
+                await cb(msg)
+
+            return await subscribe(subject, cb=later)
+
+        nc.subscribe = busy
+        conns.append(nc)
+        if not old:    # the renewal's connect: the record goes to the one still subscribed
+            await publish_record(admin, r, later=1)
+            await asyncio.wait_for(arrived.wait(), 5)
+        return nc
+
+    r.dial = recording  # type: ignore[method-assign]
+    r.start()
+    await until(lambda: r.early.standing == 1, what="the own record")
+    first = r.credential_iat
+    r.early.due.set()
+    await until(lambda: r.connects == 2, what="the renewal")
+    assert conns[0].is_closed
+    assert r.credential_iat > first, "the renewal's record was lost"
+    await until(lambda: r.early.standing == 2, what="the renewal to stand")

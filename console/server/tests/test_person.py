@@ -75,6 +75,9 @@ class FakeConn:
             if self.on_error is not None:
                 self.on_error(e)
 
+    async def drain(self) -> None:
+        await self.close()
+
     async def close(self) -> None:
         if self.close_gate is not None:
             await self.close_gate.wait()     # a close that hangs
