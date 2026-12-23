@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fakes import FakeChat
 
 from choirbus.pendingpost import Announced
-from choirbus import identity, keystore, login, login_notice
+from choirbus import identity, keystore, login, login_notice, loginwait
 
 ISSUER = "https://kc.example.test/realms/bus"
 SECRETS = ("access-secret", "refresh-secret")
@@ -810,10 +810,10 @@ async def test_a_ready_login_is_logged_at_warning(caplog):
     assert [r.levelno for r in ready] == [logging.WARNING]
 
 
-async def test_the_store_lock_wait_stops_the_login_and_names_the_lock(monkeypatch):
+async def test_the_store_lock_wait_stops_the_login_and_logs_the_lock(monkeypatch, caplog):
     """#427 point 2, Fable's high: another process of the same user (an approval waiting for the
     device, or a server that did not end) must not hide the login for ever - and the login must
-    never refresh or approve without the lock, so it stops with an error that names the lock."""
+    never refresh or approve without the lock, so it stops; the log names the lock, the error says to check the other window (#1310)."""
     class LockedStore:
         def try_lock(self, entry):
             return None
@@ -826,8 +826,9 @@ async def test_the_store_lock_wait_stops_the_login_and_names_the_lock(monkeypatc
     with pytest.raises(login.LoginError) as exc:
         async with lg._file_lock("refresh_a"):
             raise AssertionError("the body must not run without the lock")
-    assert "held by another process" in str(exc.value) and "refresh_a" in str(exc.value)
-    assert "the next reconnect tries again" in str(exc.value)
+    assert str(exc.value) == loginwait.HELD_TEXT
+    assert "held by another process" in caplog.text and "refresh_a" in caplog.text
+    assert "the next reconnect tries again" in caplog.text
 
 
 async def test_at_the_deadline_no_token_is_asked_for_and_no_cooldown_written(monkeypatch):
@@ -846,7 +847,7 @@ async def test_at_the_deadline_no_token_is_asked_for_and_no_cooldown_written(mon
     put(store, "refresh-secret-0")
     lg = mk(store, transport=httpx.MockTransport(transport), notifier=Note())
     monkeypatch.setattr(login, "LOCK_WAIT_SEC", 0.0)
-    with pytest.raises(login.LoginError, match="held by another process"):
+    with pytest.raises(login.HeldElsewhere):
         await lg.access_token()
     assert asked == []                                   # no discovery, no token request
     assert store.load(keystore.cooldown_entry(ISSUER, "agent-bus", "alice")) is None
@@ -1510,11 +1511,12 @@ BOTLESS = {"CB_NATS_HOMES": "home, guest, agents", "CB_AGENT_HOMES": "home,guest
 
 
 @pytest.mark.parametrize(("extra", "want"), [
-    ({}, "host"),                                   # every channel listed, no bot: may run without one
-    ({"CB_NATS_HOMES": "home, guest"}, "ephemeral"),  # the lobby not on NATS: a bot is needed
-    ({"CB_AGENT_HOMES": "", "CB_NATS_HOMES": "home"}, "ephemeral"),  # the lobby is the home, not on NATS
+    ({}, "host"),                                   # a home, no bot: may run without one
+    ({"CB_NATS_HOMES": "home, guest"}, "host"),     # #1326: the list decides nothing, the key is kept
+    ({"CB_AGENT_HOMES": "", "CB_NATS_HOMES": "home"}, "host"),  # the lobby is the home
+    ({"CB_AGENT_HOMES": "", "CB_AGENT_LOBBY": ""}, "ephemeral"),  # no home, no lobby: no channel
     ({"CB_LOGIN_NKEY": "ephemeral"}, "ephemeral"),  # an explicit setting wins
-    ({"CB_AGENT_LOBBY": ""}, "host"),                # the lobby's default, agents, is listed
+    ({"CB_AGENT_LOBBY": ""}, "host"),                # a home without a lobby
     ({"CB_AGENT_HOMES": "~Home, ~guest"}, "host"),  # a leading ~ and case, as channel_list
 ])
 def test_the_nkey_store_defaults_to_host_without_a_bot(monkeypatch, extra, want):

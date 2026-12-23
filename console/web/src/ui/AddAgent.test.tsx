@@ -2,7 +2,7 @@ import type { ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AgentCard, HomesAnswer, Operator } from "../api/types"
-import { AddAgent, TabBody, WaitingLine, cloudBlock, copyText, envLines, homeChoices, joinBlock, waitingFor, type Choice } from "./AddAgent"
+import { AddAgent, TabBody, WaitingLine, cloudBlock, copyText, envLines, homeChoices, joinBlock, waitingFor, type Choice, type TabId } from "./AddAgent"
 
 const NOOP = () => {}
 const JOIN = {
@@ -48,7 +48,7 @@ describe("the home choices", () => {
     expect(d).toContain("<option value=\"\" selected=\"\">the default home</option>")
     const a = drawer({ home: "alpha" })
     expect(a).toContain("export CB_JOIN_URL=&#x27;https://c.example/join?home=alpha&amp;owner=ann&#x27;")
-    expect(a).toContain("export CB_RESPONSIBLE_HUMAN=&#x27;ann&#x27;")
+    expect(a).not.toContain("CB_RESPONSIBLE_HUMAN")   // Claude Code's tab: the URL names the owner
     expect(a).toContain("Waiting for your agent in alpha")
   })
 })
@@ -59,13 +59,13 @@ describe("the drawer", () => {
     expect(d).toContain('role="dialog"')
     expect(d).toContain('aria-label="Add an agent"')
     expect(d).toContain("Choose the home and your harness, then follow the steps.")
-    for (const t of ["Claude Code", "OpenCode", ">pi<", "Cloud agent"]) expect(d).toContain(t)
+    for (const t of ["Claude Code", "OpenCode", ">pi<", "Cursor, Codex, Vibe", "Cloud agent"]) expect(d).toContain(t)
     expect(d).toContain('role="tab" aria-selected="true"')
     expect(d).toContain('aria-label="Close"')
     expect(d).toContain("More on joining →")
   })
   it("names no host command and no variants (ADR-038 point 3)", () => {
-    const tabs = (["claude", "opencode", "pi", "cloud"] as const).map((t) => html(<TabBody tab={t} me={me()} entry={JOIN} />))
+    const tabs = (["claude", "opencode", "pi", "mcp", "cloud"] as const).map((t) => html(<TabBody tab={t} me={me()} entry={JOIN} />))
     for (const d of [drawer(), ...tabs]) {
       for (const gone of ["choirbus join", "choirbus-trust", "--fingerprint", "uvx", "<details", "Quick try"]) {
         expect(d).not.toContain(gone)
@@ -81,14 +81,15 @@ describe("the drawer", () => {
 })
 
 describe("the tabs", () => {
-  const body = (tab: "claude" | "opencode" | "pi" | "cloud", who: Operator = me()) =>
+  const body = (tab: TabId, who: Operator = me()) =>
     html(<TabBody tab={tab} me={who} entry={who.join ?? JOIN} />)
   const steps = (d: string) => d.match(/aria-label="Step \d"/g)?.length
   it("Claude Code: three steps, a terminal line each", () => {
     const withMp = body("claude")
     expect(steps(withMp)).toBe(3)
     expect(withMp).toContain("claude plugin marketplace add https://c.example/marketplace.json &amp;&amp; claude plugin install choirbus@choirbus")
-    expect(withMp).toContain("export CB_JOIN_URL=&#x27;https://c.example/join?owner=ann&#x27;\nexport CB_RESPONSIBLE_HUMAN=&#x27;ann&#x27;")
+    expect(withMp).toContain("export CB_JOIN_URL=&#x27;https://c.example/join?owner=ann&#x27;\n# export CB_SETTINGS_FINGERPRINT=")
+    expect(withMp).not.toContain("CB_RESPONSIBLE_HUMAN")
     expect(withMp).toContain("# export CB_SETTINGS_FINGERPRINT=")
     expect(withMp).toContain("# export CB_OWNER_PIN=")
     expect(withMp).toContain("Your signing keys")
@@ -117,6 +118,38 @@ describe("the tabs", () => {
     expect(body("pi")).toContain("ln -s ~/.pi/agent/choirbus/node_modules/@choirbus/pi/choirbus.ts ~/.pi/agent/extensions/choirbus.ts")
     expect(body("pi")).toContain("<code>pi</code>")
   })
+  // #1370, RT-6.51 step 5: as hostjoin.keeps_code_out decides at the host
+  const BLOCK = "export CB_JOIN_URL=&#x27;https://c.example/join?owner=ann&#x27;\n# export CB_SETTINGS_FINGERPRINT="
+  const LINE = "<code>export CB_RESPONSIBLE_HUMAN=&#x27;ann&#x27;</code>"
+  it("OpenCode and pi: the join URL alone, and where both lines are needed", () => {
+    const o = body("opencode")
+    expect(o).toContain(BLOCK)
+    expect(o).toContain("Both lines are needed without OpenCode&#x27;s terminal UI (<code>opencode run</code>, the desktop app, "
+      + `a cloud session): add ${LINE}.`)
+    const p = body("pi")
+    expect(p).toContain(BLOCK)
+    expect(p).toContain(`Both lines are needed without pi&#x27;s UI (print or RPC mode, a cloud session): add ${LINE}.`)
+    for (const d of [o, p]) expect(d).toContain("with the URL alone the session stays off the bus")
+  })
+  it("Cursor, Codex and Vibe, and a cloud agent: both values and why", () => {
+    for (const d of [body("mcp"), body("cloud")]) {
+      expect(d).toContain("<code>CB_JOIN_URL=https://c.example/join?owner=ann\nCB_RESPONSIBLE_HUMAN=ann</code>")
+      expect(d).toContain("Set both: here the login&#x27;s link and code reach you through the model")
+      expect(d).toContain("without CB_RESPONSIBLE_HUMAN the session stays off the bus")
+    }
+  })
+  it("Cursor, Codex and Vibe: their pages, the block's env, and no slash command", () => {
+    const m = body("mcp")
+    expect(steps(m)).toBe(3)
+    for (const page of ["cursor", "codex", "vibe"]) expect(m).toContain(`/adapters/${page}.md"`)
+    expect(m).toContain("never in a file of the project")
+    expect(m).not.toContain("type /choirbus")
+    expect(m).not.toContain("export ")
+  })
+  it("keeps the owner's line where the URL names no owner", () => {
+    const e = { url: "https://c/join/a", record: null, commands: [] }
+    for (const tab of ["claude", "opencode", "pi"] as const) expect(joinBlock(tab, e, "b")).toContain("export CB_RESPONSIBLE_HUMAN='b'")
+  })
   it("Cloud agent: the two settings without export, then /choirbus:join", () => {
     const c = body("cloud")
     expect(steps(c)).toBe(2)
@@ -127,7 +160,7 @@ describe("the tabs", () => {
   it("builds the lines from the URL where the console sends none", () => {
     const e = { url: "https://c/join/a?owner=b", record: null, commands: [] }
     expect(envLines(e, "b")).toEqual(["export CB_JOIN_URL='https://c/join/a?owner=b'", "export CB_RESPONSIBLE_HUMAN='b'"])
-    expect(joinBlock(e, "b").split("\n")).toHaveLength(4)
+    expect(joinBlock("claude", e, "b").split("\n")).toHaveLength(3)
     expect(envLines({ ...e, url: "https://c/join'x" }, "o'b")).toEqual(
       ["export CB_JOIN_URL='https://c/join'\\''x'", "export CB_RESPONSIBLE_HUMAN='o'\\''b'"])
     expect(cloudBlock(e, "b")).toBe("CB_JOIN_URL=https://c/join/a?owner=b\nCB_RESPONSIBLE_HUMAN=b")

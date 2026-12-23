@@ -105,9 +105,8 @@ class Inner:
     async def start(self) -> None:
         self.seen.append("start")
 
-    async def waiting(self, grant: Any) -> bool:
+    async def waiting(self, grant: Any) -> None:
         self.seen.append("waiting")
-        return True
 
     async def settled(self, outcome: str) -> None:
         self.seen.append(outcome)
@@ -121,7 +120,7 @@ async def test_the_notifier_announces_while_the_approval_waits(monkeypatch: pyte
     console = Console((200, {"id": ID, "renew_sec": 120}, 0))
     inner = Inner()
     notifier = Announced(inner, {}, console)
-    assert await notifier.waiting(object()) is True
+    assert await notifier.waiting(object()) is None
     await asyncio.sleep(0.01)
     await notifier.settled("approved")
     await asyncio.gather(*pendingpost._ending, return_exceptions=True)  # the end runs in the background

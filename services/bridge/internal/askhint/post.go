@@ -4,10 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 )
 
 // Delivery is one hint record as the stream carried it: the home and the agent its subject names,
@@ -150,8 +151,7 @@ func natsSeq(home, ask string) (uint64, bool) {
 
 // link is the ask on the console's Asks page, as the page's own place names it.
 func (p *Poster) link(ask, agent string) string {
-	q := url.Values{"view": {"asks"}, "ask": {ask}, "agent": {agent}}
-	return p.Console + "/?" + q.Encode()
+	return mirror.AskLink(p.Console, ask, agent)
 }
 
 var meanings = map[string]string{"+1": "Your 👍 here", "thumbsup": "Your 👍 here",

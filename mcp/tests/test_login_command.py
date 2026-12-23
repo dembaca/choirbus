@@ -11,7 +11,7 @@ import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from test_login import ISSUER, Note, Script, jwt, mk
 
-from choirbus import compose, hookapi, hostjoin, identity, keystore, login, server
+from choirbus import hookapi, hostjoin, identity, keystore, login, server
 
 CODE = "BCDF-GHJK"
 LINK = f"{ISSUER}/device"
@@ -635,18 +635,6 @@ def test_while_the_handshake_runs_the_reason_says_so(monkeypatch):
     assert out["reason"] == server.HANDSHAKE_REASON
 
 
-def test_a_home_left_out_of_nats_homes_is_named(monkeypatch):
-    from choirbus import lease
-
-    identity.reset()
-    monkeypatch.setattr(server, "_client", _NoBotClient())
-    monkeypatch.setattr(compose, "all_channels_listed", lambda client, environ=None: False)
-    note = "home ~home is not in CB_NATS_HOMES (other): this session stays on Mattermost"
-    monkeypatch.setattr(lease, "_left_out", note)
-    out = json.loads(asyncio.run(server.bus_info()))
-    assert out["reason"] == note
-
-
 # --- the hook API's login routes (RT-6.34 step 10) -------------------------------------------
 
 def _no_join(got: dict[str, Any]) -> dict[str, Any]:
@@ -717,6 +705,9 @@ async def test_the_state_route_says_as_whom_the_token_is_held(api, monkeypatch):
     h = await api()
 
     class Held:
+        async def ask_if_capped(self) -> str:
+            return ""
+
         def state(self) -> login.LoginState:
             return login.LoginState("token", user="alice")
 

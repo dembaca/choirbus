@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,8 +58,12 @@ func newStore(t *testing.T) *directory.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	storeJS.Store(s, js)
 	return s
 }
+
+// storeJS is each test store's JetStream, for a test that puts a raw value into its bucket.
+var storeJS sync.Map
 
 type env struct {
 	realm *testrealm.Realm

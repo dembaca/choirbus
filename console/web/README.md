@@ -68,7 +68,8 @@ image.
     them (the raw count in the tooltip; the raw count alone, said so in the
     tooltip, marked "raw" for an agent whose version states no token split); middle: the state and "last post …"; right: repo and
     branch with the PR chip above the task), grouped by Home, Repo, Owner,
-    Status or None, with a header per group (a small bar of its states, "n of m
+    Status, Version (oldest first, compared by number, "Version unknown" on top; with a
+    verified pinned release an older group says "older than v<x.y.z>") or None, with a header per group (a small bar of its states, "n of m
     reachable", "k working", "n for you", the group's tokens of today with the
     number of agents they cover) that folds it; a scope switch Mine (the
     default: the agents you own), Trusting me (those plus the others' agents that

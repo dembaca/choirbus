@@ -1,6 +1,6 @@
 [project]
 name = "choirbus"
-version = "0.131.0"
+version = "0.132.0"
 description = "Choirbus MCP server: an agent's session on the bus (NATS, people in Mattermost through a bridge) and its inbox"
 readme = "README.md"
 # The upper bound is what uv.lock has wheels for (#635): raise it once every compiled package
@@ -56,7 +56,8 @@ build-backend = "hatchling.build"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-pythonpath = ["src"]
+# testrig/src: bus_testrig.natsproc, which starts the tests' nats-servers (#1377).
+pythonpath = ["src", "../testrig/src"]
 markers = [
   "release_segment: keep the version segment of the status text (RT-6.30)",
   "keycloak: runs against a real Keycloak container, skipped without docker (RT-6.34)",

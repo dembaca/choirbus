@@ -28,10 +28,10 @@ def corral_sandbox() -> str:
 
 def sandbox_refusal(marker: str) -> str:
     """Why a session in a corral sandbox is not on the bus (RT-6.18): no bot is registered from
-    inside, and the session's home, guests and lobby are not all listed in CB_NATS_HOMES."""
+    inside, and the session has no NATS side (no home, no login or no NATS address)."""
     return (f"no bus here: this runs inside a corral sandbox ({marker} is set), where no bot is "
-            "registered from inside, and not every channel of this session is listed in "
-            "CB_NATS_HOMES, so it runs over no NATS bus (RT-6.18). Tell your human.")
+            "registered from inside, and this session has no NATS side (no home, no login or no "
+            "CB_NATS_URL), so it runs over no NATS bus (RT-6.18). Tell your human.")
 
 
 # The cutover (plan B piece 14d, RT-6.18 step 15): corral's host hooks of an older release

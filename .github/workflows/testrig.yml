@@ -29,11 +29,12 @@ on:
     paths: ["testrig/**", "mcp/**", ".github/workflows/testrig.yml"]
   # The full runs of ADR-014 phase 4 (100 messages per fault, 50 hard stops) take
   # about 90 min, nearly all of it the 50 stops' wait for the bus's own timers: by
-  # hand and nightly, never on a PR. By hand the stops are the input `stops`: 5 for a
-  # release branch's consolidated run (about 20 min in all), 50 for a change to the
-  # crown or presence timers; the 50 that make ADR-014's 95th percentile a statistic
-  # run nightly on main (the owner's decision of 2026-12-12, thread
-  # n1:ai-agent-bus-dev:15154). coord-run fails only when no stop was taken over at
+  # hand and nightly, never on a PR. The stops are the input `stops`: 5 for `dev`'s run
+  # before a release (about 20 min in all), 50 for a change to the crown or presence
+  # timers and every night: the 50 that make ADR-014's 95th percentile a statistic
+  # (the owner's decision of 2026-12-12, thread n1:ai-agent-bus-dev:15154) run on `dev`,
+  # dispatched by nightly-dev.yml on main (ADR-039 point 5), so this workflow has no
+  # schedule of its own. coord-run fails only when no stop was taken over at
   # all, so read the take-overs in the step summary: every stop must have one.
   workflow_dispatch:
     inputs:
@@ -42,17 +43,14 @@ on:
         type: choice
         options: ["5", "50"]
         default: "5"
-  schedule:
-    - cron: "17 2 * * *"
 
 permissions:
   contents: read
 
 # A superseded push to a pull request branch stops its older run at once; a
 # push to a branch tip keeps its own group (run_id), so nothing queues behind
-# it. A manual dispatch of the small harness below is not affected either, and
-# neither is the nightly full run (the schedule dispatches it: a scheduled or
-# by-hand run shares nothing to cancel and is never cancelled).
+# it. The full run, which only a dispatch starts (by hand or by nightly-dev.yml),
+# shares nothing to cancel and is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
@@ -153,7 +151,7 @@ jobs:
   # holder's presence to go stale (about 90-150 s each), so 50 stops are long; it
   # runs nightly and on demand only.
   full-nats:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     defaults:
@@ -208,7 +206,7 @@ jobs:
         # `always()`: one failing nightly step does not skip the others' numbers
         if: always()
         env:
-          # a choice input, so only 5 or 50; the schedule has no inputs: 50
+          # a choice input, so only 5 or 50
           STOPS: ${{ inputs.stops || '50' }}
         run: |
           set -uo pipefail

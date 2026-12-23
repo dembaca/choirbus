@@ -175,12 +175,12 @@ func run(log *slog.Logger) error {
 		cid := func(ctx context.Context) (string, error) { return set.ChannelID(ctx, home) }
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
-		mr := &mirror.Mirror{Home: home, Prefix: cfg.Prefix, Log: log, Sink: client, Store: kv, Links: lk,
+		mr := withSettings(cfg, &mirror.Mirror{Home: home, Log: log, Sink: client, Store: kv, Links: lk,
 			People: client, Directory: accounts, Targets: client, Copies: copies,
 			PostLinks: postLinks,
 			// RT-6.42 step 14: a console answer noted in the ask's thread, naming
 			// the person by the login service's account records.
-			Owners: accounts, Usernames: client, Answers: kv, Notes: client}
+			Owners: accounts, Usernames: client, Answers: kv, Notes: client, Reports: reportsTo(nc, cfg.BusPrefix, botID)})
 		if bots != nil {
 			mr.Bots = bots
 		}
@@ -372,6 +372,13 @@ func run(log *slog.Logger) error {
 	return nil
 }
 
+// withSettings gives a home's mirror what it takes from the bridge's settings: the props prefix
+// and the console's address for the line of an ask that needs a signature (#1312).
+func withSettings(cfg config.Config, mr *mirror.Mirror) *mirror.Mirror {
+	mr.Prefix, mr.Console = cfg.Prefix, cfg.ConsoleURL
+	return mr
+}
+
 // agentBots is the agents' own bots (RT-6.44) when CB_BRIDGE_MM_ADMIN_TOKEN_FILE
 // is set, after the start checks; nil keeps the one bridge bot.
 // attestReaderOn says whether the bridge reads the login service's
@@ -508,6 +515,12 @@ func homeSet(cfg config.Config, client *mm.Client) *homes.Set {
 		return homes.Directory(byName).WithOpen(client.ChannelOpen)
 	}
 	return homes.Pinned(cfg.Homes, byName).WithOpen(client.ChannelOpen)
+}
+
+// reportsTo publishes the mirror's refusal reports under the bridge bot's id
+// (RT-6.47 step 13).
+func reportsTo(nc *nats.Conn, prefix, botID string) *mirror.Reports {
+	return &mirror.Reports{Publisher: inbound.Confirmed{NC: nc}, BusPrefix: prefix, BotID: botID}
 }
 
 // homeKeeper carries out the directory's homes in Mattermost: with the admin

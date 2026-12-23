@@ -19,6 +19,10 @@ const chatPeoplePrefix = "chatpeople."
 // MaxChatGaps bounds the people one report may name as not added.
 const MaxChatGaps = 200
 
+// MaxChatNotOfHome bounds the people one report may name as in the channel but not of the home
+// (#1429); with MaxChatGaps gaps beside them a request stays within its 32 KiB.
+const MaxChatNotOfHome = 100
+
 // The reasons a person is not in the home's Mattermost channel, as the bridge words them. Any
 // other word is dropped.
 const (
@@ -40,13 +44,29 @@ type ChatGap struct {
 	Why    string `json:"why"`
 }
 
+// ChatOther is a person in the home's channel who is not of the home (#1429): Anchor as the
+// bridge named them, Sub the identity holding that anchor ("" when the directory knows none).
+type ChatOther struct {
+	Anchor string `json:"anchor"`
+	Sub    string `json:"sub,omitempty"`
+}
+
 // ChatPeople is the bridge's last report on a home's channel: At when the login service took
 // it (Unix seconds), Added how many people the bridge added or found in it, Gaps who is not in.
+// NotOfHome are the people in the channel who are not of the home (at most MaxChatNotOfHome:
+// exactly that many means that many or more), Unbound how many accounts in it are bound to no
+// person (no bus identity, bots not counted), and MembersRead says the bridge read the channel's
+// members and compared them (ADR-043 point 10, RT-6.61 step 7):
+// without it NotOfHome says nothing, as in a report of a bridge of an older release. A login
+// service of an older release reads the key and ignores both.
 type ChatPeople struct {
-	Name  string    `json:"name"`
-	At    int64     `json:"at"`
-	Added int       `json:"added"`
-	Gaps  []ChatGap `json:"gaps"`
+	Name        string      `json:"name"`
+	At          int64       `json:"at"`
+	Added       int         `json:"added"`
+	Gaps        []ChatGap   `json:"gaps"`
+	NotOfHome   []ChatOther `json:"not_of_home,omitempty"`
+	Unbound     int         `json:"unbound,omitempty"`
+	MembersRead bool        `json:"members_read,omitempty"`
 }
 
 func (c *ChatPeople) ownKey(key string) bool { return c.Name != "" && chatPeoplePrefix+c.Name == key }
@@ -54,10 +74,15 @@ func (c *ChatPeople) ownKey(key string) bool { return c.Name != "" && chatPeople
 // ErrBadChatPeople: a report the login service does not take (too many gaps, a negative count).
 var ErrBadChatPeople = errors.New("directory: not a valid people report")
 
-// ChatReport is what the bridge reports: Added people are in the channel, Gaps are not.
+// ChatReport is what the bridge reports: Added people are in the channel, Gaps are not;
+// NotOfHome are anchors in the channel not of the home and Unbound the accounts in it bound to
+// no person, compared when MembersRead.
 type ChatReport struct {
-	Added int
-	Gaps  []ChatGap
+	Added       int
+	Gaps        []ChatGap
+	NotOfHome   []string
+	Unbound     int
+	MembersRead bool
 }
 
 // SetChatPeople records the bridge's report for a channel bound to mattermost: ErrNoChannel,
@@ -77,10 +102,17 @@ func (s *Store) SetChatPeople(ctx context.Context, name string, rep ChatReport, 
 	if err != nil {
 		return err
 	}
-	return s.writeChatPeople(ctx, ChatPeople{Name: name, At: now, Added: rep.Added, Gaps: resolved})
+	others, err := s.resolveOthers(ctx, rep.NotOfHome)
+	if err != nil {
+		return err
+	}
+	return s.writeChatPeople(ctx, ChatPeople{Name: name, At: now, Added: rep.Added, Gaps: resolved,
+		NotOfHome: others, Unbound: rep.Unbound, MembersRead: rep.MembersRead})
 }
 
-func (r ChatReport) inBounds() bool { return r.Added >= 0 && len(r.Gaps) <= MaxChatGaps }
+func (r ChatReport) inBounds() bool {
+	return r.Added >= 0 && r.Unbound >= 0 && len(r.Gaps) <= MaxChatGaps && len(r.NotOfHome) <= MaxChatNotOfHome
+}
 
 // writeChatPeople stores the report unless it equals the one held but for its time.
 func (s *Store) writeChatPeople(ctx context.Context, out ChatPeople) error {
@@ -96,7 +128,8 @@ func (s *Store) writeChatPeople(ctx context.Context, out ChatPeople) error {
 }
 
 func (c ChatPeople) sameAs(o ChatPeople) bool {
-	return c.Added == o.Added && slices.Equal(c.Gaps, o.Gaps)
+	return c.Added == o.Added && c.MembersRead == o.MembersRead && c.Unbound == o.Unbound &&
+		slices.Equal(c.Gaps, o.Gaps) && slices.Equal(c.NotOfHome, o.NotOfHome)
 }
 
 // requireMattermostHome: the channel exists, is bound to mattermost and is not retired.
@@ -131,6 +164,23 @@ func (s *Store) resolveGaps(ctx context.Context, gaps []ChatGap) ([]ChatGap, err
 			return nil, err
 		}
 		out = append(out, ChatGap{Anchor: g.Anchor, Sub: sub, Why: g.Why})
+	}
+	return out, nil
+}
+
+// resolveOthers keeps the anchors of the form the directory holds, each once, and names the
+// `sub` that holds each; nil when there are none.
+func (s *Store) resolveOthers(ctx context.Context, anchors []string) ([]ChatOther, error) {
+	var out []ChatOther
+	for _, a := range anchors {
+		if !anchorRE.MatchString(a) || slices.ContainsFunc(out, func(o ChatOther) bool { return o.Anchor == a }) {
+			continue
+		}
+		sub, err := s.subOfAnchor(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ChatOther{Anchor: a, Sub: sub})
 	}
 	return out, nil
 }

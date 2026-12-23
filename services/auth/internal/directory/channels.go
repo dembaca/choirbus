@@ -36,6 +36,18 @@ func (c Channels) MembershipsFor(ctx context.Context, username, sub string, chan
 	return c.Store.Memberships(ctx, sub, channels)
 }
 
+// MembershipsOf answers for who as the token presents them, its group claim included (ADR-043
+// point 5, RT-6.61). An error is an unknown answer, never a "no".
+func (c Channels) MembershipsOf(ctx context.Context, who Who, channels []string) (map[string]bool, error) {
+	if _, err := c.Store.Imported(ctx); err != nil {
+		return nil, err
+	}
+	if who.Sub == "" {
+		return nil, ErrNoSub
+	}
+	return c.Store.MembershipsOf(ctx, who, channels)
+}
+
 // ClosedHomes are the halted or retired channels among those asked that the
 // identity would read (RT-6.50 step 8).
 func (c Channels) ClosedHomes(ctx context.Context, sub string, channels []string) ([]ClosedHome, error) {

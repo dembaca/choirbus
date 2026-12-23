@@ -244,6 +244,9 @@ services:
       # to mattermost, which the import does for each one, from the login service's home
       # records, and the login service makes each one's bridge_<home> consumer.
       CB_BRIDGE_LISTEN_ADDR: ":8095"
+      # The console's address: the bus line's link and the one of an ask that needs a
+      # signature (smoke row 19).
+      CB_BRIDGE_CONSOLE_URL: "http://localhost:${DEV_PORT_CONSOLE:-8747}"
       # The signed records (ask mode, mandate, debug from the console's settings,
       # ADR-029; the crown) on the listen address above, with this key.
       CB_BRIDGE_SIGNING_KEY_FILE: /run/secrets/bridge-signing.key

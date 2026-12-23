@@ -180,7 +180,7 @@ OTHER = frozenset({
     "CB_AGENT_ALIAS",  # #413: the endpoint file's readable name, written under both names
     "CB_AGENT_PROJECT",  # #413 (ADR-018): the hello's project word, the human's way out
     "CB_NATS_EXTERNAL_URL",  # #1280: only served by a console, never read from the environment
-    "CB_TIE", "CB_WORKSPACE_KEY", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
+    "CB_TIE", "CB_WORKSPACE_KEY", "CB_INSTALL", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
     "CB_AUTO_FILE", "CB_AUTO_LOG", "CB_CREDS_FROM_FD", "CB_CROWN", "CB_CROWN_UNTIL",
     "CB_HOLD_FILE",
     "CB_IDLE_ASK_SEC",  # #869 (0.119.0): at most one IDLE request per session in this many seconds
@@ -314,9 +314,9 @@ HOOK_WRITTEN = frozenset({
 # token file descriptor went with ADR-032 (0.118.0), and nothing reads either name.
 # CB_MM_CHANNEL_ID and CB_MM_PROJECT_CHANNEL_ID joined them in 0.131.0 (#1130): the host knows
 # its home, the lobby and the guests by name and the login service's channel record, never by a
-# Mattermost id.
+# Mattermost id. CB_NATS_HOMES joined them in 0.132.0 (#1326): every channel runs over NATS.
 UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD",
-                    "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID"})
+                    "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID", "CB_NATS_HOMES"})
 
 
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:

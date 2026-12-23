@@ -186,6 +186,8 @@ type Handler struct {
 	Positions Positions
 	Homes     *homes.Set
 	CopyWait  time.Duration
+	// BriefWait overrides copyBriefWait in tests.
+	BriefWait time.Duration
 
 	mu    sync.Mutex
 	open  map[string]*transfer // the open uploads, by agent
@@ -193,6 +195,8 @@ type Handler struct {
 	// the copy ops waiting (copy.go), by agent and in all
 	waiting    map[string]int
 	waitingAll int
+	// the brief copy ops waiting, counted apart
+	briefWaiting int
 }
 
 // requestDeadline is the checks' and the kept parts' own short deadline.
@@ -735,7 +739,8 @@ type payload struct {
 	Last    bool   `json:"last"`
 	Data    string `json:"data"`
 	ID      string `json:"id"`
-	Seq     int64  `json:"seq"` // copy: the agent's post on the BUS stream
+	Seq     int64  `json:"seq"`   // copy: the agent's post on the BUS stream
+	Brief   bool   `json:"brief"` // copy: a post without files, so wait briefly (#1304)
 	// Document asks a get for the bytes of a PDF or an Office file (documents.go);
 	// without it such a file answers its metadata alone, as before 0.132.0.
 	Document bool `json:"document"`
@@ -776,6 +781,9 @@ func (p payload) check(size int) error {
 	}
 	if p.Op != "copy" && p.Seq != 0 {
 		return errors.New("a sequence goes with the copy op only")
+	}
+	if p.Op != "copy" && p.Brief {
+		return errors.New("brief goes with the copy op only")
 	}
 	if p.Op != "get" && p.Document {
 		return errors.New("a document goes with the get op only")

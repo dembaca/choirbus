@@ -36,6 +36,7 @@ import base64
 import hashlib
 import logging
 import re
+import time
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
 from . import files
@@ -132,6 +133,74 @@ NOT_KEPT = "the copy's result is no longer kept"
 NOT_KEPT_NOTE = "the bridge handled the post; what became of it and its files is no longer known: do not post again"
 
 
+# A reply without files asks only whether it was written (#1304): the bridge waits 3 s for a
+# brief copy op, the request a little longer.
+MIRROR_SEC = 4.0
+# A ``pending`` answered within AT_ONCE_SEC is the bridge's waits being taken (another reply's
+# or agent's), not a result still to come: ask again after MIRROR_RETRY_SEC, inside MIRROR_SEC.
+AT_ONCE_SEC = 1.0
+MIRROR_RETRY_SEC = 0.6
+NO_REASON = "the bridge wrote no post for it and gave no reason"
+MIRROR_NOTE = ("the reply is on the bus but the bridge did not write it to Mattermost, so people "
+               "there do not see it: do not post it again")
+
+
+def unwritten(answer: Any) -> str:
+    """Why the ``copy`` answer says the post was not written to Mattermost: its ``why``, or
+    ``NO_REASON`` for a final answer with an empty ``post_id`` (an older bridge names none); ""
+    when it was written or nothing final is said."""
+    if not isinstance(answer, Mapping) or answer.get("pending") is True:
+        return ""
+    why = answer.get("why")
+    if isinstance(why, str) and why:
+        return why[:200]
+    return NO_REASON if answer.get("post_id") == "" else ""
+
+
+def says_unwritten(result: Mapping[str, Any]) -> bool:
+    """Whether a tool result's `copy` keys tell the agent its post is not in Mattermost."""
+    return "mirror_refused" in result or result.get("mm_post_id") == ""
+
+
+def _unwritten_note(answer: Any) -> dict[str, str]:
+    why = unwritten(answer)
+    return {"mirror_refused": why, "mirror_note": MIRROR_NOTE} if why else {}
+
+
+def _refused_files(raw: Any, ids: list[str], attached: list[str]) -> list[dict[str, str]]:
+    """The ids the ``copy`` answer refused, with the bridge's reason; an id it names neither
+    attached nor refused is refused here, never dropped unsaid."""
+    want = set(ids)
+    refused: list[dict[str, str]] = []
+    for r in raw if isinstance(raw, list) else []:
+        if isinstance(r, Mapping) and str(r.get("id") or "") in want and str(r["id"]) not in attached:
+            refused.append({"id": str(r["id"]), "why": str(r.get("why") or "refused by the bridge")[:200]})
+    named = set(attached) | {r["id"] for r in refused}
+    return refused + [{"id": i, "why": "the bridge's answer does not name it"} for i in ids if i not in named]
+
+
+async def _copy_answer(bus: NatsBus, channel: str, seq: int) -> Mapping[str, Any]:
+    answer = await request(bus, "file", {"op": "copy", "channel": channel, "seq": seq},
+                           timeout=COPY_SEC)
+    if not isinstance(answer, Mapping):
+        raise RequestError("the bridge's copy answer is not an object")
+    return answer
+
+
+def _files_result(answer: Mapping[str, Any], ids: list[str]) -> dict[str, Any]:
+    """The tool result's keys for a ``copy`` answer about the files ``ids``."""
+    if answer.get("pending") is True:
+        return {"copy_pending": True, "copy_note": PENDING_NOTE}
+    want = set(ids)
+    attached = [str(i) for i in answer.get("attached") or [] if str(i) in want] \
+        if isinstance(answer.get("attached"), list) else []
+    refused = _refused_files(answer.get("refused"), ids, attached)
+    out: dict[str, Any] = {"mm_post_id": str(answer.get("post_id") or ""), "files_attached": attached}
+    if refused:
+        out["files_refused"] = refused
+    return out
+
+
 async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str, Any]:
     """Ask the bridge what became of the files of the agent's own post `seq` in `channel` (the
     ``copy`` op, RT-6.33 step 5). The bridge's mirror posts its copy with the agent's own bot,
@@ -141,26 +210,44 @@ async def copy(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str
     ``attached`` ids, the ``refused`` ones with the bridge's reason (every id the answer does
     not name is refused here, never dropped unsaid), or ``copy_pending`` with
     ``PENDING_NOTE``. Raises ``RequestError`` when the bridge is away or answers an error."""
-    answer = await request(bus, "file", {"op": "copy", "channel": channel, "seq": seq},
-                           timeout=COPY_SEC)
-    if not isinstance(answer, Mapping):
-        raise RequestError("the bridge's copy answer is not an object")
-    if answer.get("pending") is True:
-        return {"copy_pending": True, "copy_note": PENDING_NOTE}
-    want = set(ids)
-    attached = [str(i) for i in answer.get("attached") or [] if str(i) in want] \
-        if isinstance(answer.get("attached"), list) else []
-    refused: list[dict[str, str]] = []
-    raw = answer.get("refused")
-    for r in raw if isinstance(raw, list) else []:
-        if isinstance(r, Mapping) and str(r.get("id") or "") in want and str(r["id"]) not in attached:
-            refused.append({"id": str(r["id"]), "why": str(r.get("why") or "refused by the bridge")[:200]})
-    named = set(attached) | {r["id"] for r in refused}
-    refused += [{"id": i, "why": "the bridge's answer does not name it"} for i in ids if i not in named]
-    out: dict[str, Any] = {"mm_post_id": str(answer.get("post_id") or ""), "files_attached": attached}
-    if refused:
-        out["files_refused"] = refused
-    return out
+    return _files_result(await _copy_answer(bus, channel, seq), ids)
+
+
+async def copy_reply(bus: NatsBus, channel: str, seq: int, ids: list[str]) -> dict[str, Any]:
+    """``copy`` for a reply naming a Mattermost post: one the bridge did not write also carries
+    ``mirror_refused`` and ``mirror_note`` (#1304, ``unwritten``)."""
+    answer = await _copy_answer(bus, channel, seq)
+    return _files_result(answer, ids) | _unwritten_note(answer)
+
+
+def _asked_too_soon(answer: Any, asked: float, deadline: float) -> bool:
+    """Whether ``answer`` is a ``pending`` given at once, with time left to ask again."""
+    now = time.monotonic()
+    return (isinstance(answer, Mapping) and answer.get("pending") is True
+            and now - asked < AT_ONCE_SEC and deadline - now > MIRROR_RETRY_SEC)
+
+
+async def mirror_refusal(bus: NatsBus, channel: str, seq: int) -> dict[str, str]:
+    """What to show beside the agent's own reply `seq` in `channel`, a reply without files
+    naming a Mattermost post: ``mirror_refused`` and ``mirror_note`` when the bridge did not
+    write it (#1304, ``unwritten``); empty for a written reply or an answer still pending.
+    Asks with ``brief``; a bridge before it refuses the unknown key and is asked without. A
+    ``pending`` answered at once is asked again (``AT_ONCE_SEC``). Raises ``RequestError`` when the bridge is away or answers an error (also ``NOT_KEPT``:
+    the outcome is unknown)."""
+    payload: dict[str, Any] = {"op": "copy", "channel": channel, "seq": seq, "brief": True}
+    deadline = time.monotonic() + MIRROR_SEC
+    while True:
+        asked = time.monotonic()
+        try:
+            answer = await request(bus, "file", dict(payload), timeout=deadline - asked)
+        except RequestError as exc:
+            if "brief" not in payload or 'unknown field "brief"' not in str(exc):
+                raise
+            del payload["brief"]
+            continue
+        if not _asked_too_soon(answer, asked, deadline):
+            return _unwritten_note(answer)
+        await asyncio.sleep(MIRROR_RETRY_SEC)
 
 
 def _part_data(part: Any) -> bytes:

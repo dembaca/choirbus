@@ -957,10 +957,9 @@ async def test_the_last_post_fallback_skips_the_context_line(api):
 async def test_the_terminal_login_line_is_one_per_login(api, monkeypatch):
     """#198: the approval waiting right now goes to the harness's TUI through the hook
     API — link and code only, an empty object when nothing waits, and once per login."""
-    from choirbus import hostsettings
     from choirbus import login as login_mod
 
-    monkeypatch.setattr(hostsettings, "notices", lambda: [])  # RT-6.51's start notes aside
+    monkeypatch.setattr(hookapi, "start_notes", lambda: [])  # the start notes aside, also one an earlier test left
     _, h = await api(FakeClient())
     assert (await h.get("/v1/login")).json() == {}  # no login: nothing waits, not a 503
 
@@ -985,11 +984,8 @@ async def test_the_terminal_login_line_is_one_per_login(api, monkeypatch):
         def pending(self):
             return None if self.is_shown else self.waits
 
-        def other_waiting(self):  # #1260: no other session's approval here
-            return 0
-
-        def browser_opened(self):
-            return None
+        def notice(self):  # #1310: no other session's approval here
+            return ""
 
         def pending_line(self):
             return None if self.is_shown else (self.waits.verification_uri,
@@ -1016,11 +1012,8 @@ async def test_a_turn_end_without_a_bus_session_still_carries_the_login_line(api
     from choirbus import login as login_mod
 
     class Running:
-        def other_waiting(self):  # #1260: no other session's approval here
-            return 0
-
-        def browser_opened(self):
-            return None
+        def notice(self):  # #1310: no other session's approval here
+            return ""
 
         def pending_line(self):
             return ("https://kc.example/device?user_code=ABCD-EFGH", "ABCD-EFGH", 600)
@@ -1047,11 +1040,8 @@ async def test_the_turn_end_carries_the_waiting_login_line(api, monkeypatch):
     class Running:
         shown_once = False
 
-        def other_waiting(self):  # #1260: no other session's approval here
-            return 0
-
-        def browser_opened(self):
-            return None
+        def notice(self):  # #1310: no other session's approval here
+            return ""
 
         def pending_line(self):
             return None if self.shown_once else ("https://kc.example/device?user_code=ABCD-EFGH",
