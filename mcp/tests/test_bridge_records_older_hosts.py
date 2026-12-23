@@ -139,7 +139,9 @@ PROVEN = {
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # #1379 (0.132.0): signedobj gained the kind `chat-approvals`, its levels and one table of the kinds' own
         # rules, pinning its proofs, which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "e974f9f42f010acede56a140c0871617e21c48bd0f67704a411fdaa463fee4c8",
+        # #1379 (0.132.0): NatsBus hands a `chat-approvals` to approvallevel, names the attested home to it and
+        # asks it at the heartbeat, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "56270cf40d809401b613a8762482ab663c9b5247c49e106fbd7e3e6997ed4c90",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
