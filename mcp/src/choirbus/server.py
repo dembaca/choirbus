@@ -41,7 +41,7 @@ from .compose import BusClient
 from .homes import guest_ids
 from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
 from .model import Answer, Mark, Post, Refused
-from .nats_port import NatsPortError
+from .nats_port import NatsPort, NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
 from . import jointool, sandbox, secret_scan
@@ -1685,13 +1685,22 @@ def _alone(client: BusClient) -> str:
     return port.alone() if port is not None else ""
 
 
+def _port_without_home(client: BusClient) -> NatsPort | None:
+    """The session's port while its home is away, or while it is off the bus for want of any channel
+    (RT-6.10 step 8), else None."""
+    port = compose.nats_port_of(client)
+    if port is None:
+        return None
+    return port if port.home_away() or port.alone() else None
+
+
 def _lobby_note(client: BusClient) -> dict[str, str]:
     """bus_info's `lobby_note` without a configured lobby (#1326), nothing with one. While the home is
     away (RT-6.10 step 8) it names the channels there are, and who may set a lobby."""
     if client.channel_name:
         return {}
-    bad, port = compose.lobby_problem(), compose.nats_port_of(client)
-    if port is None or not (port.home_away() or port.alone()):
+    bad, port = compose.lobby_problem(), _port_without_home(client)
+    if port is None:
         return {"lobby_note": bad or NO_LOBBY_NOTE}
     guests = ", ".join(f"~{ch}" for ch in port.others())
     has = f"runs in its guest channels alone ({guests})" if guests else "has no channel at all"
@@ -1890,8 +1899,7 @@ def _status_conn(client: BusClient) -> tuple[str, str | None]:
         return "off", "left"  # RT-6.59: the session left with /choirbus:leave
     if _on_the_bus(client):
         return "online", None
-    port = compose.nats_port_of(client)
-    if port is not None and port.home_away() and port.alone():
+    if _alone(client) and lease.home_away():
         return "off", "home"
     state = login_info()["state"]
     if state in ("error", "cooling"):
