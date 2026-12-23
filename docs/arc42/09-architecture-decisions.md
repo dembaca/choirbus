@@ -3165,9 +3165,9 @@ anchors stay and have to be named, not denied.
      floor's "merge" is the action `merge`, "install" is `install`). The
      object and scope stay the agent's.
    - **Within `effect`, a declared `write` or `run` gives way** to another
-     action the ask names (since 0.132.0, #1379): in 144 real asks for another
-     action, 110 would have kept a declared `write`, so a person would have
-     signed a write for a merge. A specific declared action stays (RT-6.11
+     action the ask names (since 0.132.0, #1379): of 242 real asks for another
+     action, 223 would have kept a declared `write`, so a person would have
+     signed a write for a merge; with the rule 1 does. A specific declared action stays (RT-6.11
      step 9).
    - **A permission prompt is classed by its tool and input.** A prompt for a
      tool the owner listed at the host as a write outside (a comment in an
