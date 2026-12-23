@@ -12,7 +12,8 @@ The prompt goes by DM to the responsible human, and Mattermost keeps every post
 (retention, search, admin access, backups). So the preview carries what a
 decision needs and no file content: a Bash command in full, for any other tool
 paths and short values, file content and long text only as their size. Claude
-Code masks well-known secrets before it sends the preview.
+Code from 2.1.234 on puts `[REDACTED]` for a provider token it recognizes; a secret
+without a known prefix or with whitespace in it (a private key block) arrives as it is.
 A verdict counts only from a trusted human (server-verified author, RT-6.8):
 `yes <id>` / `no <id>`, or 👍/👎 on the prompt post. On a host that pins keys only the
 no counts there, a yes needs the terminal (ADR-022, step 10).
