@@ -1167,10 +1167,10 @@ func TestAFreshHostReadsPresenceAgainARenewalDoesNot(t *testing.T) {
 	})
 }
 
-// The home's goal record comes back the same way (RT-6.46 step 4): a renewal of
-// a running session keeps the goals consumer's position, a new session of the
-// same name recreates it and reads the record it carries over.
-func TestAFreshHostReadsTheGoalRecordAgainARenewalDoesNot(t *testing.T) {
+// The home's goal record comes back at every login (RT-6.46 step 4, #1361): a renewal
+// of a running session makes the goals consumer anew and replays the current record (a
+// record lost to a dead old connection comes so), a new session of the same name too.
+func TestTheGoalRecordIsReadAgainAtEveryLogin1361(t *testing.T) {
 	c := newConsumerLab(t, nil)
 	host := newHost()
 	a, err := c.login("alice", host, Hello{Home: "home"})
@@ -1191,12 +1191,13 @@ func TestAFreshHostReadsTheGoalRecordAgainARenewalDoesNot(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := c.info("GOALS", a.name+"_goals")
-	if after == nil || !after.Created.Equal(before.Created) || after.Delivered.Stream != before.Delivered.Stream {
-		t.Fatalf("a renewal moved the goals consumer: %+v -> %+v", before, after)
+	if after == nil || !after.Created.After(before.Created) {
+		t.Fatalf("a renewal kept the goals consumer: %+v -> %+v", before, after)
 	}
-	if got := take(in, 300*time.Millisecond); len(got) != 0 {
-		t.Fatalf("a renewal replayed %d records", len(got))
+	if got := take(in, 300*time.Millisecond); len(got) != 1 || got[0].Subject != "goals.home.v1" {
+		t.Fatalf("a renewal replayed %d records, want the current one", len(got))
 	}
+	before = after
 	if _, err := c.login("alice", host, Hello{Home: "home", Since: map[string]uint64{"@presence": 1}}); err != nil {
 		t.Fatal(err)
 	}
