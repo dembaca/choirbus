@@ -480,8 +480,9 @@ def from_memory(owner: str, rec: Record | None, now: int) -> tuple[trust.State |
     shows. None (names, as before) while there is neither an entry nor a record for this `owner`:
     they have registered no key. Other owners' entries do not change that (`elsewhere` counts them),
     so `owner` must have been checked against the host's own login first (`_owner_unsure`, #1397). A
-    record without a key and no entry is a person who removed every key: nothing counts. The memory is written when a record is taken in; each installation keeps its own
-    (#1330), and the one shared before 0.131.0 is only read (`_legacy`)."""
+    record without a key and no entry is a person who removed every key: nothing counts. The
+    memory is written when a record is taken in; each installation keeps its own (#1330), and the one
+    shared before 0.131.0 is only read (`_legacy`)."""
     info: dict[str, Any] = {"source": "memory"}
     name = memory_name()
     if not name:

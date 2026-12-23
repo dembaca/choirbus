@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import threading
 import time
 from typing import Any
 
@@ -36,6 +37,7 @@ from choirbus import (
     requests,
     server,
     session_file,
+    stats,
     trust,
 )
 from choirbus.nats_port import NatsPort, NatsPortError
@@ -120,6 +122,22 @@ async def test_on_the_prompt_goes_to_the_bridge_and_mattermost_is_not_called(wor
     assert pending is not None and pending.post_id == PROMPT and pending.to == "dembaca"
     assert world.inner.mm_calls == []
     assert ("dm posted", "abcde", "over the bridge") in world.notes
+
+
+async def test_a_path_on_a_dead_mount_delays_the_prompt_by_the_deadline_alone(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 2: the look at the path hangs; the DM goes out, every value but the path as its size."""
+    release = threading.Event()
+    monkeypatch.setattr(permission, "_checks", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(permission, "_resolved", lambda path: str(release.wait(30)))
+    monkeypatch.setattr(permission, "CHECK_SEC", 0.1)
+    try:
+        await asyncio.wait_for(server._permission_request(REQUEST | {
+            "tool_name": "mcp__fs__write", "input_preview": '{"path": "/mnt/dead/a", "mode": "add"}'}), 5)
+    finally:
+        release.set()
+    (req,) = world.ops("prompt")
+    assert '{"path": "/mnt/dead/a", "mode": "‹3 chars›"}' in req["text"]
 
 
 async def test_on_without_the_bridges_signal_for_piece_10_the_prompt_stays_in_the_terminal(
@@ -356,6 +374,21 @@ async def test_a_pin_that_goes_while_the_prompt_is_on_its_way_still_counts_for_i
     assert _verdicts(world) == []
 
 
+async def test_the_pin_is_read_after_the_look_at_the_file_system(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1397, #1393: the credential check may take a second; a host that pins meanwhile invites no yes."""
+    state = [trust.UNPINNED]
+    monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: state[0])
+
+    async def pins(params: Any) -> bool:
+        state[0] = trust.State(True, (trust.Pin("dembaca", "", (), 4_000_000_000, 1),))
+        return False
+
+    monkeypatch.setattr(permission, "credential_prompt", pins)
+    await _prompted(world)
+    assert world.ops("prompt")[0]["text"] == permission.prompt(REQUEST, pinned=True)
+
+
 # --- the verdict --------------------------------------------------------------------------------
 
 async def test_on_a_yes_from_the_responsible_human_is_the_verdict(world: World) -> None:
@@ -527,6 +560,7 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
             {"v": 1, "request": body["request"], "kind": body["kind"], "part": 1, "last": True,
              "result": result}).encode())
     sub = await rig.admin.subscribe(f"req.permission.{name}", cb=bridge)
+    await rig.admin.flush()  # the server holds it before another connection sends
     await _record(rig, "alice", {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(rig.logins["alice"], owner="alice")
     try:
@@ -592,6 +626,7 @@ def real_log(world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Wo
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     session_file.state_dir().mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(permission, "note", _REAL_NOTE)
+    monkeypatch.setattr(stats, "_uid", ME)  # the log's key (identity.settle sets it)
     return world
 
 
