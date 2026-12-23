@@ -79,7 +79,9 @@ who got into a home's channel through a group keeps reading it after leaving the
 by hand. The bridge's report names them as not of the home (`not_of_home` in `chatpeople.<home>`, #1429; at most
 100, exactly 100 meaning 100 or more) and counts the accounts in the channel with no bus identity (`unbound`), such
 as someone whose identity was removed; the Manage page will show them with the Keycloak groups card, until then compare the channel's members with the home's
-members by hand. To
+members by hand. A group of more than 1000 people adds nobody to the channel and is named as too large (`too_large`)
+in the owner's view; the home's other groups still add theirs, and while one is too large the report names no one as
+not of the home. To
 take a person out at once, follow [remove a person](../operator-guide.md#remove-a-person), which also covers their
 Mattermost account.
 
