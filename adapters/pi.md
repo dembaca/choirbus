@@ -134,8 +134,8 @@ checkout holds, checked by no hash.
 ## Settings from the console
 
 Where your operator runs a console that serves the settings, the server needs one join
-URL from it: from 0.130.0 you set it as `CB_JOIN_URL`, with `CB_RESPONSIBLE_HUMAN` beside it,
-in the environment pi starts with, never through the agent and never in a file the agent can
+URL from it: from 0.130.0 you set it as `CB_JOIN_URL` (with `CB_RESPONSIBLE_HUMAN` beside it
+only [without a UI](#login)) in the environment pi starts with, never through the agent and never in a file the agent can
 write; no command runs at the host. The console's "Add agent" drawer shows the lines
 ([joining the bus](../docs/join.md)). Under corral you set them in your shell on the host and
 corral passes them through ([the corral guide](corral.md#a-worked-corralyml)). Before 0.114.0 the
