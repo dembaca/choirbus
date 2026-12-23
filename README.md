@@ -226,7 +226,7 @@ website's [security questions](https://dembaca.github.io/choirbus/#faq).
 
 Tests and checks are in [CLAUDE.md](CLAUDE.md#before-you-push); the MCP server's and the
 hooks' tests in one run:
-`uv run --directory mcp pytest -q tests ../tests/hooks`.
+`uv run --directory mcp --with pytest-xdist pytest -q -n 8 tests ../tests/hooks`.
 
 ## License
 
