@@ -174,6 +174,29 @@ def test_the_second_server_takes_over_when_the_first_ends(world, monkeypatch):
     assert found(env)[0] and found(env, CB_JOIN_URL=B + "/join")[0]
 
 
+@pytest.mark.parametrize("silent", [1, 2])
+def test_a_live_server_that_misses_a_look_or_two_keeps_its_file(world, monkeypatch, silent):
+    """A busy server is not a dead one: CLASH_MISSES unanswered looks, not one, take its file."""
+    monkeypatch.setattr(hookapi, "CLASH_RECHECK_SEC", 0.05)
+    serve, _, loop, state = world
+    a = serve(A)
+    serve(B)
+    runs, looks = hookapi._runs, []
+
+    def busy(path, data, key):
+        looks.append(key)
+        return len(looks) > silent and runs(path, data, key)
+
+    monkeypatch.setattr(hookapi, "_runs", busy)
+    for _ in range(100):
+        if len(looks) >= silent + 3:
+            break
+        loop.run(asyncio.sleep(0.05))
+    assert len(looks) >= silent + 3
+    assert f"CB_BUS_KEY={a.key}" in next(state.glob("endpoint-*.env")).read_text()
+    assert list(state.glob("*.clash"))
+
+
 def test_a_session_with_an_id_is_unaffected(world, monkeypatch):
     serve, env, _, state = world
     monkeypatch.setattr(hookapi, "_answers", lambda endpoint, key: True)  # no bus here: 503

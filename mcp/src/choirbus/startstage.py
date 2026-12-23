@@ -16,7 +16,7 @@ exactly stage, why, step, at, count, key (a hash of the inputs, never a value) a
 One file holds the entries of every installation that started here (#1335): `of` is the
 console's address (scheme, host, port), else a hash of the login's issuer and client. A
 process reads, counts, clears and resets its own entries only; an entry without `of`
-(written before 0.131.0) counts as its own until it expires.
+(written before 0.132.0) counts as its own until it expires.
 """
 
 from __future__ import annotations
