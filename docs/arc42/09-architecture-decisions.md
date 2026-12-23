@@ -5050,78 +5050,91 @@ this block says what the code does today against point 2's "On a pinned host onl
 Status: the owner decided on 2026-12-23 that there is a setting per home with a default for all homes, on the console's Manage
 page, for 0.132.0 (thread n1:ai-agent-bus-dev:33626), and that it has four levels, "Off" among them (ask n1:ai-agent-bus-dev:33834).
 The rest is proposed; the owner accepts the finished text before anything is built. It stands here as one more record set by a
-person's key (point 2) and loosens ADR-021 point 4 and ADR-022 point 5.
+person's key (point 2 of this decision) and loosens ADR-021 point 4 and ADR-022 point 5.
 
-1. **Four levels,** the strictest first. The record carries fixed values, so a label on the page can change without a new record:
+*Why.* An agent asks its owner before it merges, deploys or changes something on a machine. Where the owner's keys are pinned,
+each yes to such an ask needs a signature with a passkey. That is much for a comment on an issue, so the owner can choose, per
+home, which approvals count without one.
 
-   | Label | Value | What needs a signature |
-   |-------|-------|------------------------|
-   | All (the start, and what every doubt falls back to) | `all` | every `effect` and `host` approval, as today |
-   | All but routine (working title) | `most` | all but the two acts of point 4 |
-   | Host only (working title) | `host` | what touches the host or may touch it (point 5): merges, releases and deployments do not |
-   | Off | `none` | nothing of the owner's: their yes to an ask of `effect` or `host` counts as on a host that pins no keys |
+| Level | Needs a signature | Is enough without one |
+|-------|-------------------|-----------------------|
+| **All** (the default) | every approval of an action, as today | nothing |
+| **All but routine** | everything else | an issue, a comment on one, a CI run |
+| **Host only** | whatever touches a machine or may touch it, every deletion, every other command, every other write to the outside | also a merge, tag, release, publication, deployment, push or purchase |
+| **Off** | no approval of the owner's | every approval of the owner's |
 
+*What the page does not say, and what holds:*
+
+- **Every change needs the passkey,** at "Off" too. A chat account or a console login alone never loosens anything.
+- **One signature covers the default and all homes** and replaces the one before.
+- **It ends by itself:** the page signs for 30 days, a host accepts at most 90. After that "All" holds again, as it does
+  whenever the setting is missing, unreadable or in doubt.
+- **It holds for the person's own agents only,** in the home they belong to, also when that home is another person's. In a
+  guest channel every approval is signed, at every level.
+- **At "Off" the login to Mattermost or to the console is enough.** So whoever controls the Mattermost server can approve in
+  the owner's name, and nothing shows it afterwards. Points 8 and 9 say more.
+
+*In detail:*
+
+1. **The levels in the record** are fixed values, so a name on the page can change without a new record: `all`, `most` ("All
+   but routine"), `host` ("Host only"), `none` ("Off"). "An approval" is a yes to an ask of class `effect` or `host` (ADR-021);
+   a question needs no signature today either.
 2. **One small record per person,** kind `chat-approvals`: `default`, one value; `homes`, up to 16 homes with a value of their
-   own; `until` (30 days offered, at most 90) and `iat`, its running number. No record, one that ran out or cannot be read, a value
-   the host does not know: `all`. Form, carrier and fresh passkey gesture are the follow record's (RT-6.54), but only a key that
-   counts for **approvals** signs it: one the login service merely lists counts for following (RT-6.55 step 7). So nobody turns the
-   protection off with a chat account or a console login alone, at no level. *Not a standing rule with one more proof level:* rules
-   add up and approve with nobody asked, so a host that misread the level would approve alone.
+   own; `until`; `iat`, its running number. No record, one that ran out or cannot be read, a value the host does not know: `all`.
+   Form, carrier and fresh passkey gesture are the follow record's (RT-6.54), but only a key that counts for **approvals** signs
+   it: one the login service merely lists counts for following (RT-6.55 step 7). *Not a standing rule with one more proof level:*
+   rules add up and approve with nobody asked, so a host that misread the level would approve alone.
    **An older record never comes back.** The host keeps the highest number and that record's digest in its login store, per
-   installation and owner. The newest record the carrier delivers counts only if it is that one. **No entry** (a new host, a
-   lost file): the host writes one with the present time, so the person saves once more; the page asks for it
-   (point 11). **Unreadable or locked:** `all`.
-   **To withdraw,** the person saves `all`, a newer record. It counts on arrival; after a start or a lost connection nothing is
+   installation and owner; the newest record the carrier delivers counts only if it is that one. **No entry** (a new host, a lost
+   file): the host writes one with the present time, so it stays at `all` until the person signs once more. **Unreadable or
+   locked:** `all`.
+   **To withdraw,** the person signs `all`, a newer record. It counts on arrival; after a start or a lost connection nothing is
    relaxed until the carrier was read to its end. Held back, it is bounded by `until`.
 3. **The home is the one the login service attests for the session;** the ask must stand in it, and its words never name it.
-   The signer must be the host's pinned owner, so in a shared home each person sets it for their own agents only. **In a guest
-   channel always sign, at every level:** its bridge would vouch for the yes, and the setting is about the agents' home. An agent
-   that can write its project's settings can move to a looser home of its person at its next start, and is then under that
-   home's level, "Off" included.
-4. **`most` ("All but routine"): a closed list of action and object together,** the object matched as a whole, `scope` empty:
+   The signer must be the host's pinned owner. In a guest channel the other home's bridge would vouch for the yes, hence the
+   signature there. An agent that can write its project's settings can move to a looser home of its person at its next start,
+   and is then under that home's level, "Off" included.
+4. **"All but routine" is a closed list of action and object together,** the object matched as a whole, `scope` empty:
 
    | Act | `action` | `object`, exactly one of |
    |-----|----------|--------------------------|
    | File or comment on an issue | `write` | `new issue in <repo>`; `comment on issue <repo>#<number>` |
    | Start a CI run | `run` | `CI run <workflow> in <repo> at <branch or commit>` |
 
-   Both go together: the owner found single ticks for so few acts of no use. These forms are all that is new to declare: no new
-   field, and an older reader shows them as text. **Anything beside them is signed:** another form, a second object, a `host`
-   word, another action found in the texts the server reads (RT-6.25 step 1), also by a word that only holds its name ("run the
-   deploy script"), a class or action the server set over the declared one. **That no word was found proves nothing:** an agent can
-   call a merge a comment. The yes then approves the comment only, as the host's line says; the bus stops no merge. The person
-   reading the text, the 24 h and what the agent's sandbox and tokens allow limit the damage.
-   **No merge at this level,** into `dev` for example: the host cannot check the target branch in an agent's text, and a home says
-   where an agent talks, not what its tokens reach. Such merges are the standing rule's work, or "Host only".
-5. **`host` ("Host only"): in doubt it is the host.** So far a wrong class cost nothing, since `effect` and `host` were both signed;
-   here it decides. The server's words for `host` are few on purpose (ADR-021 point 2): of 28 made-up acts on a machine declared
-   as `effect`, `run` ("turn off the hook", "edit the crontab", "sudo …") they lift 4. So this level does not trust the class alone.
-   **Without a signature** go the acts of point 4, and an `effect` ask for which all of this holds:
+   These forms are all that is new to declare: no new field, and an older reader shows them as text. **Anything beside them is
+   signed:** another form, a second object, a `host` word, another action found in the texts the server reads (RT-6.25 step 1),
+   also by a word that only holds its name ("run the deploy script"), a class or action the server set over the declared one.
+   **That no word was found proves nothing:** an agent can call a merge a comment. The yes then approves the comment only, as the
+   host's line says; the bus stops no merge. The person reading the text, the 24 h and what the agent's sandbox and tokens allow
+   limit the damage. **No merge at this level,** into `dev` for example: the host cannot check the target branch in an agent's text.
+5. **"Host only": in doubt it is the host.** So far a wrong class cost nothing, since `effect` and `host` were both signed; here it
+   decides. The server's words for `host` are few on purpose (ADR-021 point 2): of 28 made-up acts on a machine declared as
+   `effect`, `run` ("turn off the hook", "edit the crontab", "sudo …") they lift 4. So this level does not trust the class alone.
+   **Without a signature** go the acts of point 4, and an `effect` ask for which both hold:
    - its action is `merge`, `tag`, `release`, `publish`, `deploy`, `push` or `spend`. **`run`, `write` and `delete` are signed,** also
      where the server turned a declared `run` into another action: a command, a file or a deletion may be on the person's machine,
      and the ask does not tell;
    - no word for the host stands in the need, the decision, the answers, the object or the scope: the words that lift to `host`,
      whether they ask for an act or only hold its name, and a wider list that counts for this level only (machine, sudo, hook,
      setting, trust, pin, permission, a path in the home, a `CB_` name, and the German ones). A first draft of both lists misses 3
-     of those 28 when they are declared a merge, "rotate the key" among them. A wider lift for every level would cost a gesture on
-     ordinary asks; here a hit costs one signature.
+     of those 28 when they are declared a merge, "rotate the key" among them. A hit costs one signature, no more.
 
-   Counted on 254 real asks for an act: 236 are merges, pushes and deployments, and 29 of these hold such a word (12 of 202
-   merges by today's words alone), so about four of five asks need no signature. The context is not read, unless the ask is a bare
-   go-ahead (RT-6.11 step 9): more than half of the merges name a host word there. **What stays open:** an agent that calls an
-   installation a merge, in harmless words, gets a yes to a merge; what it then does only its sandbox and permission prompts limit.
-   **To build with it:** the wider list, with a test on made-up host acts under each action.
+   Counted on 254 real asks for an act: 236 are merges, pushes and deployments, and 29 of these hold such a word, so about four of
+   five asks need no signature. The context is not read, unless the ask is a bare go-ahead (RT-6.11 step 9): more than half of the
+   merges name a host word there. **What stays open:** an agent that calls an installation a merge, in harmless words, gets a yes to
+   a merge; what it then does only its sandbox and permission prompts limit. **To build with it:** the wider list, with a test on
+   made-up host acts under each action.
 6. **The asking host decides twice, and the stricter level counts.** As it posts the ask it keeps the level and writes the line
    from it. When the answer comes it checks the record again: withdrawn, tightened or run out since, the ask needs a signature;
    loosened since, it still does.
 
-   | | `most` and `host` | `none` |
-   |-|-------------------|--------|
+   | | "All but routine" and "Host only" | "Off" |
+   |-|-----------------------------------|-------|
    | The host's line at the ask | "Your approval here is enough. It approves only: comment on issue …" | "Your approval here is enough, without a signature." |
    | What counts | the yes reaction on the ask itself, through the bridge, or a console answer without a `proof` | what counts without pins (RT-6.8, RT-6.11): these two and a reply in the ask's thread |
 
    **Only the pinned owner's yes, at every level:** a level changes which proof is enough, not who may approve. For everybody else
-   the host trusts, all stays as on a host with pins, "Off" included. A reply in words counts only at `none`: it can say more than
+   the host trusts, all stays as on a host with pins, "Off" included. A reply in words counts only at "Off": it can say more than
    the ask. An answer that carries a `proof` is checked at every level, and one that fails is dropped as today. Ask mode
    `coordinator` changes nothing: it routes only questions.
 7. **What stays at every level, "Off" too:** an ask names its class, action and go / no-go as on any pinned host; an answer binds
@@ -5130,33 +5143,31 @@ person's key (point 2) and loosens ADR-021 point 4 and ADR-022 point 5.
    no ask: its signed verdict is ADR-022's amendment, and this setting never relaxes it.
 8. **Why there is an "Off".** The owner's decision of 2026-12-23, in their words translated: "Off" would be as before, the login
    to Mattermost and to the console is proof enough of who it is. The coordinator had advised against it. For a home at "Off" the
-   goal *no-remote-control* (ADR-020) is given up until the record ends: point 9 says what that means, RISK-54 carries it, and
-   the page says it in one sentence before the passkey is asked for.
+   goal *no-remote-control* (ADR-020) is given up until the record ends; RISK-54 carries it. Before the passkey the page asks
+   "Turn signing off? Anyone with your Mattermost account can then approve for you."
 9. **What an unsigned yes proves:** only that the bridge or the console says it came from that person's account. Whoever controls
    the account, the chat server, the bridge, the console, the login service (it binds accounts to people) or the bus server could
-   give it, and nothing shows afterwards who did. At `most` that is worth an issue or a CI run; at `host` also a merge, a release
-   or a deployment; **at "Off" every approval, a secret or a change at the person's own machine too.** At any level a captured
-   console could also have a looser record signed while showing another (ADR-022's limits).
+   give it, and nothing shows afterwards who did. At "All but routine" that is worth an issue or a CI run; at "Host only" also a
+   merge, a release or a deployment; **at "Off" every approval, a secret or a change at the person's own machine too.** At any
+   level a captured console could also have a looser record signed while showing another (ADR-022's limits).
 10. **Rights and older parties.** No new subject or right: the person's own console login writes `<trust>.<home>.<anchor>`, once
    per home of their agents (one joined later signs until the record is sent there too). That home's agents, other members'
    too, read it and so the names and levels of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32
    messages). **An older host** drops the unknown kind and asks for a signature at every level, "Off" too, without the line of
    point 6; an older bridge carries the line as text.
-11. **On the page** each home's row has a field "Signed approvals" beside "Chat mirror", "Ask mode" and "Mandate", with the level
-   and whether it is the default; "Edit" changes it. One box "Signed Approvals" holds the default and the person's signing keys.
-   Several changes are signed with one gesture. In another person's home it is the setting for one's own agents.
-   **What holds is shown in every browser, as the agents' word.** Each agent's presence states the level in its home, `until`, the
+11. **On the page.** The box "Signed Approvals" holds the default, the end date with "Renew" (the same again for 30 days) and the
+   person's passkeys. Each home's row shows its level; "Edit", "Coordination Settings" changes it, beside ask mode and mandate,
+   "Default" following the box. "Sign" signs all changes with one gesture.
+   **The rows show what the agents say,** in every browser: each agent's presence states the level in its home, `until`, the
    record's number and its open asks for which an unsigned approval is enough, which the Asks page then says. The login service
-   hands this out with the person's own agents, like the follow flags (RT-6.54 step 8): "7 of 8 of your agents say: All but routine,
-   until 22 Jan; 1 not known". **A new host** (under corral each project has one of its own) holds a good record from before its
-   first entry and stays at `all` (point 2). By level and number alone that looks like "All" as set, so the presence carries a mark
-   of its own, `again`, stated only while the host has taken no record yet and holds such a one: "1 new agent still at All: sign
-   again to include it". A record older than one the host already took gets no mark: that one was replaced.
-   An older agent, or one silent for 90 seconds, is "not known", never "All" and never relaxed; one signed out is not counted. **It is no proof:** a steered agent can state anything about itself, so the page says whose word it
-   is and **never fills the form from it.** The form starts from what this browser saved, else at "All" for every home, and shows
-   all that will be signed, since a save replaces everything set before. Every agent on the bus can read a presence, so where an
-   unsigned approval is enough and until when (not the other homes listed): a hint which chat account is worth taking, as a missing
-   `pinned` flag is today, at "Off" a strong one, but no approval.
+   hands this out with the person's own agents, like the follow flags (RT-6.54 step 8). Agents of one home that differ, a new host
+   still at "All" for example (point 2), show as each level they state ("Host only, All"), and "Renew" brings the new host in. An
+   older agent, or one silent for 90 seconds, states nothing; a home where none states a level shows a dash.
+   **What gets signed never comes from the agents:** a steered one can state anything about itself. It comes from what this browser
+   signed last, or "All" for every home where it signed nothing or an agent states a newer number. A row whose level would change
+   shows both, old and new, before the gesture. "Renew" is there only in a browser that knows the last signed setting.
+   Every agent on the bus can read a presence, so where an unsigned approval is enough and until when (not the other homes
+   listed): a hint which chat account is worth taking, at "Off" a strong one, but no approval.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
