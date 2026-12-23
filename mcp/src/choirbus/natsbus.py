@@ -49,8 +49,9 @@ from typing import AbstractSet, Any, NamedTuple, Protocol, cast
 
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
+from nats.errors import Error as NatsError
 
-from . import a2a, askhint, askstate, ids, refusals
+from . import a2a, askhint, askstate, ids, refusals, secret_scan
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -249,6 +250,37 @@ def login_failure(exc: Exception) -> bool:
         return login_failure(exc.first) and login_failure(exc.second)
     return (isinstance(exc, (LoginError, AuthorizationError, InvalidUserCredentialsError))
             or bool(_REFUSED_CREDENTIAL.search(str(exc))))
+
+
+# #1447: nats-server refuses a CONNECT longer than its max_control_line (4096 bytes by default)
+# before any login; the CONNECT carries the access token, which a person's many groups or app
+# roles make that long. Tried again soon it is the same CONNECT, so it is tried again rarely: a
+# session comes back without a restart once the limit is raised or the token is smaller.
+_CONTROL_LINE = re.compile(r"maximum control line exceeded", re.I)
+CONTROL_LINE_RETRY_SEC = 300.0
+CONTROL_LINE_WHY = ("the login is too large for the bus server (its CONNECT is longer than the "
+                    "server's max_control_line)")
+CONTROL_LINE_STEP = ("ask the operator to raise max_control_line, or to switch off Full scope allowed "
+                     "on the bus client in Keycloak; the session tries again every 5 minutes")
+
+
+def control_line_exceeded(exc: BaseException) -> bool:
+    """Whether the server refused the CONNECT as longer than its max_control_line (#1447): nats-py's
+    plain `Error` with the server's text, raised during the handshake."""
+    if isinstance(exc, ConnectBoth):
+        return control_line_exceeded(exc.first) or control_line_exceeded(exc.second)
+    return isinstance(exc, NatsError) and bool(_CONTROL_LINE.search(str(exc)))
+
+
+def _control_line_wait() -> float:
+    """The pause before a CONNECT over the server's max_control_line is tried again (#1447): about
+    CONTROL_LINE_RETRY_SEC, stretched so a home's agents do not knock in step."""
+    return CONTROL_LINE_RETRY_SEC * random.uniform(0.9, 1.1)
+
+
+def _news(failures: int) -> bool:
+    """Whether a reconnect failure is logged at warning: the first three, then every tenth."""
+    return failures <= 3 or failures % 10 == 0
 
 
 def nats_refused(exc: Exception) -> bool:
@@ -2233,6 +2265,8 @@ def connect_reason(exc: BaseException) -> str:
         if isinstance(e, (RedirectRefused, ConnectBoth)):
             # Our own text, fixed above: the operator sees why, not a bare timeout (#85).
             return str(e)
+        if type(e) is NatsError:
+            return _nats_text(e)
         if isinstance(e, ssl.SSLCertVerificationError):
             # Both set by OpenSSL, absent on one raised by hand: this runs in the retry loops.
             code = getattr(e, "verify_code", None)
@@ -2251,6 +2285,16 @@ def connect_reason(exc: BaseException) -> str:
             return f"TLS: {reason or type(e).__name__}"
         e = e.__cause__ or e.__context__
     return type(exc).__name__
+
+
+def _nats_text(e: NatsError) -> str:
+    """nats-py's plain `Error` in words (#1447): it carries the server's -ERR text (`nats: '<text>'`),
+    which names no credential of the client; still redacted of anything secret-shaped, then capped
+    (in that order: a cap first could cut a secret so that its rest goes unseen). Never a bare "Error"."""
+    if _CONTROL_LINE.search(str(e)):
+        return f"{CONTROL_LINE_WHY}: {CONTROL_LINE_STEP}"
+    redacted = secret_scan.redact(str(e))
+    return redacted[:200] if redacted else type(e).__name__
 
 
 _SECURE_SCHEMES = frozenset({"tls", "wss"})   # TLS is verified; wss is TLS inside the WebSocket
@@ -2657,6 +2701,7 @@ class NatsBus:
         self._stopping = False
         self._fatal: NatsBusError | None = None
         self.login_refused = False  # NATS refused the last connect's credential (#1316)
+        self.too_large = False  # the last connect's CONNECT was over the server's max_control_line (#1447)
         self._wake = asyncio.Event()
         self._ready = asyncio.Event()  # cleared during a planned reconnect: sends wait for it
         self._ready.set()
@@ -2920,6 +2965,7 @@ class NatsBus:
             # A first connect that fails is no end: the supervisor connects again with backoff
             # (a send raises "not connected" until it has).
             self.login_refused = nats_refused(exc)
+            self.too_large = control_line_exceeded(exc)
             log.warning("nats bus: first connect failed, retrying: %s", connect_reason(exc))
             retry = True
         self._loop = asyncio.get_running_loop()
@@ -3047,6 +3093,7 @@ class NatsBus:
             raise
         self._connected = True
         self.login_refused = False
+        self.too_large = False
         self._lost = False  # logged in and subscribed: the next hello says lost only after a new loss
         self._stood = True
         self._member_now.set()  # announce the memberships again on this connection
@@ -3103,7 +3150,8 @@ class NatsBus:
                 m = _PUBLISH_DENIED_RE.search(text)
                 if m:
                     self._denied = [*self._denied[-63:], m.group(1)]
-            log.warning("nats bus: %s", connect_reason(exc))
+            if not control_line_exceeded(exc):  # the caller says that one, once (#1447)
+                log.warning("nats bus: %s", connect_reason(exc))
 
         # tls://: the TLS handshake comes first, before any NATS protocol, with the certificate
         # verified. nats-py otherwise upgrades only when the server's INFO says tls_required,
@@ -3239,8 +3287,9 @@ class NatsBus:
             failures = 0
             if not planned:
                 # A jittered moment before the first attempt: a home whose agents lost
-                # the same server must not knock in step (#222 review).
-                await asyncio.sleep(next(server_waits))
+                # the same server must not knock in step (#222 review); a CONNECT over the
+                # server's limit waits its long pause (#1447).
+                await asyncio.sleep(_control_line_wait() if self.too_large else next(server_waits))
             try:
                 while not self._stopping:
                     try:
@@ -3258,21 +3307,34 @@ class NatsBus:
                         return
                     except Exception as exc:
                         failures += 1
-                        self.login_refused = nats_refused(exc)
-                        self._end_looks("a login or a connection failed")
-                        login_failed = login_failure(exc)
-                        wait = next(login_waits if login_failed else server_waits)
-                        # The first tries are news; a long outage is not a warning a turn.
-                        if failures <= 3 or failures % 10 == 0:
-                            log.warning("nats bus: reconnect failed (%s), next in %.1f s: %s",
-                                        "login" if login_failed else "server", wait,
-                                        connect_reason(exc))
-                        else:
-                            log.debug("nats bus: reconnect failed (%s), next in %.1f s",
-                                      "login" if login_failed else "server", wait)
-                        await asyncio.sleep(wait)
+                        await asyncio.sleep(self._reconnect_failed(exc, failures, login_waits, server_waits))
             finally:
                 self._ready.set()
+
+    def _reconnect_failed(self, exc: Exception, failures: int, login_waits: Iterator[float],
+                          server_waits: Iterator[float]) -> float:
+        """A reconnect that failed: what the bus keeps of it, its log line, and the wait before the
+        next. A CONNECT over the server's max_control_line waits about five minutes and is logged
+        once until its reason changes (#1447)."""
+        was_large = self.too_large
+        self.login_refused = nats_refused(exc)
+        self.too_large = control_line_exceeded(exc)
+        self._end_looks("a login or a connection failed")
+        if self.too_large:
+            wait = _control_line_wait()
+            (log.debug if was_large else log.warning)(
+                "nats bus: reconnect failed, next in %.0f s: %s", wait, connect_reason(exc))
+            return wait
+        login_failed = login_failure(exc)
+        wait = next(login_waits if login_failed else server_waits)
+        # The first tries are news; a long outage is not a warning a turn; a changed reason is.
+        if was_large or _news(failures):
+            log.warning("nats bus: reconnect failed (%s), next in %.1f s: %s",
+                        "login" if login_failed else "server", wait, connect_reason(exc))
+        else:
+            log.debug("nats bus: reconnect failed (%s), next in %.1f s",
+                      "login" if login_failed else "server", wait)
+        return wait
 
     async def _close_for_renewal(self) -> None:
         """The scheduled renewal's close: sends wait for the new connection, and a send under way is
