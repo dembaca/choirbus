@@ -15,7 +15,7 @@ import { placeOfSearch, searchOf } from "../nav"
 import { PasskeyError, sign } from "../trust/passkey"
 import { loads, unb64u, type Json } from "../trust/signedobj"
 import { Drawn, pieces } from "./Drawn"
-import { allowProof, answerPrompt, failedOf, GONE, NOTE, offerOf, openPrompts, PermissionPrompts, saidOf } from "./PermissionPrompts"
+import { allowProof, answerPrompt, failedOf, GONE, NOTE, NOTE_HASH, NOTE_SHORT, offerOf, openPrompts, PermissionPrompts, saidOf } from "./PermissionPrompts"
 
 // RT-6.13 and RT-6.43 step 15, ADR-022's amendment of 2026-12-23 (#1380): the permission prompts on the
 // Asks page, whole, allowed with the passkey or denied; held to tests/vectors/permission-prompt.json.
@@ -97,7 +97,7 @@ describe("RT-6.43 the whole prompt on the page", () => {
     const at = texts.indexOf(c.row.call!)
     expect(at).toBeGreaterThan(-1)
     if (c.row.description) expect(texts.indexOf(c.row.description)).toBeGreaterThan(at)
-    expect(html).toContain(NOTE.replace("#", "#"))
+    expect(html).toContain(NOTE)
     expect(html).toContain(">Allow<")
     expect(html).toContain(">Deny<")
   })
@@ -108,6 +108,21 @@ describe("RT-6.43 the whole prompt on the page", () => {
     expect(html).toContain("<h3>This is how the agent describes it</h3>")
     expect(html.indexOf("1 character outside ASCII")).toBeLessThan(html.indexOf(">Allow<"))
     expect(html).not.toContain("<details")
+  })
+
+  it("shows a few words under the call, the # warning only where the call has one, the whole sentence aside", () => {
+    const seen = (html: string) => /<span aria-hidden="true">(.*?)<\/span>/.exec(html)![1]
+    expect(seen(render([row()]))).toBe(NOTE_SHORT)
+    const hashed = render([row({ call: '{"command":"ls # x"}' })])
+    expect(seen(hashed)).toBe(`${NOTE_SHORT} ${NOTE_HASH}`)
+    expect(hashed).toContain(`title="${NOTE}"`)
+    expect(hashed).toContain(`<span class="sr-only">${NOTE}</span>`)
+  })
+
+  it("counts characters outside ASCII only where there is an Allow", () => {
+    const html = render([row({ call: '{"command":"ä"}', allow: "terminal", answerable: false })])
+    expect(html).not.toContain("outside ASCII")
+    expect(html).toContain("drawn__far")
   })
 
   it("a tool name, a name and a record's text are drawn neutralized too", () => {

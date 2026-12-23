@@ -24,6 +24,8 @@ export function openPrompts(prompts: readonly PermissionPrompt[]): PermissionPro
 const NO_ASKS: never[] = []
 export const NOTE = "Line breaks arrive here as spaces. What is sent or run may be laid out differently from what you see, "
   + "and what follows a # in a command may still run."
+export const NOTE_SHORT = "Line breaks show as spaces."
+export const NOTE_HASH = "What follows # may still run."
 export const GONE = "No open prompt with this id for you. It may be answered or expired; look at the terminal."
 
 const ID = /^[a-km-z]{5}$/
@@ -220,7 +222,7 @@ function Who({ p }: { p: PermissionPrompt }) {
 function Whole({ call, description }: { call: string; description: string }) {
   return (<>
     <pre className="prompts__text prompts__call" aria-label="Call"><Drawn text={call} /></pre>
-    <p className="prompts__note">{NOTE}</p>
+    <Note call={call} />
     {description !== "" && (
       <div className="prompts__description">
         <h3>This is how the agent describes it</h3>
@@ -228,6 +230,16 @@ function Whole({ call, description }: { call: string; description: string }) {
       </div>
     )}
   </>)
+}
+
+/** Under every call: a few words to see, the whole sentence in the tooltip and for a screen reader. */
+function Note({ call }: { call: string }) {
+  return (
+    <p className="prompts__note" title={NOTE}>
+      <span aria-hidden="true">{NOTE_SHORT}{call.includes("#") && ` ${NOTE_HASH}`}</span>
+      <span className="sr-only">{NOTE}</span>
+    </p>
+  )
 }
 
 /** Without the whole text: the record's cut copy, or nothing. */
@@ -270,7 +282,7 @@ function Answer({ p, api, operator, onAnswered }: {
   const { said, off, answer } = useAnswer({ api, anchor: operator?.anchor ?? "", hostKey }, p, onAnswered)
   return (
     <div className="prompts__answer">
-      <Far p={p} />
+      {offer !== null && <Far p={p} />}
       {p.state === "open" && <OpenNote p={p} buttons={offer !== null} answered={said !== null} />}
       {offer !== null && (<>
         {pick && <HostKeyPick pick={pick} />}

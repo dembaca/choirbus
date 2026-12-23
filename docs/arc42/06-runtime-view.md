@@ -2380,7 +2380,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     says: the tool, agent and home, the call, the fixed note under it, then the description under the page's
     own heading, both whole and wrapped, in the order of their characters. Every control, format, direction,
     invisible or combining character and every unusual space is a box with its number, a run of more than 8
-    spaces one with its count; characters outside ASCII are marked and counted. "Allow" and "Deny" stand
+    spaces one with its count; characters outside ASCII are marked, and counted where there is an "Allow". "Allow" and "Deny" stand
     below only where the row is `open`, `answerable` and `signed` and the page can sign exactly what it draws;
     otherwise the line says to answer at the terminal (or, for `plain`, in the DM or there). "Allow" takes a
     fresh gesture of the person's passkey over the digest of the drawn strings and is never sent without it,

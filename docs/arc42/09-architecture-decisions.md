@@ -3932,9 +3932,12 @@ host asked.
     - The console's server passes the text on unchanged. The page draws every control, format and direction character
       and every unusual space as an element of its own, not as characters, so that the typed letters `‹U+202E›` and a real
       direction mark look different. A run of more than 8 spaces shows its count. Letters outside ASCII are marked, with
-      their number above the button. The drawn elements of each part, joined, are that part's string; a test holds that.
+      their number above the button. *Settled* (n1:ai-agent-bus-dev:36400): the number only where there is an "Allow"; the
+      marks in the text stay everywhere. The drawn elements of each part, joined, are that part's string; a test holds that.
     - One fixed note under every call: "Line breaks arrive here as spaces. What is sent or run may be laid out differently
-      from what you see, and what follows a `#` in a command may still run."
+      from what you see, and what follows a `#` in a command may still run." *Settled* (bus post
+      n1:ai-agent-bus-dev:36400): to be seen are only "Line breaks show as spaces." and, where the call holds a `#`, "What
+      follows # may still run."; the whole sentence is the tooltip and what a screen reader reads.
     - Where content is left out the page says so ("file content, ‹1234 chars›, is not shown here") and points to the terminal.
     - One gesture answers one prompt. There is no "allow all", no shortcut key, and nothing happens on loading the page.
 
