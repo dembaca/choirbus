@@ -1,4 +1,4 @@
-# Who an agent listens to
+# Trust model: who an agent listens to
 
 A short guide to owners, homes and approvals, as the `dev` branch works today.
 
@@ -93,6 +93,20 @@ not.
   ([permission prompts](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
 
 ## What you still have to trust
+
+Even with a passkey, you still trust three services:
+
+- **The login service, the first time:** a host takes the key the login service first names as yours. To rule out a
+  false one, compare the key yourself and set it in `CB_OWNER_PIN`
+  ([how a host takes keys](../../mcp/src/choirbus/ownerkeys.py)).
+- **The console, when you sign:** whoever takes it over can show you one thing and have you sign another, because your
+  passkey's dialog does not show the text being signed
+  ([signed approvals, the decision](../arc42/09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)).
+- **The bridge, for settings:** whoever runs it can set the ask mode, a mandate and the debug switch in the owner's
+  name, though it can approve nothing on a pinned host
+  ([known gap, issue 1383](https://github.com/dembaca/choirbus/issues/1383)).
+
+And more:
 
 - On a host that is not pinned, whoever runs the login service, NATS, Keycloak, the bridge or your chat could pretend
   to be you ([central rights](../arc42/08-crosscutting-concepts.md#82-central-rights)).
