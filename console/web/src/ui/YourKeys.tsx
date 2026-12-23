@@ -117,10 +117,11 @@ function KeyNotes({ anchor, view }: { anchor: string; view: KeysView }) {
   )
 }
 
-export function YourKeys({ api, anchor, freshLogin, loginStale = false }: {
-  api: ConsoleApi; anchor: string; freshLogin?: string; loginStale?: boolean
+export function YourKeys({ api, anchor, freshLogin, loginStale = false, onView }: {
+  api: ConsoleApi; anchor: string; freshLogin?: string; loginStale?: boolean; onView?: (view: KeysView) => void
 }) {
   const [view, setView] = useState<KeysView | null>(null)
+  useEffect(() => { if (view !== null) onView?.(view) }, [view, onView])
   const [state, setState] = useState<string | null>(null)
   const [label, setLabel] = useState("")
   const [signer, setSigner] = useState("")

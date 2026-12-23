@@ -1,0 +1,63 @@
+import { TrustRefused, type ConsoleApi, type HomesAnswer, type MyAgent } from "../api/types"
+import { APPROVALS_TERM, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
+import { chatApprovalsEnvelope } from "../trust/build"
+import { failureText, sender } from "./TrustParts"
+
+/** Where one record goes (point 10: once per home of the person's agents). `required`: an agent of theirs
+ * runs there, by the login service's list; `other`: the further homes they own or belong to, where the
+ * login service refuses the publish if no agent of theirs runs. */
+export interface Targets { required: string[]; other: string[] }
+
+export function targetsOf(homes: string[], mine: readonly MyAgent[] | null): Targets {
+  const required = [...new Set((mine ?? []).map((a) => a.home))].filter((h) => homes.includes(h))
+  return { required, other: homes.filter((h) => !required.includes(h)) }
+}
+
+/** The homes the person owns or belongs to, never a retired one. */
+export function approvalHomes(data: HomesAnswer): string[] {
+  const live = [...data.owned.filter((h) => !h.retired), ...(data.member ?? []).filter((h) => h.state !== "retired")]
+  return [...new Set(live.map((h) => h.name))]
+}
+
+export interface SignResult { saved: SavedApprovals | null; problem: string | null; login: string | null }
+
+const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
+
+async function sendAll(api: ConsoleApi, raw: Uint8Array, targets: Targets) {
+  const send = sender(api)
+  let sent = 0, login: string | null = null, why = ""
+  const failed: string[] = []
+  for (const home of [...targets.required, ...targets.other]) {
+    try {
+      await send(home, raw)
+      sent += 1
+    } catch (e: unknown) {
+      const state = e instanceof TrustRefused ? e.state : ""
+      if (state === "refused" && !targets.required.includes(home)) continue
+      failed.push(home)
+      why = failureText(e)
+      if (state === "login_stale") { login = (e as TrustRefused).login; break }
+    }
+  }
+  return { sent, failed, why, login }
+}
+
+/** Signs one record with one gesture, sends it to every target and keeps it in this browser once at least one
+ * home took it. A refusal from a home without an agent of theirs is no failure. */
+export async function signApprovals(i: {
+  api: ConsoleApi; anchor: string; signerKey: string; rp: string; now: number; targets: Targets
+  level: SavedApprovals["default"]; homes: SavedApprovals["homes"]; last: SavedApprovals | null
+}): Promise<SignResult> {
+  // a running number: a host takes only a newer one, so it never repeats or goes back in this browser
+  const iat = Math.max(i.now, (i.last?.iat ?? 0) + 1)
+  const record: SavedApprovals = { default: i.level, homes: i.homes, until: iat + APPROVALS_TERM, iat }
+  // no await before this call: the browser asks for the passkey only right after a click
+  const raw = await chatApprovalsEnvelope({
+    signer: i.anchor, signerKey: i.signerKey, default: record.default, homes: record.homes,
+    now: iat, until: record.until, rp: i.rp,
+  })
+  const { sent, failed, why, login } = await sendAll(i.api, raw, i.targets)
+  if (sent > 0) saveApprovals(i.anchor, record)
+  const problem = failed.length > 0 ? `Not sent to ${failed.join(", ")}. ${why}` : sent === 0 ? NOWHERE : null
+  return { saved: sent > 0 ? record : null, problem, login }
+}

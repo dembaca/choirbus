@@ -862,8 +862,8 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
     }
   }, [api])
   useEffect(() => { if (on) void load() }, [on, load])
-  // her own agents only feed the counts in the rows of other people's homes (RT-6.54 step 8):
-  // where the list is not there, no count and no banner
+  // her own agents feed the counts in the rows of other people's homes (RT-6.54 step 8) and name the homes
+  // a signed approvals record must reach: where the list is not there, no count and no banner
   useEffect(() => {
     if (!on) return
     api.myAgents().then(setMine).catch(() => {})
@@ -905,6 +905,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
+          <TrustSection api={api} me={me} cards={cards} data={data} mine={mine} now={now} />
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
@@ -918,7 +919,6 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
               </HomeRow>
             )} />
           </YourHomes>
-          <TrustSection api={api} me={me} cards={cards} data={data} />
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent} />}
         </div>
       )}
