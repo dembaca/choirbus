@@ -805,7 +805,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1313 (0.131.0): commands/me.md, roster.md and status.md point to jq, /choirbus:join and /mcp, no script.
 # #1326 (0.132.0): no CB_NATS_HOMES: SKILL.md's contract (a lobby alone is a home), the instructions'
 # over_nats sentence by CB_NATS_URL, NO_REGISTRATION and the sandbox refusal without the list.
-_MODEL_TEXT_SHA256 = "e1e4d9fa5a675ffd882b6f9d64de32606bdfb767d9431e9f119e23b65407c395"
+# #1382 (0.132.0): runtime-claude-code.md: with pinned keys only the no to a permission prompt counts (RT-6.13 step 10).
+_MODEL_TEXT_SHA256 = "b66e4e38cfdb92c74662854503211a72d266c0ba1c4a71d8babcbb89e26b3d02"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
