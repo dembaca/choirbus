@@ -18,6 +18,8 @@ from console_server.nats_read import PersonReader, View
 from test_answers import SETTINGS, A, B, Feed, body_of, fleet_of, post, view_of
 from test_member_answers import member_console
 
+SPACING = early.SESSION_SEC   # as shipped, before any test shortens it
+
 
 @pytest.fixture
 def quick(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -123,6 +125,26 @@ async def test_a_home_tried_stays_tried_until_a_scheduled_renewal(quick) -> None
     assert not t.due.is_set() and t.missing() == set()
     t.scheduled()
     assert t.missing() == {"newhome"}
+
+
+async def test_one_sessions_home_triggered_renewals_are_spaced(quick, monkeypatch) -> None:
+    """A second new home soon after a renewal waits until SESSION_SEC (30 s) after it."""
+    assert SPACING == 30.0
+    monkeypatch.setattr(early, "SESSION_SEC", 0.4)
+    homes: set[str] = set()
+    t = early.Trigger(early.Limit(gap=0.0), lambda: set(homes))
+    renewed(t, 100)
+    homes.add("one")
+    t.homes_changed()
+    await asyncio.wait_for(t.due.wait(), 0.2)     # the first one does not wait
+    first = time.monotonic()
+    renewed(t, 200)
+    homes.add("two")
+    t.homes_changed()
+    await settle(0.2)
+    assert not t.due.is_set()
+    await asyncio.wait_for(t.due.wait(), 1)
+    assert time.monotonic() - first >= 0.39
 
 
 # --- the limit across sessions ----------------------------------------------------------------

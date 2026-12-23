@@ -60,11 +60,12 @@ from nats.aio.client import Client as NatsClient
 import hmac
 
 from choirbus import natsbus
-from choirbus.natsbus import NO_OWNER, parse_ack
+from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
 from . import answers, askcards, config, early, goals, groups, notices, prompts, trustsend
 from .auth import Refused, Tokens
+from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet
 from .stats_view import StatsBook
 
@@ -109,7 +110,6 @@ CREDENTIAL_SEC = 900.0     # a person's credential, when no record told its exp
 MEMBER_FIRST_SEC = 120.0   # a member's reader refused before its first record: retried this long
 RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
-SEEN_MAX = 512             # deliveries remembered to drop a renewal's repeats
 SEEN_ALL_BURST = 10        # "Seen all": the login service takes 10 of an owner's confirmations at once,
 SEEN_ALL_GAP_SEC = 1.1     # then 1 a second (RT-6.34); the rest of the list goes at this gap
 CONFIRM_WAIT_SEC = 5.0     # "Seen": how long the route waits for the confirmed record
@@ -184,14 +184,6 @@ def login_of(public_key: str) -> str:
     return public_key.lower()
 
 
-def consumer_of(reply: str | None) -> str:
-    """The consumer named in a JetStream delivery's reply subject, or ''."""
-    t = (reply or "").split(".")
-    if t[:2] != ["$JS", "ACK"] or len(t) not in (9, 11, 12):
-        return ""
-    return t[3 if len(t) == 9 else 5]
-
-
 def _int(value: object) -> bool:
     return type(value) is int          # not a bool, not a float
 
@@ -248,75 +240,6 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
             and iat < exp <= iat + RECORD_SPAN_MAX_SEC and _until_ok(doc, iat, exp)):
         return None
     return OwnRecord(name, anchor, exp, until, iat)
-
-
-class Dedupe:
-    """One consumer's deliveries across a renewal's overlap: its name pinned
-    at the first delivery (others are dropped), and a delivery already read
-    on the other connection dropped the second time. A consumer made anew
-    (the login service does that for a new agent, #1329) counts from 1 again,
-    often over the same stream sequences: on one connection the consumer
-    sequence only rises, so a step back there is the new consumer's start. A
-    run counts the consumers seen; the memory of what was read is the
-    current run's, and what a connection still gets from an older run (its
-    old consumer's tail) is dropped."""
-
-    def __init__(self) -> None:
-        self.consumer = ""
-        self._seen: deque[tuple[int, int]] = deque(maxlen=SEEN_MAX)
-        self._seen_set: set[tuple[int, int]] = set()
-        self._last_cseq = 0
-        self._run = 0
-        self._on: dict[int, tuple[int, int]] = {}   # per connection: its run and last consumer sequence
-
-    def join(self, conn: int) -> None:
-        """A connection is about to subscribe: what it gets follows what was read."""
-        self._on.pop(conn, None)
-        self._on[conn] = (self._run, self._last_cseq)
-        if len(self._on) > 8:                       # the oldest connections are long closed
-            del self._on[next(iter(self._on))]
-
-    def _run_of(self, conn: int, cseq: int) -> int:
-        """The run a delivery on `conn` belongs to: a step back there starts the next."""
-        run, last = self._on.get(conn, (self._run, 0))
-        if cseq <= last:
-            run += 1
-        self._on[conn] = (run, cseq)
-        return run
-
-    def take(self, reply: str | None, conn: int = 0) -> str:
-        """The consumer's name for a delivery to read, '' to drop it. `conn`
-        names the connection it came on (any int that differs per connection)."""
-        consumer = consumer_of(reply)
-        ack = parse_ack(reply)
-        if not consumer or ack is None:
-            return ""
-        self.consumer = self.consumer or consumer
-        if consumer != self.consumer:
-            return ""
-        run = self._run_of(conn, ack.consumer_seq)
-        if run < self._run:
-            return ""                               # the tail of an older consumer
-        if run > self._run:
-            self._start(run)
-        key = (ack.consumer_seq, ack.stream_seq)
-        if key in self._seen_set:
-            return ""                               # the other connection's copy
-        self._remember(key)
-        return consumer
-
-    def _start(self, run: int) -> None:
-        """A consumer made anew: what was read is forgotten."""
-        self._run = run
-        self._seen.clear()
-        self._seen_set.clear()
-
-    def _remember(self, key: tuple[int, int]) -> None:
-        if len(self._seen) == self._seen.maxlen:
-            self._seen_set.discard(self._seen[0])
-        self._seen.append(key)
-        self._seen_set.add(key)
-        self._last_cseq = key[0]
 
 
 class View:

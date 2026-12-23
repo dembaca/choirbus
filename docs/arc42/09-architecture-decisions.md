@@ -7625,7 +7625,7 @@ consumers that carry the member marker and have a listener (`push_bound`), so a 
 replica sees the same ones and no new store exists. A consumer is made anew by delete and add, as at
 a renewal, never `UpdateConsumer`: the server takes an updated filter list but does not deliver the
 records written before the update, and the new agent's attestation is written with its credential;
-a new consumer reads the last record of each subject again, which the console takes in (`Dedupe` in `nats_read.py` follows the consumer sequence per connection: a step back on a connection is a consumer made anew, only the other connection's copy during a renewal's overlap a repeat). An agent that comes back after its record ran out counts as new again, and each member's part of a pass has its own 5 s deadline. It makes nothing that is gone, no
+a new consumer reads the last record of each subject again, which the console takes in (`Dedupe` in `dedupe.py` follows the consumer sequence per connection: a step back on a connection is a consumer made anew, only the other connection's copy during a renewal's overlap a repeat). An agent that comes back after its record ran out counts as new again, and each member's part of a pass has its own 5 s deadline. It makes nothing that is gone, no
 operator's (no marker) and none nobody listens on (a new one would start its 15 minutes again); if
 the add fails after the delete it tries once more and logs a warning, the renewal makes it. No new
 JetStream right: the calls are the renewal's own.
