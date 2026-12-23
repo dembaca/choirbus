@@ -47,7 +47,8 @@ def row_of(case: Obj) -> Obj | None:
     agent, rec = case["agent"], listed(case)
     joined = contract.join(case["messages"], ROUTE["now"])
     ended, alone = joined["state"] == "closed", joined["state"] == "none"
-    if not agent["mine"] or (alone and not rec):
+    nowhere = alone and not rec
+    if nowhere or not agent["mine"]:
         return None
     says = told(case) if not ended else dict.fromkeys(("tool", "allow", "salt"))
     first = json.loads(case["messages"][0]["body"]) if case["messages"] else {}
@@ -82,24 +83,43 @@ def stop(when: object, state: str) -> None:
         raise Refusal(STATUS[state], state)
 
 
-def read_post(raw: bytes) -> Obj:
-    if len(raw) > 8192:
+def bounded(raw: bytes, bound: int) -> None:
+    if len(raw) > bound:
         raise Refusal(413, "body")
+
+
+def read_yes(obj: Obj) -> None:
+    contract.keys(obj, "agent request behavior proof")
+    need(data_of(obj["proof"], "proof"), "proof")
+    need(len(obj["proof"]) <= 7680, "proof")
+
+
+def read_no(obj: Obj) -> None:
+    contract.keys(obj, "agent request behavior prompt_ref")
+    need(text(obj["prompt_ref"], HEX64), "prompt-ref")
+
+
+def read_form(raw: bytes) -> Obj:
+    obj = contract.read_object(raw, 8192)
+    behavior = obj.get("behavior")
+    need(behavior in ("allow", "deny"), "behavior")
+    stop(("proof" in obj) != (behavior == "allow"), "proof")
+    if behavior == "allow":
+        read_yes(obj)
+    else:
+        bounded(raw, 512)
+        read_no(obj)
+    need(isinstance(obj["agent"], str) and natsbus.agent_ok(obj["agent"]), "agent")
+    need(text(obj["request"], REQUEST), "request")
+    return obj
+
+
+def read_post(raw: bytes) -> Obj:
+    bounded(raw, 8192)
     try:
-        obj = contract.read_object(raw, 8192)
-        behavior = obj.get("behavior")
-        stop(behavior == "allow" and "proof" not in obj or behavior == "deny" and "proof" in obj, "proof")
-        if behavior == "deny" and len(raw) > 512:
-            raise Refusal(413, "body")
-        need(behavior in ("allow", "deny"), "behavior")
-        contract.keys(obj, "agent request behavior " + ("proof" if behavior == "allow" else "prompt_ref"))
-        need(isinstance(obj["agent"], str) and natsbus.agent_ok(obj["agent"]), "agent")
-        need(text(obj["request"], REQUEST), "request")
-        need(behavior == "deny" or (data_of(obj["proof"], "proof") and len(obj["proof"]) <= 7680), "proof")
-        need(behavior == "allow" or text(obj["prompt_ref"], HEX64), "prompt-ref")
+        return read_form(raw)
     except (Bad, SignedObjectError):
         raise Refusal(400, "body") from None
-    return obj
 
 
 def enter(given: Obj) -> None:
@@ -110,14 +130,21 @@ def enter(given: Obj) -> None:
     stop(given["content_type"].split(";")[0] != "application/json", "media_type")
 
 
-def offered(given: Obj, req: Obj) -> None:
-    """Whether the prompt the request names can be answered here."""
-    case = ROWS.get(given["row"])
-    row = case and case["row"]
-    if not case or not row or row["state"] != "open":
+def named(given: Obj, req: Obj) -> Obj:
+    """The case whose open prompt the request names."""
+    case: Obj = ROWS.get(given["row"]) or {}
+    row = case.get("row") or {"state": None}
+    if row["state"] != "open":
         raise Refusal(404, "unknown")
     names = row["salt"] and contract.ref_of(unb64u(row["salt"]))
     stop(names and req.get("prompt_ref", names) != names, "unknown")
+    return case
+
+
+def offered(given: Obj, req: Obj) -> None:
+    """Whether the prompt the request names can be answered here."""
+    case = named(given, req)
+    row = case["row"]
     stop(row["call"] in (None, "{}") or row["allow"] != "signed", "not_offered")
     stop(not case["agent"]["reachable"], "agent_gone")
     stop(not new_enough(case["agent"]["release"]), "agent_release")
@@ -132,13 +159,19 @@ def counted(given: Obj, req: Obj) -> None:
     stop(any(ago < 10 and all(e.get(k) == req.get(k) for k in keys) for ago, e in same), "rate")
 
 
+def first_result(given: Obj, req: Obj) -> Obj | None:
+    """The same answer within a minute; a try that reached nobody is none."""
+    same = [e for e in given["earlier"] if e["ago"] <= 60 and json.loads(e["body"]) == req]
+    return next((e for e in same if e["status"] != 503), None)
+
+
 def answer(given: Obj, raw: bytes) -> tuple[int, Obj | None, Obj | None]:
     """(status, the answer, what is published)."""
     enter(given)
     req = read_post(raw)
-    for e in given["earlier"]:
-        if e["ago"] <= 60 and e["status"] != 503 and json.loads(e["body"]) == req:
-            return e["status"], e["answer"], None
+    first = first_result(given, req)
+    if first is not None:
+        return first["status"], first["answer"], None
     offered(given, req)
     stop(given["right"] == "ended", "login_stale")
     stop(given["right"] == "none", "no_right")

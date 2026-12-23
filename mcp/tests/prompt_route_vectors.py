@@ -39,9 +39,9 @@ def record(**more: Any) -> str:
     return dump({"v": 1, "prompts": [prompt], "iat": NOW, "exp": NOW + 1800})
 
 
-def _row(why: str, messages: list[Obj], row: Obj | None, *, rec: str | None = "", agent: Obj | None = None) -> Obj:
-    """`rec`: the record's body, None: it does not list the prompt, "": it lists it as open."""
-    return {"why": why, "agent": AGENT_FACTS | (agent or {}), "record": record() if rec == "" else rec, "messages": messages,
+def _row(why: str, messages: list[Obj], row: Obj | None, **more: Any) -> Obj:
+    """`rec`: the record's body, None: it does not list the prompt, left out: it lists it as open. `agent`: what differs."""
+    return {"why": why, "agent": AGENT_FACTS | more.get("agent", {}), "record": more.get("rec", record()), "messages": messages,
             "row": None if row is None else EMPTY | row}
 
 
@@ -105,16 +105,22 @@ GIVEN = {"same_origin": True, "session": "operator", "content_type": "applicatio
 LOGIN = {"login": "/login?fresh=1"}
 
 
-def _post(why: str, body: Obj | str, status: int, state: str | None, given: Obj | None = None, **more: Any) -> Obj:
-    """`more`: `outcome` or `login` beside the state; `publishes` True: the body goes out."""
+def _end(end: str, more: Obj) -> Obj:
+    """`end`: the status and the state, if there is one; `more` stands beside the state."""
+    status, _, state = end.partition(" ")
+    return {"status": int(status), "answer": {"state": state} | more if state else None}
+
+
+def _post(why: str, body: Obj | str, end: str, **more: Any) -> Obj:
+    """`given`: what differs from GIVEN; `publishes` True: the body goes out; the rest stands beside the state."""
     text = body if isinstance(body, str) else dump(body)
-    out = json.loads(text) if more.pop("publishes", False) else None
-    return {"why": why, "given": given or {}, "body": text, "status": status, "answer": None if state is None else {"state": state} | more,
-            "publishes": None if out is None else dump({"v": 1, "kind": "verdict"} | out)}
+    given, publishes = more.pop("given", {}), more.pop("publishes", False)
+    out = dump({"v": 1, "kind": "verdict"} | json.loads(text)) if publishes else None
+    return {"why": why, "given": given, "body": text, **_end(end, more), "publishes": out}
 
 
-def _went(ago: int, body: Obj, state: str = "sent", status: int = 202, **more: Any) -> Obj:
-    return {"ago": ago, "body": dump(body), "status": status, "answer": {"state": state} | more}
+def _went(ago: int, body: Obj, end: str = "202 sent", **more: Any) -> Obj:
+    return {"ago": ago, "body": dump(body), **_end(end, more)}
 
 
 def _good_posts() -> list[Obj]:
@@ -122,29 +128,29 @@ def _good_posts() -> list[Obj]:
     sent = {"publishes": True}
     done = {"then": {"closed": "allowed"}}
     return [
-        p("an allow, and the prompt closes", YES, 200, "confirmed", done, outcome="allowed", **sent),
-        p("a deny, and the prompt closes", NO, 200, "confirmed", {"then": {"closed": "denied"}}, outcome="denied", **sent),
-        p("an allow, but another's no came first", YES, 200, "confirmed", {"then": {"closed": "denied"}}, outcome="denied", **sent),
-        p("the prompt closes without an outcome", YES, 200, "confirmed", {"then": {"closed": None}}, outcome=None, **sent),
-        p("the host refuses the signature", YES, 200, "refused", {"then": {"last": "refused"}}, **sent),
-        p("nothing comes in 5 seconds", YES, 202, "sent", **sent),
-        p("a character set beside the media type", NO, 202, "sent", {"content_type": "application/json; charset=utf-8"}, **sent),
-        p("a deny of exactly 512 bytes", dump(NO).ljust(NO_BYTES), 202, "sent", **sent),
-        p("a proof of 7680 characters", YES | {"proof": "A" * PROOF_CHARS}, 202, "sent", **sent),
+        p("an allow, and the prompt closes", YES, "200 confirmed", given=done, outcome="allowed", **sent),
+        p("a deny, and the prompt closes", NO, "200 confirmed", given={"then": {"closed": "denied"}}, outcome="denied", **sent),
+        p("an allow, but another's no came first", YES, "200 confirmed", given={"then": {"closed": "denied"}}, outcome="denied", **sent),
+        p("the prompt closes without an outcome", YES, "200 confirmed", given={"then": {"closed": None}}, outcome=None, **sent),
+        p("the host refuses the signature", YES, "200 refused", given={"then": {"last": "refused"}}, **sent),
+        p("nothing comes in 5 seconds", YES, "202 sent", **sent),
+        p("a character set beside the media type", NO, "202 sent", given={"content_type": "application/json; charset=utf-8"}, **sent),
+        p("a deny of exactly 512 bytes", dump(NO).ljust(NO_BYTES), "202 sent", **sent),
+        p("a proof of 7680 characters", YES | {"proof": "A" * PROOF_CHARS}, "202 sent", **sent),
     ]
 
 
 def _forms() -> list[Obj]:
-    def bad(why: str, change: Obj, base: Obj = YES, state: str = "body", status: int = 400) -> Obj:
-        return _post(why, changed(base, change), status, state)
+    def bad(why: str, change: Obj, base: Obj = YES, end: str = "400 body") -> Obj:
+        return _post(why, changed(base, change), end)
 
     yes, no, spaces = dump(YES), dump(NO), " " * 600
-    proof = {"state": "proof", "status": 409}
+    proof = {"end": "409 proof"}
     return [
         bad("an allow without the key proof", {"proof": GONE}, **proof),
         bad("the same with an unknown key: proof is asked first", {"proof": GONE, "home": HOME}, **proof),
         bad("the same with a prompt_ref", {"proof": GONE, "prompt_ref": NO["prompt_ref"]}, **proof),
-        _post("the same in more than 512 bytes", dump(changed(YES, {"proof": GONE})) + spaces, 409, "proof"),
+        _post("the same in more than 512 bytes", dump(changed(YES, {"proof": GONE})) + spaces, "409 proof"),
         bad("a deny with a proof", {"proof": PROOF}, NO, **proof),
         bad("a deny with null as the proof: the key is there", {"proof": None}, NO, **proof),
         bad("an allow with null as the proof", {"proof": None}),
@@ -164,75 +170,75 @@ def _forms() -> list[Obj]:
         bad("an unknown behavior", {"behavior": "allow_always"}),
         bad("an agent's name with a dot", {"agent": "agent.a"}),
         bad("an id with a letter Claude Code does not use", {"request": "abcdl"}),
-        _post("behavior twice", no[:-1] + ',"behavior":"allow"}', 400, "body"),
-        _post("a key twice in an object as the proof", yes.replace(f'"{PROOF}"', '{"a":"x","a":"y"}'), 400, "body"),
-        _post("no JSON", "deny", 400, "body"),
-        _post("an array around the object", f"[{no}]", 400, "body"),
-        _post("a deny of 513 bytes", no.ljust(NO_BYTES + 1), 413, "body"),
-        _post("8193 bytes", yes.ljust(POST_BYTES + 1), 413, "body"),
+        _post("behavior twice", no[:-1] + ',"behavior":"allow"}', "400 body"),
+        _post("a key twice in an object as the proof", yes.replace(f'"{PROOF}"', '{"a":"x","a":"y"}'), "400 body"),
+        _post("no JSON", "deny", "400 body"),
+        _post("an array around the object", f"[{no}]", "400 body"),
+        _post("a deny of 513 bytes", no.ljust(NO_BYTES + 1), "413 body"),
+        _post("8193 bytes", yes.ljust(POST_BYTES + 1), "413 body"),
     ]
 
 
 def _refused_posts() -> list[Obj]:
     p = _post
 
-    def at(why: str, row: str | None, status: int, state: str, body: Obj = YES) -> Obj:
-        return p(why, body, status, state, {"row": row})
+    def at(why: str, row: str | None, end: str, body: Obj = YES) -> Obj:
+        return p(why, body, end, given={"row": row})
 
     return [
-        p("not the page's own fetch", YES, 403, "cross_site", {"same_origin": False}),
-        p("no session", YES, 401, None, {"session": "none"}),
-        p("a session that may answer nothing", YES, 403, "not_operator", {"session": "outsider"}),
-        p("another media type", YES, 415, "media_type", {"content_type": "text/plain"}),
-        at("no prompt with this id", None, 404, "unknown"),
-        at("another owner's agent", "the agent's attestation names another owner: no row", 404, "unknown"),
-        at("the prompt is closed", "closed: allowed", 404, "unknown"),
-        p("a deny that names another prompt with the same id", NO | {"prompt_ref": pv.prompt_ref(SALT_2)}, 404, "unknown"),
-        at("the text is cut", "cut: the second message is missing", 409, "not_offered"),
-        at("without the text", "without the text", 409, "not_offered"),
-        at("the record alone", "the record alone: open", 409, "not_offered"),
-        at("plain", "plain", 409, "not_offered"),
-        at("terminal", "terminal", 409, "not_offered"),
-        at("a deny on a terminal prompt: it goes in the DM", "terminal", 409, "not_offered", NO),
-        at("a call without arguments", "signed, but the call has no arguments", 409, "not_offered"),
-        at("the agent is not reachable", "the agent is not reachable", 409, "agent_gone"),
-        at("the agent's release is older", "the agent's release is older", 409, "agent_release"),
-        at("the agent states no release", "the agent states no release", 409, "agent_release"),
-        p("the login's answer right ended", YES, 403, "login_stale", {"right": "ended"}, **LOGIN),
-        p("no answer right in that home", YES, 403, "no_right", {"right": "none"}, **LOGIN),
-        p("NATS refuses the publish while the right holds", YES, 403, "no_right", {"publish": "refused"}, **LOGIN),
-        p("no connection", YES, 503, "unavailable", {"publish": "unavailable"}),
+        p("not the page's own fetch", YES, "403 cross_site", given={"same_origin": False}),
+        p("no session", YES, "401", given={"session": "none"}),
+        p("a session that may answer nothing", YES, "403 not_operator", given={"session": "outsider"}),
+        p("another media type", YES, "415 media_type", given={"content_type": "text/plain"}),
+        at("no prompt with this id", None, "404 unknown"),
+        at("another owner's agent", "the agent's attestation names another owner: no row", "404 unknown"),
+        at("the prompt is closed", "closed: allowed", "404 unknown"),
+        p("a deny that names another prompt with the same id", NO | {"prompt_ref": pv.prompt_ref(SALT_2)}, "404 unknown"),
+        at("the text is cut", "cut: the second message is missing", "409 not_offered"),
+        at("without the text", "without the text", "409 not_offered"),
+        at("the record alone", "the record alone: open", "409 not_offered"),
+        at("plain", "plain", "409 not_offered"),
+        at("terminal", "terminal", "409 not_offered"),
+        at("a deny on a terminal prompt: it goes in the DM", "terminal", "409 not_offered", NO),
+        at("a call without arguments", "signed, but the call has no arguments", "409 not_offered"),
+        at("the agent is not reachable", "the agent is not reachable", "409 agent_gone"),
+        at("the agent's release is older", "the agent's release is older", "409 agent_release"),
+        at("the agent states no release", "the agent states no release", "409 agent_release"),
+        p("the login's answer right ended", YES, "403 login_stale", given={"right": "ended"}, **LOGIN),
+        p("no answer right in that home", YES, "403 no_right", given={"right": "none"}, **LOGIN),
+        p("NATS refuses the publish while the right holds", YES, "403 no_right", given={"publish": "refused"}, **LOGIN),
+        p("no connection", YES, "503 unavailable", given={"publish": "unavailable"}),
     ]
 
 
 def _again() -> list[Obj]:
     """What an earlier POST of the same person changes: repeats and the two limits."""
     p = _post
-    refused = _went(2, YES, "refused", 200)
+    refused = _went(2, YES, "200 refused")
     six = [_went(20 + n, YES | {"request": rid}) for n, rid in enumerate(("aaaaa", "bbbbb", "ccccc", "ddddd", "eeeee", "fffff"))]
     sent = {"publishes": True}
     return [
-        p("the same allow again: the first result", YES, 202, "sent", {"earlier": [_went(30, YES)]}),
-        p("the same after refused: the first result", YES, 200, "refused", {"earlier": [refused]}),
-        p("the same, the prompt gone by now", YES, 200, "confirmed", {"earlier": [_went(30, YES, "confirmed", 200, outcome="allowed")],
+        p("the same allow again: the first result", YES, "202 sent", given={"earlier": [_went(30, YES)]}),
+        p("the same after refused: the first result", YES, "200 refused", given={"earlier": [refused]}),
+        p("the same, the prompt gone by now", YES, "200 confirmed", given={"earlier": [_went(30, YES, "200 confirmed", outcome="allowed")],
           "row": "closed: allowed"}, outcome="allowed"),
-        p("the same, the text no longer whole", YES, 202, "sent", {"earlier": [_went(30, YES)], "row": "cut: the second message is missing"}),
-        p("the same, the minute full", YES, 202, "sent", {"earlier": [_went(5, YES), *six[:5]]}),
-        p("the same deny again: the first result", NO, 202, "sent", {"earlier": [_went(30, NO)]}),
-        p("the same after 61 seconds goes out", YES, 202, "sent", {"earlier": [_went(61, YES)]}, **sent),
-        p("the same after unavailable is no repeat, but waits ten seconds", YES, 429, "rate", {"earlier": [_went(9, YES, "unavailable", 503)]}),
-        p("the same ten seconds after unavailable goes out", YES, 202, "sent", {"earlier": [_went(10, YES, "unavailable", 503)]}, **sent),
-        p("a deny nine seconds after unavailable", NO, 429, "rate", {"earlier": [_went(9, NO, "unavailable", 503)]}),
-        p("a new gesture right after unavailable goes out", YES | {"proof": NEW_PROOF}, 202, "sent",
-          {"earlier": [_went(2, YES, "unavailable", 503)]}, **sent),
-        p("a new gesture right after refused goes out", YES | {"proof": NEW_PROOF}, 202, "sent", {"earlier": [refused]}, **sent),
-        p("a deny right after an allow goes out", NO, 202, "sent", {"earlier": [_went(1, YES)]}, **sent),
-        p("the seventh allow in a minute", YES, 429, "rate", {"earlier": six}),
-        p("the seventh, one of the six unavailable: it counts", YES, 429, "rate",
-          {"earlier": [*six[:5], _went(40, YES | {"request": "fffff"}, "unavailable", 503)]}),
-        p("the sixth allow in a minute goes out", YES, 202, "sent", {"earlier": six[:5]}, **sent),
-        p("a deny after six allows goes out", NO, 202, "sent", {"earlier": six}, **sent),
-        p("a closed prompt and a full minute: unknown comes first", YES, 404, "unknown", {"earlier": six, "row": "closed: allowed"}),
+        p("the same, the text no longer whole", YES, "202 sent", given={"earlier": [_went(30, YES)], "row": "cut: the second message is missing"}),
+        p("the same, the minute full", YES, "202 sent", given={"earlier": [_went(5, YES), *six[:5]]}),
+        p("the same deny again: the first result", NO, "202 sent", given={"earlier": [_went(30, NO)]}),
+        p("the same after 61 seconds goes out", YES, "202 sent", given={"earlier": [_went(61, YES)]}, **sent),
+        p("the same after unavailable is no repeat, but waits ten seconds", YES, "429 rate", given={"earlier": [_went(9, YES, "503 unavailable")]}),
+        p("the same ten seconds after unavailable goes out", YES, "202 sent", given={"earlier": [_went(10, YES, "503 unavailable")]}, **sent),
+        p("a deny nine seconds after unavailable", NO, "429 rate", given={"earlier": [_went(9, NO, "503 unavailable")]}),
+        p("a new gesture right after unavailable goes out", YES | {"proof": NEW_PROOF}, "202 sent",
+          given={"earlier": [_went(2, YES, "503 unavailable")]}, **sent),
+        p("a new gesture right after refused goes out", YES | {"proof": NEW_PROOF}, "202 sent", given={"earlier": [refused]}, **sent),
+        p("a deny right after an allow goes out", NO, "202 sent", given={"earlier": [_went(1, YES)]}, **sent),
+        p("the seventh allow in a minute", YES, "429 rate", given={"earlier": six}),
+        p("the seventh, one of the six unavailable: it counts", YES, "429 rate",
+          given={"earlier": [*six[:5], _went(40, YES | {"request": "fffff"}, "503 unavailable")]}),
+        p("the sixth allow in a minute goes out", YES, "202 sent", given={"earlier": six[:5]}, **sent),
+        p("a deny after six allows goes out", NO, "202 sent", given={"earlier": six}, **sent),
+        p("a closed prompt and a full minute: unknown comes first", YES, "404 unknown", given={"earlier": six, "row": "closed: allowed"}),
     ]
 
 
