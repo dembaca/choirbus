@@ -242,7 +242,7 @@ export type HomeAct =
   | { act: "agents"; home: string; ask_mode?: "direct" | "coordinator" | ""
       mandate?: { home: string; until?: string; note?: string } | null
       debug?: { categories: string[]; for_sec?: number } | null }
-  | { act: "members"; home: string; add_names?: string[]; remove_names?: string[] }
+  | { act: "members"; home: string; add_names?: string[]; remove_names?: string[]; remove?: string[] }
 
 /** The console's release version and source commit, written at image build
  * (#182); null when the server has none (a development run). */

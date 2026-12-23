@@ -145,14 +145,14 @@ func (r *rig) serveAPI(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case p == "/v1/directory/channels":
 		_, _ = io.WriteString(w, `[`+chJSON+`]`)
-	case strings.HasPrefix(p, "/v1/directory/channels/conflict"):
+	case conflictOf(p) != "": // every write of these channels is refused with 409
 		w.Header().Set("ETag", `"3"`)
 		if req.Method == "GET" {
 			_, _ = io.WriteString(w, chJSON)
 			return
 		}
 		w.WriteHeader(http.StatusConflict)
-		_, _ = io.WriteString(w, `{"error":"changed meanwhile; read again"}`)
+		_, _ = io.WriteString(w, `{"error":"`+conflictOf(p)+`"}`)
 	case strings.HasPrefix(p, "/v1/directory/channels/refuse"): // RT-6.40 step 5: names refused
 		w.Header().Set("ETag", `"5"`)
 		if req.Method == "GET" {
@@ -451,6 +451,34 @@ func TestConfirmUnknownName(t *testing.T) {
 	}
 	if got := r.last(); got.Method != "GET" {
 		t.Fatalf("a confirm was sent: %+v", got)
+	}
+}
+
+// ownerStaysText is the service's refusal of removing the owner (RT-6.40 step 5).
+const ownerStaysText = "the home's owner stays a member; hand the home over first; nothing changed"
+
+// conflictOf is the fake service's 409 text for the channel of path p, "" for
+// a channel without one.
+func conflictOf(p string) string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(p, "/v1/directory/channels/"), "/")
+	return map[string]string{
+		"conflict": "changed meanwhile; read again",
+		"stale":    "stale revision; read again",
+		"owned":    ownerStaysText,
+	}[name]
+}
+
+// Only a lost revision race is worth running again; any other 409 says why.
+func TestMembersConflictSaysWhy(t *testing.T) {
+	r := newRig(t)
+	for channel, want := range map[string]string{
+		"stale": "changed meanwhile; run again",
+		"owned": ownerStaysText + " (HTTP 409)",
+	} {
+		code, _, errs := r.do("members", "rm", channel, "carol")
+		if code != 1 || !strings.Contains(errs, want) {
+			t.Fatalf("%s: exit %d: %q", channel, code, errs)
+		}
 	}
 }
 

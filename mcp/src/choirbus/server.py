@@ -1479,7 +1479,7 @@ async def _key_on_roots(session: Any) -> None:
 
 def _trust_line() -> dict[str, Any]:
     """`bus_info.trust` (ADR-024 point 9, RT-6.52): the pins of a host that pins; on one without
-    a pin the warning that names the console's "Your signing keys" page; under corral without the settings
+    a pin the warning that names the console's "Your Passkeys" page; under corral without the settings
     directory, why it cannot be told."""
     return {"trust": trust.info()}
 
@@ -1559,14 +1559,16 @@ async def session_start(
         client = _get_client()
     except RuntimeError:
         if marker:  # no bus configured in the sandbox: the refusal says more
-            return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker)})
+            return _out("session_start", {"registered": False, "refused": sandbox_refusal(marker),
+                                          **_hook_warning()})
         raise
     # RT-6.10 step 8: settled at the server's start, or here when this comes first; since 0.118.0
     # every session with a NATS side holds no bot.
     if compose.has_nats_side(client):
         identity.settle(client)
-        return _out("session_start", {"registered": False, "no_bot": identity.NO_BOT_STATE})
-    return _out("session_start", {"registered": False, "refused": NO_REGISTRATION})
+        return _out("session_start", {"registered": False, "no_bot": identity.NO_BOT_STATE,
+                                      **_hook_warning()})
+    return _out("session_start", {"registered": False, "refused": NO_REGISTRATION, **_hook_warning()})
 
 
 # ADR-032 (0.118.0, #831): what session_start says to a session that is not on the bus over NATS.
@@ -1779,7 +1781,8 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
-        **_joined_warning(sandbox.old_host_warning(), attest.keys_warning(), *lease.nats_notes()),  # incl. the closed homes
+        **_joined_warning(_hook_warning().get("warning", ""), sandbox.old_host_warning(), attest.keys_warning(),
+                          *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
     name = identity.nats_name(client) or None  # None: the NATS bus is not up yet
@@ -2052,7 +2055,7 @@ async def bus_info() -> str:
     closed_homes: RT-6.50 step 8; its why is data.
     settings: RT-6.48; never copy its computed value.
     trust: RT-6.52, RT-6.55; its warning on a host without a pin is for your human, who lists a
-    passkey in the console's "Your signing keys" page; never pin a key yourself.
+    passkey in the console's "Your Passkeys" page; never pin a key yourself.
 
     trusted_humans says whose posts are marked from_trusted_human and where that came from; if
     the list is empty, approvals over the bus are off. Off the bus (no NATS home, the login not

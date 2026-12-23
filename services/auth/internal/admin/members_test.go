@@ -366,3 +366,53 @@ func TestMembersPendingClaimDoesNotResolve(t *testing.T) {
 		t.Fatalf("members %v", e.members(t))
 	}
 }
+
+// The owner stays a member of their home (RT-6.40 step 5): every grant reads
+// the members, so a removed owner would lose a private home.
+func TestMembersOwnerIsNotRemoved(t *testing.T) {
+	e := byName(t, Config{}, "bob", "carol")
+	code, out := e.patch(t, e.carol, `{"add":["sub-carol","sub-bob"]}`)
+	want(t, "add", code, 200, out)
+	for _, body := range []string{`{"remove":["sub-carol"]}`, `{"remove_names":["carol"]}`,
+		`{"remove":["sub-carol","sub-bob"]}`, `{"remove_names":["carol"],"add":["sub-dave"]}`} {
+		code, out = e.patch(t, e.carol, body)
+		want(t, body, code, 409, out)
+		if got := e.members(t); !slices.Equal(got, []string{"sub-bob", "sub-carol"}) {
+			t.Fatalf("%s: members: %v", body, got)
+		}
+	}
+}
+
+// After a handover the former owner is an ordinary member the new owner removes.
+func TestMembersFormerOwnerIsRemovedAfterHandover(t *testing.T) {
+	e := setupHomes(t, Config{})
+	e.create(t, e.carol, "mine")
+	e.send(t, "POST", "/v1/homes/mine/handover", e.carol, `{"to":"bob"}`, 200)
+	e.send(t, "POST", "/v1/homes/mine/accept", e.bob, "", 200)
+	_, _, h := e.do(t, "GET", "/v1/directory/channels/mine", e.bob, "")
+	code, out, _ := e.do(t, "PATCH", "/v1/directory/channels/mine/members", e.bob, `{"remove":["sub-carol"]}`, "If-Match", h.Get("ETag"))
+	want(t, "remove the former owner", code, 200, out)
+	if got := e.home(t, "mine").Members; !slices.Equal(got, []string{"sub-bob"}) {
+		t.Fatalf("members: %v", got)
+	}
+}
+
+// A record written before the owner was held in the members may miss them: it
+// still changes, and the owner can be added back.
+func TestMembersChangeWithoutTheOwnerAmongThem(t *testing.T) {
+	e := byName(t, Config{}, "bob", "carol")
+	for _, step := range []struct {
+		body string
+		want []string
+	}{
+		{`{"add":["sub-bob","sub-dave"]}`, []string{"sub-bob", "sub-dave"}},
+		{`{"remove":["sub-dave"]}`, []string{"sub-bob"}},
+		{`{"add_names":["carol"]}`, []string{"sub-bob", "sub-carol"}},
+	} {
+		code, out := e.patch(t, e.carol, step.body)
+		want(t, step.body, code, 200, out)
+		if got := e.members(t); !slices.Equal(got, step.want) {
+			t.Fatalf("%s: members: %v", step.body, got)
+		}
+	}
+}

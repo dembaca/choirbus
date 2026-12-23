@@ -106,6 +106,9 @@ MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presenc
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
 MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
 PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has not read the presence stream
+# key of the hello's `since` (value 1): every lane of the credential it names no start for has handed
+# nothing in this session (#1446, consumers.SinceUnhandled); sent only at a later login of a process
+UNHANDLED_KEY = "@unhandled"
 RENEW_SEC = 14 * 60.0  # the login service's credential lives 15 minutes: renew a minute before
 # #1363 (RT-6.35 step 3a): at a scheduled renewal the old connection must answer a round trip
 # within this, else it was already dead (a WLAN change not noticed yet) and the hello says lost
@@ -2287,14 +2290,18 @@ def connect_reason(exc: BaseException) -> str:
     return type(exc).__name__
 
 
+# What of a server's error text may go into a log: one line of printable ASCII, 200 characters in all.
+_NATS_TEXT = re.compile(r"nats: [ -~]{1,194}")
+
+
 def _nats_text(e: NatsError) -> str:
     """nats-py's plain `Error` in words (#1447): it carries the server's -ERR text (`nats: '<text>'`),
-    which names no credential of the client; still redacted of anything secret-shaped, then capped
-    (in that order: a cap first could cut a secret so that its rest goes unseen). Never a bare "Error"."""
+    which names no credential of the client. Anything secret-shaped is redacted first; what is then
+    not one short printable line stays the type name."""
     if _CONTROL_LINE.search(str(e)):
         return f"{CONTROL_LINE_WHY}: {CONTROL_LINE_STEP}"
-    redacted = secret_scan.redact(str(e))
-    return redacted[:200] if redacted else type(e).__name__
+    redacted = secret_scan.redact(str(e)) or ""
+    return redacted if _NATS_TEXT.fullmatch(redacted) else type(e).__name__
 
 
 _SECURE_SCHEMES = frozenset({"tls", "wss"})   # TLS is verified; wss is TLS inside the WebSocket
@@ -2922,16 +2929,28 @@ class NatsBus:
         (`_bus_handed`): a post the host never got on such a channel came after the last one it
         got anywhere, and without a start its kept consumer would have sent the gap's posts to
         the dead socket alone. Nothing is filled before the first hand-over, nor for a guest or the
-        lobby the last credential did not grant: what stood there before it comes is not new (#1423)."""
+        lobby the last credential did not grant: what stood there before it comes is not new (#1423).
+
+        When a granted lane is still without a start after that, in a session that has read its
+        presence (a later login of this process, never a new session's first), the hello carries
+        UNHANDLED_KEY (#1446, RT-6.36 step 2): every lane of the credential it names no start for
+        has handed nothing in this session, so the login service makes each such consumer anew at
+        the start of its own configuration, and a post it pushed to a connection that dropped it at
+        a renewal's unsubscribe comes again. One marker, not a key per lane: the hello stays small
+        (#1447). A lane granted only now has no consumer yet and starts at the stream's next
+        message. An older login service ignores the key."""
         out = self.since()
         people = {HU_SINCE + ch: f"hu.{ch}" for ch in self.channels}
         for key, mark in people.items():
             if self._last_seq.get(mark):
                 out[key] = (self._last_seq[mark], self._last_time.get(mark, 0))
+        fed = [ch for ch in self.channels if not self._not_granted(ch)]
+        lanes = [*fed, *(HU_SINCE + ch for ch in fed), DM_SINCE]
         if self._lost and self._bus_handed:
-            fed = [ch for ch in self.channels if not self._not_granted(ch)]
-            for key in [*fed, *(HU_SINCE + ch for ch in fed), DM_SINCE]:
+            for key in lanes:
                 out.setdefault(key, (self._bus_handed, 0))
+        if self._presence_read and any(key not in out for key in lanes):
+            out[UNHANDLED_KEY] = (1, 0)
         return out
 
     def _handed(self, where: str, stream_seq: int, at: int) -> None:
@@ -4169,7 +4188,8 @@ class NatsBus:
         (RT-6.54) is judged here against the host's pins and kept in memory (follow.offer): it
         pins nothing. The state is the process's, not the connection's: a replay counts on
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
-        sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
+        sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038);
+        so is a `chat-approvals`, whose format alone is built (#1379).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
 

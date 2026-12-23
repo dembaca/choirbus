@@ -281,3 +281,24 @@ def test_one_installation_under_two_console_addresses_is_no_clash(world, monkeyp
     serve(A)
     serve(B)
     assert not list(state.glob("*.clash"))
+
+
+@pytest.mark.parametrize("script", [["choirbus-login.sh"], ["choirbus-info.sh", "me"]])
+@pytest.mark.parametrize("started", [False, True])
+def test_login_and_info_in_a_refused_shell_name_both_consoles_and_no_reconnect(world, script, started):
+    """#1455: /choirbus:join and /choirbus:me say what post and poll say, not a session mix-up."""
+    serve, env, _, state = world
+    serve(A)
+    if started:  # the shell's own server's failed start stays, without the reconnect advice
+        key = hashlib.sha1(env["CB_WORKSPACE"].encode()).hexdigest()[:16]
+        (state / f"start-stage-{key}.json").write_text(json.dumps(
+            [{"stage": "login", "why": "mine", "step": "s", "at": int(time.time()), "count": 1, "key": "",
+              "of": B + ":443"}]))
+    r = subprocess.run(["bash", str(ROOT / "cli" / script[0]), *script[1:]], env={**env, "CB_JOIN_URL": B + "/join"},
+                       cwd=env["CB_WORKSPACE"], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 3, (r.returncode, r.stdout, r.stderr)
+    for text in ("Cause: refused: ", "console-a.example.org:443", "console-b.example.org:443",
+                 "own folder or git worktree", "CB_JOIN_URL", "do not set it yourself"):
+        assert text in r.stdout, r.stdout
+    assert "/mcp" not in r.stdout and "another session id" not in r.stdout
+    assert ("mine" in r.stdout) == started

@@ -36,7 +36,7 @@ export const FRESH_TEXT = "Adding or removing a key needs a recent sign-in (with
 function KeyRows({ keys, onRemove, stale }: { keys: PersonKey[]; onRemove: (k: PersonKey) => void; stale: boolean }) {
   if (keys.length === 0) return null
   return (
-    <ul className="keys-list" aria-label="Your signing keys">
+    <ul className="keys-list" aria-label="Your Passkeys">
       {keys.map((k) => (
         <li key={k.credential_id} className="keys-list__row">
           <span>{k.label} ({k.alg}, {short(k.credential_id)}{k.added > 0 ? `, added ${day(k.added)}` : ""})</span>
@@ -79,7 +79,7 @@ export async function envelopeFor(anchor: string, fresh: PinKey, signer: PersonK
     : await keyAddedEnvelope({ signer: anchor, signerKey: signer.credential_id, key: fresh, now: nowSec(), rp }))
 }
 
-/** "Your signing keys" (RT-6.55 step 4): the passkeys of the person's own that hosts accept for what they
+/** "Your Passkeys" (RT-6.55 step 4): the passkeys of the person's own that hosts accept for what they
  * sign. The list is the login service's; this page makes a passkey in the browser, signs it in (the
  * first key by itself, every further one with a key already on the list) and sends it over the console's
  * own route. A passkey this browser made for "Your key at a host" is offered once, to move it here. */
@@ -148,7 +148,7 @@ export function YourKeys({ api, anchor, freshLogin, loginStale = false }: {
   }
   const hasKeys = keys.length > 0 && view !== null
   return (
-    <Step title="Your signing keys">
+    <Step title="Your Passkeys">
       <p className="homes-note keys-console-only" role="note">{CONSOLE_ONLY_TEXT}</p>
       <div className="keys-box">
         <KeyRows keys={keys} onRemove={remove} stale={stale} />
@@ -157,7 +157,7 @@ export function YourKeys({ api, anchor, freshLogin, loginStale = false }: {
           : <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} />}
       </div>
       {movable && stored !== null && !stale && (
-        <p className="homes-note">This browser holds the passkey "{stored.label}" you made for a host. <button type="button" onClick={move}>Move it to your signing keys</button></p>)}
+        <p className="homes-note">This browser holds the passkey "{stored.label}" you made for a host. <button type="button" onClick={move}>Move it to Your Passkeys</button></p>)}
       {hasKeys && <KeyNotes anchor={anchor} view={view} />}
       {state && <p className="homes-note" role="status">{state}</p>}
     </Step>
