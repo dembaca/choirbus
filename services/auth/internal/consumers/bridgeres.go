@@ -12,7 +12,7 @@ import (
 )
 
 // The bridge's own resources (0.120.0): its two key-value buckets and its presence consumer,
-// which the operator made by hand before (operator guide, installing without the chart, the bridge). The bridge's credential
+// which the operator made by hand before (setup guide, installing without the chart, the bridge). The bridge's credential
 // has no right to create a stream (a stream's configuration cannot be limited by a subject, and
 // its sources would let it read what it must not), so the login service makes them, with the
 // configuration the operator used: the files are copies of services/bridge/internal/store's
@@ -62,7 +62,7 @@ func (m *Manager) EnsureBridgeResources(ctx context.Context) {
 				"reason", "no answer from JetStream: the login service's JetStream user needs "+
 					"$JS.API.STREAM.CREATE.KV_BUS_BRIDGE, $JS.API.STREAM.CREATE.KV_BUS_BRIDGE_SEEN and "+
 					"$JS.API.STREAM.INFO on both (nats-server.example.conf); the operator makes the two buckets "+
-					"and the consumer bridge_presence by hand (operator guide, installing without the chart, the bridge); rights granted later "+
+					"and the consumer bridge_presence by hand (setup guide, installing without the chart, the bridge); rights granted later "+
 					"take effect at the next start of the login service")
 		default:
 			m.log.Warn("consumers", "event", "bridge resource not made", "what", what, "reason", err.Error())
@@ -147,7 +147,7 @@ func (m *Manager) ensureBridgePresence(ctx context.Context) error {
 		if have.DeliverSubject != want.DeliverSubject || have.AckPolicy != want.AckPolicy ||
 			have.DeliverPolicy != want.DeliverPolicy || have.FilterSubject != want.FilterSubject || len(have.FilterSubjects) > 0 {
 			m.log.Warn("consumers", "event", "bridge consumer left as it is", "consumer", BridgePresenceConsumer,
-				"reason", "it is there with another delivery, acks, start or filter than the operator guide's")
+				"reason", "it is there with another delivery, acks, start or filter than the setup guide's")
 		}
 		return nil // the operator's, or an earlier start's
 	}
