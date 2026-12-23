@@ -181,6 +181,9 @@ func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
 	if !utf8.Valid(data) {
 		return ConsoleAnswer{}, "body is not UTF-8"
 	}
+	if isVerdict(data) {
+		return ConsoleAnswer{}, ReasonVerdict
+	}
 	fields, reason := answerFields(data)
 	if reason != "" {
 		return ConsoleAnswer{}, reason
@@ -206,6 +209,21 @@ func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
 		return ConsoleAnswer{}, "card is not a SHA-256 in hex"
 	}
 	return ConsoleAnswer{Ask: ask, Choice: choice}, ""
+}
+
+// ReasonVerdict is DecodeAnswer's reason for a permission verdict (`kind` `verdict`, ADR-022's
+// amendment of 2026-12-23, point 7): the console sends it to the asking host, which checks it; the
+// bridge neither copies, judges nor carries it, and skips it without a warning.
+const ReasonVerdict = "a permission verdict"
+
+// isVerdict says whether a body is a JSON object whose kind is verdict.
+func isVerdict(data []byte) bool {
+	var head map[string]json.RawMessage // the key in this spelling only
+	if json.Unmarshal(data, &head) != nil {
+		return false
+	}
+	var kind string
+	return json.Unmarshal(head["kind"], &kind) == nil && kind == "verdict"
 }
 
 // answerProof checks a console answer's `proof`, if any, and its body's size:
@@ -332,6 +350,9 @@ func (m *Mirror) ConsoleAnswer(ctx context.Context, channelID func(context.Conte
 		return m.save(ctx, seq, seen)
 	}
 	a, reason := m.answerOf(token, data)
+	if reason == ReasonVerdict { // the host's line under the prompt is the note
+		return m.save(ctx, seq, Post{})
+	}
 	if reason != "" {
 		m.answerDrops.warn(m, reason)
 		return m.save(ctx, seq, Post{})
