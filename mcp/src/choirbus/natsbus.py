@@ -1886,6 +1886,7 @@ def closed_text(h: ClosedHome) -> str:
 # What the newest credential says of this session's own home (NatsBus.home_grant, RT-6.10 step 8):
 # granted; closed (halted or retired, RT-6.50 step 8); or missing: not granted, for a home that
 # does not exist as for one the person is no member of. '' until the first verdict.
+# Missing too: granted, but with no chat id yet, since nothing can be sent there before it has one.
 HOME_GRANTED, HOME_CLOSED, HOME_MISSING = "granted", "closed", "missing"
 
 
@@ -1896,6 +1897,14 @@ def home_missing_text(home: str) -> str:
     return (f"access to your home ~{home} is missing: its owner can add your person on the console's Homes "
             "page; until then you run only in your granted channels, and nothing meant for "
             f"~{home} is sent elsewhere")
+
+
+def home_no_chat_text(home: str) -> str:
+    """The same while the login service grants the own home, but its directory holds no Mattermost id
+    for it (RT-6.10 step 8): only a person with access is told so."""
+    return (f"your home ~{home} has no Mattermost channel yet, so nothing can be sent there: the bridge makes "
+            "it once Mattermost is on for the home (its owner sets that on the console's Homes page); until "
+            f"then you run only in your granted channels, and nothing meant for ~{home} is sent elsewhere")
 
 
 _BOT_RECORD_KEYS = {"v", "agent", "bot", "username", "owner_account", "iat", "exp"}
@@ -3341,7 +3350,7 @@ class NatsBus:
         out, instead of the server's bare permission refusal; it never goes to another channel."""
         self._asked(ch)
         if ch == self._s.home and self._home_grant == HOME_MISSING:
-            raise NatsBusError(home_missing_text(ch))
+            raise NatsBusError(self.home_missing_why())
         for h in self.closed_homes():
             if h.channel == ch:
                 raise NatsBusError(f"{closed_text(h)}; the login service grants it to no one, "
@@ -4667,7 +4676,8 @@ class NatsBus:
         if judged == self._home_judged:
             return
         self._home_judged = judged
-        if home in record[2]:  # with an empty id too: granted, only not reachable by its id
+        # Granted without a chat id: not there yet, but a home already in use stays (its id is kept).
+        if record[2].get(home) or (home in record[2] and self._home_grant == HOME_GRANTED):
             verdict = HOME_GRANTED
         else:
             closed = any(h.channel == home for h in self.closed_homes())
@@ -4695,6 +4705,11 @@ class NatsBus:
                 self.on_home_grant(verdict)
             except Exception as exc:  # noqa: BLE001 — the presence stream is read on all the same
                 log.warning("nats bus: on_home_grant callback failed: %s", type(exc).__name__)
+
+    def home_missing_why(self) -> str:
+        """What HOME_MISSING means now, for the agent and the person (RT-6.10 step 8)."""
+        granted = self._chan_record is not None and self._s.home in self._chan_record[2]
+        return (home_no_chat_text if granted else home_missing_text)(self._s.home)
 
     @property
     def home_grant(self) -> str:

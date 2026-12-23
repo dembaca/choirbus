@@ -74,10 +74,17 @@ async def test_a_halted_home_is_closed_and_stays_so_when_its_record_expires() ->
     assert bus.closed_homes() == () and bus.home_grant == natsbus.HOME_CLOSED
 
 
-async def test_a_home_granted_with_an_empty_id_is_granted() -> None:
+async def test_a_home_granted_without_a_chat_id_is_not_there_yet_and_one_in_use_stays() -> None:
+    """Nothing can be sent to a home the directory holds no Mattermost id for: it comes with the id.
+    A home the session already uses keeps its id when the record names none any more."""
     bus, told = _bus()
     await bus._on_presence(_directory(bus, 1, {"home": "", "guest": GUEST_ID}))
-    assert told == [natsbus.HOME_GRANTED]
+    assert told == [natsbus.HOME_MISSING] and bus.home_missing_why() == natsbus.home_no_chat_text("home")
+    with pytest.raises(NatsBusError, match="has no Mattermost channel yet"):
+        await bus.post("home", "x")
+    await bus._on_presence(_directory(bus, 2, {"home": WORK, "guest": GUEST_ID}))
+    await bus._on_presence(_directory(bus, 3, {"home": "", "guest": GUEST_ID}))
+    assert told == [natsbus.HOME_MISSING, natsbus.HOME_GRANTED]
 
 
 async def test_a_later_credential_changes_the_verdict_and_nothing_is_sent_to_a_missing_home() -> None:
@@ -344,6 +351,7 @@ class World:
         self.rig, self.login, self.name = r, r.logins["alice"], r.names["alice"]
         self.granted: tuple[str, ...] = ALL3
         self.closed: list[dict[str, Any]] = []
+        self.no_chat = False  # the directory holds no Mattermost id for the home
         self.login.hook = self._login
         inner = FakeBus(FakeRegistrar())
         inner.registrar.session = inner.registrar.info
@@ -361,7 +369,8 @@ class World:
     async def _login(self, _call: int) -> None:
         admin, bus = self.rig.admin, self.port._bus
         await admin.publish(f"presence.directory.{self.name}.v1", json.dumps(
-            {"v": 1, "agent": self.name, "channels": {c: IDS[c] for c in self.granted}, "iat": 1,
+            {"v": 1, "agent": self.name, "iat": 1,
+             "channels": {c: "" if c == "home" and self.no_chat else IDS[c] for c in self.granted},
              "exp": 2 ** 40}).encode())
         if self.closed:
             await admin.publish(f"presence.homestate.{self.name}.v1", json.dumps(
@@ -445,6 +454,28 @@ async def test_a_start_without_the_home_is_on_the_bus_and_the_home_comes_by_itse
     assert root["id"].startswith("n1:lobby:")
     again = json.loads(await server.reply_in_thread(root["id"], "and again"))
     assert again["id"].startswith("n1:lobby:")
+    await w.renew(*ALL3)
+    await _the_home_came(w)
+
+
+async def test_a_home_without_a_chat_id_comes_once_it_has_one(world: World) -> None:
+    """The person has access, but the bridge has not made the home's Mattermost channel yet: said as
+    that, at the start and after access was given, and the home is told as there only with the id."""
+    w = world
+    w.no_chat = True
+    await w.start(*ALL3)
+    assert w.port.started and w.port.failure is None and w.port.home_id == ""
+    assert [e["granted"] for e in await w.events()] == ["false"]
+    info = await server._no_bot_info(w.client)  # type: ignore[arg-type]
+    assert info["on_bus"] is True and "has no Mattermost channel yet" in info["reason"]
+    assert "has no Mattermost channel yet" in startstage.line() and "access" not in startstage.line()
+    await w.renew(*AWAY)
+    await until(lambda: WHY in w.port.home_missing(), what="the access taken away")
+    w.port.check_homes()
+    assert WHY in startstage.line()
+    await w.renew(*ALL3)
+    await until(lambda: "no Mattermost channel" in w.port.home_missing(), what="the access without the id")
+    w.no_chat = False
     await w.renew(*ALL3)
     await _the_home_came(w)
 

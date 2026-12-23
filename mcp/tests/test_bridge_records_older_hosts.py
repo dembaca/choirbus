@@ -107,7 +107,7 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again; #1348 (0.132.0): natsbus
         # drains its feeds before a planned renewal and judges the own home (`home_grant`), and renews
         # sooner while it is missing, no reader's behaviour: the tags pass again
-        "e64fdbdea9dfecdcc4b66590dcc45c6a5504e6e05a88b919cba8558bea70f37c",
+        "320cc5d13e4deb94c538aa474c553a3b052b613f9ab48886152a11779ab15a2f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

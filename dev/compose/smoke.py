@@ -1596,7 +1596,8 @@ async def row17() -> None:
     home, person = f"grant-{int(time.time())}", WALK_PERSON
     # with alice as its owner, as ~web-app has her: only an owner keeps a home's members
     owner = json.loads(dir_cmd("show", HOME_CH, "--json").stdout or "{}").get("owner", "")
-    r = dir_cmd("create", home, "--owner", owner)
+    # and with Mattermost on: without the channel the bridge then makes, nothing can be sent there
+    r = dir_cmd("create", home, "--bridge", "mattermost", "--owner", owner)
     if not check(row, bool(owner) and r.returncode == 0, f"alice makes her private home ~{home} (authd dir create)",
                  (r.returncode, r.stderr[-400:])):
         return

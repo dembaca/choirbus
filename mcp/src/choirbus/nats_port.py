@@ -1222,7 +1222,10 @@ class NatsPort:
     def home_missing(self) -> str:
         """Why the own home is away because the login service does not grant it (RT-6.10 step 8);
         '' while it is granted, halted or retired, or not judged yet."""
-        return home_missing_text(self._s.home) if self._home_grant() == natsbus.HOME_MISSING else ""
+        if self._home_grant() != natsbus.HOME_MISSING:
+            return ""
+        why = getattr(self._live(), "home_missing_why", None)
+        return str(why()) if callable(why) else home_missing_text(self._s.home)
 
     def home_away(self) -> str:
         """Why nothing goes to the own home now: not granted (home_missing), halted or retired
@@ -1316,11 +1319,15 @@ class NatsPort:
         on_nats = set(getattr(bus, "channels", ()))
         lobby = self._s.lobby_channel.strip().lstrip("~").lower() if self._s.lobby else ""
         own = self._s.home.strip().lstrip("~").lower()
-        # the session's channels as its settings name them: the homes, the guests, the lobby
-        names = [*self._homes, *self._s.guests, *([lobby] if lobby else [])]
-        return [{"channel": ch, "why": self._not_granted(ch, lobby, own), "own": ch == own}
-                for ch in self._open(list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n)))
-                if ch in on_nats and ch not in granted]
+        no_chat = {own} if own in granted and self.home_missing() else set()  # granted, without an id yet
+        return [{"channel": ch, "why": self._not_granted(ch, lobby, own, ch in no_chat), "own": ch == own}
+                for ch in self._open(self._set_channels(lobby))
+                if ch in on_nats and (ch not in granted or ch in no_chat)]
+
+    def _set_channels(self, lobby: str) -> list[str]:
+        """The session's channels as its settings name them: the homes, the guests, the lobby."""
+        names = [*self._homes, *self._s.guests, lobby]
+        return list(dict.fromkeys(n.strip().lstrip("~").lower() for n in names if n))
 
     async def _check_homes_when_read(self, bus: Any) -> None:
         """#825: once the credential's channel record is read and the bus is synced, tell which
@@ -1355,16 +1362,17 @@ class NatsPort:
 
     def _tell_ungranted(self, bus: Any) -> None:
         missing = self.ungranted()
-        told = (bus, tuple(m["channel"] for m in missing))
+        told = (bus, tuple((m["channel"], m["why"]) for m in missing))
         if told == self._ungranted_told:
             return
         self._ungranted_told = told
         own = next((m for m in missing if m["own"]), None)
         if own is not None:  # no refusal: the session runs in its other channels (RT-6.10 step 8)
+            can = ("the bridge makes it once its owner has Mattermost on for it on the console's Homes page"
+                   if own["channel"] in (bus.channel_ids() or {}) else
+                   "its owner can add you on the console's Homes page (or correct the name in CB_AGENT_HOMES)")
             startstage.report("home", own["why"], hostsettings.with_nats_hint(
-                "its owner can add you on the console's Homes page (or correct the name in "
-                "CB_AGENT_HOMES); until then the session runs only in its granted channels, and the "
-                "home comes by itself"))
+                f"{can}; until then the session runs only in its granted channels, and the home comes by itself"))
         elif missing:
             startstage.report("home", missing[0]["why"], "the session keeps running on the channels "
                               "granted; make or join it on the console's Homes page, or take it out "
@@ -1380,13 +1388,14 @@ class NatsPort:
         shut = {h.channel for h in self._closed(self._live())}
         return [ch for ch in chans if ch not in shut]
 
-    def _not_granted(self, ch: str, lobby: str, own: str = "") -> str:
+    def _not_granted(self, ch: str, lobby: str, own: str = "", no_chat: bool = False) -> str:
         """Why the credential does not grant a channel the session asks for (#428): the lobby
         the setting that decides it, the own home the same words whether it exists or not
         (RT-6.10 step 8), any other the missing membership (a closed home is left out before,
         `_open`)."""
         if ch == own:
-            return f"access to your home ~{ch} is missing"
+            return (f"your home ~{ch} has no Mattermost channel yet" if no_chat
+                    else f"access to your home ~{ch} is missing")
         if lobby and ch == lobby:
             return (f"~{ch} was not granted: the login service's CB_AUTH_LOBBY is unset "
                     "or names another channel")
@@ -2017,7 +2026,7 @@ class NatsPort:
         got = await bus.wait_channel_ids(CHANNEL_RECORD_WAIT_SEC)
         if got is None:  # said now: _directory_id would wait as long again (a refused login)
             raise _RecordLate(f"the channel record of the login service for ~{self._s.home} has not come")
-        if self._s.home in got:
+        if got.get(self._s.home):
             return
         if not await wait(HOME_GRANT_WAIT_SEC):
             raise _RecordLate(f"the login service's word on ~{self._s.home} has not come")
