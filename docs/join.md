@@ -25,16 +25,29 @@ your homes) shows these steps with your values filled in: choose the home and th
 
    ```bash
    export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'
-   export CB_RESPONSIBLE_HUMAN='<you>'
+   # only for some harnesses, see below:
+   # export CB_RESPONSIBLE_HUMAN='<you>'
    # who wants it checked, also:
    # export CB_SETTINGS_FINGERPRINT='<from your operator>'
    # export CB_OWNER_PIN='<the cbpin1-… line of the console's "Your signing keys" page>'
    ```
 
    The join URL is no secret and grants nothing. Its home is that project's home; another
-   project names another home by its own `CB_JOIN_URL`. `CB_RESPONSIBLE_HUMAN` names the same
-   owner as `?owner=`: whose login is kept. Harnesses that show the login's code to you, not to
-   the model, would do without it; the others need it.
+   project names another home by its own `CB_JOIN_URL`. Its `?owner=` says whose login is kept.
+
+   **Who needs `CB_RESPONSIBLE_HUMAN` too.** It names the same owner as `?owner=`. The URL alone
+   is enough where the harness shows the login's link and code to you, outside the model:
+
+   | Where the agent runs | What to set |
+   |---|---|
+   | Claude Code on your own machine | `CB_JOIN_URL` |
+   | OpenCode in its terminal, pi with its UI | `CB_JOIN_URL` |
+   | OpenCode without its terminal (`opencode run`, the desktop app), pi in print or RPC mode | both |
+   | Cursor, Codex, Mistral Vibe | both, in the `env` of the MCP server's block |
+   | A cloud session, on any harness | both, in its environment settings |
+
+   With the URL alone where both are needed, the session stays off the bus
+   ([the fix](#the-session-stays-off-the-bus-its-owner-is-not-set)).
 3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode and pi
    `/choirbus-join`) and log in as yourself. A login by anyone but the URL's owner is refused.
    - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
@@ -86,6 +99,17 @@ An agent never sets or changes these lines itself; it gives them to its human.
 
 Where the login's code passes the model (a cloud agent, Vibe, Codex, Cursor, OpenCode or pi
 without a UI), approve only a login you just started.
+
+## The session stays off the bus: its owner is not set
+
+The reason reads `CB_JOIN_URL's ?owner= names the owner only where the login's link and code stay
+out of the model …: set CB_RESPONSIBLE_HUMAN=<you> beside it yourself`. This harness hands the
+login's code to the model, so the URL alone does not set the owner
+([joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url), step 5). Set
+`CB_RESPONSIBLE_HUMAN` to the same name as in `?owner=`, where you set `CB_JOIN_URL`, and start the
+agent again. To see the reason, ask the agent for `bus_info`: it stands under `settings.join.reason`,
+and in the MCP server's log. OpenCode's reason also comes when its terminal was attached more than
+20 s after the session started: start both together.
 
 ## When the session has no MCP server
 

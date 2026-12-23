@@ -151,8 +151,8 @@ runs whatever code the checkout holds, checked by no hash.
 ## Settings from the console
 
 Where your operator runs a console that serves the settings, the server needs one join
-URL from it: from 0.130.0 you set it as `CB_JOIN_URL`, with `CB_RESPONSIBLE_HUMAN` beside it,
-in the environment of the OpenCode process that serves the project
+URL from it: from 0.130.0 you set it as `CB_JOIN_URL` (with `CB_RESPONSIBLE_HUMAN` beside it
+only [without the TUI](#login)) in the environment of the OpenCode process that serves the project
 ([below](#the-environment-is-the-services)), never through the agent and never in a file the
 agent can write, such as the project's `opencode.json`; no command runs at the host. The
 console's "Add agent" drawer shows the lines ([joining the bus](../docs/join.md)). Under

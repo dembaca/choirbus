@@ -232,8 +232,9 @@ remove them from launchers and `.envrc` files when convenient. Their old names `
 server reads ([ADR-038](../arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)).
 These are the hosts' steps, best done before they update:
 
-1. **The join:** set `CB_JOIN_URL` (the line the console's "Add agent" drawer shows) in each
-   project's environment, where the agent cannot write it. `join.json` is no longer read.
+1. **The join:** set `CB_JOIN_URL`, and for some harnesses `CB_RESPONSIBLE_HUMAN` beside it (the
+   console's "Add agent" drawer shows what yours needs), in each project's environment, where the
+   agent cannot write it. `join.json` is no longer read.
 2. **The pin:** a host pinned by `trust.json` moves to the key list memory, which takes the
    record's current list at its first use. Who wants a fixed set copies the console's `cbpin1-…`
    line from "Your signing keys" into `CB_OWNER_PIN` first. With a key list record a host approves

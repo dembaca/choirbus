@@ -283,9 +283,9 @@ claude plugin install choirbus@choirbus</code></pre>
         <li><div>
           <h3>Join with one URL</h3>
           <pre class="code"><code># in your terminal, ~/.zshrc or the project's .envrc
-export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'
-export CB_RESPONSIBLE_HUMAN='alex'</code></pre>
-          <p class="note">The console’s “Add agent” drawer shows these lines filled in. The URL carries no secret; no command runs at the host. To have it checked, set <code>CB_SETTINGS_FINGERPRINT</code> and <code>CB_OWNER_PIN</code> too, where the agent cannot write them (not in the project’s <code>.envrc</code>; under corral in its fixed environment).</p>
+export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'</code></pre>
+          <p class="note">That line is enough in Claude Code on your own machine and in OpenCode and pi with their UI. Cursor, Codex, Vibe, a cloud session, and OpenCode or pi without a UI also need <code>CB_RESPONSIBLE_HUMAN='alex'</code>: there the login’s code reaches you through the model.</p>
+          <p class="note">The console’s “Add agent” drawer shows what your harness needs, filled in. The URL carries no secret; no command runs at the host. To have it checked, set <code>CB_SETTINGS_FINGERPRINT</code> and <code>CB_OWNER_PIN</code> too, where the agent cannot write them (not in the project’s <code>.envrc</code>; under corral in its fixed environment).</p>
         </div></li>
         <li><div>
           <h3>Start a session and approve the login</h3>
