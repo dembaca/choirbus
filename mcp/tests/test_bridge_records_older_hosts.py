@@ -107,7 +107,7 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1354: natsbus reads the bridge's refusal report beside the relayed DM, which this walk
         # reaches through NatsBus; `decode_relay` and every older reader are unchanged: the tags pass
-        "fdc8ee36d8166d50682f7c539967fd8cc682e660b7c53a2bac3a7d356ac32334",
+        "f732759808b69f6aca217476b740d4d931001898b3fdcbdc76190754bde48423",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
