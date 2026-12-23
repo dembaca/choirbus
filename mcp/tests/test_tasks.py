@@ -927,8 +927,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1379 (0.132.0): SKILL.md and ask_human's docstring: a restart, a bare go-ahead, `class_set` (RT-6.11 step 9).
 # #1312 (0.132.0): the same three: the hint may be said again, the agent cannot see the bridge's line in its copy.
 # #1304 merged with dev after #1312 (0.132.0): both texts.
+# #1424 (0.132.0): SKILL.md and ask_human's docstring name a stop among the actions that make an approval (RT-6.25 step 1).
 # #1354 (0.132.0): SKILL.md: `mirror_refused` also comes as a later event (RT-6.47 step 13).
-_MODEL_TEXT_SHA256 = "398c0a9b59dfed452a4bfdaa1cc2fcd98293d29d9b537b6beeb93bea627d4d29"
+_MODEL_TEXT_SHA256 = "c17e84568a0cb0ae0af7b0add3ec42650ee7741b741b1362a9983102e1d2f81d"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

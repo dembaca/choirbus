@@ -26,7 +26,9 @@ Needs: 0.132.0 on the central bridge for the reason of an unwritten reply.
 
 ### Changed
 
-- **An ask's class is read from more words ([RT-6.11 step 9](docs/arc42/06-runtime-view.md#611-asking-a-human), [RT-6.25 step 1](docs/arc42/06-runtime-view.md#625-ask-routing-modes), [ADR-021](docs/arc42/09-architecture-decisions.md#adr-021-the-classes-of-what-an-agent-asks-a-human-for), #1379):** only stricter, no ask gets a lower class than before.
+- **An ask's class is read from more words ([RT-6.11 step 9](docs/arc42/06-runtime-view.md#611-asking-a-human), [RT-6.25 step 1](docs/arc42/06-runtime-view.md#625-ask-routing-modes), [ADR-021](docs/arc42/09-architecture-decisions.md#adr-021-the-classes-of-what-an-agent-asks-a-human-for), #1379, #1424):** only stricter, no ask gets a lower class than before.
+  - Reverting a commit, cherry-picking one, rolling back, stopping a service and "file … as an issue" in distant words are approvals, in German too: "Stop the bridge?" and "auf 1.3 zurückrollen?" passed as questions.
+  - "Run the deploy script", "Press the merge button" and "Cut the next release" ask for the deploy, the merge and the release: a declared `write` or `run` gets that action.
   - The German verbs count (*mergen*, *ausrollen*, *löschen*, *Issue anlegen*, *neu starten* and others), and so do *squash*, *sync*, `kubectl apply`, `terraform apply`, `helm upgrade` and a restart: a question that names one is an approval, and on a host that pins keys its yes needs a signature. A few more harmless questions become approvals too.
   - An ask declared `write` or `run` that asks for another action gets that action, so a person no longer signs a "write" for a merge; for these two `object` and `scope` are read as well. Any other declared action stays.
   - A word that asks for an act names the action before one that only holds its name: "Delete the merged branch" is a delete, not a merge, and "Add the release notes to PR 25" stays a write.

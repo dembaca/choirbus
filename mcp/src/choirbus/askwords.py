@@ -38,8 +38,19 @@ _NOUN = re.compile(r"\s+(?!(?:a|after|again|already|an|and|are|as|at|be|before|b
                    r"|via|was|were|when|with|without|yet|und|oder|werden|wird)\b)[^\W\d]", re.I)
 # "PR 5, which removes the flag", "PR 5 (removes the flag)": what the thing does, no act of the agent's.
 _DOES = re.compile(r"(?:\b(?:that|which|who|PR(?:\s+#?\d+)?)\s+|#\d+\s+|[(:]\s*)$", re.I)
-# "label it as ready to merge", "with the next release", "no merge", "you merge it": a text, a time, or not the agent's.
-_NOT_ASKED = re.compile(r"\b(?:as ready (?:to|for)|next|last|nächste[nmrs]?|letzte[nmrs]?|no|kein(?:e|en)?|you)\s+$", re.I)
+# "label it as ready to merge", "no merge", "you merge it": a text, or not the agent's; "with the next release": a time.
+_NOT_ASKED = re.compile(r"\b(?:as ready (?:to|for)|no|kein(?:e|en)?|you)\s+$", re.I)
+_WHEN = re.compile(r"\b(?:next|last|nächste[nmrs]?|letzte[nmrs]?)\s+$", re.I)
+# "Run the deploy script", "Cut the next release", "Merge request 5 annehmen": who starts the thing asks for the act.
+# Not "how to run the deploy script", nor the things nobody starts ("accept the release notes").
+_STARTED = re.compile(
+    r"(?:^|[.,;:?!(\n]\s*|(?<!how )\bto\s+|\b(?:I|we|and|then|now|please|ich|und|dann|bitte)\s+)"
+    r"(?:run|start|trigger|press|cut|accept|kick\s?off|launch|starte|drücke)\s+"
+    r"(?:(?:the|an?|this|that|our|den|die|das|diese[ns]?)\s+)?"
+    r"(?:(?!(?:and|or|for|of|to|in|on|after|before|with|without|no|und|oder|für|mit|ohne|kein\w*)\b)[\w.]+\s+){0,2}$", re.I)
+_STARTED_DE = re.compile(r"(?:(?!\b(?:und|oder|nicht)\b)[^.,;:?!()\n])*\b(?:starten|auslösen|auszulösen|drücken"
+                         r"|annehmen|anzunehmen|ausführen|auszuführen)\b", re.I)
+_NEVER_STARTED = re.compile(r"/|[ -](?:notes?|commits?|conflicts?|keys?|plans?)\b", re.I)
 _CLAUSE = re.compile(r"[.,;:?!()\n]")
 _BRANCH = re.compile(r"\b(?:fix|feat|feature|chore|docs|refactor|test)/$", re.I)
 
@@ -56,11 +67,21 @@ def _thing(name: str, after: str) -> bool:
     return bool(_THING.match(after)) and (name in _THING_OF or after[0] in "-/")
 
 
+def _started(m: re.Match[str], before: str, after: str) -> bool:
+    """Whether a verb that starts the named thing stands beside it."""
+    if _NEVER_STARTED.match(after):
+        return False
+    lead = before if m.start() <= len(before) else "…" + before  # a cut text begins no clause
+    return bool(_STARTED.search(lead) or _STARTED_DE.match(after))
+
+
 def _asks(name: str, m: re.Match[str]) -> bool:
     """Whether a hit asks for the act; in doubt it does."""
     word, before, after = m[0], m.string[max(0, m.start() - 40):m.start()], m.string[m.end():m.end() + 40]
-    return not any((_thing(name, after), word.endswith("s") and _DOES.search(before), _NOT_ASKED.search(before),
-                    _BRANCH.search(before), _told(word, before, after)))
+    if any((_BRANCH.search(before), _NOT_ASKED.search(before), _told(word, before, after),
+            word.split()[0].endswith("s") and _DOES.search(before))):
+        return False
+    return not (_thing(name, after) or _WHEN.search(before)) or (name in _THING_OF and _started(m, before, after))
 
 
 def _matches(rx: re.Pattern[str], texts: tuple[str, ...]) -> Iterator[re.Match[str]]:
