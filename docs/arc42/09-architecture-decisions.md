@@ -9104,7 +9104,7 @@ chart has no scrape object, alert rule or dashboard.
 
    | Metric | Type, labels | Counted or read in |
    | --- | --- | --- |
-   | `choirbus_auth_logins_total` | counter; `result` = issued, refused; `reason` = none, token, not_member, no_home, copied_session, brake, rate_limited, directory, other | `services/auth/internal/callout/service.go`: `Service.handle` |
+   | `choirbus_auth_logins_total` | counter; `result` = issued, refused, unanswered (`handle` returns without answering in four places: the request unreadable, the answer not signed or not encrypted); `reason` = none, token, not_member, no_home, copied_session, brake, rate_limited, directory, other | `services/auth/internal/callout/service.go`: `Service.handle` |
    | `choirbus_auth_login_duration_seconds` | histogram | the same function |
    | `choirbus_auth_credentials_live` (agents whose last credential has not expired; 15 minutes each) | gauge | `Service.authorize`, names held in memory only |
    | `choirbus_auth_blocked_sessions` (sessions the theft watch refuses now) | gauge | `services/auth/internal/theft/guard.go`: a new method of `Guard` |
@@ -9112,8 +9112,6 @@ chart has no scrape object, alert rule or dashboard.
    | `choirbus_bridge_connected` | gauge; `to` = nats, mattermost | the connection from `cmd/bridged/main.go`: `connect`; `internal/mmws/mmws.go`: `Reader.Up` |
    | `choirbus_bridge_homes_stuck` | gauge | `cmd/bridged/health.go`: `health.stuckOn` |
    | `choirbus_bridge_oldest_undelivered_seconds` (oldest bus post being retried; not the way from Mattermost to the bus) | gauge | `internal/reader/reader.go`: `Reader.retry` |
-   | `choirbus_bridge_posts_waiting` (bus posts not yet copied to Mattermost) | gauge | `internal/reader/filters.go`: the consumer info `FilterCheck.filters` already reads; sum of `num_pending` and `num_ack_pending`, asked every 30 s instead of hourly (about 30 lines, no new NATS right) |
-   | `choirbus_bridge_last_copy_timestamp_seconds` (absent until the first copy since the start) | gauge | `internal/reader/reader.go`: `Reader.one`, after `Mirror.Handle` succeeds (about 10 lines) |
    | `choirbus_console_ready` | gauge | `console_server/app.py`: the check behind `/healthz` |
    | `choirbus_console_release_pin_verified` (absent without a pin) | gauge | `console_server/telemetry.py`: `render`, from `pin.py`: `load` |
    | `choirbus_bus_asks_oldest_age_seconds` (shown, no alert) | gauge | `telemetry.py`: `render`, from `fleet.py`: `Fleet.asks` |
@@ -9128,7 +9126,7 @@ chart has no scrape object, alert rule or dashboard.
    | --- | --- |
    | The login service's metrics are absent for 5 min | Look at its pod and log: nobody can log in. |
    | Keycloak does not answer for 5 min | Check Keycloak and the network to it. |
-   | 5 or more logins refused and none issued, 10 min | Read the `reason` label, then the log. |
+   | 5 or more logins refused or unanswered, counted together, and none issued, 10 min | Read the `result` and `reason` labels, then the log. |
    | A session is blocked by the theft watch | Ask the owner whether two networks are theirs (`CB_AUTH_CALLOUT_SAME_NETWORKS`), else treat the login as copied. |
    | Live agents at or below half of the last hour's peak (peak 3 or more), 20 min | Ask a person whether their agents can log in; check Keycloak's log. |
    | NATS metrics absent for 5 min | Look at the NATS pod: the bus is down. |
@@ -9177,22 +9175,25 @@ chart has no scrape object, alert rule or dashboard.
 
 **Part 2, service health on the Stats page.** Not a tab or page of its own: the console's existing
 Stats page shows operators four tiles, each with a state (OK, fault or **no report**, when the service
-stopped writing), since when, the reason of a fault and two numbers. The login service and the bridge
-write this as a small status record to NATS at an interval, from the **same values** they export;
+stopped writing), since when, the reason of a fault and up to two numbers. The login service and the bridge
+write their tile's values as a small status record to NATS at an interval, from the **same values** they export;
 each also keeps the time and reason of its last change of state.
 
-| Tile | Two numbers | From |
+| Tile | Numbers | From |
 | --- | --- | --- |
 | Login service | logins and refusals in the last hour | the increments of `choirbus_auth_logins_total`, also kept in a one-hour window in the service (about 30 lines) |
-| NATS | connections; storage used in % | the console reads the exporter's page: `gnatsd_varz_connections`, and the streams' `jetstream_stream_total_bytes` against `jetstream_server_max_storage`; without the exporter both show n/a |
-| Bridge | posts waiting; since the last copy | the two bridge metrics above |
-| Console | sign-ins held; age of its data | `choirbus_console_sessions_open` (sessions, not people); the last delivery to the viewing session's reader (not recorded yet, about 5 lines) |
+| NATS | response time; agents reachable | what the console knows itself: the time its check of NATS takes (to be measured) and the agents of its fleet view that are not offline; "since when" means since the console has been connected |
+| Bridge | age of the oldest undelivered post; stuck homes | `choirbus_bridge_oldest_undelivered_seconds` and `choirbus_bridge_homes_stuck` |
+| Console | age of its data | the last delivery to the viewing session's reader (not recorded yet, about 5 lines) |
 
-The console judges its own readiness and pin itself and NATS by its own connection. It gets no new
-NATS right for this, only a NetworkPolicy rule to the exporter. "Since the last copy" grows on a quiet
-night, so it is shown and never alerted on. A tile with no report also puts a grey mark on the Stats
-tab (recommended; the owner decides). The records need new NATS rights (section 8.3) and the tiles a
-line in "Console functions by role".
+"Posts waiting" and "since the last copy" are not numbers today. The first would be cheap to get from
+the consumer information the bridge already reads hourly (about 30 lines, no new right), the second a
+timestamp in `Reader.one` (about 10 lines); they are left out, since the two values above show the same
+fault. A count of people signed in does not exist either (`choirbus_console_sessions_open` counts
+sessions), so the console tile has none. The console judges its own readiness and pin itself and NATS
+by its own connection; it gets no new permission for NATS. A tile with no report also puts a grey mark
+on the Stats tab (recommended; the owner decides). The records need new NATS rights (section 8.3) and
+the tiles a line in "Console functions by role".
 
 **Alternatives:** the Prometheus client library (point 4); a token or TLS on every page (point 3); the
 console collecting and storing all numbers itself (a second monitoring system); `/healthz` probes alone
