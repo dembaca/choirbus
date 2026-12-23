@@ -1,0 +1,104 @@
+package homes
+
+import (
+	"bytes"
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// oidc is a member of the channel who logs in by OpenID with its own id as auth data, as the
+// fakes bind accounts.
+func oidc(uid string) MemberFacts {
+	return MemberFacts{UserID: uid, AuthService: "oidc", AuthData: uid}
+}
+
+// #1429, ADR-043 point 10, RT-6.61 step 7: the report names the people in the home's channel
+// who are not of the home, sorted, and leaves out the home's people, bots, the bridge's bot and
+// accounts bound to no one. Nobody is removed.
+func TestKeeperReportsThePeopleInTheChannelNotOfTheHome(t *testing.T) {
+	f := newFakes()
+	f.people = []string{"a1"}
+	f.own("a1", "u1")
+	f.own("z9", "u9") // in the channel, of another home
+	f.own("b2", "u2")
+	f.bound["ub"] = "a-bot" // a bot, even one bound to a person
+	f.members = []MemberFacts{oidc("u9"), oidc("u1"), {UserID: "botid"}, {UserID: "ub", AuthService: "oidc", AuthData: "ub", Bot: true},
+		oidc("u-nobody"), {UserID: "u2", AuthService: "gitlab", AuthData: "u2"}, oidc("u2"), oidc("u2")}
+	k := f.keeper(caught(bound("a", Active, "")), nil)
+	k.Once(context.Background())
+	want := PeopleReport{Added: 1, Missing: []Gap{}, NotOfHome: []string{"b2", "z9"}, MembersRead: true}
+	if len(f.reports) != 1 || !reflect.DeepEqual(f.reports[0], want) {
+		t.Fatalf("reports %+v", f.reports)
+	}
+	for _, a := range f.added {
+		if strings.HasSuffix(a, "|u9") || strings.HasSuffix(a, "|u2") {
+			t.Fatalf("a person not of the home was added: %v", f.added)
+		}
+	}
+	k.aligned = nil // the next pass reads the same: no report again
+	k.Once(context.Background())
+	if len(f.reports) != 1 || f.membersAsk != 2 {
+		t.Fatalf("a report that did not change was sent again: %+v (%d reads)", f.reports, f.membersAsk)
+	}
+	f.members = f.members[1:] // z9 is gone: a new report
+	k.aligned = nil
+	k.Once(context.Background())
+	if len(f.reports) != 2 || !reflect.DeepEqual(f.reports[1].NotOfHome, []string{"b2"}) {
+		t.Fatalf("reports %+v", f.reports)
+	}
+}
+
+// Without a full read of the home's people (groups_unread, or none) the channel is not compared,
+// and a channel whose members cannot be read is reported as not read, never as "none" (#1429).
+func TestKeeperComparesTheChannelOnlyOnAFullRead(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer PeopleAnswer
+		err    error
+		asks   int
+	}{
+		{"groups unread", PeopleAnswer{Anchors: []string{"a1"}, GroupsUnread: true}, nil, 0},
+		{"no people", PeopleAnswer{}, nil, 0},
+		{"members not read", PeopleAnswer{Anchors: []string{"a1"}}, errRead, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakes()
+			f.own("z9", "u9")
+			f.members, f.membersErr = []MemberFacts{oidc("u9")}, tc.err
+			var buf bytes.Buffer
+			k := f.keeper(caught(bound("a", Active, "")), &buf)
+			rep, err := k.reportOf(t, tc.answer)
+			if err != nil || rep.MembersRead || rep.NotOfHome != nil || f.membersAsk != tc.asks {
+				t.Fatalf("%+v %v (%d reads)", rep, err, f.membersAsk)
+			}
+			if tc.err != nil && !strings.Contains(buf.String(), "members of the home's channel are not read") {
+				t.Fatalf("log %s", buf.String())
+			}
+		})
+	}
+}
+
+// reportOf is the report of one pass over home "a" with this answer of the login service.
+func (k *Keeper) reportOf(t *testing.T, a PeopleAnswer) (PeopleReport, error) {
+	t.Helper()
+	f := k.Dir.(fLogin).f
+	f.answers = []PeopleAnswer{a}
+	return k.join(context.Background(), "a", "chan-a")
+}
+
+// A channel with more people not of the home than one report takes names the first MaxNotOfHome.
+func TestKeeperBoundsThePeopleNotOfTheHome(t *testing.T) {
+	f := newFakes()
+	for i := range MaxNotOfHome + 5 {
+		uid := "u" + string(rune('a'+i/26)) + string(rune('a'+i%26))
+		f.own("z"+uid, uid)
+		f.members = append(f.members, oidc(uid))
+	}
+	k := f.keeper(caught(bound("a", Active, "")), nil)
+	rep, err := k.reportOf(t, PeopleAnswer{Anchors: []string{"a1"}})
+	if err != nil || len(rep.NotOfHome) != MaxNotOfHome || rep.NotOfHome[0] != "zuaa" || !rep.MembersRead {
+		t.Fatalf("%d %v %v", len(rep.NotOfHome), rep.NotOfHome[:1], err)
+	}
+}

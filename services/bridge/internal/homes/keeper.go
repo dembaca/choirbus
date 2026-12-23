@@ -52,6 +52,21 @@ type PersonFacts struct {
 	Deleted, Bot, InTeam  bool
 }
 
+// MemberFacts are what the keeper reads of a member of a home's channel with the admin token:
+// the account, how it logs in (the binding's proof, as in PersonFacts) and whether it is a bot.
+type MemberFacts struct {
+	UserID, AuthService, AuthData string
+	Bot                           bool
+}
+
+// MaxChannelMembers is how many members of a home's channel the keeper reads at most; a channel
+// with more counts as not read (members_read false), never as read in part (#1429).
+const MaxChannelMembers = 2000
+
+// MaxNotOfHome is how many people one report names as not of the home: with MaxGaps gaps beside
+// them the report stays within the 32 KiB a login service takes per request (#1429).
+const MaxNotOfHome = 100
+
 // Admin is what the admin token does in Mattermost.
 type Admin interface {
 	HomeChannel(ctx context.Context, name string) (ChannelFacts, bool, error)
@@ -60,6 +75,9 @@ type Admin interface {
 	// ChannelOpen: whether the channel is open to the team (anything but type P), read with the
 	// admin token, which reads a private channel the bridge bot is not in yet (#1179).
 	ChannelOpen(ctx context.Context, channelID string) (bool, error)
+	// ChannelMembers are the channel's members, every page up to MaxChannelMembers; an error when
+	// they cannot be read or there are more (#1429).
+	ChannelMembers(ctx context.Context, channelID string) ([]MemberFacts, error)
 	ArchiveChannel(ctx context.Context, channelID string) error
 	Person(ctx context.Context, userID string) (PersonFacts, error)
 }
@@ -105,12 +123,24 @@ type Gap struct {
 }
 
 // PeopleReport is the outcome of one pass over a home's people: how many are in its channel
-// (added now, or already in), and who is not.
+// (added now, or already in), and who is not. NotOfHome are the people in the channel who are
+// not of the home, by anchor, sorted (#1429, ADR-043 point 10): in a channel the bridge was given
+// they may never have belonged, so nothing says they left. MembersRead says the channel's members
+// were read and compared with a full read of the home's people; without it NotOfHome says nothing
+// (and a bridge of an older release sends neither).
 type PeopleReport struct {
-	Added   int   `json:"added"`
-	Missing []Gap `json:"missing"`
+	Added       int      `json:"added"`
+	Missing     []Gap    `json:"missing"`
+	NotOfHome   []string `json:"not_of_home,omitempty"`
+	MembersRead bool     `json:"members_read,omitempty"`
 
 	groupsUnread bool // the answer said groups_unread; not reported
+}
+
+// same says the two reports name the same people: a report that is the same is not sent again.
+func (r PeopleReport) same(o PeopleReport) bool {
+	return r.Added == o.Added && r.MembersRead == o.MembersRead &&
+		slices.Equal(r.Missing, o.Missing) && slices.Equal(r.NotOfHome, o.NotOfHome)
 }
 
 // Accounts are the login service's account records (inbound.Accounts): the
@@ -607,7 +637,45 @@ func (k *Keeper) join(ctx context.Context, home, channelID string) (PeopleReport
 	if len(rep.Missing) > MaxGaps {
 		rep.Missing = rep.Missing[:MaxGaps]
 	}
+	rep.NotOfHome, rep.MembersRead = k.notOfHome(ctx, home, channelID, people)
 	return rep, nil
+}
+
+// notOfHome are the anchors of the channel's members who are not of the home (#1429, RT-6.61
+// step 7), sorted, and whether they were compared: only with a full read of the home's people
+// (no groups_unread, not empty) and a full read of the channel's members. Bots, the bridge's
+// bot and an account bound to no person are left out. Nobody is removed (ADR-016 decision 5).
+func (k *Keeper) notOfHome(ctx context.Context, home, channelID string, people PeopleAnswer) ([]string, bool) {
+	if people.GroupsUnread || len(people.Anchors) == 0 {
+		return nil, false
+	}
+	members, err := k.Admin.ChannelMembers(ctx, channelID)
+	if err != nil {
+		k.Log.Warn("homes: the members of the home's channel are not read", "home", home, "error", err)
+		return nil, false
+	}
+	var out []string
+	for _, m := range members {
+		if anchor := k.otherPerson(m, people.Anchors); anchor != "" && !slices.Contains(out, anchor) {
+			out = append(out, anchor)
+		}
+	}
+	slices.Sort(out)
+	return out[:min(len(out), MaxNotOfHome)], true
+}
+
+// otherPerson is the anchor of the person a channel member's account is bound to, when that
+// person is not among the home's: "" for a bot, the bridge's bot, an account bound to no one,
+// and a person of the home.
+func (k *Keeper) otherPerson(m MemberFacts, anchors []string) string {
+	if m.Bot || m.UserID == k.BotID {
+		return ""
+	}
+	anchor := k.Accounts.Bound(m.UserID, m.AuthService, m.AuthData)
+	if anchor == "" || slices.Contains(anchors, anchor) {
+		return ""
+	}
+	return anchor
 }
 
 // person is the Mattermost account of an anchor that may be added: its record
@@ -679,7 +747,7 @@ func (k *Keeper) sameReport(home string, rep PeopleReport) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	last, ok := k.reported[home]
-	return ok && last.Added == rep.Added && slices.Equal(last.Missing, rep.Missing)
+	return ok && last.same(rep)
 }
 
 func (k *Keeper) noteReported(home string, rep PeopleReport) {

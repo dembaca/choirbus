@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -846,6 +847,49 @@ func (m *Adapter) Person(ctx context.Context, userID string) (homes.PersonFacts,
 	}
 	return homes.PersonFacts{AuthService: u.AuthService, AuthData: u.AuthData, Deleted: u.DeleteAt != 0,
 		Bot: u.IsBot, InTeam: err == nil && member.DeleteAt == 0}, nil
+}
+
+// channelMembersPage is how many members one page of a channel's user list holds: Mattermost's
+// most per page.
+const channelMembersPage = 200
+
+// ChannelMembers are the active members of a home's channel, read with the admin token page by
+// page (#1429, RT-6.61 step 7): the user list, since only it carries how each account logs in
+// (auth data, which only a system admin sees) and whether it is a bot. The bridge bot's token
+// reads the members of a channel it is in, without auth data, and is refused (403) for one it is
+// not in. More than homes.MaxChannelMembers is an error, never a list read in part.
+func (m *Adapter) ChannelMembers(ctx context.Context, channelID string) ([]homes.MemberFacts, error) {
+	var out []homes.MemberFacts
+	for page := 0; page*channelMembersPage < homes.MaxChannelMembers; page++ {
+		batch, err := m.channelMembersAt(ctx, channelID, page)
+		if err != nil {
+			return nil, fmt.Errorf("the members of channel %s: %w", channelID, err)
+		}
+		out = append(out, batch...)
+		if len(batch) < channelMembersPage {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("channel %s has %d members or more", channelID, homes.MaxChannelMembers)
+}
+
+func (m *Adapter) channelMembersAt(ctx context.Context, channelID string, page int) ([]homes.MemberFacts, error) {
+	var users []struct {
+		ID          string `json:"id"`
+		AuthService string `json:"auth_service"`
+		AuthData    string `json:"auth_data"`
+		IsBot       bool   `json:"is_bot"`
+	}
+	q := url.Values{"in_channel": {channelID}, "active": {"true"},
+		"page": {strconv.Itoa(page)}, "per_page": {strconv.Itoa(channelMembersPage)}}
+	if err := m.do(ctx, http.MethodGet, "/api/v4/users?"+q.Encode(), nil, m.Cfg.Token, &users); err != nil {
+		return nil, err
+	}
+	out := make([]homes.MemberFacts, 0, len(users))
+	for _, u := range users {
+		out = append(out, homes.MemberFacts{UserID: u.ID, AuthService: u.AuthService, AuthData: u.AuthData, Bot: u.IsBot})
+	}
+	return out, nil
 }
 
 // AddMember adds a user who is in the team to the channel; already a member

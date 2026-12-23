@@ -24,7 +24,8 @@ const (
 	queue          = "authd"
 	// maxRequest bounds a request's body: {"v":1,"id":"<26 characters>"}, with up to
 	// directory.MaxChatGaps people not added (an anchor of at most 64 characters, a reason of
-	// at most 12) beside it.
+	// at most 12) and directory.MaxChatNotOfHome anchors of people not of the home beside it.
+	// A bridge bounds its report to it, since a login service of an older release takes no more.
 	maxRequest = 32 << 10
 )
 
@@ -52,9 +53,18 @@ type ChatIDRequest struct {
 }
 
 // PeopleReport is how many people the bridge added or found in the channel, and who is missing.
+// NotOfHome are the anchors of the people in the channel who are not of the home, MembersRead
+// whether the bridge read the channel's members and compared them (#1429, RT-6.61 step 7); a
+// bridge of an older release sends neither, and a login service of an older release ignores them.
 type PeopleReport struct {
-	Added   int                 `json:"added"`
-	Missing []directory.ChatGap `json:"missing"`
+	Added       int                 `json:"added"`
+	Missing     []directory.ChatGap `json:"missing"`
+	NotOfHome   []string            `json:"not_of_home,omitempty"`
+	MembersRead bool                `json:"members_read,omitempty"`
+}
+
+func (p PeopleReport) chatReport() directory.ChatReport {
+	return directory.ChatReport{Added: p.Added, Gaps: p.Missing, NotOfHome: p.NotOfHome, MembersRead: p.MembersRead}
 }
 
 // Answer is a request's answer when it is not Members: {"v":1,"ok":true} or
@@ -147,7 +157,7 @@ func (s *Server) chatID(ctx context.Context, home string, data []byte) any {
 		if s.Now != nil {
 			now = s.Now
 		}
-		if err := s.Dir.SetChatPeople(ctx, home, directory.ChatReport{Added: req.People.Added, Gaps: req.People.Missing}, now().Unix()); err != nil {
+		if err := s.Dir.SetChatPeople(ctx, home, req.People.chatReport(), now().Unix()); err != nil {
 			s.Log.Info("homes", "event", "people report refused", "channel", home, "reason", err.Error())
 			return Answer{V: 1, Error: public(err)}
 		}

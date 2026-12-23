@@ -195,10 +195,12 @@ type fakeDir struct {
 	err     error
 	set     []string
 	people  []string // "home added gap,gap"
+	reports []directory.ChatReport
 }
 
 func (d *fakeDir) SetChatPeople(_ context.Context, name string, rep directory.ChatReport, _ int64) error {
 	added, gaps := rep.Added, rep.Gaps
+	d.reports = append(d.reports, rep)
 	if d.err != nil {
 		return d.err
 	}
