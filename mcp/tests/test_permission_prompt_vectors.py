@@ -1,6 +1,6 @@
 """RT-6.13, ADR-022's amendment of 2026-12-23 (#1380): the contract between the host, the bridge, the console and its
-page about one permission prompt, as the shared vectors of tests/vectors/permission-prompt.json. Nothing in the product
-speaks it yet. The small strict reader here is a test's own, and so are its twins in
+page about one permission prompt, as the shared vectors of tests/vectors/permission-prompt.json. The host's
+wiring is held to it in test_permission_console.py. The small strict reader here is a test's own, and so are its twins in
 services/bridge/internal/permission/contract_test.go and console/web/src/trust/promptVectors.test.ts: the three
 prove that the languages read the same bytes alike. Whoever builds a side holds its product code to the same file.
 

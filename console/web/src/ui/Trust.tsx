@@ -1,6 +1,8 @@
 import { type AgentCard, type ConsoleApi, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { approvalHomes } from "./approvalsSign"
 import { SignedApprovals } from "./SignedApprovals"
+import type { Foreign } from "./useForeign"
+import type { SettingsSigning } from "./useSettingsSigning"
 import type { Approvals } from "./useApprovals"
 import { useNow } from "./TrustParts"
 import { YourKeys } from "./YourKeys"
@@ -25,9 +27,12 @@ export function keysHomes(cards: AgentCard[] | undefined, homes: string[], perso
   return homes.filter((h) => cards?.some((c) => c.home === h && c.for === person && versionAtLeast(c.version)) === true)
 }
 
+/** Stops nobody from adding a key or signing, so it is a tooltip on "Your Passkeys". */
+const UNREAD_TIP = `No agent of yours runs ${KEYS_FROM} or later yet`
+
 /** A person's own keys (ADR-024 as amended by ADR-038, RT-6.55): "Your Passkeys", the login service's key list that
  * the hosts of the person's agents read. Shown to everyone with a home and a known anchor; an operator, who sees
- * the agent cards, is told when no agent of theirs runs a release that reads the list yet. */
+ * the agent cards, is told in a tooltip when no agent of theirs runs a release that reads the list yet. */
 export function TrustPanel({ api, me, cards, homes, onKeys }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; homes: string[]
   /** The key list as this panel read or changed it: what the box above signs with. */
@@ -40,8 +45,7 @@ export function TrustPanel({ api, me, cards, homes, onKeys }: {
   return (
     <>
       {anchor === "" && <p className="homes-note">Your login's anchor is not known yet: your keys wait for it.</p>}
-      {anchor !== "" && <YourKeys api={api} anchor={anchor} loginStale={stale} {...(onKeys ? { onView: onKeys } : {})} {...(me.freshLogin ? { freshLogin: me.freshLogin } : {})} />}
-      {anchor !== "" && unread && <p className="homes-note">No agent of yours runs {KEYS_FROM} or later yet.</p>}
+      {anchor !== "" && <YourKeys api={api} anchor={anchor} loginStale={stale} {...(unread ? { tip: UNREAD_TIP } : {})} {...(onKeys ? { onView: onKeys } : {})} {...(me.freshLogin ? { freshLogin: me.freshLogin } : {})} />}
     </>
   )
 }
@@ -54,9 +58,9 @@ export function trustHomeNames(data: HomesAnswer): string[] {
 
 /** The "Default Settings" box with "Your Passkeys" in it, in the Yours view (the canvas): for a person who owns a
  * home or belongs to one (their agents may run in either), also outside the operators group. */
-export function TrustSection({ a, api, me, cards, data, inRow }: {
-  a: Approvals; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null; inRow?: boolean
+export function TrustSection({ a, f, s, api, me, cards, data, inRow }: {
+  a: Approvals; f: Foreign; s: SettingsSigning; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null; inRow?: boolean
 }) {
   if (data === null) return null
-  return <SignedApprovals a={a} api={api} me={me} cards={cards} data={data} inRow={inRow} />
+  return <SignedApprovals a={a} f={f} s={s} api={api} me={me} cards={cards} data={data} inRow={inRow} />
 }

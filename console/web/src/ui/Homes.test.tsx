@@ -5,7 +5,7 @@ import type { AgentCard, HomeAct, HomeRecord, HomesAnswer } from "../api/types"
 import { NAV, VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
 import { AdminLater, ADMIN_TEXT, noAgentsText, agentCounts, agentsText, CoordinationSettings, DebugSection, countText, CreateForm, Homes,
-  HomeActions, HomeRow, homeDirty, MembersSetting, Inbox, chatPeopleLine, mandateEnd, mandateLook, OwnedRows, retiredText, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
+  HomeActions, HomeRow, homeDirty, MembersSetting, Inbox, chatPeopleLine, mandateEnd, mandateLook, OwnedRows, retiredText, taskHomes, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { OtherHomes } from "./TrustFollow"
 import { hitOf, openAfterClick, type Hit } from "./homeClose"
 import { mockApi } from "../api/mock"
@@ -80,17 +80,15 @@ describe("the Homes page", () => {
     <HomeRow home={h} names={names} agents={over.agents} open={over.open ?? false} onEdit={noop}
       onAct={over.onAct ?? noop} confirm={() => over.ok ?? true}><span>the forms</span></HomeRow>
 
-  it("lists an own home as a compact row: state chip, members, the three summary cells", () => {
+  it("lists an own home as a compact row: state chip, members, the four summary cells", () => {
     const html = renderToStaticMarkup(row(home({ halt: { by: "u-ann-0002", admin: true, at: 1, why: "audit" } }), { agents: 3 }))
     expect(html).toContain("homes-chip--wait")
     expect(html).toContain("halted: audit (by an administrator)")
     expect(html).toContain("1 member")
     expect(html).toContain("3 agents")
     expect(html).toMatch(/Chat mirror.*homes-dot--on.*Mattermost/)
-    expect(html).toMatch(/Ask mode<\/span><span class="home-row__value">not set/)
-    expect(html).toMatch(/Mandate<\/span><span class="home-row__value">off/)
-    expect(html).toContain(">Edit<")
-    expect(html).toContain(">Remove<")
+    expect(html).toMatch(/Chat mirror.*Ask mode<\/span><span class="home-row__value">not set.*Tasks from<\/span><span class="home-row__value">Coordinator</)
+    for (const t of ["Edit", "Remove"]) expect(html).toContain(`title="${t}" aria-label="${t} alpha"`)
     expect(html).not.toContain("the forms")
     expect(personName({}, "0123456789abcdef")).toBe("01234567…")
   })
@@ -112,8 +110,8 @@ describe("the Homes page", () => {
     expect(html).toContain("no chat channel")
     expect(renderToStaticMarkup(row(home({ purpose: "the shop's checkout" })))).toContain("the shop&#x27;s checkout")
     expect(html).not.toContain("homes-dot--on")
-    expect(html).toContain(">coordinator<")
-    expect(html).toContain(">ops until 2026-12-20<")
+    expect(html).toContain(">Coordinator first<")
+    expect(html).toMatch(/aria-label="Coordinator">👑<\/span> of ops<\/span>.*>until 2026-12-20</)
     expect(html).toContain("homes-chip--ok")
     expect(html).not.toContain("agent")
   })
@@ -372,9 +370,9 @@ describe("Coordination Settings and Debug", () => {
 
   it("shows the current settings, who set them and when", () => {
     const html = both(home({ agents: set }))
-    expect(html).toContain("Ask mode: coordinator (set by andreas.dembach 2026-12-08T09:00:00Z)")
-    expect(html).toContain("Mandate: ops until 2026-12-20, ship it (set by dion 2026-12-08T09:05:00Z)")
-    expect(html).toContain("Debug: wake, asks until 2026-12-08T10:00:00Z (set by dion")
+    expect(html).toContain('Ask mode: Coordinator first (<span title="2026-12-08T09:00:00Z">set by andreas.dembach</span>)')
+    expect(html).toContain('Accept tasks from: <span role="img" aria-label="Coordinator">👑</span> of ops until 2026-12-20, ship it (<span title="2026-12-08T09:05:00Z">set by dion</span>)')
+    expect(html).toContain('Debug: wake, asks until 2026-12-08T10:00:00Z (<span title="2026-12-08T09:00:00Z">set by dion</span>)')
     expect(html).toContain("End mandate")
     expect(html).not.toContain("<details open")               // Debug is folded until asked for
   })
@@ -383,7 +381,7 @@ describe("Coordination Settings and Debug", () => {
     expect(late).toContain("Debug: none")
     const bare = both(home())
     expect(bare).toContain("Ask mode: not set")
-    expect(bare).toContain("Mandate: none")
+    expect(bare).toContain("Accept tasks from: Coordinator")
     expect(bare).not.toContain("End mandate")
   })
   it("posts each save", () => {
@@ -407,12 +405,23 @@ describe("Coordination Settings and Debug", () => {
     expect(m.sent).toEqual([{ act: "agents", home: "alpha", mandate: { home: "ops" } }])
   })
   it("ends the mandate and switches debug off with null", () => {
-    const r = run(home({ agents: set }))
-    r.click("End the mandate of alpha"); r.click("Switch debug off in alpha")
+    const r = run(home({ agents: set }), { mHome: "" })
+    r.click("Save the mandate of alpha"); r.click("Switch debug off in alpha")
     expect(r.sent).toEqual([
       { act: "agents", home: "alpha", mandate: null },
       { act: "agents", home: "alpha", debug: null },
     ])
+    // nothing to end where no mandate stands: "Save" waits for a home
+    expect(button(run(home(), { mHome: "" }).tree, "Save the mandate of alpha").props.disabled).toBe(true)
+  })
+  it("offers this home's coordinator, then the person's homes and those they belong to, never a retired one (\"Tasks from\")", () => {
+    const data = { owned: [home(), home({ name: "beta" }), home({ name: "gone", retired: { by: "a", at: "t" } } as Partial<HomeRecord>)],
+      member: [{ name: "acme", owner: "u", state: "active" }, { name: "old", owner: "u", state: "retired" }] } as unknown as HomesAnswer
+    expect(taskHomes(data, "alpha")).toEqual({ own: ["beta"], member: ["acme"] })
+    const html = renderToStaticMarkup(<CoordinationSettings home={home()} onAct={noop} homes={taskHomes(data, "alpha")} />)
+    expect(html).toMatch(/This home&#x27;s coordinator.*label="Your homes".*Coordinator of beta.*label="Homes you belong to".*Coordinator of acme/)
+    // a home the record names that neither list holds still shows as picked
+    expect(renderToStaticMarkup(<CoordinationSettings home={home({ agents: set })} onAct={noop} />)).toContain('<option value="ops" selected="">Coordinator of ops</option>')
   })
   it("holds the mandate and debug saves back until they are valid", () => {
     const bad = run(home(), { mHome: "Bad Name" })
@@ -456,7 +465,8 @@ describe("the home's Mattermost channel (#1192, RT-6.50 step 12, RT-6.42 step 3)
   it("shows the line in the home's row", () => {
     const tree = <HomeRow home={home({ bindings: { mattermost: "main" } })} names={names} open={false} onEdit={noop} onAct={noop}
       confirm={() => true} chat={{ state: "not_in", why: "not_in_team" }} />
-    expect(renderToStaticMarkup(tree)).toContain("You are not in the Mattermost channel yet")
+    // below the row's cells, over its full width
+    expect(renderToStaticMarkup(tree)).toMatch(/Tasks from.*<\/button><\/div><span class="home-row__note home-row__note--warn" role="status">You are not in the Mattermost channel yet/)
   })
 })
 
@@ -486,7 +496,8 @@ describe("an ended mandate stays on the card, marked (#1264, RT-6.26 step 3)", (
     const html = renderToStaticMarkup(tree)
     expect(html).toContain("homes-mandate--expired")
     expect(html).toContain("expired 2020-01-01")
-    expect(html).toContain(">ops until 2020-01-01<")             // the record stays as it is
+    expect(html).toContain("👑</span> of ops</span>")
+    expect(html).not.toContain(">until 2020-01-01<")             // the record stays as it is
     ;(button(tree, `Remove the mandate of ${h.name}`).props.onClick as () => void)()
     expect(sent).toEqual([{ act: "agents", home: h.name, mandate: null }])
     let edits = 0
@@ -537,7 +548,7 @@ describe("retired homes fold under Retired without the empty summary (#1264)", (
     const h = home({ retired: { by: "a", admin: false, at: "2026-12-20T08:00:00Z" }, agents: { ask_mode: "coordinator" } })
     const html = renderToStaticMarkup(<HomeRow home={h} names={names} open={false} onEdit={noop} onAct={noop} confirm={() => true} />)
     expect(html).toContain("since 2026-12-20")
-    for (const gone of ["Chat mirror", "Ask mode", "Mandate"]) expect(html).not.toContain(gone)
+    for (const gone of ["Chat mirror", "Ask mode", "Tasks from"]) expect(html).not.toContain(gone)
   })
 
   it("says until when a retired home counts against the limit, from the login service's term", () => {

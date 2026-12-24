@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import { TrustRefused, type Ask, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { foreignRequestsEnvelope } from "../trust/build"
-import { noteSigned, preview, requester } from "../trust/foreign"
+import { preview, requester } from "../trust/foreign"
+import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { b64u, parse, unb64u, loads, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
 import { Asks } from "./Asks"
@@ -45,6 +46,9 @@ const info = (over: Partial<ForeignInfo> = {}): ForeignInfo => ({
   from: "person", who: "mira", home: "web-shop", post: "n1:web-shop:4", iat: NOW, record, known: NOW, ...over,
 })
 const data = (): ForeignData => ({ homes, keys })
+const saved = (over: Partial<SavedForeign> = {}): SavedForeign => ({
+  default: "approved", homes: [], until: NOW + 9, iat: NOW, envelope: "{}", exp: NOW + 9, took: [], old: {}, failed: [], ...over,
+})
 
 describe("RT-6.63 who asks is looked up, never read from the ask", () => {
   it("names an agent by the server's attestation word and a person by the home's members", () => {
@@ -87,7 +91,7 @@ describe("RT-6.63 what Yes, and here would sign", () => {
         .replace("erin.x", "evil.x")) as Bytes))) as Bytes)
     expect(await why(info({ record: forged }))).toBe(WHY.record)
     expect(await why(info({ known: NOW + 1 }))).toBe(WHY.newer)
-    noteSigned("alex", NOW + 5)
+    saveForeign("alex", saved({ iat: NOW + 5 }))
     expect(await why(info())).toBe(WHY.newer)
   })
   it("shows a person without a name here by their anchor", () => {
@@ -96,23 +100,25 @@ describe("RT-6.63 what Yes, and here would sign", () => {
   })
 })
 
-describe("RT-6.63 the record goes to the asked home first", () => {
-  const raw = new TextEncoder().encode("{}")
-  it("sends nothing further and throws where the asked home does not take it", async () => {
+describe("RT-6.63 the record goes to the asked home first and is kept for the Manage page", () => {
+  const give = (took: string[] = []) => ({ rec: saved({ took }), here: "web-shop", others: ["a", "web-shop"], anchor: "alex" })
+
+  it("sends the asked home first and stops at an old login", async () => {
     const api = mockApi()
     const sent: string[] = []
     api.trustSend = async ({ home }) => { sent.push(home); throw new TrustRefused("login_stale", 403, "/login") }
-    let took = false
-    await expect(deliverRecord(api, { raw, here: "web-shop", others: ["web-shop", "a"], took: () => { took = true } })).rejects.toThrow(TrustRefused)
-    expect([sent, took]).toEqual([["web-shop"], false])
+    const got = await deliverRecord(api, give())
+    expect([sent, got.login, got.saved?.took]).toEqual([["web-shop"], "/login", []])
   })
-  it("names the other homes that did not take it, not the ones without an agent", async () => {
+  it("names the homes that lack it, not the ones without an agent, and stores it", async () => {
     const api = mockApi()
     api.trustSend = async ({ home }) => {
       if (home === "idle") throw new TrustRefused("refused", 403)
       if (home === "down") throw new TrustRefused("unavailable", 503)
     }
-    expect(await deliverRecord(api, { raw, here: "web-shop", others: ["idle", "down", "web-shop"], took: () => {} })).toEqual(["down"])
+    const got = await deliverRecord(api, { ...give(), others: ["idle", "down"] })
+    expect([got.saved?.took, got.saved?.failed]).toEqual([["web-shop"], ["down"]])
+    expect(loadForeign("alex")?.took).toEqual(["web-shop"])
   })
   it("signs a record a reader takes", () => {
     const env = loads(unb64u(record)) as { object: string }
@@ -128,14 +134,26 @@ describe("RT-6.63 the gesture", () => {
     const p = await plan()
     expect(signRecord(p, me({ loginFreshUntil: NOW * 1000, freshLogin: "/login?fresh=1" }), NOW * 1000))
       .toMatchObject({ login: "/login?fresh=1" })
-    noteSigned("alex", NOW + 5)
+    saveForeign("alex", saved({ iat: NOW + 5 }))
     expect(signRecord(p, me(), NOW * 1000)).toEqual({ text: WHY.newer })
   })
   it("signs a record with a higher number than the card's, whatever this clock says, for 30 days", async () => {
     const got = signRecord(await plan(), me(), (NOW - 100) * 1000)
     if ("text" in got) throw new Error(got.text)
-    const env = loads(unb64u(b64u(await got.raw as Bytes))) as { object: string }
+    const rec = await got.record
+    const env = loads(new TextEncoder().encode(rec.envelope) as Bytes) as { object: string }
     expect(parse(unb64u(env.object))[1]).toMatchObject({ iat: NOW + 1, until: NOW + 1 + 30 * 86400, default: "approved" })
+    expect(rec).toMatchObject({ iat: NOW + 1, took: [], failed: [] })
+  })
+  it("carries the person's own levels over and never adds the asked home to them", async () => {
+    const own = async (): Promise<string[] | undefined> => {
+      const got = signRecord(await plan(), me(), NOW * 1000)
+      if ("text" in got) throw new Error(got.text)
+      return (await got.record).own
+    }
+    expect(await own()).toBeUndefined()   // nothing signed here: the Manage page reads levels off the default
+    saveForeign("alex", saved({ own: ["data-lab"] }))
+    expect(await own()).toEqual(["data-lab"])
   })
 })
 

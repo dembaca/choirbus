@@ -154,12 +154,19 @@ PROVEN = {
         # `_shed_presence`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1379 (0.132.0, RT-6.52 step 12): approvallevel remembers a setting that came while the pins could not be
         # read (`_missed`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
+        # #1380 (0.132.0, RT-6.13 step 11): natsbus reads a `verdict` on `<bus>.ans` apart from an answer
+        # (`decode_console_verdict`, `on_verdict`) and `RequestError` says whether the bridge refused, which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1380 (0.132.0, RT-6.13 step 11, review): natsbus's `_publish` says when a body is on the connection
+        # (`written`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1495 (0.132.0): signedobj gained the `foreign-requests` kind and the trust handler hands such a
         # record to foreignrecord.py, which this walk reaches through natsbus; no reader of a bridge record
         # changed: the tags pass again; #1495: `clean_ask` drops the line of a held foreign request's mark
         # (foreignmark.py), which no ask before it carries: the tags pass again;
         # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
-        "2646f66045af4f005f4ee2134848e69d75c34b1826f643343f1bc0eec3a1a33a",
+        # the merge of the Manage page's branch (#1515) into the Asks page (#1495): the tags pass again
+        "0d8a5dfd6e30a205dfe9db8e5c01663883c35c03394e945dc2d76154b7ebece2",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

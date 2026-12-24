@@ -86,15 +86,3 @@ export function preview(homes: ForeignRequests["homes"], here: string, who: Requ
   return homes.filter((e) => e.people.length > 0).map(line)
     .sort((a, b) => Number(b.here) - Number(a.here) || a.home.localeCompare(b.home))
 }
-
-const KEY = (anchor: string): string => `cb.trust.foreign.${anchor}`
-
-/** The number of the record this browser signed last, 0 for none. */
-export function signedNumber(anchor: string): number {
-  try { return Number(localStorage.getItem(KEY(anchor))) || 0 } catch { return 0 }
-}
-
-export function noteSigned(anchor: string, iat: number): void {
-  if (iat <= signedNumber(anchor)) return
-  try { localStorage.setItem(KEY(anchor), String(iat)) } catch { /* private mode */ }
-}

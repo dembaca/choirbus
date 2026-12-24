@@ -13,8 +13,8 @@ const KEY = { cred: "Y3JlZA", pub: "cHVi", alg: "ES256" as const, label: "laptop
 const dec = (raw: Bytes) => loads(raw) as { object: string; proofs: Record<string, Json> }
 
 describe("RT-6.52 the page's objects", () => {
-  it("builds the key list's objects, the follow and the chat-approvals record: no owner-key and no key-removed for a host's carrier (ADR-038), nothing for another person", () => {
-    expect(Object.keys(build).sort()).toEqual(["chatApprovalsEnvelope", "envelope", "firstKeyEnvelope", "followEnvelope", "foreignRequestsEnvelope", "keyAddedEnvelope", "text"])
+  it("builds the key list's objects, the follow, the chat-approvals and the foreign-requests record: no owner-key and no key-removed for a host's carrier (ADR-038), nothing for another person", () => {
+    expect(Object.keys(build).sort()).toEqual(["chatApprovalsEnvelope", "envelope", "firstKeyEnvelope", "followEnvelope", "foreignRequestsEnvelope", "keyAddedEnvelope", "text"].sort())
     expect(() => envelope({ a: "x".repeat(9000) }, {})).toThrow()
   })
 

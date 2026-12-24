@@ -2,17 +2,19 @@
 // "Yes, and here", "Once" and "No". Everything the passkey needs is looked up before the click: the browser
 // asks for the gesture only right after one.
 import { useEffect, useRef, useState } from "react"
-import { TrustRefused, type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
+import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { loginHref } from "../api/http"
 import { foreignRequestsEnvelope } from "../trust/build"
 import {
-  heldRecord, noteSigned, preview, requester, signedNumber, type HeldRecord, type PreviewLine, type Requester,
+  heldRecord, preview, requester, type HeldRecord, type PreviewLine, type Requester,
 } from "../trust/foreign"
-import { approveHere, RENEW_SEC, yesHereOffered } from "../trust/foreignRequests"
-import { approvalHomes } from "./approvalsSign"
+import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
+import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
+import { LIFE, type ForeignLevel } from "../trust/signedobj"
+import { approvalHomes, held, sendRecord } from "./approvalsSign"
 import { Markdown } from "./markdown"
 import { followSignerOf } from "./TrustFollow"
-import { failureText, loadKey, sender } from "./TrustParts"
+import { failureText, loadKey } from "./TrustParts"
 import type { Outcome } from "./Asks"
 
 /** What the page read to judge foreign requests: null where the login service gave none. */
@@ -55,6 +57,9 @@ export interface Plan {
   old: HeldRecord; home: string; person: string; signerKey: string; rp: string; lines: PreviewLine[]
 }
 
+/** The number of the record this browser signed last, 0 for none. */
+const signedHere = (me: string): number => loadForeign(me)?.iat ?? 0
+
 /** The passkey to sign with and the key list it stands on, null where either is missing. */
 function passkey(me: string, keys: KeysView | null): { key: string; rp: string; keys: KeysView } | null {
   if (keys === null) return null
@@ -71,7 +76,7 @@ export async function prepare(f: ForeignInfo, me: string, data: ForeignData, now
   if (signer === null) return WHY.passkey
   const old = await heldRecord(f, me, signer.keys, now)
   if (old === null) return WHY.record
-  if (!yesHereOffered(f.iat, true, Math.max(f.known, signedNumber(me)))) return WHY.newer
+  if (!yesHereOffered(f.iat, true, Math.max(f.known, signedHere(me)))) return WHY.newer
   const next = approveHere(old, f.home, who.anchor, now)
   if (next === null) return WHY.full
   return {
@@ -92,32 +97,7 @@ function usePlan(f: ForeignInfo, me: string, data: ForeignData | null): Plan | s
 }
 
 export interface Note { text: string; login?: string | null }
-interface Signed { raw: Uint8Array; iat: number; delivered: boolean }
-
-/** Sends the record to the asked agent's home first, then to the person's other homes. Throws where the
- * asked home did not take it: nothing is answered then. Answers the other homes that lack it. */
-export async function deliverRecord(api: ConsoleApi, { raw, here, others, took }: {
-  raw: Uint8Array; here: string; others: string[]; took: () => void
-}): Promise<string[]> {
-  const send = sender(api)
-  await send(here, raw)
-  took()
-  const missed: string[] = []
-  for (const home of others.filter((h) => h !== here)) {
-    try { await send(home, raw) } catch (e: unknown) {
-      // a home where no agent of theirs runs refuses the publish: it holds no record to renew
-      if (!(e instanceof TrustRefused && e.state === "refused")) missed.push(home)
-    }
-  }
-  return missed
-}
-
 const STALE = { text: "Your login is older than 10 minutes: sign in again." }
-
-function failure(e: unknown, me: Operator): Note {
-  return e instanceof TrustRefused && e.state === "login_stale"
-    ? { text: STALE.text, login: e.login ?? me.freshLogin ?? null } : { text: failureText(e) }
-}
 
 export interface ForeignBoxProps {
   api: ConsoleApi
@@ -129,20 +109,45 @@ export interface ForeignBoxProps {
   onAnswered: () => void
 }
 
+/** The record as this browser keeps it (`foreignStore.ts`, which the Manage page reads). `own`, the homes whose
+ * level the person picked, is carried over as it was: a yes picks no level. */
+async function record(raw: Promise<Uint8Array>, next: Approved, last: SavedForeign | null, now: number): Promise<SavedForeign> {
+  const envelope = new TextDecoder().decode(await raw)
+  return {
+    default: next.default as ForeignLevel, homes: next.homes as SavedForeign["homes"],
+    ...(last?.own ? { own: last.own } : {}), until: next.until, iat: next.iat, envelope,
+    exp: next.iat + LIFE["foreign-requests"], took: [], old: held(last, now), failed: [],
+  }
+}
+
 /** Asks for the passkey over the next record, or says why not. Nothing is awaited before the envelope: the
- * browser allows the gesture only right after a click.. */
-export function signRecord(plan: Plan, me: Operator, nowMs: number): Note | { raw: Promise<Uint8Array>; iat: number } {
+ * browser allows the gesture only right after a click. */
+export function signRecord(plan: Plan, me: Operator, nowMs: number): Note | { record: Promise<SavedForeign>; iat: number } {
   const anchor = me.anchor ?? ""
   if (me.loginFreshUntil !== undefined && nowMs >= me.loginFreshUntil) {
     return { text: STALE.text, login: me.freshLogin ?? null }
   }
-  if (signedNumber(anchor) > plan.old.iat) return { text: WHY.newer }
-  const next = approveHere(plan.old, plan.home, plan.person, Math.floor(nowMs / 1000))
+  const last = loadForeign(anchor)
+  if ((last?.iat ?? 0) > plan.old.iat) return { text: WHY.newer }
+  const now = Math.floor(nowMs / 1000)
+  const next = approveHere(plan.old, plan.home, plan.person, now)
   if (next === null) return { text: WHY.full }
-  return { iat: next.iat, raw: foreignRequestsEnvelope({
+  const raw = foreignRequestsEnvelope({
     signer: anchor, signerKey: plan.signerKey, rp: plan.rp, default: next.default, homes: next.homes,
     now: next.iat, until: next.until,
-  }) }
+  })
+  return { iat: next.iat, record: record(raw, next, last, now) }
+}
+
+/** Sends the record to the asked agent's home first, then to the person's other homes, and keeps it for the
+ * Manage page. */
+export function deliverRecord(api: ConsoleApi, { rec, here, others, anchor }: {
+  rec: SavedForeign; here: string; others: string[]; anchor: string
+}) {
+  const homes = [...new Set([here, ...others, ...Object.keys(rec.old)])].filter((h) => !rec.took.includes(h))
+  return sendRecord({
+    api, record: rec, homes, required: [here], keep: (r) => { saveForeign(anchor, r) },
+  })
 }
 
 /** The three buttons' state: one send at a time, and one signature, sent again without a new gesture. */
@@ -150,7 +155,7 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
-  const signed = useRef<Signed | null>(null)
+  const signed = useRef<SavedForeign | null>(null)
   const anchor = me.anchor ?? ""
 
   const send = async (at: number, before: string[] = []): Promise<void> => {
@@ -167,23 +172,25 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   const run = (job: () => Promise<void>): void => {
     setBusy(true)
     setNote(null)
-    job().catch((e: unknown) => { setNote(failure(e, me)) }).finally(() => { setBusy(false) })
+    job().catch((e: unknown) => { setNote({ text: failureText(e) }) }).finally(() => { setBusy(false) })
   }
-  const deliver = async (record: Signed): Promise<void> => {
-    const others = data?.homes ? approvalHomes(data.homes) : []
-    const missed = record.delivered ? [] : await deliverRecord(api, {
-      raw: record.raw, here: ask.home, others, took: () => { noteSigned(anchor, record.iat) },
-    })
-    record.delivered = true
-    await send(0, missed)
+  /** Answers only once the asked agent's home has the record. */
+  const deliver = async (rec: SavedForeign): Promise<void> => {
+    if (!rec.took.includes(ask.home)) {
+      const others = data?.homes ? approvalHomes(data.homes) : []
+      const got = await deliverRecord(api, { rec, here: ask.home, others, anchor })
+      signed.current = got.saved ?? rec
+      if (!got.saved?.took.includes(ask.home)) { setNote({ text: got.problem ?? "Nothing was sent.", login: got.login }); return }
+    }
+    await send(0, signed.current?.failed.filter((h) => h !== ask.home) ?? [])
   }
   const sign = (plan: Plan): void => {
     const kept = signed.current
-    if (kept && signedNumber(anchor) <= kept.iat) { run(() => deliver(kept)); return }
+    if (kept && signedHere(anchor) <= kept.iat) { run(() => deliver(kept)); return }
     const got = signRecord(plan, me, Date.now())
     if ("text" in got) { setNote(got); return }
     run(async () => {
-      signed.current = { raw: await got.raw, iat: got.iat, delivered: false }
+      signed.current = await got.record
       await deliver(signed.current)
     })
   }

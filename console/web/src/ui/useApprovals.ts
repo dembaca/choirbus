@@ -41,11 +41,11 @@ function useSaved(anchor: string): [SavedApprovals | null, (s: SavedApprovals | 
   return [saved, setSaved]
 }
 
-const oldLogin = (me: Operator): Note | null => me.loginFreshUntil !== undefined && Date.now() >= me.loginFreshUntil
+export const oldLogin = (me: Operator): Note | null => me.loginFreshUntil !== undefined && Date.now() >= me.loginFreshUntil
   ? { text: "Your login is older than 10 minutes: sign in again, then sign.", login: me.freshLogin ?? null } : null
 
 /** The passkey to sign with, or why none can. */
-function signerNow(me: Operator, view: KeysView | null): { key: string; rp: string } | Note {
+export function signerNow(me: Operator, view: KeysView | null): { key: string; rp: string } | Note {
   const signer = followSignerOf(view, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
@@ -90,7 +90,7 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
 
-  const run = async (job: Promise<SignResult>, settled: () => void): Promise<void> => {
+  const run = async (job: Promise<SignResult>, settled: () => void): Promise<boolean> => {
     setBusy(true)
     setNote(null)
     try {
@@ -98,16 +98,19 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
       // once kept, the record counts as signed; the homes that lack it stay listed with "Send again"
       if (got.saved) { setSaved(got.saved); settled() }
       setNote(got.problem === null ? null : { text: got.problem, login: got.login })
-    } catch (e: unknown) { setNote({ text: failureText(e), login: null }) }
-    setBusy(false)
+      return got.saved !== null
+    } catch (e: unknown) { setNote({ text: failureText(e), login: null }); return false }
+    finally { setBusy(false) }
   }
-  const sign = (props: Signing, wanted: Wanted): void => {
-    if (busy) return
+  /** Whether a record was signed or sent and kept. */
+  const sign = (props: Signing, wanted: Wanted): Promise<boolean> => {
+    if (busy) return Promise.resolve(false)
     const last = loadApprovals(props.me.anchor ?? "")
     const job = oldLogin(props.me) ?? start(props, wanted, last)
+    if (job instanceof Promise) return run(job, settlesPick(wanted) ? done : keepPick)
     if (job === null) setSaved(last)
-    else if (job instanceof Promise) void run(job, settlesPick(wanted) ? done : keepPick)
     else setNote(job)
+    return Promise.resolve(false)
   }
   return { busy, note, sign, clear: () => { setNote(null) } }
 }
@@ -133,20 +136,20 @@ export function useApprovals(input: ApprovalsIn) {
   const signing = useSigning(setSaved, useCallback(() => { setPicks(NO_PICKS) }, []))
   const now = Math.floor((input.now ?? Date.now()) / 1000)
   const state = shown(saved, picks, input.mine, now)
-  const go = (wanted: Wanted): void => { signing.sign({ ...input, view, draft: state.draft }, wanted) }
+  const go = (wanted: Wanted): Promise<boolean> => signing.sign({ ...input, view, draft: state.draft }, wanted)
   const pick = (next: (was: Picks) => Picks): void => { setPicks(next); signing.clear() }
   return {
-    ...state, anchor, now, mine: input.mine, asking, editing, setView, busy: signing.busy, note: signing.note,
+    ...state, anchor, now, mine: input.mine, asking, editing, view, setView, go, busy: signing.busy, note: signing.note,
     pick: (def: ApprovalLevel) => { pick((was) => ({ ...was, def })) },
     pickHome: (home: string, level: ApprovalLevel | "") => { pick((was) => ({ ...was, homes: { ...was.homes, [home]: level } })) },
     edit: (home: string | null) => { setEditing(home) },
     pairAt: (own: string | null) => pairHome(state, [own, editing]),
     discard: () => { pick(() => NO_PICKS) },
-    sign: () => { if (state.asks) setAsking(true); else go("picked") },
-    confirmOff: () => { setAsking(false); go("off") },
+    sign: () => { if (state.asks) setAsking(true); else void go("picked") },
+    confirmOff: () => { setAsking(false); void go("off") },
     cancelOff: () => { setAsking(false) },
-    renew: () => { go("renew") },
-    again: () => { go("again") },
+    renew: () => { void go("renew") },
+    again: () => { void go("again") },
   }
 }
 

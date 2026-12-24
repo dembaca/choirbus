@@ -402,7 +402,8 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    with a binding is refused (400) and people's homes live on NATS alone.
 5. **A home's agent settings** (ask mode, mandate, debug categories,
    [ADR-029](arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)):
-   its owner sets them in the console; an administrator for any home with
+   its owner sets them in the console (the Manage page, a home's "Edit": the ask mode as "Owner first" for `direct` and
+   "Coordinator first" for `coordinator`, the mandate as "Accept tasks from"); an administrator for any home with
    `authd dir agents payments-dev --ask-mode coordinator`, `--mandate ops --until 2026-12-31
    --note "release week"`, `--debug wake,asks --for 2h`, `--mandate-off --debug-off`. A
    session follows one only when its setter is one of its trusted humans. The bridge signs
