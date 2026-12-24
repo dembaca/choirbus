@@ -248,50 +248,60 @@ func TestAMembersSphereKeepsEndedAgentsAfterTheRunningOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 	ended, running := now.Add(-time.Hour), now.Add(time.Hour)
-	putBig(t, s, "a-ann", "ann.k", ended, 1)              // her own, ended an hour ago
-	putBig(t, s, "a-far", "x", now.Add(-25*time.Hour), 2) // a day past: in nothing
+	putAll(t, s, big("a-ann", "ann.k", ended, 1))              // her own, ended an hour ago
+	putAll(t, s, big("a-far", "x", now.Add(-25*time.Hour), 2)) // a day past: in nothing
 	for i := range 5 {
-		putBig(t, s, "e-"+strconv.Itoa(i), "x", ended, i+10)
+		putAll(t, s, big("e-"+strconv.Itoa(i), "x", ended, i+10))
 	}
 	for i := range SphereAgentsMax - 3 {
-		putBig(t, s, "r-"+strconv.Itoa(i), "x", running, i+10)
+		putAll(t, s, big("r-"+strconv.Itoa(i), "x", running, i+10))
 	}
 	if got, err := p.Answerable(ctx(t), "sub-ann"); err != nil || !slices.Equal(got, []string{"big"}) {
 		t.Fatalf("answerable %v, %v", got, err)
 	}
-	sp := wantSphere(t, p, SphereAgentsMax-3, 3, false)
+	sp := wantSphere(t, p, sphereSize{SphereAgentsMax - 3, 3, false})
 	wantNames(t, "a day past its expiry", slices.Concat(sp.Agents, sp.Ended), func(n string) bool { return n != "a-far" })
 	wantNames(t, "running", sp.Agents, func(n string) bool { return n[0] == 'r' })
 	// three more running agents: the ended ones make room, nothing is cut
 	for i := range 3 {
-		putBig(t, s, "r-more"+strconv.Itoa(i), "x", running, i+1000)
+		putAll(t, s, big("r-more"+strconv.Itoa(i), "x", running, i+1000))
 	}
-	wantSphere(t, p, SphereAgentsMax, 0, false)
+	wantSphere(t, p, sphereSize{SphereAgentsMax, 0, false})
 	// one more: the running ones are cut at the bound
-	putBig(t, s, "r-last", "x", running, 2000)
-	wantSphere(t, p, SphereAgentsMax, 0, true)
+	putAll(t, s, big("r-last", "x", running, 2000))
+	wantSphere(t, p, sphereSize{SphereAgentsMax, 0, true})
 }
 
-// putBig writes the trust record of agent name of owner, at home in big, with its exp and iat.
-func putBig(t *testing.T, s *Store, name, owner string, exp time.Time, iat int) {
+// big is the trust record of agent name of owner, at home in big, with its exp and iat.
+func big(name, owner string, exp time.Time, iat int) AgentTrust {
+	return AgentTrust{Agent: name, Owner: owner, Channels: []string{"big"}, Home: "big", Exp: exp.Unix(), Iat: int64(iat)}
+}
+
+// putAll writes the trust records.
+func putAll(t *testing.T, s *Store, records ...AgentTrust) {
 	t.Helper()
-	r := AgentTrust{Agent: name, Owner: owner, Channels: []string{"big"}, Home: "big", Exp: exp.Unix(), Iat: int64(iat)}
-	if err := s.PutAgentTrust(ctx(t), r); err != nil {
-		t.Fatal(err)
+	for _, r := range records {
+		if err := s.PutAgentTrust(ctx(t), r); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-// wantSphere reads ann's sphere and fails unless it has that many running and ended agents and
-// that cut.
-func wantSphere(t *testing.T, p Persons, running, ended int, cut bool) Sphere {
+// sphereSize is how many running and ended agents a sphere holds and whether it is cut.
+type sphereSize struct {
+	running, ended int
+	cut            bool
+}
+
+// wantSphere reads ann's sphere and fails unless it has the size want.
+func wantSphere(t *testing.T, p Persons, want sphereSize) Sphere {
 	t.Helper()
 	sp, err := p.Sphere(ctx(t), "sub-ann")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := []int{len(sp.Agents), len(sp.Ended)}
-	if !slices.Equal(got, []int{running, ended}) || sp.Cut != cut {
-		t.Fatalf("%d running, %d ended, cut %v; want %d, %d, %v", got[0], got[1], sp.Cut, running, ended, cut)
+	if got := (sphereSize{len(sp.Agents), len(sp.Ended), sp.Cut}); got != want {
+		t.Fatalf("sphere %+v, want %+v", got, want)
 	}
 	return sp
 }

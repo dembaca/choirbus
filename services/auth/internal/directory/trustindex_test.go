@@ -378,12 +378,9 @@ func TestAnEndedAgentsHomeTakesAnswersForADayAndOpensNothingElse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := p.Answerable(ctx(t), "sub-ann")
-	wantSame(t, "an hour past expiry ann answers in", got, err, "annhome", "bobhome")
-	got, err = p.Visible(ctx(t), "sub-ann")
-	wantSame(t, "an hour past expiry ann sees", got, err)
-	got, err = p.TrustHomes(ctx(t), "sub-ann")
-	wantSame(t, "an hour past expiry ann sends trust objects to", got, err)
+	wantSame(t, "an hour past expiry ann answers in", []string{"annhome", "bobhome"})(p.Answerable(ctx(t), "sub-ann"))
+	wantSame(t, "an hour past expiry ann sees", nil)(p.Visible(ctx(t), "sub-ann"))
+	wantSame(t, "an hour past expiry ann sends trust objects to", nil)(p.TrustHomes(ctx(t), "sub-ann"))
 	own, err := s.AgentsOf(ctx(t), "ann.k", now)
 	wantNoAgents(t, "her running agents", own, err)
 	in, err := s.AgentsIn(ctx(t), []string{"annhome", "bobhome"}, now)
@@ -392,18 +389,19 @@ func TestAnEndedAgentsHomeTakesAnswersForADayAndOpensNothingElse(t *testing.T) {
 		t.Fatalf("the prune left %d records an hour past expiry", n)
 	}
 	now = time.Unix(exp, 0).Add(24 * time.Hour)
-	got, err = p.Answerable(ctx(t), "sub-ann")
-	wantSame(t, "a day past expiry ann answers in", got, err)
+	wantSame(t, "a day past expiry ann answers in", nil)(p.Answerable(ctx(t), "sub-ann"))
 	if n := pruneAndCount(t, s, now); n != 0 {
 		t.Fatalf("the prune left %d records a day past expiry", n)
 	}
 }
 
-// wantSame fails when err is set or got is not want.
-func wantSame(t *testing.T, what string, got []string, err error, want ...string) {
-	t.Helper()
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("%s %v, %v; want %v", what, got, err, want)
+// wantSame is a check of a list read: it fails when err is set or got is not want.
+func wantSame(t *testing.T, what string, want []string) func(got []string, err error) {
+	return func(got []string, err error) {
+		t.Helper()
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("%s %v, %v; want %v", what, got, err, want)
+		}
 	}
 }
 
