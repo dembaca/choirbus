@@ -177,13 +177,16 @@ type MemberAgent struct {
 }
 
 // MemberSphere is what a member's presence consumer reads (ADR-035 point 3): the homes of the
-// sphere and its agents.
+// sphere, its running agents and, after them, those whose last credential ended within the answer
+// grace (#1547), for their last presence and attestation.
 type MemberSphere struct {
 	Homes  []string
 	Agents []MemberAgent
+	Ended  []MemberAgent
 }
 
-// memberFilters: the login's own record; for each agent its exact presence subject
+// memberFilters: the login's own record; for each agent, running ones first, then the ended ones
+// (#1547), its exact presence subject
 // <presence>.<owner token>.<agent> and its attestation <presence>.attest.<agent>.v1; for each home
 // its crown claims, memberships and ask records. Exact subjects for the agents, never
 // <presence>.*.* nor <presence>.<owner>.*: no two filters may overlap (NATS refuses such a
@@ -202,7 +205,7 @@ func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 		}
 	}
 	dropped := 0
-	for _, a := range sp.Agents {
+	for _, a := range slices.Concat(sp.Agents, sp.Ended) {
 		tok := ownerToken(a.Owner)
 		if tok == "-" || !agentRE.MatchString(a.Name) || a.Name == PersonDeliverToken {
 			dropped++
@@ -262,7 +265,7 @@ func (m *Manager) memberPresence(login, name string, sp MemberSphere, meta map[s
 	return &nats.ConsumerConfig{
 		Durable: name, DeliverSubject: PersonDeliver(login, "presence"),
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
-		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents}),
+		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents, Ended: sp.Ended}),
 		InactiveThreshold: PersonInactiveThreshold, Metadata: meta, MemoryStorage: true,
 	}
 }

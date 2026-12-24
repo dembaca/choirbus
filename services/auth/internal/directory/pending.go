@@ -71,10 +71,7 @@ func (s *Store) keysWith(ctx context.Context, prefix string) ([]string, error) {
 	if errors.Is(err, jetstream.ErrNoKeysFound) {
 		return nil, nil
 	}
-	if errors.Is(err, kvlist.ErrShortListing) && ctx.Err() == nil { // not a caller that went away
-		slog.Default().Warn("directory", "event", "short key listing", "bucket", s.kv.Bucket(), "prefix", prefix,
-			"error", err.Error())
-	}
+	s.warnShort(ctx, err, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +82,14 @@ func (s *Store) keysWith(ctx context.Context, prefix string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// warnShort logs a listing of prefix that ended short, unless its caller went away.
+func (s *Store) warnShort(ctx context.Context, err error, prefix string) {
+	if errors.Is(err, kvlist.ErrShortListing) && ctx.Err() == nil {
+		slog.Default().Warn("directory", "event", "short key listing", "bucket", s.kv.Bucket(), "prefix", prefix,
+			"error", err.Error())
+	}
 }
 
 // AddPending records that the password account `name` was a member of

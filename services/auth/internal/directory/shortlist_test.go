@@ -40,4 +40,7 @@ func TestAShortListingFailsTheDirectoryListings(t *testing.T) {
 	if _, err := s.keysWith(c, agentTrustPrefix); !errors.Is(err, kvlist.ErrShortListing) {
 		t.Fatalf("trust index: %v", err)
 	}
+	if _, _, err := s.trustRecords(c); !errors.Is(err, kvlist.ErrShortListing) {
+		t.Fatalf("trust records: %v", err)
+	}
 }

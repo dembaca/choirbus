@@ -53,7 +53,9 @@ func memberLab(t *testing.T) (*cl, *directory.Store) {
 		{Agent: "agent-x1", Owner: "x.k", Channels: []string{"memberhome"}, Home: "memberhome", Exp: exp, Iat: 2},
 		{Agent: "agent-h1", Owner: "x.k", Channels: []string{"halted"}, Home: "halted", Exp: exp, Iat: 2},
 		{Agent: "agent-g1", Owner: "g.k", Channels: []string{"guestg"}, Home: "guestg", Exp: exp, Iat: 2},
-		{Agent: "agent-old", Owner: "x.k", Channels: []string{"memberhome"}, Home: "memberhome", Exp: time.Now().Add(-time.Minute).Unix()},
+		{Agent: "agent-old", Owner: "x.k", Channels: []string{"memberhome"}, Home: "memberhome", Exp: time.Now().Add(-25 * time.Hour).Unix()},
+		// ended an hour ago: in the sphere after the running agents, for its last presence (#1547)
+		{Agent: "agent-ended", Owner: "x.k", Channels: []string{"memberhome"}, Home: "memberhome", Exp: time.Now().Add(-time.Hour).Unix()},
 	} {
 		if err := dir.PutAgentTrust(ctx5(t), r); err != nil {
 			t.Fatal(err)
@@ -103,11 +105,13 @@ func TestAMembersReaderReadsTheirSphereAndNothingElse(t *testing.T) {
 	}
 	// her own agent by its exact subject (no presence.ann~k.*, which would overlap), the agent of
 	// memberhome, never agent-bob1 (trusts her only), agent-cat1, agent-g1 (her agent is only a
-	// guest in guestg), agent-h1 (a halted home) or agent-old (expired)
+	// guest in guestg), agent-h1 (a halted home) or agent-old (a day past its
+	// expiry); agent-ended (an hour past it) after the running agents
 	want := []string{"presence.person." + login + ".v1",
 		"presence.ann~k.agent-ann1", "presence.attest.agent-ann1.v1",
 		"presence.ann~k.agent-ann2", "presence.attest.agent-ann2.v1",
 		"presence.x~k.agent-x1", "presence.attest.agent-x1.v1",
+		"presence.x~k.agent-ended", "presence.attest.agent-ended.v1",
 		"presence.crown.annown.*", "presence.member.annown.*", "presence.ask.annown.*", "presence.askhint.annown.*",
 		"presence.crown.memberhome.*", "presence.member.memberhome.*", "presence.ask.memberhome.*", "presence.askhint.memberhome.*",
 		"presence.crown.pubmember.*", "presence.member.pubmember.*", "presence.ask.pubmember.*", "presence.askhint.pubmember.*"}
@@ -135,7 +139,8 @@ func TestAMembersReaderReadsTheirSphereAndNothingElse(t *testing.T) {
 
 	got := c.listen(a, "deliver.person."+login+".presence")
 	inside := []string{"presence.ann~k.agent-ann1", "presence.ann~k.agent-ann2", "presence.x~k.agent-x1", "presence.attest.agent-x1.v1",
-		"presence.ask.memberhome.agent-x1", "presence.crown.annown.agent-ann1", "presence.member.pubmember.agent-x1"}
+		"presence.ask.memberhome.agent-x1", "presence.crown.annown.agent-ann1", "presence.member.pubmember.agent-x1",
+		"presence.x~k.agent-ended", "presence.attest.agent-ended.v1"}
 	outside := []string{"presence.bob~k.agent-bob1", "presence.cat~k.agent-cat1", "presence.g~k.agent-g1",
 		"presence.x~k.agent-h1", "presence.x~k.agent-old", "presence.attest.agent-bob1.v1",
 		"presence.ask.bobhome.agent-bob1", "presence.ask.guestx.agent-bob1", "presence.member.guestg.agent-ann1",
