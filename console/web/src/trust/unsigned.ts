@@ -21,7 +21,8 @@ export function checkUnsigned(obj: Record<string, Json>): void {
   checkObject({ ...obj, signer_key: STAND_IN })
 }
 
-const asRecord = (v: Json): Record<string, Json> => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {}
+/** Its fields; a value that is no object has none that fit. */
+const asRecord = (v: Json): Record<string, Json> => Object(v) as Record<string, Json>
 
 /** The record of an envelope without a signature, read as the host reads it (`unsigned.parse`, the same vectors:
  * tests/vectors/unsigned-settings.json), or throws. */
@@ -51,7 +52,7 @@ export function keyState(view: Partial<Pick<KeysView, "keys" | "removed">> | nul
 
 /** Whether the first passkey (or the first after all were removed) was just added: never on a page that was only
  * opened, where the list was not read before. */
-export const firstKeyCame = (was: KeyState, now: KeyState): boolean => now === "key" && (was === "never" || was === "gone")
+export const firstKeyCame = (was: KeyState, now: KeyState): boolean => now === "key" && ["never", "gone"].includes(was)
 
 /** The word beside a setting that has no signature: `set` before the first passkey, `due` once one can sign it. */
 export type Unsigned = "set" | "due"

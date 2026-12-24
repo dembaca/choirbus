@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import type { ConsoleApi, HomesAnswer, KeysView, MemberHome, Operator } from "../api/types"
 import type { SavedFollow } from "../trust/followStore"
+import type { ForeignLevel } from "../trust/signedobj"
 import { firstKeyCame, type KeyState } from "../trust/unsigned"
 import { approvalHomes } from "./approvalsSign"
 import { anchorNames, approvedAfter, FOREIGN_NAMES } from "./foreignState"
@@ -31,11 +32,14 @@ async function signOne({ api, me, view }: SignAllIn, home: MemberHome, s: SavedF
   return got.until
 }
 
+/** Whether a follow would hold for the home if it were signed. */
+const wouldHold = (home: MemberHome, s: SavedFollow, now: number): boolean =>
+  home.state !== "retired" && followLook(s, home.owner_anchor, now).value === "Coordinator"
+
 function followItems(i: SignAllIn, now: number): SignItem[] {
   return (i.data?.member ?? []).flatMap((home) => {
     const s = i.follows[home.name]
-    const holds = home.state !== "retired" && followLook(s, home.owner_anchor, now).value === "Coordinator"
-    if (!s?.unsigned || !holds) return []
+    if (!s?.unsigned || !wouldHold(home, s, now)) return []
     return [{
       id: `follow ${home.name}`, what: FOLLOW_LABEL, lines: [{ home: home.name, text: "Coordinator" }],
       on: false, until: null, sign: () => signOne(i, home, s),
@@ -53,14 +57,18 @@ async function signRequests({ me, foreign }: SignAllIn): Promise<number> {
   return saved.until
 }
 
+/** "People I approve: Bob Smith" */
+function levelText(level: ForeignLevel, names: string[]): string {
+  const text = FOREIGN_NAMES[level]
+  return level === "nobody" || names.length === 0 ? text : `${text}: ${names.join(", ")}`
+}
+
 /** A home's line: its level and the persons approved there. */
 function foreignLines(foreign: Foreign, data: HomesAnswer): SignItem["lines"] {
   const name = anchorNames(data)
   const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
-  return approvedAfter(foreign.base, approvalHomes(data), open).map(({ home, level, people }) => {
-    const names = level === "nobody" ? [] : people.map(name)
-    return { home, text: [FOREIGN_NAMES[level], names.join(", ")].filter((t) => t !== "").join(": ") }
-  })
+  return approvedAfter(foreign.base, approvalHomes(data), open)
+    .map(({ home, level, people }) => ({ home, text: levelText(level, people.map(name)) }))
 }
 
 function foreignItems(i: SignAllIn, now: number): SignItem[] {

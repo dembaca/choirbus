@@ -56,24 +56,36 @@ def decode_request(raw: bytes) -> Request:
     in UTF-8. What it holds is not read here."""
     if len(raw) > REQUEST_MAX:
         raise TooLarge("the body is larger than the envelope's limit")
+    doc = _document(raw)
+    return Request(home=_home(doc["home"]), envelope=_envelope(doc["envelope"]))
+
+
+def _document(raw: bytes) -> dict[str, Any]:
     try:
         doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicates)
     except (UnicodeDecodeError, ValueError):
         raise BadRequest("the body is no JSON object") from None
     if not isinstance(doc, dict) or set(doc) != _KEYS:
         raise BadRequest("the body takes exactly home and envelope")
-    home, envelope = doc["home"], doc["envelope"]
+    return doc
+
+
+def _home(home: Any) -> str:
     if not isinstance(home, str) or not _HOME.fullmatch(home):
         raise BadRequest("home: a plain home name")
-    if not isinstance(envelope, str) or not envelope:
+    return home
+
+
+def _envelope(text: Any) -> bytes:
+    if not isinstance(text, str) or not text:
         raise BadRequest("envelope: the object's text")
     try:
-        data = envelope.encode("utf-8")
+        data = text.encode("utf-8")
     except UnicodeEncodeError:
         raise BadRequest("envelope: not UTF-8 text") from None
     if len(data) > ENVELOPE_MAX:
         raise TooLarge(f"the envelope is larger than {ENVELOPE_MAX} bytes")
-    return Request(home=home, envelope=data)
+    return data
 
 
 def unsigned_record(envelope: bytes) -> pinning.Checked | None:
