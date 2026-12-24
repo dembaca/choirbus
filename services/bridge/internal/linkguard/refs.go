@@ -76,11 +76,16 @@ func usage(c *cursor, shut []int, i int, defs map[string][]string, defined map[i
 	if !ok {
 		return 0, ""
 	}
-	url := st.oddRef(defs, text, cmp.Or(ref, text))
+	// shown is what is judged: nothing of an image's text in a label
+	shown := text
+	if c.imageInLabel(i) || r(c, i+1) == '[' && c.imageInLabel(i+1) {
+		shown = ""
+	}
+	url := st.oddRef(defs, shown, cmp.Or(ref, text))
 	// Mattermost may take `[text]` alone where the ref is undefined or over lines
 	if url == "" && ref != "" && (strings.Contains(ref, "\n") || len(defs[label(ref)]) == 0) {
 		refEnd = end
-		url = st.oddRef(defs, text, text)
+		url = st.oddRef(defs, shown, text)
 	}
 	if url == "" {
 		// Mattermost may read a link further in: read on from there
@@ -89,12 +94,20 @@ func usage(c *cursor, shut []int, i int, defs map[string][]string, defined map[i
 	return refEnd - i, st.replaced(text, url, refEnd-i)
 }
 
+// r is the rune at i, 0 past the end.
+func r(c *cursor, i int) rune {
+	if i < len(c.r) {
+		return c.r[i]
+	}
+	return 0
+}
+
 // label is a ref as its definitions are filed: a quote's marks aside.
 func label(ref string) string { return norm(quoteRE.ReplaceAllString(ref, "\n")) }
 
-// oddRef is the first URL of ref's definitions that is odd under text, "" for none.
-func (st *refState) oddRef(defs map[string][]string, text, ref string) string {
-	return st.oddURL(text, ref, defs[label(ref)])
+// oddRef is the first URL of ref's definitions that is odd under shown, "" for none.
+func (st *refState) oddRef(defs map[string][]string, shown, ref string) string {
+	return st.oddURL(shown, ref, defs[label(ref)])
 }
 
 // usageText is the `[text]` of a usage at i and where it ends. Brackets inside the text

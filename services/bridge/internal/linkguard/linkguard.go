@@ -129,15 +129,19 @@ type cursor struct {
 	ends       []int
 	closers    map[rune][]int
 	blankLines []int
+	// fences are the line breaks before a line that opens a code block, outer the
+	// `[` of the labels of links, reach the furthest `]` of those up to each
+	fences, outer, reach []int
 }
 
-// dest is what follows a label's `]`: where the link ends, the destination as
-// the range [from, to) of the runes, and whether it is a link at all.
+// closed is what closing found: where the link ends, if it does.
 type closed struct {
 	end int
 	ok  bool
 }
 
+// dest is what follows a label's `]`: where the link ends, the destination as
+// the range [from, to) of the runes, and whether it is a link at all.
 type dest struct {
 	end, from, to int
 	ok            bool
@@ -169,8 +173,69 @@ func (c *cursor) bracketed() {
 	c.opens = opens(c.r)
 	c.ends = destEnds(c.r)
 	c.closers, c.blankLines = closers(c.r), blankLines(c.r)
+	c.fences = fences(c.r)
 	c.escapes()
 	c.pairs = pairs(c.r)
+	c.labels()
+}
+
+// fenceRE: a line that opens a code block and so ends a paragraph.
+var fenceRE = regexp.MustCompile("^\n(?: {0,3}>)* {0,3}(?:(?:[-+*]|1[.)])[ \t]+)?(?:```[^`\n]*(?:\n|$)|~~~)")
+
+// fences are the line breaks that such a line follows.
+func fences(r []rune) []int {
+	text := string(r)
+	var out []int
+	runes, pos := 0, 0
+	for i := strings.IndexByte(text, '\n'); i >= 0; i = strings.IndexByte(text[pos:], '\n') {
+		runes += utf8.RuneCountInString(text[pos : pos+i])
+		pos += i
+		if fenceRE.MatchString(text[pos:]) {
+			out = append(out, runes)
+		}
+		runes++
+		pos++
+	}
+	return out
+}
+
+// inLabel: p stands in the label of a link or of a reference.
+func (c *cursor) inLabel(p int) bool {
+	k := sort.SearchInts(c.outer, p)
+	return k > 0 && c.reach[k-1] > p
+}
+
+// imageInLabel: the `[` at p is that of an image in such a label. Its text is judged
+// there, against the label's target; the image's own address only as an address.
+func (c *cursor) imageInLabel(p int) bool {
+	return image(c.r, p) && c.inLabel(p)
+}
+
+// image: the `[` at i is an image's: an `!` stands before it that no backslash escapes.
+func image(r []rune, i int) bool {
+	if i == 0 || r[i-1] != '!' {
+		return false
+	}
+	k := i - 2
+	for k >= 0 && r[k] == '\\' {
+		k--
+	}
+	return (i-2-k)%2 == 0
+}
+
+// labels notes the `[` of the labels of links and references, in order.
+func (c *cursor) labels() {
+	for i, j := range c.pairs {
+		if !image(c.r, i) && (j+1 < len(c.r) && c.r[j+1] == '[' || c.destination(j+1).ok) {
+			c.outer = append(c.outer, i)
+		}
+	}
+	sort.Ints(c.outer)
+	reach := 0
+	for _, i := range c.outer {
+		reach = max(reach, c.pairs[i])
+		c.reach = append(c.reach, reach)
+	}
 }
 
 // opens are the `[` of a text, escaped ones aside.
@@ -567,8 +632,8 @@ func (c *cursor) link() (link, bool) {
 	if r[p] == '!' {
 		p++
 	}
-	if p >= len(r) || r[p] != '[' {
-		return link{}, false
+	if p >= len(r) || r[p] != '[' || p > c.i && !image(r, p) {
+		return link{}, false // an escaped `!` is text: the link starts at the `[`
 	}
 	ls := p + 1
 	end := c.labelEnd(ls)
@@ -576,7 +641,11 @@ func (c *cursor) link() (link, bool) {
 		return link{}, false
 	}
 	d := c.destination(end + 1)
-	return link{n: d.end - c.i, raw: string(r[c.i:d.end]), label: string(r[ls:end]), dest: string(r[d.from:d.to]), nested: slices.Contains(r[ls:d.end], '[')}, true
+	label := string(r[ls:end])
+	if c.imageInLabel(ls - 1) {
+		label = ""
+	}
+	return link{n: d.end - c.i, raw: string(r[c.i:d.end]), label: label, dest: string(r[d.from:d.to]), nested: slices.Contains(r[ls:d.end], '[')}, true
 }
 
 // destination reads what follows a label's `]` at p: `(`, blanks, the
@@ -587,6 +656,10 @@ func (c *cursor) destination(p int) dest {
 		return d
 	}
 	d := c.readDest(p)
+	if d.ok && c.following(c.fences, p) < d.end {
+		// a code block ends the paragraph: Mattermost reads no link across it
+		d = dest{}
+	}
 	c.seen[p] = d
 	return d
 }
@@ -686,12 +759,10 @@ func title(r []rune, p int) int {
 }
 
 // labelEnd is where the label that starts at ls ends in a link, -1 for none. The
-// `]` that pairs with its `[` wins, unless the label holds a link itself (that one
-// is judged instead); where it makes no link, the ends a pattern would try, for a
-// label without a `[` of its own.
+// `]` that pairs with its `[` wins, whatever the label holds (a link left as written
+// is read on from inside); where it makes no link, the ends a pattern would try, for
+// a label without a `[` of its own.
 func (c *cursor) labelEnd(ls int) int {
-	// the pair wins whatever the label holds: a link left as written is read on from
-	// inside
 	if pair, ok := c.pairs[ls-1]; ok && c.destination(pair+1).ok {
 		return pair
 	}

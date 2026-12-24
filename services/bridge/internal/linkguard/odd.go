@@ -23,8 +23,9 @@ var emphasis = strings.NewReplacer("`", "", "*", "", "~", "")
 // quoteRE is the `>` of a quote at the start of a label's line.
 var quoteRE = regexp.MustCompile(`\n(?:[ \t]*>)+`)
 
-// imageRE: an image in a label is no text of it (`[![]()host](…)`).
-var imageRE = regexp.MustCompile(`!\[[^\[\]]*\](?:\([^()\n]*\)|\[[^\[\]\n]*\])`)
+// imageRE: an image in a label (`[![text]()host](…)`): the label is read without it and
+// with its text in its place.
+var imageRE = regexp.MustCompile(`!\[([^\[\]]*)\](?:\([^()\n]*\)|\[[^\[\]\n]*\])`)
 
 // target is a destination as Mattermost reads its references and escapes, without the
 // blanks a reference may spell before it.
@@ -51,7 +52,14 @@ func odd(label, url string) bool {
 	if strings.Contains(p.netloc, "@") {
 		return true
 	}
-	label = strings.TrimFunc(emphasis.Replace(Unescape(imageRE.ReplaceAllString(quoteRE.ReplaceAllString(label, "\n"), ""))), aroundHost)
+	label = quoteRE.ReplaceAllString(label, "\n")
+	return oddShown(imageRE.ReplaceAllString(label, ""), url, p.path) ||
+		imageRE.MatchString(label) && oddShown(imageRE.ReplaceAllString(label, "$1"), url, p.path)
+}
+
+// oddShown: the text shown names a post or a host that the target is not.
+func oddShown(label, url, path string) bool {
+	label = strings.TrimFunc(emphasis.Replace(Unescape(label)), aroundHost)
 	if isPostID(label) {
 		return url != label
 	}
@@ -64,7 +72,7 @@ func odd(label, url string) bool {
 		return false
 	}
 	// `README.md` is a file name, not a host, where the link ends in it.
-	return !(name && strings.HasSuffix(p.path, label))
+	return !(name && strings.HasSuffix(path, label))
 }
 
 // writtenOut is the label plus the full ASCII URL.

@@ -35,6 +35,7 @@ import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Callable, Mapping
+from itertools import accumulate
 from typing import Any, Protocol
 from urllib.parse import quote, urlsplit
 
@@ -145,8 +146,9 @@ def _host(url: str) -> str:
         return ""
 
 
-# An image in a label is no text of it (`[![]()host](…)`).
-_IMAGE = re.compile(r"!\[[^\[\]]*+\](?:\([^()\n]*+\)|\[[^\[\]\n]*+\])")
+# An image in a label (`[![text]()host](…)`): the label is read without it and with its
+# text in its place.
+_IMAGE = re.compile(r"!\[([^\[\]]*+)\](?:\([^()\n]*+\)|\[[^\[\]\n]*+\])")
 
 
 def _target(url: str) -> str:
@@ -171,7 +173,14 @@ def _odd(label: str, url: str, own: str) -> bool:
         return True
     if parts.scheme.lower() not in ("", "http", "https", "mailto") or "@" in parts.netloc:
         return True
-    label = _EMPHASIS.sub("", seen(_IMAGE.sub("", _QUOTE.sub("\n", label)))[0]).strip(_MARKUP)
+    label = _QUOTE.sub("\n", label)
+    return _odd_shown(_IMAGE.sub("", label), url, parts.path, own) or bool(
+        _IMAGE.search(label)) and _odd_shown(_IMAGE.sub(r"\1", label), url, parts.path, own)
+
+
+def _odd_shown(label: str, url: str, path: str, own: str) -> bool:
+    """The text shown names a post or a host that the target is not."""
+    label = _EMPHASIS.sub("", seen(label)[0]).strip(_MARKUP)
     if _ID.fullmatch(label):
         return url != own + label
     name = _NAME.fullmatch(label)
@@ -180,7 +189,7 @@ def _odd(label: str, url: str, own: str) -> bool:
         if target == shown or target.endswith("." + shown):
             return False
         # `README.md` is a file name, not a host, where the link ends in it.
-        return not (name and parts.path.endswith(label))
+        return not (name and path.endswith(label))
     return False
 
 
@@ -279,6 +288,8 @@ class _Hit(Protocol):
 # it reads a link.
 _WHITE = re.compile(r"(?:[^\S\n]|\n(?:[ \t]*+>)*+)*+")
 _BLANKS = " \t\n\v\f\r"  # what ends a destination for Mattermost
+# a line that opens a code block and so ends a paragraph
+_FENCE_LINE = re.compile(r"\n(?=(?: {0,3}>)* {0,3}(?:(?:[-+*]|1[.)])[ \t]+)?(?:```[^`\n]*+(?:\n|\Z)|~~~))")
 # an escape (skipped), a parenthesis or a blank
 _PAREN = re.compile(r"\\[!-/:-@\[-`{-~]|[() \t\n\v\f\r]")
 _ASCII_WHITE = re.compile(r"(?:[ \t\v\f\r]|\n(?:[ \t]*+>)*+)*+")
@@ -307,6 +318,16 @@ class _Link:
 
     def __getitem__(self, key: int | str) -> str | None:
         return self._group.get(key) if isinstance(key, str) else self.string[self._start:self._end]
+
+
+def _image(text: str, i: int) -> bool:
+    """The `[` at i is an image's: an `!` stands before it that no backslash escapes."""
+    if text[i - 1:i] != "!":
+        return False
+    k = i - 2
+    while k >= 0 and text[k] == "\\":
+        k -= 1
+    return (i - 2 - k) % 2 == 0
 
 
 def _paired_parens(text: str) -> dict[int, int]:
@@ -370,6 +391,7 @@ class _Links:
         # many `](` can reach one run of blanks: each is read once
         self._skips: dict[tuple[re.Pattern[str], int], int] = {}
         self._closed: dict[int, tuple[int, str | None] | None] = {}
+        self._fences = [m.start() for m in _FENCE_LINE.finditer(text)]
         self._ends_at = _destination_ends(text)
         self._closers = _closer_positions(text)
         self._blank_lines = [m.start() for m in found(r"\n[ \t\r]*+(?=\n)", text)]
@@ -381,8 +403,21 @@ class _Links:
         self._escaped_ends()
         # the `]` that closes each `[` as Mattermost pairs them, and those of a link
         self.pairs = _pairs(text)
+        # the `[` of the labels of links and references, and the furthest `]` of those
+        # up to each
+        self._outer = sorted(i for i, j in self.pairs.items() if not _image(text, i)
+                             and (text[j + 1:j + 2] == "[" or self._after(j + 1)))
+        self._reach = list(accumulate((self.pairs[i] for i in self._outer), max))
         self._hit: _Link | None = None
         self._done = False
+
+    def image_in_label(self, p: int) -> bool:
+        """The `[` at p is that of an image in the label of a link or a reference. Its text
+        is judged there, against the label's target; its own address only as an address."""
+        if not _image(self.text, p):
+            return False
+        k = bisect_left(self._outer, p)
+        return k > 0 and self._reach[k - 1] > p
 
     def _escaped_ends(self) -> None:
         for m in re.finditer(r"(?<!\\)(\\++)\]", self.text):
@@ -435,7 +470,10 @@ class _Links:
         range and the title in `"`."""
         if p in self._seen:
             return self._seen[p]
-        self._seen[p] = found = self._read(p)
+        found = self._read(p)
+        if found and self._next(self._fences, p) < found[0]:
+            found = None  # a code block ends the paragraph: Mattermost reads no link across it
+        self._seen[p] = found
         return found
 
     def _title_end(self, k: int) -> int:
@@ -507,13 +545,16 @@ class _Links:
         """The link at q (a `!` or `[`), the word before it that `pre` folds
         too when that starts at pos or later."""
         text = self.text
+        if text[q] == "!" and not _image(text, q + 1):
+            return None  # an escaped `!` is text: the link starts at the `[`
         ls = q + 1 + (text[q] == "!")
         end = self._label_end(ls)
         found = self._after(end + 1) if end >= 0 else None
         if not found:
             return None
         stop_at, d_from, d_to, title = found
-        return _Link(text, q, stop_at, self._pre_start(q, pos), (ls, end), (d_from, d_to), title)
+        label = (ls, ls) if self.image_in_label(ls - 1) else (ls, end)
+        return _Link(text, q, stop_at, self._pre_start(q, pos), label, (d_from, d_to), title)
 
     def _pre_start(self, q: int, pos: int) -> int:
         """Where a word of `FOLD` and the blanks up to q start, else q."""
@@ -712,11 +753,14 @@ def _refs(message: str, own: str, grown: int) -> tuple[str, int]:
         if not use:
             continue
         text, ref, end = use
-        url = _odd_url(judged, defs, own, text, ref or text)
+        # nothing of an image's text in a label is judged here
+        p = m.start() + (message[m.start()] == "!")
+        shown = "" if links.image_in_label(p) else text
+        url = _odd_url(judged, defs, own, shown, ref or text)
         # Mattermost may take `[text]` alone where the ref is undefined or over lines
         if url is None and ("\n" in ref or _norm(ref or text) not in defs) and ref:
             end = m.start() + (message[m.start()] == "!") + len(text) + 2
-            url = _odd_url(judged, defs, own, text, text)
+            url = _odd_url(judged, defs, own, shown, text)
         # else Mattermost may read a link further in: read on from there
         if url is not None:
             rep, grown = _replaced(text, url, end - m.start(), grown)
