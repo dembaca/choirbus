@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+### Fixed
+
+- **A new person's first console sign-in is no longer refused when two of their requests run at once ([RT-6.43 step 1](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), #1537):** the second request, arriving while the first had written the account index entry but not yet the identity record, got 403 "the chat name is held by another identity" or "moving between identities" for the person's own name. Such a half-written entry of the caller's own `sub` is now finished instead; a name of another identity, held or moving, and an unconfirmed claim are refused as before. Update the login service.
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service

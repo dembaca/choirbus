@@ -1372,25 +1372,26 @@ func (s *Store) ByAccount(ctx context.Context, product, name string) (Identity, 
 }
 
 // accountHolder reads the index entry of `name` and the record of the
-// identity it points at: indexed when there is an entry, agrees when that
-// record lists the name too (ByAccount's rule).
-func (s *Store) accountHolder(ctx context.Context, product, name string) (id Identity, indexed, agrees bool, err error) {
+// identity it points at: indexed is the `sub` the entry names ("" without an
+// entry), agrees when that record lists the name too (ByAccount's rule).
+func (s *Store) accountHolder(ctx context.Context, product, name string) (id Identity, indexed string, agrees bool, err error) {
 	key, err := accountKey(product, name)
 	if err != nil {
-		return Identity{}, false, false, err
+		return Identity{}, "", false, err
 	}
 	e, err := s.kv.Get(ctx, key)
 	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return Identity{}, false, false, nil
+		return Identity{}, "", false, nil
 	}
 	if err != nil {
-		return Identity{}, false, false, err
+		return Identity{}, "", false, err
 	}
-	id, _, ok, err := s.Identity(ctx, string(e.Value()))
+	indexed = string(e.Value())
+	id, _, ok, err := s.Identity(ctx, indexed)
 	if err != nil {
-		return Identity{}, true, false, err
+		return Identity{}, indexed, false, err
 	}
-	return id, true, ok && id.Accounts[product] == name, nil
+	return id, indexed, ok && id.Accounts[product] == name, nil
 }
 
 // NameState says whether a chat name resolves to an identity, and why not
@@ -1405,7 +1406,8 @@ const (
 	// no trace, so its name reads so too.
 	NameUnknown
 	// NameMoving: the entry points at an identity whose record does not list
-	// the name, a move between identities that has not finished.
+	// the name: a write of the name that has not finished, a first one or a
+	// move between identities.
 	NameMoving
 	// NamePending: a password account's claim on the name that no admin has
 	// confirmed (RT-6.40 step 7).
@@ -1414,7 +1416,9 @@ const (
 
 // ResolveName finds the `sub` that holds the chat name `name` of `product`
 // by ByAccount's strict rule, and says why when none does (RT-6.40 step 5:
-// a channel's owner adds a person by username). An unconfirmed claim of the
+// a channel's owner adds a person by username). With NameMoving the `sub` is
+// the one the index entry names: it does not hold the name yet, and only says
+// whose the unfinished write is. An unconfirmed claim of the
 // name resolves to nothing, whatever the index holds: only an admin's
 // confirmation makes a password account's name a person's.
 func (s *Store) ResolveName(ctx context.Context, product, name string) (string, NameState, error) {
@@ -1434,8 +1438,8 @@ func (s *Store) ResolveName(ctx context.Context, product, name string) (string, 
 		return "", NameUnknown, err
 	case agrees:
 		return id.Sub, NameHeld, nil
-	case indexed:
-		return "", NameMoving, nil
+	case indexed != "":
+		return indexed, NameMoving, nil
 	}
 	return "", NameUnknown, nil
 }
