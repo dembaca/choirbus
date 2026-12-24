@@ -982,7 +982,9 @@ async def _view_back(user_id: str, wait: bool) -> None:
     the view is known again: the crown is judged then, not while the connection is renewed.
     A view that stays unknown, or a NATS side that is down, leaves the post plain, with a line in
     the log. wait=False does nothing."""
-    if not (wait and _nats_home) or crown_held(user_id):
+    if not wait or not _nats_home:
+        return
+    if crown_held(user_id):
         return
     if not (_coord(user_id).get("CROWN_UNTIL", 0) > time.time() and _at_this_home(user_id)):
         return
