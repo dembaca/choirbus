@@ -115,6 +115,30 @@ class Held:
         """`ask` is its ask, and no answer is set yet."""
         return self.ask == ask and not self.answer
 
+    @property
+    def closed(self) -> bool:
+        """Nothing is left to do for it: its post gone, or answered and handed over (a "No" too)."""
+        return self.gone or (bool(self.answer) and not self.pending)
+
+    @property
+    def asked_about(self) -> bool:
+        """The server asked about it, or told the requester so."""
+        return self.told or self.ask not in ("", RESERVED)
+
+    def reaskable(self, now: float) -> bool:
+        """Its ask is open and was not asked anew after a restart yet."""
+        return self.asking(now) and not self.reasked
+
+    def waits_as(self, later: bool) -> bool:
+        """Still held unanswered (`later` False) or not judged yet (`later` True), its post readable."""
+        return self.later == later and not self.answer and not self.gone
+
+    def takeable(self, digest_now: str) -> bool:
+        """Released, not handed over, readable and unchanged (`digest_now` its digest as read now)."""
+        if self.gone or not (self.pending and self.released):
+            return False
+        return not self.digest or self.digest == digest_now
+
     def releasable(self, now: float) -> bool:
         """It may still come through: released and not handed over, or not answered (or not judged yet) within
         HELD_SEC of the hold; an older one is never released (`rewind` starts at no other)."""
@@ -459,7 +483,7 @@ def take(post: str, digest_now: str) -> Held | None:
 
     def claim(s: _State) -> None:
         h = s.held.get(post)
-        if h is None or not (h.pending and h.released) or h.gone or (h.digest and h.digest != digest_now):
+        if h is None or not h.takeable(digest_now):
             return
         s.held[post] = replace(h, pending=False)
         if not out:
@@ -475,7 +499,7 @@ def settle(post: str, *, later: bool) -> bool:
 
     def pop(s: _State) -> None:
         h = s.held.get(post)
-        if h is not None and h.later == later and not h.answer and not h.gone:
+        if h is not None and h.waits_as(later):
             del s.held[post]
             got.append(True)
     _change(pop, local=True)

@@ -211,11 +211,23 @@ async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> d
     if (setting := await _in_force(client)) is None:
         return out
     r = await _read(client, posts, me, whole)
-    out |= {p.id: COPY_WHO for p in rest if p.id in copies and await _addressed(r, p)}
-    out |= await _system_hidden(client, [p for p in rest if p.id not in copies and a2a.system(p)])
-    items = await _items(r, [p for p in rest if p.id not in copies])
-    got = await _judged(foreigngate.judging(client, me, setting), items) if items else {}
-    return out | {i: foreignhold.WordKept(who) if i in r.unsure else who for i, who in got.items()}
+    own, mirrors = _split(rest, copies)
+    out |= await _copies_hidden(r, mirrors) | await _system_hidden(client, [p for p in own if a2a.system(p)])
+    return out | _words_kept(await _judged(foreigngate.judging(client, me, setting), await _items(r, own)), r.unsure)
+
+
+def _split(rest: list[Post], copies: set[str]) -> tuple[list[Post], list[Post]]:
+    """The posts of authors the setting judges, and the bridge's copies."""
+    return [p for p in rest if p.id not in copies], [p for p in rest if p.id in copies]
+
+
+async def _copies_hidden(r: _Read, copies: list[Post]) -> dict[str, str]:
+    return {p.id: COPY_WHO for p in copies if await _addressed(r, p)}
+
+
+def _words_kept(got: dict[str, str], unsure: set[str]) -> dict[str, str]:
+    """A reply counted as addressed without knowing its thread keeps its fyi status word (WordKept)."""
+    return {i: foreignhold.WordKept(who) if i in unsure else who for i, who in got.items()}
 
 
 async def _system_hidden(client: Any, posts: list[Post]) -> dict[str, str]:
@@ -233,6 +245,8 @@ COPY_WHO = "an author this host cannot name"  # a bridge's copy of a post not re
 
 async def _judged(j: foreigngate.Judging, items: list[foreigngate.Item]) -> dict[str, str]:
     """Post id -> who for the items by someone of another circle that the judgement holds back."""
+    if not items:
+        return {}
     classes = await gate.author_classes(j.client, [i.post for i in items])
     items = [i for i, c in zip(items, classes, strict=True) if c in (gate.OTHER, gate.FOREIGN)]
     got = await foreigngate.verdicts(j, items)
@@ -291,11 +305,19 @@ def _mine(r: _Read, p: Post, facts: Any) -> bool:
     if not p.root_id:
         return False
     if facts is None:
-        if not r.whole:
-            r.unsure.add(p.id)
-        return not r.whole
+        return _unknown_thread(r, p)
     if r.whole:
         return bool(facts.author == r.me or facts.first.get(r.me, p.create_at) < p.create_at)
+    return _on_page(r, facts)
+
+
+def _unknown_thread(r: _Read, p: Post) -> bool:
+    if not r.whole:
+        r.unsure.add(p.id)
+    return not r.whole
+
+
+def _on_page(r: _Read, facts: Any) -> bool:
     if facts.author == r.me or r.me in facts.posters:
         return True
     return bool(getattr(facts, "partial", False)) and _root_names_me(r, facts)
