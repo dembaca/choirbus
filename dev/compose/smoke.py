@@ -3485,37 +3485,46 @@ def _row24_card(s: _Foreign, r: _Request, ask: dict, copy: dict, what: str) -> N
 
 
 def _row24_link(s: _Foreign, r: _Request, copy: dict, what: str) -> None:
-    """In Mattermost, as dana gets the post: the held post is a link called "the request", with neither its id nor its
-    start, and the server adds no preview of the linked post. A direct message's ask has no link."""
-    for how, post in (("alone", mm("GET", f"/posts/{copy['id']}", token=person_token(SIGNER))),
-                      ("in the channel", mm("GET", f"/posts/{copy['id']}/thread", token=person_token(SIGNER))["posts"][copy["id"]])):
-        text = json.dumps((post["message"], (post.get("props") or {}).get("attachments")), ensure_ascii=False)
-        links = re.findall(r"\[([^\[\]]*)\]\([^()]*/pl/([a-z0-9]{26})\)", text)
-        bare = re.sub(r"\]\([^()]*/pl/[a-z0-9]{26}\)", "", text).replace("\u200b", "")
-        if r.post.startswith("n1:@dm:"):
-            check(s.row, not links and "/pl/" not in text, f"{what}: the ask in Mattermost, read {how}, has no link", text)
-        else:
-            check(s.row, bool(links) and set(links) == {("the request", r.mm)},
-                  f"{what}: the ask in Mattermost, read {how}, links the held post as 'the request'", (links, text))
-            check(s.row, not re.search(re.escape(r.post) + r"(?!\d)", bare),
-                  f"{what}: the ask in Mattermost, read {how}, shows no id of the post", bare)
+    """In Mattermost, as dana gets the post, alone and in its thread: the held post is a link called "the request",
+    with neither its id nor its start, and the server adds no preview of the linked post."""
+    tok = person_token(SIGNER)
+    for how, post in (("alone", mm("GET", f"/posts/{copy['id']}", token=tok)),
+                      ("in its thread", mm("GET", f"/posts/{copy['id']}/thread", token=tok)["posts"][copy["id"]])):
+        _row24_named(s, r, json.dumps((post["message"], post.get("props", {}).get("attachments")), ensure_ascii=False),
+                     f"{what}: the ask in Mattermost, read {how},")
         # its card is an attachment, which Mattermost lists as an embed of that type; a preview is any other
-        embeds = [x for x in (post.get("metadata") or {}).get("embeds") or [] if x.get("type") != "message_attachment"]
+        embeds = [x for x in post.get("metadata", {}).get("embeds", []) if x.get("type") != "message_attachment"]
         check(s.row, not embeds and r.marker not in json.dumps(post),
               f"{what}: the server adds no preview to the ask read {how}", embeds)
 
 
+def _row24_named(s: _Foreign, r: _Request, text: str, what: str) -> None:
+    """How this ask names its post: a link without the id, and for a direct message no link."""
+    if r.post.startswith("n1:@dm:"):
+        check(s.row, "/pl/" not in text, f"{what} has no link", text)
+        return
+    links = re.findall(r"\[([^\[\]]*)\]\([^()]*/pl/([a-z0-9]{26})\)", text)
+    bare = re.sub(r"\]\([^()]*/pl/[a-z0-9]{26}\)", "", text).replace("\u200b", "")
+    check(s.row, set(links) == {("the request", r.mm)}, f"{what} links the held post as 'the request'", (links, text))
+    check(s.row, not re.search(re.escape(r.post) + r"(?!\d)", bare), f"{what} shows no id of the post", bare)
+
+
+async def _row24_read_by(s: _Foreign, who: str, a: Agent, ask: dict, copy: dict) -> dict[str, str]:
+    """The ask as this agent reads it, under its own id and its copy's, also raw."""
+    return {f"{who}, {way}{' raw' if raw else ''}": await s.read(functools.partial(a.call, "get_thread", post_id=post, raw=raw))
+            for way, post in (("the ask", ask["id"]), ("its copy", copy["id"])) for raw in (False, True)}
+
+
 async def _row24_agents_view(s: _Foreign, r: _Request, ask: dict, copy: dict, what: str) -> None:
-    """What agents read of the ask, the asked one and a stranger's, under its own id and its copy's, also raw."""
+    """What agents read of the ask, the asked one and a stranger's: neither the request nor what only the host may know."""
     assert s.stranger is not None
-    got = {f"{who}, {way}{' raw' if raw else ''}": await s.read(functools.partial(a.call, "get_thread", post_id=post, raw=raw))
-           for who, a in (("the asked agent", s.a), ("the stranger's", s.stranger))
-           for way, post in (("the ask", ask["id"]), ("its copy", copy["id"])) for raw in (False, True)}
-    check(s.row, all("Held back" in t for w, t in got.items() if w.endswith("the ask raw")),
-          f"{what}: both agents read the ask, raw with its card", got)
-    for word in (r.marker, foreignmark.MARK_PREFIX, "ask_request"):
-        check(s.row, not [w for w, t in got.items() if word in t],
-              f"{what}: no agent reads {'the request' if word == r.marker else repr(word)} in the ask", got)
+    got = {**await _row24_read_by(s, "the asked agent", s.a, ask, copy),
+           **await _row24_read_by(s, "the stranger's", s.stranger, ask, copy)}
+    cards = [t for w, t in got.items() if w.endswith("the ask raw")]
+    check(s.row, all("Held back" in t for t in cards), f"{what}: both agents read the ask, raw with its card", cards)
+    for word, name in ((r.marker, "the request"), (foreignmark.MARK_PREFIX, "the mark's line"), ("ask_request", "that prop")):
+        shown = [w for w in got if word in got[w]]
+        check(s.row, not shown, f"{what}: no agent reads {name} in the ask", (shown, got))
 
 
 async def _row24_nowhere(s: _Foreign, r: _Request, what: str) -> None:
