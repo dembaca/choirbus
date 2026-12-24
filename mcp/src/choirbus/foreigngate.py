@@ -492,14 +492,27 @@ async def _act(a: _Arrival, v: _Verdict) -> str:
     if v.got == fr.REQUEST_OK:
         a.event.request_ok = True
         return DECIDED
-    if v.got == LATER or v.author is None or v.setting is None or (v.setting.wait and v.got == fr.HOLD):
+    if v.author is None or v.setting is None:
+        return LATER  # not judged: judged again
+    if _waits(v.got, v.setting):
         return LATER  # the carrier not read yet: judged again once it is, no ask
-    held = _entry(a, v.author, v.setting.home, wants_ask=v.got == fr.HOLD_ASK)
+    asking = v.got == fr.HOLD_ASK
+    held = _entry(a, v.author, v.setting.home, wants_ask=asking)
     stored = await _off_loop(foreignhold.hold, held)  # an entry kept only for this session: no ask
     _blank(a.event, held)
-    if stored and v.got == fr.HOLD_ASK and await _ask(a.client, held, v.setting) == FAILED:
-        a.gate.after(RETRY_SEC, a.gate.ask_waiting)
+    if stored and asking:
+        await _ask_or_later(a.gate, held, v.setting)
     return DECIDED
+
+
+def _waits(got: str, setting: Setting) -> bool:
+    """Judged again later: a follow not settled, or a hold while the carrier is not read."""
+    return got == LATER or (setting.wait and got == fr.HOLD)
+
+
+async def _ask_or_later(g: Gate, held: Held, setting: Setting) -> None:
+    if await _ask(g.client, held, setting) == FAILED:
+        g.after(RETRY_SEC, g.ask_waiting)
 
 
 def _member(client: Any, home: str, author: _Author) -> bool:
@@ -551,11 +564,13 @@ async def _ask(client: ChatPort, held: Held, setting: Setting) -> str:
     """The server's ask, to the attested owner only (ADR-045 point 4), and once one system reply to the requester.
     One per person, home and agent, at most three open: the slot is taken under the store's lock before the ask
     goes out (WAITS without one, FAILED when it did not go out: tried again)."""
-    to = owner(client)[1]
-    if post_ask is None or not to or not await _off_loop(foreignhold.reserve_ask, held.post):
+    to, send = owner(client)[1], post_ask
+    if send is None or not to:
+        return WAITS
+    if not await _off_loop(foreignhold.reserve_ask, held.post):
         return WAITS
     try:
-        ask = await post_ask(client, Ask(held, *ask_texts(held, setting), to=to))
+        ask = await send(client, Ask(held, *ask_texts(held, setting), to=to))
     except Exception as exc:  # noqa: BLE001 — the post stays held; the ask is tried again
         log.info("foreign requests: no ask for post %s: %s", held.post, type(exc).__name__)
         await _off_loop(foreignhold.unreserve, held.post)
@@ -614,7 +629,7 @@ async def answer(g: Gate, ask: str, user: str, emoji: str) -> bool:
     held = foreignhold.entry_of_ask(g.me, ask)
     if held is None:
         return False
-    if held.gone or not _answerable(held) or not await _from_owner(g.client, user):
+    if not _answerable(held) or not await _from_owner(g.client, user):
         return True
     in_force = await current()
     index = (asks.choice_of(emoji) or 0) - 1
@@ -626,8 +641,9 @@ async def answer(g: Gate, ask: str, user: str, emoji: str) -> bool:
 
 
 def _answerable(held: Held) -> bool:
-    """Not answered yet, and its ask has not lapsed (HELD_SEC): a later answer releases nothing."""
-    return not held.answer and not held.lapsed(time.time())
+    """Not answered yet, its post still readable, and its ask not lapsed (HELD_SEC): a later answer releases
+    nothing."""
+    return not held.answer and not held.gone and not held.lapsed(time.time())
 
 
 async def _from_owner(client: ChatPort, user: str) -> bool:
@@ -721,15 +737,21 @@ def rewind(since: dict[str, tuple[int, int]], agent: str, home: str) -> tuple[di
     open (not answered, released and not handed over, or not judged yet), when the read mark (`since`) lies past
     it; returns the cursors and, per channel rewound, the sequence up to which the replay is handed to nobody (the
     read mark's, 0 without one: what came before the process). People's messages are never read again."""
-    seqs = []
-    for h in foreignhold.held_for(agent).values():
-        m = NATS_POST.fullmatch(h.post)
-        if m and m["channel"] == home and not h.gone and (h.later or h.pending or not h.answer):
-            seqs.append((int(m["seq"]), h.post_at))
+    seqs = [(seq, h.post_at) for h in foreignhold.held_for(agent).values() if (seq := _open_in(h, home))]
     if not seqs:
         return since, {}
     seq, at = min(seqs)
     mark = since.get(home)
-    if seq <= 1 or (mark is not None and mark[0] < seq):
-        return since, {}
-    return {**since, home: (seq - 1, max(1, at))}, {home: mark[0] if mark is not None else 0}
+    upto = mark[0] if mark is not None else 0
+    if seq <= 1 or 0 < upto < seq:
+        return since, {}  # the consumer reads it anyway
+    return {**since, home: (seq - 1, max(1, at))}, {home: upto}
+
+
+def _open_in(h: Held, home: str) -> int:
+    """The sequence of `h`'s post in the home's channel while it is still open (not answered, released and not
+    handed over, or not judged yet), 0 otherwise."""
+    m = NATS_POST.fullmatch(h.post)
+    if m is None or m["channel"] != home:
+        return 0
+    return int(m["seq"]) if h.unsettled else 0
