@@ -181,8 +181,9 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again; the read of bc277002a (the lost-No
         # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again;
         # #1524 (0.133.0): natsbus's hello asks for `cuts` and reads the record's `cut`, the people backlog is
-        # held until it is whole; an older reader ignores both, no reader of a bridge record changed: again
-        "a648151eda6acd739cee8106fb366fd5457fdcf3cb6c77d8da2082a39397fa66",
+        # held until it is whole; an older reader ignores both, no reader of a bridge record changed: again;
+        # the review of #1553 (the backlog in stream order, live after the login, the mark reset): the same, again
+        "d8fd7acf3f71b06b4de0d25e500471d19aac85df34294940efbb390ed0f990de",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
