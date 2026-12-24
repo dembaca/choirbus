@@ -5662,19 +5662,26 @@ class NatsPort:
             self._s.home.lstrip("~").lower(), self.own_name(), request_id, asked)
         return approvals.verify_verdict(proof, prompt, sender, asked.pins, asked.now, self._nonces)
 
+    @staticmethod
+    def permission_still_pinned(verdict: approvals.VerifiedVerdict) -> bool:
+        """Whether this host pins the key of a verdict that passed, now that its check is over."""
+        return approvals.still_pinned(verdict, trust.load(), int(time.time()))
+
     def permission_body(self, request_id: str, anchor: str, name: str, text: str) -> dict[str, str]:
         """The keys every `prompt` request has."""
         return {"op": "prompt", "channel": self._s.home, "id": request_id,
                 "to": anchor, "name": name, "text": for_people(text)}
 
     async def permission_prompt(self, request_id: str, anchor: str, name: str, text: str,
-                                offer: promptoffer.Offer | None = None) -> str:
+                                offer: promptoffer.Offer | None = None, *,
+                                written: Callable[[], None] = natsbus._nothing) -> str:
         """The prompt as a request to the bridge, `<req>.permission.<agent>` (op `prompt`): it
         DMs `text` to the Mattermost account the login service's record binds to `anchor`
         (named `name`), under this agent's own bot or the bridge bot, and answers the
         prompt post's Mattermost id. `offer` adds what the console gets (step 11). No Mattermost
         call here; raises NatsPortError without a bridge for piece 10, RequestError when it
-        refused (`refused`) or did not answer."""
+        refused (`refused`) or did not answer. `written` is called once the request is on its way:
+        after a failure without it the bridge has no prompt."""
         from . import requests
 
         if why := self.alone():
@@ -5683,7 +5690,8 @@ class NatsPort:
             raise NatsPortError("no fresh word from the bridge says it relays permission prompts "
                                 f"in ~{self._s.home} (plan B piece 10): the prompt stays in the terminal")
         payload = self.permission_body(request_id, anchor, name, text) | (offer.keys() if offer is not None else {})
-        result = await requests.request(self._require(), "permission", payload)  # type: ignore[arg-type]
+        result = await requests.request(self._require(), "permission", payload,  # type: ignore[arg-type]
+                                        written=written)
         post = result.get("post") if isinstance(result, dict) else None
         if not isinstance(post, str) or not _ID.fullmatch(post):
             raise NatsPortRefusal("the bridge's answer to a permission prompt names no Mattermost post")

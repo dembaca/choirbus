@@ -675,9 +675,17 @@ class Pending:
     told: bool = False  # the line that an unsigned yes does not count is out (RT-6.13 step 10)
     pinned: bool = False  # the host pinned keys when the prompt went out: no unsigned yes ever counts (#1397)
     offer: Offer | None = None  # what the request offered the console, as it went out; None: today's request
+    out: bool = False  # the request was written to the bus: from here on the bridge may have it
     asked: asyncio.Event = field(default_factory=asyncio.Event)  # the request is over, answered or not
     again: tuple[str, str] | None = None  # a closing line (text, outcome) to send once more after it
     checking: asyncio.Lock = field(default_factory=asyncio.Lock)  # one signature at a time
+
+    def went_out(self) -> None:
+        self.out = True
+
+    def awaited_by(self, sender: str) -> bool:
+        """Whether the bridge's word on this prompt's post is on its way, and `sender` is the one asked."""
+        return self.out and self.to == sender and not self.asked.is_set()
 
 
 class Relay:
@@ -725,13 +733,15 @@ class Relay:
         """Claude Code asks under this id anew: an answer to the prompt before it must not reach this one."""
         self.pending.pop(request_id, None)
 
-    async def settled(self, post_id: str) -> None:
-        """Waits until a prompt of this post is known or no request for one is out. The people's other
-        messages wait meanwhile, so not at all for a post that is known already."""
-        for pending in list(self.pending.values()):
+    async def settled(self, post_id: str, sender: str, request_id: str = "") -> None:
+        """Waits until a prompt of this post is known or no request is out that could name it: one for a
+        prompt to `sender`, with this id when the answer names one. The people's other messages wait
+        meanwhile, so not at all for a post that is known already."""
+        for rid, pending in list(self.pending.items()):
             if self.for_post(post_id) is not None:
                 return
-            await pending.asked.wait()
+            if request_id in ("", rid) and pending.awaited_by(sender):
+                await pending.asked.wait()
 
     def take_all(self) -> dict[str, Pending]:
         """Every open prompt, now closed: the turn ended (RT-6.13 step 5)."""

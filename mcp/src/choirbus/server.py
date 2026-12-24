@@ -5235,24 +5235,37 @@ async def _console_offer(port: Any, params: dict[str, Any], anchor: str) -> prom
 
 async def _ask_bridge(port: Any, rid: str, pending: permission.Pending, text: str) -> None:
     """The request for a prompt that is registered already, since an answer may come before the
-    bridge's (RT-6.13 step 11). Only its explicit refusal takes the prompt back: after a lost answer the
-    DM may stand there. A closing line that went out meanwhile, and that the bridge may have refused
-    for want of the prompt, goes out once more."""
-    failed: Exception | None = None
-    try:
-        pending.post_id = await port.permission_prompt(rid, pending.to, pending.name, text,
-                                                       *([] if pending.offer is None else [pending.offer]))
-    except Exception as exc:  # noqa: BLE001 — raised again below
-        failed = exc
-    finally:
-        pending.pinned = pending.pinned or trust.pinned()
-        pending.asked.set()
-    if isinstance(failed, requests.RequestError) and failed.refused:
+    bridge's (RT-6.13 step 11). The prompt is taken back only when the bridge surely has none: after a
+    lost answer the DM may stand there. A closing line that went out meanwhile, and that the bridge may
+    have refused for want of the prompt, goes out once more, unless a new prompt has the id by now."""
+    failed = await _prompt_request(port, rid, pending, text)
+    if failed is not None and _bridge_has_none(pending, failed):
         _relay.take(rid, pending)
-    elif pending.again is not None:
+    elif pending.again is not None and rid not in _relay:
         await _permission_line(port, rid, pending.again[0], outcome=pending.again[1])
     if failed is not None:
         raise failed
+
+
+async def _prompt_request(port: Any, rid: str, pending: permission.Pending, text: str) -> Exception | None:
+    """The request itself, over when this returns: what failed, None with the prompt's post known."""
+    try:
+        pending.post_id = await port.permission_prompt(rid, pending.to, pending.name, text, pending.offer,
+                                                       written=pending.went_out)
+    except Exception as exc:  # noqa: BLE001 — the caller raises it again
+        return exc
+    finally:
+        pending.pinned = pending.pinned or trust.pinned()
+        pending.asked.set()
+    return None
+
+
+def _bridge_has_none(pending: permission.Pending, failed: Exception) -> bool:
+    """Whether a failed request surely left no prompt at the bridge: it was never written to the bus, the
+    NATS server refused it, or the bridge itself did."""
+    if isinstance(failed, requests.RequestError):
+        return failed.refused or not pending.out
+    return isinstance(failed, natsbus.PublishRefused) or not pending.out
 
 
 async def _permission_line(port: Any, rid: str, text: str, *, close: bool = True, outcome: str = "") -> bool:
@@ -5269,8 +5282,11 @@ async def _permission_line(port: Any, rid: str, text: str, *, close: bool = True
 
 
 async def _closing_line(port: Any, rid: str, pending: permission.Pending, text: str, outcome: str) -> None:
-    """The line that closes a prompt just taken out of the open ones. While the request for it is out
-    the bridge may not have the prompt yet: `_ask_bridge` sends the line again then."""
+    """The line that closes a prompt just taken out of the open ones. The bridge knows a prompt by its id,
+    so none goes out when a new one has the id by now: it would close that. While the request for the
+    prompt is out the bridge may not have it yet: `_ask_bridge` sends the line again then."""
+    if rid in _relay:
+        return
     if not pending.asked.is_set():
         pending.again = (text, outcome)
     if await _permission_line(port, rid, text, outcome=outcome):
@@ -5292,6 +5308,24 @@ async def _tell_unsigned_yes(port: Any, rid: str, pending: permission.Pending) -
 UNSIGNED_VERDICT = "an unsigned verdict approves nothing on a host that pins keys (RT-6.52)"
 
 
+def _meant(emoji: str | None) -> str | None:
+    """What a reaction says of a prompt; None for another emoji, a remark."""
+    return {"yes": "allow", "no": "deny"}.get(asks.answer_of(emoji or "") or "")
+
+
+async def _post_known(anchor: str, message: natsbus.PersonMessage) -> None:
+    """Waits for the bridge's word which prompt a post is, when an answer to a prompt hangs on that post
+    and the request for one to this very person is out (RT-6.13 step 11). The home's other messages come
+    behind it, so a remark, a message of its own and anyone else's wait for nothing."""
+    if message.kind == "reaction":
+        if _meant(message.emoji):
+            await _relay.settled(message.mm, anchor)
+        return
+    named = permission.parse(message.text)
+    if message.mm_root is not None and named is not None:
+        await _relay.settled(message.mm_root, anchor, named[1])
+
+
 def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
     """What a person's direct message says of a prompt, (behavior, request id): a reaction on an
     open prompt's post, or `yes <id>` / `no <id>`. None for anything else."""
@@ -5300,7 +5334,7 @@ def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
         if rid is None:
             permission.note("unknown id", "", reason="a reaction on a post that is no open prompt")
             return None
-        behavior = {"yes": "allow", "no": "deny"}.get(asks.answer_of(message.emoji or "") or "")
+        behavior = _meant(message.emoji)
         return (behavior, rid) if behavior else None  # another emoji on a prompt: a remark
     if message.kind != "post":
         return None  # an unreaction withdraws nothing: the first answer went to Claude Code
@@ -5351,9 +5385,7 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> Non
     port = compose.nats_port_of(_get_client())
     if port is None:
         return
-    under = message.mm if message.kind == "reaction" else message.mm_root
-    if under is not None:
-        await _relay.settled(under)  # the bridge's word which prompt that post is may be on its way
+    await _post_known(anchor, message)
     verdict = _verdict_of(message)
     if verdict is None:
         return
@@ -5394,20 +5426,41 @@ async def _permission_sent(port: Any, rid: str, pending: permission.Pending, beh
 # --- a permission prompt answered in the console (RT-6.13 step 11, ADR-022's amendment of 2026-12-23) ----
 
 CLOSED_MEANWHILE = "the prompt closed meanwhile"
+NOT_THE_OWNER = "not the agent's owner"
+NOT_OFFERED = "the prompt was not offered to the console"
 VERDICTS_MAX = 16  # signed answers judged at once, waiting ones included; past it one is dropped
-_verdict_tasks: set[asyncio.Task[None]] = set()
+_verdict_tasks: dict[str, set[asyncio.Task[None]]] = {"allow": set(), "deny": set()}
 
 
 def _permission_verdict(anchor: str, verdict: natsbus.ConsoleVerdict) -> None:
     """A person's answer from the console to a prompt of this agent, by its form alone. It comes from the
-    consumer that brings the home's people, so it is judged in a task of its own. A no is never dropped
-    for want of a place."""
-    if verdict.behavior == "allow" and len(_verdict_tasks) >= VERDICTS_MAX:
+    consumer that brings the home's people, so it is judged in a task of its own. Only an answer of the
+    person asked takes a place, so nobody else can crowd theirs out; a no never needs one."""
+    if _prompt_answered(anchor, verdict) is None:
+        return
+    tasks = _verdict_tasks[verdict.behavior]
+    if verdict.behavior == "allow" and len(tasks) >= VERDICTS_MAX:
         log.warning("permission prompt %s: too many signed answers at once, one is dropped", verdict.request)
         return
     task = asyncio.get_running_loop().create_task(_judge_verdict(anchor, verdict))
-    _verdict_tasks.add(task)
-    task.add_done_callback(_verdict_tasks.discard)
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+
+
+def _prompt_answered(anchor: str, verdict: natsbus.ConsoleVerdict) -> permission.Pending | None:
+    """The open prompt an answer from the console is for: one that was offered there, so only with a bridge
+    that names piece 14, and that went to this very person. None, and a line in the relay log, for any other."""
+    rid = verdict.request
+    pending = _relay.get(rid)
+    if pending is None:
+        permission.note("unknown id", rid, reason=f"{verdict.behavior} in the console for an id that is not open")
+    elif anchor != pending.to:
+        permission.note("verdict refused", rid, pending.tool, NOT_THE_OWNER)
+    elif pending.offer is None:
+        permission.note("verdict refused", rid, pending.tool, NOT_OFFERED)
+    else:
+        return pending
+    return None
 
 
 async def _judge_verdict(anchor: str, verdict: natsbus.ConsoleVerdict) -> None:
@@ -5420,12 +5473,11 @@ async def _judge_verdict(anchor: str, verdict: natsbus.ConsoleVerdict) -> None:
 async def _console_verdict(anchor: str, verdict: natsbus.ConsoleVerdict) -> None:
     """Counts only from the agent's attested owner, for the open prompt of this id that went to them.
     From anyone else, and for a prompt that is not open, nothing goes out."""
-    rid, port = verdict.request, compose.nats_port_of(_get_client())
-    pending = _relay.get(rid)
+    pending, port = _prompt_answered(anchor, verdict), compose.nats_port_of(_get_client())
     if port is None or pending is None:
-        permission.note("unknown id", rid, reason=f"{verdict.behavior} in the console for an id that is not open")
-    elif not port.permission_owner(anchor, pending.to):
-        permission.note("verdict refused", rid, pending.tool, "not the agent's owner")
+        return
+    if not port.permission_owner(anchor, pending.to):
+        permission.note("verdict refused", verdict.request, pending.tool, NOT_THE_OWNER)
     elif verdict.behavior == "deny":
         await _console_deny(port, pending, verdict)
     else:
@@ -5447,27 +5499,28 @@ IN_CONSOLE = ", in the console"
 
 async def _console_allow(port: Any, pending: permission.Pending, anchor: str, verdict: natsbus.ConsoleVerdict) -> None:
     """A yes counts by its signature alone, on every host and at every level of "Signed approvals". One
-    is checked at a time, so a second one finds the prompt closed and spends no nonce."""
+    is checked at a time, so a second one finds the prompt closed and spends no nonce. The line about a
+    refused one waits for the bridge, so it goes out when the next may be checked already."""
     rid = verdict.request
     async with pending.checking:
-        if _relay.get(rid) is not pending:
-            permission.note("verdict refused", rid, pending.tool, CLOSED_MEANWHILE)
-            return
-        refused = await _signature_refused(port, pending, anchor, verdict)
+        refused = await _yes_refused(port, pending, anchor, verdict)
         if not refused:
             await _permission_sent(port, rid, pending, "allow", IN_CONSOLE)
             return
-        permission.note("verdict refused", rid, pending.tool, f"the signature: {refused}")
-        if _relay.get(rid) is pending:
-            await _permission_line(port, rid, f"A signed yes from the console was refused; `{rid}` is still open. "
-                                              "Answer at the terminal, or sign once more.",
-                                   close=False, outcome=permission.REFUSED)
+    permission.note("verdict refused", rid, pending.tool, refused)
+    if refused != NOT_THE_OWNER and _relay.get(rid) is pending:
+        await _permission_line(port, rid, f"A signed yes from the console was refused; `{rid}` is still open. "
+                                          "Answer at the terminal, or sign once more.",
+                               close=False, outcome=permission.REFUSED)
 
 
-async def _signature_refused(port: Any, pending: permission.Pending, anchor: str,
-                             verdict: natsbus.ConsoleVerdict) -> str:
+async def _yes_refused(port: Any, pending: permission.Pending, anchor: str, verdict: natsbus.ConsoleVerdict) -> str:
     """Why a signed yes does not count, "" when it does; its nonce is spent then. The check runs in a
-    thread of its own (it reads files and waits for a lock); no answer in time, or any error, refuses."""
+    thread of its own (it reads files and waits for a lock); no answer in time, or any error, refuses.
+    Nothing is awaited after it, so what it says last holds when the caller takes the prompt."""
+    if _relay.get(verdict.request) is not pending:
+        return CLOSED_MEANWHILE
+
     def check() -> approvals.VerifiedVerdict:
         done: approvals.VerifiedVerdict = port.permission_verify(
             verdict.proof, verdict.request, pending.to, pending.offer, anchor)
@@ -5475,13 +5528,26 @@ async def _signature_refused(port: Any, pending: permission.Pending, anchor: str
 
     try:
         got = await permission.in_thread(check, permission.VERDICT_SEC, permission.verdict_checks)
+        if got.request == verdict.request:
+            return _changed_meanwhile(port, pending, anchor, got)
+        why = "another prompt's"
     except signedobj.SignedObjectError as exc:
-        return exc.rule
+        why = exc.rule
     except permission.NoAnswer:
-        return "no answer"
+        why = "no answer"
     except Exception as exc:  # noqa: BLE001 — closed on any fault; its text could quote the call
-        return type(exc).__name__
-    return "" if isinstance(got, approvals.VerifiedVerdict) and got.request == verdict.request else "no answer"
+        why = type(exc).__name__
+    return f"the signature: {why}"
+
+
+def _changed_meanwhile(port: Any, pending: permission.Pending, anchor: str, got: approvals.VerifiedVerdict) -> str:
+    """What no longer holds of a yes that passed, "" when all does: the check may have taken seconds, in
+    which the owner or the pins can change."""
+    if port.permission_asked(pending.to).owner != anchor:
+        return NOT_THE_OWNER
+    if not port.permission_still_pinned(got):
+        return "the signature: its key is no longer pinned"
+    return "" if port.permission_owner(anchor, pending.to) else NOT_THE_OWNER
 
 
 async def _push_intercept(item: dict[str, Any]) -> bool:

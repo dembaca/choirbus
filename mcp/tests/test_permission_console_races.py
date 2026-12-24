@@ -13,15 +13,40 @@ from typing import Any
 
 import pytest
 from fakes import WORK, FakeRegistrar
-from prompt_host import BASH, ID, KEY, POST, Host, deny, pinned_state, ref_of, signed
+from prompt_host import (
+    BASH,
+    ID,
+    KEY,
+    OTHER_KEY,
+    OWNER,
+    POST,
+    Host,
+    deny,
+    once,
+    pinned_state,
+    ref_of,
+    signed,
+    within,
+)
 from test_natsbus import Rig, _api, _consumer_specs, until
 from test_permission_prompt_vectors import VECTORS, ids
 from test_planb_piece1 import _record
 from test_planb_piece6 import Recording
 
-from choirbus import approvals, channel, keystore, ownerkeys, permission, server, trust
-from choirbus.nats_port import NatsPort
-from choirbus.natsbus import Attestation, NatsSettings
+from choirbus import (
+    approvals,
+    channel,
+    keystore,
+    natsbus,
+    ownerkeys,
+    permission,
+    requests,
+    server,
+    trust,
+)
+from choirbus.nats_port import NatsPort, NatsPortError
+from choirbus.natsbus import Attestation, NatsBusError, NatsSettings, PublishRefused
+from choirbus.requests import RequestError
 
 Obj = dict[str, Any]
 
@@ -48,8 +73,7 @@ class Held:
         host.patch.setattr(approvals, "verify_verdict", verify)
 
     async def at_the_end(self) -> None:
-        while not self.reached.is_set():
-            await asyncio.sleep(0.005)
+        await once(self.reached.is_set)
 
 
 @pytest.fixture
@@ -137,6 +161,59 @@ async def test_a_refusal_after_the_prompt_closed_is_not_told(host: Host) -> None
     assert host.claude == [] and host.bridge.notes == []
 
 
+@pytest.mark.parametrize("change", ["another owner", "no owner", "no pin and no owner", "the pin is gone", "another key is pinned",
+                                    "the pin ran out", "the pins are not read"])
+async def test_what_changed_while_the_signature_was_checked_refuses_it(host: Host, held: Held, change: str) -> None:
+    """The check said yes to what held when it began; the nonce is spent all the same."""
+    await host.hears(signed(await host.asks()))
+    await held.at_the_end()
+    if change == "another owner":
+        host.fake.attestations["agent-a"] = Attestation("bob", "bob", ((OWNER, "ann"), ("bob", "bob")), False, 1e12)
+    elif change.endswith("no owner"):
+        host.fake.attestations.clear()
+        host.pins = host.pins if change == "no owner" else trust.UNPINNED
+    else:
+        host.pins = {"the pin is gone": trust.UNPINNED, "another key is pinned": pinned_state(OTHER_KEY),
+                     "the pin ran out": pinned_state(until=int(time.time()) - 1),
+                     "the pins are not read": trust.State(True, (), problem="not read yet")}[change]
+    held.go.set()
+    await host.settle()
+    assert host.claude == [] and host.is_open() and host.spent() == 1
+    # the owner is told, as of a bad signature; somebody who is not the owner any more hears nothing
+    assert host.bridge.told() == ([] if change.endswith("owner") else [(False, "refused")])
+
+
+async def test_an_error_in_the_last_look_refuses(host: Host) -> None:
+    asked = await host.asks()
+
+    def broken(_got: Any) -> bool:
+        raise OSError("x")
+
+    host.patch.setattr(host.port, "permission_still_pinned", broken)
+    await host.answered(signed(asked))
+    assert host.claude == [] and host.is_open() and ("verdict refused", "the signature: OSError") in host.log
+
+
+async def test_the_line_about_a_refused_signature_holds_up_no_good_one(host: Host) -> None:
+    asked, bridge_answers = await host.asks(), asyncio.Event()
+    real = host.port.permission_note
+
+    async def slow(*a: Any, **k: Any) -> None:
+        if not k["close"]:
+            await bridge_answers.wait()
+        await real(*a, **k)
+
+    host.patch.setattr(host.port, "permission_note", slow)
+    for _ in range(3):
+        await host.hears(signed(asked | {"call": '{"command":"ls"}'}))
+    await host.hears(signed(asked))
+    try:
+        await once(lambda: host.claude == ["allow"])
+    finally:
+        bridge_answers.set()
+    await host.settle()
+
+
 async def test_a_refused_signature_leaves_the_prompt_open_for_the_next(host: Host) -> None:
     asked = await host.asks()
     await host.answered(signed(asked | {"call": '{"command":"ls"}'}))
@@ -184,22 +261,41 @@ async def test_an_answer_under_the_post_waits_for_the_posts_name(host: Host, how
 
     host.bridge.after = reacts
     await host.asks()
-    await waiting[0]
+    await within(waiting[0])
     assert host.claude == ([told] if told else [])
 
 
-async def test_an_answer_under_a_known_post_waits_for_no_other_prompt() -> None:
-    """The people's other messages come behind it, so a second prompt whose request is out holds up nothing."""
+async def _while_the_request_is_out(host: Host, step: Callable[[], Awaitable[None]]) -> None:
+    async def at_once() -> None:
+        await asyncio.wait_for(step(), 0.5)
+    host.bridge.after = at_once
+    await host.asks()
+    assert not [reason for what, reason in host.log if what == "posting failed"]  # a step that had to wait
+
+
+@pytest.mark.parametrize("how", [{"text": "danke"}, {"text": "danke", "root": POST}, {"emoji": "tada"},
+                                 {"emoji": "+1", "sender": "bob"}, {"text": f"yes {ID}", "root": POST, "sender": "bob"},
+                                 {"text": "no zzzzz", "root": POST}, {"text": f"no {ID}"}], ids=str)
+async def test_a_message_that_is_no_answer_under_the_post_waits_for_nothing(host: Host, how: Obj) -> None:
+    """A remark, another person's answer, one to another id and a message of its own: the home's other
+    messages come behind it."""
+    await _while_the_request_is_out(host, lambda: host.dm(**how))
+
+
+async def test_an_answer_waits_only_for_a_request_that_could_name_its_post() -> None:
     relay = permission.Relay()
-    first, second = relay.add("abcde", "Bash"), relay.add("fghij", "Bash")
+    first, second, third = (relay.add(rid, "Bash", to=to) for rid, to in (("abcde", "ann"), ("fghij", "ann"), ("kmnop", "bob")))
+    await asyncio.wait_for(relay.settled("q" * 26, "ann"), 0.5)  # no request was written yet
+    for prompt in (first, second, third):
+        prompt.went_out()
     first.post_id = POST
-    await asyncio.wait_for(relay.settled(POST), 0.5)
-    waiting = asyncio.create_task(relay.settled("q" * 26))
-    await asyncio.sleep(0.01)
     first.asked.set()
+    await asyncio.wait_for(relay.settled(POST, "ann"), 0.5)  # a known post
+    await asyncio.wait_for(relay.settled("q" * 26, "ann", "abcde"), 0.5)  # the id of an answered one
+    waiting = asyncio.create_task(relay.settled("q" * 26, "ann"))
     await asyncio.sleep(0.01)
     assert not waiting.done()
-    second.asked.set()
+    second.asked.set()  # the third went to somebody else
     await asyncio.wait_for(waiting, 0.5)
 
 
@@ -253,6 +349,65 @@ async def test_a_refused_prompt_gets_no_second_closing_line(host: Host) -> None:
     host.bridge.refuse = "16 prompts are open"
     await _answer_in_between(host, "before", host.turn_ends)
     assert len(host.bridge.notes) == 1
+
+
+@pytest.mark.parametrize("failed", [NatsPortError("no bridge"), RequestError("the bus is not connected"),
+                                    ValueError("the permission request's body is larger than its kind may be"),
+                                    NatsBusError("not connected")], ids=lambda e: str(e))
+@pytest.mark.parametrize("turn_ends", [False, True])
+async def test_a_request_that_never_went_out_takes_the_prompt_back(host: Host, failed: Exception, turn_ends: bool) -> None:
+    host.bridge.unsent = failed
+    host.bridge.before = host.turn_ends if turn_ends else None
+    asked = await host.asks()
+    assert not host.is_open() and ("posting failed", type(failed).__name__) in host.log
+    assert len(host.bridge.notes) == int(turn_ends)  # the turn's own line, and never once more
+    host.bridge.notes.clear()
+    await host.answered(signed(asked))
+    assert host.claude == [] and host.spent() == 0
+
+
+async def test_a_request_the_nats_server_refused_takes_the_prompt_back(host: Host) -> None:
+    host.bridge.fails = PublishRefused("publish refused by the server: no permission for it")
+    await host.asks()
+    assert not host.is_open()
+
+
+@pytest.mark.parametrize("how", ["the connection stopped", "no post in the answer"])
+async def test_a_request_the_bridge_may_have_keeps_the_prompt(host: Host, how: str) -> None:
+    if how == "the connection stopped":
+        host.bridge.fails = NatsBusError("the connection stopped answering; the post may have arrived")
+    else:
+        host.bridge.answer = {"v": 1}
+    asked = await host.asks()
+    assert host.is_open() and any(what == "posting failed" for what, _ in host.log)
+    await host.answered(signed(asked))
+    assert host.claude == ["allow"]
+
+
+async def test_a_line_sent_again_never_closes_a_new_prompt_with_the_same_id(host: Host) -> None:
+    """The turn ends and Claude Code asks again under the id while the first request is still out."""
+    async def ends_and_asks_again() -> None:
+        host.bridge.before = None
+        await host.turn_ends()
+        await host.asks()
+
+    await _answer_in_between(host, "before", ends_and_asks_again)
+    assert host.is_open() and len(host.bridge.prompts) == 2
+    assert [n["ok"] for n in host.bridge.notes] == [False]
+
+
+async def test_a_first_line_never_closes_a_new_prompt_with_the_same_id(host: Host) -> None:
+    """Claude Code asks again between the no that reached it and the line under the old prompt."""
+    await host.asks()
+    real = host.conn.notify
+
+    async def asks_again(method: str, params: Obj) -> None:
+        await real(method, params)
+        await host.asks()
+
+    host.patch.setattr(host.conn, "notify", asks_again)
+    await host.dm(f"no {ID}")
+    assert host.claude == ["deny"] and host.is_open() and host.bridge.notes == []
 
 
 async def test_a_prompt_that_ran_out_is_told_as_lapsed(host: Host) -> None:
@@ -319,8 +474,7 @@ async def _two_browsers(host: Host) -> None:
     asked = await host.asks()
     first, second = signed(asked), signed(asked)
     await host.hears(first)
-    while host.is_open():
-        await asyncio.sleep(0.005)
+    await once(lambda: not host.is_open())
     host.from_here()
     await host.answered(second)
 
@@ -426,6 +580,30 @@ def test_every_case_of_the_contract_is_played() -> None:
 
 
 # --- against a real server ----------------------------------------------------------------------
+
+async def test_a_request_says_when_it_is_written_and_not_before(rig: Rig) -> None:
+    """What `Pending.out` rests on: nothing is said of a request that is too large or finds no connection,
+    all of one that only lacks its answer, and the NATS server's refusal has a name of its own."""
+    bus, _ = await rig.agent("alice")
+    written: list[str] = []
+
+    async def ask(what: str, **kw: Any) -> None:
+        await requests.request(bus, "permission", written=lambda: written.append(what), timeout=0.2, **kw)
+
+    with pytest.raises(ValueError):
+        await ask("too large", payload={"text": "x" * natsbus.MAX_BODY})
+    with pytest.raises(RequestError, match="did not answer"):
+        await ask("no answer")
+    with pytest.raises(PublishRefused):
+        await ask("refused", prefix="not.mine")
+    bus._connected = False
+    with pytest.raises(RequestError, match="not connected"):
+        await ask("no connection")
+    bus._ready.set()
+    with pytest.raises(NatsBusError, match="not connected"):
+        await bus._publish("req.permission.x", b"{}", lambda: written.append("gone meanwhile"))
+    assert written == ["no answer", "refused"]
+
 
 async def test_against_a_real_server_a_signed_yes_from_the_console_releases_the_call(
         rig: Rig, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

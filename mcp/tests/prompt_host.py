@@ -8,7 +8,7 @@ import asyncio
 import json
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from types import MappingProxyType
 from typing import Any
 
@@ -41,6 +41,19 @@ def pinned_state(*keys: Dev, anchor: str = OWNER, until: int = 4_000_000_000) ->
     return trust.State(True, (pin,), RP, ORIGIN, MappingProxyType({}))
 
 
+async def within(step: Awaitable[Any], sec: float = 10) -> Any:
+    """A broken rule can leave a wait without an end: it fails then, instead of the run."""
+    return await asyncio.wait_for(step, sec)
+
+
+async def once(holds: Callable[[], bool]) -> None:
+    """Until `holds`, for at most 10 s."""
+    async def look() -> None:
+        while not holds():
+            await asyncio.sleep(0.005)
+    await within(look())
+
+
 class Bridge:
     """The bridge's side of `<req>.permission.<agent>`: strict, one open prompt an id, and in between
     whatever a test wants to happen (`before`, `after` it has made the prompt)."""
@@ -51,24 +64,35 @@ class Bridge:
         self.open: set[str] = set()
         self.refuse = ""  # an explicit refusal of the prompt
         self.lost = False  # it made the prompt, its answer never came
+        self.unsent: Exception | None = None  # what fails before the request is on the connection
+        self.fails: Exception | None = None  # what fails after it, before the bridge has read it
+        self.answer: Obj = {"v": 1, "post": POST}
         self.before: Callable[[], Any] | None = None
         self.after: Callable[[], Any] | None = None
 
-    async def request(self, _bus: Any, kind: str, payload: Obj | None = None, **_kw: Any) -> Obj:
+    async def request(self, _bus: Any, kind: str, payload: Obj | None = None, *,
+                      written: Callable[[], None] = lambda: None, **_kw: Any) -> Obj:
         assert kind == "permission" and payload is not None
         raw = json.dumps(payload, ensure_ascii=False).encode()
         if payload["op"] == "note":
             return self._note(payload, raw)
         read_prompt(raw)
+        if self.unsent:
+            self.prompts.append(dict(payload))
+            await _run(self.before)
+            raise self.unsent
+        written()
         await _run(self.before)
         self.prompts.append(dict(payload))
+        if self.fails:
+            raise self.fails
         if self.refuse:
             raise requests.RequestError(self.refuse, refused=True)
         self.open.add(payload["id"])
         await _run(self.after)
         if self.lost:
             raise requests.RequestError("the bridge did not answer a permission request within 5 s")
-        return {"v": 1, "post": POST}
+        return self.answer
 
     def _note(self, payload: Obj, raw: bytes) -> Obj:
         closes, _ = read_note(raw)
@@ -126,7 +150,7 @@ class Host:
         monkeypatch.setattr(server, "_get_client", lambda: self.port)
         monkeypatch.setattr(server, "_relay", permission.Relay())
         monkeypatch.setattr(server, "_pusher", pusher)
-        monkeypatch.setattr(server, "_verdict_tasks", set())
+        monkeypatch.setattr(server, "_verdict_tasks", {"allow": set(), "deny": set()})
         monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: self.pins)
         monkeypatch.setattr(requests, "request", self.bridge.request)
         monkeypatch.setattr(permission, "note",
@@ -137,7 +161,7 @@ class Host:
 
     async def asks(self, params: Obj | None = None) -> Obj:
         """Claude Code opens a prompt; the request the bridge got for it."""
-        await server._permission_request(dict(params or BASH))
+        await within(server._permission_request(dict(params or BASH)), 20)
         return self.bridge.prompts[-1]
 
     async def hears(self, body: Obj | bytes, *, sender: str = TOKEN, home: str = HOME) -> None:
@@ -149,18 +173,19 @@ class Host:
         await self.bus._on_person_deliver(home, f"bus.ans.{home}.{sender}", reply, raw)
 
     async def settle(self) -> None:
-        while server._verdict_tasks:
-            await asyncio.gather(*server._verdict_tasks)
+        while tasks := [t for some in server._verdict_tasks.values() for t in some]:
+            await within(asyncio.gather(*tasks))
 
     async def answered(self, body: Obj | bytes, **kw: Any) -> None:
         await self.hears(body, **kw)
         await self.settle()
 
-    async def dm(self, text: str = "", *, emoji: str = "", root: str | None = None, post: str = POST) -> None:
-        """The owner's answer in the DM, as the bridge carries it."""
+    async def dm(self, text: str = "", *, emoji: str = "", root: str | None = None, post: str = POST,
+                 sender: str = OWNER) -> None:
+        """An answer in the DM, the owner's, as the bridge carries it."""
         message = PersonMessage("reaction", post, "ann", emoji=emoji) if emoji else \
             PersonMessage("post", ANSWER, "ann", text=text, mm_root=root)
-        await self.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, OWNER, 1, time.time(), message))
+        await self.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, sender, 1, time.time(), message))
 
     async def turn_ends(self) -> None:
         await server.permissions_obsolete(self.port)

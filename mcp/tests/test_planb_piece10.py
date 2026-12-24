@@ -363,8 +363,8 @@ async def test_a_pin_that_goes_while_the_prompt_is_on_its_way_still_counts_for_i
     monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: state[0])
     real = world.port.permission_prompt
 
-    async def unpins(*a: Any) -> str:
-        post = await real(*a)
+    async def unpins(*a: Any, **kw: Any) -> str:
+        post = await real(*a, **kw)
         state[0] = trust.UNPINNED
         return post
 
