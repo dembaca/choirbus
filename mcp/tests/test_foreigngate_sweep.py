@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreigngate import AGENT, HOME, OWNER_ID, TEXT, _setting, gatehost  # noqa: F401
-from test_foreigngate_rejudge import _judging, _wait_setting
+from test_foreigngate_rejudge import MM_SECOND, _judging, _wait_setting
 from test_foreigngate_release import Port, _gate, _held, _person_post, _restart
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
@@ -145,19 +145,24 @@ def test_an_entry_handed_on_stays_until_collected_and_a_new_process_hands_it_on_
 
 # --- the second read of part 1 (60494111a): in flight, queued, and the sweep after each post judged ---------------
 
-def test_the_sweep_runs_for_an_entry_that_came_after_the_connect() -> None:
-    """Nothing open at the connect, a post held later: its sweep runs every RETRY_SEC from then (after each post
-    judged)."""
+def test_the_sweep_runs_for_an_entry_that_came_after_the_connect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing open at the connect, a post left waiting later (the carrier not read): its sweep runs every
+    RETRY_SEC from then (after each post judged). A post held with its ask out leaves nothing to sweep."""
     _setting("approved", ("alice",))
     c = Port()
     g = _judging(c)
-    e = _person_post()
-    c.memory[e.post.id] = e.post
+    e, waiting = _person_post(), _person_post(MM_SECOND)
+    c.memory.update({e.post.id: e.post, waiting.post.id: waiting.post})
+    flag = _flagged(monkeypatch, on=False)
 
     async def run() -> None:
         await g.connected()                                            # nothing held yet: no next sweep
         await g.inbox._classified(e, None)
-        assert foreignhold.held_for(AGENT)
+        assert foreignhold.held_for(AGENT)[e.post.id].ask             # asked: nothing for the sweep to do
+        assert foreigngate._SWEEP not in g._timers, list(g._timers)
+        flag[0] = True
+        await g.inbox._classified(waiting, None)
+        assert foreignhold.held_for(AGENT)[waiting.post.id].later
         assert foreigngate._SWEEP in g._timers, list(g._timers)
     asyncio.run(run())
 

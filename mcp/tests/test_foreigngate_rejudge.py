@@ -184,7 +184,7 @@ def test_without_the_owner_s_name_an_unknown_account_answers_nothing() -> None:
 def test_a_reply_in_a_thread_not_read_is_held_while_a_record_is_in_force() -> None:
     _setting("nobody")
 
-    async def unsure(_item: Any, _uid: str) -> bool | None:
+    async def unsure(_item: Any, _uid: str, **_k: Any) -> bool | None:
         return None
     inbox = WebSocketInbox(client=Port(), in_my_thread=unsure)  # type: ignore[arg-type]
     inbox._bot_user_id = AGENT

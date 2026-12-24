@@ -62,9 +62,17 @@ async def sweep(g: Any) -> None:
 
 
 def keep_sweeping(g: Any) -> None:
-    """The next sweep in RETRY_SEC while one of this agent's entries is open."""
-    if foreignhold.held_for(g.me) or foreignhold.out_for(g.me):
+    """The next sweep in RETRY_SEC while one of this agent's entries has work left (`_open`); one held with its ask
+    out, answered "No" or held quietly waits for nothing the sweep does, so an idle host reads no store."""
+    if foreignhold.out_for(g.me) or any(_open(h) for h in foreignhold.held_for(g.me).values()):
         g.once_in(fg._SWEEP, fg.RETRY_SEC, g.sweep)
+
+
+def _open(h: Held) -> bool:
+    """Work left for the sweep: not judged yet, released and not handed over, waiting for a slot, a slot taken
+    in this process, or an ask whose write did not land."""
+    return (h.later or h.pending or h.waits_for_slot or h.ask == foreignhold.RESERVED
+            or foreignhold.unwritten(h.key) is not None)
 
 
 async def sweep_once(g: Any, first: bool) -> bool:
@@ -233,6 +241,34 @@ async def taken_first(a: Any, kept: Held | None, v: Any, passes: bool) -> bool:
         if not took:
             a.gate.done(a.event)  # not marked (another path's, or not written): not in flight
     return not took
+
+
+# --- what is in flight to the agent's queue (Gate.fly, flying, queued, done) ---------------------------------------
+
+def fly(g: Any, entry: str, event: Any) -> None:
+    """`event` hands on the entry (marked `out`, or about to be): in flight until the end of its way (`done`)."""
+    g._handing.setdefault(entry, []).append(event)
+
+def flying(g: Any, entry: str, event: Any = None) -> bool:
+    """An event hands the entry on now (`event`: this one)."""
+    events = g._handing.get(entry, [])
+    return any(e is event for e in events) if event is not None else bool(events)
+
+def queued(g: Any, event: Any) -> None:
+    """The inbox puts `event` in the agent's queue: where it hands on an entry marked `out`, that entry counts
+    as handed on in this process from now (`foreignhold.queued`), never before."""
+    entry = foreignhold.key(g.me, event.post.id)
+    if g.flying(entry, event) and not event.held_back:
+        foreignhold.queued(entry)
+
+def done(g: Any, event: Any) -> None:
+    """`event` went the inbox's way to its end, or was cancelled: no longer in flight."""
+    entry = foreignhold.key(g.me, event.post.id)
+    events = [e for e in g._handing.get(entry, []) if e is not event]
+    if events:
+        g._handing[entry] = events
+    else:
+        g._handing.pop(entry, None)
 
 
 from . import foreigngate as fg  # noqa: E402 — last: foreigngate.Gate takes this module's functions as its methods

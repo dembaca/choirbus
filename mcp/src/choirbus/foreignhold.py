@@ -192,6 +192,14 @@ def _forget() -> None:
         _memo = None
 
 
+def new_session(agent: str) -> None:
+    """A new session of `agent` in this process (session_end, then a join): what the earlier one handed over and
+    its agent did not collect is handed over again."""
+    prefix = key(agent, "")
+    for done in (_handed, _settled):
+        done.difference_update({k for k in done if k.startswith(prefix)})
+
+
 def reset() -> None:
     """Forget this session's own entries and the memo, as a new process (tests)."""
     global _memo, _process
@@ -480,10 +488,12 @@ def hold(h: Held, now: float | None = None) -> bool:
             took.append(True)
             return
         if _full(s, h.person()):
+            if kept is not None and kept.later:
+                del s.held[h.key]  # judged: held with no entry, never left waiting to be judged
             return
         s.held[h.key] = h
         took.append(True)
-    return _change(put, now) and bool(took) and h.key in load(now).held  # _fit may have dropped it at once
+    return _change(put, now, strict=True) and bool(took) and h.key in load(now).held  # _fit may drop it at once
 
 
 def wait(h: Held, now: float | None = None, *, handed_on: bool = False) -> bool:

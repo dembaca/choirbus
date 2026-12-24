@@ -217,13 +217,24 @@ async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> d
         return out
     r = await _read(client, posts, me, whole)
     own, mirrors = _split(rest, copies)
-    out |= await _copies_hidden(r, mirrors) | await _system_hidden(client, [p for p in own if a2a.system(p)])
-    return out | _words_kept(await _judged(foreigngate.judging(client, me, setting), await _items(r, own)), r.unsure)
+    known = _originals(r, mirrors)
+    out |= await _copies_hidden(r, [p for p in mirrors if p.id not in known])
+    out |= await _system_hidden(client, [p for p in own if a2a.system(p)])
+    originals = list({o.id: o for o in known.values()}.values())
+    judged = _words_kept(await _judged(foreigngate.judging(client, me, setting), await _items(r, own + originals)),
+                         r.unsure)
+    return out | judged | {cid: judged[o.id] for cid, o in known.items() if o.id in judged}
 
 
 def _split(rest: list[Post], copies: set[str]) -> tuple[list[Post], list[Post]]:
     """The posts of authors the setting judges, and the bridge's copies."""
     return [p for p in rest if p.id not in copies], [p for p in rest if p.id in copies]
+
+
+def _originals(r: _Read, copies: list[Post]) -> dict[str, Post]:
+    """Per copy, its NATS post where the session knows it: the copy reads as that post is judged, by its author,
+    channel and text (one of the owner's own agents is shown, a stranger's text is not)."""
+    return {p.id: got for p in copies if (got := original(r.client, p, r.page)) is not None}
 
 
 async def _copies_hidden(r: _Read, copies: list[Post]) -> dict[str, str]:

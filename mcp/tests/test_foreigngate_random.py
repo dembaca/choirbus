@@ -20,7 +20,11 @@ CB_FOREIGN_SEED runs that one alone.
 # ruff: noqa: F811 — the fixtures of test_foreigngate, imported, are taken by name
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import asyncio
+import contextlib
+import logging
 import dataclasses
 import functools
 import os
@@ -320,5 +324,31 @@ def test_a_random_walk_keeps_the_promises(seed: int, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(foreignpost, "BUSY_RETRY_SEC", 0.0)
     foreigngate._SWEEPING.clear()
     walk = Walk(seed, monkeypatch)
-    asyncio.run(walk.run())
-    assert walk.verdict() == [], f"seed {seed}: {' '.join(walk.ops)}"
+    with _logged() as lines:
+        asyncio.run(walk.run())
+    assert walk.verdict() == [], _trace(seed, walk, lines)
+
+
+@contextlib.contextmanager
+def _logged() -> Iterator[list[str]]:
+    """What the gate logged during the walk, with its time: one failure under load is enough to read its cause."""
+    lines: list[str] = []
+    handler = logging.Handler(logging.DEBUG)
+    handler.emit = lambda r: lines.append(f"{r.relativeCreated:9.1f} {r.name} {r.getMessage()}")  # type: ignore[method-assign]
+    logger = logging.getLogger("choirbus")
+    level = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.DEBUG)
+    try:
+        yield lines
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(level)
+
+
+def _trace(seed: int, walk: Walk, lines: list[str]) -> str:
+    """The seed, its steps, what was delivered, the store's entries and the log."""
+    entries = [f"  {h.key} later={h.later} out={h.out} pending={h.pending} answer={h.answer!r} ask={h.ask!r} "
+               f"by={h.by} gone={h.gone}" for h in foreignhold.load().held.values()]
+    return "\n".join([f"seed {seed}: {' '.join(walk.ops)}", f"problems: {walk.verdict()}",
+                      f"delivered: {dict(walk.delivered)}", "entries:", *entries, "log:", *lines[-200:]])

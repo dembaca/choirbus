@@ -238,7 +238,7 @@ class WebSocketInbox:
     _typing: asyncio.Task[None] | None = field(default=None, repr=False, init=False)
     # The wake gate (RT-6.16) asks the server whether a reply is in a thread
     # this bot posted in, so pusher and gate share one cache; None: never.
-    in_my_thread: Callable[[dict[str, Any], str], Awaitable[bool | None]] | None = None
+    in_my_thread: Callable[..., Awaitable[bool | None]] | None = None  # (item, uid, *, copies_unsure=False)
     # Run at every (re)connect before the missed posts are judged: the server
     # renews the crown there (RT-6.6 step 6), so a sleep longer than the lease
     # does not leave them gated or held as if it had none; None: nothing.
@@ -589,6 +589,7 @@ class WebSocketInbox:
             await asyncio.sleep(self.typing_interval)
 
     async def close(self) -> None:
+        self._foreign.ended()  # RT-6.63 step 7: the next session hands over again what this one did not collect
         self.stop_typing()
         if self._connect_task is not None and not self._connect_task.done():
             self._connect_task.cancel()
@@ -722,13 +723,16 @@ class WebSocketInbox:
         await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated), mine, kind,
                               (channel_type or "").upper() in ("D", "G"))
 
-    async def _in_own_thread(self, post: Post, kind: str) -> bool | None:
+    async def _in_own_thread(self, post: Post, kind: str, *, copies_unsure: bool = False) -> bool | None:
         """A reply in a thread this agent posted in (not a mention or DM, which name it): its
         receipt is owed by this agent too (#813, RT-6.12 step 7). None: unsure (the thread was not
         read); the foreign-request gate holds such a reply while a record is in force (RT-6.63)."""
         if not (post.root_id and kind not in ("mention", "dm") and self.in_my_thread and self._bot_user_id):
             return False
-        return await self.in_my_thread({"post": {"root_id": post.root_id}}, self._bot_user_id)
+        item = {"post": {"root_id": post.root_id}}
+        if copies_unsure:  # the foreign-request gate: a copy whose NATS post is not known is unsure
+            return await self.in_my_thread(item, self._bot_user_id, copies_unsure=True)
+        return await self.in_my_thread(item, self._bot_user_id)
 
     def _edit_may_wake(self, post: Post) -> bool:
         """RT-6.12 step 3: an edit wakes at most once per post, never for one

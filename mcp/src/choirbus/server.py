@@ -4985,15 +4985,18 @@ async def _push_prepare() -> None:
     channel.confirmed_file(uid).unlink(missing_ok=True)
 
 
-async def _in_my_thread(item: dict[str, Any], uid: str) -> bool | None:
-    """Whether the item is a reply in a thread this bot posted in; None: unsure."""
+async def _in_my_thread(item: dict[str, Any], uid: str, *, copies_unsure: bool = False) -> bool | None:
+    """Whether the item is a reply in a thread this bot posted in; None: unsure. A bridge's copy whose NATS post is
+    not known makes it unsure only for the foreign-request gate (`copies_unsure`); every other caller reads such a
+    copy as not this bot's, as before (RT-6.63 step 5)."""
     root = slim.root_of(item)
     if root and root not in _my_threads:
         try:
             thread = await _get_client().thread(root)
         except Exception:  # noqa: BLE001
             return None
-        return _mine_in(thread.posts, root, uid)
+        got = _mine_in(thread.posts, root, uid)
+        return got if got is not None or copies_unsure else False
     return bool(root) and root in _my_threads
 
 

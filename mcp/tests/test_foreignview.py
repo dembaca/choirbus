@@ -361,7 +361,7 @@ def test_a_released_post_reads_through_its_copy_and_is_delivered_once() -> None:
     assert _read([copy]) == [copy.message]                                  # readable under the copy too
     handled: list[str] = []
     inbox = SimpleNamespace(client=Client(), _bot_user_id=AGENT, handled=lambda p: handled.append(p.id),
-                            _in_own_thread=lambda *_a: asyncio.sleep(0, False))
+                            _in_own_thread=lambda *_a, **_k: asyncio.sleep(0, False))
     assert asyncio.run(foreigngate.Gate(inbox).judge(_copy_event(copy), None)) is False  # not queued again
     assert handled == [copy.id]
 
@@ -386,10 +386,20 @@ def test_a_copy_with_the_bridge_s_zero_width_mark_after_the_at_is_held_back() ->
 
 
 def test_a_copy_is_judged_by_its_nats_post_where_the_page_holds_it() -> None:
-    _setting()
-    original = _post(11, "nats-stranger", f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
+    """A copy reads as its NATS post is judged, by that post's author and text: a stranger agent's held, one of
+    the owner's own agents' shown (RT-6.63 step 5)."""
+    from test_foreignrequests_judge import ME
+
+    _setting("nobody")
+    stranger = natsbus.agent_name("carl", "U" + "C" * 55)
+    original = _post(11, stranger, f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
     copy = _copy(2, original.id, message="a text that names nobody")
-    assert foreignview.COPY_WHO in _read([original, copy])[1]
+    assert _read([original, copy]) == ["held back, from " + stranger] * 2
+    client = Client()
+    client.owner_of = lambda uid: ME  # type: ignore[method-assign]  # every agent here: the owner's
+    own = _post(12, natsbus.agent_name("mine", "U" + "M" * 55), f"@{AGENT} from a sibling", id=f"n1:{HOME}:12")
+    mirror = _copy(3, own.id, message=f"@\u200b{AGENT} from a sibling")
+    assert _read([own, mirror], client=client) == [own.message, mirror.message]  # shown, never "held back"
 
 
 # --- part A's review of #1521 ---------------------------------------------------------------------------------

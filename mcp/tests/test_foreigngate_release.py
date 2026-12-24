@@ -70,7 +70,7 @@ class FullInbox(Inbox):
         super().__init__(client)
         self.classified: list[Any] = []
 
-    async def _in_own_thread(self, _post: Post, _kind: str) -> bool:
+    async def _in_own_thread(self, _post: Post, _kind: str, **_k: Any) -> bool:
         return False
 
     async def _classified(self, event: Any, _channel_type: str | None) -> None:

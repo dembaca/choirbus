@@ -476,8 +476,9 @@ def test_a_stranger_s_reply_under_a_copied_root_of_the_agent_is_held_under_nobod
     assert asyncio.run(server._in_my_thread(item, AGENT)) is True
     server._my_threads.discard(copy.id)
     del client.memory[nats_root.id]                                         # a new process: its post not known
-    mine = asyncio.run(server._in_my_thread(item, AGENT))
-    assert mine is None
+    assert asyncio.run(server._in_my_thread(item, AGENT)) is False         # every other caller: as before
+    mine = asyncio.run(server._in_my_thread(item, AGENT, copies_unsure=True))
+    assert mine is None                                                     # the gate: unsure
     e = ClassifiedEvent(kind="watched_channel", post=reply)
     g = _gate(client)
     assert asyncio.run(foreigngate.arrive(foreigngate._Arrival(g, e, mine is not False, None))) == foreigngate.DECIDED
