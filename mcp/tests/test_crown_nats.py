@@ -7,6 +7,7 @@ the roster through a proven link, a home without its NATS side, an ambiguous lin
 a guest home's roster without an election (#902).
 """
 
+import asyncio
 import dataclasses
 import json
 import logging
@@ -1743,3 +1744,54 @@ async def test_an_older_agent_whose_presence_lapsed_still_holds_the_renewal_back
     w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
     await w.tick()
     assert w.fake.renewals == [] and len(w.fake.claimed_homes) == 1
+
+
+# --- a post during the credential renewal (#1577) ---------------------------------------------------
+
+async def test_the_holders_post_during_a_credential_renewal_waits_for_the_view_and_keeps_the_crown(
+        w: World) -> None:
+    """RT-6.38 step 2, RT-6.6 step 5 (#1577): every 14 min the bus closes its connection and opens
+    a new one; until the presences are read again the view is unknown. A holder in a turn that
+    posts just then waits for the view and posts with the 👑."""
+    _file_crown()
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    assert lease.crown_held(NAME_ME)
+    w.fake.connected = w.fake.synced = False  # NatsBus._close_old, then _open
+    assert not lease.crown_held(NAME_ME)
+
+    async def renewed() -> None:
+        await asyncio.sleep(0.3)
+        w.fake.connected = w.fake.synced = True
+
+    back = asyncio.create_task(renewed())
+    assert await lease.crown_here(w.port, NAME_ME)  # type: ignore[arg-type]
+    await back
+
+
+@pytest.mark.parametrize("then", ["stays unknown", "another holds it"])
+async def test_a_post_never_shows_the_crown_in_doubt(
+        w: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, then: str) -> None:
+    """RT-6.6 step 5 (#1577): the wait is bounded; a view that stays unknown, or comes back with
+    another holder, leaves the post plain, and the log says when the view stayed unknown."""
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 0.3, raising=False)
+    _file_crown()
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    w.fake.synced = False
+    if then == "another holds it":
+        claimant(w.fake, NAME_A, 1)
+
+    async def read() -> None:
+        await asyncio.sleep(0.1)
+        w.fake.synced = then == "another holds it"
+
+    back = asyncio.create_task(read())
+    assert not await lease.crown_here(w.port, NAME_ME)  # type: ignore[arg-type]
+    await back
+    assert ("without the 👑" in caplog.text) is (then == "stays unknown")
+
+
+async def test_a_session_without_a_crown_mirror_does_not_wait(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a holder's post waits for an unknown view (#1577)."""
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 30.0, raising=False)
+    w.fake.synced = False
+    assert not await asyncio.wait_for(lease.crown_here(w.port, NAME_ME), 1)  # type: ignore[arg-type]
