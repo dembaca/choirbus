@@ -124,7 +124,9 @@ def info(now: float | None = None) -> dict[str, Any]:
         out["warning"] = UNPINNED_WARNING
     from . import everpinned, ownerkeys  # they import this module
 
-    out["ever_pinned"] = everpinned.shown(at)  # #1494: whether a key of the owner was ever pinned here
+    # #1494: whether a key of the owner was ever pinned here. On the event loop, for bus_info alone: `load`
+    # above waits for the same locks there, and longer
+    out["ever_pinned"] = everpinned.shown(at)
     if keys := ownerkeys.info(at):
         out["keys"] = keys  # where the owner's keys come from and which count (RT-6.55), never a key's bytes
     return out

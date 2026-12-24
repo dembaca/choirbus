@@ -4710,11 +4710,15 @@ class NatsBus:
         return att.owner_anchor, att.owner_key_list
 
     def _heed_key_list(self, agent: str, att: Attestation) -> None:
-        """The session's own attestation says a key list is kept for its owner: noted as it comes (#1494)."""
-        if agent == self.name and att.owner_key_list == "listed":
-            from . import everpinned
+        """As the session's own attestation comes (#1494): that it says a key list is kept for the owner is
+        noted, and so is a pin this host has for them, also where nobody ever asks `ownerkeys.standing`."""
+        if agent != self.name:
+            return
+        from . import everpinned
 
+        if att.owner_key_list == "listed":
             everpinned.seen(att.owner_anchor)
+        everpinned.heed()
 
     def _own_login(self) -> str:
         """The person of this host's own Keycloak login (the token's `preferred_username`), whom the

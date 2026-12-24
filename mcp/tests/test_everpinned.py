@@ -7,6 +7,8 @@ import fcntl
 import json
 import os
 import random
+import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -239,6 +241,8 @@ UNSURE_ROWS: dict[str, Callable[[Path, pytest.MonkeyPatch], Any]] = {
     "the shared memory, empty": lambda h, m: _file(h, ownerkeys.ENTRY, ""),
     "a copy of a memory": lambda h, m: _file(h, MEM + ".bak", "{}"),
     "a store that cannot be listed": _no_listing,
+    "a store that cannot be written": lambda h, m: (h.mkdir(0o700), h.chmod(0o500)),
+    "a store that could not be made": lambda h, m: m.setattr(everpinned.os, "access", lambda *a, **k: False),
     "a store open to others": lambda h, m: (h.mkdir(), h.chmod(0o755)),
     "a store that is a link": lambda h, m: ((h.parent / "x").mkdir(0o700), h.symlink_to(h.parent / "x")),
     "a store that is a file": lambda h, m: (h.write_text(""),),
@@ -290,7 +294,7 @@ def test_once_wins_over_a_doubt(host: Path, monkeypatch: pytest.MonkeyPatch, dou
 READS = [(ownerpin, "given"), (ownerkeys, "_owner"), (ownerkeys, "_login"), (ownerkeys, "_installation"),
          (ownerkeys, "_held"), (everpinned, "_word"), (follow, "carrier_unread"), (joinfile, "directory"),
          (keystore, "store_directory"), (everpinned.os, "listdir"), (everpinned.os, "lstat"),
-         (everpinned.fcntl, "flock"), (ownerkeys, "load_memory")]
+         (everpinned.fcntl, "flock"), (everpinned.os, "access"), (ownerkeys, "load_memory")]
 
 
 @pytest.mark.parametrize("exc", [OSError(5, "input/output error"), RuntimeError("x"), keystore.KeyStoreError("x")])
@@ -346,16 +350,10 @@ def test_the_note_changes_no_pin_and_no_memory(host: Path) -> None:
 
 def test_listed_is_noted_as_the_attestation_comes(host: Path) -> None:
     bus = _bus()
-
-    def attest(agent: str, word: str, seq: int) -> None:
-        body = {"v": 1, "agent": agent, "owner": {"anchor": ALICE, "name": "alice"}, "trusted": [], "cut": False,
-                "iat": NOW, "exp": NOW + 900, "owner_key_list": word}
-        asyncio.run(bus._on_presence_msg(FakeMsg(f"{bus._s.presence}.attest.{agent}.v1",
-                                                 _presence_reply(bus, seq, seq, NOW + seq), json.dumps(body).encode())))
-    attest(bus.name, "never", 1)
-    attest("q7k2m9x4p3r5t6v2w3y4z5a6b", "listed", 2)                          # another agent's
+    _own_attestation(bus)
+    _own_attestation(bus, 2, word="listed", agent="q7k2m9x4p3r5t6v2w3y4z5a6b")  # another agent's
     assert bus.attestation_of(bus.name) is not None and not (host / NOTE).exists()
-    attest(bus.name, "listed", 3)
+    _own_attestation(bus, 3, word="listed")
     assert (host / NOTE).exists()
     _restart()
     _who(ALICE, ALICE)
@@ -377,6 +375,149 @@ def test_a_note_that_cannot_be_written_holds_for_the_run_and_is_tried_again(host
     assert _now().kind == ONCE and (host / NOTE).exists()
     _restart()
     assert _now().kind == ONCE
+
+
+PINS: dict[str, Callable[[Path, pytest.MonkeyPatch], Any]] = {
+    row: ONCE_ROWS[row] for row in ("a fixed pin", "a broken fixed pin", "a pin file that is not there", "trust.json", "trust.pinned")}
+
+
+def _own_attestation(bus: NatsBus, seq: int = 1, owner: str = ALICE, word: str = "never", agent: str = "") -> None:
+    """The login service's attestation through the server's own handler."""
+    agent = agent or bus.name
+    body = {"v": 1, "agent": agent, "owner": {"anchor": owner, "name": "x"}, "trusted": [], "cut": False,
+            "iat": NOW, "exp": NOW + 900, "owner_key_list": word}
+    asyncio.run(bus._on_presence_msg(FakeMsg(f"{bus._s.presence}.attest.{agent}.v1",
+                                             _presence_reply(bus, seq, seq, NOW + seq), json.dumps(body).encode())))
+
+
+def _pins_gone() -> None:
+    os.environ.pop("CB_OWNER_PIN", None)
+    os.environ.pop("CB_OWNER_PIN_FILE", None)
+    ownerpin._cache = None
+    for name in trust._OLD_FILES:
+        (joinfile.directory() / name).unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("pin", PINS)
+def test_a_pin_is_noted_as_the_attestation_comes_though_nobody_asks(host: Path, monkeypatch: pytest.MonkeyPatch, pin: str) -> None:
+    bus = _bus()
+    PINS[pin](host, monkeypatch)
+    _own_attestation(bus)
+    before = (host / NOTE).stat()
+    _own_attestation(bus, 2)
+    after = (host / NOTE).stat()
+    assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)  # not written again
+    _pins_gone()
+    _restart()
+    _who(ALICE, ALICE)
+    assert _now() == Standing(ONCE, "noted earlier that a key of the owner was pinned or listed here", ALICE)
+    assert _state_now() == trust.UNPINNED                                    # and it pins nothing
+    _who(BOB, BOB)
+    _says("never", BOB)
+    assert _now().kind == NEVER                                              # another owner on the same store
+
+
+def test_a_question_notes_a_pin_too(host: Path) -> None:
+    _settings("trust.json")
+    assert _now().kind == ONCE and (host / NOTE).exists()
+
+
+def test_a_pin_that_names_somebody_else_leaves_no_note(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bus = _bus()
+    _pin(monkeypatch, _pin_line(OWN, anchor=BOB))
+    _own_attestation(bus)
+    assert _now().kind == ONCE and not host.exists()                         # once while it is set
+    _pins_gone()
+    _restart()
+    _who(ALICE, ALICE)
+    assert _now().kind == NEVER
+
+
+@pytest.mark.parametrize("pin", PINS)
+@pytest.mark.parametrize("who", [(BOB, ALICE), ("", ALICE), (ALICE, "")])
+def test_a_pin_leaves_no_note_while_the_owner_is_not_the_own_login(host: Path, monkeypatch: pytest.MonkeyPatch, pin: str,
+                                                                   who: tuple[str, str]) -> None:
+    _who(*who)
+    PINS[pin](host, monkeypatch)
+    everpinned.heed()
+    assert _now().kind == ONCE and not host.exists()
+
+
+@pytest.mark.parametrize("pin", PINS)
+def test_a_pins_note_that_cannot_be_written_holds_for_the_run(host: Path, monkeypatch: pytest.MonkeyPatch, pin: str) -> None:
+    with monkeypatch.context() as m:
+        m.setattr(keystore.HostFile, "save", _raising(OSError(28, "No space left on device")))
+        PINS[pin](host, monkeypatch)
+        everpinned.heed()
+        _pins_gone()
+        assert _now().kind == ONCE and not host.exists()
+    everpinned.heed()                                                        # tried again, the pin gone by now
+    assert (host / NOTE).exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes everywhere")
+@pytest.mark.parametrize("made", [True, False], ids=["the store read-only", "the store never made"])
+def test_after_a_restart_a_store_that_takes_no_note_is_unsure(host: Path, monkeypatch: pytest.MonkeyPatch, made: bool) -> None:
+    """The record is withheld and the attestation says "never": only the store's state is left to tell."""
+    closed = host if made else host.parent / "state"
+    closed.mkdir(mode=0o700)
+    if not made:
+        monkeypatch.setattr(keystore, "store_directory", lambda environ=None, folder=None: closed / "login")
+    closed.chmod(0o500)
+    try:
+        everpinned.seen(ALICE)
+        assert _now().kind == ONCE
+        _restart()
+        assert _now() == Standing(UNSURE, "the login store cannot be written", ALICE)
+    finally:
+        closed.chmod(0o700)
+
+
+def test_what_a_host_cannot_tell_after_a_restart(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.64: the write failed once for a passing reason, and nothing else is left that speaks."""
+    with monkeypatch.context() as m:
+        m.setattr(keystore.HostFile, "save", _raising(OSError(28, "No space left on device")))
+        everpinned.seen(ALICE)
+        assert _now().kind == ONCE
+    _restart()
+    assert _now().kind == NEVER
+
+
+def test_questions_in_a_loop_never_make_a_memorys_writer_fail(host: Path) -> None:
+    """A question holds the memory's lock shared for a moment; every writer tries its exclusive one again
+    for two seconds (`ownerkeys._file_lock`, the only way to it, since 0.125.0)."""
+    with ownerkeys._file_lock(MEM):
+        pass                                                                 # the lock file is there
+    stop, asked = threading.Event(), [0, 0]
+
+    def ask(n: int) -> None:
+        while not stop.is_set():
+            everpinned._locks(ALICE, float(AT))
+            asked[n] += 1
+
+    askers = [threading.Thread(target=ask, args=(n,)) for n in range(2)]
+    for th in askers:
+        th.start()
+    try:
+        for i in range(30):
+            with ownerkeys._file_lock(MEM):                                  # a LockError would fail here
+                _memory(_rec(_entry(OWN), anchor=ALICE, iat=NOW + i))
+    finally:
+        stop.set()
+        for th in askers:
+            th.join()
+    assert min(asked) > 0
+
+
+def test_a_writer_that_meets_a_question_waits_for_it(host: Path) -> None:
+    fd = os.open(_file(host, MEM + ".lock", ""), os.O_RDONLY)
+    fcntl.flock(fd, fcntl.LOCK_SH)                                           # as a question holds it
+    done = threading.Timer(0.12, os.close, (fd,))
+    done.start()
+    start = time.monotonic()
+    with ownerkeys._file_lock(MEM):
+        assert time.monotonic() - start > 0.1
+    done.join()
 
 
 def test_a_note_waits_for_the_installation(host: Path) -> None:

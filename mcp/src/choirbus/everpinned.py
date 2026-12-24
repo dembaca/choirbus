@@ -7,12 +7,15 @@ owner, and a check that fails is a doubt. What says "once" (a fixed pin, a memor
 any kind, the note) wins over a doubt and over the attestation. It pins nothing and changes no pin.
 
 **The note** (`keystore.ever_pinned_entry`, one small file per installation and owner in the login
-store) keeps "once" over a restart: an empty key list closes the host but leaves no memory, and the
-record may be withheld after the restart. It is written at the first sight of any key list record of
-this host's own login, an empty or broken one too, and when the attestation says `listed`. Its name alone
-speaks: nobody reads its content, and only this module looks for it. The name is none a memory has, so
-a host before 0.133.0 on the same store never sees it. The server never deletes it. One that cannot be
-written holds for this process and is tried again at the next record, attestation or question.
+store) keeps "once" over a restart, for this host's own login alone: at the first sight of any record on
+their key list subject, an empty or broken one too (`seen`: such a record leaves no memory and may be
+withheld later), when the attestation says `listed`, and when this host pins them without a record (`heed`):
+a fixed pin that names them, or a broken one, a missing pin file or an older `trust.json`, which name
+nobody. Who sets a pin wants the server side to have no say, also after the variable is gone. Its name
+alone speaks: nobody reads its content, and only this module looks for it. The name is none a memory has,
+so a host before 0.133.0 on the same store never sees it. The server never deletes it. One that cannot be
+written holds for this process and is tried again at the next record, attestation or question; a store
+that cannot be written at all is a doubt of its own.
 """
 from __future__ import annotations
 
@@ -36,6 +39,7 @@ UNSURE: Kind = "unsure"
 ONCE: Kind = "once"
 LISTED = "listed"       # the attestation's `owner_key_list`; its other word is "never" (RT-6.41 step 3)
 SAID_NEVER = "never"
+NOTED = "noted earlier that a key of the owner was pinned or listed here"
 KNOWN_MAX = 4096        # the people remembered whose key list was seen; the host's own login always is
 LOCK_SEC = 0.25         # how long a question waits for a memory's lock: a write holds it for milliseconds
 LOCK_POLL_SEC = 0.01
@@ -59,6 +63,7 @@ def _no_word(now: float) -> tuple[str, str] | None:
 
 _lock = threading.Lock()
 _known: set[str] = set()  # the anchors with a key list as this process saw it: a record, or "listed"
+_pinned: set[str] = set()  # this host's own login, where a fixed pin or an older trust.json was there for them
 # None while `_known` had room for all; then the anchors that were this host's at every sight beyond it,
 # so that any other's record may have been seen
 _spared: frozenset[str] | None = None
@@ -79,6 +84,7 @@ def reset() -> None:
     global _spared, _failed
     with _lock:
         _known.clear()
+        _pinned.clear()
         _read.clear()
         _spared, _failed = None, ""
 
@@ -98,12 +104,34 @@ def seen(anchor: str) -> None:
     _keep_note()
 
 
+def heed() -> None:
+    """Notes a pin of this host's own login that is there without a key list: asked at every question, and
+    as the session's own attestation comes, so that a session that never asks leaves the note too. Not
+    while the attestation names another owner. Never raises: what cannot be looked at is the question's doubt."""
+    try:
+        login = ownerkeys._login()
+        if login and login not in _pinned and ownerkeys._owner() == login and _pins(login):
+            with _lock:
+                _pinned.add(login)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("whether a pin is there was not looked at (%s)", _text(exc))
+    _keep_note()
+
+
+def _pins(login: str) -> bool:
+    """Whether this host pins `login`: a fixed pin of theirs, or something that names nobody and so is
+    taken for theirs: one that cannot be used, or an older host's `trust.json`."""
+    got = ownerpin.given()
+    mine = got.pin.anchor == login if got.pin is not None else bool(got.source or got.problem)
+    return mine or _old_file(login, 0.0) is not None
+
+
 def _keep_note() -> None:
-    """Writes the note for this host's own login once its key list is known and no note is there."""
+    """Writes the note for this host's own login once a key list or a pin of theirs is known and no note is there."""
     global _failed
     try:
         login, installation = ownerkeys._login(), ownerkeys.installation()
-        if login not in _known or installation is None:
+        if login not in _known | _pinned or installation is None:
             return
         store = keystore.HostFile(keystore.store_directory())
         name = keystore.ever_pinned_entry(*installation, login)
@@ -130,10 +158,11 @@ def _fixed_pin(owner: str, now: float) -> Said | None:
 
 def _record_seen(owner: str, now: float) -> Said | None:
     rec, dropped = ownerkeys._held(owner)
-    if rec is not None or owner in _known:
+    unwritten = {anchor for _name, anchor in list(ownerkeys._mem_only)}  # a memory kept for this run
+    if rec is not None or owner in _known | unwritten:
         return ONCE, "the owner has or had a key list"
-    if any(anchor == owner for _name, anchor in list(ownerkeys._mem_only)):
-        return ONCE, "the owner's keys are remembered for this run"
+    if owner in _pinned:
+        return ONCE, NOTED
     if dropped or (_spared is not None and owner not in _spared):
         return UNSURE, "the owner's key list may have been among those this host dropped"
     return None
@@ -199,9 +228,18 @@ def _store(owner: str, now: float) -> Said | None:
     return doubt
 
 
+def _writable(owner: str, now: float) -> Said | None:
+    """A store that takes no note: an earlier run may have seen a pin or a record and left nothing."""
+    folder = keystore.store_directory()
+    there = next((d for d in (folder, *folder.parents) if os.path.lexists(d)), None)  # not made yet: where it would be
+    if there is None or not os.access(there, os.W_OK | os.X_OK):
+        return UNSURE, "the login store cannot be written"
+    return None
+
+
 def _entry(store: keystore.HostFile, name: str, owner: str) -> Said | None:
     if name.startswith(keystore.ever_pinned_prefix(owner)):
-        return ONCE, "this host noted earlier that the owner has or had a key list"
+        return ONCE, NOTED
     if not ownerkeys.is_memory(name):
         return None
     try:
@@ -259,7 +297,7 @@ def _carrier(owner: str, now: float) -> Said | None:
 
 
 # the record twice: one may come while the others look
-_CHECKS = (_fixed_pin, _record_seen, _old_file, _whose, _attested, _carrier, _locks, _store, _record_seen)
+_CHECKS = (_fixed_pin, _record_seen, _old_file, _whose, _attested, _carrier, _locks, _store, _writable, _record_seen)
 
 
 def _ask(check: Callable[[str, float], Said | None], owner: str, now: float) -> Said | None:
@@ -271,11 +309,12 @@ def _ask(check: Callable[[str, float], Said | None], owner: str, now: float) -> 
 
 def standing(now: float | None = None) -> Standing:
     """Whether a key of the attested owner was ever pinned at this host, as far as it is known now. Ask
-    again at every use: a record that comes, or an attestation that runs out, changes it. Never raises."""
+    again at every use: a record that comes, or an attestation that runs out, changes it. Never raises.
+    It reads files and waits up to LOCK_SEC for a held lock: a caller on the event loop uses a thread."""
     at = time.time() if now is None else now
     try:
         owner = ownerkeys._owner()
-        _keep_note()
+        heed()
     except Exception as exc:  # noqa: BLE001 — as in _ask
         return Standing(UNSURE, f"the owner cannot be looked at ({_text(exc)})", "")
     doubt: Said | None = None
