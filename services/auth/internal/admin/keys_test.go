@@ -14,6 +14,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
 	"github.com/dembaca/choirbus/services/auth/internal/signedobj"
 	"github.com/dembaca/choirbus/services/auth/internal/signedobj/sigtest"
@@ -238,7 +239,7 @@ func TestAfterTheLastKeyGoesOnlyTheOperatorsRelyingPartyTakesAFirstKey(t *testin
 	e.put(t, tok, e.further(t, one, two), 409)
 	e.send(t, "DELETE", "/v1/me/keys/"+one.CredID(), tok, "", 200)
 	// the list stays without a key, so the login service never says "never" of this person (#1494)
-	if kept, err := e.store.KeyListKept(ctx(t), "sub-alice", e.anchor); err != nil || !kept {
+	if kept, err := e.store.KeyListKept(ctx(t), directory.Identity{Sub: "sub-alice", Anchor: e.anchor}); err != nil || !kept {
 		t.Fatalf("after the last key: kept %v, %v", kept, err)
 	}
 	// a key removed signs nothing: no key is left to sign for a further one

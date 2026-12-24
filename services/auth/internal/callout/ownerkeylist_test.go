@@ -71,11 +71,11 @@ func TestTheAttestationSaysWhetherAKeyListWasEverKeptForTheOwner(t *testing.T) {
 // stubKeys is the directory with its word on a key list replaced.
 type stubKeys struct {
 	directory.Anchors
-	kept func(ctx context.Context, sub, anchor string) (bool, error)
+	kept func(ctx context.Context, who directory.Identity) (bool, error)
 }
 
-func (s stubKeys) KeyListKept(ctx context.Context, sub, anchor string) (bool, error) {
-	return s.kept(ctx, sub, anchor)
+func (s stubKeys) KeyListKept(ctx context.Context, who directory.Identity) (bool, error) {
+	return s.kept(ctx, who)
 }
 
 // In every doubt the login goes on and the record says nothing of a key list.
@@ -90,21 +90,22 @@ func TestInDoubtTheAttestationSaysNothingOfAKeyList(t *testing.T) {
 	}
 	silent("no directory", nil)
 	silent("no key lister", fixedAnchor("alice"))
-	silent("a read error", stubKeys{directory.Anchors{Store: dir}, func(context.Context, string, string) (bool, error) {
+	silent("a read error", stubKeys{directory.Anchors{Store: dir}, func(context.Context, directory.Identity) (bool, error) {
 		return false, errors.New("directory down")
 	}})
-	silent("a read error that claims a list", stubKeys{directory.Anchors{Store: dir}, func(context.Context, string, string) (bool, error) {
+	silent("a read error that claims a list", stubKeys{directory.Anchors{Store: dir}, func(context.Context, directory.Identity) (bool, error) {
 		return true, errors.New("directory down")
 	}})
-	silent("an unknown owner", stubKeys{directory.Anchors{Store: dir}, func(ctx context.Context, _, anchor string) (bool, error) {
-		return dir.KeyListKept(ctx, "sub-nobody", anchor)
+	silent("an unknown owner", stubKeys{directory.Anchors{Store: dir}, func(ctx context.Context, who directory.Identity) (bool, error) {
+		who.Sub = "sub-nobody"
+		return dir.KeyListKept(ctx, who)
 	}})
 	if !strings.Contains(l.logs.String(), "key list not read") {
 		t.Error("a doubt is not logged")
 	}
 	// A directory that does not answer costs the budget, not the login.
 	var budget time.Duration
-	silent("a read out of time", stubKeys{directory.Anchors{Store: dir}, func(ctx context.Context, _, _ string) (bool, error) {
+	silent("a read out of time", stubKeys{directory.Anchors{Store: dir}, func(ctx context.Context, _ directory.Identity) (bool, error) {
 		end, ok := ctx.Deadline()
 		if !ok {
 			return false, errors.New("no deadline")
@@ -124,14 +125,14 @@ func TestInDoubtTheAttestationSaysNothingOfAKeyList(t *testing.T) {
 func TestANeverEndsWithinTheCredentialsLifeAfterTheFirstKey(t *testing.T) {
 	l, dir, login := keyListLab(t)
 	var asked time.Time
-	var who [2]string
-	l.svc.SetAnchors(stubKeys{directory.Anchors{Store: dir}, func(_ context.Context, sub, anchor string) (bool, error) {
-		asked, who = time.Now(), [2]string{sub, anchor}
+	var who directory.Identity
+	l.svc.SetAnchors(stubKeys{directory.Anchors{Store: dir}, func(_ context.Context, id directory.Identity) (bool, error) {
+		asked, who = time.Now(), id
 		return false, nil
 	}})
 	_, att := login()
-	if att.OwnerKeyList != KeyListNever || who != [2]string{"sub-alice", att.Owner.Anchor} {
-		t.Fatalf("asked for %v: %+v", who, att)
+	if att.OwnerKeyList != KeyListNever || who.Sub != "sub-alice" || who.Anchor != att.Owner.Anchor {
+		t.Fatalf("asked for %+v: %+v", who, att)
 	}
 	if end := asked.Add(Lifetime).Unix(); att.Exp > end || att.Exp-att.Iat != int64(Lifetime.Seconds()) {
 		t.Errorf("read at %d, the record holds from %d to %d, after %d", asked.Unix(), att.Iat, att.Exp, end)

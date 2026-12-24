@@ -149,23 +149,23 @@ func (s *Store) PersonKeys(ctx context.Context, sub string) (PersonKeys, uint64,
 // ErrKeyListUnsure: whether a key list was ever kept for the identity cannot be said (KeyListKept).
 var ErrKeyListUnsure = errors.New("directory: cannot say whether a key list was ever kept")
 
-// KeyListKept says whether the directory keeps a key list for `sub`, the identity whose anchor is
-// `anchor`: true also for a list whose keys were all removed, which stays (passkeys.Remove). false
+// KeyListKept says whether the directory keeps a key list for `who`, an identity by its Sub and
+// Anchor: true also for a list whose keys were all removed, which stays (passkeys.Remove). false
 // means that no list was ever written, since no code deletes one. Every doubt is an error, never
 // false: a read that fails, a value that is no key list, an identity the directory does not know or
 // knows by another anchor, and an entry that was deleted (by hand).
-func (s *Store) KeyListKept(ctx context.Context, sub, anchor string) (bool, error) {
-	id, _, known, err := s.Identity(ctx, sub)
+func (s *Store) KeyListKept(ctx context.Context, who Identity) (bool, error) {
+	id, _, known, err := s.Identity(ctx, who.Sub)
 	if err != nil {
 		return false, err
 	}
-	if !known || id.Anchor != anchor {
+	if !known || id.Anchor != who.Anchor {
 		return false, fmt.Errorf("%w: no identity with this anchor", ErrKeyListUnsure)
 	}
-	if _, _, ok, err := s.PersonKeys(ctx, sub); err != nil || ok {
+	if _, _, ok, err := s.PersonKeys(ctx, who.Sub); err != nil || ok {
 		return ok, err
 	}
-	return false, s.neverWritten(ctx, personKeysPrefix+sub)
+	return false, s.neverWritten(ctx, personKeysPrefix+who.Sub)
 }
 
 // neverWritten is nil when the bucket's stream holds nothing for key, not even a deletion's marker.

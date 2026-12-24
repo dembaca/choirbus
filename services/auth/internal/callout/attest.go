@@ -78,7 +78,7 @@ func (s *Service) ownerKeyList(ctx context.Context, sub, anchor string) string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, keyListBudget)
 	defer cancel()
-	kept, err := kl.KeyListKept(ctx, sub, anchor)
+	kept, err := kl.KeyListKept(ctx, directory.Identity{Sub: sub, Anchor: anchor})
 	switch {
 	case err != nil:
 		s.log.Warn("auth callout", "event", "key list not read", "sub", sub, "reason", err.Error())

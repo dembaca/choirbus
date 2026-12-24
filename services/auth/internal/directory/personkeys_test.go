@@ -141,13 +141,13 @@ func TestWhetherAKeyListWasEverKept(t *testing.T) {
 	}
 	is := func(name, sub, anchor string, want bool) {
 		t.Helper()
-		if kept, err := s.KeyListKept(ctx(t), sub, anchor); err != nil || kept != want {
+		if kept, err := s.KeyListKept(ctx(t), Identity{Sub: sub, Anchor: anchor}); err != nil || kept != want {
 			t.Errorf("%s: kept %v, %v", name, kept, err)
 		}
 	}
 	doubt := func(name string, c context.Context, sub, anchor string) {
 		t.Helper()
-		if kept, err := s.KeyListKept(c, sub, anchor); err == nil || kept {
+		if kept, err := s.KeyListKept(c, Identity{Sub: sub, Anchor: anchor}); err == nil || kept {
 			t.Errorf("%s: kept %v, %v: want an error", name, kept, err)
 		}
 	}
