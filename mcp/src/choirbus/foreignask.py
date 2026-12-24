@@ -71,10 +71,21 @@ def owner(client: Any) -> tuple[str, str]:
     return (pinned, name) if pinned and attested == pinned else ("", "")
 
 
+def judged_owner(client: Any, setting: Setting) -> str:
+    """The anchor whose agents and setting a judgement goes by: `owner`'s; under an unsigned setting (RT-6.64) the
+    attested one also while the host's pins are closed (every passkey removed, the key list not read yet), so that
+    the setting holds there. No ask goes out then and no answer counts: `owner` alone says who may."""
+    return owner(client)[0] or (_attested(client) if setting.unsigned else "")
+
+
 def owner_unread(client: Any) -> bool:
     """This agent's attestation, or the owner it names, is not read now (not: it names another owner than the
     pinned one)."""
-    return not anchor(getattr(_attestation(client), "owner_anchor", "") or "")
+    return not _attested(client)
+
+
+def _attested(client: Any) -> str:
+    return anchor(getattr(_attestation(client), "owner_anchor", "") or "")
 
 
 def _attestation(client: Any) -> Any:

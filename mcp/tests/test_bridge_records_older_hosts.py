@@ -185,7 +185,9 @@ PROVEN = {
         # #1494 (0.133.0): decode_attestation reads the optional `owner_key_list` (absent or unknown: says nothing)
         # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again
-        "49ddffa90c3caa800551ce31a23dee460053e18f53718e68f0bf26ed759774a9",
+        # #1494 part 2 (0.133.0): the trust handler hands an unsigned setting to unsigned.py, and follow.py and
+        # foreignrecord.py ask what it stands on, which this walk reaches; no reader of a bridge record changed: again
+        "bf34a67bab593cd75c9de4e64930d5de4a0b4d39feb8b6469d11851423b2dd3e",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
