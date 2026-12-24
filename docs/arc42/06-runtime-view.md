@@ -2419,8 +2419,8 @@ The rule that an operator reads the guest channels of agents that trust them onl
     before it still stands; `wait` for a login or a reconnect under way; `no` once connects or renewals have
     failed for 10 s (four in a row, at 0, 1, 3 and 7 s; a normal login and a short reconnect fail none), or
     when the login's own record did not come within 30 s; `ended` after `refused: …`, when only a new login
-    reads again. At `no` and `ended` every page shows one notice, "The console cannot read the bus right now.
-    Answer in the chat or at the terminal.", at `ended` with "Sign in again"; it names no cause, since NATS
+    reads again. At `no` and `ended` every page shows one notice, "The console cannot read the bus right now.",
+    at `ended` with "Sign in again"; it names no cause, since NATS
     names none, and the top bar says `reconnecting` or `error` in place of `live`. Except at `yes` no page
     calls a list empty: a figure not read is a dash, the Asks page and a DM's link say neither "No ask is
     open." nor "No open prompt…", the Progress page not the server's reason, and what was read before stays.

@@ -14,7 +14,7 @@ export const stopped = (reading: Reading): boolean => reading === "no" || readin
 /** In place of what is not known: `waiting` while it may come any moment, else a dash. */
 export const unknownYet = (reading: Reading, waiting: string): string => (stopped(reading) ? "–" : waiting)
 
-export const NOT_READING = "The console cannot read the bus right now. Answer in the chat or at the terminal."
+export const NOT_READING = "The console cannot read the bus right now."
 
 /** One notice for the whole app; it goes by itself once the bus is read. The server does not know the cause
  * (NATS says the same for a refused login and a login service that is down), so none is named. */
