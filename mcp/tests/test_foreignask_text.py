@@ -330,6 +330,13 @@ def test_an_ask_whose_slot_another_process_took_meanwhile_is_closed(
     assert not server._open_asks() and (sent[0], "white_check_mark") in client.marked
 
 
+def test_an_entry_of_a_post_never_edited_takes_no_more_room(chat: _Bus) -> None:
+    _asked(chat)
+    held = foreignhold.held_for(AGENT)[MM_POST]
+    assert "edit_at" not in foreignhold._entry_json(held)
+    assert foreignhold._entry_json(dataclasses.replace(held, edit_at=5))["edit_at"] == 5
+
+
 def test_an_entry_an_earlier_build_marked_asked_anew_is_read_and_asked_anew() -> None:
     raw = {**foreignhold._entry_json(foreignhold.Held(post=MM_POST, root="", channel="c", kind="mention",
                                                       source="person", who="s", anchor="s", home=HOME, agent=AGENT,

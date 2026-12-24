@@ -284,7 +284,7 @@ def _time_of(raw: Any) -> int | None:
 
 # The fields release, the asks and the timers keep: written only where they differ from their default, so an entry
 # that needs none takes no more room than before (BYTES_MAX).
-_SPARSE = ("digest", "post_at", "fyi", "wants_ask", "pending", "told", "later", "gone", "by")
+_SPARSE = ("digest", "edit_at", "post_at", "fyi", "wants_ask", "pending", "told", "later", "gone", "by")
 
 
 def _entry_json(h: Held) -> dict[str, Any]:
