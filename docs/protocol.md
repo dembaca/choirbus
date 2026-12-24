@@ -548,7 +548,9 @@ envelope (kind `permission`), in one of two payloads, strict JSON:
 | `call`, `description` | prompt | With them, where the console may show the call: both texts whole, together at most 4096 bytes |
 | `outcome` | note | Since 0.132.0, to such a bridge: `allowed`, `denied`, `lapsed` or `terminal` with `close` true, `refused` with `close` false |
 
-The answers are `{"v": 1, "post": "<Mattermost post id>"}` and `{"v": 1, "posted": true}`.
+The answers are `{"v": 1, "post": "<Mattermost post id>"}` and `{"v": 1, "posted": true}`. `"posted": false` answers a
+note that was taken without a line of its own now: the prompt's DM is still being sent and the line follows it, or the
+line on a refused signature stands there already.
 The bridge takes either only from an agent whose fresh attestation states `channel` as
 its home, with a fresh membership there, and a prompt only for `to` its attested owner
 or one of its trusted humans, within its limits (§6.13 step 7).

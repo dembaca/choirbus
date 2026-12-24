@@ -2802,7 +2802,7 @@ async def _unsigned_yes(p: _Prompt, what: str) -> None:
     """dana's `yes <id>` and her 👍 in the DM: the host hears both, says so once and does nothing."""
     p.says_yes()
     told = await _until(lambda: p.line("A yes here does not count"), 45)
-    check(p.s.row, bool(told) and "in the console by the link above" in (told or {}).get("message", ""),
+    check(p.s.row, bool(told) and "on the console's Asks page" in (told or {}).get("message", ""),
           f"{what}: the line under the DM says that a yes there does not count, and names the console", told)
     _react(SIGNER, p.dm["id"], "+1")
     heard = await _until(lambda: len(p.a.relayed(p.id, "verdict refused")) >= 2, 45)

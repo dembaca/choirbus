@@ -618,7 +618,7 @@ def unsigned_yes(rid: str, *, pinned: bool = True, signed: bool = False) -> str:
     the prompt offers a signature, so the console can allow it too (step 11)."""
     # a new message: the bridge carries a post once, so an edited `yes` is not read again
     why = "this host pins your key" if pinned else "this host pinned keys when it sent this prompt"
-    where = "at the terminal, or in the console by the link above" if signed and pinned else "at the terminal"
+    where = "at the terminal, or on the console's Asks page" if signed and pinned else "at the terminal"
     return (f"A yes here does not count: {why}. Allow it {where}, or deny it by "
             f"sending `no {rid}` as a new message; it applies unless the terminal answered first.")
 

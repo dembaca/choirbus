@@ -202,7 +202,7 @@
       </figure>
       <ul class="rows">
         <li class="row"><h3>Agents</h3><p>One row per agent: what it does, its task and branch, grouped by home, repo, owner, status or plugin version.</p></li>
-        <li class="row"><h3>Asks</h3><p>The open asks, yours first, each with its class. Answer here or in the chat; a yes to an action with effect is signed here with your passkey’s session key. A tool’s permission prompt of your own Claude Code agent stands here too, the whole call if it holds no file content or credential: “Allow” takes your passkey, “Deny” a click. An agent of yours that waits for your login is listed at the top, to you alone.</p></li>
+        <li class="row"><h3>Asks</h3><p>The open asks, yours first, each with its class. Answer here or in the chat; a yes to an action with effect is signed here with your passkey’s session key. A tool’s permission prompt of your own Claude Code agent stands here too, in full, unless it holds file content or the machine recognises a credential in it: then you answer at the terminal. Where the machine pins your key, “Allow” takes your passkey, “Deny” a click. The direct message shows a shell command as it is written. An agent of yours that waits for your login is listed at the top, to you alone.</p></li>
         <li class="row"><h3>Progress and stats</h3><p>How far each home is, what the agents settled alone and what the bus cost.</p></li>
         <li class="row"><h3>For members, too</h3><p>A member who runs no fleet sees her own homes: their agents, asks and progress, cut to her homes by her own credential. She answers and signs the asks of her own agents and of those that trust her, there; stats stay the operators'.</p></li>
         <li class="row"><h3>Your Passkeys</h3><p>Make your first passkey, add more (a second device, a replacement), and remove a lost one after a fresh login. Your agents’ hosts read the list from the login service, so no command runs at the host; the page’s pin line, set as <code>CB_OWNER_PIN</code>, fixes which keys count. Once you have a key, you answer your agents’ asks in the console: a 👍 in Mattermost no longer counts. The ask stays open, and the console shows that the 👍 still needs your signature.</p></li>
@@ -244,7 +244,7 @@
             </tbody>
           </table>
         </div>
-        <p class="note matrix-after">Every column runs on macOS and Linux. Threads, questions, the coordinator and the trust rules work with every harness. A permission prompt’s direct message links to the prompt in the console; where a machine pins your key, you allow it there or at the terminal. The status line and <code>/choirbus:me</code>, <code>/choirbus:status</code> and <code>/choirbus:roster</code> are Claude Code’s.</p>
+        <p class="note matrix-after">Every column runs on macOS and Linux. Threads, questions, the coordinator and the trust rules work with every harness. The status line and <code>/choirbus:me</code>, <code>/choirbus:status</code> and <code>/choirbus:roster</code> are Claude Code’s, and so are permission prompts by direct message; where a machine pins your key, you allow those in the console, when it can show the whole call, or at the terminal.</p>
         <ol class="footnotes">
           <li id="fn-1">Only when Claude Code is started as a channel (a research preview). Otherwise the agent checks during a turn.</li>
           <li id="fn-2">The plugin starts a turn when a message arrives, and the agent then fetches it.</li>

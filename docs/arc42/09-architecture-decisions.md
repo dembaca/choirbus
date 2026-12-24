@@ -3975,7 +3975,7 @@ host asked.
       minutes shows its outcome, to its owner only.
     - Answered or expired: the line under the prompt in the DM stays as today.
     - *Settled:* the bridge adds its line after the link guard and the defused mentions, so its own link stays whole. The line under an unsigned yes says
-      for `signed`: "Allow it at the terminal, or in the console by the link above".
+      for `signed`: "Allow it at the terminal, or on the console's Asks page": it holds without a link too.
 
 13. **Files that usually hold credentials.** Their content does not leave the host for a prompt, neither in the DM nor to
     the console, and the prompt stays at the terminal (a `Bash` command is the exception, below).

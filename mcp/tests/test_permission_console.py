@@ -399,7 +399,7 @@ async def test_the_line_under_an_unsigned_yes_names_the_console_where_it_can_be_
     await host.asks(WRITE)
     await host.dm(f"yes {ID}")
     first, second = (n["text"] for n in host.bridge.notes)
-    assert "Allow it at the terminal, or in the console by the link above, or deny it" in first
+    assert "Allow it at the terminal, or on the console's Asks page, or deny it" in first
     assert "Allow it at the terminal, or deny it" in second
 
 

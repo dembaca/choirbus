@@ -108,12 +108,15 @@ Office file (`.docx`, `.xlsx`, `.pptx`) to a host that asks
   No right, stream or NATS limit changes.
 
 **Permission prompts in the console** (#1380,
-[RT-6.13](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). No new right, no order. Host,
-bridge and console must all run 0.132.0 before a person can allow a prompt there.
+[RT-6.13](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). No new right.
+**Order:** the console before the bridge or together with it, then the hosts. With a new bridge and host but an older
+console, the direct message on a host that pins keys sends the person to a page without the buttons "Allow" and "Deny";
+the terminal, and a no in the direct message, still answer. A person can allow a prompt in the console once host,
+bridge and console all run 0.132.0.
 
 - Set the console's address on the bridge (`CB_BRIDGE_CONSOLE_URL`; the chart does it while the console is enabled).
   Without it the direct message names only the terminal for a yes.
-- An older host, bridge or console changes nothing: a no in the direct message, a yes there on a host that pins no key,
+- An older host or an older bridge changes nothing: a no in the direct message, a yes there on a host that pins no key,
   and the terminal answer as before.
 - For a host before 0.132.0 the console still shows a prompt as `answered` after an unsigned yes that did not count
   (#1398). It is still open: answer at the terminal, or with a no in the direct message.
