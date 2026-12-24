@@ -3628,6 +3628,40 @@ async def _row24_own_thread(s: _Foreign) -> None:
         await _row24_edited(s, r, what)
 
 
+def _row24_notes(s: _Foreign, copy: dict) -> list[str]:
+    """What the asked agent's server says in the ask's thread in Mattermost after a "Yes, and here" given there."""
+    thread = mm("GET", f"/posts/{copy['id']}/thread", token=person_token(SIGNER))["posts"].values()
+    return [p["message"] for p in thread if p["message"].startswith("Released once.")]
+
+
+async def _row24_yes_as_keycap(s: _Foreign) -> None:
+    """"Yes, and here" as a keycap in Mattermost signs nothing: it counts as "Once", the ask's thread says so, and
+    the person's next request is asked about again. The ask names the person; in this stack a person's id is their
+    name, and a name that says no more than the id stands once."""
+    what = "'Yes, and here' as a keycap in Mattermost"
+    r = await s.person_writes(STRANGER, to=s.name)
+    await s.held(r, what)
+    ask, copy = await s.asked(r, what)
+    if not ask:
+        return
+    need = json.dumps([ask, copy], ensure_ascii=False)
+    check(s.row, f"May I answer a request from {STRANGER}?" in need, f"{what}: the ask names who asks", need[:600])
+    _react(SIGNER, copy["id"], KEYCAPS[YES_HERE])
+    await s.released(r, what)
+    await _until(lambda: _row24_notes(s, copy), 30)
+    notes = _row24_notes(s, copy)
+    check(s.row, len(notes) == 1, f"{what}: one line in the ask's thread says that it was released once", notes)
+    check(s.row, all(f"{CONSOLE}/?view=homes" in n for n in notes if "Manage" in n),
+          f"{what}: a link in it leads to this stack's console", notes)
+    again = await s.person_writes(STRANGER, to=s.name)
+    await s.held(again, f"{what}: their next request")
+    ask, copy = await s.asked(again, f"{what}: their next request")
+    if ask:
+        s.dana_says(ask, ONCE, f"{what}: their next request")
+        await s.released(again, f"{what}: their next request, after dana's 'Once' in the console")
+        check(s.row, not _row24_notes(s, copy), f"{what}: a 'Once' gets no such line", copy["id"])
+
+
 async def _row24_no(s: _Foreign, by_agent: bool) -> None:
     """dana's "No" holds this request and the person's next one; another trusted human's "No" does nothing."""
     def writes() -> Awaitable[_Request]:
@@ -4056,6 +4090,7 @@ async def _row24_cases(s: _Foreign, pushed: _Signed) -> None:
     await _row24_first(s, by_agent=True)
     await _row24_first(s, by_agent=False)
     await _row24_own_thread(s)
+    await _row24_yes_as_keycap(s)
     await _row24_long(s)
     await _row24_edited_held(s)
     await _row24_dm(s)
