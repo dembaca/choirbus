@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -872,11 +873,11 @@ func TestHomeListNamesThePeople(t *testing.T) {
 
 // A member sees the homes she belongs to, read-only (#927): name, owner, the owner's anchor
 // (RT-6.54: whose crown a follow record names) and state, the owner's name beside it, and nothing of the record's other people; a person outside the home sees none.
-// carolsMemberRow checks a member row of carol's home: five fields, a direct member's, carol's
-// anchor as the owner's.
+// carolsMemberRow checks a member row of carol's home: six fields, a private home, a direct
+// member's, carol's anchor as the owner's.
 func carolsMemberRow(t *testing.T, m map[string]any, anchor string) {
 	t.Helper()
-	if len(m) != 5 || m["direct"] != true {
+	if len(m) != 6 || m["direct"] != true || m["public"] != false {
 		t.Fatalf("a member row carries more or is no direct one: %v", m)
 	}
 	if m["owner"] != "sub-carol" || m["owner_anchor"] != anchor {
@@ -910,7 +911,7 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	}
 	states := map[string]string{}
 	for _, m := range got.Member {
-		// name, owner, the owner's anchor, state and that she is a direct member (no group gives
+		// name, owner, the owner's anchor, state, that it is private and that she is a direct member (no group gives
 		// it here, so no groups, ADR-043): nothing else. The anchor is the identity
 		// record's (here the one the setup wrote), what a follow record names (RT-6.54 step 1)
 		want, _, ok, err := e.store.Identity(ctx(t), "sub-carol")
@@ -937,6 +938,31 @@ func TestHomeListShowsAMemberHerHomes(t *testing.T) {
 	if out := e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200); !strings.Contains(out, `"member":[]`) {
 		t.Fatalf("carol owns the homes, they are no member rows: %s", out)
 	}
+}
+
+// A member row says whether its home is public (#1518), false too, also for a person who belongs
+// through the home's groups only: the console offers no "Home members" in a public home.
+func TestAMemberRowSaysWhetherTheHomeIsPublic(t *testing.T) {
+	e := groupsEnv(t, nil)
+	e.groups(t, groupsCall{path: ownerGroups, tok: e.console("carol", false), body: `{"add":["/teams/alpha"]}`, code: http.StatusOK})
+	c, rev, _, _ := e.store.Channel(ctx(t), "teamhome")
+	c.Members = append(c.Members, "sub-bob")
+	rev, err := e.store.PutChannel(ctx(t), c, rev)
+	noErr(t, err)
+	rows := func(public bool) {
+		t.Helper()
+		for who, tok := range map[string]string{"direct": e.console("bob", false), "through the group": e.consoleIn("dave", "/teams/alpha")} {
+			out := e.send(t, "GET", "/v1/homes", tok, "", http.StatusOK)
+			expect(t, strings.Contains(out, fmt.Sprintf(`"public":%t`, public)), "%s, public %t: %s", who, public, out)
+			got := e.memberHomes(t, tok)
+			expect(t, len(got) == 1 && got[0].Public == public, "%s, public %t: %+v", who, public, got)
+		}
+	}
+	rows(false)
+	c.Public = true
+	_, err = e.store.PutChannel(ctx(t), c, rev)
+	noErr(t, err)
+	rows(true)
 }
 
 // A person reads her own agents that hold a credential now, and no one else's (#927, RT-6.50 step 4): the owner

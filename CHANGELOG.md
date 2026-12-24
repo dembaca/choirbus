@@ -3,6 +3,10 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+- The Manage page offers no "Home members" in another person's public home, as it already did in the person's own (#1518). `GET /v1/homes` says `public` for each home the person belongs to; a login service before 0.133.0 does not, and the choice stays. A "Home members" signed earlier shows there as "People I approve", which is what the host does; nothing is signed again.
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service

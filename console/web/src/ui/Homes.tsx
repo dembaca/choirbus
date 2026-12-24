@@ -4,6 +4,7 @@ import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
 import { ForeignCell, ForeignSelect } from "./ForeignRequests"
+import { publicHome } from "./foreignState"
 import { useForeign } from "./useForeign"
 import { useSettingsSigning } from "./useSettingsSigning"
 import { OtherHomes } from "./TrustFollow"
@@ -955,10 +956,11 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   const foreignPair = (home: string) => pairAt === home && !approvalsPair(home) ? settings : null
   const memberParts = (home: string) => {
     const parts = memberApprovals(approvals, home, approvalsPair(home), settings)
+    const open = publicHome(data, home)
     return {
       ...parts,
-      cell: <>{parts.cell}<ForeignCell f={foreign} home={home} /></>,
-      select: <>{parts.select}<ForeignSelect f={foreign} home={home} data={data} pair={foreignPair(home)} /></>,
+      cell: <>{parts.cell}<ForeignCell f={foreign} home={home} open={open} /></>,
+      select: <>{parts.select}<ForeignSelect f={foreign} home={home} open={open} data={data} pair={foreignPair(home)} /></>,
     }
   }
 

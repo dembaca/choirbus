@@ -3,7 +3,7 @@ import type { ForeignLevel } from "../trust/signedobj"
 import { approvalHomes } from "./approvalsSign"
 import { SignPair, type Pair } from "./ApprovalsHome"
 import {
-  anchorNames, approvedAfter, cellOf, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
+  anchorNames, approvedAfter, cellOf, foreignLevelIn, FOREIGN_NAMES, offeredLevels, publicHome, readLevel, type ForeignSetting,
 } from "./foreignState"
 import { CrossIcon } from "./icons"
 import type { Foreign } from "./useForeign"
@@ -126,10 +126,9 @@ function lostText({ dropped, saved }: Foreign): string | null {
 /** Who is approved once `setting` is signed, one line per home. */
 function After({ setting, data }: { setting: ForeignSetting; data: HomesAnswer }) {
   const name = anchorNames(data)
-  const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
   return (
     <ul className="foreign-after">
-      {approvedAfter(setting, approvalHomes(data), open).map((h) => (
+      {approvedAfter(setting, approvalHomes(data), (home) => publicHome(data, home)).map((h) => (
         <li key={h.home}>
           <span className="foreign-after__home">{h.home}</span>
           <span>{approvedText(h.level, h.people.map(name))}</span>
