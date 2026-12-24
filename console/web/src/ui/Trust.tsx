@@ -1,6 +1,8 @@
 import { type AgentCard, type ConsoleApi, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { approvalHomes } from "./approvalsSign"
 import { SignedApprovals } from "./SignedApprovals"
+import type { Foreign } from "./useForeign"
+import type { SettingsSigning } from "./useSettingsSigning"
 import type { Approvals } from "./useApprovals"
 import { useNow } from "./TrustParts"
 import { YourKeys } from "./YourKeys"
@@ -56,9 +58,9 @@ export function trustHomeNames(data: HomesAnswer): string[] {
 
 /** The "Default Settings" box with "Your Passkeys" in it, in the Yours view (the canvas): for a person who owns a
  * home or belongs to one (their agents may run in either), also outside the operators group. */
-export function TrustSection({ a, api, me, cards, data, inRow }: {
-  a: Approvals; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null; inRow?: boolean
+export function TrustSection({ a, f, s, api, me, cards, data, inRow }: {
+  a: Approvals; f: Foreign; s: SettingsSigning; api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer | null; inRow?: boolean
 }) {
   if (data === null) return null
-  return <SignedApprovals a={a} api={api} me={me} cards={cards} data={data} inRow={inRow} />
+  return <SignedApprovals a={a} f={f} s={s} api={api} me={me} cards={cards} data={data} inRow={inRow} />
 }
