@@ -25,7 +25,8 @@ VECTORS = json.loads((Path(__file__).parents[3] / "tests" / "vectors" / "foreign
                      .read_text(encoding="utf-8"))
 
 
-def marked(source: str = "agent", who: str = B, iat: int = 7, text: str = "", **over: Any) -> OpenAsk:
+def marked(source: str = "agent", who: str = B, iat: int = 7, **over: Any) -> OpenAsk:
+    text = over.pop("text", "")
     line = foreignmark.mark_line(foreignmark.Mark(
         source, who, "dev", "n1:dev:2100", iat, RECORD if iat else b"", text=text))
     fields: dict[str, Any] = dict(

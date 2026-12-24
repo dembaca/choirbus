@@ -255,9 +255,8 @@ function Preview({ lines }: { lines: PreviewLine[] }) {
  * direct message comes with no text. */
 export function requestNote(f: ForeignInfo): string {
   if (f.text === undefined) return ""
-  const files = f.files ?? 0
-  if (f.text === "" && files === 0) return "direct message, text not shown"
-  return files > 0 ? `${files} file${files > 1 ? "s" : ""}` : ""
+  if (f.files) return `${f.files} file${f.files > 1 ? "s" : ""}`
+  return f.text === "" ? "direct message, text not shown" : ""
 }
 
 /** Control characters and the bidi embeddings, overrides and isolates, which would reorder or hide what is read. */
@@ -265,15 +264,21 @@ const UNSAFE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202
 
 /** The request as its sender wrote it: foreign text, quoted, rendered inert (`Markdown`: no HTML, no images,
  * a link's target printed) and painted inside its box only. */
+function Quote({ text, cut }: { text: string; cut?: boolean }) {
+  return (
+    <blockquote className={cut ? "asks__quote asks__quote--cut" : "asks__quote"} aria-label="The request">
+      <Markdown text={text.replace(UNSAFE, "\ufffd")} />
+      {cut && <span className="chip chip--for-me asks__cut">cut</span>}
+    </blockquote>
+  )
+}
+
 function Request({ f }: { f: ForeignInfo }) {
   const note = requestNote(f)
   if (!f.text && !note) return null
   return (
     <div className="asks__request">
-      {f.text && <blockquote className={f.cut ? "asks__quote asks__quote--cut" : "asks__quote"} aria-label="The request">
-        <Markdown text={f.text.replace(UNSAFE, "\ufffd")} />
-        {f.cut && <span className="chip chip--for-me asks__cut">cut</span>}
-      </blockquote>}
+      {f.text && <Quote text={f.text} cut={f.cut} />}
       {note && <p className="small muted">{note}</p>}
     </div>
   )
