@@ -10119,8 +10119,10 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      decision, bus post n1:ai-agent-bus-dev:36986). The page does not build the new record from what it
      remembers: the host puts the signed record it holds on the ask card, the page verifies it against the
      person's own keys, adds the one person and signs anew. Agents name the `iat` of the record in force
-     in their presence, as for `chat-approvals`; where the browser or any agent knows a higher `iat` than
-     the card's record, the page signs nothing and offers only "Once" and "No". The Manage page in a
+     in their presence, as for `chat-approvals` (`foreign_requests.iat`, which the login service and the
+     console server hand to that person's own agents' rows from 0.132.0; RT-6.52 step 13); where the
+     browser or any agent knows a higher `iat` than the card's record, the page signs nothing and offers
+     only "Once" and "No". The Manage page in a
      second browser says that someone signed elsewhere and overwrites nothing without showing that
      record first.
    - **The record on the full card** names the approved persons of every home of the record to whoever
