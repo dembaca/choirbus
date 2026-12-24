@@ -10111,13 +10111,18 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      added to that home's `people`. **Revoked** by a new record without them: the Manage page lists the
      approved persons of each home, each with a remove. The record replaces the whole one before.
    - **A yes never erases earlier ones, also from a second browser** (in 0.132.0, the coordinator's
-     decision, bus ask n1:ai-agent-bus-dev:36986). The page does not build the new record from what it
+     decision, bus post n1:ai-agent-bus-dev:36986). The page does not build the new record from what it
      remembers: the host puts the signed record it holds on the ask card, the page verifies it against the
      person's own keys, adds the one person and signs anew. Agents name the `iat` of the record in force
      in their presence, as for `chat-approvals`; where the browser or any agent knows a higher `iat` than
      the card's record, the page signs nothing and offers only "Once" and "No". The Manage page in a
      second browser says that someone signed elsewhere and overwrites nothing without showing that
      record first.
+   - **Its limit:** the host chooses which record goes on the card. A compromised host can put down an
+     older record that is genuinely signed; where neither the browser nor any other agent knows a newer
+     `iat`, the person then signs old approvals anew, one removed since among them. **The guard:** before
+     the gesture the page briefly shows who will be approved in that home afterwards. Both hold for the
+     Asks page and the Manage page.
    - **Decided by the owner** (2026-12-24, bus ask n1:ai-agent-bus-dev:36778): **signed with a passkey,
      unsigned without one,** each person deciding for themselves. "Without a passkey" means that no key of
      the person was ever pinned at their hosts. With a pinned key every record is signed, also one that
@@ -10169,7 +10174,7 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    - **A person in a home the console's user owns:** anchor and name from that home's members in
      `GET /v1/homes`. Today that list names members only (RT-6.50 step 4); in 0.132.0 the login service
      adds each member's anchor as the identity record holds it (`anchorRaw`), to the home's owner only, in
-     a PR of its own (the coordinator's decision, bus ask n1:ai-agent-bus-dev:36986). So such persons keep
+     a PR of its own (the coordinator's decision, bus post n1:ai-agent-bus-dev:36986). So such persons keep
      "Yes, and here" in 0.132.0.
    - **A person in another person's home, or without an anchor:** no source (`GET /v1/homes` names only
      the owner of such a home, RT-6.50 step 4), so only "Once" and "No". A route of the login service
@@ -10201,7 +10206,7 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    server enforces who reaches the agent, the hold, the ask and that the post is no task in `tasks` and
    the `ASSIGNMENTS` table and approves nothing. Only `SKILL.md` and the MCP `instructions` hold what goes
    into an answer: no secrets, no credentials, nothing of other people's private posts.
-8. **Build plan: four PRs for 0.132.0 with the signed record only, the unsigned way in 0.133.0.** Fixed by
+8. **Build plan: five PRs for 0.132.0 with the signed record only, the unsigned way in 0.133.0.** Fixed by
    the owner's acceptance (bus ask n1:ai-agent-bus-dev:36866).
    - *0.132.0, the members' anchors in `GET /v1/homes`,* to the home's owner only (point 5), in the login
      service, a PR of its own.
