@@ -27,8 +27,8 @@ const LOOK = (own: boolean | null | undefined): string =>
 /** A home row's "Signed approvals": the level in force, grey where it is the default and bold where the home has
  * its own, "—" where the console does not know it; old → new where the unsigned pick would change it; a clock
  * while an agent there has not taken over what was signed (RT-6.52 step 1c). */
-export function ApprovalsCell({ a, home }: { a: RowFacts & { draft: Setting; pending: boolean }; home: string }) {
-  const shown = rowLevel(a, home)
+export function ApprovalsCell({ a, home }: { a: Omit<RowFacts, "home"> & { draft: Setting; pending: boolean }; home: string }) {
+  const shown = rowLevel({ ...a, home })
   const text = shown?.text ?? "—"
   const to = levelIn(a.draft, home)
   const moves = a.pending && to !== levelIn(a.base, home) && text !== LEVEL_NAMES[to]

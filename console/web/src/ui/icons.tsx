@@ -36,18 +36,6 @@ export function GuestIcon({ size = 13, label }: { size?: number; label?: string 
   )
 }
 
-/** A clock: something is signed and not yet taken over everywhere. */
-export function ClockIcon({ size = 13, label }: { size?: number; label: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label={label}>
-      <title>{label}</title>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v5l3.5 2" />
-    </svg>
-  )
-}
-
 export function SunIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -102,11 +90,13 @@ export function SpeechBubbleIcon({ size = 14, label = "Thread" }: { size?: numbe
   )
 }
 
-/** A row's actions as marks; decorative, the button carries the name and the tooltip. */
-function RowIcon({ d, size = 16 }: { d: string; size?: number }) {
+/** A row's marks; an action's is decorative, its button carries the name and the tooltip. */
+function RowIcon({ d, size = 16, label }: { d: string; size?: number; label?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      {label && <title>{label}</title>}
       <path d={d} />
     </svg>
   )
@@ -120,6 +110,9 @@ export const KeyIcon = () => <RowIcon size={14} d="M8 11a4 4 0 1 1 0 8 4 4 0 0 1
 /** A badge's "Remove", and "Cancel". */
 export const CrossIcon = () => <RowIcon size={12} d="M5 5l14 14M19 5L5 19" />
 export const RenewIcon = () => <RowIcon size={14} d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
+/** A clock: something is signed and not yet taken over everywhere. */
+export const ClockIcon = ({ label }: { label: string }) =>
+  <RowIcon size={13} label={label} d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 7v5l3.5 2" />
 /** An approval class: a pencil where it needs a signature, struck through where it does not. */
 export const SignIcon = ({ signed }: { signed: boolean }) =>
   <RowIcon d={`M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4${signed ? "" : "M3 3l18 18"}`} />
