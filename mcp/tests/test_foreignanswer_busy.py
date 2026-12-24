@@ -8,10 +8,11 @@ from __future__ import annotations
 import asyncio
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from test_follow import world  # noqa: F401 — the pinned host
-from test_foreigngate import AGENT, OWNER_ID, gatehost  # noqa: F401
+from test_foreigngate import AGENT, OTHER_TRUSTED, OWNER_ID, gatehost  # noqa: F401
 from test_foreigngate_release import Port, _gate, _held
 from test_foreigngate_second_write import Lock
 from test_foreignrequests_judge import host  # noqa: F401
@@ -38,7 +39,8 @@ def _released(g: foreigngate.Gate) -> list[str]:
 
 def _asked(held: foreignhold.Held, ask: str = "") -> str:
     ask = ask or held.ask
-    asks.add(AGENT, ask, "dembaca", kind="question")
+    asks.add(AGENT, ask, "dembaca", kind="question",  # as the host records the server's ask
+             typed={"class": "approach", "object": held.post, "scope": asks.FOREIGN_SCOPE})
     return ask
 
 
@@ -121,3 +123,84 @@ def test_an_answer_whose_ask_lapses_while_it_waits_releases_nothing(monkeypatch:
     asyncio.run(run())
     assert not foreignhold.held_for(AGENT, held.at)[original.id].answer  # read as at its hold: lapsed, not listed
     assert _released(g) == []
+
+
+# --- the order of the owner's reactions while the store cannot be read (for_model) ----------------------------------
+
+def _unreadable(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """The store cannot be read (entry_of_ask raises Busy) while the flag is set."""
+    real, busy = foreignhold.entry_of_ask, [True]
+
+    def entry(*a: Any) -> Any:
+        if busy[0]:
+            raise foreignhold.Busy("not read")
+        return real(*a)
+    monkeypatch.setattr(foreignhold, "entry_of_ask", entry)
+    return busy
+
+
+async def _react(g: foreigngate.Gate, ask: str, user: str, emoji: str) -> None:
+    async def again() -> None:  # as the inbox takes a reaction anew
+        await g.for_model(ask, user, emoji, again)
+    await again()
+
+
+def test_a_no_after_a_once_both_unread_counts_the_no(monkeypatch: pytest.MonkeyPatch,
+                                                     gatehost: SimpleNamespace) -> None:
+    """Both reactions meet a store that cannot be read: taken anew, the newer "No" counts, not the older "Once"."""
+    client = Port()
+    original, held = _held(client)
+    g = _gate(client)
+    busy = _unreadable(monkeypatch)
+    ask = _asked(held)
+
+    async def run() -> None:
+        await _react(g, ask, OWNER_ID, "two")
+        await asyncio.sleep(0.02)
+        await _react(g, ask, OWNER_ID, "three")
+        busy[0] = False
+        await asyncio.sleep(foreigngate.RETRY_SEC * 6)
+    asyncio.run(run())
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignhold.NO
+    assert _released(g) == []
+
+
+def test_an_unread_once_taken_anew_never_replaces_a_newer_no(monkeypatch: pytest.MonkeyPatch,
+                                                            gatehost: SimpleNamespace) -> None:
+    """Only the "Once" meets a store that cannot be read; the "No" after it is read and waits for the lock. The
+    "Once" taken anew does not replace it."""
+    client, lock = Port(), Lock()
+    original, held = _held(client)
+    g = _gate(client)
+    busy = _unreadable(monkeypatch)
+    ask = _asked(held)
+
+    async def run() -> None:
+        await _react(g, ask, OWNER_ID, "two")
+        busy[0] = False
+        lock.take()
+        await _react(g, ask, OWNER_ID, "three")
+        await _held_then_free(lock, foreigngate.RETRY_SEC * 3)  # the "Once" is due meanwhile
+    asyncio.run(run())
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignhold.NO
+    assert _released(g) == []
+
+
+def test_another_person_or_another_emoji_displaces_no_once(monkeypatch: pytest.MonkeyPatch,
+                                                           gatehost: SimpleNamespace) -> None:
+    """The owner's "Once", then a "No" by someone else and the owner's thumbs-up, all unread: the "Once" counts."""
+    client = Port()
+    original, held = _held(client)
+    g = _gate(client)
+    busy = _unreadable(monkeypatch)
+    ask = _asked(held)
+
+    async def run() -> None:
+        await _react(g, ask, OWNER_ID, "two")
+        await _react(g, ask, OTHER_TRUSTED, "three")
+        await _react(g, ask, OWNER_ID, "+1")
+        busy[0] = False
+        await asyncio.sleep(foreigngate.RETRY_SEC * 6)
+    asyncio.run(run())
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignhold.ONCE
+    assert _released(g) == [original.id]

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +25,7 @@ log = logging.getLogger(__name__)
 PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 ANSWER_RETRY_SEC = 2.0  # an owner's answer while the store is locked (foreignhold.Busy) is tried again so often,
 #                         as long as its ask is open (foreignanswer.apply)
+ANSWERS = (1, 2, 3)     # the server's ask's choices: "Yes, and here", "Once", "No" (asks.choice_of)
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,22 @@ class Answer:
     got: str
     in_force: Setting
     as_once: bool = False  # "Yes, and here" counted as "Once" (from Mattermost): the owner is told so (once_note)
+
+
+@dataclass(eq=False)
+class Reaction:
+    """A reaction to an open ask (foreigngate.Gate.for_model): `own`, the agent's own ask, not the server's;
+    `again` takes it anew. Compared by identity: the newest answer to an ask is this very one."""
+    ask: str
+    user: str
+    emoji: str
+    again: Callable[[], Awaitable[Any]] | None
+    own: bool
+
+
+async def counts(client: ChatPort, user: str, emoji: str) -> bool:
+    """One of the server's ask's three answers ("Yes, and here", "Once", "No"), by the attested owner."""
+    return (asks.choice_of(emoji) or 0) in ANSWERS and await from_owner(client, user)
 
 
 def answerable(held: Held) -> bool:
