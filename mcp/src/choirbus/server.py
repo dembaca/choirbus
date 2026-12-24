@@ -30,7 +30,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, approvalclass, approvallevel, approvals, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, foreignrequests, gate,
+    __version__, a2a, approvalclass, approvallevel, approvals, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, foreignmark, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, promptoffer, rebind,
@@ -1821,7 +1821,7 @@ async def _home_records(client: BusClient, uid: str) -> dict[str, Any]:
     reads = (("ask_mode", lambda: askroute.info(client, uid)), ("mandate", lambda: mandate.info(client)),
              ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)),
              ("signed_approvals", approvallevel.info),  # RT-6.52 step 12: None on a host without pins
-             ("foreign_requests", foreignrequests.info))  # RT-6.52 step 1d: shown, not acted on yet
+             ("foreign_requests", foreignrecord.info))  # RT-6.52 step 1d: shown, not acted on yet
     for key, read in reads:
         try:
             if (got := await read()) is not None:
@@ -3743,7 +3743,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     if where.strip():
         fields.append(("Where", _one_line(where), False))
     # the mark's line of a held foreign request (ADR-045) only in the full card, never in the post
-    for title, value in (("Context", foreignrequests.shown_context(context)), ("Recommendation", recommendation),
+    for title, value in (("Context", foreignmark.shown_context(context)), ("Recommendation", recommendation),
                          ("Decision", decision)):
         if value.strip():
             fields.append((title, _paragraphs(value), False))
