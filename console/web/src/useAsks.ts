@@ -6,7 +6,7 @@ import { readEvery } from "./usePrompts"
 
 /** `loaded`: the asks were read while the bus was (RT-6.43 step 15): only then is none none, and a link's ask
  * that matches none "not in view" (#669). `onRead` after each answer, `onFail` for one that did not come. */
-export function useAsks(api: Pick<ConsoleApi, "asks">, on: boolean, reading: Reading,
+export function useAsks(api: Pick<ConsoleApi, "asks">, { on, reading }: { on: boolean; reading: Reading },
                         onRead: () => void, onFail: (what: string, error: unknown) => void) {
   const [asks, setAsks] = useState<Ask[]>([])
   const [loaded, setLoaded] = useState(false)

@@ -2415,7 +2415,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
     Answer at the terminal."); and a refusal that follows "sent" is shown, while without any confirmation the
     buttons come back after ten seconds.
     **When the bus is not read (0.133.0, #1520).** `/v1/prompts` also says in `reads` whether this login's
-    records arrive (`PersonReader.reads`), never why: `yes`, also while a renewal fails and the connection
+    records arrive (`reading.py`), never why: `yes`, also while a renewal fails and the connection
     before it still stands; `wait` for a login or a reconnect under way; `no` once connects or renewals have
     failed for 10 s (four in a row, at 0, 1, 3 and 7 s; a normal login and a short reconnect fail none), or
     when the login's own record did not come within 30 s; `ended` after `refused: …`, when only a new login

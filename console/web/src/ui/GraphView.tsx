@@ -86,6 +86,13 @@ export default function GraphView({
   )
 }
 
+/** Why the graph is empty; while the bus is not read nobody knows. */
+export function NoNodes({ searching }: { searching: boolean }) {
+  const reading = useReading()
+  if (reading !== "yes") return <p className="hint">{unknownYet(reading, "reading the graph…")}</p>
+  return <p className="hint">{searching ? "No agent matches this search." : "No agent in this scope."}</p>
+}
+
 function LiveGraph({ graph, cards, fleetSeen, query, selected, theme, onNodeClick }: {
   graph: GraphData | null
   cards: AgentCard[]
@@ -114,7 +121,6 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, theme, onNodeClic
 
   const { fitView } = useReactFlow()
   const ready = useNodesInitialized()
-  const reading = useReading()
   useEffect(() => {
     if (ready && !fitted.current && nodes.length > 0) {
       fitted.current = true
@@ -123,10 +129,7 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, theme, onNodeClic
   }, [ready, nodes, fitView])
 
   if (!graph) return <p className="hint">reading the graph…</p>
-  if (nodes.length === 0) {
-    if (reading !== "yes") return <p className="hint">{unknownYet(reading, "reading the graph…")}</p>
-    return <p className="hint">{query.trim() ? "No agent matches this search." : "No agent in this scope."}</p>
-  }
+  if (nodes.length === 0) return <NoNodes searching={query.trim() !== ""} />
   return (
     <div className="graph__canvas" role="group" aria-label="The graph: people, agents and channels of the list">
       <ReactFlow

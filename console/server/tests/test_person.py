@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from console_server import auth, config, nats_read
+from console_server import auth, config, nats_read, reading
 from console_server.app import Console
 from console_server.nats_read import PersonReader, View
 from choirbus import stats
@@ -468,7 +468,7 @@ async def reads_of(dialer: Dialer, state: str, unread_sec: float = 10.0) -> tupl
         return auth.Tokens("fresh", refresh)
     r, view = reader_with(dialer, renew)
     with mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.02), \
-            mock.patch.object(nats_read, "UNREAD_SEC", unread_sec):
+            mock.patch.object(reading, "UNREAD_SEC", unread_sec):
         r.start()
         try:
             await until(lambda: r.state.startswith(state))
@@ -489,7 +489,7 @@ async def test_a_login_under_way_or_refused_for_a_moment_is_no_unread_bus() -> N
 async def test_connects_that_keep_failing_are_an_unread_bus_until_one_reads() -> None:
     """RT-6.43 step 15 (#1520): `no` once connects failed for UNREAD_SEC, counted from the first
     in a row; `yes` again with the login's own record, and a later failure counts anew."""
-    dialer = Dialer(*["authz"] * 3)
+    dialer = Dialer(*["authz"] * 3, "ok", *["authz"] * 200)
     gate = asyncio.Event()
 
     async def renew(refresh: str) -> auth.Tokens:
@@ -498,7 +498,7 @@ async def test_connects_that_keep_failing_are_an_unread_bus_until_one_reads() ->
         return auth.Tokens("fresh", refresh)
     r, view = reader_with(dialer, renew)
     with mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.02), \
-            mock.patch.object(nats_read, "UNREAD_SEC", 0.1):
+            mock.patch.object(reading, "UNREAD_SEC", 0.1):
         r.start()
         try:
             await until(lambda: view.prompts()["reads"] == "no")
@@ -509,9 +509,10 @@ async def test_connects_that_keep_failing_are_an_unread_bus_until_one_reads() ->
             assert view.prompts()["reads"] == "wait"
             await dialer.conns[0].subs[r.deliver_presence](record(r, 1))
             assert view.prompts()["reads"] == "yes"
-            # a short reconnect: the connection went, the next one is under way
-            dialer.conns[0].is_closed = True
-            assert view.prompts()["reads"] == "wait"
+            # the connection goes: a reconnect under way first, then an unread bus again
+            await dialer.conns[0].close()
+            await until(lambda: view.prompts()["reads"] == "wait")
+            await until(lambda: view.prompts()["reads"] == "no")
         finally:
             gate.set()
             await r.aclose()
@@ -527,7 +528,7 @@ async def test_a_refused_renewal_reads_on_while_the_connection_before_it_stands(
     r, view = reader_with(dialer, renew, renew_sec=0.05)
     with mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.02), \
             mock.patch.object(nats_read, "RENEW_MIN_SEC", 0.05), \
-            mock.patch.object(nats_read, "UNREAD_SEC", 0.1):
+            mock.patch.object(reading, "UNREAD_SEC", 0.1):
         r.start()
         try:
             await until(lambda: bool(dialer.conns))
@@ -545,8 +546,8 @@ async def test_a_reading_that_ended_needs_a_new_login() -> None:
     """RT-6.43 steps 4 and 15 (#1520): after `refused: …` nothing more is tried: `ended`. Without
     the own record in time the bus is not read either (`no`); without a reader, never."""
     with mock.patch.object(nats_read, "CREDENTIAL_SEC", 0.1):
-        reads, state = await reads_of(Dialer(*["authz"] * 50), "refused:")
-    assert reads == "ended" and "too many logins" in state
+        said, state = await reads_of(Dialer(*["authz"] * 50), "refused:")
+    assert said == "ended" and "too many logins" in state
     with mock.patch.object(nats_read, "RECORD_WAIT_SEC", 0.05):
         assert (await reads_of(Dialer(), "waiting: no record"))[0] == "no"
     assert View("presence").prompts()["reads"] == "no"

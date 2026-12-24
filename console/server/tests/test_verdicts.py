@@ -82,9 +82,6 @@ class Verdicts(Reader):
         self.state, self.name, self.credential_exp = "reading", "dion", 0
         self.bodies: list[tuple[str, bytes]] = []
 
-    def reads(self) -> str:
-        return "yes"
-
     async def send_answer(self, home: str, body: Callable[[], bytes], what: str) -> str:
         if self.refused:
             return "refused"

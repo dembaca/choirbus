@@ -83,7 +83,7 @@ describe("useAsks", () => {
     let reading: Reading = "no"
     const api = { asks: async (): Promise<Ask[]> => { reads++; return [] } }
     const nothing = () => {}
-    const hook = () => useAsks(api, true, reading, nothing, nothing)
+    const hook = () => useAsks(api, { on: true, reading }, nothing, nothing)
     expect((await pass(hook, 6_000)).loaded).toBe(false)
     reads = 0
     reading = "yes"

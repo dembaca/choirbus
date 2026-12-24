@@ -230,7 +230,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     setNotice(`${what}: ${error instanceof Error ? error.message : String(error)}`)
   }, [syncing])
   const answered = useCallback(() => { syncingSince.current = null }, [])  // a load that answered: no longer syncing
-  const { asks, loaded: asksLoaded, load: loadAsks } = useAsks(api, readsOn, reading, answered, fail)
+  const { asks, loaded: asksLoaded, load: loadAsks } = useAsks(api, { on: readsOn, reading }, answered, fail)
   const loadNotices = useCallback(async () => {
     try {
       setNotices(await api.notices())

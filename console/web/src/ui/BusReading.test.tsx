@@ -12,6 +12,7 @@ import { AgentList } from "./AgentList"
 import { Asks } from "./Asks"
 import { NOT_READING, ReadingContext } from "./BusReading"
 import { Glance } from "./Glance"
+import { NoNodes } from "./GraphView"
 import { GONE } from "./promptSaid"
 import { Progress } from "./Progress"
 import { Stats } from "./Stats"
@@ -104,6 +105,11 @@ describe("a page while nothing is read", () => {
     expect(under("no", list(none, "zz"))).toContain("No agent matches this search.")
     expect(READINGS.filter((r) => under(r, glance).includes("Nothing waits on you."))).toEqual(["yes"])
     expect(READINGS.filter((r) => under(r, glance).includes("reading the flock…"))).toEqual(["yes", "wait"])
+  })
+
+  it("the graph calls no scope empty", () => {
+    const shown = READINGS.map((r) => under(r, <NoNodes searching={false} />).replace(/<[^>]*>/g, ""))
+    expect(shown).toEqual(["No agent in this scope.", "reading the graph…", "–", "–"])
   })
 
   it("Asks says neither 0 open nor that no ask is open", () => {

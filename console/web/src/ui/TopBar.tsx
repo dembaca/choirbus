@@ -5,7 +5,7 @@ import { toggleLabel, type Theme } from "../theme"
 import { clearAll } from "../trust/sessionStore"
 import { Logo, MoonIcon, SunIcon } from "./icons"
 import { headline } from "./JoinPending"
-import { stopped, useReading } from "./BusReading"
+import { Badge, Conn } from "./TopBarState"
 import "./TopBar.css"
 
 export type View = "agents" | "asks" | "progress" | "stats" | "homes"
@@ -95,7 +95,8 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, joins = 0
                 <span className="topbar__label-bold" aria-hidden="true">{VIEW_LABEL[id]}</span>
               </span>
               {id === "asks" && (
-                <Badge openAsks={openAsks} forMe={forMe} warnings={warnings} joins={joins} />
+                <Badge total={openAsks + warnings + joins} forYou={forMe + warnings + joins}
+                  title={badgeTitle(openAsks, forMe, warnings, joins)} />
               )}
             </button>
           ))}
@@ -117,30 +118,6 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, joins = 0
         </div>
       </div>
     </header>
-  )
-}
-
-/** The Asks number; a dash while the bus is not read and nothing is known to wait. */
-function Badge({ openAsks, forMe, warnings, joins }: Record<"openAsks" | "forMe" | "warnings" | "joins", number>) {
-  const reading = useReading()
-  const total = openAsks + warnings + joins
-  if (reading !== "yes" && total === 0) return <span className="topbar__badge">–</span>
-  return (
-    <span className={"topbar__badge" + (forMe + warnings + joins > 0 ? " topbar__badge--for-me" : "")}
-      title={badgeTitle(openAsks, forMe, warnings, joins)}>
-      {total}
-    </span>
-  )
-}
-
-/** The stream's state; never "live" over a bus the console does not read (RT-6.43 step 15). */
-function Conn({ stream }: { stream: ConnState }) {
-  const reading = useReading()
-  const conn = stream === "live" && stopped(reading) ? (reading === "ended" ? "error" : "reconnecting") : stream
-  return (
-    <span className={"topbar__conn topbar__conn--" + conn} title={"flock stream: " + conn}>
-      <i aria-hidden="true" />{conn === "syncing" ? "syncing…" : conn}
-    </span>
   )
 }
 

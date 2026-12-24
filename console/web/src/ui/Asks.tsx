@@ -331,6 +331,8 @@ function AskGroupBy({ prefs, onPrefs }: { prefs: Prefs; onPrefs: (patch: Partial
   )
 }
 
+const NONE: Record<AskState, string> = { open: "No ask is open.", answered: "No ask is answered.", all: "No ask." }
+
 /** The asks in their groups (#800), each folding, with its count and how many wait on the
  * operator; a group with one that waits on them stays open. */
 function AskGroups({ groups, prefs, onPrefs, focusKey, empty, loaded, state, row }: {
@@ -369,7 +371,7 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, loaded, state, row
           </div>
         )
       })}
-      {empty && <p className="asks__empty">{state === "answered" ? "No ask is answered." : state === "all" ? "No ask." : "No ask is open."}</p>}
+      {empty && <p className="asks__empty">{NONE[state]}</p>}
     </section>
   )
 }

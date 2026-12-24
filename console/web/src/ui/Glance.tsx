@@ -74,7 +74,7 @@ export function Glance({ answer, asks, cards, folded, onFold, onShowAsk, joins =
       <section className="glance__block glance__block--needs" aria-label="Needs you">
         <h3>Needs you</h3>
         {needs.length === 0
-          ? <p className="muted small">{reading === "yes" ? "Nothing waits on you." : "–"}</p>
+          ? <NoNeeds />
           : (
             <ul className="glance__needs">
               {needs.map((ask) => {
@@ -116,6 +116,11 @@ export function Glance({ answer, asks, cards, folded, onFold, onShowAsk, joins =
       </section>
     </aside>
   )
+}
+
+/** Nothing waits, or nobody knows: the bus is not read. */
+function NoNeeds() {
+  return <p className="muted small">{useReading() === "yes" ? "Nothing waits on you." : "–"}</p>
 }
 
 /** The big number is the operator's own agents' ("Reachable", "Working now") or
