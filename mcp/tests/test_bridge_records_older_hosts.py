@@ -164,7 +164,14 @@ PROVEN = {
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # #1380 (0.132.0, RT-6.13 step 11, review): natsbus's `_publish` says when a body is on the connection
         # (`written`), which this walk reaches; no reader of a bridge record changed: the tags pass again;
-        # merged with #1495's foreignrecord and foreignmark above: the tags pass again; #1495 part 2 (RT-6.63):
+        # merged with #1495's foreignrecord and foreignmark above: the tags pass again
+        # #1495 (0.132.0): signedobj gained the `foreign-requests` kind and the trust handler hands such a
+        # record to foreignrecord.py, which this walk reaches through natsbus; no reader of a bridge record
+        # changed: the tags pass again; #1495: `clean_ask` drops the line of a held foreign request's mark
+        # (foreignmark.py), which no ask before it carries: the tags pass again;
+        # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
+        # the merge of the Manage page's branch (#1515) into the Asks page (#1495): the tags pass again
+        # #1495 part 2 (RT-6.63):
         # the presence body gained `foreign_requests` (encode_presence) and foreignmark.shown_context reads the
         # card's scope, which this walk reaches; an older reader ignores the key: the tags pass again; the same
         # (RT-6.63 step 4): decode_attestation reads the optional `home_public` (absent: public), which this walk

@@ -5,8 +5,10 @@ import type { Approvals } from "./useApprovals"
 
 const COLUMN = "Signed approvals"
 
+export interface Pair { busy: boolean; discard: () => void; sign: () => void }
+
 /** "Sign" and "Discard" for what is picked and not yet signed. */
-export function SignPair({ a }: { a: Approvals }) {
+export function SignPair({ a }: { a: Pair }) {
   return (
     <>
       <button type="button" disabled={a.busy} onClick={a.discard}>Discard</button>
@@ -41,7 +43,11 @@ export function ApprovalsCell({ a, home }: { a: Approvals; home: string }) {
 }
 
 /** The home's own level in its "Coordination Settings": "Default" follows the box's setting. */
-export function ApprovalsSelect({ a, home, pair }: { a: Approvals; home: string; pair: boolean }) {
+export function ApprovalsSelect({ a, home, pair, act = a }: {
+  a: Approvals; home: string; pair: boolean
+  /** What the pair does, where the page signs more than this record. */
+  act?: Pair
+}) {
   if (a.anchor === "") return null // as in the box: nothing can be signed yet
   return (
     <div className="homes-setting approvals-home">
@@ -52,7 +58,7 @@ export function ApprovalsSelect({ a, home, pair }: { a: Approvals; home: string;
           <option value="">Default</option>
           {APPROVAL_LEVELS.map((l) => <option key={l} value={l}>{LEVEL_NAMES[l]}</option>)}
         </select>
-        {pair && <SignPair a={a} />}
+        {pair && <SignPair a={act} />}
       </div>
     </div>
   )
@@ -60,8 +66,8 @@ export function ApprovalsSelect({ a, home, pair }: { a: Approvals; home: string;
 
 /** The same for a row of another person's home, which has no other settings of its own: the cell for the row
  * and the select its "Edit" shows; `edit` tells the signed approvals which row is open. */
-export function memberApprovals(a: Approvals, home: string, pair: boolean): MemberParts {
-  return { cell: <ApprovalsCell a={a} home={home} />, select: <ApprovalsSelect a={a} home={home} pair={pair} />, edit: a.edit }
+export function memberApprovals(a: Approvals, home: string, pair: boolean, act?: Pair): MemberParts {
+  return { cell: <ApprovalsCell a={a} home={home} />, select: <ApprovalsSelect a={a} home={home} pair={pair} act={act} />, edit: a.edit }
 }
 
 export interface MemberParts { cell: ReactNode; select: ReactNode; edit: (home: string | null) => void }

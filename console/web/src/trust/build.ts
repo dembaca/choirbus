@@ -1,6 +1,6 @@
 // The objects the Manage page signs: the person's keys on the login service's key list (RT-6.55: the
 // first one, another device's) and the follow record (ADR-030 point 3, RT-6.54); and the `chat-approvals`
-// record (#1379), which the Manage page sends. Built here, checked by
+// record (#1379) and the `foreign-requests` record (ADR-045, #1495), which the Manage page sends. Built here, checked by
 // `checkObject` before anyone is asked for a gesture, signed by the person's own passkey and sent as an
 // envelope its reader judges again from its bytes. From 0.130.0 the page builds no `owner-key` and no
 // `key-removed` (ADR-038): no host takes a key from its carrier, and a key leaves the list on "Your Passkeys".
@@ -87,5 +87,19 @@ export type ChatApprovalsIn = {
 export function chatApprovalsEnvelope(i: ChatApprovalsIn): Promise<Bytes> {
   return signed("chat-approvals", {
     ...owner(i), default: i.default, homes: i.homes.map(({ home, level }) => ({ home, level })), until: i.until,
+  }, i.rp, i.signerKey)
+}
+
+export type ForeignRequestsIn = {
+  signer: string; signerKey: string; default: string; homes: { home: string; level: string; people: string[] }[]
+  now: number; until: number; rp: string
+}
+
+/** A `foreign-requests` (ADR-045 point 2; #1495): whose foreign requests the person's agents answer without an
+ * ask, a default, per home a level and the approved persons. It replaces the whole record before. */
+export function foreignRequestsEnvelope(i: ForeignRequestsIn): Promise<Bytes> {
+  return signed("foreign-requests", {
+    ...owner(i), default: i.default, homes: i.homes.map(({ home, level, people }) => ({ home, level, people: [...people] })),
+    until: i.until,
   }, i.rp, i.signerKey)
 }
