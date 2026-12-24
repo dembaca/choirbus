@@ -170,6 +170,8 @@ def test_an_answered_post_not_read_yet_is_delivered_later_and_at_the_next_start(
     g = _gate(client)
     asyncio.run(g.connected())
     assert [e.post for e in g.inbox.queued] == [original] and g.inbox.queued[0].request_ok
+    assert foreignhold.held_for(AGENT)[original.id].pending                     # owed until the agent collects it
+    foreignhold.collected(original.id)
     assert not foreignhold.held_for(AGENT)[original.id].pending
     asyncio.run(g.connected())                                              # a reconnect: nothing twice
     assert len(g.inbox.queued) == 1

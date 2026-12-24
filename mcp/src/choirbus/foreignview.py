@@ -181,8 +181,13 @@ def _by_store(client: Any, posts: Sequence[Post], me: str) -> tuple[dict[str, st
 
 
 def _shows(h: Any, p: Post) -> bool:
-    """Released, and the post itself unchanged since it was held (its digest): a changed one is held again."""
-    return bool(h.released and (p.id != h.post or not h.digest or foreignhold.digest(p) == h.digest))
+    """Released, and the post unchanged since it was held (foreignhold.changed): a changed one is held again; a
+    bridge's copy, which carries no digest of its own, not edited since the hold."""
+    if not h.released:
+        return False
+    if p.id == h.post:
+        return not foreignhold.changed(h, p)
+    return bool((p.edit_at or 0) <= h.at * 1000)
 
 
 def _entries(posts: Sequence[Post], copies: Mapping[str, str], kept: Mapping[str, Any]) -> dict[str, Any]:
@@ -226,12 +231,22 @@ async def _copies_hidden(r: _Read, copies: list[Post]) -> dict[str, str]:
 
 
 def _as_original(r: _Read, copy: Post) -> Post:
-    """A copy judged by the text of its NATS post where the session knows it (on the page or in its memory); else
-    by its own, which names_me reads without the bridge's zero-width marks (a2a.visible)."""
-    nats = mirrored(r.client, copy)
-    known = getattr(r.client, "known_post", None)
-    got = next((q for q in r.page if q.id == nats), None) or (known(nats) if callable(known) else None)
-    return replace(copy, message=got.message) if isinstance(getattr(got, "message", None), str) else copy
+    """A copy judged by the text of its NATS post where the session knows it (`original`); else by its own, which
+    names_me reads without the bridge's zero-width marks (a2a.visible)."""
+    got = original(r.client, copy, r.page)
+    return replace(copy, message=got.message) if got is not None else copy
+
+
+def original(client: Any, post: Post, page: Sequence[Post] = ()) -> Post | None:
+    """The post as its author wrote it: for a bridge's copy (`mirrored`) its NATS post where the session knows it
+    (on `page` or in its memory), None where it does not; any other post itself. The one mapping the read paths and
+    the inbox's thread check (server._in_my_thread) share."""
+    nats = mirrored(client, post)
+    if not nats:
+        return post
+    known = getattr(client, "known_post", None)
+    got: Any = next((q for q in page if q.id == nats), None) or (known(nats) if callable(known) else None)
+    return got if isinstance(getattr(got, "message", None), str) and isinstance(got.user_id, str) else None
 
 
 def _words_kept(got: dict[str, str], unsure: set[str]) -> dict[str, str]:

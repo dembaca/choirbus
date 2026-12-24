@@ -4991,13 +4991,28 @@ async def _in_my_thread(item: dict[str, Any], uid: str) -> bool | None:
     if root and root not in _my_threads:
         try:
             thread = await _get_client().thread(root)
-            if any(p.user_id == uid for p in thread.posts):
-                _my_threads.add(root)
-            if any(p.id == root and p.user_id == uid for p in thread.posts):
-                _my_roots.add(root)
         except Exception:  # noqa: BLE001
             return None
+        return _mine_in(thread.posts, root, uid)
     return bool(root) and root in _my_threads
+
+
+def _mine_in(posts: Sequence[Post], root: str, uid: str) -> bool | None:
+    """Whether this bot posted in the thread `root` of `posts`, noted for the next read; a bridge's copy counts
+    by the NATS post it mirrors and its author (foreignview.original, RT-6.63 step 5): after a restart the history
+    gives a copy under the bridge's bot. None where a copy's NATS post is not known: unsure."""
+    client, unsure = _get_client(), False
+    for p in posts:
+        got = foreignview.original(client, p, posts)
+        if got is None:
+            unsure = True
+        elif got.user_id == uid:
+            _my_threads.add(root)
+            if p.id == root:
+                _my_roots.add(root)
+    if root in _my_threads:
+        return True
+    return None if unsure else False
 
 
 async def _agent_thread(item: dict[str, Any], uid: str, wake: str = lease.WAKE_CROWN) -> bool:

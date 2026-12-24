@@ -47,6 +47,8 @@ _lock = threading.Lock()
 _kept: dict[str, dict[str, pinning.Checked]] = {}  # anchor -> digest -> a record from that person's own subject
 _dropped = -1  # the highest `iat` of a record this host could not keep or judge (approvallevel._drop)
 _unread_since: float | None = None  # monotonic: since when the carrier is seen unread with a record known
+_doubt_since: float | None = None  # monotonic: since when the setting is in doubt with a record known
+_last: Setting | None = None  # the record in force as this process last checked it, for the home attested then
 
 
 @dataclass(frozen=True)
@@ -72,11 +74,13 @@ class Setting:
 
 def reset() -> None:
     """Forget what the carrier brought (tests; a server that starts anew has nothing)."""
-    global _dropped, _unread_since
+    global _dropped, _unread_since, _doubt_since, _last
     with _lock:
         _kept.clear()
         _dropped = -1
         _unread_since = None
+        _doubt_since = None
+        _last = None
 
 
 def offer(raw: bytes, *, sender: str = "", now: float | None = None) -> bool:
@@ -224,13 +228,78 @@ async def current(now: float | None = None) -> Setting:
 
 def _look(now: float | None, wait: float) -> Setting:
     at = int(time.time() if now is None else now)
+    state: trust.State | None = None
     try:
-        return _judge(trust.load(), at, wait)
+        state = trust.load()
+        got = _judge(state, at, wait)
     except approvallevel._Doubt as exc:
-        return Setting(why=str(exc), act=True)
-    except Exception as exc:  # noqa: BLE001 — in doubt today's rule
-        log.warning("foreign requests: not judged, so today's rule holds: %s", type(exc).__name__)
-        return Setting(why=f"it could not be judged ({type(exc).__name__})")
+        return _in_doubt(Setting(why=str(exc), act=True), state, at)
+    except Exception as exc:  # noqa: BLE001 — in doubt: held where a record is known, else today's rule
+        log.warning("foreign requests: not judged: %s", type(exc).__name__)
+        return _in_doubt(Setting(why=f"it could not be judged ({type(exc).__name__})"), state, at)
+    if got.why == NO_HOME:
+        return _in_doubt(got, state, at)
+    _checked_now(got)
+    return got
+
+
+NO_HOME = "the login service attests no home for this session now"
+
+
+def _checked_now(got: Setting) -> None:
+    """A judgement not in doubt: the record it found (or that none holds) is what doubt later goes by."""
+    global _last, _doubt_since
+    with _lock:
+        _doubt_since = None
+        if got.iat:
+            _last = got
+        elif got.sure:
+            _last = None
+
+
+def _in_doubt(doubt: Setting, state: trust.State | None, now: int) -> Setting:
+    """The setting while it cannot be judged (no home attested, as at every disconnect; the record's entry locked):
+    a checked Nobody counts on for the home this process last judged it for; where a record of the owner is known
+    (checked in this process, or noted in the login store's entry, read without its lock), held back with no ask
+    (`wait`) for at most WAIT_SEC; with none known, today's rule."""
+    global _doubt_since
+    with _lock:
+        last = _last
+    if last is not None and last.level == NOBODY and last.until > now:
+        return replace(last, why=doubt.why)
+    if last is None and not _known(state, now):
+        return doubt
+    with _lock:
+        if _doubt_since is None:
+            _doubt_since = time.monotonic()
+        waited = time.monotonic() - _doubt_since
+    home = last.home if last is not None else doubt.home
+    if waited >= WAIT_SEC:
+        return replace(doubt, why=doubt.why + f", for over {WAIT_SEC // 60} minutes", home=home)
+    return Setting(why=doubt.why, act=doubt.act, wait=True, home=home)
+
+
+def _known(state: trust.State | None, now: int) -> bool:
+    """A record of the owner is known: one the carrier brought and this process verified, or one noted in the login
+    store's entry."""
+    try:
+        if state is not None and approvallevel._owner(state) and _newest(state, now):
+            return True
+    except Exception:  # noqa: BLE001 — not read: the store's note decides
+        pass
+    return _noted(state)
+
+
+def _noted(state: trust.State | None) -> bool:
+    """The login store's entry of the owner notes a record (its digest), read without the lock."""
+    owner = approvallevel._owner(state) if state is not None else ""
+    if not owner:
+        return False
+    try:
+        mark = approvallevel._load(keystore.HostFile(keystore.store_directory()), _entry(owner))
+    except Exception:  # noqa: BLE001 — not read: none known
+        return False
+    return mark is not None and bool(mark.digest)
 
 
 def _whose(state: trust.State) -> tuple[str, str] | Setting:
@@ -240,7 +309,7 @@ def _whose(state: trust.State) -> tuple[str, str] | Setting:
         return Setting(why=f"the owner's keys cannot be used: {state.problem or 'this host pins none'}")
     home = approvallevel._home()
     if not home:
-        return Setting(why="the login service attests no home for this session now")
+        return Setting(why=NO_HOME)
     return owner, home
 
 
