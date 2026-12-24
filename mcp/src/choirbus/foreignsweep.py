@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from . import foreignhold
+from . import foreignrequests as fr
 from .foreignask import ASKED_TEXT, ask_texts, owner, showable
 from .foreignhold import Held
 from .foreignrecord import Setting
@@ -27,8 +28,7 @@ async def ask_waiting(g: Any) -> None:
                      key=lambda h: h.at)
     for held in waiting:
         if await g.safely(held.post) == fg.FAILED:
-            g.once_in(fg._ASKS, fg.RETRY_SEC, g.ask_waiting)  # not out: tried again
-            return
+            g.once_in(fg._ASKS, fg.RETRY_SEC, g.ask_waiting)  # not out: tried again; the next ones are asked
     if waiting:
         _at_lapse(g)
 
@@ -65,7 +65,11 @@ async def sweep(g: Any) -> None:
 def keep_sweeping(g: Any) -> None:
     """The next sweep in RETRY_SEC while one of this agent's entries has work left (`_open`); one held with its ask
     out, answered "No" or held quietly waits for nothing the sweep does, so an idle host reads no store."""
-    if foreignhold.out_for(g.me) or any(_open(h) for h in foreignhold.held_for(g.me).values()):
+    try:
+        work = bool(foreignhold.out_for(g.me)) or any(_open(h) for h in foreignhold.held_for(g.me).values())
+    except foreignhold.Busy:
+        work = True  # the store not read: looked at again
+    if work:
         g.once_in(fg._SWEEP, fg.RETRY_SEC, g.sweep)
 
 
@@ -211,14 +215,25 @@ async def ask(g: Any, held: Held, post: Any, setting: Setting) -> str:
         g._asking.discard(held.key)
 
 
+async def _name_of(client: Any, held: Held) -> str:
+    """A person's name as the host's records show it (the bridge's, display only), "" for an agent or none."""
+    if held.source == fr.AGENT or not held.who:
+        return ""
+    uid = fg.PERSON + held.who
+    try:
+        return str((await client.usernames({uid})).get(uid, ""))
+    except Exception:  # noqa: BLE001 — the id alone
+        return ""
+
+
 async def _send_ask(g: Any, a: _Asking) -> str:
     client, held = g.client, a.held
     if not await off_loop(foreignhold.reserve_ask, held.key, read=foreignhold.as_read(a.post)):
         return fg.WAITS
     try:
         shown = showable(held, a.post, getattr(g.inbox, "watched_channel_ids", ()))
-        ask = await a.send(client, fg.Ask(held, *ask_texts(held, a.setting, shown), to=a.to,
-                                          link=held.post if shown is not None else ""))
+        texts = ask_texts(held, a.setting, shown, await _name_of(client, held))
+        ask = await a.send(client, fg.Ask(held, *texts, to=a.to, link=held.post if shown is not None else ""))
     except Exception as exc:  # noqa: BLE001 — the post stays held; the ask is tried again
         log.info("foreign requests: no ask for post %s: %s", held.post, type(exc).__name__)
         await free_slot(g, held)

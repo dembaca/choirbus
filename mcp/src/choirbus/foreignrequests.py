@@ -39,7 +39,9 @@ class Sender:
     number of the record in force as it was given (at least the card's `iat`), 0 for none: only a record with a
     higher number that names them wins over it, numbers compared as `answered` does; `outside`: why the setting
     does not apply to the post, "" when it does (a followed or mandated task, an answer to the agent's own
-    question, a post without a mention for the crown or a circle, a guest channel or the lobby): the caller's."""
+    question, a post without a mention for the crown or a circle, a guest channel or the lobby): the caller's;
+    `nos_lost`: when the host lost the "No"s it kept (epoch s, 0 for never): until a record signed after it is in
+    force, neither "approved here" nor "an agent of the home" releases, the post is asked about."""
 
     source: str
     anchor: str
@@ -47,6 +49,7 @@ class Sender:
     fyi: bool = False
     refused_iat: int = 0
     outside: str = ""
+    nos_lost: int = 0  # foreignhold.nos_lost: since then the "No"s kept are lost, 0 where none were
 
 
 @dataclass(frozen=True)
@@ -119,12 +122,17 @@ def _nobody(c: _Case) -> Verdict | None:
 def _approved(c: _Case) -> Verdict | None:
     """Approved here, and by a record newer than a "No" kept for them."""
     named = c.sender.anchor in {anchor(p) for p in c.setting.people}
-    return Verdict(REQUEST_OK, "approved here") if named and _after_no(c) else None
+    return Verdict(REQUEST_OK, "approved here") if named and _after_no(c) and _nos_known(c) else None
 
 
 def _after_no(c: _Case) -> bool:
     """No "No" is kept, or the record in force is newer than the one in force when it was given."""
     return not c.sender.refused_iat or c.setting.iat > c.sender.refused_iat
+
+
+def _nos_known(c: _Case) -> bool:
+    """No "No" the host kept is lost, or the record in force was signed after they were."""
+    return not c.sender.nos_lost or c.setting.iat > c.sender.nos_lost
 
 
 def _refused(c: _Case) -> Verdict | None:
@@ -133,7 +141,7 @@ def _refused(c: _Case) -> Verdict | None:
 
 def _member(c: _Case) -> Verdict | None:
     """At "Home members", outside a public home, an agent of the home."""
-    members = c.setting.level == MEMBERS and not c.public
+    members = c.setting.level == MEMBERS and not c.public and _nos_known(c)
     return Verdict(REQUEST_OK, "an agent of the home") if members and _agent_here(c.sender) else None
 
 

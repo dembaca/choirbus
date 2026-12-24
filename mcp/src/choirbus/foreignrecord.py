@@ -444,7 +444,24 @@ async def info(now: float | None = None) -> Mapping[str, Any]:
         got = replace(got, act=True)
     return {"level": got.level, **({"until": approvallevel._utc(got.until)} if got.until else {}),
             **({"approved": len(got.people)} if got.people else {}), **({"wait": True} if got.wait else {}),
-            **({"why": got.why} if got.act else {}), "note": NOTES.get(got.level, NOTES[AS_TODAY])}
+            **({"why": got.why} if got.act else {}), "note": NOTES.get(got.level, NOTES[AS_TODAY]),
+            **_lost_warning(got)}
+
+
+NOS_LOST = ("this host's store of held requests could not be read and was started anew: earlier \"No\" answers "
+            "are forgotten, and approved people and home members are asked about, not let through, until the "
+            "setting is signed again on the console's Manage page")
+
+
+def _lost_warning(got: Setting) -> dict[str, str]:
+    """bus_info's warning while the "No"s kept are lost and no record signed since is in force."""
+    from . import foreignhold  # late: it is the store's
+
+    try:
+        lost = foreignhold.nos_lost()
+    except foreignhold.Busy:
+        return {}
+    return {"warning": NOS_LOST} if lost and got.iat <= lost else {}
 
 
 async def stated(now: float | None = None) -> dict[str, int] | None:

@@ -341,7 +341,8 @@ def _pruned(state: _State, now: float) -> _State:
     kept = {p: h for p, h in state.held.items() if now - h.at < ENTRY_SEC}
     held = {h.key: h for h in sorted(_held_order(kept, now)[-HELD_MAX:], key=lambda h: h.at)}
     nos = {k: v for k, v in state.nos.items() if now - v[0] < NO_SEC}
-    nos = dict(sorted(nos.items(), key=lambda kv: kv[1][0])[-NOS_MAX:])
+    lost = {LOST: nos.pop(LOST)} if LOST in nos else {}
+    nos = lost | dict(sorted(nos.items(), key=lambda kv: kv[1][0])[-NOS_MAX:])
     dms = dict(sorted(((k, v) for k, v in state.dms.items() if now - v < HELD_SEC), key=lambda kv: kv[1])[-NOS_MAX:])
     return _State(held, nos, dms)
 
@@ -383,13 +384,31 @@ def _read_store() -> _State:
         return _State({}, {})
     try:
         return _decode(_store().load(name))
-    except (OSError, ValueError, keystore.KeyStoreError) as exc:  # Undecodable too: set aside at the next write
+    except Undecodable:
+        return _started_anew(name)
+    except (OSError, ValueError, keystore.KeyStoreError) as exc:
         log.info("foreign requests: the held entries were not read: %s", type(exc).__name__)
-        return _State({}, {})
+        raise Busy("not read") from None  # never as empty: a held text shown, a kept "No" forgotten
+
+
+def _started_anew(name: str) -> _State:
+    """An entry that cannot be decoded, met on a read: set aside and started anew at once (`_loaded`), with the
+    mark that the "No"s kept in it are lost (LOST, `nos_lost`); in this session's own entries where the new one
+    cannot be written. Busy where its lock is not free."""
+    at = int(time.time())
+
+    def mark(s: _State) -> None:
+        s.nos.setdefault(LOST, (at, at))
+    _change(mark, at)
+    try:
+        return _decode(_store().load(name))
+    except (OSError, ValueError, keystore.KeyStoreError):
+        return _State({}, {})  # the mark is in this session's own entries (`_merged`)
 
 
 def load(now: float | None = None) -> _State:
-    """What is held now: the store's entries and this session's own, without what lapsed."""
+    """What is held now: the store's entries and this session's own, without what lapsed. Busy where the store
+    cannot be read: never read as empty."""
     global _memo
     at = time.time() if now is None else now
     if now is None and (fresh := _fresh()) is not None:
@@ -774,7 +793,11 @@ def dm_sent(agent: str, recipient: str, now: float | None = None) -> None:
 def dm_answered(agent: str, sender: str, at: float) -> bool:
     """A DM from `sender` is an answer to the agent's own: its own last DM went to them, within HELD_SEC."""
     sent = load().dms.get(f"{agent} {sender}")
-    return sent is not None and at - sent <= HELD_SEC
+    return sent is not None and -DM_SKEW_SEC <= at - sent <= HELD_SEC  # never a DM from before its own
+
+
+DM_SKEW_SEC = 60  # a DM back this much before the agent's own, by two clocks, still answers it
+LOST = "*"  # the key in `nos` of the mark that the "No"s kept were lost (`nos_lost`); no "<anchor> <home>"
 
 
 def _no_key(anchor: str, home: str) -> str:
@@ -786,6 +809,14 @@ def refuse(anchor: str, home: str, iat: int, now: float | None = None) -> None:
     record in force as it was given, at least 1: 0 would mean "no No" to the judgement (Sender.refused_iat)."""
     at = int(time.time() if now is None else now)
     _change(lambda s: s.nos.__setitem__(_no_key(anchor, home), (at, max(1, int(iat)))), now, strict=True)
+
+
+def nos_lost(now: float | None = None) -> int:
+    """When the "No"s kept were lost (the entry could not be decoded and was started anew, `_started_anew`),
+    epoch s; 0 where none were. Until a record signed after it is in force, nobody is let through on the record's
+    word alone (foreignrequests.Sender.nos_lost): a lost "No" leads to an ask, never to a release."""
+    got = load(now).nos.get(LOST)
+    return got[0] if got else 0
 
 
 def refused_iat(anchor: str, home: str, now: float | None = None) -> int:

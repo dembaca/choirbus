@@ -444,9 +444,9 @@ class Gate:
         for a held post, which this takes (RT-6.63 step 7), also where no entry names that ask."""
         if not asks.is_open(self.me, ask):
             return False
-        if not asks.is_foreign(self.me, ask) and foreignhold.entry_of_ask(self.me, ask) is None:
-            return True
         try:
+            if not asks.is_foreign(self.me, ask) and foreignhold.entry_of_ask(self.me, ask) is None:
+                return True
             await foreignanswer.answer(self, ask, user, emoji)
         except Exception as exc:  # noqa: BLE001 — the server's ask all the same: never the model's
             log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
@@ -674,6 +674,7 @@ class Judging:
     owner: str
     public: bool
     owner_waits: bool = False
+    nos_lost: int = 0  # foreignhold.nos_lost, read once per judgement
     _senders: dict[tuple[str, str, str], tuple[bool, int]] = field(default_factory=dict)
 
     def sender(self, author: _Author, post: Any, outside: str) -> fr.Sender:
@@ -684,7 +685,7 @@ class Judging:
         member, refused = self._senders[key]
         who = author.anchor or ("" if author.source == fr.AGENT else author.who)
         return fr.Sender(author.source, who, member=member, fyi=post.intent == a2a.FYI, refused_iat=refused,
-                         outside=outside)
+                         outside=outside, nos_lost=self.nos_lost)
 
 
 async def in_force() -> Setting:
@@ -693,7 +694,8 @@ async def in_force() -> Setting:
 
 
 def judging(client: Any, me: str, setting: Setting) -> Judging:
-    return Judging(client, me, setting, owner(client)[0], public(client), _owner_waits(client, me, setting))
+    return Judging(client, me, setting, owner(client)[0], public(client), _owner_waits(client, me, setting),
+                   foreignhold.nos_lost())
 
 
 _OWNER_UNREAD: dict[str, float] = {}  # agent -> since when its own attestation is not read, this process
