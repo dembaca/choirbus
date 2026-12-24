@@ -1,5 +1,6 @@
 import type { HomesAnswer, MyAgent } from "../api/types"
 import type { SavedForeign } from "../trust/foreignStore"
+import { NUMBER_AHEAD_SEC } from "./approvalsState"
 import { FOREIGN_LEVELS, normalAnchor, type ForeignLevel } from "../trust/signedobj"
 
 export const FOREIGN_NAMES: Record<ForeignLevel, string> = { nobody: "Nobody", approved: "People I approve", members: "Home members" }
@@ -8,10 +9,22 @@ export const FOREIGN_NAMES: Record<ForeignLevel, string> = { nobody: "Nobody", a
  * force until signed. */
 export const PRESELECTED: ForeignLevel = "approved"
 
+const statedNumbers = (mine: readonly MyAgent[] | null | undefined): number[] =>
+  (mine ?? []).map((a) => a.foreign_requests?.iat ?? 0)
+
+/** The highest number any agent states, 0 for none. */
+export const highestStated = (mine: readonly MyAgent[] | null | undefined): number => Math.max(0, ...statedNumbers(mine))
+
+/** The highest of them that the next number goes above: as for signed approvals, one further ahead of this
+ * browser's clock than `NUMBER_AHEAD_SEC` drives no number. */
+export const statedForeign = (mine: readonly MyAgent[] | null | undefined, now: number): number =>
+  Math.max(0, ...statedNumbers(mine).filter((iat) => iat <= now + NUMBER_AHEAD_SEC))
+
 /** Whether an agent states a record newer than the one this browser signed, or any where this browser signed
- * none. By the record's number (`iat`), never by a clock. */
-export function foreignElsewhere(saved: SavedForeign | null, mine: readonly MyAgent[] | null | undefined): boolean {
-  return (mine ?? []).some((a) => (a.foreign_requests?.iat ?? 0) > (saved?.iat ?? 0))
+ * none. By the record's number (`iat`), never by a clock. `over`: the highest number the person chose to start
+ * over from. */
+export function foreignElsewhere(saved: SavedForeign | null, mine: readonly MyAgent[] | null | undefined, over = 0): boolean {
+  return highestStated(mine) > Math.max(saved?.iat ?? 0, over)
 }
 
 /** A default, the homes with a level of their own, and the approved persons of each home. */
@@ -105,4 +118,26 @@ export function cellOf(
   if (level === null) return { was: "—", look: "", to }
   const look = f.base.own[home] === undefined ? " home-row__value--default" : " home-row__value--own"
   return { was: FOREIGN_NAMES[readLevel(level, open)], look, to }
+}
+
+/** The end the box's top shows: the earlier of the two settings' (null: none). Signed approvals count while
+ * looser than "All", foreign requests unless all they say is "Nobody", which holds past its end. */
+export function earliestEnd(
+  approvals: { default: string; homes: { level: string }[]; until: number } | null,
+  foreign: SavedForeign | null, now: number,
+): number | null {
+  const ends = [endOf(approvals, ENDLESS.approvals, now), endOf(foreign, ENDLESS.foreign, now)]
+    .filter((e): e is number => e !== null)
+  return ends.length > 0 ? Math.min(...ends) : null
+}
+
+/** The levels that hold without an end. */
+const ENDLESS = { approvals: new Set(["all"]), foreign: new Set(["nobody"]) }
+
+/** A record's end while it runs and says anything that ends. */
+function endOf(
+  r: { default: string; homes: { level: string }[]; until: number } | null, endless: ReadonlySet<string>, now: number,
+): number | null {
+  if (r === null || now >= r.until) return null
+  return [r.default, ...r.homes.map((h) => h.level)].some((l) => !endless.has(l)) ? r.until : null
 }

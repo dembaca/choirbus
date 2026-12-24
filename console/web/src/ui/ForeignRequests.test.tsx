@@ -6,10 +6,10 @@ import { mockApi } from "../api/mock"
 import type { HomesAnswer, MyAgent, Operator } from "../api/types"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { foreignRequestLevel, loads, normalAnchor, parse, unb64u, type ForeignRequests } from "../trust/signedobj"
-import { ELSEWHERE_TEXT, ForeignCell, ForeignSelect, GestureDialog, UNKNOWN_EARLIER } from "./ForeignRequests"
+import { DROPPED_TEXT, ELSEWHERE_TEXT, ForeignCell, ForeignSelect, GestureDialog, UNKNOWN_EARLIER } from "./ForeignRequests"
 import {
-  anchorNames, approvedAfter, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
-  settingOfRecord, type ForeignPicks,
+  anchorNames, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
+  settingOfRecord, statedForeign, type ForeignPicks,
 } from "./foreignState"
 import { SignedApprovals } from "./SignedApprovals"
 import { useApprovals } from "./useApprovals"
@@ -149,9 +149,56 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     const box = html(undefined, [agent(NOW + 1)])
     expect(box).toContain(ELSEWHERE_TEXT)
     expect(box).not.toContain('aria-label="Renew"')
+    expect(box).toContain(">Start over<")
     const select = html((f) => <ForeignSelect f={f} home="shop" data={data} pair={null} />, [agent(NOW + 1)])
     expect(select).toContain("disabled")
     expect(select).not.toContain("Take back")
+  })
+
+  it("after Start over signs above the highest number an agent states, and says what is dropped", async () => {
+    storage()
+    saveForeign("ann", saved())
+    const mine = [agent(NOW + 50)]
+    expect(foreignElsewhere(saved(), mine, NOW + 50)).toBe(false)
+    expect(foreignElsewhere(saved(), [agent(NOW + 51)], NOW + 50)).toBe(true)
+    expect(statedForeign([agent(NOW + 50), agent(NOW + 4000)], NOW)).toBe(NOW + 50)
+    const got = await signForeign({
+      api: { ...mockApi(), trustSend: vi.fn(async () => {}) }, anchor: "ann", signerKey: "a2V5", rp: "console.example",
+      now: NOW, targets: { required: ["shop"], other: [] }, last: saved(), stated: NOW + 50,
+      setting: foreignBox(null, picks({ def: "approved" })).draft,
+    })
+    expect(got.saved).toMatchObject({ iat: NOW + 51, homes: [], default: "approved" })
+    const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
+    const dialog = html((f, s) => <GestureDialog f={{ ...f, dropped: true }} s={{ ...s, flow }} data={data} />)
+    expect(dialog).toContain(DROPPED_TEXT)
+  })
+
+  it("offers Renew after the record ended", () => {
+    storage()
+    saveForeign("ann", saved({ until: NOW - 1, exp: NOW - 1 }))
+    expect(html()).toContain('aria-label="Renew"')
+  })
+
+  it("shows the earlier end of the two at the top, none for Nobody alone", () => {
+    const approvals = { default: "most", homes: [], until: NOW + 500 }
+    expect(earliestEnd(approvals, saved(), NOW)).toBe(NOW + 100)
+    expect(earliestEnd({ ...approvals, default: "all" }, saved(), NOW)).toBe(NOW + 100)
+    expect(earliestEnd(approvals, saved({ homes: [] }), NOW)).toBe(NOW + 500)
+    expect(earliestEnd(null, saved({ homes: [] }), NOW)).toBeNull()
+    expect(earliestEnd(approvals, saved(), NOW + 100)).toBe(NOW + 500)
+    storage()
+    saveForeign("ann", saved({ until: NOW + 3 * 86400 }))
+    expect(html()).toContain("ends in 3 days")
+  })
+
+  it("says Home members before a gesture, and a dash where nobody is approved", () => {
+    storage()
+    saveForeign("ann", saved({ default: "members", homes: [{ home: "shop", level: "approved", people: [] }] }))
+    const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
+    const dialog = html((f, s) => <GestureDialog f={f} s={{ ...s, flow }} data={data} />)
+    expect(dialog).toContain(">Home members<")
+    expect(dialog).toContain(">—<")
+    expect(dialog).not.toContain("no one")
   })
 
   it("shows before a gesture who will be approved, home by home, and where this browser knows no record", () => {

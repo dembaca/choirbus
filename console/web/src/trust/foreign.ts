@@ -58,10 +58,8 @@ export async function heldRecord(f: ForeignInfo, me: string, keys: KeysView, now
   } catch { return null }
 }
 
-export interface PreviewLine { home: string; here: boolean; people: { name: string; added: boolean }[] }
-
 /** The names the login service gives for the anchors it names. */
-function namesByAnchor(data: HomesAnswer | null): Map<string, string> {
+export function namesByAnchor(data: HomesAnswer | null): Map<string, string> {
   const listed: [string | undefined, string][] = [
     ...(data?.owned ?? []).flatMap((h) => Object.entries(h.member_anchors ?? {}).map(
       ([sub, anchor]): [string, string] => [anchor, sub])),
@@ -71,18 +69,4 @@ function namesByAnchor(data: HomesAnswer | null): Map<string, string> {
     const name = data?.names[sub]
     return name ? [[normalAnchor(anchor), name] as const] : []
   }))
-}
-
-/** Who is approved once the record is signed, one line a home, the asked home first. A person without a name
- * here stands with their anchor. */
-export function preview(homes: ForeignRequests["homes"], here: string, who: Requester,
-                        data: HomesAnswer | null): PreviewLine[] {
-  const names = namesByAnchor(data).set(who.anchor, who.name)
-  const line = (e: ForeignRequests["homes"][number]): PreviewLine => ({
-    home: e.home, here: e.home === here,
-    people: e.people.map((p) => ({
-      name: names.get(normalAnchor(p)) ?? p, added: e.home === here && normalAnchor(p) === who.anchor })),
-  })
-  return homes.filter((e) => e.people.length > 0).map(line)
-    .sort((a, b) => Number(b.here) - Number(a.here) || a.home.localeCompare(b.home))
 }

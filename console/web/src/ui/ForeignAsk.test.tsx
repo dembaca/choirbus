@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import { mockApi } from "../api/mock"
-import { TrustRefused, type Ask, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
+import { TrustRefused, type AgentCard, type Ask, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { foreignRequestsEnvelope } from "../trust/build"
-import { preview, requester } from "../trust/foreign"
+import { requester } from "../trust/foreign"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { b64u, parse, unb64u, loads, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
 import { Asks } from "./Asks"
-import { deliverRecord, foreignTitle, prepare, signRecord, WHY, type ForeignData, type Plan } from "./ForeignAsk"
+import { deliverRecord, foreignTitle, prepare, preview, signRecord, WHY, type ForeignData, type Plan } from "./ForeignAsk"
 
 const ORIGIN = "https://console.example"
 const NOW = 1_800_000_000
@@ -65,7 +65,7 @@ describe("RT-6.63 who asks is looked up, never read from the ask", () => {
     }
     expect(requester(info(), "mira", homes)).toBeNull()
     expect(requester(info(), "alex", null)).toBeNull()
-    expect(foreignTitle(info(), null, "build-bot")).toBe("A request to build-bot")
+    expect(foreignTitle(info(), null, "build-bot", { text: "mira", shared: false, id: "mira" })).toBe("A request to build-bot")
   })
 })
 
@@ -75,7 +75,7 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     expect(typeof plan).toBe("object")
     if (typeof plan !== "object") return
     expect(plan.lines.map((l) => [l.home, l.people.map((p) => p.name)])).toEqual(
-      [["web-shop", ["mira"]], ["data-lab", ["erin"]]])
+      [["~web-shop", ["mira"]], ["~data-lab", ["erin"]], ["~other", []]])
     expect(plan.lines[0].people[0].added).toBe(true)
   })
   it("signs nothing without a lookup, a record, a key, a verifying record or with a newer number", async () => {
@@ -96,8 +96,25 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     expect(await why(info())).toBe(WHY.newer)
   })
   it("shows a person without a name here by their anchor", () => {
-    const homes = [{ home: "a", level: "approved", people: ["zoe", "mira"] }]
-    expect(preview(homes, "a", { anchor: "mira", name: "Mira" }, null)[0].people.map((p) => p.name)).toEqual(["zoe", "Mira"])
+    const next = { default: "approved", homes: [{ home: "web-shop", level: "approved", people: ["zoe", "mira"] }] }
+    expect(preview(next, "web-shop", { anchor: "mira", name: "Mira" }, homes)[0].people.map((p) => p.name))
+      .toEqual(["zoe", "Mira"])
+  })
+
+  it("shows each home's level, also from a default that names no person", () => {
+    const next = { default: "members", homes: [] }
+    const lines = preview(next, "web-shop", { anchor: "mira", name: "Mira" }, homes)
+    expect(lines).toEqual([
+      { home: "~web-shop", level: "members", people: [] }, { home: "~other", level: "members", people: [] }])
+    const own = { default: "members", homes: [
+      { home: "web-shop", level: "approved", people: ["mira"] }, { home: "other", level: "nobody", people: [] }] }
+    expect(preview(own, "web-shop", { anchor: "mira", name: "Mira" }, homes).at(-1))
+      .toEqual({ home: "Other homes", level: "members", people: [] })
+  })
+
+  it("offers no Yes where the homes were not read, also for an agent", async () => {
+    const agent = info({ from: "agent", who: "review-bot", anchor: "mira", name: "Mira" })
+    expect(await prepare(agent, alex(), { homes: null, keys }, NOW)).toBe(WHY.homes)
   })
 })
 
@@ -170,10 +187,18 @@ describe("RT-6.63 the row", () => {
   it("stands open with the looked-up name, Once and No, and no Yes before the lookups are done", () => {
     const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} operator={me} onThread={() => {}} />)
     expect(html).toContain("review-bot (Mira) asks build-bot")
+    expect(html.indexOf("n1:web-shop:4")).toBeGreaterThan(-1)
+    expect(html.indexOf("n1:web-shop:4")).toBeLessThan(html.indexOf("<details"))
     expect(html).not.toContain("A request from evil")
     expect(html).toContain(">Once<")
     expect(html).toContain(">No<")
     expect(html).not.toContain(">Yes, and here<")
     expect(html).not.toContain('aria-expanded="false"')
+  })
+
+  it("titles a requesting agent with the name the console shows for it", () => {
+    const cards = [{ name: "review-bot", displayName: "Review Bot" } as AgentCard]
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} cards={cards} operator={me} onThread={() => {}} />)
+    expect(html).toContain("Review Bot (Mira) asks build-bot")
   })
 })

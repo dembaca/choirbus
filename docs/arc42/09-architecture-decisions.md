@@ -10129,8 +10129,10 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      console server hand to that person's own agents' rows from 0.132.0; RT-6.52 step 13); where the
      browser or any agent knows a higher `iat` than the card's record, the page signs nothing and offers
      only "Once" and "No". The Manage page in a
-     second browser says that someone signed elsewhere and overwrites nothing without showing that
-     record first.
+     second browser cannot read that record: it says that someone signed elsewhere, shows no level and
+     signs nothing, until the person explicitly chooses "Start over". They then pick anew, the page says
+     before the gesture that the other browser's approvals are dropped, and the new record's `iat` is above
+     the highest one an agent states (as for signed approvals).
    - **The record on the full card** names the approved persons of every home of the record to whoever
      reads the card; that adds no reader, since every agent of the home reads the record from the trust
      carrier already (its filter `<trust>.<home>.*`).
@@ -10138,7 +10140,7 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      older record that is genuinely signed; where neither the browser nor any other agent knows a newer
      `iat`, the person then signs old approvals anew, one removed since among them. **The guard:** before
      the gesture the page briefly shows who will be approved afterwards: in that home, and in the person's
-     other homes, one line a home, since the record replaces all of them. Both hold for the Asks page and
+     other homes, one line a home with its level, since the record replaces all of them. Both hold for the Asks page and
      the Manage page.
    - **Decided by the owner** (2026-12-24, bus ask n1:ai-agent-bus-dev:36778): **signed with a passkey,
      unsigned without one,** each person deciding for themselves. "Without a passkey" means that no key of

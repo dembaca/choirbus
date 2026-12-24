@@ -284,7 +284,8 @@ function foreignRow({ ask, api, cards, me, data, threads, onAnswered, onLoginSta
 }): { title?: string; box?: ReactNode } {
   const info = ask.foreign
   if (!info) return {}
-  const title = foreignTitle(info, foreignWho(info, me, data), askerName(ask, cards).text)
+  const title = foreignTitle(info, foreignWho(info, me, data), askerName(ask, cards).text,
+    askerName({ by: info.who, displayName: "" }, cards))
   if (me === null || !canAnswer(ask) || !mayType(ask, threads, me.memberAnswers)) return { title }
   return { title, box: <ForeignBox key={`${askKey(ask)} ${info.iat}`} api={api} ask={{ ...ask, foreign: info }}
     me={me} data={data} onAnswered={onAnswered} answer={(at) => sendForeign(api, ask, at, onLoginStale)} /> }

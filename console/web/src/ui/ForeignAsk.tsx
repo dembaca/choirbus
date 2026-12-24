@@ -6,13 +6,15 @@ import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type Key
 import { loginHref } from "../api/http"
 import { foreignRequestsEnvelope } from "../trust/build"
 import {
-  heldRecord, preview, requester, type HeldRecord, type PreviewLine, type Requester,
+  heldRecord, namesByAnchor, requester, type HeldRecord, type Requester,
 } from "../trust/foreign"
 import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
-import { LIFE, type ForeignLevel } from "../trust/signedobj"
+import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
 import { approvalHomes, held, sendRecord } from "./approvalsSign"
 import { Markdown } from "./markdown"
+import type { ShownName } from "./agents"
+import { approvedAfter, FOREIGN_NAMES } from "./foreignState"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import type { Outcome } from "./Asks"
@@ -35,16 +37,19 @@ export function useForeignData(api: ConsoleApi, asks: readonly Ask[]): ForeignDa
   return data
 }
 
-/** The row's title: only a name the page looked up, never the ask's. */
-export function foreignTitle(f: ForeignInfo, who: Requester | null, agent: string): string {
+/** The row's title: only a person the page looked up, never the ask's word. A requesting agent stands with the
+ * name the console shows for it (`from`), its person behind. */
+export function foreignTitle(f: ForeignInfo, who: Requester | null, agent: string, from: ShownName): string {
   if (who === null) return `A request to ${agent}`
-  return `${f.from === "agent" ? `${f.who} (${who.name})` : who.name} asks ${agent}`
+  const shown = from.shared ? `${from.text} · ${from.id}` : from.text
+  return `${f.from === "agent" ? `${shown} (${who.name})` : who.name} asks ${agent}`
 }
 
 export const foreignWho = (f: ForeignInfo, me: Operator | null, data: ForeignData | null): Requester | null =>
   requester(f, me?.anchor ?? "", data?.homes ?? null)
 
 export const WHY = {
+  homes: "Homes not read: answer Once or No",
   unconfirmed: "Not confirmed by the bus: answer Once or No",
   none: "Nothing signed yet: answer Once or No",
   passkey: "No passkey: answer Once or No",
@@ -52,6 +57,31 @@ export const WHY = {
   newer: "Signed elsewhere since: answer Once or No",
   full: "The record is full: answer Once or No",
 } as const
+
+export interface PreviewLine { home: string; level: ForeignLevel; people: { name: string; added: boolean }[] }
+
+/** Who is approved once the record is signed, as the Manage page reads it (`approvedAfter`): one line a home of
+ * the person or of the record, the asked home first, and one for the default where no line shows its level. A
+ * person without a name here stands with their anchor. */
+export function preview(next: Pick<ForeignRequests, "default" | "homes">, here: string, who: Requester,
+                        data: HomesAnswer): PreviewLine[] {
+  const names = namesByAnchor(data).set(who.anchor, who.name)
+  const setting = {
+    def: next.default as ForeignLevel,
+    own: Object.fromEntries(next.homes.map((e) => [e.home, e.level as ForeignLevel])),
+    people: Object.fromEntries(next.homes.map((e) => [e.home, e.people])),
+  }
+  const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
+  const lines = approvedAfter(setting, approvalHomes(data), open)
+    .sort((a, b) => Number(b.home === here) - Number(a.home === here) || a.home.localeCompare(b.home))
+    .map((l) => ({
+      home: `~${l.home}`, level: l.level,
+      people: l.level === "nobody" ? [] : l.people.map((p) => ({
+        name: names.get(normalAnchor(p)) ?? p, added: l.home === here && normalAnchor(p) === who.anchor })),
+    }))
+  return lines.some((l) => l.level === setting.def)
+    ? lines : [...lines, { home: "Other homes", level: setting.def, people: [] }]
+}
 
 export interface Plan {
   old: HeldRecord; home: string; person: string; signerKey: string; rp: string; lines: PreviewLine[]
@@ -69,6 +99,7 @@ function passkey(me: Operator, keys: KeysView | null): { key: string; rp: string
 
 /** What "Yes, and here" would sign, or why it signs nothing. */
 export async function prepare(f: ForeignInfo, me: Operator, data: ForeignData, now: number): Promise<Plan | string> {
+  if (data.homes === null) return WHY.homes
   const who = requester(f, me.anchor ?? "", data.homes)
   if (who === null) return WHY.unconfirmed
   if (!f.record || !f.iat) return WHY.none
@@ -81,7 +112,7 @@ export async function prepare(f: ForeignInfo, me: Operator, data: ForeignData, n
   if (next === null) return WHY.full
   return {
     old, home: f.home, person: who.anchor, signerKey: signer.key, rp: signer.rp,
-    lines: preview(next.homes, f.home, who, data.homes),
+    lines: preview(next, f.home, who, data.homes),
   }
 }
 
@@ -199,15 +230,23 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
 
 const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
 
+/** A home's line: the level where the names do not say it, and the persons with a yes. */
+function Line({ line }: { line: PreviewLine }) {
+  const level = line.level === "approved" ? null : FOREIGN_NAMES[line.level]
+  const none = level === null && line.people.length === 0
+  return (
+    <span>{line.home}: {level}{none && (line.home === "Other homes" ? FOREIGN_NAMES.approved : "—")}
+      {line.people.map((p, i) => (
+        <span key={i}>{(i > 0 || level !== null) && ", "}{p.added ? <strong>+{p.name}</strong> : p.name}</span>
+      ))}</span>
+  )
+}
+
 function Preview({ lines }: { lines: PreviewLine[] }) {
   return (
     <div className="asks__approved small">
       <span className="muted">Approved after “Yes, and here”, until {day(Date.now() / 1000 + RENEW_SEC)}:</span>
-      {lines.map((l) => (
-        <span key={l.home}>~{l.home}: {l.people.map((p, i) => (
-          <span key={i}>{i > 0 && ", "}{p.added ? <strong>+{p.name}</strong> : p.name}</span>
-        ))}</span>
-      ))}
+      {lines.map((l) => <Line key={l.home} line={l} />)}
     </div>
   )
 }
@@ -233,16 +272,19 @@ export function ForeignBox(props: ForeignBoxProps) {
   const ready = typeof plan === "object" ? plan : null
   return (
     <div className="asks__foreign" aria-label="Answer the request">
-      {ready ? <Preview lines={ready.lines} /> : <p className="small muted">{plan as string | null}</p>}
+      <div className="asks__foreign-text">
+        {ready ? <Preview lines={ready.lines} /> : <p className="small muted">{plan as string | null}</p>}
+        <p className="small muted">Request <code>{ask.foreign.post}</code></p>
+        <Status note={state.note} />
+        {context && <details className="small"><summary>Ask</summary>
+          <Markdown className="asks__text" text={context} /></details>}
+      </div>
       <div className="asks__foreign-buttons">
         {ready && <button type="button" className="asks__foreign-yes" disabled={off} onKeyDown={noRepeat}
           onClick={() => { state.sign(ready) }}>Yes, and here</button>}
         <button type="button" disabled={off} onKeyDown={noRepeat} onClick={() => { state.plain(1) }}>Once</button>
         <button type="button" disabled={off} onKeyDown={noRepeat} onClick={() => { state.plain(2) }}>No</button>
       </div>
-      <Status note={state.note} />
-      {context && <details className="small"><summary>Ask</summary>
-        <Markdown className="asks__text" text={context} /></details>}
     </div>
   )
 }

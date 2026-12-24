@@ -222,8 +222,9 @@
 .ask__signed dd { margin: 0; overflow-wrap: anywhere; }
 
 /* a foreign request's box (ADR-045), open on its row */
-.asks__foreign { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 14px; background: var(--accent-soft); overflow-wrap: anywhere; }
+.asks__foreign { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px 12px; background: var(--accent-soft); overflow-wrap: anywhere; }
 .asks__foreign p { margin: 0; }
+.asks__foreign-text { display: flex; flex: 1 1 360px; flex-direction: column; gap: 4px; min-width: 0; }
 .asks__approved { display: flex; flex-direction: column; gap: 2px; }
 .asks__foreign-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .asks__foreign-buttons button { min-height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
