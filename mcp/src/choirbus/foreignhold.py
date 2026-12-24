@@ -74,12 +74,12 @@ class Held:
     iat: int = 0
     answer: str = ""
     # What release, the asks and the timers keep (RT-6.63 steps 5 to 7); an older entry reads each as its default.
-    digest: str = ""         # the post's text as it was held (`digest`): one changed since is not released
+    digest: str = ""         # the post as it was held or asked about last (`as_read`): one changed since is not released
+    edit_at: int = 0         # ... and its edit time then, ms
     post_at: int = 0         # the post's create_at, ms: where the home's consumer starts after a restart
     fyi: bool = False        # the post's kind was an fyi one, for judging it again after a restart
     wants_ask: bool = False  # the server asks about it once a slot is free (`reserve_ask`)
     pending: bool = False    # answered "Once" or "Yes, and here", not handed to the agent yet
-    reasked: bool = False    # asked anew once after a restart (RT-6.63 step 7)
     by: str = ""             # the process that asked (this_process): only an earlier process's ask is asked anew
     told: bool = False       # the requester got the system reply that the agent asked its person
     later: bool = False      # not judged yet (the carrier or a follow not settled): judged again
@@ -101,6 +101,11 @@ class Held:
         """The server's ask for it is open (or its slot reserved, RESERVED): asked, not answered, not lapsed, its
         post still readable."""
         return bool(self.ask) and not self.answer and not self.gone and not self.lapsed(now)
+
+    @property
+    def reserved_here(self) -> bool:
+        """This process holds the slot of its ask, which is not out yet (`reserve_ask`)."""
+        return self.ask == RESERVED and self.by == _process
 
     def person(self) -> str:
         return self.anchor or self.who
@@ -141,9 +146,10 @@ class Held:
         return self.told or self.ask not in ("", RESERVED)
 
     def reaskable(self, now: float) -> bool:
-        """Its ask is open, an earlier process sent it (`by`, never this one's), and it was not asked anew after a
-        restart yet."""
-        return self.asking(now) and not self.reasked and self.by != _process
+        """Its ask is open, an earlier process sent it (`by`), and this one never asked about it: only the process
+        that asked knows the text on the card, so an answer to it counts there alone (RT-6.63 step 7). Of two
+        processes alive at once each takes an ask over at most once, never back."""
+        return self.asking(now) and self.by != _process and self.key not in _asked_here
 
     def waits_as(self, later: bool) -> bool:
         """Still held unanswered (`later` False) or not judged yet (`later` True), its post readable."""
@@ -175,6 +181,7 @@ class _State:
 _lock = threading.Lock()
 _local = _State({}, {})  # what this session holds where the store cannot be used
 _process = secrets.token_hex(8)  # this process, as an ask's `by` names it
+_asked_here: set[str] = set()  # the entries this process asked about (`reserve_ask`)
 _handed: set[str] = set()  # the released posts this process handed to its agent (`take`), not collected yet maybe
 _settled: set[str] = set()  # the entries marked `out` whose post this process put in its agent's queue (`queued`)
 _unwritten: dict[str, tuple[str, int]] = {}  # post -> (its ask, the record's number) sent, not written (`not_written`)
@@ -199,6 +206,7 @@ def reset() -> None:
         _local.held.clear()
         _local.nos.clear()
         _local.dms.clear()
+        _asked_here.clear()
         _handed.clear()
         _settled.clear()
         _unwritten.clear()
@@ -291,7 +299,7 @@ def _time_of(raw: Any) -> int | None:
 
 # The fields release, the asks and the timers keep: written only where they differ from their default, so an entry
 # that needs none takes no more room than before (BYTES_MAX).
-_SPARSE = ("digest", "post_at", "fyi", "wants_ask", "pending", "reasked", "told", "later", "gone", "by", "out")
+_SPARSE = ("digest", "edit_at", "post_at", "fyi", "wants_ask", "pending", "told", "later", "gone", "by", "out")
 
 
 def _entry_json(h: Held) -> dict[str, Any]:
@@ -625,10 +633,19 @@ def entry_of_ask(agent: str, ask: str) -> Held | None:
     return next((got for h in held_for(agent).values() if (got := _as_asked(h)).ask == ask), None)
 
 
-def asked(entry: str, ask: str, iat: int) -> None:
-    """The server's ask for the held post went out."""
-    _change(lambda s: _set(s, entry, ask=ask, iat=iat, wants_ask=False, by=_process), strict=True)
+def asked(entry: str, ask: str, iat: int) -> bool:
+    """The server's ask for the held post went out; False where the slot is no longer this process's (another
+    process took it over meanwhile, or the entry is gone): the caller closes its ask."""
+    got: list[bool] = []
+
+    def sent(s: _State) -> None:
+        h = s.held.get(entry)
+        if h is not None and h.reserved_here:
+            s.held[entry] = replace(h, ask=ask, iat=iat, wants_ask=False)
+        got.append(entry in s.held and s.held[entry].ask == ask)  # an answer may have written it already
+    _change(sent, strict=True)
     _unwritten.pop(entry, None)
+    return got[-1]
 
 
 def not_written(entry: str, ask: str, iat: int) -> None:
@@ -645,15 +662,15 @@ def unwritten(entry: str) -> tuple[str, int] | None:
 def _as_asked(h: Held) -> Held:
     """`h` with the ask this process sent and could not write yet (`not_written`), else as it is."""
     late = _unwritten.get(h.key)
-    if late is None or h.ask != RESERVED:
+    if late is None or not h.reserved_here:
         return h
-    return replace(h, ask=late[0], iat=late[1], wants_ask=False, by=_process)
+    return replace(h, ask=late[0], iat=late[1], wants_ask=False)
 
 
-def reserve_ask(entry: str, now: float | None = None) -> bool:
+def reserve_ask(entry: str, now: float | None = None, *, read: Mapping[str, Any] | None = None) -> bool:
     """Take the slot of the server's ask for `post` under the entry's lock, before the ask goes out (ADR-045
     point 4: one per person, home and agent, at most ASKS_MAX open): True when it got one; else it waits
-    (`wants_ask`) for a free slot."""
+    (`wants_ask`) for a free slot. `read`: the post as the ask shows it (`as_read`), kept with the slot."""
     got: list[bool] = []
 
     at = time.time() if now is None else now
@@ -664,10 +681,14 @@ def reserve_ask(entry: str, now: float | None = None) -> bool:
             got.append(False)
             return
         free = _slot_free(s, h, at)
-        s.held[entry] = replace(h, ask=RESERVED if free else "", wants_ask=True, by=_process if free else h.by)
+        s.held[entry] = replace(h, ask=RESERVED if free else "", wants_ask=True, by=_process if free else h.by,
+                               **((read or {}) if free else {}))
         got.append(free)
     _change(take, now, strict=True)
-    return bool(got and got[-1]) and entry in load(now).held  # _fit may have dropped it at once: no ask
+    taken = bool(got and got[-1]) and entry in load(now).held  # _fit may have dropped it at once: no ask
+    if taken:
+        _asked_here.add(entry)
+    return taken
 
 
 def _slot_free(s: _State, h: Held, at: float) -> bool:
@@ -677,10 +698,10 @@ def _slot_free(s: _State, h: Held, at: float) -> bool:
 
 
 def unreserve(entry: str) -> None:
-    """The ask for `post` did not go out: its slot is free again, and it waits for the next try. Busy when it was
-    not written."""
+    """The ask for `post` did not go out: its slot, while this process still holds it, is free again, and it waits
+    for the next try. Busy when it was not written."""
     def free(s: _State) -> None:
-        if (h := s.held.get(entry)) is not None and h.ask == RESERVED:
+        if (h := s.held.get(entry)) is not None and h.reserved_here:
             s.held[entry] = replace(h, ask="", wants_ask=True)
     _change(free, strict=True)
 
@@ -768,14 +789,20 @@ def digest(post: Post) -> str:
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:24]
 
 
+def as_read(post: Post) -> dict[str, Any]:
+    """What an entry keeps of the post as it is read now, for `changed`."""
+    return {"digest": digest(post), "edit_at": int(post.edit_at or 0)}
+
+
 def changed(h: Held, post: Post) -> bool:
-    """The post is no longer the one held: its digest differs, or a person's post was edited after the hold (an
-    edit past TEXT_MAX changes no digest). An entry without a digest (an older one) compares nothing."""
+    """The post is no longer the one held or asked about last: its digest differs, or a person's post was edited
+    since (an edit past TEXT_MAX changes no digest), by the chat's own times alone, never against the host's clock.
+    An entry without a digest (an older one) compares nothing."""
     if not h.digest:
         return False
     if digest(post) != h.digest:
         return True
-    return not _by_agent(post) and (post.edit_at or 0) > h.at * 1000
+    return not _by_agent(post) and (post.edit_at or 0) > h.edit_at
 
 
 def _by_agent(post: Post) -> bool:

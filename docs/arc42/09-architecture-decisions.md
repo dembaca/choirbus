@@ -10151,8 +10151,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    agents of the home read the post as today.
    - **A stored entry:** per held post its id, the requester's anchor, the agent and the ask, in the
      host's login store, which all sessions of the owner on the host share; every read path above checks
-     it. A restart keeps it. A new process judges each held entry again by the record in force and asks
-     anew, once, where its ask is still open (the coordinator's decision of 2026-12-24); an answer given while
+     it. A restart keeps it. A new process judges each held entry again by the record in force and,
+     where its ask is still open, closes that ask and asks anew, each new process once, since only the process that
+     asked knows the text on the card (the coordinator's decisions of 2026-12-24); an answer given while
      no session of the agent runs has no effect (RT-6.63 step 7); an entry with no answer lapses after 24 hours.
    - **Tasks first.** `followed` (RT-6.54) and `mandated` (RT-6.26) are judged today at delivery, the gate
      at arrival; the order flips: a post is judged for both before the gate. A follow not yet settled
@@ -10167,8 +10168,16 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    decision of 2026-12-24, which replaces "as today" for that case). A requesting agent whose owner cannot be
    read while a record applies is held with no ask and judged again until it can be read, at most 24 hours,
    then its entry lapses: one of the owner's own agents is delayed, never let through as a stranger. It names who asks and links to the post, **with no text of the requester**, since an ask lands
-   in every agent's digest and, for a DM, in the home. The requester gets one system reply in its thread
+   in every agent's digest and, for a DM, in the home. The link's text is always "the request", never the start of
+   the post; a DM gets no link. The requester gets one system reply in its thread
    (`props.<prefix>system`, RT-6.16 step 9): the agent asked its person.
+   - **The console shows the request's text,** since a post's id tells the owner nothing: the host puts it, at most
+     4,000 characters, and the number of attachments into the mark on the ask's full card, never for a direct
+     message. That card is read only by console logins of people who see the home, by no agent, and needs no new
+     right; it is gone from the stream after 24 hours. The card's hash covers the text, so what is approved is what
+     the page showed. The post in Mattermost, the ask record and every file of the host stay without it: the state
+     directory is readable for the agent's own shell, so the text lives only in the memory of the process that asked
+     (RT-6.63 step 6), and after a restart the ask goes out anew.
    - **Apart from the agent's own asks:** it does not count in the `ask_human` queue (`asks.QUEUE_MAX`).
      At most three such asks open per agent; a further request is held back, its ask waits for a free slot.
    - **One ask per person, home and agent.** Only one post per person is held for an ask; their later

@@ -1300,7 +1300,10 @@ def card_cut(a: OpenAsk) -> bool:
     """Whether the record's bounds cut the ask's wording (RT-6.11 step 8): a title, context,
     recommendation, decision, where or answer longer than its bound once normalised the same
     way (spaces collapsed, ends trimmed: that changes no word), or answers the record cannot
-    carry at all. A console showing such an ask showed less than the chat."""
+    carry at all. A console showing such an ask showed less than the chat. The ask for a held foreign request is
+    always one: its mark, with the request's text, stands only in the full card (RT-6.63 step 6)."""
+    if foreignmark.shown_context(a.context, a.scope) != a.context:
+        return True
     texts = ((a.title, ASK_TITLE_MAX, card_text), (a.context, ASK_CONTEXT_MAX, card_block),
              (a.recommendation, ASK_RECOMMENDATION_MAX, card_block),
              (a.decision, ASK_DECISION_MAX, card_block), (a.where, ASK_WHERE_MAX, card_text),

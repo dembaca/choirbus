@@ -18,7 +18,7 @@ from test_foreigngate_rejudge import _judging
 from test_foreigngate_release import Port, _gate, _held, _person_post
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import asks, foreignanswer, foreigngate, foreignhold, foreignpost
+from choirbus import asks, foreignanswer, foreigngate, foreignhold, foreignpost, foreignsweep
 
 
 @pytest.fixture(autouse=True)
@@ -142,3 +142,43 @@ def test_an_answered_post_edited_since_is_asked_anew_once_the_store_writes(
     _answer_then_lock(monkeypatch, lock)
     asyncio.run(_then_free(lock, g.for_model(held.ask, OWNER_ID, "two")))
     assert len(gatehost.asked) == n + 1
+
+
+def _reserved() -> tuple[Port, Any, foreignhold.Held]:
+    """A held post whose ask this process is about to send: its slot taken."""
+    client = Port()
+    original, _ = _held(client)
+    entry = foreignhold.key(AGENT, original.id)
+    foreignhold.update(entry, ask="", wants_ask=True)
+    assert foreignhold.reserve_ask(entry)
+    return client, _gate(client), foreignhold.held_for(AGENT)[original.id]
+
+
+def test_a_made_up_write_of_an_ask_whose_slot_another_process_took_closes_that_ask(gatehost: SimpleNamespace) -> None:
+    """Both rules of `write_asked` at once: the write did not land, and meanwhile another process asked about the
+    post: its ask stays on the entry, this process's is closed, once, and no answer to it counts."""
+    client, g, held = _reserved()
+    foreignhold.not_written(held.key, "n1:x:mine", 7)
+    assert foreignhold.entry_of_ask(AGENT, "n1:x:mine") is not None                # counted as asked meanwhile
+    foreignhold.update(held.key, ask=foreignhold.RESERVED, by="other")             # the other takes the slot ...
+    assert foreignhold.entry_of_ask(AGENT, "n1:x:mine") is None
+    foreignhold.update(held.key, ask="n1:x:theirs")                                # ... and its ask is out
+    asyncio.run(foreignsweep.write_asked(g, held, "n1:x:mine", 7))
+    kept = foreignhold.held_for(AGENT)[held.post]
+    assert (kept.ask, kept.by) == ("n1:x:theirs", "other") and foreignhold.unwritten(held.key) is None
+    assert client.marked == [("n1:x:mine", "white_check_mark")]
+
+
+def test_a_made_up_write_after_the_owners_answer_closes_nothing(gatehost: SimpleNamespace) -> None:
+    client, g, held = _reserved()
+    foreignhold.not_written(held.key, "n1:x:mine", 7)
+    assert foreignhold.answer_once(held.key, "n1:x:mine", foreignhold.ONCE) is not None
+    assert asyncio.run(foreignsweep.write_asked(g, held, "n1:x:mine", 7))
+    assert foreignhold.held_for(AGENT)[held.post].answer == foreignhold.ONCE and not client.marked
+
+
+def test_a_slot_another_process_took_is_not_freed_here(gatehost: SimpleNamespace) -> None:
+    _client, _g, held = _reserved()
+    foreignhold.update(held.key, by="other")
+    foreignhold.unreserve(held.key)
+    assert foreignhold.held_for(AGENT)[held.post].ask == foreignhold.RESERVED

@@ -9,6 +9,7 @@ edited. After each walk, once everything settled:
 - at no point is more than one ask open per person, home and agent, and per process at most one ask goes out per
   entry (a new process may close the earlier one's ask and ask once anew; an edited post is asked about anew);
 - no entry is left with its ask's slot reserved (RESERVED), before the last restart nor after it;
+- an ask still open at the end is one the process that runs sent (RT-6.63 step 7);
 - no owner's answer is lost while its process runs: an answered ask keeps its answer, unless the post was edited
   after it (one still waiting for the store's lock when the process ends is asked anew).
 
@@ -292,6 +293,8 @@ class Walk:
                    for pid, p in self.client.memory.items() if self._approved_owed(pid, p)]
                 + [f"the owner's answer to {ask} for {pid} is lost" for pid, ask in self.answered.items()
                    if self._lost(pid, ask, kept.get(pid))]
+                + [f"the ask {h.ask} for {pid} is an ended process's" for pid, h in kept.items()
+                   if h.asking(time.time()) and h.by != foreignhold.this_process()]
                 + [f"{pid} left with its ask's slot reserved" for pid, h in kept.items()
                    if h.ask == foreignhold.RESERVED])
 

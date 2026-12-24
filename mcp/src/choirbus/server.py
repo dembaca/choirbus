@@ -3731,10 +3731,12 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                     context: str, recommendation: str, decision: str, where: str,
                     blocking: bool, answers: list[str], root_id: str,
                     human: str = "", forwarded: bool = False, kind: str = "",
-                    typed: askclass.Typed | None = None, approval: str = "") -> dict[str, Any]:
+                    typed: askclass.Typed | None = None, approval: str = "",
+                    request: str = "") -> dict[str, Any]:
     """Post and record an ask to `to` (RT-6.11 step 1); with human, a
     question to the 👑 `to` that falls back to that human (RT-6.25 step 3).
-    approval: its approval class (approvalclass.classify), "" for Host (RT-6.11 step 12)."""
+    approval: its approval class (approvalclass.classify), "" for Host (RT-6.11 step 12).
+    request: the held post a host's ask is about, for the bridge's link (RT-6.63 step 6)."""
     waived = await waiver.at_post(client, to, typed, approval)
     # The question is the card's title, so it stands in the card; the text
     # keeps the mention, which notifies (RT-6.11 step 1).
@@ -3767,7 +3769,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
         # RT-6.11: the alternatives as data too, so a reader need not parse the
         # Answer line (a text that is itself "yes" or holds a " · " broke that)
         props["ask_answers"] = list(answers)
-    props |= _signed_only(typed, waived)
+    props |= _signed_only(typed, waived) | _about(request)
     stats.record("post", chars=len(text), w=a2a.ASK)
     # RT-6.31 step 5: the debug card after the ask's own, about the thread it came from.
     shown = await _with_debug(client, me.id, props, channel_id="", root_id="", thread=root_id,
@@ -3821,12 +3823,13 @@ async def _post_foreign_ask(client: ChatPort, ask: foreigngate.Ask) -> str:
     agent's attested owner (`ask.to`): a question of class approach whose card carries the mark (scope
     foreign_request/1, object the held post). Posted directly, never queued: it counts in no ask_human queue
     (asks.open_to leaves it out). The post's id stands as code, so the bridge never links it with the start of
-    its text (ADR-045 point 4)."""
+    its text (ADR-045 point 4), but with the words "the request" where `ask.link` names it (`ask_request`)."""
     me = await identity.self_me(client)
     typed = askclass.Typed("approach", "", ask.held.post, foreignmark.MARK_SCOPE)
     out = await _post_ask(client, me, to=ask.to, head=ask.need, need=ask.need, context=ask.context,
                           recommendation="", decision="", where=f"post `{ask.held.post}`", blocking=False,
-                          answers=list(foreignmark.ANSWERS), root_id="", kind=askroute.QUESTION, typed=typed)
+                          answers=list(foreignmark.ANSWERS), root_id="", kind=askroute.QUESTION, typed=typed,
+                          request=ask.link)
     return str(out["ask"])
 
 
@@ -3991,6 +3994,12 @@ def _signed_only(typed: askclass.Typed | None, waived: waiver.Waiver | None) -> 
     if waived:
         return {}
     return {"ask_signed": True} if typed and typed.cls in ("effect", "host") and trust.pinned() else {}
+
+
+def _about(request: str) -> dict[str, str]:
+    """RT-6.63 step 6: `ask_request`, the held post a host's ask is about, for the bridge's link; nothing for any
+    other ask."""
+    return {"ask_request": request} if request else {}
 
 
 def _typed_dict(typed: askclass.Typed | None) -> dict[str, str]:
