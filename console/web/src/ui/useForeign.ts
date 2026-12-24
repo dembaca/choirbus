@@ -122,7 +122,9 @@ function sendMissing(at: Acting): void {
 /** What this browser signed against what the agents state: nothing of it where a newer record exists, and no
  * "Renew" or "Send again" before the agents' list was read, which alone tells that. `dropped`: such a record
  * exists and the person started over, so what they pick replaces it. */
-function shownFrom(last: SavedForeign | null, picks: ForeignPicks, mine: ForeignIn["mine"], now: number, over: number) {
+function shownFrom(
+  last: SavedForeign | null, picks: ForeignPicks, { mine, over }: { mine: ForeignIn["mine"]; over: number }, now: number,
+) {
   const elsewhere = foreignElsewhere(last, mine)
   const newer = foreignElsewhere(last, mine, over)
   const saved = elsewhere ? null : last
@@ -148,7 +150,7 @@ export function useForeign(input: ForeignIn) {
   const signing = useRun(setSaved)
   const [over, setOver] = useState(0)
   const now = Math.floor((input.now ?? Date.now()) / 1000)
-  const view = shownFrom(saved, picks, input.mine, now, over)
+  const view = shownFrom(saved, picks, { mine: input.mine, over }, now)
   const pick = (next: (was: ForeignPicks) => ForeignPicks): void => { setPicks(next); signing.setNote(null) }
 
   const at: Acting = { input, anchor, signing, setSaved, over }

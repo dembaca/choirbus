@@ -126,12 +126,18 @@ export function earliestEnd(
   approvals: { default: string; homes: { level: string }[]; until: number } | null,
   foreign: SavedForeign | null, now: number,
 ): number | null {
-  const ends = [endOf(approvals, "all", now), endOf(foreign, "nobody", now)].filter((e): e is number => e !== null)
+  const ends = [endOf(approvals, ENDLESS.approvals, now), endOf(foreign, ENDLESS.foreign, now)]
+    .filter((e): e is number => e !== null)
   return ends.length > 0 ? Math.min(...ends) : null
 }
 
-/** A record's end while it runs and says anything but `lasting`. */
-function endOf(r: { default: string; homes: { level: string }[]; until: number } | null, lasting: string, now: number): number | null {
+/** The levels that hold without an end. */
+const ENDLESS = { approvals: new Set(["all"]), foreign: new Set(["nobody"]) }
+
+/** A record's end while it runs and says anything that ends. */
+function endOf(
+  r: { default: string; homes: { level: string }[]; until: number } | null, endless: ReadonlySet<string>, now: number,
+): number | null {
   if (r === null || now >= r.until) return null
-  return [r.default, ...r.homes.map((h) => h.level)].some((l) => l !== lasting) ? r.until : null
+  return [r.default, ...r.homes.map((h) => h.level)].some((l) => !endless.has(l)) ? r.until : null
 }
