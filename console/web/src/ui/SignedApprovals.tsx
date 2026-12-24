@@ -99,6 +99,17 @@ function Setting({ a }: { a: Approvals }) {
   )
 }
 
+/** The homes that lack a record, with "Send again"; nothing where none does. */
+function Missing({ what, homes, busy, again }: { what: string; homes: string[]; busy: boolean; again: () => void }) {
+  if (homes.length === 0) return null
+  return (
+    <div className="approvals-missing" role="status">
+      <span>{what}: {homes.join(", ")}</span>
+      <button type="button" disabled={busy} onClick={again}>Send again</button>
+    </div>
+  )
+}
+
 function NoteLine({ note }: { note: Note | null }) {
   if (note === null) return null
   return <p className="homes-note homes-card__note" role="status">{note.text}{note.login && <> <a href={note.login}>Sign in again</a></>}</p>
@@ -118,18 +129,8 @@ export function SignedApprovals({ a, f, s, api, me, cards, data, inRow = false }
       <Head a={a} s={s} inRow={inRow} />
       {a.anchor !== "" && <Setting a={a} />}
       {a.anchor !== "" && <ForeignDefault f={f} />}
-      {a.missing.length > 0 && (
-        <div className="approvals-missing" role="status">
-          <span>Not updated: {a.missing.join(", ")}</span>
-          <button type="button" disabled={a.busy} onClick={a.again}>Send again</button>
-        </div>
-      )}
-      {f.missing.length > 0 && (
-        <div className="approvals-missing" role="status">
-          <span>{FOREIGN_LABEL}, not updated: {f.missing.join(", ")}</span>
-          <button type="button" disabled={f.busy} onClick={f.again}>Send again</button>
-        </div>
-      )}
+      <Missing what="Not updated" homes={a.missing} busy={a.busy} again={a.again} />
+      <Missing what={`${FOREIGN_LABEL}, not updated`} homes={f.missing} busy={f.busy} again={f.again} />
       <NoteLine note={a.note} />
       <NoteLine note={f.note} />
       <div className="homes-card__body">

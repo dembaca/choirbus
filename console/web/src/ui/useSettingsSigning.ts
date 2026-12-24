@@ -21,6 +21,10 @@ export function pairOf(a: Approvals, f: Foreign, open: readonly (string | null)[
   return open.find((h): h is string => h !== null && (a.pairAt(h) === h || foreign.includes(h))) ?? null
 }
 
+/** What the approvals' own gesture signs: a pick that turns signing off was asked about already. */
+const approvalsWanted = (a: Approvals, wanted: Flow["wanted"]): "renew" | "off" | "picked" =>
+  wanted === "picked" && a.asks ? "off" : wanted
+
 /** One "Sign", "Discard" and "Renew" over the two records (ADR-045 point 2, "two records, two gestures"). Signed
  * approvals alone go their own way, as before. With foreign requests among them the page asks before each
  * gesture and shows who will be approved; a gesture that fails leaves the ones before it signed. */
@@ -39,8 +43,7 @@ export function useSettingsSigning(a: Approvals, f: Foreign) {
     const step = flow.steps[flow.at]
     // another tab signed meanwhile: show who is approved now before asking again
     if (step === "foreign" && (loadForeign(f.anchor)?.iat ?? 0) !== flow.seen) { open(flow.wanted, flow.steps.slice(flow.at)); return }
-    const off = flow.wanted === "picked" && a.asks
-    const done = step === "foreign" ? f.sign(flow.wanted) : a.go(flow.wanted === "renew" ? "renew" : off ? "off" : "picked")
+    const done = step === "foreign" ? f.sign(flow.wanted) : a.go(approvalsWanted(a, flow.wanted))
     void done.then((signed) => { if (signed) next(flow); else setFlow(null) })
   }
   const pending = a.pending || f.pending

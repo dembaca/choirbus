@@ -3,11 +3,11 @@ import type { ForeignLevel } from "../trust/signedobj"
 import { approvalHomes } from "./approvalsSign"
 import { SignPair, type Pair } from "./ApprovalsHome"
 import {
-  anchorNames, approvedAfter, foreignInForce, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel,
+  anchorNames, approvedAfter, foreignInForce, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
 } from "./foreignState"
 import { CrossIcon } from "./icons"
 import type { Foreign } from "./useForeign"
-import type { SettingsSigning } from "./useSettingsSigning"
+import type { Flow, SettingsSigning } from "./useSettingsSigning"
 
 const COLUMN = "Foreign requests"
 export const FOREIGN_LABEL = "Accept foreign requests from"
@@ -96,30 +96,40 @@ export function ForeignDefault({ f }: { f: Foreign }) {
   )
 }
 
+/** Who is approved once `setting` is signed, one line per home. */
+function After({ setting, data }: { setting: ForeignSetting; data: HomesAnswer }) {
+  const name = anchorNames(data)
+  const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
+  return (
+    <ul className="foreign-after">
+      {approvedAfter(setting, approvalHomes(data), open).map((h) => (
+        <li key={h.home}>
+          <span className="foreign-after__home">{h.home}</span>
+          <span>{h.level === "nobody" ? FOREIGN_NAMES.nobody : h.people.map(name).join(", ") || "no one"}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Which record a gesture signs, and which of how many it is. */
+function stepText({ steps, at }: Flow): string {
+  const what = steps[at] === "foreign" ? "Foreign requests" : "Signed approvals"
+  return steps.length > 1 ? `${what} · ${at + 1} of ${steps.length}` : what
+}
+
 /** Before a gesture: who will be approved after it, home by home. */
 export function GestureDialog({ f, s, data }: { f: Foreign; s: SettingsSigning; data: HomesAnswer }) {
   const flow = s.flow
   if (flow === null) return null
-  const name = anchorNames(data)
-  const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
-  const setting = flow.wanted === "renew" ? f.base : f.draft
-  const count = flow.steps.length > 1 ? `${flow.at + 1} of ${flow.steps.length}` : null
-  const what = flow.steps[flow.at] === "foreign" ? "Foreign requests" : "Signed approvals"
   return (
     <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); s.cancel() } }}>
       <section className="approvals-ask" role="alertdialog" aria-modal="true" aria-labelledby="foreign-ask">
         <h3 id="foreign-ask">Approved after signing</h3>
-        <ul className="foreign-after">
-          {approvedAfter(setting, approvalHomes(data), open).map((h) => (
-            <li key={h.home}>
-              <span className="foreign-after__home">{h.home}</span>
-              <span>{h.level === "nobody" ? FOREIGN_NAMES.nobody : h.people.map(name).join(", ") || "no one"}</span>
-            </li>
-          ))}
-        </ul>
+        <After setting={flow.wanted === "renew" ? f.base : f.draft} data={data} />
         {f.saved === null && <p className="approvals-ends">{UNKNOWN_EARLIER}</p>}
         <div className="approvals-buttons">
-          <span className="homes-note">{what}{count ? ` · ${count}` : ""}</span>
+          <span className="homes-note">{stepText(flow)}</span>
           <button type="button" autoFocus onClick={s.cancel}>Cancel</button>
           <button type="button" className="homes-primary" disabled={s.busy} onClick={s.gesture}>Sign</button>
         </div>

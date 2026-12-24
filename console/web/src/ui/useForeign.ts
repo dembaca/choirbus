@@ -44,6 +44,9 @@ export async function signForeign(i: {
 
 const targets = ({ data, mine }: ForeignIn): Targets => targetsOf(data === null ? [] : approvalHomes(data), mine ?? null)
 
+/** The passkey to sign with now, or why none can: an old login first. */
+const signerOr = ({ me, view }: ForeignIn): { key: string; rp: string } | Note => oldLogin(me) ?? signerNow(me, view)
+
 function useSaved(anchor: string): [SavedForeign | null, (s: SavedForeign | null) => void] {
   const [saved, setSaved] = useState<SavedForeign | null>(() => loadForeign(anchor))
   useEffect(() => {
@@ -92,12 +95,9 @@ export function useForeign(input: ForeignIn) {
   /** Signs `draft`, or with "renew" what was signed last. Read from storage at the click. */
   const sign = (wanted: "picked" | "renew"): Promise<boolean> => {
     const last = loadForeign(anchor)
-    const no = (note: Note | null): Promise<boolean> => { signing.setNote(note); return Promise.resolve(false) }
-    if (signing.busy || foreignElsewhere(last, input.mine)) { setSaved(last); return no(null) }
-    const stale = oldLogin(input.me)
-    if (stale !== null) return no(stale)
-    const signer = signerNow(input.me, input.view)
-    if (!("key" in signer)) return no(signer)
+    if (signing.busy || foreignElsewhere(last, input.mine)) { setSaved(last); return Promise.resolve(false) }
+    const signer = signerOr(input)
+    if (!("key" in signer)) { signing.setNote(signer); return Promise.resolve(false) }
     const setting = foreignBox(last, wanted === "renew" ? NO_FOREIGN_PICKS : picks).draft
     const job = signForeign({
       api: input.api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), targets: targets(input), setting, last,
