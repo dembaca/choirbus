@@ -138,8 +138,11 @@ From 0.125.0 your host reads your passkeys from the login service's key list rec
 ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)):
 you register a key once on the console's "Your Passkeys" page, and nothing runs at the host. Who
 wants the set fixed copies the page's `cbpin1-…` line into `CB_OWNER_PIN` (or a file named by
-`CB_OWNER_PIN_FILE`): then only keys in both count. `bus_info.trust.keys` shows what counts and
-warns when the newest record is over two days old. The memory is the file
+`CB_OWNER_PIN_FILE`): then only keys in both count. Under corral on Linux use `CB_OWNER_PIN`, not
+the file: the sandbox can swap a folder above a read-only one for a view of its own that then counts. Set
+it where the agent cannot write it ([checked values](#checked-values); Claude Code: managed
+settings, which corral 0.26.0 does not by itself show the sandbox). `bus_info.trust.keys` shows
+what counts and warns when the newest record is over two days old. The memory is the file
 `owner_keys_<hash>` in the host's login store, one per installation (its login's issuer and
 client, from 0.131.0; before, the one file `owner_keys` served every installation): delete
 this installation's file to start anew after the console's origin changed on purpose

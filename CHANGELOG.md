@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+### Changed
+
+- **Under corral a pin file the agent's process could make writable counts nothing ([RT-6.55 step 8](docs/arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record), #1533).** The file and its folder were checked by their mode bits alone, so a process that owned them could write its own pin, set 0400 and 0500, and pass. Now the server also tries to set each one's mode (on macOS its flags too) to what it is; a success, or any failure but "not permitted" and "read-only file system", counts nothing, and `bus_info` says why. A file granted read-only counts as before. Folders further up are not checked: on Linux use `CB_OWNER_PIN` ([the owner's keys](docs/join.md#the-owners-keys-from-the-key-list-record)).
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
