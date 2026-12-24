@@ -38,7 +38,7 @@ from choirbus import approvallevel, ids, signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, early, keys, prompts, remarks, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
+from . import (answers, askcards, auth, early, keys, prompts, remark_send, remarks, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
                served, stats_view, telemetry, trustsend, verdicts)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -648,10 +648,19 @@ class Console:
             return self._answer_refused("unavailable", 503)
         return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
 
-    def _remark_request(self, raw: bytes) -> remarks.Request | httpd.Response:
-        """The browser's remark request, or its refusal: 413 over its bound, 400 off the rules."""
+    def _remark_request(self, headers: dict[str, str]
+                        ) -> "tuple[auth.Operator, remarks.Request] | httpd.Response":
+        """(who posts, the request) of a remark POST, or the refusal of the login or the shape:
+        413 over its bound, 400 off the rules."""
+        if not self._same_origin(headers):
+            return self._answer_refused("cross_site", 403)
+        operator = self._answerer(headers)
+        if isinstance(operator, httpd.Response):
+            return operator
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._answer_refused("media_type", 415)
         try:
-            return remarks.decode_request(raw)
+            return operator, remarks.decode_request(headers.get(":body", "").encode("latin-1"))
         except answers.TooBig:
             return self._answer_refused("body", 413)
         except answers.BadRequest as exc:
@@ -663,33 +672,33 @@ class Console:
         text on an agent's open ask, published under that person's own NATS credential on
         `<bus>.remark.<home>.<anchor>`. The checks of `_answer`, in its order, without what only an
         answer has (24 h, the card, the choice); its own bounds (remarks.Bounds). 200 `sent` only
-        once the stream acknowledged the publish, else 503. It approves nothing. One INFO line
-        names home, ask, the text's length and anchor, never the text."""
-        if not self._same_origin(headers):
-            return self._answer_refused("cross_site", 403)
-        operator = self._answerer(headers)
-        if isinstance(operator, httpd.Response):
-            return operator
-        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
-            return self._answer_refused("media_type", 415)
-        req = self._remark_request(headers.get(":body", "").encode("latin-1"))
-        if isinstance(req, httpd.Response):
-            return req
+        once the stream acknowledged the publish, else 503. It approves nothing."""
+        got = self._remark_request(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        operator, req = got
         who = operator.sub or operator.username
         repeated = await self._repeated(who, req, self.remark_bounds)
         if repeated is not None:
             return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
         view = self._view(self._session_token(headers))
-        target = await self._with_right(view, lambda: view.remark_check(req), lambda _a: req.home,
+        target = await self._with_right(view, lambda: remarks.check(view.fleet, view.anchor(), req),
+                                        lambda _a: req.home,
                                         lambda: self._repeated(who, req, self.remark_bounds))
         if isinstance(target, httpd.Response):
             return target
         slot = self.remark_bounds.take(who, req)
         if slot is None:
             return self._answer_refused("rate", 429)
+        return await self._send_remark(view, who, req, slot,
+                                       answers.display_name(operator.display, operator.username))
+
+    async def _send_remark(self, view: View, who: str, req: remarks.Request,
+                           slot: "asyncio.Future[answers.Result]", name: str) -> httpd.Response:
+        """The publish of a checked remark and what came of it. One INFO line names home, ask, the
+        text's length and the anchor, never the text."""
         try:
-            sent = await view.send_remark(req, answers.display_name(operator.display,
-                                                                     operator.username))
+            sent = await remark_send.send(view, req, name)
         except BaseException:
             self.remark_bounds.forget(who, req)
             slot.cancel()

@@ -2394,7 +2394,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 
     **A remark (0.134.0, #770, [ADR-031](09-architecture-decisions.md#adr-031-the-consoles-free-text-answer-to-a-question-ask-and-a-remark-in-an-asks-thread) point 7).**
     The card's field "Write to the agent" posts `{"ask":"n1:<home>:<n>","text":…}`, at most
-    10 KiB, to `POST /v1/asks/remark` (`remarks.py`, `PersonReader.remark`). The checks are the
+    10 KiB, to `POST /v1/asks/remark` (`remarks.py`, `remark_send.py`). The checks are the
     answer's, in its order, without those that bound an approval (24 h, the card's wording and
     hash, the choice): the page's own fetch, an operator's session, the body's form (the text,
     cleaned of control, zero-width and direction characters, 1 to 3000 bytes), an open ask the

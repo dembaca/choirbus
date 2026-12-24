@@ -19,10 +19,14 @@ import json
 import time
 from collections import deque
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from choirbus import foreignmark, ids, login_notice, natsbus
 
 from . import answers
+
+if TYPE_CHECKING:
+    from .fleet import Fleet
 
 PATH = "/v1/asks/remark"
 REQUEST_MAX = 10 * 1024       # bytes of the browser's body
@@ -62,6 +66,15 @@ def decode_request(raw: bytes) -> Request:
     """Strict: a JSON object of exactly ``ask`` and ``text``, at most REQUEST_MAX bytes, the ask an
     ask over NATS, the text 1 to natsbus.REMARK_TEXT_MAX bytes of UTF-8 once cleaned and not of white
     space alone. BadRequest names the rule, never the body."""
+    doc = _object(raw)
+    ask = doc["ask"]
+    m = ids.NATS_POST.fullmatch(ask) if isinstance(ask, str) else None
+    if m is None:
+        raise answers.BadRequest("ask: an ask over NATS, n1:<home>:<n>")
+    return Request(ask=ask, home=m["channel"], seq=int(m["seq"]), text=_text(doc["text"]))
+
+
+def _object(raw: bytes) -> dict[str, Any]:
     if len(raw) > REQUEST_MAX:
         raise answers.TooBig("the remark's body is larger than its bound")
     try:
@@ -70,16 +83,16 @@ def decode_request(raw: bytes) -> Request:
         raise answers.BadRequest("the body is no JSON object") from None
     if not isinstance(doc, dict) or set(doc) != _KEYS:
         raise answers.BadRequest("the body takes exactly ask and text")
-    ask, text = doc["ask"], doc["text"]
-    m = ids.NATS_POST.fullmatch(ask) if isinstance(ask, str) else None
-    if m is None:
-        raise answers.BadRequest("ask: an ask over NATS, n1:<home>:<n>")
-    if not isinstance(text, str):
+    return doc
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str):
         raise answers.BadRequest("text: a string")
-    text = clean(text)
+    text = clean(value)
     if not text.strip() or len(text.encode("utf-8")) > natsbus.REMARK_TEXT_MAX:
         raise answers.BadRequest("text: empty, or over 3000 bytes")
-    return Request(ask=ask, home=m["channel"], seq=int(m["seq"]), text=text)
+    return text
 
 
 def body(req: Request, name: str) -> bytes:
@@ -100,6 +113,26 @@ def host_ask(ask: natsbus.OpenAsk) -> bool:
     """An ask the agent's server posted itself, which takes no remark (RT-6.11 step 13): for a held
     foreign request (ADR-045), or a login approval."""
     return ask.scope == foreignmark.MARK_SCOPE or ask.title == login_notice.ASK_TITLE
+
+
+def check(fleet: Fleet, anchor: str | None, req: Request) -> tuple[str, str | None]:
+    """Whether the person with `anchor` may write `req` now (RT-6.43 step 14, ADR-031 point 7):
+    ("ok", the asking agent), or an answer's refusals that hold for a text too: `unknown` (also an
+    ask the agent's server posted itself), `ambiguous`, `agent_gone`, `agent_release`. No age,
+    card or choice: a remark approves nothing."""
+    target = fleet.answer_target(anchor, req.ask)
+    if target is None:
+        return "unknown", None
+    agent, ask = target
+    if fleet.holders(req.ask) != [agent]:
+        return "ambiguous", None
+    if host_ask(fleet.full_card(agent, ask) or ask):
+        return "unknown", None
+    if fleet.state_of(agent) == "offline":
+        return "agent_gone", None
+    if not release_remarks(fleet.release_of(agent)):
+        return "agent_release", None
+    return "ok", agent
 
 
 class Bounds(answers.Bounds):

@@ -19,7 +19,7 @@ import test_nats_live as live
 import test_answers
 from test_answers import B_ASK, GO_ASK, abc_ask, fleet_of, go_ask, view_of
 
-from console_server import answers, auth, remarks
+from console_server import answers, auth, remark_send, remarks
 
 console = test_answers.console
 PATH = "/v1/asks/remark"
@@ -42,17 +42,17 @@ def view_with(monkeypatch: Any, console: Any, **fleet: Any) -> tuple[Any, list[t
     """A view over `fleet_of(**fleet)` whose reader takes remarks: (view, what went out, outcomes
     to give, "sent" once they are used up)."""
     f, _feed = fleet_of(**{"release": "v0.134.0", **fleet})
-    view, reader = view_of(f)
+    view, _reader = view_of(f)
     sent: list[tuple[remarks.Request, str]] = []
     outcomes: list[str] = []
 
-    async def take(req: remarks.Request, name: str) -> str:
+    async def take(_view: Any, req: remarks.Request, name: str) -> str:
         out = outcomes.pop(0) if outcomes else "sent"
         if out == "sent":
             sent.append((req, name))
         return out
 
-    reader.remark = take  # type: ignore[attr-defined]
+    monkeypatch.setattr(remark_send, "send", take)
     monkeypatch.setattr(console, "_view", lambda token: view)
     return view, sent, outcomes
 
@@ -151,10 +151,10 @@ async def test_thirty_an_hour() -> None:
     assert bounds.take("s", decoded(ask="n1:dev:99"), now=remarks.HOUR_SEC + 1) is not None
 
 
-@pytest.mark.parametrize("outcome,status,state", [("unavailable", 503, "unavailable"),
-                                                  ("refused", 403, "no_right")])
-async def test_nothing_acknowledged_is_never_sent(console: Any, monkeypatch: Any, outcome: str,
-                                                  status: int, state: str) -> None:
+@pytest.mark.parametrize("case", [("unavailable", 503, "unavailable"), ("refused", 403, "no_right")])
+async def test_nothing_acknowledged_is_never_sent(console: Any, monkeypatch: Any,
+                                                  case: tuple[str, int, str]) -> None:
+    outcome, status, state = case
     monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
     _view, sent, out = view_with(monkeypatch, console)
     out.append(outcome)
@@ -183,9 +183,7 @@ def remark_right(monkeypatch: Any) -> None:
 async def test_sent_is_the_streams_ack(remark_right: None, rig: Any, monkeypatch: Any) -> None:
     """The remark reaches `bus.remark.<home>.<anchor>` and is `sent` once the stream holds it;
     a home without the right is `refused`; with no stream to acknowledge it, `unavailable`."""
-    from console_server import nats_read
-
-    monkeypatch.setattr(nats_read, "ACK_WAIT_SEC", 1.0)
+    monkeypatch.setattr(remark_send, "ACK_WAIT_SEC", 1.0)
     admin, r = rig["admin"], rig["good"]
     await live.make_consumers(admin, r)
     await live.publish_record(admin, r)
@@ -202,14 +200,14 @@ async def test_sent_is_the_streams_ack(remark_right: None, rig: Any, monkeypatch
                                 timeout=5.0)
     assert not json.loads(reply.data).get("error"), reply.data
 
-    assert await r.remark(decoded("APPROVE"), "Dion") == "sent"
+    assert await remark_send.send(r.view, decoded("APPROVE"), "Dion") == "sent"
     stored = await admin.request("$JS.API.STREAM.MSG.GET.BUS", b'{"last_by_subj":"bus.>"}',
                                  timeout=5.0)
     message = json.loads(stored.data)["message"]
     assert message["subject"] == "bus.remark.dev.dion"
-    assert await r.remark(decoded(ask="n1:ops:7"), "Dion") == "refused"
+    assert await remark_send.send(r.view, decoded(ask="n1:ops:7"), "Dion") == "refused"
     await admin.request("$JS.API.STREAM.DELETE.BUS", b"", timeout=5.0)
-    assert await r.remark(decoded("again"), "Dion") == "unavailable"
+    assert await remark_send.send(r.view, decoded("again"), "Dion") == "unavailable"
     await asyncio.sleep(0.1)
     assert got == ["bus.remark.dev.dion"] * 2     # nothing ever on bus.ans
 
