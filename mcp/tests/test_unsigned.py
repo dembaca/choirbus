@@ -19,7 +19,7 @@ from test_ownerkeys import MEM
 from test_pinning import OWN_PHONE, _chat_approvals_obj
 from unsigned_world import ALICE, AT, BOB, DAY, HOME, NOW, OWN
 
-from choirbus import (approvallevel, everpinned, follow, lease, natsbus, ownerkeys, permission, pinning, signedobj, trust,
+from choirbus import (approvallevel, everpinned, follow, lease, natsbus, ownerkeys, permission, pinning, server, signedobj, trust,
                       unsigned, unsignedfollow)
 from choirbus.signedobj import SignedObjectError
 
@@ -318,7 +318,7 @@ def test_a_held_lock_never_blocks_the_event_loop(host: Path, monkeypatch: pytest
             "tasks": lambda: follow.task_marks(_Client([task]), [task], AT + 400),  # type: ignore[arg-type]
             "follow info": lambda: follow.info(_Client([]), AT),  # type: ignore[arg-type]
             "presence": follow.before_presence, "setting": lambda: w.foreignrecord.current(AT),
-            "stated": lambda: w.foreignrecord.stated(AT), "requests info": lambda: w.foreignrecord.info(AT)}
+            "stated": lambda: w.foreignrecord.stated(AT), "bus_info's trust": server._trust_line, "requests info": lambda: w.foreignrecord.info(AT)}
 
     async def longest(way: Any) -> tuple[float, float]:
         gaps, last, begun = [0.0], time.perf_counter(), time.perf_counter()
