@@ -80,14 +80,7 @@ func benchStore(b *testing.B, n int) (*Store, time.Time) {
 		b.Fatal(err)
 	}
 	for h := range 12 {
-		ch := Channel{Name: "home" + strconv.Itoa(h), Owner: "sub-x", Members: []string{"sub-x"}}
-		switch {
-		case h == 0:
-			ch.Owner = "sub-ann"
-		case h <= 3:
-			ch.Members = append(ch.Members, "sub-ann")
-		}
-		if _, err := s.PutChannel(c, ch, 0); err != nil {
+		if _, err := s.PutChannel(c, benchHome(h), 0); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -97,6 +90,18 @@ func benchStore(b *testing.B, n int) (*Store, time.Time) {
 		}
 	}
 	return s, now
+}
+
+// benchHome is benchStore's h-th home: ann owns the first and is a member of the next three.
+func benchHome(h int) Channel {
+	ch := Channel{Name: "home" + strconv.Itoa(h), Owner: "sub-x", Members: []string{"sub-x"}}
+	switch {
+	case h == 0:
+		ch.Owner = "sub-ann"
+	case h <= 3:
+		ch.Members = append(ch.Members, "sub-ann")
+	}
+	return ch
 }
 
 // benchRecord is the i-th trust record of benchStore's mix.
