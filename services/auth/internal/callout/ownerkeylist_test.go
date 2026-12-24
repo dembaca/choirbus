@@ -131,8 +131,11 @@ func TestANeverEndsWithinTheCredentialsLifeAfterTheFirstKey(t *testing.T) {
 		return false, nil
 	}})
 	_, att := login()
-	if att.OwnerKeyList != KeyListNever || who.Sub != "sub-alice" || who.Anchor != att.Owner.Anchor {
-		t.Fatalf("asked for %+v: %+v", who, att)
+	if who.Sub != "sub-alice" || who.Anchor != att.Owner.Anchor {
+		t.Fatalf("asked for %+v, attested %+v", who, att.Owner)
+	}
+	if att.OwnerKeyList != KeyListNever {
+		t.Fatalf("attestation %+v", att)
 	}
 	if end := asked.Add(Lifetime).Unix(); att.Exp > end || att.Exp-att.Iat != int64(Lifetime.Seconds()) {
 		t.Errorf("read at %d, the record holds from %d to %d, after %d", asked.Unix(), att.Iat, att.Exp, end)
