@@ -188,6 +188,21 @@ async def test_an_answer_under_the_post_waits_for_the_posts_name(host: Host, how
     assert host.claude == ([told] if told else [])
 
 
+async def test_an_answer_under_a_known_post_waits_for_no_other_prompt() -> None:
+    """The people's other messages come behind it, so a second prompt whose request is out holds up nothing."""
+    relay = permission.Relay()
+    first, second = relay.add("abcde", "Bash"), relay.add("fghij", "Bash")
+    first.post_id = POST
+    await asyncio.wait_for(relay.settled(POST), 0.5)
+    waiting = asyncio.create_task(relay.settled("q" * 26))
+    await asyncio.sleep(0.01)
+    first.asked.set()
+    await asyncio.sleep(0.01)
+    assert not waiting.done()
+    second.asked.set()
+    await asyncio.wait_for(waiting, 0.5)
+
+
 async def test_the_line_that_closes_a_prompt_the_bridge_has_not_made_yet_goes_out_again(host: Host) -> None:
     """The turn ends while the request is out: "no open prompt" at first, and once more after the answer."""
     await _answer_in_between(host, "before", host.turn_ends)

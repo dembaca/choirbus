@@ -5351,8 +5351,9 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> Non
     port = compose.nats_port_of(_get_client())
     if port is None:
         return
-    if message.kind == "reaction" or message.mm_root is not None:
-        await _relay.settled()  # it hangs on a post: the bridge's word which prompt that is may be on its way
+    under = message.mm if message.kind == "reaction" else message.mm_root
+    if under is not None:
+        await _relay.settled(under)  # the bridge's word which prompt that post is may be on its way
     verdict = _verdict_of(message)
     if verdict is None:
         return

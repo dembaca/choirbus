@@ -725,9 +725,12 @@ class Relay:
         """Claude Code asks under this id anew: an answer to the prompt before it must not reach this one."""
         self.pending.pop(request_id, None)
 
-    async def settled(self) -> None:
-        """Waits until no request for a prompt is out, so that the prompts' posts are known."""
+    async def settled(self, post_id: str) -> None:
+        """Waits until a prompt of this post is known or no request for one is out. The people's other
+        messages wait meanwhile, so not at all for a post that is known already."""
         for pending in list(self.pending.values()):
+            if self.for_post(post_id) is not None:
+                return
             await pending.asked.wait()
 
     def take_all(self) -> dict[str, Pending]:
