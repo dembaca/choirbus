@@ -527,7 +527,9 @@ def take(post: str, digest_now: str) -> Held | None:
 
     def claim(s: _State) -> None:
         h = s.held.get(post)
-        if not out and h is not None and _takeable_here(h, digest_now):
+        if out or h is None:
+            return
+        if _takeable_here(h, digest_now):
             _handed.add(post)
             out.append(h)
     try:
