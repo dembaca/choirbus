@@ -2969,7 +2969,7 @@ async def _row23_variable(s: _Signed, a: _ClaudeCode) -> None:
     check(s.row, not kept, f"{what}: its value is in no file the server wrote", kept)
 
 
-SECRET_VAR = "CB_SMOKE_SECRET"
+SECRET_VAR = "SMOKE_SECRET"
 
 
 async def _row23_agent(row: str, browser: Any, home: str) -> None:
