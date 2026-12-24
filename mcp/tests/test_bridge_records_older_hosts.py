@@ -170,8 +170,10 @@ PROVEN = {
         # (RT-6.63 step 4): decode_attestation reads the optional `home_public` (absent: public), which this walk
         # reaches; an older reader ignores the key: the tags pass again; #1495 (review of #1521): keystore's
         # HostFile.set_aside and the inverted read paths, the foreign gate's release and the mark's Mattermost ids,
-        # which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "a3c0f57179f7bca4ad6da4bbce311dc5dfca930a736495aea59d82b7063ebf44",
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again; #1521's smoke run
+        # and reviews: a2a.visible, the hand-over's process marks and the setting in doubt (foreignhold,
+        # foreignrecord), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "38499add99cae9be700957d90440a285353a7140902bb4b439170fe0824b5ddd",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
