@@ -8,7 +8,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
-// #1547, RISK-55: an operator's remark hangs on the answer right's homes, so it lasts as long: an
+// #1547, RISK-56: an operator's remark hangs on the answer right's homes, so it lasts as long: an
 // hour past the trusting agent's expiry the credential still allows <bus>.remark.<home>.<anchor>,
 // a day past it (AnswerGrace) no longer.
 func TestAnOperatorsRemarkLastsTheAnswerGrace(t *testing.T) {

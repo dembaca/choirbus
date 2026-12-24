@@ -64,7 +64,7 @@ type AgentTrust struct {
 
 // AnswerGrace is how long past its expiry a record still takes the answers to the agent's asks in
 // its home (Store.AnswerHomes, RT-6.43, #1547): as long as ASKCARDS keeps a card. An operator's
-// remark (<bus>.remark.<home>.<anchor>, #770) hangs on the same homes and lasts as long (RISK-55);
+// remark (<bus>.remark.<home>.<anchor>, #770) hangs on the same homes and lasts as long (RISK-56);
 // nothing else opens longer, and the prune keeps the record until then.
 const AnswerGrace = 24 * time.Hour
 

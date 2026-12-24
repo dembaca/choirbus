@@ -401,6 +401,20 @@ type PersonRecord struct {
 	// RT-6.43 step 2, #628): its Exp when it carries one, else 0. The console
 	// refuses an answer from then on without publishing it.
 	AnswerUntil int64 `json:"answer_until"`
+	// AnswerGrace is how long after an agent's credential ended this person may still answer
+	// that agent's asks (seconds, #1547, RISK-56): directory.AnswerGrace when the credential
+	// carries an answer right in at least one home, else 0. A console before 0.133.0 refuses a
+	// record with this field, so the login service rolls it out after the console.
+	AnswerGrace int64 `json:"answer_grace"`
+}
+
+// answerGraceOf is the record's AnswerGrace: the grace with an answer right (answerUntil set,
+// which answerRight gives only with a home), else 0.
+func answerGraceOf(answerUntil int64) int64 {
+	if answerUntil == 0 {
+		return 0
+	}
+	return int64(directory.AnswerGrace / time.Second)
 }
 
 // personConsumers makes the login's consumers and, when this login did not make or check its
@@ -716,7 +730,8 @@ func (s *Service) writePersonRecords(ctx context.Context, id token.Identity, per
 	if at == nil {
 		return nil
 	}
-	body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: exp, AnswerUntil: answerUntil})
+	body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: exp, AnswerUntil: answerUntil,
+		AnswerGrace: answerGraceOf(answerUntil)})
 	if err := at.Publish(ctx, consumers.PersonRecordSubject(s.cfg.Subjects.Presence, login), body); err != nil {
 		return fmt.Errorf("the login's record: %w", err)
 	}
