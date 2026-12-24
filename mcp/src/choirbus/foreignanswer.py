@@ -13,7 +13,7 @@ from . import foreignrequests as fr
 from .foreignask import owner, requester
 from .foreignhold import Held
 from .foreignmark import Mark, anchor
-from .foreignpost import off_loop
+from .foreignpost import off_loop, once_note
 from .foreignrecord import Setting
 
 if TYPE_CHECKING:
@@ -31,6 +31,7 @@ class Answer:
     held: Held
     got: str
     in_force: Setting
+    as_once: bool = False  # "Yes, and here" counted as "Once" (from Mattermost): the owner is told so (once_note)
 
 
 def answerable(held: Held) -> bool:
@@ -40,20 +41,14 @@ def answerable(held: Held) -> bool:
 
 
 async def from_owner(client: ChatPort, user: str) -> bool:
-    """The answerer is the attested owner: a person's id over NATS (`hu:<anchor>`, the console's too) by its
-    anchor, any other account by its username."""
-    mine, name = owner(client)
-    if not mine:
+    """The answerer is the attested owner, by its anchor: a person's id over NATS (`hu:<anchor>`, the bridge's
+    subject for a person, a Mattermost reaction and the console's too). Never by a name: an id that is no person's
+    (an agent's NATS id, a relayed bot's stated name) is named by itself, so a name like the owner's proves
+    nothing."""
+    mine, _name = owner(client)
+    if not mine or not user.startswith(PERSON):
         return False
-    if user.startswith(PERSON):
-        return anchor(user[len(PERSON):]) == mine
-    if not name:
-        return False  # without the owner's name only the anchor counts: "" never matches
-    try:
-        return (await client.usernames({user})).get(user, "").lower() == name.lower()
-    except Exception as exc:  # noqa: BLE001 — unsure: no answer
-        log.info("foreign requests: the answerer was not read: %s", type(exc).__name__)
-        return False
+    return anchor(user[len(PERSON):]) == mine
 
 
 async def apply(g: Any, a: Answer, tries: int = ANSWER_TRIES) -> None:
@@ -71,6 +66,8 @@ async def apply(g: Any, a: Answer, tries: int = ANSWER_TRIES) -> None:
     if claimed is None:
         return
     asks.resolve(held.agent, held.ask)
+    if a.as_once:
+        await once_note(g.client, held)  # the record is the console's to write, never the host's
     if got in foreignhold.RELEASED:
         await g.release(claimed)
     await g.ask_waiting()  # a slot is free
@@ -91,5 +88,5 @@ async def answer(g: Any, ask: str, user: str, emoji: str) -> bool:
     got = fr.answered(index, Mark(held.source, requester(held), held.home, held.post, held.iat), in_force,
                       held.anchor)
     if got:
-        await apply(g, Answer(held, got, in_force))
+        await apply(g, Answer(held, got, in_force, as_once=index == 0 and got == foreignhold.ONCE))
     return True

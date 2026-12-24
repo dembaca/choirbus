@@ -4044,13 +4044,21 @@ async def _resolve_note(client: ChatPort, uid: str, post_id: str, note: str) -> 
     return ""
 
 
+def _held_ask(uid: str, post_id: str) -> bool:
+    """`post_id` is the server's ask for a held foreign request; a store that cannot be read counts as one."""
+    try:
+        return foreignhold.entry_of_ask(uid, post_id) is not None
+    except foreignhold.Busy:
+        return True
+
+
 def _not_resolvable(uid: str, post_id: str) -> str:
     """Why `resolve_ask` closes nothing ("" when it may): the server's own ask for a held foreign request, which
     only the person's answer closes (RT-6.63 step 6); or (#651) an ask from before this home went over NATS, not
     open in this session's own asks (another agent's, or its own long closed or expired), whose Mattermost post is
     in no channel this session marks over NATS: the bridge would drop the ✅ silently, so say so, rather than an
     answer that looks done (RT-6.11, RT-6.19)."""
-    if asks.is_foreign(uid, post_id) or foreignhold.entry_of_ask(uid, post_id) is not None:
+    if asks.is_foreign(uid, post_id) or _held_ask(uid, post_id):
         return "that is the server's ask for a held foreign request: only your human's answer closes it (RT-6.63)"
     if not asks.is_open(uid, post_id) and lease.nats_visibility() and not NATS_POST.fullmatch(post_id):
         return ("an ask from before this home went over NATS (a Mattermost id) cannot be marked from here; the "

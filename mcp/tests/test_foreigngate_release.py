@@ -217,7 +217,7 @@ def test_two_answers_at_once_release_once() -> None:
     asks.add(AGENT, held.ask, "dembaca", kind="question")
 
     async def both() -> None:
-        await asyncio.gather(g.for_model(held.ask, "mm-dembaca", "two"), g.for_model(held.ask, "mm-dembaca", "one"))
+        await asyncio.gather(g.for_model(held.ask, OWNER_ID, "two"), g.for_model(held.ask, OWNER_ID, "one"))
 
     asyncio.run(both())
     assert len(g.inbox.queued) == 1
@@ -287,6 +287,34 @@ def test_a_reaction_to_the_server_s_ask_never_reaches_the_model_even_without_an_
     assert asyncio.run(_gate(Port()).for_model(ask, OWNER_ID, "two")) is False
     asks.add(AGENT, f"n1:{HOME}:851", "dembaca", kind="question")         # the agent's own ask: as always
     assert asyncio.run(_gate(Port()).for_model(f"n1:{HOME}:851", OWNER_ID, "two")) is True
+
+
+def test_an_answer_to_the_agent_s_own_ask_while_the_store_is_busy_reaches_the_model_once_it_is_not(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The store cannot tell whether an ask is the server's (Busy): the reaction is taken anew in RETRY_SEC, and once
+    the store reads it goes on to the model, never lost ("go" and the agent waits on)."""
+    ask = f"n1:{HOME}:852"
+    asks.add(AGENT, ask, "dembaca", kind="question")
+    real, busy = foreignhold.entry_of_ask, [True]
+
+    def entry(*a: Any) -> Any:
+        if busy[0]:
+            raise foreignhold.Busy("not read")
+        return real(*a)
+    monkeypatch.setattr(foreignhold, "entry_of_ask", entry)
+    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.01)
+    got: list[bool] = []
+
+    async def run() -> None:
+        g = _gate(Port())
+
+        async def again() -> None:
+            got.append(await g.for_model(ask, OWNER_ID, "two", again))
+        await again()
+        busy[0] = False
+        await asyncio.sleep(0.1)
+    asyncio.run(run())
+    assert got == [False, True]
 
 
 # --- a released post wakes the listener (item 14) --------------------------------------------------------------

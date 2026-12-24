@@ -159,6 +159,66 @@ def test_a_verified_nobody_holds_also_past_the_wait_for_the_carrier(monkeypatch:
     assert _now().level == "nobody"                          # never "as today" while the Nobody verifies
 
 
+def test_a_verified_nobody_holds_while_the_login_store_cannot_be_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The record's entry in the login store locked, not writable or unknown (`_remember` in doubt) in a process
+    that never judged the Nobody before: it holds at once and past WAIT_SEC, never "as today" (ADR-045 point 1)."""
+    def unusable(*_a: Any) -> Any:
+        raise approvallevel._Doubt("another process holds the lock of the entry in the login store")
+    monkeypatch.setattr(foreignrecord, "_remember", unusable)
+    _offer(_record("nobody"))
+    assert foreignrecord._last is None  # this process never judged a record yet
+    clock = [0.0]
+    monkeypatch.setattr(foreignrecord.time, "monotonic", lambda: clock[0])
+    assert _now().level == "nobody"
+    clock[0] = foreignrecord.WAIT_SEC + 1
+    assert _now().level == "nobody"
+
+
+def test_a_nobody_of_the_future_does_not_count_also_while_the_login_store_cannot_be_used(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Nobody whose `iat` lies past this host's clock (beyond SKEW_SEC) counts for nothing; with the login store
+    in doubt too, in a process that judged nothing yet, it never holds by the doubt's way either."""
+    def unusable(*_a: Any) -> Any:
+        raise approvallevel._Doubt("another process holds the lock of the entry in the login store")
+    future = foreignrecord.signedobj.SKEW_SEC + 3600
+    _offer(_record("nobody", at=future))
+    assert _now().level != "nobody"
+    assert "future" in _now().why
+    monkeypatch.setattr(foreignrecord, "_remember", unusable)
+    clock = [0.0]
+    monkeypatch.setattr(foreignrecord.time, "monotonic", lambda: clock[0])
+    clock[0] = foreignrecord.WAIT_SEC + 1
+    assert _now().level != "nobody"
+
+
+def test_a_record_of_the_future_hides_no_nobody_from_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record whose `iat` lies past this host's clock says "as today" by itself; a verified Nobody before it
+    still holds, also while the login store cannot be used."""
+    _offer(_record("nobody", at=5))
+    _offer(_record("approved", at=foreignrecord.signedobj.SKEW_SEC + 3600))
+    assert _now().level == "nobody"
+
+    def unusable(*_a: Any) -> Any:
+        raise approvallevel._Doubt("another process holds the lock of the entry in the login store")
+    monkeypatch.setattr(foreignrecord, "_remember", unusable)
+    assert _now().level == "nobody"
+
+
+def test_beside_a_record_of_the_future_an_older_one_only_narrows() -> None:
+    """An older "approved" beside it releases nothing (today's rule, as for the future record alone); two older
+    records of one second of which only one says Nobody are no Nobody, as without the future one."""
+    future = foreignrecord.signedobj.SKEW_SEC + 3600
+    _offer(_record("approved", at=5))
+    _offer(_record("approved", at=future))
+    got = _now()
+    assert got.level != "approved" and "future" in got.why
+    _offer(_record("nobody", at=7))
+    _offer(_record("approved", people=("bob",), at=7))
+    assert _now().level != "nobody"
+    _offer(_record("nobody", at=9))
+    assert _now().level == "nobody"
+
+
 def test_a_read_carrier_starts_the_next_wait_anew_also_while_nobody_holds(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [0.0]
     monkeypatch.setattr(foreignrecord.time, "monotonic", lambda: clock[0])

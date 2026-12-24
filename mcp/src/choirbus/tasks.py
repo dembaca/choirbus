@@ -106,6 +106,17 @@ def mentions(message: str) -> list[str]:
     return out
 
 
+def person_mentions(message: str) -> list[str]:
+    """The names a post @-mentions that are no agent's (`mentions` has those), each once, lower case: a
+    person's username as the chat writes it. ADR-045 point 6 reads by them whom a root addressed."""
+    out: list[str] = []
+    for m in _MENTION.findall(a2a.visible(message or "")):
+        name = m.rstrip(".").lower()
+        if name not in out and not is_agent_name(name):
+            out.append(name)
+    return out
+
+
 def since_ms(now: float | None = None) -> int:
     return int(((now or time.time()) - WINDOW_DAYS * 86400) * 1000)
 

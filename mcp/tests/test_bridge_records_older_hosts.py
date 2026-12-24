@@ -176,12 +176,15 @@ PROVEN = {
         # the mark carries the held post's text (foreignmark, #1495), which this walk reaches; no reader of a
         # bridge record changed: the tags pass again;
         # CodeScene's read of #1521: the gate's calls out and the owner's answer moved to foreignpost and
-        # foreignanswer, no reader's behaviour: the tags pass again;
+        # foreignanswer, no reader's behaviour: the tags pass again; the reads of #1521 by 57wv (the store
+        # that cannot be read, the lost "No"s, the owner's anchor alone, the Manage note), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again; the read of bc277002a (the lost-No
+        # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again;
         # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
         # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again;
         # #1494 (0.133.0): decode_attestation reads the optional `owner_key_list` (absent or unknown: says nothing)
         # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "f0a40b2a7f80bbfcc91d018ef4e3c6114e32fd71526dfd0f2a936f879229aab7",
+        "37755cda2920fb3e0ee1fb7651e12c087e4bb6290e9bc37cbfb8cf79ccdc6f2c",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

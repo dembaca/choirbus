@@ -178,13 +178,16 @@ def _signed(c: pinning.Checked, state: trust.State, now: int) -> bool:
     return True
 
 
-def _newest(state: trust.State, now: int) -> list[pinning.Checked]:
-    """The kept records with the highest `iat` the owner signed, by the pins now; more than one only for one second."""
+def _newest(state: trust.State, now: int, upto: int | None = None) -> list[pinning.Checked]:
+    """The kept records with the highest `iat` the owner signed, by the pins now; more than one only for one second.
+    With `upto`, of those whose `iat` is not past it."""
     with _lock:
         mine = sorted(_kept.get(approvallevel._owner(state), {}).values(), key=lambda c: int(c.obj["iat"]),
                       reverse=True)
     top: list[pinning.Checked] = []
     for c in mine:
+        if upto is not None and c.obj["iat"] > upto:
+            continue
         if top and c.obj["iat"] < top[0].obj["iat"]:
             break
         if _signed(c, state, now):
@@ -330,17 +333,29 @@ def _judge(state: trust.State, now: int, wait: float) -> Setting:
     top = _newest(state, now)
     ahead = bool(top) and top[0].obj["iat"] > now + signedobj.SKEW_SEC
     seen = None if ahead else approvallevel._mark(top)
-    mark = _remember(owner, seen, now, wait)
-    # a verified Nobody only narrows: it counts before anything that says "as today", an unread carrier too
-    nobody = None if ahead else _nobody(top, home)
+    # a verified Nobody only narrows: it counts before anything that says "as today", an unread carrier and a
+    # login store that cannot be used (`_remember` in doubt) too; a record of the future hides none of before it
+    nobody = _nobody(_newest(state, now, now + signedobj.SKEW_SEC) if ahead else top, home)
+    mark = _remembered(owner, seen, now, wait, nobody is not None)
     unread = follow.carrier_unread()
     if not unread:
         _read()  # read to its end: the next wait starts anew, also where Nobody holds
     if nobody is not None:
         return nobody
+    assert mark is not None  # None only where a Nobody holds
     if unread:
         return _unread(unread, home, bool(mark.digest))
     return _checked(top, home, now, (ahead, seen, mark))
+
+
+def _remembered(owner: str, seen: Entry | None, now: int, wait: float, nobody: bool) -> Entry | None:
+    """`_remember`; in doubt None where a verified Nobody holds, which needs no entry, else the doubt."""
+    try:
+        return _remember(owner, seen, now, wait)
+    except approvallevel._Doubt:
+        if not nobody:
+            raise
+        return None
 
 
 def _checked(top: list[pinning.Checked], home: str, now: int, look: tuple[bool, Entry | None, Entry]) -> Setting:
@@ -432,7 +447,26 @@ async def info(now: float | None = None) -> Mapping[str, Any]:
         got = replace(got, act=True)
     return {"level": got.level, **({"until": approvallevel._utc(got.until)} if got.until else {}),
             **({"approved": len(got.people)} if got.people else {}), **({"wait": True} if got.wait else {}),
-            **({"why": got.why} if got.act else {}), "note": NOTES.get(got.level, NOTES[AS_TODAY])}
+            **({"why": got.why} if got.act else {}), "note": NOTES.get(got.level, NOTES[AS_TODAY]),
+            **_lost_warning(got)}
+
+
+NOS_LOST = ("this host's store of held requests could not be read and was started anew: earlier \"No\" answers "
+            "are forgotten, and approved people and home members are asked about, not let through, until the "
+            "setting is signed again on the console's Manage page")
+STORE_UNREADABLE = ("this host's store of held requests cannot be read: held requests stay held, and answers to "
+                    "the agent's own asks wait until it can be read")
+
+
+def _lost_warning(got: Setting) -> dict[str, str]:
+    """bus_info's warning while the "No"s kept are lost and no record signed since is in force."""
+    from . import foreignhold  # late: it is the store's
+
+    try:
+        lost = foreignhold.nos_lost()
+    except foreignhold.Busy:
+        return {"warning": STORE_UNREADABLE}
+    return {"warning": NOS_LOST} if lost and got.iat <= lost else {}
 
 
 async def stated(now: float | None = None) -> dict[str, int] | None:

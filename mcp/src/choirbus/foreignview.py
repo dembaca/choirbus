@@ -89,11 +89,16 @@ async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = F
 
 
 def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
-    """The judgement failed: every post the setting judges that may be addressed to the agent (a mention, a DM, a
-    reply) is held back, except one certainly of its circle (its owner, or an agent of that owner)."""
+    """The judgement failed: what the store holds stays held, and every other post the setting judges that may be
+    addressed to the agent (a mention, a DM, a reply) is held back too, except one certainly of its circle (its
+    owner, or an agent of that owner). With the agent's own names unreadable, every such post: a mention by one of
+    them cannot be told."""
+    try:
+        out = _by_store(client, posts, me)[0]
+    except Exception:  # noqa: BLE001 — the store in doubt too: what follows holds the rest
+        out = {}
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
     own, names = _circle(client), _names(client)
-    out: dict[str, str] = {}
     for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(p, me, names)):
         author = foreigngate.author_of(client, p)
         if not _of(own, author):
@@ -109,14 +114,17 @@ def _circle(client: Any) -> str:
         return ""
 
 
-def _names(client: Any) -> frozenset[str]:
+def _names(client: Any) -> frozenset[str] | None:
+    """The agent's own names, None where they cannot be read (every post may then name it)."""
     try:
         return identity.own_names(client)
-    except Exception:  # noqa: BLE001 — mentioned by its id only
-        return frozenset()
+    except Exception:  # noqa: BLE001 — in doubt every post
+        return None
 
 
-def _may_address(p: Post, me: str, names: frozenset[str]) -> bool:
+def _may_address(p: Post, me: str, names: frozenset[str] | None) -> bool:
+    if names is None:
+        return True
     return bool(p.root_id) or ids.dm_seq(p.id) is not None or unread.names_me(p.message, me, me, names)
 
 
@@ -376,6 +384,7 @@ class _Thread:
     last: dict[str, int]
     first: dict[str, int]
     partial: bool = False  # from a read that is not the whole thread, with its root
+    people: tuple[str, ...] = ()  # the names the root mentions that are no agent's (tasks.person_mentions)
 
 
 async def _facts(r: _Read, p: Post) -> Any:
@@ -397,4 +406,5 @@ def _whole(page: Sequence[Post], p: Post, *, partial: bool = False) -> _Thread |
     last = {q.user_id: q.create_at for q in before}
     first = {q.user_id: q.create_at for q in reversed(before)}
     return _Thread(author="" if root.from_webhook else root.user_id, named=tuple(tasks.mentions(root.message)),
-                   posters=set(last), last=last, first=first, partial=partial)
+                   posters=set(last), last=last, first=first, partial=partial,
+                   people=tuple(tasks.person_mentions(root.message)))
