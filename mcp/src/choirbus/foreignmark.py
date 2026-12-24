@@ -165,14 +165,26 @@ def _mark_of(line: str) -> Mark:
 
 def _mark_body(line: str) -> dict[str, Any]:
     """The mark's JSON: exactly its keys, `v` MARK_V, canonical, `record` a text."""
-    if not line.startswith(MARK_PREFIX) or len(line) > MARK_MAX:
+    if not _is_mark_line(line):
         raise MarkError("the context's last line is no mark")
     body = _canonical_json(line[len(MARK_PREFIX):].encode())
-    if not isinstance(body, dict) or set(body) != _MARK_KEYS:
+    if not _has_mark_keys(body):
         raise MarkError("the mark's keys")
-    if body["v"] != MARK_V or not isinstance(body["record"], str):
+    if not _of_this_form(body):
         raise MarkError("the mark's version or its record")
-    return body
+    return dict(body)
+
+
+def _is_mark_line(line: str) -> bool:
+    return line.startswith(MARK_PREFIX) and len(line) <= MARK_MAX
+
+
+def _has_mark_keys(body: Any) -> bool:
+    return isinstance(body, dict) and set(body) == _MARK_KEYS
+
+
+def _of_this_form(body: Mapping[str, Any]) -> bool:
+    return body["v"] == MARK_V and isinstance(body["record"], str)
 
 
 def _canonical_json(raw: bytes) -> Any:
