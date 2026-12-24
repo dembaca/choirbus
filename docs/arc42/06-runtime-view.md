@@ -3343,7 +3343,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 
 ## 6.64 A person's own settings without a passkey
 
-**Purpose:** **Proposed, not built** ([ADR-025's amendment of 2026-12-24](09-architecture-decisions.md#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes), #1494). A person who never had a passkey sets "Accept tasks from" and "Accept foreign requests from" for their own agents without a signature.
+**Purpose:** **Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; not built** ([ADR-025's amendment of 2026-12-24](09-architecture-decisions.md#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes), #1494). A person who never had a passkey sets "Accept tasks from" and "Accept foreign requests from" for their own agents without a signature.
 
 **Trigger:** The Manage page's save of such a setting by a person the login service lists no key for.
 
@@ -3356,7 +3356,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 1. **The page sends.** Without a key on the person's list, the page sends the record unsigned: the same kind and subject as signed (RT-6.52 step 10a), with empty `proofs`, over the person's send-only credential.
 2. **The host checks "never pinned".** It takes the record only while it has no fixed pin, no memory of the owner's keys and no older `trust.json`, and has read the presence consumer and the trust carrier to their end with no key list record for its owner; the subject's anchor must be the record's signer and the host's owner.
 3. **It counts.** The newest unsigned record by `iat` holds, as its signed twin would; `bus_info` says that it is unsigned.
-4. **The first passkey.** The key list record arrives, the host pins at first use and takes no unsigned record again. The signed defaults hold until the page signs the settings anew.
+4. **The first passkey.** The key list record arrives, the host pins at first use and takes no unsigned record again. The signed defaults hold until the person signs: the page offers to sign the unsigned settings in one gesture.
 
 ### Error Handling
 
