@@ -18,7 +18,7 @@ from test_foreigngate_rejudge import MM_SECOND, _judging, _wait_setting
 from test_foreigngate_release import Port, _held, _person_post, _restart
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import approvallevel, foreignask, foreigngate, foreignhold, foreignpost, foreignrewind
+from choirbus import approvallevel, foreignask, foreigngate, foreignhold, foreignpost, foreignrewind, foreignsweep
 from choirbus.foreignhold import Held
 
 
@@ -247,3 +247,75 @@ def test_an_entry_handed_on_lapses_after_24_hours() -> None:
     g = _judging(c)
     asyncio.run(g.sweep())
     assert not g.inbox.queued and not foreignhold.out_for(AGENT), p.id
+
+
+# --- the read of part 2 (3acd3740d) --------------------------------------------------------------------------------
+
+def test_a_waiting_entry_displaced_after_its_second_doubt_is_held_and_asked_about(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """In doubt twice (its timer's event is `rejudged` by then), its entry displaced by the store's bound, then
+    the carrier is readable: held and asked about, never dropped without a word."""
+    _setting("approved", ("alice",))
+    flag = _flagged(monkeypatch)
+    c = Port()
+    g = _judging(c)
+    e = _person_post()
+    c.memory[e.post.id] = e.post
+    key = foreignhold.key(AGENT, e.post.id)
+    seen: list[tuple[str, bool]] = []
+    real = foreigngate.arrive
+
+    async def arrive(a: Any) -> str:
+        got = await real(a)
+        seen.append((got, a.event.rejudged))
+        return got
+    monkeypatch.setattr(foreigngate, "arrive", arrive)
+
+    async def run() -> None:
+        await g.inbox._classified(e, None)
+        while not any(r for _, r in seen):                 # judged again once by its timer, still in doubt
+            await asyncio.sleep(0.01)
+        foreignhold._change(lambda s: s.held.pop(key, None))   # what `_fit` does for room
+        flag[0] = False
+        await asyncio.sleep(0.5)
+    asyncio.run(run())
+    held = foreignhold.held_for(AGENT).get(e.post.id)
+    assert held is not None and held.ask, seen
+
+
+def test_the_late_retry_of_a_failed_ask_never_frees_the_slot_of_the_next_try(
+        monkeypatch: pytest.MonkeyPatch, gatehost: Any) -> None:
+    """Try 1 did not go out and its slot was not freed (Busy): a timer. Try 2 is being sent when that timer fires:
+    it must not free try 2's slot, or a second post of the person is asked about at the same time."""
+    _setting("approved", ("alice",))
+    c = Port()
+    g = _judging(c)
+    real = foreigngate.post_ask
+    box: dict[str, Any] = {}
+    most: list[str] = []
+    e, e2 = _person_post(), _person_post(MM_SECOND)
+    for x in (e, e2):
+        c.memory[x.post.id] = x.post
+
+    async def send(cl: Any, a: Any) -> str:
+        box["n"] = box.get("n", 0) + 1
+        if box["n"] == 2:                                   # try 2 of the first post is on its way
+            box["sending"].set()
+            await box["go"].wait()
+        assert real is not None
+        return await real(cl, a)
+    monkeypatch.setattr(foreigngate, "post_ask", send)
+
+    async def run() -> None:
+        box["sending"], box["go"] = asyncio.Event(), asyncio.Event()
+        box["n"] = 1
+        t = asyncio.ensure_future(g.inbox._classified(e, None))
+        await box["sending"].wait()
+        held = foreignhold.held_for(AGENT)[e.post.id]
+        await foreignsweep.free_slot(g, held, again=True)             # the timer of try 1 (" free " + post)
+        most.append(foreignhold.held_for(AGENT)[e.post.id].ask)
+        await g.inbox._classified(e2, None)                 # the same person writes again
+        box["go"].set()
+        await t
+    asyncio.run(run())
+    assert most == [foreignhold.RESERVED] and len(gatehost.asked) == 1, (most, len(gatehost.asked))

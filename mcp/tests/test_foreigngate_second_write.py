@@ -92,6 +92,33 @@ def test_an_ask_that_went_out_while_its_write_waits_takes_the_owners_answer(
     assert held.ask not in ("", foreignhold.RESERVED), held
 
 
+def test_an_answer_while_the_asks_write_is_still_tried_again_counts(
+        monkeypatch: pytest.MonkeyPatch, gatehost: SimpleNamespace) -> None:
+    """The ask is in the chat and its write is still being tried (foreignpost.off_loop's tries, the lock taken):
+    the owner's "Once" given then finds the entry, and the post comes through once the lock is free."""
+    _setting("approved", ("alice",))
+    monkeypatch.setattr(foreignpost, "BUSY_RETRY_SEC", 0.2)  # the tries of `asked` last a while
+    client, e, lock = Port(), _person_post(), Lock()
+    client.memory[e.post.id] = e.post
+    g = _judging(client)
+    _asked_with_the_lock_taken(monkeypatch, lock, fails=False)
+
+    async def run() -> None:
+        judged = asyncio.create_task(g.inbox._classified(e, None))
+        while not gatehost.asked:
+            await asyncio.sleep(0.005)
+        await asyncio.sleep(0.05)  # the first try of `asked` met the lock; the next ones wait
+        sent = f"n1:{HOME}:{800 + len(gatehost.asked)}"
+        asks.add(AGENT, sent, "dembaca", kind="question")
+        assert not judged.done()
+        await g.for_model(sent, OWNER_ID, "two")
+        await _then_free(lock, judged)
+    asyncio.run(run())
+    held = foreignhold.held_for(AGENT)[e.post.id]
+    assert held.answer == foreignhold.ONCE, held
+    assert [ev.post.id for ev in g.inbox.queued if not ev.held_back] == [e.post.id]  # once, the text in
+
+
 def test_a_slot_whose_ask_did_not_go_out_is_freed_once_the_store_writes(
         monkeypatch: pytest.MonkeyPatch, gatehost: SimpleNamespace) -> None:
     """The ask failed and `unreserve` does not land: the slot is freed later and the post asked about, not after

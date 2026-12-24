@@ -137,14 +137,15 @@ def _given_up(g: Any, out: Held) -> bool:
 
 
 async def write_asked(g: Any, held: Held, ask: str, iat: int) -> bool:
-    """The ask that went out written on its entry; not written (Busy): counted as asked in this process
-    (`foreignhold.not_written`, so an answer finds it) and written again in RETRY_SEC while its slot is still held.
-    False where the slot is no longer this process's (`foreignhold.asked`): then this ask is closed."""
+    """The ask that went out written on its entry; counted as asked in this process from the moment it went out
+    (`foreignhold.not_written`, so an answer finds it while the write is still being tried) until it is written
+    (`foreignhold.asked`); not written (Busy): written again in RETRY_SEC while its slot is still held. False where
+    the slot is no longer this process's (`foreignhold.asked`): then this ask is closed."""
+    foreignhold.not_written(held.key, ask, iat)
     try:
         if await off_loop(foreignhold.asked, held.key, ask, iat):
             return True
     except foreignhold.Busy:
-        foreignhold.not_written(held.key, ask, iat)
         if _still_reserved(g, held.post):
             g.once_in(" asked " + held.post, fg.RETRY_SEC, lambda: write_asked(g, held, ask, iat))
         return True
@@ -154,7 +155,11 @@ async def write_asked(g: Any, held: Held, ask: str, iat: int) -> bool:
 
 async def free_slot(g: Any, held: Held, again: bool = False) -> None:
     """The slot of an ask that did not go out freed; not written (Busy): tried again in RETRY_SEC, and once it
-    is free the waiting posts are judged again (no slot stays taken for HELD_SEC)."""
+    is free the waiting posts are judged again (no slot stays taken for HELD_SEC). A retry (`again`) while a
+    later try for the entry is being sent (`Gate._asking`) does nothing: that slot is the later try's, which
+    frees it itself if it does not go out."""
+    if again and held.key in g._asking:
+        return
     try:
         await off_loop(foreignhold.unreserve, held.key)
     except foreignhold.Busy:
