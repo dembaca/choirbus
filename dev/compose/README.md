@@ -226,6 +226,7 @@ settings or state), its device login answered as alice; it runs without a Matter
 
 Run on 2026-12-24, rows 22 and 23 with the bridge naming piece 14 (`dev` at `774e12f18` merged in): 127 checks on a
 fresh plain stack and 127 on a fresh quick start stack, none failed; row 23 alone, again on the used plain stack: 93.
+Once more after the texts, with `dev` at `98849e9b0` merged in, on a fresh plain stack: 127, none failed.
 Counter-checks the same day: with a bridge that does not name 14 the row fails from the DM's link on; with a server
 changed to write the variable's value into the DM's text, its log and the relay log, all seven checks of the value fail.
 
