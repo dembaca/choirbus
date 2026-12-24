@@ -84,12 +84,18 @@ func benchStore(b *testing.B, n int) (*Store, time.Time) {
 			b.Fatal(err)
 		}
 	}
+	putBenchRecords(b, c, s, n, now)
+	return s, now
+}
+
+// putBenchRecords writes benchStore's n trust records.
+func putBenchRecords(b *testing.B, c context.Context, s *Store, n int, now time.Time) {
+	b.Helper()
 	for i := range n {
 		if err := s.PutAgentTrust(c, benchRecord(i, now)); err != nil {
 			b.Fatal(err)
 		}
 	}
-	return s, now
 }
 
 // benchHome is benchStore's h-th home: ann owns the first and is a member of the next three.
