@@ -259,12 +259,9 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
           const key = askKey(ask)
           const count = counts[key]
           const fresh = freshOf(count, reads, ask.id)
-          const marked = foreignRow(ask, cards, operator, foreign, thread !== null)
-          const box = marked?.answers ? <ForeignBox key={`${key} ${ask.foreign?.iat}`} api={api}
-            ask={{ ...ask, foreign: marked.info }} me={marked.me} data={foreign} onAnswered={onAnswered}
-            answer={(at) => sendForeign(api, ask, at, loginStale)} /> : undefined
           return (
-            <AskRow title={marked?.title} box={box} key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
+            <AskRow {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: thread !== null,
+              onAnswered, onLoginStale: loginStale })} key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
               waived={waived(ask)}
               onThread={thread}
               total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
@@ -279,15 +276,18 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   )
 }
 
-/** A marked ask's row (ADR-045): its title, only with a looked-up name, and whether its buttons stand open
- * on it. Null for any other ask. */
-function foreignRow(ask: Ask, cards: readonly AgentCard[], me: Operator | null, data: ForeignData | null,
-                    threads: boolean) {
+/** A marked ask's row (ADR-045): its title, only with a looked-up name, and the box that stands open on it
+ * where the person can answer here. Nothing for any other ask. */
+function foreignRow({ ask, api, cards, me, data, threads, onAnswered, onLoginStale }: {
+  ask: Ask; api: ConsoleApi; cards: readonly AgentCard[]; me: Operator | null; data: ForeignData | null
+  threads: boolean; onAnswered: () => void; onLoginStale: (href: string | null) => void
+}): { title?: string; box?: ReactNode } {
   const info = ask.foreign
-  if (!info) return null
+  if (!info) return {}
   const title = foreignTitle(info, foreignWho(info, me, data), askerName(ask, cards).text)
-  const answers = me !== null && canAnswer(ask) && mayType(ask, threads, me.memberAnswers)
-  return answers ? { info, title, answers, me } : { info, title, answers: false as const }
+  if (me === null || !canAnswer(ask) || !mayType(ask, threads, me.memberAnswers)) return { title }
+  return { title, box: <ForeignBox key={`${askKey(ask)} ${info.iat}`} api={api} ask={{ ...ask, foreign: info }}
+    me={me} data={data} onAnswered={onAnswered} answer={(at) => sendForeign(api, ask, at, onLoginStale)} /> }
 }
 
 /** A marked ask's answer at a position, sent as any answer is: "Yes, and here", "Once" or "No". */

@@ -56,14 +56,21 @@ export interface Plan {
   signerKey: string; rp: string; lines: PreviewLine[]
 }
 
+/** The passkey to sign with and the key list it stands on, null where either is missing. */
+function passkey(me: string, keys: KeysView | null): { key: string; rp: string; keys: KeysView } | null {
+  if (keys === null) return null
+  const { key, rp } = followSignerOf(keys, loadKey(me)?.cred ?? null, location.hostname)
+  return key === null ? null : { key, rp, keys }
+}
+
 /** What "Yes, and here" would sign, or why it signs nothing. */
 export async function prepare(f: ForeignInfo, me: string, data: ForeignData, now: number): Promise<Plan | string> {
   const who = requester(f, me, data.homes)
   if (who === null) return WHY.unconfirmed
   if (!f.record || !f.iat) return WHY.none
-  const signer = followSignerOf(data.keys, loadKey(me)?.cred ?? null, location.hostname)
-  if (data.keys === null || signer.key === null) return WHY.passkey
-  const old = await heldRecord(f, me, data.keys, now)
+  const signer = passkey(me, data.keys)
+  if (signer === null) return WHY.passkey
+  const old = await heldRecord(f, me, signer.keys, now)
   if (old === null) return WHY.record
   if (Math.max(f.known, signedNumber(me)) > f.iat) return WHY.newer
   const homes = withPerson(old, f.home, who.anchor)
@@ -87,8 +94,9 @@ interface Signed { raw: Uint8Array; iat: number; delivered: boolean }
 
 /** Sends the record to the asked agent's home first, then to the person's other homes. Throws where the
  * asked home did not take it: nothing is answered then. Answers the other homes that lack it. */
-export async function deliverRecord(api: ConsoleApi, raw: Uint8Array, here: string, others: string[],
-                                    took: () => void): Promise<string[]> {
+export async function deliverRecord(api: ConsoleApi, { raw, here, others, took }: {
+  raw: Uint8Array; here: string; others: string[]; took: () => void
+}): Promise<string[]> {
   const send = sender(api)
   await send(here, raw)
   took()
@@ -160,8 +168,9 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   }
   const deliver = async (record: Signed): Promise<void> => {
     const others = data?.homes ? approvalHomes(data.homes) : []
-    const missed = record.delivered ? [] : await deliverRecord(api, record.raw, ask.home, others,
-      () => { noteSigned(anchor, record.iat) })
+    const missed = record.delivered ? [] : await deliverRecord(api, {
+      raw: record.raw, here: ask.home, others, took: () => { noteSigned(anchor, record.iat) },
+    })
     record.delivered = true
     await send(0, missed)
   }
@@ -196,27 +205,32 @@ function Preview({ lines }: { lines: PreviewLine[] }) {
 /** A held Enter must not answer twice. */
 const noRepeat = (e: { repeat: boolean; preventDefault: () => void }): void => { if (e.repeat) e.preventDefault() }
 
+function Status({ note }: { note: Note | null }) {
+  return (
+    <div role="status">
+      {note && <p className="small asks__why">{note.text}
+        {note.login && <> <a className="link" href={loginHref(note.login)}>Log in again</a></>}</p>}
+    </div>
+  )
+}
+
 export function ForeignBox(props: ForeignBoxProps) {
   const { ask, me, data } = props
   const plan = usePlan(ask.foreign, me.anchor ?? "", data)
   const state = useForeignAnswer(props)
   const off = state.busy || state.done
   const context = ask.context?.trim()
+  const ready = typeof plan === "object" ? plan : null
   return (
     <div className="asks__foreign" aria-label="Answer the request">
-      {typeof plan === "object" && plan !== null && <Preview lines={plan.lines} />}
-      {typeof plan === "string" && <p className="small muted">{plan}</p>}
+      {ready ? <Preview lines={ready.lines} /> : <p className="small muted">{plan as string | null}</p>}
       <div className="asks__foreign-buttons">
-        {typeof plan === "object" && plan !== null &&
-          <button type="button" className="asks__foreign-yes" disabled={off} onKeyDown={noRepeat}
-            onClick={() => { state.sign(plan) }}>Yes, and here</button>}
+        {ready && <button type="button" className="asks__foreign-yes" disabled={off} onKeyDown={noRepeat}
+          onClick={() => { state.sign(ready) }}>Yes, and here</button>}
         <button type="button" disabled={off} onKeyDown={noRepeat} onClick={() => { state.plain(1) }}>Once</button>
         <button type="button" disabled={off} onKeyDown={noRepeat} onClick={() => { state.plain(2) }}>No</button>
       </div>
-      <div role="status">
-        {state.note && <p className="small asks__why">{state.note.text}
-          {state.note.login && <> <a className="link" href={loginHref(state.note.login)}>Log in again</a></>}</p>}
-      </div>
+      <Status note={state.note} />
       {context && <details className="small"><summary>Ask</summary>
         <Markdown className="asks__text" text={context} /></details>}
     </div>

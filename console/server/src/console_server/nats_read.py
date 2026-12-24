@@ -464,6 +464,9 @@ class View:
         finally:
             self.wakes.discard(wake)
 
+    def _anothers_request(self, agent: str, ask: natsbus.OpenAsk) -> bool:
+        return foreign.is_marked(ask) and agent not in self.fleet.own(self.anchor())
+
     def answer_check(self, req: answers.Request
                      ) -> tuple[str, tuple[str, natsbus.OpenAsk] | None]:
         """Whether this login may answer `req` now (RT-6.43 step 14), from this session's own
@@ -493,7 +496,7 @@ class View:
         if not answers.release_answers(self.fleet.release_of(agent)):
             return "agent_release", None
         shown = ask if whole is None else whole
-        if foreign.is_marked(shown) and agent not in self.fleet.own(self.anchor()):
+        if self._anothers_request(agent, shown):
             return "unknown", None   # a foreign request: its owner's to answer (ADR-045)
         if req.choice not in answers.choices(shown.answers):
             return "choice", None

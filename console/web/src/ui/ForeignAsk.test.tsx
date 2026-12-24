@@ -109,7 +109,7 @@ describe("RT-6.63 the record goes to the asked home first", () => {
     const sent: string[] = []
     api.trustSend = async ({ home }) => { sent.push(home); throw new TrustRefused("login_stale", 403, "/login") }
     let took = false
-    await expect(deliverRecord(api, raw, "web-shop", ["web-shop", "a"], () => { took = true })).rejects.toThrow(TrustRefused)
+    await expect(deliverRecord(api, { raw, here: "web-shop", others: ["web-shop", "a"], took: () => { took = true } })).rejects.toThrow(TrustRefused)
     expect([sent, took]).toEqual([["web-shop"], false])
   })
   it("names the other homes that did not take it, not the ones without an agent", async () => {
@@ -118,7 +118,7 @@ describe("RT-6.63 the record goes to the asked home first", () => {
       if (home === "idle") throw new TrustRefused("refused", 403)
       if (home === "down") throw new TrustRefused("unavailable", 503)
     }
-    expect(await deliverRecord(api, raw, "web-shop", ["idle", "down", "web-shop"], () => {})).toEqual(["down"])
+    expect(await deliverRecord(api, { raw, here: "web-shop", others: ["idle", "down", "web-shop"], took: () => {} })).toEqual(["down"])
   })
   it("signs a record a reader takes", () => {
     const env = loads(unb64u(record)) as { object: string }

@@ -232,8 +232,7 @@ class Fleet:
                     self._bots[agent] = bot
                 else:
                     self._bots.pop(agent, None)
-                self._cards[agent] = decode_presence_card(data)
-                self._foreign_iat[agent] = foreign.stated_iat(data)
+                self._take_card(agent, data)
                 label = decode_presence_name(data)
                 if label:
                     self._names[agent] = label
@@ -896,6 +895,10 @@ class Fleet:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
                     self._foreign(agent, ask, rows[-1], me)
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
+
+    def _take_card(self, agent: str, data: bytes) -> None:
+        self._cards[agent] = decode_presence_card(data)
+        self._foreign_iat[agent] = foreign.stated_iat(data)
 
     def _foreign(self, agent: str, ask: natsbus.OpenAsk, row: dict[str, Any], me: str | None) -> None:
         """The server's ask about a foreign request (ADR-045): the owner of the asked agent alone
