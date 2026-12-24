@@ -984,6 +984,13 @@ class Fleet:
             return ""
         return att.home or ""
 
+    def _answerable_by(self, anchor: str, agent: str, record: AskRecord) -> tuple[natsbus.OpenAsk, ...]:
+        """`record`'s asks `anchor` may answer: the server's ask about a foreign request is its owner's
+        alone (ADR-045)."""
+        if agent in self.own(anchor):
+            return record.asks
+        return tuple(a for a in record.asks if not foreign.is_marked(a))
+
     def answer_target(self, anchor: str | None, ask_id: str
                       ) -> tuple[str, natsbus.OpenAsk] | None:
         """The ask a console answer names (RT-6.43 step 14): (the asking agent, its open ask)
@@ -1001,7 +1008,7 @@ class Fleet:
             _seq, _at, home, record = row
             if agent not in allowed or self._ask_exp(row) <= now:
                 continue
-            for ask in record.asks:
+            for ask in self._answerable_by(anchor, agent, record):
                 if (ask.mm == ask_id and ask_id.startswith(f"n1:{home}:")
                         and self.answers_in(agent, home)):
                     return agent, ask
