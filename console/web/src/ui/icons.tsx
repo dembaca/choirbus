@@ -24,17 +24,8 @@ export function CrownIcon({ size = 13, label }: { size?: number; label?: string 
 
 /** A guest's mark (an agent that visits a channel it does not call home): a doorframe with
  * an arrow going in from the left. */
-export function GuestIcon({ size = 13, label }: { size?: number; label?: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-      role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
-      {label && <title>{label}</title>}
-      <path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5" />
-      <path d="M3 12h11M10 8l4 4-4 4" />
-    </svg>
-  )
-}
+export const GuestIcon = ({ size = 13, label }: { size?: number; label?: string }) =>
+  <RowIcon size={size} label={label} d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5M3 12h11M10 8l4 4-4 4" />
 
 export function SunIcon() {
   return (
@@ -90,7 +81,7 @@ export function SpeechBubbleIcon({ size = 14, label = "Thread" }: { size?: numbe
   )
 }
 
-/** A row's marks; an action's is decorative, its button carries the name and the tooltip. */
+/** A mark of one line: labelled, or decorative where its button carries the name and the tooltip. */
 function RowIcon({ d, size = 16, label }: { d: string; size?: number; label?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
