@@ -63,8 +63,9 @@ type AgentTrust struct {
 }
 
 // AnswerGrace is how long past its expiry a record still takes the answers to the agent's asks in
-// its home (Store.AnswerHomes, RT-6.43, #1547): as long as ASKCARDS keeps a card. It opens nothing
-// else, and the prune keeps the record until then.
+// its home (Store.AnswerHomes, RT-6.43, #1547): as long as ASKCARDS keeps a card. An operator's
+// remark (<bus>.remark.<home>.<anchor>, #770) hangs on the same homes and lasts as long (RISK-55);
+// nothing else opens longer, and the prune keeps the record until then.
 const AnswerGrace = 24 * time.Hour
 
 func agentTrustKey(agent string) string {
@@ -151,10 +152,18 @@ func (s *Store) agentTrust(ctx context.Context, key string) (AgentTrust, uint64,
 	if err != nil {
 		return r, 0, false, err
 	}
-	if err := json.Unmarshal(e.Value(), &r); err != nil || r.Agent == "" || agentTrustKey(r.Agent) != key {
-		return AgentTrust{}, e.Revision(), true, errUnreadable
+	r, err = parseAgentTrust(key, e.Value())
+	return r, e.Revision(), true, err
+}
+
+// parseAgentTrust reads the record stored at key; errUnreadable for a value that is no record or
+// names another agent.
+func parseAgentTrust(key string, value []byte) (AgentTrust, error) {
+	var r AgentTrust
+	if err := json.Unmarshal(value, &r); err != nil || r.Agent == "" || agentTrustKey(r.Agent) != key {
+		return AgentTrust{}, errUnreadable
 	}
-	return r, e.Revision(), true, nil
+	return r, nil
 }
 
 // TrustOpened lists the channels of the unexpired records that open to the
@@ -198,20 +207,12 @@ func (s *Store) trustScan(ctx context.Context, anchor string, keep func(AgentTru
 	if anchor == "" {
 		return nil, nil, nil
 	}
-	keys, err := s.keysWith(ctx, agentTrustPrefix)
+	recs, unreadable, err := s.trustRecords(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, k := range keys {
-		r, _, ok, err := s.agentTrust(ctx, k)
-		if errors.Is(err, errUnreadable) {
-			unreadable = append(unreadable, k)
-			continue
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if ok && keep(r) {
+	for _, r := range recs {
+		if keep(r) {
 			for _, c := range pick(r) {
 				if checkChannel(c) == nil {
 					out = append(out, c)
@@ -266,20 +267,13 @@ func inHomes(r AgentTrust, homes []string) bool {
 // agentsWhere lists the readable records keep takes, newest credential first. A record that cannot
 // be read is left out; a failed read of the bucket is an error.
 func (s *Store) agentsWhere(ctx context.Context, keep func(AgentTrust) bool) ([]AgentTrust, error) {
-	keys, err := s.keysWith(ctx, agentTrustPrefix)
+	recs, _, err := s.trustRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []AgentTrust
-	for _, k := range keys {
-		r, _, ok, err := s.agentTrust(ctx, k)
-		if errors.Is(err, errUnreadable) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if ok && keep(r) {
+	for _, r := range recs {
+		if keep(r) {
 			out = append(out, r)
 		}
 	}

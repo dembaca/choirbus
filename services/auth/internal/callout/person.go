@@ -611,8 +611,10 @@ func (s *Service) personAllowed(id token.Identity) error {
 	return nil
 }
 
-// authorizePerson issues an operator's credential.
+// authorizePerson issues an operator's credential. The login reads the trust index once, for all
+// its lists (directory.WithTrustRead, #1547).
 func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationRequestClaims, raw string, now time.Time) (string, []any, error) {
+	ctx = directory.WithTrustRead(ctx)
 	opts := req.ConnectOptions
 	key, err := hostKey(opts.Nkey, opts.SignedNonce, req.ClientInformation.Nonce)
 	if err != nil {
