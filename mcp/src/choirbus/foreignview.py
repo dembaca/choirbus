@@ -80,11 +80,21 @@ async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = F
         got = await _hidden(client, posts, me, whole)
     except Exception as exc:  # noqa: BLE001 — in doubt held back
         log.info("foreign requests: a read not judged, its strangers' posts held back: %s", type(exc).__name__)
-        got = {p.id: _who(a) for p in posts if p.user_id != me and (a := foreigngate.author_of(client, p))}
-    for p in posts:
-        if p.id in got:
-            hold_files(p)
+        got = _in_doubt(client, posts, me)
+    _hold_files_of(posts, got)
     return got
+
+
+def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
+    """Every post the setting judges, held back: the judgement failed."""
+    copies = {p.id: n for p in posts if (n := mirrored(client, p))}
+    return {p.id: _who(a) if (a := foreigngate.author_of(client, p)) else COPY_WHO
+            for p in posts if _judged_here(client, p, me, copies)}
+
+
+def _hold_files_of(posts: Sequence[Post], got: Mapping[str, str]) -> None:
+    for p in (p for p in posts if p.id in got):
+        hold_files(p)
 
 
 @dataclass
@@ -116,21 +126,37 @@ def mirrored(client: Any, post: Any) -> str:
 def _by_store(client: Any, posts: Sequence[Post], me: str) -> tuple[dict[str, str], list[Post], set[str]]:
     """What the store decides (a held post, or the copy of one, by who; a released one shown), the posts left to
     judge (by an author the setting judges, or a copy) and which of them are copies."""
-    kept = foreignhold.held_for(me)
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
-    entry = {p.id: kept.get(p.id) or kept.get(copies.get(p.id, "")) for p in posts}
+    entry = _entries(posts, copies, foreignhold.held_for(me))
     out = {i: h.who for i, h in entry.items() if h is not None and not h.released}
-    rest = [p for p in posts if entry[p.id] is None and p.user_id != me
-            and (p.id in copies or foreigngate.author_of(client, p))]
+    rest = [p for p in posts if entry[p.id] is None and _judged_here(client, p, me, copies)]
     return out, rest, set(copies)
+
+
+def _entries(posts: Sequence[Post], copies: Mapping[str, str], kept: Mapping[str, Any]) -> dict[str, Any]:
+    """Each post's stored entry, a copy's by its NATS post; None for none."""
+    return {p.id: kept.get(p.id) or kept.get(copies.get(p.id, "")) for p in posts}
+
+
+def _judged_here(client: Any, p: Post, me: str, copies: Mapping[str, str]) -> bool:
+    """Someone else's post the setting judges: by an agent or a person, or a bridge's copy."""
+    return p.user_id != me and (p.id in copies or foreigngate.author_of(client, p) is not None)
+
+
+async def _in_force(client: Any) -> Any:
+    """The setting in force for the read paths, None where nothing beyond the store holds: no record (and no
+    wait), a host without pins, the gate off."""
+    setting = await foreigngate.in_force()
+    if setting.level == AS_TODAY and not setting.wait:
+        return None
+    return setting if trust.pinned() and await gate.active(client) else None
 
 
 async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> dict[str, str]:
     out, rest, copies = _by_store(client, posts, me)
     if not rest:
         return out
-    setting = await foreigngate.in_force()
-    if (setting.level == AS_TODAY and not setting.wait) or not trust.pinned() or not await gate.active(client):
+    if (setting := await _in_force(client)) is None:
         return out
     r = await _read(client, posts, me, whole)
     out |= {p.id: COPY_WHO for p in rest if p.id in copies and await _addressed(r, p)}
@@ -230,11 +256,8 @@ def _whole(page: Sequence[Post], p: Post) -> _Thread | None:
     root = next((q for q in page if q.id == p.root_id), None)
     if root is None:
         return None
-    before = [q for q in page if q.create_at < p.create_at and q.user_id and (q.id == root.id or q.root_id)]
-    last: dict[str, int] = {}
-    first: dict[str, int] = {}
-    for q in before:
-        last[q.user_id] = max(last.get(q.user_id, 0), q.create_at)
-        first[q.user_id] = min(first.get(q.user_id, q.create_at), q.create_at)
+    before = sorted((q for q in page if q.create_at < p.create_at and q.user_id), key=lambda q: q.create_at)
+    last = {q.user_id: q.create_at for q in before}
+    first = {q.user_id: q.create_at for q in reversed(before)}
     return _Thread(author="" if root.from_webhook else root.user_id, named=tuple(tasks.mentions(root.message)),
                    posters=set(last), last=last, first=first)

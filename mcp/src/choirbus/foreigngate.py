@@ -445,7 +445,7 @@ def _verdict(j: Judging, i: Item, outside: str) -> str:
 
 
 async def _answer_why(j: Judging, i: Item) -> str:
-    if await answers_own_question(j.client, i.post, j.me, i.dm, i.facts):
+    if await answers_own_question(j.client, j.me, i):
         return "an answer to the agent's own question"
     return ""
 
@@ -466,11 +466,12 @@ async def tasks_of(client: ChatPort, posts: list[Any]) -> dict[str, str]:
     return out
 
 
-async def answers_own_question(client: ChatPort, post: Any, me: str, dm: bool, facts: Any = _READ) -> bool:
+async def answers_own_question(client: ChatPort, me: str, i: Item) -> bool:
     """ADR-045 point 6: a DM from the one the agent's own last DM went to, within HELD_SEC of it; or a reply in a
-    thread the agent started that named its author, within HELD_SEC of the agent's own last post there. `facts`:
-    the thread's, where the caller has them (None: unknown, no answer)."""
-    if dm:
+    thread the agent started that named its author, within HELD_SEC of the agent's own last post there. The
+    thread's facts: the item's, where the caller has them (None: unknown, no answer)."""
+    post, facts = i.post, i.facts
+    if i.dm:
         return foreignhold.dm_answered(me, post.user_id, post.create_at / 1000)
     if not post.root_id:
         return False
@@ -613,7 +614,7 @@ async def answer(g: Gate, ask: str, user: str, emoji: str) -> bool:
     held = foreignhold.entry_of_ask(g.me, ask)
     if held is None:
         return False
-    if held.answer or held.gone or held.lapsed(time.time()) or not await _from_owner(g.client, user):
+    if held.gone or not _answerable(held) or not await _from_owner(g.client, user):
         return True
     in_force = await current()
     index = (asks.choice_of(emoji) or 0) - 1
@@ -622,6 +623,11 @@ async def answer(g: Gate, ask: str, user: str, emoji: str) -> bool:
     if got:
         await _apply(g, held, got, in_force)
     return True
+
+
+def _answerable(held: Held) -> bool:
+    """Not answered yet, and its ask has not lapsed (HELD_SEC): a later answer releases nothing."""
+    return not held.answer and not held.lapsed(time.time())
 
 
 async def _from_owner(client: ChatPort, user: str) -> bool:
