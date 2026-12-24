@@ -154,6 +154,10 @@ PROVEN = {
         # `_shed_presence`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1379 (0.132.0, RT-6.52 step 12): approvallevel remembers a setting that came while the pins could not be
         # read (`_missed`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1495 (0.132.0): signedobj gained the `foreign-requests` kind and the trust handler hands such a
+        # record to foreignrecord.py, which this walk reaches through natsbus; no reader of a bridge record
+        # changed: the tags pass again; #1495: `clean_ask` drops the line of a held foreign request's mark
+        # (foreignmark.py), which no ask before it carries: the tags pass again;
         # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
         # #1380 (0.132.0, RT-6.13 step 11): natsbus reads a `verdict` on `<bus>.ans` apart from an answer
         # (`decode_console_verdict`, `on_verdict`) and `RequestError` says whether the bridge refused, which this

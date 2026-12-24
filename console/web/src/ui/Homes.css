@@ -146,8 +146,9 @@
   flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
   background: transparent; color: var(--muted); font-size: 16px; line-height: 1;
 }
-.homes-coord { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; }
-.homes-mandate-setting input[type="text"] { width: 140px; }
+/* one line at 1280 with all four settings, a mandate's among them */
+.homes-coord { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px; }
+.homes-mandate-setting input[type="text"] { width: 112px; }
 .homes-debug { display: block; }
 .homes-debug summary { cursor: pointer; list-style: none; width: fit-content; }
 .homes-debug summary::-webkit-details-marker { display: none; }
@@ -220,6 +221,8 @@
 
 /* Foreign requests (ADR-045): the cell's arrow, the approved persons, who is approved before a gesture */
 .foreign-arrow { color: var(--muted); font-weight: 400; }
+/* the chips stand under the select and never widen its column */
+.foreign-people { width: 0; min-width: 100%; }
 .homes .foreign-people .homes-person { height: 28px; }
 .foreign-until { color: var(--muted); font-size: 12px; }
 .foreign-after { margin: 0 0 12px; padding: 0; list-style: none; max-height: 40vh; overflow-y: auto; }

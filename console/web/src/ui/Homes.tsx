@@ -2,12 +2,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react"
 import type { AgentCard, AgentsBy, ChatGapWhy, ChatPeopleRow, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
-import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
-import { ForeignCell, ForeignSelect } from "./ForeignRequests"
-import { useForeign } from "./useForeign"
-import { useSettingsSigning } from "./useSettingsSigning"
+import { useHomeSettings } from "./homeSettings"
 import { OtherHomes } from "./TrustFollow"
-import { useApprovals } from "./useApprovals"
 import { useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
@@ -946,21 +942,8 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   }, [])
 
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
-  const approvals = useApprovals({ api, me, data, mine })
-  const foreign = useForeign({ api, me, data, mine, view: approvals.view })
-  const settings = useSettingsSigning(approvals, foreign)
-  const pairAt = settings.pairAt(openHome.open)
-  // a home's forms hold the pair beside the selector that changed there, the signed approvals' first
-  const approvalsPair = (home: string): boolean => pairAt === home && approvals.pairAt(home) === home
-  const foreignPair = (home: string) => pairAt === home && !approvalsPair(home) ? settings : null
-  const memberParts = (home: string) => {
-    const parts = memberApprovals(approvals, home, approvalsPair(home), settings)
-    return {
-      ...parts,
-      cell: <>{parts.cell}<ForeignCell f={foreign} home={home} /></>,
-      select: <>{parts.select}<ForeignSelect f={foreign} home={home} data={data} pair={foreignPair(home)} /></>,
-    }
-  }
+  const { approvals, foreign, settings, inRow, cells, selects, memberParts } =
+    useHomeSettings({ api, me, data, mine, open: openHome.open })
 
   const count = agentCounts(cards)
   return (
@@ -978,7 +961,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
-          <TrustSection a={approvals} f={foreign} s={settings} api={api} me={me} cards={cards} data={data} inRow={pairAt !== null} />
+          <TrustSection a={approvals} f={foreign} s={settings} api={api} me={me} cards={cards} data={data} inRow={inRow} />
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
@@ -986,12 +969,9 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
               <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
-                approvals={<><ApprovalsCell a={approvals} home={home.name} /><ForeignCell f={foreign} home={home.name} open={home.public} /></>}>
+                approvals={cells(home.name, home.public)}>
                 <HomeForms home={home} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
-                  signing={<>
-                    <ApprovalsSelect a={approvals} home={home.name} pair={approvalsPair(home.name)} act={settings} />
-                    <ForeignSelect f={foreign} home={home.name} open={home.public} data={data} pair={foreignPair(home.name)} />
-                  </>}
+                  signing={selects(home.name, home.public)}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
               </HomeRow>
