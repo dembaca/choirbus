@@ -977,16 +977,19 @@ VIEW_WAIT_SEC = 10.0
 _VIEW_POLL_SEC = 0.1
 
 
+def _view_needed(user_id: str) -> bool:
+    """A holder (its mirror runs) that the NATS view does not give the crown."""
+    if not _nats_home or crown_held(user_id):
+        return False
+    return _coord(user_id).get("CROWN_UNTIL", 0) > time.time() and _at_this_home(user_id)
+
+
 async def _view_back(user_id: str, wait: bool) -> None:
-    """A holder (its mirror runs) whose NATS view is unknown waits, at most VIEW_WAIT_SEC, until
+    """A holder (_view_needed) whose NATS view is unknown waits, at most VIEW_WAIT_SEC, until
     the view is known again: the crown is judged then, not while the connection is renewed.
     A view that stays unknown, or a NATS side that is down, leaves the post plain, with a line in
     the log. wait=False does nothing."""
-    if not wait or not _nats_home:
-        return
-    if crown_held(user_id):
-        return
-    if not (_coord(user_id).get("CROWN_UNTIL", 0) > time.time() and _at_this_home(user_id)):
+    if not (wait and _view_needed(user_id)):
         return
     end = time.monotonic() + VIEW_WAIT_SEC
     while nats_state().kind == "unknown" and time.monotonic() < end:
