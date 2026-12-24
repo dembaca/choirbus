@@ -160,14 +160,6 @@ def _lane(post: Post) -> str:
     return watermark.lane(post.channel_id, post.id)
 
 
-def _counts(e: ClassifiedEvent) -> bool:
-    """Whether a queued event counts as waiting: not gated, none of the server's own, and no
-    console remark over its hourly bound (RT-6.11 step 13)."""
-    if e.gated or e.kind in OWN_EVENTS:
-        return False
-    return not (e.kind == REMARK and e.raw and e.raw["held"])
-
-
 @dataclass
 class WebSocketInbox:
     client: BusClient
@@ -1017,7 +1009,9 @@ class WebSocketInbox:
         threads and reactions to an open ask are all queued events."""
         found: dict[str, list[ClassifiedEvent]] = {}
         for e in self._waiting():
-            if _counts(e):
+            # None of the gated, the server's own, or a console remark over its hourly bound (RT-6.11 step 13).
+            skip = e.gated or e.kind in OWN_EVENTS or e.kind == REMARK and bool(e.raw and e.raw["held"])
+            if not skip:
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]
