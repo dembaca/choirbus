@@ -10,15 +10,21 @@ const AHEAD_SEC = 300
 
 export interface Requester { anchor: string; name: string }
 
+type Listed = [sub: string, anchor: string | undefined]
+
+/** The members of a home the person owns, by its own `members`; undefined where they own no such home. */
+const ownMembers = (home: string, data: HomesAnswer): Listed[] | undefined =>
+  data.owned.find((h) => h.name === home && !h.retired)
+    ?.members?.map((sub) => [sub, data.member_anchors?.[sub]])
+
+/** The owner of a home the person belongs to, and nobody else of it. */
+const ownerOf = (home: string, data: HomesAnswer): Listed[] =>
+  (data.member ?? []).filter((h) => h.name === home && h.state !== "retired").map((h) => [h.owner, h.owner_anchor])
+
 /** A member of a home the person owns, or the owner of one they belong to, by the anchor the card names. */
 function person(who: string, home: string, data: HomesAnswer): Requester | null {
-  const owned = data.owned.find((h) => h.name === home && !h.retired)
-  const member = (data.member ?? []).find((h) => h.name === home && h.state !== "retired")
-  const listed: [string, string | undefined][] = owned
-    ? (owned.members ?? []).map((sub): [string, string | undefined] => [sub, data.member_anchors?.[sub]])
-    : member ? [[member.owner, member.owner_anchor]] : []
-  const sub = listed.find(([, anchor]) => normalAnchor(anchor) === who)?.[0]
-  const name = sub === undefined ? undefined : data.names[sub]
+  const found = (ownMembers(home, data) ?? ownerOf(home, data)).find(([, anchor]) => normalAnchor(anchor) === who)
+  const name = found && data.names[found[0]]
   return name ? { anchor: who, name } : null
 }
 
