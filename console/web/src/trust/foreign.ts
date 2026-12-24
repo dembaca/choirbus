@@ -67,14 +67,16 @@ export async function heldRecord(f: ForeignInfo, me: string, keys: KeysView, now
   } catch { return null }
 }
 
+/** Everyone the login service names an anchor for: the members of the person's own homes, the owners of others. */
+const everyone = (data: HomesAnswer): Listed[] => [
+  ...Object.entries(data.member_anchors ?? {}),
+  ...(data.member ?? []).map((h): Listed => [h.owner, h.owner_anchor]),
+]
+
 /** The names the login service gives for the anchors it names. */
-export function namesByAnchor(data: HomesAnswer | null): Map<string, string> {
-  const listed: [string | undefined, string][] = [
-    ...Object.entries(data?.member_anchors ?? {}).map(([sub, anchor]): [string, string] => [anchor, sub]),
-    ...(data?.member ?? []).map((h): [string | undefined, string] => [h.owner_anchor, h.owner]),
-  ]
-  return new Map(listed.flatMap(([anchor, sub]) => {
-    const name = data?.names[sub]
+export function namesByAnchor(data: HomesAnswer): Map<string, string> {
+  return new Map(everyone(data).flatMap(([sub, anchor]) => {
+    const name = data.names[sub]
     return name ? [[normalAnchor(anchor), name] as const] : []
   }))
 }
