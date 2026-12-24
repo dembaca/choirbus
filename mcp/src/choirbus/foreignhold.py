@@ -28,7 +28,7 @@ from dataclasses import MISSING, dataclass, field, fields, replace
 from types import MappingProxyType
 from typing import Any
 
-from . import keystore, ownerkeys
+from . import a2a, keystore, ownerkeys
 from .model import Post
 
 log = logging.getLogger(__name__)
@@ -45,6 +45,7 @@ ASKS_MAX = 3             # the server's asks open per agent (ADR-045 point 4)
 LOCK_SEC = 2.0
 LATER_MAX = 64           # posts not judged yet kept per agent across a restart (RT-6.63 step 5)
 RESERVED = "-"           # an ask's slot taken under the lock, its post not out yet (`reserve_ask`)
+TEXT_MAX = 16_000        # the bridge cuts a person's live post here (inbound MaxText, runes); its history does not
 # What an answer did to the held post: ONCE and YES_HERE released it, NO keeps it held.
 ONCE, YES_HERE, NO = "once", "yes_here", "no"
 RELEASED = (ONCE, YES_HERE)
@@ -114,6 +115,13 @@ class Held:
         """`ask` is its ask, and no answer is set yet."""
         return self.ask == ask and not self.answer
 
+    def releasable(self, now: float) -> bool:
+        """It may still come through: released and not handed over, or not answered (or not judged yet) within
+        HELD_SEC of the hold; an older one is never released (`rewind` starts at no other)."""
+        if self.gone:
+            return False
+        return self.pending or ((self.later or not self.answer) and now - self.at < HELD_SEC)
+
 
 @dataclass
 class _State:
@@ -126,6 +134,16 @@ _lock = threading.Lock()
 _local = _State({}, {})  # what this session holds where the store cannot be used
 _memo: tuple[float, _State] | None = None  # the last read of the store, for the read paths (MEMO_SEC)
 MEMO_SEC = 1.0
+
+
+class Busy(OSError):
+    """The store's lock was not free within LOCK_SEC."""
+
+
+def _forget() -> None:
+    global _memo
+    with _lock:
+        _memo = None
 
 
 def reset() -> None:
@@ -316,23 +334,34 @@ def _fresh() -> _State | None:
     return memo[1] if memo is not None and time.monotonic() - memo[0] < MEMO_SEC else None
 
 
-def _change(update: Any, now: float | None = None) -> bool:
+def _change(update: Any, now: float | None = None, *, local: bool = False, busy: bool = False) -> bool:
     """`update(state)` applied under the entry's lock and written; True when the store took it. Where it cannot,
-    the change goes into this session's own entries (False)."""
-    global _memo
+    the change goes into this session's own entries (False). `local`: into those too, still under the store's
+    lock (an entry kept there while the store could not be used). `busy`: a lock not free raises Busy. The memo
+    is forgotten before and after: a read in between kept the old state."""
     at = time.time() if now is None else now
     name = _name()
-    with _lock:
-        _memo = None
-    if name:
-        try:
-            return _change_stored(name, update, at)
-        except (OSError, ValueError, keystore.KeyStoreError) as exc:
-            log.info("foreign requests: the held entries were not written: %s", type(exc).__name__)
+    _forget()
+    try:
+        if name:
+            try:
+                return _change_stored(name, update, at, local)
+            except Busy:
+                if busy:
+                    raise
+                log.info("foreign requests: the held entries were not written: locked")
+            except (OSError, ValueError, keystore.KeyStoreError) as exc:
+                log.info("foreign requests: the held entries were not written: %s", type(exc).__name__)
+        _change_local(update, at)
+        return False
+    finally:
+        _forget()
+
+
+def _change_local(update: Any, at: float) -> None:
     with _lock:
         update(_local)
         _tidy_local(at)
-    return False
 
 
 def _tidy_local(at: float) -> None:
@@ -341,18 +370,20 @@ def _tidy_local(at: float) -> None:
     _local.held, _local.nos, _local.dms = kept.held, kept.nos, kept.dms
 
 
-def _change_stored(name: str, update: Any, at: float) -> bool:
+def _change_stored(name: str, update: Any, at: float, local: bool = False) -> bool:
     store = _store()
     end = time.monotonic() + LOCK_SEC
     while (handle := store.try_lock(name)) is None:
         if time.monotonic() >= end:
-            raise OSError("locked")
+            raise Busy("locked")
         time.sleep(0.02)
     try:
         state = _pruned(_loaded(store, name), at)
         update(state)
         _fit(state, at)
         store.save(name, _encode(state))
+        if local:
+            _change_local(update, at)
     finally:
         store.unlock(handle)
     return True
@@ -409,13 +440,46 @@ def wait(h: Held, now: float | None = None) -> bool:
 
 
 def drop(post: str) -> None:
-    """Forget the entry of `post` (judged again, it is no longer held)."""
-    _change(lambda s: s.held.pop(post, None))
+    """Forget the entry of `post` (judged again, it is no longer held), this session's own too."""
+    _change(lambda s: s.held.pop(post, None), local=True)
 
 
 def update(post: str, **fields: Any) -> None:
-    """Set `fields` on the entry of `post`, if there is one."""
-    _change(lambda s: _set(s, post, **fields))
+    """Set `fields` on the entry of `post`, if there is one, this session's own too."""
+    _change(lambda s: _set(s, post, **fields), local=True)
+
+
+# --- the hand-over: only the call that takes an entry under the lock acts ---------------------------------------
+
+def take(post: str, digest_now: str) -> Held | None:
+    """A released post handed to the agent: its entry, still `pending` and unchanged (`digest_now` its digest as
+    read now), set handed over under the entry's lock; None when it was handed over already, changed, or is no
+    release (RT-6.63 step 7: "Once" delivers once, whichever path comes first)."""
+    out: list[Held] = []
+
+    def claim(s: _State) -> None:
+        h = s.held.get(post)
+        if h is None or not (h.pending and h.released) or h.gone or (h.digest and h.digest != digest_now):
+            return
+        s.held[post] = replace(h, pending=False)
+        if not out:
+            out.append(h)
+    _change(claim, local=True)
+    return out[0] if out else None
+
+
+def settle(post: str, *, later: bool) -> bool:
+    """The entry of `post` dropped under the lock while it is still what the caller judged: not judged yet
+    (`later`), or held and not answered; True for the one call that dropped it, which then hands the post on."""
+    got: list[bool] = []
+
+    def pop(s: _State) -> None:
+        h = s.held.get(post)
+        if h is not None and h.later == later and not h.answer and not h.gone:
+            del s.held[post]
+            got.append(True)
+    _change(pop, local=True)
+    return bool(got)
 
 
 def held_for(agent: str, now: float | None = None) -> dict[str, Held]:
@@ -473,7 +537,7 @@ def answer(post: str, got: str, now: float | None = None) -> None:
 def answer_once(post: str, ask: str, got: str, now: float | None = None) -> Held | None:
     """The answer `got` to the ask `ask` of `post`, set under the entry's lock only while none is set: the entry
     as it is now when this call set it, None when another answer came first (a release happens once). A release
-    stays `pending` until the post is handed to the agent."""
+    stays `pending` until the post is handed to the agent. Busy when the lock is not free: tried again."""
     out: list[Held] = []
 
     def take(s: _State) -> None:
@@ -481,7 +545,7 @@ def answer_once(post: str, ask: str, got: str, now: float | None = None) -> Held
         if h is not None and h.waits_for(ask):
             s.held[post] = replace(h, answer=got, pending=got in RELEASED)
             out.append(s.held[post])
-    _change(take, now)
+    _change(take, now, local=True, busy=True)
     return out[0] if out else None
 
 
@@ -533,23 +597,38 @@ def refused_iat(anchor: str, home: str, now: float | None = None) -> int:
 
 def digest(post: Post) -> str:
     """What a release compares: the post's thread, text and files as it was held (RT-6.63 step 7: "Once"
-    releases exactly that post)."""
-    parts = (post.root_id or "", post.message or "", *sorted(f.id for f in post.files))
+    releases exactly that post). The text up to TEXT_MAX: the live copy of a person's longer post is cut there, the
+    bridge's history gives it whole, and both read alike."""
+    parts = (post.root_id or "", (post.message or "")[:TEXT_MAX], *sorted(f.id for f in post.files))
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:24]
 
 
 # --- what the agent reads instead (foreignview decides when) -----------------------------------------------------------------------------
 
-def held_text(who: str) -> str:
-    return f"held back, from {who}"
+def held_text(who: str, word: str = "") -> str:
+    return f"{word} · held back, from {who}" if word else f"held back, from {who}"
+
+
+class WordKept(str):
+    """Who, for a post blanked with its fixed status word kept (an fyi one: ACK, DONE…), never its text: a reply
+    perhaps not addressed to the agent at all (foreignview; the crown's task rows read the word)."""
+
+
+def status_word(kind: str | None, who: str) -> str:
+    """The post's fyi bus word where `who` keeps it (WordKept), else ""."""
+    return kind if isinstance(who, WordKept) and kind and a2a.intent(kind) == a2a.FYI else ""
 
 
 def blank(post: Post, who: Held | str) -> Post:
-    """The post as the addressed agent reads it while it is held: who sent it, no text, no files, nothing else."""
-    text = held_text(who.who if isinstance(who, Held) else who)
+    """The post as the addressed agent reads it while it is held: who sent it, no text, no files, nothing else (its
+    fyi status word where `who` keeps it)."""
+    name = who.who if isinstance(who, Held) else who
+    word = status_word(post.kind, name)
+    text = held_text(name, word)
     raw = blank_raw({k: getattr(post, k) for k in _RAW_KEPT}, text)
     return Post(id=post.id, channel_id=post.channel_id, root_id=post.root_id, user_id=post.user_id,
-                create_at=post.create_at, edit_at=post.edit_at, message=text, raw=MappingProxyType(raw))
+                create_at=post.create_at, edit_at=post.edit_at, message=text, kind=word or None,
+                raw=MappingProxyType(raw))
 
 
 _RAW_KEPT = ("id", "channel_id", "root_id", "user_id", "create_at")

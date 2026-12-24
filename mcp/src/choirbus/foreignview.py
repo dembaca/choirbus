@@ -67,8 +67,11 @@ def blanked(posts: Sequence[Post], got: Mapping[str, str]) -> list[Post]:
 
 def shown_raw(items: Sequence[Mapping[str, Any]], got: Mapping[str, str]) -> list[dict[str, Any]]:
     """Raw posts (JSON) as hidden() judged their posts."""
-    return [foreignhold.blank_raw(i, foreignhold.held_text(got[str(i.get("id", ""))]))
-            if str(i.get("id", "")) in got else dict(i) for i in items]
+    return [_raw_blank(i, got[str(i.get("id", ""))]) if str(i.get("id", "")) in got else dict(i) for i in items]
+
+
+def _raw_blank(item: Mapping[str, Any], who: str) -> dict[str, Any]:
+    return foreignhold.blank_raw(item, foreignhold.held_text(who, foreignhold.status_word(a2a.kind_of(item), who)))
 
 
 async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
@@ -149,6 +152,7 @@ class _Read:
     username: str = ""
     names: frozenset[str] = frozenset()
     elsewhere: set[str] = field(default_factory=set)
+    unsure: set[str] = field(default_factory=set)  # replies counted as addressed without knowing their thread
 
 
 def mirrored(client: Any, post: Any) -> str:
@@ -171,9 +175,14 @@ def _by_store(client: Any, posts: Sequence[Post], me: str) -> tuple[dict[str, st
     judge (by an author the setting judges, or a copy) and which of them are copies."""
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
     entry = _entries(posts, copies, foreignhold.held_for(me))
-    out = {i: h.who for i, h in entry.items() if h is not None and not h.released}
+    out = {p.id: h.who for p in posts if (h := entry[p.id]) is not None and not _shows(h, p)}
     rest = [p for p in posts if entry[p.id] is None and _judged_here(client, p, me, copies)]
     return out, rest, set(copies)
+
+
+def _shows(h: Any, p: Post) -> bool:
+    """Released, and the post itself unchanged since it was held (its digest): a changed one is held again."""
+    return bool(h.released and (p.id != h.post or not h.digest or foreignhold.digest(p) == h.digest))
 
 
 def _entries(posts: Sequence[Post], copies: Mapping[str, str], kept: Mapping[str, Any]) -> dict[str, Any]:
@@ -203,8 +212,20 @@ async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> d
         return out
     r = await _read(client, posts, me, whole)
     out |= {p.id: COPY_WHO for p in rest if p.id in copies and await _addressed(r, p)}
+    out |= await _system_hidden(client, [p for p in rest if p.id not in copies and a2a.system(p)])
     items = await _items(r, [p for p in rest if p.id not in copies])
-    return out | (await _judged(foreigngate.judging(client, me, setting), items) if items else {})
+    got = await _judged(foreigngate.judging(client, me, setting), items) if items else {}
+    return out | {i: foreignhold.WordKept(who) if i in r.unsure else who for i, who in got.items()}
+
+
+async def _system_hidden(client: Any, posts: list[Post]) -> dict[str, str]:
+    """A system reply (anyone's client can set the prop) by someone of another circle: held back while a record
+    is in force, as the inbox hides it (RT-6.63 step 2)."""
+    if not posts:
+        return {}
+    classes = await gate.author_classes(client, posts)
+    return {p.id: _who(foreigngate.author_of(client, p)) for p, c in zip(posts, classes, strict=True)
+            if c in (gate.OTHER, gate.FOREIGN)}
 
 
 COPY_WHO = "an author this host cannot name"  # a bridge's copy of a post not released (mirrored)
@@ -264,16 +285,25 @@ async def _addressed(r: _Read, p: Post, facts: Any = _UNREAD) -> bool:
 
 
 def _mine(r: _Read, p: Post, facts: Any) -> bool:
-    """A reply in the agent's own thread; not knowing the thread, on a read that is not a whole thread, it counts
-    as one."""
+    """A reply in the agent's own thread. Not knowing the thread, on a read that is not a whole thread, it counts
+    as one (`unsure`: read with its fyi status word only). A page with the root by someone else that does not
+    name the agent: not addressed."""
     if not p.root_id:
         return False
     if facts is None:
+        if not r.whole:
+            r.unsure.add(p.id)
         return not r.whole
     if r.whole:
         return bool(facts.author == r.me or facts.first.get(r.me, p.create_at) < p.create_at)
-    unsure = getattr(facts, "partial", False)  # a page with the root: the agent's replies may lie outside it
-    return bool(facts.author == r.me or r.me in facts.posters or unsure)
+    if facts.author == r.me or r.me in facts.posters:
+        return True
+    return bool(getattr(facts, "partial", False)) and _root_names_me(r, facts)
+
+
+def _root_names_me(r: _Read, facts: Any) -> bool:
+    named = {n.lower().lstrip("@") for n in facts.named}
+    return bool(named & ({r.me.lower(), r.username.lower()} | {n.lower() for n in r.names}) - {""})
 
 
 @dataclass

@@ -293,7 +293,7 @@ def test_once_releases_exactly_the_post_unchanged() -> None:
     assert foreignhold.held_for(AGENT)[original.id].answer == "once"
     assert _read([original]) == [TEXT]                                       # read as it is from now on
     e = _event()
-    assert _arrive(client, e) == foreigngate.DECIDED and e.request_ok       # a backfill reads it released
+    assert _arrive(client, e) == foreigngate.SKIP and not e.held_back      # a backfill: handed over once only
 
 
 def test_yes_and_here_without_a_newer_record_counts_as_once() -> None:

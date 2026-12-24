@@ -39,13 +39,15 @@ class Port(Client):
         self.dms: list[tuple[str, str]] = []
         self.marked: list[tuple[str, str]] = []
         self.slow = 0.0
+        self.unreadable = False
 
     def known_post(self, post_id: str) -> Post | None:
         return self.memory.get(post_id)
 
     async def thread(self, root: str) -> Thread:
-        """A thread from the memory too (as the first build read a held post), never a DM's: it has none."""
-        if root.startswith("n1:@dm:") or root not in self.memory:
+        """A thread from the memory too (as the first build read a held post), never a DM's: it has none. A root
+        not in the memory reads as a thread without it (read, and not there); `unreadable` fails the read."""
+        if root.startswith("n1:@dm:") or self.unreadable:
             raise KeyError(root)
         return Thread(root_id=root, posts=tuple(p for p in self.memory.values() if root in (p.id, p.root_id)))
 

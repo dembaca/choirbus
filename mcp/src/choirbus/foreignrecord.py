@@ -55,7 +55,8 @@ class Setting:
     approved in the home, `why` why it is AS_TODAY (or why it waits), `act`: a person can do something about it,
     `wait`: foreign requests are held back until the carrier is read (no ask), `until` and `iat` those of the
     record in force, 0 without one; `record` its envelope as the carrier brought it, b"" without one: the host's
-    ask carries it on its card (ADR-045 point 2)."""
+    ask carries it on its card (ADR-045 point 2). `sure`: AS_TODAY for certain, no record or one that lapsed,
+    never in doubt: only that frees a held post (RT-6.63 step 7)."""
 
     level: str = AS_TODAY
     people: tuple[str, ...] = ()
@@ -66,6 +67,7 @@ class Setting:
     until: int = 0
     iat: int = 0
     record: bytes = field(default=b"", compare=False, repr=False)
+    sure: bool = False
 
 
 def reset() -> None:
@@ -316,13 +318,13 @@ def _envelope(c: pinning.Checked) -> bytes:
 
 def _in_force(top: list[pinning.Checked], home: str, now: int) -> Setting:
     if not top:
-        return Setting(why="no signed setting of this host's owner", home=home)
+        return Setting(why="no signed setting of this host's owner", home=home, sure=True)
     c = top[0]
     if c.kind != KIND:
         return Setting(why="this release cannot read the newest signed setting: update this host", act=True, home=home)
     if c.obj["until"] <= now:
         return Setting(why=f"the signed setting ended on {approvallevel._utc(c.obj['until'])}: sign it again",
-                       act=True, home=home)
+                       act=True, home=home, sure=True)
     level, people = signedobj.foreign_request_level(c.obj, home)
     got = Setting(level, people, "", False, False, home, int(c.obj["until"]), int(c.obj["iat"]), _envelope(c))
     if level in signedobj.FOREIGN_LEVELS:

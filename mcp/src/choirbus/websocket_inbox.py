@@ -74,6 +74,8 @@ class ClassifiedEvent:
     request_ok: bool = False
     # ... or one held back: its post is blanked to "held back, from <who>", and it is gated.
     held_back: bool = False
+    # RT-6.63: judged again (foreigngate.Gate.rejudge): it acts only while its entry still waits.
+    rejudged: bool = False
 
 
 # RT-6.12 step 3: an edited post (PostEvent.edited) wakes the bot only when
@@ -709,19 +711,20 @@ class WebSocketInbox:
 
     async def _receipt(self, queued: ClassifiedEvent, kind: str, channel_type: str | None) -> None:
         """The receipt this agent owes for a live post, or the watch of the holder's (#813)."""
-        mine = await self._in_own_thread(queued.post, kind)
+        mine = bool(await self._in_own_thread(queued.post, kind))
         if kind not in ("mention", "dm") and not queued.guest and (
                 broadcast(queued.post.message) or queued.post.to == a2a.ALL):
             kind = receipt.BROADCAST  # wakes every agent of the home and the lobby (RT-6.2 step 4), #893
         await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated), mine, kind,
                               (channel_type or "").upper() in ("D", "G"))
 
-    async def _in_own_thread(self, post: Post, kind: str) -> bool:
+    async def _in_own_thread(self, post: Post, kind: str) -> bool | None:
         """A reply in a thread this agent posted in (not a mention or DM, which name it): its
-        receipt is owed by this agent too (#813, RT-6.12 step 7)."""
+        receipt is owed by this agent too (#813, RT-6.12 step 7). None: unsure (the thread was not
+        read); the foreign-request gate holds such a reply while a record is in force (RT-6.63)."""
         if not (post.root_id and kind not in ("mention", "dm") and self.in_my_thread and self._bot_user_id):
             return False
-        return bool(await self.in_my_thread({"post": {"root_id": post.root_id}}, self._bot_user_id))
+        return await self.in_my_thread({"post": {"root_id": post.root_id}}, self._bot_user_id)
 
     def _edit_may_wake(self, post: Post) -> bool:
         """RT-6.12 step 3: an edit wakes at most once per post, never for one
@@ -879,7 +882,7 @@ class WebSocketInbox:
         home = not (event.guest or event.lobby)  # a broadcast is receipted in the home only (#893)
         if event.kind == "mention" or (home and (broadcast(post.message) or post.to == a2a.ALL)):
             return True
-        return await self._in_own_thread(post, event.kind)
+        return bool(await self._in_own_thread(post, event.kind))
 
     async def _departed(self, event: ClassifiedEvent) -> None:
         """RT-6.21: a mention of an agent that is gone or not in the channel.
