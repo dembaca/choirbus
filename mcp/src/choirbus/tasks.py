@@ -99,7 +99,7 @@ def mentions(message: str) -> list[str]:
     agents, not only the registrar's prefix, so a person's `@cb-…` or `@<readable name>` names an
     agent too (RT-6.6 step 5). Read as departed.mentioned does (no `a@agent-x.example`)."""
     out: list[str] = []
-    for m in _MENTION.findall(message or ""):
+    for m in _MENTION.findall(a2a.visible(message or "")):
         name = m.rstrip(".").lower()
         if name not in out and is_agent_name(name):
             out.append(name)

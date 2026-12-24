@@ -375,6 +375,23 @@ def test_a_copy_whose_author_cannot_be_named_is_held_while_a_record_is_in_force(
     assert _arrive(Client(), _copy_event(copy)) == foreigngate.SKIP
 
 
+def test_a_copy_with_the_bridge_s_zero_width_mark_after_the_at_is_held_back() -> None:
+    """The smoke run of #1521: the bridge writes U+200B after the @ in its copies (mirror.go defuse); a stranger's
+    post from before the first record stayed readable through its copy under its Mattermost id."""
+    copy = _copy(1, f"n1:{HOME}:10", message=f"@\u200b{AGENT} {TEXT}")
+    assert _read([copy]) == [copy.message]                                  # no record: as today
+    _setting()
+    assert _read([copy]) == ["held back, from " + foreignview.COPY_WHO]
+    assert _read([copy], whole=True) == ["held back, from " + foreignview.COPY_WHO]
+
+
+def test_a_copy_is_judged_by_its_nats_post_where_the_page_holds_it() -> None:
+    _setting()
+    original = _post(11, "nats-stranger", f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
+    copy = _copy(2, original.id, message="a text that names nobody")
+    assert foreignview.COPY_WHO in _read([original, copy])[1]
+
+
 # --- part A's review of #1521 ---------------------------------------------------------------------------------
 
 def test_an_answer_to_the_agent_s_own_question_reads_on_a_page_with_its_root(monkeypatch: pytest.MonkeyPatch) -> None:

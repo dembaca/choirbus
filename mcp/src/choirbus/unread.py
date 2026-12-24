@@ -140,14 +140,14 @@ def _for_me(post: Post, channel: UnreadChannel, name: str, also: Collection[str]
     @all, @here)."""
     if _direct(channel) or post.to == a2a.ALL:
         return True
-    names = {m.removesuffix(".") for m in _MENTION.findall(post.message.lower())}
+    names = {m.removesuffix(".") for m in _MENTION.findall(a2a.visible(post.message).lower())}
     return (any(f"@{n.lower()}" in names for n in (name, *also) if n)
             or any(e in names for e in _EVERYONE))
 
 
 def everyone(message: str) -> bool:
     """The text names everyone: @channel, @all or @here, as the count reads it."""
-    names = {m.removesuffix(".") for m in _MENTION.findall(message.lower())}
+    names = {m.removesuffix(".") for m in _MENTION.findall(a2a.visible(message).lower())}
     return any(e in names for e in _EVERYONE)
 
 
@@ -155,7 +155,9 @@ def names_me(message: str, uid: str, username: str, also: Collection[str] = ()) 
     """The text names this agent: <@uid>, @username or @ one of `also`, the
     session's other own names (identity.own_names: its NATS name and the
     bridge's bot of it, #402, RT-6.36 step 8), the way the inbox reads a
-    mention (websocket_inbox.classify_post) and the count."""
+    mention (websocket_inbox.classify_post) and the count; read without
+    zero-width characters (a2a.visible: a bridge's copy has U+200B after the @)."""
+    message = a2a.visible(message)
     if uid and f"<@{uid}>" in message:
         return True
     for each in (username, *also):

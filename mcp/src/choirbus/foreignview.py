@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import a2a, foreignask, foreigngate, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, trust, unread
@@ -222,7 +222,16 @@ def _split(rest: list[Post], copies: set[str]) -> tuple[list[Post], list[Post]]:
 
 
 async def _copies_hidden(r: _Read, copies: list[Post]) -> dict[str, str]:
-    return {p.id: COPY_WHO for p in copies if await _addressed(r, p)}
+    return {p.id: COPY_WHO for p in copies if await _addressed(r, _as_original(r, p))}
+
+
+def _as_original(r: _Read, copy: Post) -> Post:
+    """A copy judged by the text of its NATS post where the session knows it (on the page or in its memory); else
+    by its own, which names_me reads without the bridge's zero-width marks (a2a.visible)."""
+    nats = mirrored(r.client, copy)
+    known = getattr(r.client, "known_post", None)
+    got = next((q for q in r.page if q.id == nats), None) or (known(nats) if callable(known) else None)
+    return replace(copy, message=got.message) if isinstance(getattr(got, "message", None), str) else copy
 
 
 def _words_kept(got: dict[str, str], unsure: set[str]) -> dict[str, str]:
