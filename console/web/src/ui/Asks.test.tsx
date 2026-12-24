@@ -721,5 +721,7 @@ describe("the note of an ask Mattermost is enough for (#1493)", () => {
     const html = note(Date.UTC(2026, 8, 3, 12) / 1000)
     expect(html).toContain('<a class="term-soon" href="?view=homes">')
     expect(html).toContain("approval in Mattermost is enough until 3 Sept</a>")
+    // app.css keeps .term-soon on one line: at an ask it wraps, or a phone's row is too narrow for it
+    expect(css).toMatch(/\.asks__waived \.term-soon \{[^}]*max-width: 100%;[^}]*white-space: normal/)
   })
 })
