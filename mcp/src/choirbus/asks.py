@@ -117,16 +117,17 @@ def marks(count: int) -> list[str]:
     return a2a.answer_marks(count)
 
 
-def answer_line(answers: list[str], decision: bool) -> str:
+def answer_line(answers: list[str], decision: bool, *, reply: bool = True) -> str:
     """The `Answer` field's text: every answer with its own emoji, by position,
-    none twice; none given, 👍 yes (to the decision) and 👎 no."""
+    none twice; none given, 👍 yes (to the decision) and 👎 no. `reply` False: no "or reply in this
+    thread", for a card whose keycap alone counts (the server's ask of RT-6.63 step 6)."""
     alts = answers if 2 <= len(answers) <= MAX_CHOICES else []
     if alts:
         parts = [f"{m} = {a}" for m, a in zip(marks(len(alts)), alts, strict=True)]
     else:
         yes, no = a2a.answer_symbol(Answer.YES), a2a.answer_symbol(Answer.NO)
         parts = [f"{yes} = yes to the decision" if decision else f"{yes} = yes", f"{no} = no"]
-    return " · ".join(parts) + " · or reply in this thread"
+    return " · ".join(parts) + (" · or reply in this thread" if reply else "")
 
 
 def _path(uid: str) -> Path:
@@ -518,6 +519,12 @@ def question_settled(uid: str, post_id: str) -> None:
 
 
 FOREIGN_SCOPE = "foreign_request/1"  # foreignmark.MARK_SCOPE: the server's ask for a held foreign request
+
+
+def is_foreign(uid: str, post_id: str) -> bool:
+    """Whether `post_id` is the server's ask for a held foreign request (RT-6.63 step 6), by its card's scope:
+    its answers are the server's, never the agent's (they never reach the model, `resolve_ask` refuses it)."""
+    return typed_of(_all_cards(uid).get(post_id, "")).get("scope") == FOREIGN_SCOPE
 
 
 def open_to(uid: str, human: str) -> list[str]:

@@ -219,7 +219,8 @@ def test_tasks_first_followed_and_mandated_pass_and_a_follow_not_settled_waits_w
     monkeypatch.setattr(follow, "judge", pending)
     e = _event(agent, 2)
     assert _arrive(Client(), e) == foreigngate.LATER                       # judged again later
-    assert not e.held_back and not gatehost.asked and not foreignhold.held_for(AGENT)
+    assert not e.held_back and not gatehost.asked
+    assert [h.later for h in foreignhold.held_for(AGENT).values()] == [True]  # kept as not judged yet, no ask
 
 
 def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.MonkeyPatch) -> None:

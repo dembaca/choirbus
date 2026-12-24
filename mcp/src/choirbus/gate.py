@@ -481,6 +481,13 @@ def mark_gated(uid: str, post_id: str) -> None:
     _write(uid, state)
 
 
+def unmark_gated(uid: str, post_id: str) -> None:
+    """RT-6.63 step 7: a held post released: the listener wakes for it again."""
+    state = _read(uid)
+    if state["GATED"].pop(post_id, None) is not None:
+        _write(uid, state)
+
+
 def gated(uid: str) -> set[str]:
     return set(_read(uid)["GATED"])
 

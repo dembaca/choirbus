@@ -10149,8 +10149,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    agents of the home read the post as today.
    - **A stored entry:** per held post its id, the requester's anchor, the agent and the ask, in the
      host's login store, which all sessions of the owner on the host share; every read path above checks
-     it. A restart keeps it. An answer that comes after the agent's session ended is applied by the next
-     session of that agent name at its start; an entry with no answer lapses after 24 hours.
+     it. A restart keeps it. A new process judges each held entry again by the record in force and asks
+     anew, once, where its ask is still open (the coordinator's decision of 2026-12-24); an answer given while
+     no session of the agent runs has no effect (RT-6.63 step 7); an entry with no answer lapses after 24 hours.
    - **Tasks first.** `followed` (RT-6.54) and `mandated` (RT-6.26) are judged today at delivery, the gate
      at arrival; the order flips: a post is judged for both before the gate. A follow not yet settled
      (`follow_pending`) holds the post without an ask, until it is judged; it comes as a task, or is
@@ -10162,7 +10163,7 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    in every agent's digest and, for a DM, in the home. The requester gets one system reply in its thread
    (`props.<prefix>system`, RT-6.16 step 9): the agent asked its person.
    - **Apart from the agent's own asks:** it does not count in the `ask_human` queue (`asks.QUEUE_MAX`).
-     At most three such asks open per agent; a further request is held back without an ask.
+     At most three such asks open per agent; a further request is held back, its ask waits for a free slot.
    - **One ask per person, home and agent.** Only one post per person is held for an ask; their later
      posts are held back without one.
    - **"Yes, and here"** in the console: the person is added to the record (point 5), with the passkey
