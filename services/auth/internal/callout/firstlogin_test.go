@@ -57,8 +57,12 @@ func TestTwoFirstSignInsOfTheSamePersonAtOnceBothGetIn(t *testing.T) {
 	if second != nil {
 		t.Fatalf("the second sign-in: %v", second)
 	}
-	if sub, state, err := dir.ResolveName(ctx5(t), "mattermost", "eve"); err != nil || state != directory.NameHeld || sub != "sub-eve" {
-		t.Fatalf("eve's name %q %v %v", sub, state, err)
+	sub, state, err := dir.ResolveName(ctx5(t), "mattermost", "eve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := [2]any{sub, state}, [2]any{"sub-eve", directory.NameHeld}; got != want {
+		t.Fatalf("eve's name %v, want %v", got, want)
 	}
 }
 
@@ -77,8 +81,12 @@ func refusedAndNothingWritten(t *testing.T, c *cl, dir *directory.Store, id toke
 	if _, _, after, _ := dir.Identity(ctx5(t), id.Subject); after != known {
 		t.Fatal("the refusal wrote the identity")
 	}
-	if s, r, _, _, err := dir.Account(ctx5(t), "mattermost", id.Owner); err != nil || s != sub || r != rev {
-		t.Fatalf("the refusal wrote the index: %q %d, was %q %d, %v", s, r, sub, rev, err)
+	s, r, _, _, err := dir.Account(ctx5(t), "mattermost", id.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, was := [2]any{s, r}, [2]any{sub, rev}; got != was {
+		t.Fatalf("the refusal wrote the index: %v, was %v", got, was)
 	}
 }
 
