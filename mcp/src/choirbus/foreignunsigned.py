@@ -10,7 +10,8 @@ answer of `ownerkeys.standing`, asked once for this judgement, in its thread, de
 - `once`: only the record with exactly the noted digest holds on, until a signed one comes or it runs out; the entry is
   never written again. A host without the entry, a new one or one that pinned before, takes none.
 - `unsure`, an entry that is locked or cannot be read, or a signed record that cannot be checked now: it does not
-  count, and foreign requests are held with no ask, as in any doubt, for at most foreignrecord.WAIT_SEC.
+  count, and foreign requests are held with no ask, as in any doubt, for at most foreignrecord.WAIT_SEC. A "Nobody"
+  this process found in force for this home (`_last`) holds on instead, until its end: it only narrows.
 
 One that ran out, or a noted one that is not on the carrier now, leaves today's rule and says so in bus_info. The entry
 of signed records is never written here (`first_seen` only says where it starts).
@@ -31,12 +32,15 @@ from .signedobj import SignedObjectError
 
 FORM = 1
 AFTER_KEY = "not signed: set before the first passkey; it holds until its end or until it is signed on the console's Manage page"
+NOBODY_IN_DOUBT = ("not signed; whether it counts is not certain now (see trust.ever_pinned): \"Nobody\" holds on meanwhile, "
+                   "until its end")
 SIGNED_CAME = "a signed setting came too, and the owner's keys cannot be used now"
 _ENTRY = signedobj._obj({"form": signedobj._int(FORM, FORM), "digest": signedobj._hex64, "iat": signedobj._int(),
                          "until": signedobj._int()})
 
 _lock = threading.Lock()
 _doubt_since: float | None = None  # monotonic: since when an unsigned record is in doubt
+_last: Setting | None = None  # the unsigned setting the last certain judgement found in force (foreignrecord._last's twin)
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,7 @@ def reset() -> None:
     """Forget what the carrier brought and the doubt; the entry stays, as at a restart."""
     unsigned.reset(unsigned.REQUESTS)
     _sure()
+    _none_holds()
 
 
 def over(signed: Setting, now: int, wait: float) -> Setting:
@@ -76,11 +81,29 @@ def over(signed: Setting, now: int, wait: float) -> Setting:
     try:
         got = _judge(signed, look)
     except _Doubt as exc:
-        return _held(str(exc), look.home)
+        return _in_doubt(str(exc), look)
     except Exception as exc:  # noqa: BLE001 — in doubt: held
-        return _held(f"the unsigned setting could not be judged ({type(exc).__name__})", look.home)
-    _sure()
+        return _in_doubt(f"the unsigned setting could not be judged ({type(exc).__name__})", look)
+    _checked_now(got)
     return got
+
+
+def _checked_now(got: Setting) -> None:
+    """A judgement not in doubt: the unsigned record it found in force, or that one ran out, is what doubt later goes
+    by (as foreignrecord._checked_now); that no unsigned one counts, `_judge` says itself (`_none_holds`)."""
+    global _last
+    _sure()
+    if got.unsigned:
+        with _lock:
+            _last = got
+    elif got.sure:
+        _none_holds()
+
+
+def _none_holds() -> None:
+    global _last
+    with _lock:
+        _last = None
 
 
 def _look(now: int, wait: float) -> _Look | None:
@@ -101,10 +124,12 @@ def _name(owner: str) -> str:
 
 def _judge(signed: Setting, look: _Look) -> Setting:
     if _signed_known(signed, look.now):
+        _none_holds()
         _forget(look)
         return signed
     got = ownerkeys.standing(look.now)
     if got.kind == ONCE and not look.noted:
+        _none_holds()
         return replace(signed, note=unsigned.why_not(got))
     _certain(got, signed, look)
     return _newest(look) if got.kind == NEVER else _noted_one(look)
@@ -204,6 +229,15 @@ def _none(why: str, look: _Look) -> Setting:
 
 
 # --- in doubt ---------------------------------------------------------------------------------------------------
+
+def _in_doubt(why: str, look: _Look) -> Setting:
+    """A "Nobody" found in force here holds on until its end; else held for a time."""
+    with _lock:
+        last = _last
+    if fr._nobody_holds(last, look.now) and look.home in ("", last.home):
+        return replace(last, why=why, note=NOBODY_IN_DOUBT)
+    return _held(why, look.home)
+
 
 def _held(why: str, home: str) -> Setting:
     """Held with no ask, bounded as every doubt of the setting is; then today's rule."""

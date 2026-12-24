@@ -195,6 +195,102 @@ def test_a_doubt_that_passes_counts_at_the_next_use_and_the_next_doubt_waits_ane
         assert w.setting().level == "approved"
 
 
+NOBODY = w.bare(w.requests_obj("nobody", 10))
+
+
+def _a_long_doubt(monkeypatch: pytest.MonkeyPatch, now: int = AT) -> rec.Setting:
+    """The setting at the end of a doubt much longer than one is held for."""
+    clock = [1000.0]
+    with monkeypatch.context() as m:
+        m.setattr(foreignunsigned.time, "monotonic", lambda: clock[0])
+        w.setting(now)
+        clock[0] += 5 * rec.WAIT_SEC
+        return w.setting(now)
+
+
+@pytest.mark.parametrize("what", sorted(DOUBTS))
+def test_a_nobody_found_in_force_holds_through_every_doubt_until_its_end(what: str, host: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(approvallevel, "LOCK_SEC", 0.0)
+    monkeypatch.setattr(ownerkeys, "LOCK_SEC", 0.0)
+    w.send(NOBODY)
+    assert w.setting().level == "nobody"
+    if what == "the entry cannot be written":
+        w.send(w.bare(w.requests_obj("members", 20)))         # only a new record is written
+    DOUBTS[what](host, monkeypatch)
+    got = _a_long_doubt(monkeypatch)
+    assert (got.level, got.wait, got.unsigned) == ("nobody", False, True) and got.why
+    assert w.told()["level"] == "nobody" and "holds on" in w.told()["unsigned"]
+    assert _a_long_doubt(monkeypatch, got.until - 1).level == "nobody"
+    foreignunsigned._sure()
+    assert _a_long_doubt(monkeypatch, got.until).level == TODAY
+
+
+def test_a_nobody_never_found_in_force_is_held_for_a_bounded_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    w.word(None)
+    w.send(NOBODY)
+    _today_for_good(_a_long_doubt(monkeypatch))
+    w.word("never")
+    assert w.setting().level == "nobody"
+    w.restart(None)                                           # a new process has judged nothing
+    w.send(NOBODY)
+    _today_for_good(_a_long_doubt(monkeypatch))
+
+
+def test_a_newer_record_found_in_force_ends_a_nobody(monkeypatch: pytest.MonkeyPatch) -> None:
+    w.send(NOBODY)
+    assert w.setting().level == "nobody"
+    w.word(None)
+    w.send(MEMBERS)
+    assert _a_long_doubt(monkeypatch).level == "nobody"       # not judged yet
+    w.word("never")
+    assert w.setting().level == "members"
+    w.word(None)
+    _today_for_good(_a_long_doubt(monkeypatch))
+
+
+def test_a_nobody_holds_for_no_other_home(monkeypatch: pytest.MonkeyPatch) -> None:
+    w.send(NOBODY)
+    assert w.setting().level == "nobody"
+    approvallevel.bind(lambda: "elsewhere")
+    w.word(None)
+    _today_for_good(_a_long_doubt(monkeypatch))
+
+
+def test_a_nobody_holds_not_against_a_known_signed_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    w.send(NOBODY)
+    assert w.setting().level == "nobody"
+    _first_passkey()
+    w.send(w.signed(w.requests_obj("members", 61)))
+    assert w.setting().level == "members" and not w.setting().unsigned
+    follow.lost()                                             # the signed one's own doubt, by its own rules
+    got = _a_long_doubt(monkeypatch)
+    assert (got.level, got.wait, got.unsigned) == (TODAY, False, False)
+    assert foreignunsigned._last is None
+
+
+def test_a_newer_record_that_ran_out_ends_a_nobody_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    w.send(NOBODY)
+    assert w.setting().level == "nobody"
+    w.send(w.bare(w.requests_obj("members", 20, until=AT + 50)))
+    assert w.setting(AT + 60).level == TODAY and "ended on" in w.setting(AT + 60).why
+    w.word(None)
+    _today_for_good(_a_long_doubt(monkeypatch, AT + 60))
+
+
+@pytest.mark.parametrize("what", ["the first passkey", "a fixed pin that cannot be read"])
+def test_a_nobody_holds_not_once_it_is_certain_that_no_unsigned_record_counts(what: str, host: Path,
+                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    w.send(NOBODY)
+    assert w.setting().level == "nobody"
+    (host / ENTRY).unlink()
+    if what == "the first passkey":
+        _first_passkey()
+    else:
+        monkeypatch.setenv("CB_OWNER_PIN", "no pin line")
+    assert w.setting().level == TODAY and foreignunsigned._last is None
+
+
 # --- rule 5: after the first passkey ----------------------------------------------------------------------------------
 
 def _first_passkey(added: int = NOW + 60) -> None:
