@@ -439,59 +439,53 @@ func isWrongSequence(err error) bool {
 // Answer is the last answer of the person with the anchor token to the ask
 // of a home (RT-6.42 step 14), false when none is kept.
 func (s *KV) Answer(ctx context.Context, home string, ask uint64, token string) (mirror.Answer, bool, error) {
-	e, err := s.kv.Get(ctx, answerKey(home, ask, token))
-	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return mirror.Answer{}, false, nil
-	}
-	if err != nil {
-		return mirror.Answer{}, false, err
-	}
-	var a mirror.Answer
-	if err := json.Unmarshal(e.Value(), &a); err != nil {
-		return mirror.Answer{}, false, fmt.Errorf("store: %s: %w", e.Key(), err)
-	}
-	return a, true, nil
+	return getJSON[mirror.Answer](ctx, s.kv, answerKey(home, ask, token))
 }
 
 // SetAnswer keeps a person's last answer to an ask, over the one before.
 func (s *KV) SetAnswer(ctx context.Context, home string, ask uint64, token string, a mirror.Answer) error {
-	raw, err := json.Marshal(a)
-	if err != nil {
-		return err
-	}
-	_, err = s.kv.Put(ctx, answerKey(home, ask, token), raw)
-	return err
+	return putJSON(ctx, s.kv, answerKey(home, ask, token), a)
 }
 
 // Remark is what the bridge keeps of one person's copied console texts on an
 // ask of a home (rem.<home>.<ask>.<token>, ADR-031), false when none is kept.
 func (s *KV) Remark(ctx context.Context, home string, ask uint64, token string) (mirror.RemarkMark, bool, error) {
-	e, err := s.kv.Get(ctx, remarkMarkKey(home, ask, token))
-	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return mirror.RemarkMark{}, false, nil
-	}
-	if err != nil {
-		return mirror.RemarkMark{}, false, err
-	}
-	var r mirror.RemarkMark
-	if err := json.Unmarshal(e.Value(), &r); err != nil {
-		return mirror.RemarkMark{}, false, fmt.Errorf("store: %s: %w", e.Key(), err)
-	}
-	return r, true, nil
+	return getJSON[mirror.RemarkMark](ctx, s.kv, remarkMarkKey(home, ask, token))
 }
 
 // SetRemark keeps a person's mark of an ask, over the one before.
 func (s *KV) SetRemark(ctx context.Context, home string, ask uint64, token string, r mirror.RemarkMark) error {
-	raw, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	_, err = s.kv.Put(ctx, remarkMarkKey(home, ask, token), raw)
-	return err
+	return putJSON(ctx, s.kv, remarkMarkKey(home, ask, token), r)
 }
 
 func remarkMarkKey(home string, ask uint64, token string) string {
 	return "rem." + strings.TrimPrefix(answerKey(home, ask, token), "ans.")
+}
+
+// getJSON reads a key's JSON value, false when the key is not there.
+func getJSON[T any](ctx context.Context, kv jetstream.KeyValue, key string) (T, bool, error) {
+	var v T
+	e, err := kv.Get(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return v, false, nil
+	}
+	if err != nil {
+		return v, false, err
+	}
+	if err := json.Unmarshal(e.Value(), &v); err != nil {
+		var none T
+		return none, false, fmt.Errorf("store: %s: %w", e.Key(), err)
+	}
+	return v, true, nil
+}
+
+func putJSON(ctx context.Context, kv jetstream.KeyValue, key string, v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = kv.Put(ctx, key, raw)
+	return err
 }
 
 // Folds is the home's console answers counted beyond a person's notes of a

@@ -110,15 +110,25 @@ func TestHealthzNamesTheHomesWhoseAnswersAreNotNoted(t *testing.T) {
 	if code, body := probe(); code != http.StatusOK || body != "ok\nanswers not noted: ~payments-dev\n" {
 		t.Fatalf("one home fixed: %d %q", code, body)
 	}
-	// the texts' filter (ADR-031) has its own lines, and a home no longer read loses both
+}
+
+// The texts' filter (ADR-031) has its own lines, and a home no longer read
+// loses both.
+func TestHealthzNamesTheHomesWhoseTextsAreNotCopied(t *testing.T) {
+	h := &health{}
+	body := func() string {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		return w.Body.String()
+	}
+	h.answersMissing("payments-dev", true)
 	h.textsMissing("lobby", true)
-	want = "ok\nanswers not noted: ~payments-dev\ntexts not copied: ~lobby\n"
-	if code, body := probe(); code != http.StatusOK || body != want {
-		t.Fatalf("a home without the texts' filter: %d %q", code, body)
+	if got, want := body(), "ok\nanswers not noted: ~payments-dev\ntexts not copied: ~lobby\n"; got != want {
+		t.Fatalf("%q, want %q", got, want)
 	}
 	h.consoleMissing("lobby", false)
 	h.consoleMissing("payments-dev", false)
-	if _, body := probe(); body != "ok\n" {
-		t.Fatalf("homes no longer read: %q", body)
+	if got := body(); got != "ok\n" {
+		t.Fatalf("homes no longer read: %q", got)
 	}
 }

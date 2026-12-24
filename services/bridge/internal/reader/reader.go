@@ -256,10 +256,8 @@ func (r *Reader) one(ctx context.Context, m *nats.Msg,
 	switch r.kind(parts) {
 	case KindPerson:
 		return r.person(ctx, m, parts[3])
-	case KindAnswer:
-		return r.console(ctx, m, parts[3], channelID, r.Mirror.ConsoleAnswer)
-	case KindRemark:
-		return r.console(ctx, m, parts[3], channelID, r.Mirror.ConsoleRemark)
+	case KindAnswer, KindRemark:
+		return r.console(ctx, m, parts, channelID)
 	case KindChat:
 	default:
 		r.Log.Warn("bridge: unexpected subject skipped", "subject", m.Subject)
@@ -336,9 +334,12 @@ func reacted(kind string) bool { return kind == "reaction" || kind == "unreactio
 // console hands a person's answer or text from the console to the mirror, which
 // notes (RT-6.42 step 14) or copies (ADR-031 point 6) it in the ask's thread,
 // with the stream's time.
-func (r *Reader) console(ctx context.Context, m *nats.Msg, token string,
-	channelID func(context.Context) (string, error),
-	post func(context.Context, func(context.Context) (string, error), string, uint64, time.Time, []byte) error) error {
+func (r *Reader) console(ctx context.Context, m *nats.Msg, parts []string,
+	channelID func(context.Context) (string, error)) error {
+	post := r.Mirror.ConsoleAnswer
+	if parts[1] == KindRemark {
+		post = r.Mirror.ConsoleRemark
+	}
 	seq := mustSeq(m)
 	if done, err := r.handled(ctx, seq); err != nil || done {
 		return err
@@ -347,7 +348,7 @@ func (r *Reader) console(ctx context.Context, m *nats.Msg, token string,
 	if md, err := m.Metadata(); err == nil {
 		at = md.Timestamp
 	}
-	return post(ctx, channelID, token, seq, at, m.Data)
+	return post(ctx, channelID, parts[3], seq, at, m.Data)
 }
 
 // handled says the home's position is at or past seq: a message delivered

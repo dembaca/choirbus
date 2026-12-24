@@ -13,8 +13,10 @@ package mirror
 // ConsoleRemark runs on the home's reader goroutine alone, as ConsoleAnswer.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -66,24 +68,12 @@ var remarkKeys = map[string]bool{"v": true, "kind": true, "ask": true, "text": t
 // v1, exactly its five keys, none twice. The reason is fixed text, never the
 // body's.
 func DecodeRemark(data []byte) (ConsoleRemark, string) {
-	switch {
-	case len(data) > MaxRemark:
-		return ConsoleRemark{}, "remark too big"
-	case !utf8.Valid(data):
-		return ConsoleRemark{}, "body is not UTF-8"
-	}
-	fields, reason := objectFields(data, remarkKeys, "")
+	fields, reason := remarkFields(data)
 	if reason != "" {
 		return ConsoleRemark{}, reason
 	}
-	if string(fields["v"]) != "1" {
-		return ConsoleRemark{}, "unknown version"
-	}
-	if kind, ok := jsonString(fields["kind"]); !ok || kind != "remark" {
-		return ConsoleRemark{}, "unknown kind"
-	}
-	ask, err := strconv.ParseUint(string(fields["ask"]), 10, 64)
-	if !askSeqRE.Match(fields["ask"]) || err != nil {
+	ask, ok := remarkAsk(fields["ask"])
+	if !ok {
 		return ConsoleRemark{}, "ask is not a sequence"
 	}
 	if name, ok := jsonString(fields["name"]); !ok || !remarkName(name) {
@@ -96,69 +86,70 @@ func DecodeRemark(data []byte) (ConsoleRemark, string) {
 	return ConsoleRemark{Ask: ask, Text: text}, ""
 }
 
+// remarkFields is the keys of a body of the remark's size, encoding, version
+// and kind.
+func remarkFields(data []byte) (map[string]json.RawMessage, string) {
+	switch {
+	case len(data) > MaxRemark:
+		return nil, "remark too big"
+	case !utf8.Valid(data):
+		return nil, "body is not UTF-8"
+	}
+	fields, reason := objectFields(data, remarkKeys, remarkKeys)
+	if reason != "" {
+		return nil, reason
+	}
+	if string(fields["v"]) != "1" {
+		return nil, "unknown version"
+	}
+	if kind, ok := jsonString(fields["kind"]); !ok || kind != "remark" {
+		return nil, "unknown kind"
+	}
+	return fields, ""
+}
+
+func remarkAsk(raw json.RawMessage) (uint64, bool) {
+	ask, err := strconv.ParseUint(string(raw), 10, 64)
+	return ask, err == nil && askSeqRE.Match(raw)
+}
+
 // jsonString is the string a raw JSON value holds; false for any other value
 // and for one with a lone surrogate, which Go would replace and the MCP server
 // refuses.
 func jsonString(raw json.RawMessage) (string, bool) {
 	var s string
-	if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &s) != nil || loneSurrogate(raw) {
+	if !bytes.HasPrefix(raw, []byte(`"`)) || loneSurrogate(raw) {
 		return "", false
 	}
-	return s, true
+	err := json.Unmarshal(raw, &s)
+	return s, err == nil
 }
 
-// loneSurrogate says a JSON string's escapes hold half a surrogate pair.
+var (
+	surrogatePairRE = regexp.MustCompile(`\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}`)
+	surrogateRE     = regexp.MustCompile(`\\u[dD][89a-fA-F][0-9a-fA-F]{2}`)
+	// hiddenRE is a control, direction or zero-width character, as the MCP
+	// server's card texts refuse them (natsbus._CARD_CONTROL).
+	hiddenRE = regexp.MustCompile(`[\x00-\x1f\x7f-\x{9f}\x{ad}\x{61c}\x{180e}\x{200b}-\x{200f}\x{2028}-\x{202e}` +
+		`\x{2060}-\x{2069}\x{feff}\x{fff9}-\x{fffb}\x{e0000}-\x{e007f}]`)
+)
+
+// loneSurrogate says a JSON string's escapes hold half a surrogate pair: one
+// left once the escaped backslashes and the whole pairs are taken out.
 func loneSurrogate(raw []byte) bool {
-	unit := func(i int) rune {
-		if i+6 > len(raw) || raw[i] != '\\' || raw[i+1] != 'u' {
-			return 0
-		}
-		n, err := strconv.ParseUint(string(raw[i+2:i+6]), 16, 16)
-		if err != nil {
-			return 0
-		}
-		return rune(n)
-	}
-	for i := 0; i < len(raw); i++ {
-		if raw[i] != '\\' {
-			continue
-		}
-		switch r := unit(i); {
-		case r >= 0xd800 && r <= 0xdbff:
-			if low := unit(i + 6); low < 0xdc00 || low > 0xdfff {
-				return true
-			}
-			i += 11
-		case r >= 0xdc00 && r <= 0xdfff:
-			return true
-		default:
-			i++ // the escaped character, a backslash too
-		}
-	}
-	return false
-}
-
-// hiddenRune is a control, direction or zero-width character, as the MCP
-// server's card texts refuse them (natsbus._CARD_CONTROL).
-func hiddenRune(r rune) bool {
-	switch {
-	case r < 0x20, r >= 0x7f && r <= 0x9f, r == 0xad, r == 0x61c, r == 0x180e, r == 0xfeff:
-		return true
-	case r >= 0x200b && r <= 0x200f, r >= 0x2028 && r <= 0x202e, r >= 0x2060 && r <= 0x2069:
-		return true
-	}
-	return r >= 0xfff9 && r <= 0xfffb || r >= 0xe0000 && r <= 0xe007f
+	rest := bytes.ReplaceAll(raw, []byte(`\\`), []byte(" "))
+	return surrogateRE.Match(surrogatePairRE.ReplaceAll(rest, []byte(" ")))
 }
 
 func remarkName(s string) bool {
-	return s != "" && utf8.RuneCountInString(s) <= remarkNameMax && strings.IndexFunc(s, hiddenRune) < 0
+	return s != "" && utf8.RuneCountInString(s) <= remarkNameMax && !hiddenRE.MatchString(s)
 }
 
 // remarkText: 1 to MaxRemarkText bytes, not of white space alone, no hidden
 // character but the line break.
 func remarkText(s string) bool {
 	return len(s) <= MaxRemarkText && strings.TrimSpace(s) != "" &&
-		strings.IndexFunc(s, func(r rune) bool { return r != '\n' && hiddenRune(r) }) < 0
+		!hiddenRE.MatchString(strings.ReplaceAll(s, "\n", ""))
 }
 
 // ConsoleRemark copies the remark data of the stream sequence seq, published at
@@ -176,46 +167,67 @@ func (m *Mirror) ConsoleRemark(ctx context.Context, channelID func(context.Conte
 	r, reason := m.remarkOf(token, data)
 	if reason != "" {
 		m.remarkDrops.warn(m, reason)
-		return m.save(ctx, seq, Post{})
-	}
-	who, err := m.answerer(ctx, seq, presence.OwnerAnchor(token))
-	if err != nil {
-		return err
-	}
-	post, thread, err := m.askThread(ctx, r.Ask)
-	if err != nil {
-		return err
-	}
-	last, _, err := m.Answers.Remark(ctx, m.Home, r.Ask, token)
-	if err != nil {
-		return err
-	}
-	now := RemarkMark{Post: post, Noted: last.Noted && last.Post == post}
-	posted, err := m.copiedBefore(ctx, channelID, seq, last, at)
-	if err != nil {
-		return err
-	}
-	if posted {
-		now.Noted = true
-	} else {
-		// by the stream's time: a backlog after an outage is copied in full
-		ok, _, end := m.remarkLimit.take(token, at, RemarkCopiesPerMinute)
-		if !ok {
-			if err := m.foldRemark(ctx, token, seq, r, end.Sub(at)); err != nil {
-				return err
-			}
-			return m.save(ctx, seq, Post{})
-		}
-		if err := m.copyRemark(ctx, channelID, token, seq, r, now, who, thread, at); err != nil {
-			m.remarkLimit.giveBack(token)
-			return err
-		}
-		now.Noted = true
-	}
-	if err := m.Answers.SetRemark(ctx, m.Home, r.Ask, token, now); err != nil {
+	} else if err := m.takeRemark(ctx, channelID, remarkIn{ConsoleRemark: r, token: token, seq: seq, at: at}); err != nil {
 		return err
 	}
 	return m.save(ctx, seq, Post{}) // no way back from the copy's post
+}
+
+// remarkIn is one remark being taken: its body, the subject's anchor token and
+// its place and time in the stream.
+type remarkIn struct {
+	ConsoleRemark
+	token string
+	seq   uint64
+	at    time.Time
+}
+
+// remarkCopying is where and how a remark's copy is posted.
+type remarkCopying struct {
+	who, thread string
+	last, mark  RemarkMark
+}
+
+// takeRemark copies or lists one remark and keeps the person's mark of the ask.
+func (m *Mirror) takeRemark(ctx context.Context, channelID func(context.Context) (string, error),
+	in remarkIn) error {
+	c, err := m.remarkPlace(ctx, in)
+	if err != nil {
+		return err
+	}
+	posted, err := m.copiedBefore(ctx, channelID, in, c.last)
+	if err != nil {
+		return err
+	}
+	if !posted {
+		// by the stream's time: a backlog after an outage is copied in full
+		ok, _, end := m.remarkLimit.take(in.token, in.at, RemarkCopiesPerMinute)
+		if !ok {
+			return m.foldRemark(ctx, in, end)
+		}
+		if err := m.copyRemark(ctx, channelID, in, c); err != nil {
+			m.remarkLimit.giveBack(in.token)
+			return err
+		}
+	}
+	c.mark.Noted = true
+	return m.Answers.SetRemark(ctx, m.Home, in.Ask, in.token, c.mark)
+}
+
+// remarkPlace looks up what the copy needs: the person's name, the ask's thread
+// and their mark of it.
+func (m *Mirror) remarkPlace(ctx context.Context, in remarkIn) (remarkCopying, error) {
+	who, err := m.answerer(ctx, in.seq, presence.OwnerAnchor(in.token))
+	if err != nil {
+		return remarkCopying{}, err
+	}
+	post, thread, err := m.askThread(ctx, in.Ask)
+	if err != nil {
+		return remarkCopying{}, err
+	}
+	last, _, err := m.Answers.Remark(ctx, m.Home, in.Ask, in.token)
+	mark := RemarkMark{Post: post, Noted: last.Noted && last.Post == post}
+	return remarkCopying{who: who, thread: thread, last: last, mark: mark}, err
 }
 
 // remarkOf decodes a remark of the anchor token; the reason is why it is not
@@ -231,17 +243,17 @@ func (m *Mirror) remarkOf(token string, data []byte) (ConsoleRemark, string) {
 // copiedBefore says a copy of this very message was being posted (a crash
 // after it, or a failed post) and Mattermost holds it.
 func (m *Mirror) copiedBefore(ctx context.Context, channelID func(context.Context) (string, error),
-	seq uint64, last RemarkMark, at time.Time) (bool, error) {
-	if last.Pending != seq || m.Notes == nil {
+	in remarkIn, last RemarkMark) (bool, error) {
+	if last.Pending != in.seq || m.Notes == nil {
 		return false, nil
 	}
 	cid, err := channelID(ctx)
 	if err != nil {
 		return false, err
 	}
-	posted, err := m.Notes.PropPosted(ctx, cid, m.Prefix+"nats_id", m.natsID(seq), at.Add(-noteSkew).UnixMilli())
+	posted, err := m.Notes.PropPosted(ctx, cid, m.Prefix+"nats_id", m.natsID(in.seq), in.at.Add(-noteSkew).UnixMilli())
 	if posted {
-		m.Log.Info("bridge: the console text was copied before a restart", "home", m.Home, "seq", seq)
+		m.Log.Info("bridge: the console text was copied before a restart", "home", m.Home, "seq", in.seq)
 	}
 	return posted, err
 }
@@ -249,25 +261,26 @@ func (m *Mirror) copiedBefore(ctx context.Context, channelID func(context.Contex
 // copyRemark marks the copy pending and posts it: the person is mentioned live
 // with their first copy on this ask, defused after it.
 func (m *Mirror) copyRemark(ctx context.Context, channelID func(context.Context) (string, error),
-	token string, seq uint64, r ConsoleRemark, mark RemarkMark, who, thread string, at time.Time) error {
-	if mark.Noted {
+	in remarkIn, c remarkCopying) error {
+	who := c.who
+	if c.mark.Noted {
 		who = DefuseMentions(who)
 	}
-	mark.Pending = seq
-	if err := m.Answers.SetRemark(ctx, m.Home, r.Ask, token, mark); err != nil {
+	pending := c.mark
+	pending.Pending = in.seq
+	if err := m.Answers.SetRemark(ctx, m.Home, in.Ask, in.token, pending); err != nil {
 		return err
 	}
-	return m.answerNote(ctx, channelID, seq, ConsoleAnswer{Ask: r.Ask}, RemarkCopy(who, r.Text, at), thread)
+	return m.answerNote(ctx, channelID, in.seq, ConsoleAnswer{Ask: in.Ask}, RemarkCopy(who, in.Text, in.at), c.thread)
 }
 
-// foldRemark lists a text beyond the person's copies of its minute, due when
-// what is left of that minute has passed: during a backlog the note so waits
-// until the rest of the minute is read.
-func (m *Mirror) foldRemark(ctx context.Context, token string, seq uint64, r ConsoleRemark,
-	left time.Duration) error {
+// foldRemark lists a text beyond the person's copies of its minute, which ends
+// at `end` of the stream's time, due when what is left of it has passed: during
+// a backlog the note so waits until the rest of the minute is read.
+func (m *Mirror) foldRemark(ctx context.Context, in remarkIn, end time.Time) error {
 	m.Log.Info("bridge: a console text not copied: the person's copies of its minute are out",
-		"home", m.Home, "seq", seq, "ask", r.Ask)
-	return m.fold(ctx, remarkFold+token, seq, ConsoleAnswer{Ask: r.Ask}, m.now().Add(left))
+		"home", m.Home, "seq", in.seq, "ask", in.Ask)
+	return m.fold(ctx, remarkFold+in.token, in.seq, ConsoleAnswer{Ask: in.Ask}, m.now().Add(end.Sub(in.at)))
 }
 
 // RemarkCopy is the copy's text: who wrote, the stream's time in UTC, and the
@@ -310,16 +323,23 @@ func plainCode(text string) string {
 		}
 		n := len(text[i:]) - len(strings.TrimLeft(text[i:], "`"))
 		end := codeEnd(text, i)
-		if end == i || i > 0 && text[i-1] == '\\' {
+		if end == i || escaped(text, i) {
 			b.WriteString(strings.Repeat("｀", n))
 			i += n
 			continue
 		}
-		b.WriteString(plainSegment(text[i:end], n, n >= 3 && lineStart(text, i) &&
-			!strings.Contains(restOfLine(text[i+n:]), "`")))
+		b.WriteString(plainSegment(text[i:end], n, isFence(text, i, n)))
 		i = end
 	}
 	return b.String()
+}
+
+func escaped(text string, i int) bool { return i > 0 && text[i-1] == '\\' }
+
+// isFence says the run of n backticks at i opens a fenced block, as codeEnd
+// reads it.
+func isFence(text string, i, n int) bool {
+	return n >= 3 && lineStart(text, i) && !strings.Contains(restOfLine(text[i+n:]), "`")
 }
 
 // plainSegment is one code segment with its opening run of n backticks: a

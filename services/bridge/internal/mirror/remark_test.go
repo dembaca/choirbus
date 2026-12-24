@@ -20,11 +20,37 @@ func remarkBody(ask int, text string) []byte {
 	return b
 }
 
-func consoleRemark(t *testing.T, m *Mirror, token string, seq uint64, at time.Time, body []byte) {
+// sent is one remark on the stream; no token is alice's, no time answeredAt.
+type sent struct {
+	token string
+	seq   uint64
+	at    time.Time
+	body  []byte
+}
+
+func consoleRemark(t *testing.T, m *Mirror, s sent) {
 	t.Helper()
-	if err := m.ConsoleRemark(context.Background(), channel, token, seq, at, body); err != nil {
+	if s.token == "" {
+		s.token = "alice~k"
+	}
+	if s.at.IsZero() {
+		s.at = answeredAt
+	}
+	if err := m.ConsoleRemark(context.Background(), channel, s.token, s.seq, s.at, s.body); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func vectorData(t *testing.T, c vectorCase) []byte {
+	t.Helper()
+	if c.Body != nil {
+		return []byte(*c.Body)
+	}
+	data, err := hex.DecodeString(c.BodyHex)
+	if err != nil {
+		t.Fatalf("%s: %v", c.Why, err)
+	}
+	return data
 }
 
 // The bridge takes exactly the remarks the MCP server takes
@@ -39,21 +65,19 @@ func TestTheBridgeTakesTheRemarksTheMCPServerTakes(t *testing.T) {
 		t.Fatalf("the vectors: %v, %d cases", err, len(cases))
 	}
 	for _, c := range cases {
-		data := []byte(nil)
-		if c.Body != nil {
-			data = []byte(*c.Body)
-		} else if data, err = hex.DecodeString(c.BodyHex); err != nil {
-			t.Fatalf("%s: %v", c.Why, err)
-		}
-		r, reason := DecodeRemark(data)
+		r, reason := DecodeRemark(vectorData(t, c))
 		if (reason == "") != c.Accepted {
 			t.Errorf("%s (%s): the bridge's reason %q, want accepted=%v", c.Why, c.Rule, reason, c.Accepted)
 		}
-		if c.Accepted && (r.Ask == 0 || r.Text == "") {
+		if whole := r.Ask != 0 && r.Text != ""; whole != c.Accepted {
 			t.Errorf("%s: %+v", c.Why, r)
 		}
 	}
-	// what Go's decoder would repair silently, and Python refuses
+}
+
+// What Go's decoder would repair silently, and Python refuses, and what it
+// must not refuse beside it.
+func TestTheRemarkDecoderIsAsStrictAsPythonsAboutSurrogatesAndSpace(t *testing.T) {
 	for why, body := range map[string]string{
 		"a lone low surrogate":   `{"v":1,"kind":"remark","ask":1,"text":"a\udc00","name":"A"}`,
 		"a high one before text": `{"v":1,"kind":"remark","ask":1,"text":"\ud800a","name":"A"}`,
@@ -79,7 +103,7 @@ func TestTheBridgeTakesTheRemarksTheMCPServerTakes(t *testing.T) {
 // the anchor's account and quotes every line.
 func TestAConsoleRemarkIsCopiedIntoTheAsksThreadAsALineQuote(t *testing.T) {
 	m, sink, st, _ := answerMirror(t)
-	consoleRemark(t, m, "alice~k", 9, answeredAt, remarkBody(7, "Yes.\n\nBut not before Monday."))
+	consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, "Yes.\n\nBut not before Monday.")})
 	if len(sink.posts) != 1 || sink.posts[0].root != "askpost" {
 		t.Fatalf("the copy: %+v", sink.posts)
 	}
@@ -94,13 +118,18 @@ func TestAConsoleRemarkIsCopiedIntoTheAsksThreadAsALineQuote(t *testing.T) {
 	if st.posts[9].ID != "" {
 		t.Fatalf("the copy is mapped: %+v", st.posts[9])
 	}
-	// the person was told with the first copy of this ask
-	consoleRemark(t, m, "alice~k", 10, answeredAt, remarkBody(7, "and more"))
+}
+
+// The person is mentioned with their first copy on an ask; an ask whose copy
+// is unknown gets a root post naming its id.
+func TestALaterCopyMentionsNobodyAndAnUnknownAskGetsARootPost(t *testing.T) {
+	m, sink, _, _ := answerMirror(t)
+	consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, "first")})
+	consoleRemark(t, m, sent{seq: 10, body: remarkBody(7, "and more")})
 	if !strings.HasPrefix(sink.posts[1].text, "@\u200balice wrote") {
 		t.Fatalf("a second copy mentions live: %q", sink.posts[1].text)
 	}
-	// an unknown ask: a root post naming its id
-	consoleRemark(t, m, "alice~k", 11, answeredAt, remarkBody(99, "hello"))
+	consoleRemark(t, m, sent{seq: 11, body: remarkBody(99, "hello")})
 	if p := sink.posts[2]; p.root != "" || !strings.HasPrefix(p.text, "n1:home:99 @alice wrote in the console at ") {
 		t.Fatalf("an unknown ask: %+v", p)
 	}
@@ -120,7 +149,7 @@ func TestAConsoleRemarkIsDefused(t *testing.T) {
 		"\\`@channel\\`\n" +
 		"run `kubectl get -o @x` now\n" +
 		"[1]: https://evil.example/q.png"
-	consoleRemark(t, m, "alice~k", 9, answeredAt, remarkBody(7, text))
+	consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, text)})
 	got := sink.posts[0].text
 	lines := strings.Split(got, "\n")
 	for _, l := range lines[1:] {
@@ -151,7 +180,7 @@ func TestAConsoleRemarkOfShortLinesStaysUnderThePostLimit(t *testing.T) {
 			t.Fatalf("the text has %d bytes", len(text))
 		}
 		m, sink, _, _ := answerMirror(t)
-		consoleRemark(t, m, "alice~k", 9, answeredAt, remarkBody(7, text))
+		consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, text)})
 		got := sink.posts[0].text
 		if n := utf8.RuneCountInString(got); n > MaxPost || strings.HasSuffix(got, " …") {
 			t.Errorf("%q…: %d characters", text[:6], n)
@@ -173,8 +202,8 @@ func TestConsoleRemarksBeyondTenAStreamMinuteAreFolded(t *testing.T) {
 		consoleAnswer(t, m, "alice~k", uint64(20+i), answerBody(100+i, "go"))
 	}
 	for i := range 13 {
-		consoleRemark(t, m, "alice~k", uint64(30+i), answeredAt.Add(time.Duration(i)*time.Second),
-			remarkBody(200+i%12, "text"))
+		consoleRemark(t, m, sent{seq: uint64(30 + i), at: answeredAt.Add(time.Duration(i) * time.Second),
+			body: remarkBody(200+i%12, "text")})
 	}
 	if len(sink.posts) != 15 {
 		t.Fatalf("%d posts, want 5 notes and 10 copies", len(sink.posts))
@@ -193,8 +222,11 @@ func TestConsoleRemarksBeyondTenAStreamMinuteAreFolded(t *testing.T) {
 	flush()
 	want := "more console texts by @alice within a minute than 10 copies, these texts not copied: " +
 		"n1:home:210, n1:home:211, n1:home:200"
-	if len(sink.posts) != 16 || sink.posts[15].text != want || sink.posts[15].root != "" {
-		t.Fatalf("the fold note: %q", sink.posts[len(sink.posts)-1].text)
+	if len(sink.posts) != 16 {
+		t.Fatalf("%d posts, want one fold note", len(sink.posts))
+	}
+	if note := sink.posts[15]; note.text != want || note.root != "" {
+		t.Fatalf("the fold note: %+v", note)
 	}
 }
 
@@ -204,7 +236,9 @@ func TestAConsoleRemarkBacklogIsCopiedInFullAndNoneTwiceAfterARestart(t *testing
 	m, sink, st, answers := answerMirror(t)
 	start := answeredAt.Add(-2 * time.Hour)
 	at := func(i int) time.Time { return start.Add(time.Duration(i) * 10 * time.Second) }
-	deliver := func(i int) { consoleRemark(t, m, "alice~k", uint64(30+i), at(i), remarkBody(7, fmt.Sprint("t", i))) }
+	deliver := func(i int) {
+		consoleRemark(t, m, sent{seq: uint64(30 + i), at: at(i), body: remarkBody(7, fmt.Sprint("t", i))})
+	}
 	restart := func() {
 		m = &Mirror{Home: m.Home, Prefix: m.Prefix, Log: m.Log, Sink: sink, Store: st, Links: m.Links,
 			Owners: m.Owners, Usernames: m.Usernames, Answers: answers, Notes: m.Notes, clock: m.clock}
@@ -233,7 +267,7 @@ func TestAConsoleRemarkBacklogIsCopiedInFullAndNoneTwiceAfterARestart(t *testing
 	}
 	// a crash before the post: posted now
 	answers.remarks[fmt.Sprint("home", uint64(7), "alice~k")] = RemarkMark{Post: "askpost", Pending: 60}
-	consoleRemark(t, m, "alice~k", 60, at(30), remarkBody(7, "late"))
+	consoleRemark(t, m, sent{seq: 60, at: at(30), body: remarkBody(7, "late")})
 	if len(sink.posts) != 26 {
 		t.Fatalf("after a crash before the post: %d", len(sink.posts))
 	}
@@ -243,9 +277,9 @@ func TestAConsoleRemarkBacklogIsCopiedInFullAndNoneTwiceAfterARestart(t *testing
 // the position moves on.
 func TestAnUnreadableRemarkIsNotCopied(t *testing.T) {
 	m, sink, st, _ := answerMirror(t)
-	consoleRemark(t, m, "alice~k", 9, answeredAt, remarkBody(7, "  \n "))
-	for i, token := range []string{"-", "", "a.b"} {
-		consoleRemark(t, m, token, uint64(10+i), answeredAt, remarkBody(7, "hi"))
+	consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, "  \n ")})
+	for i, token := range []string{"-", "Alice", "a.b"} {
+		consoleRemark(t, m, sent{token: token, seq: uint64(10 + i), body: remarkBody(7, "hi")})
 	}
 	if len(sink.posts) != 0 || st.pos != 12 {
 		t.Fatalf("%+v, position %d", sink.posts, st.pos)

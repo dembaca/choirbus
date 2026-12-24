@@ -490,11 +490,7 @@ func documentedBridgeRights(t *testing.T, home string) (publish, subscribe []str
 	}
 	// the home's consumer the login service makes carries the console's
 	// answers too (RT-6.42 step 14), so the bridge notes them
-	for _, f := range []string{`--filter 'bus.ans.<HOME>.*'`, `--filter 'bus.remark.<HOME>.*'`} {
-		if !strings.Contains(string(conf), f) {
-			t.Fatalf("the example configuration's bridge_<HOME> lacks %s", f)
-		}
-	}
+	wantExampleFilters(t, string(conf))
 	publish, subscribe = rights.Publish, rights.Subscribe
 	if len(publish) < 5 || len(subscribe) == 0 {
 		t.Fatalf("the bridge user's lists: %v / %v", publish, subscribe)
@@ -624,4 +620,15 @@ func consumerPending(t *testing.T, st jetstream.Stream, name string) int {
 	}
 	t.Fatalf("no consumer %s", name)
 	return 0
+}
+
+// wantExampleFilters checks the example configuration's commands for a home's
+// consumer name the filters of the console's answers and texts.
+func wantExampleFilters(t *testing.T, conf string) {
+	t.Helper()
+	for _, f := range []string{`--filter 'bus.ans.<HOME>.*'`, `--filter 'bus.remark.<HOME>.*'`} {
+		if !strings.Contains(conf, f) {
+			t.Fatalf("the example configuration's bridge_<HOME> lacks %s", f)
+		}
+	}
 }

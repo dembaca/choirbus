@@ -218,13 +218,17 @@ func TestAConsumerWithoutTheTextsIsAnError(t *testing.T) {
 	c := checkOn(l, answers, nil)
 	c.MissingTexts = func(_ string, missing bool) { texts <- missing }
 	c.Once(context.Background(), bridge)
-	if verdict(t, answers) || !verdict(t, texts) {
-		t.Fatal("want the texts' filter alone missing")
+	if got := [2]bool{verdict(t, answers), verdict(t, texts)}; got != [2]bool{false, true} {
+		t.Fatalf("missing answers and texts: %v", got)
 	}
 	out := l.String()
-	if strings.Count(out, "level=ERROR") != 1 || !strings.Contains(out, "bus.remark.home.*") ||
-		!strings.Contains(out, EditCommand("BUS", "bus", "home")) {
-		t.Fatalf("the error line: %s", out)
+	if n := strings.Count(out, "level=ERROR"); n != 1 {
+		t.Fatalf("%d errors: %s", n, out)
+	}
+	for _, want := range []string{"bus.remark.home.*", EditCommand("BUS", "bus", "home")} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("the error line lacks %q: %s", want, out)
+		}
 	}
 }
 

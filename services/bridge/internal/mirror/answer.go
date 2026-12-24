@@ -150,6 +150,9 @@ type NoteCheck interface {
 
 var (
 	answerKeys = map[string]bool{"v": true, "kind": true, "ask": true, "choice": true, "card": true, "name": true}
+	// answerKnown adds proofKey, the one optional key.
+	answerKnown = map[string]bool{"v": true, "kind": true, "ask": true, "choice": true, "card": true, "name": true,
+		"proof": true}
 	// proofKey is the one key a console answer may carry beyond answerKeys.
 	proofKey      = "proof"
 	proofRE       = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -261,13 +264,13 @@ func answerProof(fields map[string]json.RawMessage, size int) string {
 // answerFields is objectFields of a console answer: its six keys and an
 // optional `proof`.
 func answerFields(data []byte) (map[string]json.RawMessage, string) {
-	return objectFields(data, answerKeys, proofKey)
+	return objectFields(data, answerKeys, answerKnown)
 }
 
 // objectFields splits one JSON object into its required keys' raw values and
-// the optional one ("" for none), refusing an unknown, a duplicate or a missing
+// those of the further known ones, refusing an unknown, a duplicate or a missing
 // key and anything after the object.
-func objectFields(data []byte, required map[string]bool, optional string) (map[string]json.RawMessage, string) {
+func objectFields(data []byte, required, known map[string]bool) (map[string]json.RawMessage, string) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
@@ -280,7 +283,7 @@ func objectFields(data []byte, required map[string]bool, optional string) (map[s
 		if err != nil || !ok {
 			return nil, "not a JSON object"
 		}
-		if !required[key] && (optional == "" || key != optional) {
+		if !known[key] {
 			return nil, "not exactly the fields of its kind"
 		}
 		if _, dup := fields[key]; dup {
