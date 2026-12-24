@@ -133,8 +133,9 @@ DELIVER = "deliver"  # consumers.DeliverPrefix / callout.DeliverPrefix
 
 CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Go checkToken
 AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")  # Go consumers.agentRE
-# plan B's highest piece (1 to 15; 14, "registration ends", has none): a bridge signal's
-# `pieces` and an older login service's plan B record name pieces up to it (ADR-032).
+# plan B's highest piece (1 to 15): a bridge signal's `pieces` and an older login service's plan B
+# record name pieces up to it (ADR-032). 14 is the signed answer to a permission prompt
+# (nats_port.SIGNED_PROMPT_PIECE, #1380), which no bridge names yet.
 MAX_PIECE = 15
 # #274: an agent's name is its hash alone (no prefix by default), 25 characters: never 26,
 # the length of a Mattermost id, so a NATS name and a Mattermost id never read alike
@@ -318,6 +319,10 @@ def reconnect_waits(jitter: Callable[[], float] | None = None, *,
 
 class NatsBusError(Exception):
     """A bus operation failed. The text never holds a token or a seed."""
+
+
+def _nothing() -> None:
+    """Nobody asks when a publish was written."""
 
 
 class PublishRefused(NatsBusError):
@@ -1824,6 +1829,77 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
     return ConsoleAnswer(ask, choice, card, raw)
 
 
+# --- a person's answer to a permission prompt from the console (RT-6.13 step 11, #1380) -------
+# On the same subject, `<bus>.ans.<home>.<anchor>`, with a kind of its own.
+_VERDICT_KEYS = {"v", "kind", "agent", "request", "behavior"}
+_REQUEST_ID_RE = re.compile(r"[a-km-z]{5}")  # Claude Code's ids: five letters a-z without l
+
+
+@dataclass(frozen=True)
+class ConsoleVerdict:
+    """What a person answered to an agent's permission prompt, by its form alone: whether an `allow`
+    counts is `approvals.verify_verdict`'s word over `proof`. The person is the subject's last token."""
+
+    agent: str
+    request: str  # Claude Code's id of the prompt
+    behavior: str  # "allow", always with a proof, or "deny", never with one
+    proof: bytes = field(default=b"", repr=False)  # the signed verdict's envelope, not yet checked
+    prompt_ref: str = ""  # the prompt a deny means (signedobj.prompt_ref), "" when it names none
+
+
+def _is_verdict(data: bytes) -> bool:
+    """Whether a `<bus>.ans` body says it is a verdict; MessageError when it is over the bound or no
+    strict JSON object of version 1."""
+    if len(data) > ANSWER_PROOF_MAX:
+        raise MessageError("answer too big")
+    return _obj(data).get("kind") == "verdict"
+
+
+def _verdict_proof(obj: dict[str, Any]) -> bytes:
+    """An allow's proof, b"" for a deny: an allow without one is no verdict at all, nor a deny with one."""
+    from .signedobj import SignedObjectError, unb64u  # read only with a verdict
+
+    if ("proof" in obj) is not (obj["behavior"] == "allow"):
+        raise MessageError("an allow has a proof and a deny has none")
+    if "proof" not in obj:
+        return b""
+    try:
+        proof = unb64u(obj["proof"])
+    except SignedObjectError:
+        proof = b""
+    if not proof:
+        raise MessageError("proof is not base64url")
+    return proof
+
+
+def _verdict_ref(obj: dict[str, Any]) -> str:
+    """The prompt a deny names, "" for none; an allow names its prompt in what is signed."""
+    if "prompt_ref" not in obj:
+        return ""
+    ref = obj["prompt_ref"]
+    if obj["behavior"] == "allow":
+        raise MessageError("an allow has no prompt_ref")
+    if not isinstance(ref, str) or not _CARD_HASH_RE.fullmatch(ref):
+        raise MessageError("prompt_ref is not a SHA-256 in hex")
+    return ref
+
+
+def decode_console_verdict(data: bytes) -> ConsoleVerdict:
+    """Strict (tests/vectors/permission-prompt.json, `verdicts`): at most ANSWER_PROOF_MAX bytes, exactly
+    the kind's keys, none twice at any depth, none null; else MessageError, whose text holds none of it."""
+    if not _is_verdict(data):
+        raise MessageError("unknown kind")
+    obj = _obj(data)
+    _exact(obj, _VERDICT_KEYS, ("proof", "prompt_ref"))
+    if not agent_ok(obj["agent"]):
+        raise MessageError("agent is not an agent's name")
+    if not isinstance(obj["request"], str) or not _REQUEST_ID_RE.fullmatch(obj["request"]):
+        raise MessageError("request is not a prompt's id")
+    if obj["behavior"] not in ("allow", "deny"):
+        raise MessageError("behavior is neither allow nor deny")
+    return ConsoleVerdict(obj["agent"], obj["request"], obj["behavior"], _verdict_proof(obj), _verdict_ref(obj))
+
+
 @dataclass(frozen=True)
 class AccountRecord:
     """The login service's record of a Mattermost account (RT-6.42 step 3): the person it is
@@ -2596,6 +2672,15 @@ class AnswerEvent:
 
 
 @dataclass(frozen=True)
+class VerdictEvent:
+    """A person's answer to a permission prompt, on an AnswerEvent's subject and never one (RT-6.13 step 11)."""
+
+    where: str  # the channel name
+    anchor: str  # the subject's last token as a person: always an anchor, never UNBOUND
+    verdict: ConsoleVerdict
+
+
+@dataclass(frozen=True)
 class RelayEvent:
     """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47), from
     `<bus>.relay.dm.<name>.<Mattermost user id>`: the sender is that bot (a Mattermost user id,
@@ -2647,6 +2732,7 @@ EventCallback = Callable[[Event], Awaitable[None] | None]
 PersonCallback = Callable[[PersonEvent], Awaitable[None] | None]
 RelayCallback = Callable[["RelayEvent"], Awaitable[None] | None]
 AnswerCallback = Callable[[AnswerEvent], Awaitable[None] | None]
+VerdictCallback = Callable[[VerdictEvent], None]  # nothing to await: a signature's check must not hold up the people
 NoticeCallback = Callable[[Notice], Awaitable[None] | None]
 FatalCallback = Callable[[NatsBusError], Awaitable[None] | None]
 DM_SINCE = "@dm"  # the key of `since` for direct messages (no channel name can look like it)
@@ -2716,6 +2802,8 @@ class NatsBus:
         self.on_mirror_refused: Callable[[refusals.Refusal], None] | None = None
         # A person's answer from the console on the people consumer (RT-6.11 step 8).
         self.on_answer: AnswerCallback | None = None
+        # A person's answer to a permission prompt, on the same subject (RT-6.13 step 11).
+        self.on_verdict: VerdictCallback | None = None
         self._drops = DropLog(log)  # console answers' drops: once a minute per reason and home
         self._heartbeat_sec = heartbeat_sec
         self._gap_sec = gap_reconnect_sec
@@ -3567,9 +3655,10 @@ class NatsBus:
         self._wake.set()
 
     # --- sending ---------------------------------------------------------------------
-    async def _publish(self, subject: str, body: bytes) -> None:
+    async def _publish(self, subject: str, body: bytes, written: Callable[[], None] = _nothing) -> None:
         """Publish and wait until the server has handled it: a publish the server refuses
-        (no right on the subject) is an error here, not a silent success."""
+        (no right on the subject) is an error here, not a silent success. `written` is called once the
+        body is on the connection: before it nobody can have it, after it somebody may."""
         if self._fatal is not None:
             raise self._fatal
         waited = False
@@ -3588,13 +3677,15 @@ class NatsBus:
                     if not waited and not self._ready.is_set():
                         continue  # the renewal took the lock first: wait for it, outside the lock
                     raise NatsBusError("not connected")
-                await self._publish_locked(nc, subject, body)
+                await self._publish_locked(nc, subject, body, written)
                 return
 
-    async def _publish_locked(self, nc: NatsClient, subject: str, body: bytes) -> None:
+    async def _publish_locked(self, nc: NatsClient, subject: str, body: bytes,
+                              written: Callable[[], None] = _nothing) -> None:
         self._denied = [d for d in self._denied if d != subject]
         try:
             await nc.publish(subject, body)  # never a Nats-Msg-Id header
+            written()
             await self._sync(nc)
         except TimeoutError:
             # The line stopped answering: nats-py matches PONGs to flushes in order, so a
@@ -4939,8 +5030,13 @@ class NatsBus:
         """A person's answer from the console (RT-6.11 step 8), past the subject, gap and repeat
         checks of _on_person_deliver: decoded strictly and handed to `on_answer` with the
         stream's own time; a body that does not decode is dropped with its reason and the home,
-        never its content, once a minute (DropLog)."""
+        never its content, once a minute (DropLog). A verdict on a permission prompt goes to
+        `on_verdict` alone, never on as an ask's answer (RT-6.13 step 11)."""
         try:
+            if _is_verdict(data):
+                self._on_verdict_deliver(VerdictEvent(channel, anchor, decode_console_verdict(data)))
+                self._handed(key, ack.stream_seq, at)
+                return
             got = decode_console_answer(data)
         except MessageError as exc:
             self._drops.warn(f"answer: {exc}", channel, "nats bus: dropped a malformed console answer on %s: %s",
@@ -4957,6 +5053,15 @@ class NatsBus:
                 log.warning("nats bus: console answer callback failed: %s", type(exc).__name__)
                 return  # not handed: a repeat is handed again
         self._handed(key, ack.stream_seq, at)
+
+    def _on_verdict_deliver(self, ev: VerdictEvent) -> None:
+        """Handed on once; a callback that fails is logged, and the terminal answers."""
+        if self.on_verdict is None:
+            return
+        try:
+            self.on_verdict(ev)
+        except Exception as exc:  # noqa: BLE001 — one answer; the people's messages go on
+            log.warning("nats bus: permission verdict callback failed: %s", type(exc).__name__)
 
     async def _on_notice_msg(self, anchor: str, verdict: str, msg: Any, ack: Any) -> None:
         """A theft notice (RT-6.34): dropped once expired, told once per record."""

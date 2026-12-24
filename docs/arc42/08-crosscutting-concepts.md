@@ -253,7 +253,7 @@ login's error. The bridge's two buckets have their own configuration
 owner's console logins), and a second body kind, `verdict`, on `<bus>.ans.<home>.<anchor>`. The bridge writes the
 first and skips the second ([RT-6.13 step 10](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
 dormant until it announces piece 14; since 0.132.0 the console's server reads the first and publishes the second
-([RT-6.43 step 15](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)), no host takes it yet; its existing `pub <prompt>.*.*` covers the subject. Neither needs a new right,
+([RT-6.43 step 15](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)), and the agent's host takes it ([RT-6.13 step 11](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)); its existing `pub <prompt>.*.*` covers the subject. Neither needs a new right,
 stream or limit: [the signed permission verdict (the amendment of 2026-12-23 to
 ADR-022)](09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds).
 
