@@ -70,8 +70,7 @@ class Bridge:
         self.before: Callable[[], Any] | None = None
         self.after: Callable[[], Any] | None = None
 
-    async def request(self, _bus: Any, kind: str, payload: Obj | None = None, *,
-                      written: Callable[[], None] = lambda: None, **_kw: Any) -> Obj:
+    async def request(self, _bus: Any, kind: str, payload: Obj | None = None, **kw: Any) -> Obj:
         assert kind == "permission" and payload is not None
         raw = json.dumps(payload, ensure_ascii=False).encode()
         if payload["op"] == "note":
@@ -81,7 +80,7 @@ class Bridge:
             self.prompts.append(dict(payload))
             await _run(self.before)
             raise self.unsent
-        written()
+        kw["written"]()
         await _run(self.before)
         self.prompts.append(dict(payload))
         if self.fails:
@@ -180,11 +179,11 @@ class Host:
         await self.hears(body, **kw)
         await self.settle()
 
-    async def dm(self, text: str = "", *, emoji: str = "", root: str | None = None, post: str = POST,
-                 sender: str = OWNER) -> None:
-        """An answer in the DM, the owner's, as the bridge carries it."""
-        message = PersonMessage("reaction", post, "ann", emoji=emoji) if emoji else \
-            PersonMessage("post", ANSWER, "ann", text=text, mm_root=root)
+    async def dm(self, text: str = "", *, sender: str = OWNER, **where: str) -> None:
+        """An answer in the DM, the owner's, as the bridge carries it: a text, under the post `root` when
+        that is given, or the reaction `emoji` on the prompt's post."""
+        message = PersonMessage("reaction", POST, "ann", emoji=where["emoji"]) if "emoji" in where else \
+            PersonMessage("post", ANSWER, "ann", text=text, mm_root=where.get("root"))
         await self.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, sender, 1, time.time(), message))
 
     async def turn_ends(self) -> None:
