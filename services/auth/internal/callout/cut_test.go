@@ -98,8 +98,14 @@ func (c *cl) loginCut(t *testing.T, f *fakeAttester, id string, since map[string
 // wantCut fails unless the record's cut is for id with exactly chans.
 func wantCut(t *testing.T, got RecordCut, ok bool, want RecordCut) {
 	t.Helper()
-	if !ok || got.For != want.For || !slices.Equal(got.Channels, want.Channels) {
-		t.Fatalf("cut %+v (key %v), want %+v", got, ok, want)
+	if !ok {
+		t.Fatalf("no cut key, want %+v", want)
+	}
+	if got.For != want.For {
+		t.Fatalf("cut for %q, want %q", got.For, want.For)
+	}
+	if !slices.Equal(got.Channels, want.Channels) {
+		t.Fatalf("cut channels %v, want %v", got.Channels, want.Channels)
 	}
 }
 
