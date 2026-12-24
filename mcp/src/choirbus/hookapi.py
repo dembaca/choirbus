@@ -1747,8 +1747,9 @@ async def instructions(client: ChatPort, query: Mapping[str, str], body: Mapping
 
 
 def standing_notes() -> list[str]:
-    """The start notes a session on NATS shows nowhere else (#1458): every unknown `CB_` name
-    (RT-6.17) and the pins' line. Both are judged at the call, so neither outlives its cause."""
+    """The start notes that belong in the `warning` of a session on NATS (#1458): every unknown
+    `CB_` name (RT-6.17) and the pins' line (an unusable pin stands under `trust.problem` of
+    `bus_info` too). Both are judged at the call, so neither outlives its cause."""
     from . import config, trust
 
     return [*config.unknown_names(), *([n] if (n := trust.note()) else [])]
