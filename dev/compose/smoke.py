@@ -2930,6 +2930,34 @@ async def _all_of_nats() -> AsyncIterator[list[tuple[str, bytes]]]:
         await nc.close()
 
 
+async def _variable_answered(s: _Signed, a: _ClaudeCode, p: _Prompt, q: _Prompt, what: str) -> str | None:
+    """Both prompts of `_row23_variable` shown and answered, and what the console said while they were open; None
+    when one of them never came."""
+    if not await p.opens(what) or not await _row23_shown(p, what, 1) or not await q.opens(f"{what} for a file"):
+        return None
+    there, row = await q.shown_as(state="open", allow="terminal", call=None, answerable=False)
+    check(s.row, there, f"{what} for a file: with its value it leads to .env, so the server has the variable: terminal", row)
+    page = json.dumps(console_fetch(s.browser, "GET", "/v1/prompts"), ensure_ascii=False)
+    got = p.answers("allow", proof=p.signed())
+    check(s.row, got == (200, {"state": "confirmed", "outcome": "allowed"}), f"{what}: a signed allow is confirmed", got)
+    await p.closed(what, "allow", "allowed")
+    mm("POST", "/posts", {"channel_id": q.dm["channel_id"], "message": f"no {q.id}"}, token=person_token(SIGNER))
+    await _until(lambda: a.got(q.id), 45)
+    await asyncio.sleep(3)
+    return page
+
+
+def _said_without(row: str, what: str, value: str, place: str, text: str, words: tuple[str, ...]) -> None:
+    """`text` holds each of `words`, so that an empty place is no pass, and not `value`."""
+    missing = [w for w in words if w not in text]
+    check(row, not missing and value not in text, f"{what}: its value is not in {place}",
+          f"not found there: {missing}" if missing else "the value is there")
+
+
+def _files_with(folder: Path, value: str) -> list[str]:
+    return [str(f.relative_to(folder)) for f in folder.rglob("*") if f.is_file() and value.encode() in f.read_bytes()]
+
+
 async def _row23_variable(s: _Signed, a: _ClaudeCode) -> None:
     """A command that names a variable of the server's own environment, which the host puts in to judge the words
     by (`shellpaths._readings`): the value leaves the process nowhere, the command stays as written."""
@@ -2940,32 +2968,20 @@ async def _row23_variable(s: _Signed, a: _ClaudeCode) -> None:
     p = _Prompt(s, a, f'cat "./{name}_UNSET-link"; printf %s "{name}"', "Print a variable")
     q = _Prompt(s, a, f"cat ./{name}-link", "Read a file")
     async with _all_of_nats() as seen:
-        if not await p.opens(what) or not await _row23_shown(p, what, 1) or not await q.opens(f"{what} for a file"):
-            return
-        there, row = await q.shown_as(state="open", allow="terminal", call=None, answerable=False)
-        check(s.row, there, f"{what} for a file: with its value it leads to .env, so the server has the variable: terminal", row)
-        page = json.dumps(console_fetch(s.browser, "GET", "/v1/prompts"), ensure_ascii=False)
-        got = p.answers("allow", proof=p.signed())
-        check(s.row, got == (200, {"state": "confirmed", "outcome": "allowed"}), f"{what}: a signed allow is confirmed", got)
-        await p.closed(what, "allow", "allowed")
-        mm("POST", "/posts", {"channel_id": q.dm["channel_id"], "message": f"no {q.id}"}, token=person_token(SIGNER))
-        await _until(lambda: a.got(q.id), 45)
-        await asyncio.sleep(3)
+        page = await _variable_answered(s, a, p, q, what)
+    if page is None:
+        return
     asked = [d for subject, d in seen if subject.startswith("req.permission.") and b'"prompt"' in d]
     log = "".join(f.read_text() for f in a.home.glob(".local/state/**/permission-*.log"))
-    places = {  # each with a word that must be there, so that an empty place is no pass
-        "the requests to the bridge": (b"\n".join(asked).decode(), (p.id, q.id, name)),
-        "any message on NATS": (b"\n".join(d for _subject, d in seen).decode("utf-8", "replace"), (p.call, q.id)),
-        "the DMs and the lines under them": (json.dumps(_dms(SIGNER, p.since), ensure_ascii=False), (p.id, q.id, name)),
-        "GET /v1/prompts": (page, (p.id, q.id, name)),
-        "the relay log": (log, (p.id, q.id)),
-        "the server's stderr": (a.log(), ("login: ready",)),
-    }
-    for place, (text, words) in places.items():
-        missing = [w for w in words if w not in text]
-        check(s.row, not missing and value not in text, f"{what}: its value is not in {place}",
-              f"not found there: {missing}" if missing else "the value is there")
-    kept = [str(f.relative_to(a.home)) for f in a.home.rglob("*") if f.is_file() and value.encode() in f.read_bytes()]
+    for place, text, words in (
+            ("the requests to the bridge", b"\n".join(asked).decode(), (p.id, q.id, name)),
+            ("any message on NATS", b"\n".join(d for _subject, d in seen).decode("utf-8", "replace"), (p.call, q.id)),
+            ("the DMs and the lines under them", json.dumps(_dms(SIGNER, p.since), ensure_ascii=False), (p.id, q.id, name)),
+            ("GET /v1/prompts", page, (p.id, q.id, name)),
+            ("the relay log", log, (p.id, q.id)),
+            ("the server's stderr", a.log(), ("login: ready",))):
+        _said_without(s.row, what, value, place, text, words)
+    kept = _files_with(a.home, value)
     check(s.row, not kept, f"{what}: its value is in no file the server wrote", kept)
 
 
