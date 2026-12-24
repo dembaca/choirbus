@@ -278,22 +278,9 @@ func objectFields(data []byte, required, known map[string]bool) (map[string]json
 	}
 	fields := map[string]json.RawMessage{}
 	for dec.More() {
-		t, err := dec.Token()
-		key, ok := t.(string)
-		if err != nil || !ok {
-			return nil, "not a JSON object"
+		if reason := readMember(dec, known, fields); reason != "" {
+			return nil, reason
 		}
-		if !known[key] {
-			return nil, "not exactly the fields of its kind"
-		}
-		if _, dup := fields[key]; dup {
-			return nil, "duplicate key"
-		}
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
-			return nil, "not a JSON object"
-		}
-		fields[key] = raw
 	}
 	if !endsObject(dec) {
 		return nil, "not a JSON object"
@@ -304,6 +291,27 @@ func objectFields(data []byte, required, known map[string]bool) (map[string]json
 		}
 	}
 	return fields, ""
+}
+
+// readMember reads one known key and its raw value into fields.
+func readMember(dec *json.Decoder, known map[string]bool, fields map[string]json.RawMessage) string {
+	t, err := dec.Token()
+	key, ok := t.(string)
+	if err != nil || !ok {
+		return "not a JSON object"
+	}
+	if !known[key] {
+		return "not exactly the fields of its kind"
+	}
+	if _, dup := fields[key]; dup {
+		return "duplicate key"
+	}
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return "not a JSON object"
+	}
+	fields[key] = raw
+	return ""
 }
 
 // endsObject says the object closes here and nothing follows it.
@@ -664,12 +672,13 @@ func (m *Mirror) listFold(ctx context.Context, channelID func(context.Context) (
 			"home", m.Home, "error", err)
 		who = "`" + anchor + "`"
 	}
+	text := FoldNote
+	if texts {
+		text = RemarkFoldNote
+	}
 	for {
 		n := min(foldList, len(f.Asks))
-		note := FoldNote(m.Home, who, f, n)
-		if texts {
-			note = RemarkFoldNote(m.Home, who, f, n)
-		}
+		note := text(m.Home, who, f, n)
 		if err := m.foldNote(ctx, channelID, who, note, f, n); err != nil {
 			return err
 		}

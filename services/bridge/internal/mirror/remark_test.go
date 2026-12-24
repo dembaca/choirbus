@@ -194,10 +194,10 @@ func TestAConsoleRemarkOfShortLinesStaysUnderThePostLimit(t *testing.T) {
 	}
 }
 
-// Ten texts a minute a person, by the stream's time; beyond it one fold note
-// names the asks and says the texts were not copied. Answers count apart.
-func TestConsoleRemarksBeyondTenAStreamMinuteAreFolded(t *testing.T) {
-	m, sink, st, _ := answerMirror(t)
+// fiveNotesAndThirteenTexts is alice's minute: five answers, then 13 texts on
+// 12 asks.
+func fiveNotesAndThirteenTexts(t *testing.T, m *Mirror) {
+	t.Helper()
 	for i := range 5 {
 		consoleAnswer(t, m, "alice~k", uint64(20+i), answerBody(100+i, "go"))
 	}
@@ -205,6 +205,13 @@ func TestConsoleRemarksBeyondTenAStreamMinuteAreFolded(t *testing.T) {
 		consoleRemark(t, m, sent{seq: uint64(30 + i), at: answeredAt.Add(time.Duration(i) * time.Second),
 			body: remarkBody(200+i%12, "text")})
 	}
+}
+
+// Ten texts a minute a person, by the stream's time; beyond it one fold note
+// names the asks and says the texts were not copied. Answers count apart.
+func TestConsoleRemarksBeyondTenAStreamMinuteAreFolded(t *testing.T) {
+	m, sink, st, _ := answerMirror(t)
+	fiveNotesAndThirteenTexts(t, m)
 	if len(sink.posts) != 15 {
 		t.Fatalf("%d posts, want 5 notes and 10 copies", len(sink.posts))
 	}
