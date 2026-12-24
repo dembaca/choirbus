@@ -974,17 +974,15 @@ cb_join_file_lines() {
 # Who this session is, from the hook API: exports CB_MM_BOT_USERNAME (the name the status
 # line shows), sets cb_bus_me_id (the session's own id: its NATS name, since no session holds
 # a Mattermost bot, ADR-032), CB_BUS_PROJECT (1 in a project channel), CB_CROWN_UNTIL (epoch,
-# 0 without the crown) and CB_BUS_CHANNEL (1 once the agent confirmed the channel check,
-# RT-6.12). The id is a state key (cb_state_key_re).
+# 0 without the crown). The id is a state key (cb_state_key_re).
 # Fails without jq or a bus session: the hook then exits 0 and stays quiet (RT-6.4).
 # shellcheck disable=SC2034  # cb_bus_me_id, CB_BUS_PROJECT, CB_CROWN_UNTIL are read by the callers
 cb_bus_me() {
-  local uid name project crown channel
+  local uid name project crown
   command -v jq >/dev/null 2>&1 || return 1
   cb_bus GET /v1/me || return 1
-  { read -r uid; read -r name; read -r project; read -r crown; read -r channel; } < <(jq -r '
-    (.user_id // ""), (.username // ""), (if .project then 1 else 0 end), (.crown_until // 0),
-    (if .channel then 1 else 0 end)' <<<"$CB_BUS_BODY" 2>/dev/null)
+  { read -r uid; read -r name; read -r project; read -r crown; } < <(jq -r '
+    (.user_id // ""), (.username // ""), (if .project then 1 else 0 end), (.crown_until // 0)' <<<"$CB_BUS_BODY" 2>/dev/null)
   [[ "${uid:-}" =~ $cb_state_key_re ]] || return 1
   cb_bus_me_id="$uid"
   cb_env_set CB_MM_BOT_USERNAME MM_BOT_USERNAME "${name:-}"
@@ -993,7 +991,6 @@ cb_bus_me() {
   cb_state_key_me="$(jq -r '.state_key // ""' <<<"$CB_BUS_BODY" 2>/dev/null)" || cb_state_key_me=""
   [[ -n "$cb_state_key_me" ]] || cb_state_key_me="$uid"
   CB_BUS_PROJECT="${project:-0}"
-  CB_BUS_CHANNEL="${channel:-0}"
   CB_CROWN_UNTIL="${crown:-0}"
   [[ "$CB_CROWN_UNTIL" =~ ^[0-9]+$ ]] || CB_CROWN_UNTIL=0
   return 0
