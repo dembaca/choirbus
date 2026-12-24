@@ -76,3 +76,21 @@ def test_the_answers_and_their_ids_are_fixed_in_their_order() -> None:
 def test_the_marks_line_survives_the_cards_normalisation() -> None:
     for case in MARKS["marks"]:
         assert natsbus.card_block(case["line"], 10**6) == case["line"]
+
+
+@pytest.mark.parametrize("case", MARKS["anchors"], ids=lambda c: c["why"])
+def test_one_spelling_of_an_anchor(case: dict[str, Any]) -> None:
+    assert fr.anchor(case["given"]) == case["anchor"]
+
+
+@pytest.mark.parametrize("case", MARKS["judgements"], ids=lambda c: c["why"])
+def test_the_judgement_vectors(case: dict[str, Any]) -> None:
+    setting = fr.Setting(wait=True) if case["level"] == "wait" else fr.Setting(case["level"], tuple(case["people"]))
+    sender = fr.Sender(case["from"], case["anchor"], case["member"], case["fyi"], case["refused"])
+    assert fr.judge(setting, sender, case["owner"], public=case["public"]).verdict == case["verdict"]
+
+
+def test_a_person_s_mark_takes_the_dots_only() -> None:
+    with pytest.raises(fr.MarkError):
+        fr.mark_line(fr.Mark("person", "bob~smith", "projekt-x", "n1:projekt-x:1"))
+    assert "bob.smith" in fr.mark_line(fr.Mark("person", "bob.smith", "projekt-x", "n1:projekt-x:1"))

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
-  type Bytes, type ChatApprovals, type ForeignRequests, ALGS, FOREIGN_LEVELS, foreignRequestLevel, APPROVAL_LEVELS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, chatApprovalLevel, checkSignedTimes, checkWindow,
+  type Bytes, type ChatApprovals, type ForeignRequests, ALGS, FOREIGN_LEVELS, foreignRequestLevel, normalAnchor, APPROVAL_LEVELS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, chatApprovalLevel, checkSignedTimes, checkWindow,
   digest, encode, fromHex, ownerKeyMac, parse, unb64u, verifyAssertion, verifyOwnerKeyMac,
 } from "./signedobj"
 
@@ -198,4 +198,12 @@ describe("the level and the people a foreign-requests record gives a home (ADR-0
     const got = new Set(VECTORS.foreign_levels.map((c) => c.level))
     for (const level of FOREIGN_LEVELS) expect(got.has(level)).toBe(true)
   })
+})
+
+describe("one spelling of a person's anchor (ADR-045, #1495; tests/vectors/foreign-requests.json)", () => {
+  const MARKS = JSON.parse(readFileSync(
+    fileURLToPath(new URL("../../../../tests/vectors/foreign-requests.json", import.meta.url)), "utf8")) as { anchors: Case[] }
+  for (const c of MARKS.anchors) {
+    it(c.why, () => expect(normalAnchor(c.given)).toBe(c.anchor))
+  }
 })

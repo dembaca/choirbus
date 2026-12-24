@@ -629,6 +629,11 @@
    "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"alice smith\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   },
   {
+   "why": "a foreign-requests with an anchor spelt with ~: the record stores the dots",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"bob~smith\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
    "why": "a foreign-requests with an anchor with a colon",
    "rule": "schema",
    "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"hu:alice\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"

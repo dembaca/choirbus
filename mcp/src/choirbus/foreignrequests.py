@@ -59,6 +59,17 @@ _HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")        # natsbus.CHANNEL_RE
 _POST_RE = re.compile(r"n1:(?:@dm|[a-z0-9][a-z0-9_-]{0,63}):[0-9]{1,18}")
 
 
+def anchor(given: str) -> str:
+    """A person's anchor in the one spelling the record stores and every comparison uses: dots, as an agent's
+    attestation (`owner_anchor`), the login service's `member_anchors` and `natsbus.owner_of_token` give it. A
+    NATS subject's token writes `~` for each `.`; this turns it back, wherever an anchor comes from. "" for anything that is no anchor
+    then (the unbound sender `-` among them). The console's `normalAnchor` is its twin."""
+    if not isinstance(given, str):
+        return ""
+    got = given.replace("~", ".")
+    return got if _ANCHOR_RE.fullmatch(got) else ""
+
+
 class MarkError(ValueError):
     """A card that claims the mark and breaks its form: a reader shows it as a plain question, no button."""
 
@@ -85,8 +96,8 @@ class Mark:
 def _check(m: Mark) -> None:
     if m.source not in FROM:
         raise MarkError("the requester is an agent or a person")
-    if not (_NAME_RE if m.source == "agent" else _ANCHOR_RE).fullmatch(m.who):
-        raise MarkError("an agent's name or a person's anchor is needed")
+    if not (_NAME_RE.fullmatch(m.who) if m.source == "agent" else anchor(m.who) == m.who):
+        raise MarkError("an agent's name or a person's anchor, spelt with dots, is needed")
     if not _HOME_RE.fullmatch(m.home) or not _POST_RE.fullmatch(m.post):
         raise MarkError("a home's name and a post id are needed")
     if isinstance(m.iat, bool) or not isinstance(m.iat, int) or not 0 <= m.iat <= signedobj.INT_MAX:
@@ -435,7 +446,7 @@ VERDICTS = (AS_TODAY, OUTSIDE, REFUSE, HOLD, HOLD_ASK, REQUEST_OK)
 class Sender:
     """A foreign post's author as the host knows it, never from the post's text. `source` AGENT or PERSON; `anchor`
     a person's anchor as the bridge's subject names it (UNBOUND for an account bound to nobody), for an agent its
-    attested owner's, "" when that cannot be read; `member`: an agent that announced itself in this home
+    attested owner's, "" when that cannot be read; in either spelling (`anchor` makes it one); `member`: an agent that announced itself in this home
     (`natsbus.is_member`), always False for a person until the bridge marks members; `fyi`: a kind such as ACK or
     RESULT; `refused`: a "No" is kept for this person and home; `outside`: why the setting does not apply to the
     post, "" when it does (a followed or mandated task, an answer to the agent's own question, a post without a
@@ -461,6 +472,8 @@ def judge(setting: Setting, sender: Sender, owner: str, *, public: bool = False)
     "People I approve"."""
     if sender.anchor == UNBOUND:
         return Verdict(REFUSE, "an account bound to nobody")
+    sender = replace(sender, anchor=anchor(sender.anchor))
+    owner = anchor(owner)
     if sender.outside:
         return Verdict(OUTSIDE, sender.outside)
     if not owner:
@@ -483,7 +496,7 @@ def _by_level(setting: Setting, sender: Sender, public: bool) -> Verdict:
         return Verdict(HOLD, "a No is kept for this person and home")
     if setting.level == MEMBERS and not public and sender.source == AGENT and sender.member:
         return Verdict(REQUEST_OK, "an agent of the home")
-    if sender.anchor in setting.people:
+    if sender.anchor in {anchor(p) for p in setting.people}:
         return Verdict(REQUEST_OK, "approved here")
     if sender.fyi:
         return Verdict(HOLD, "an fyi kind raises no ask")

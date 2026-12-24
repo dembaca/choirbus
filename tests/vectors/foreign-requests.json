@@ -1,5 +1,5 @@
 {
- "about": "The mark on the server's ask for a held foreign request (ADR-045, #1495): mcp/src/choirbus/foreignrequests.py writes and reads it, the console's Asks page reads it. `line` is the card's last context line; `card` a whole card v3 (its `context` ends with the line).",
+ "about": "The mark on the server's ask for a held foreign request (ADR-045, #1495): mcp/src/choirbus/foreignrequests.py writes and reads it, the console's Asks page reads it. `line` is the card's last context line; `card` a whole card v3 (its `context` ends with the line). `anchors`: the one spelling of a person's anchor (foreignrequests.anchor, normalAnchor). `judgements`: foreignrequests.judge's verdict for a level, its people and a sender.",
  "marks": [
   {
    "why": "an agent asks, no record in force",
@@ -93,5 +93,272 @@
   "yes_here",
   "once",
   "no"
+ ],
+ "anchors": [
+  {
+   "why": "an anchor with dots stays as it is",
+   "given": "bob.smith",
+   "anchor": "bob.smith"
+  },
+  {
+   "why": "a subject's token writes ~ for the dot",
+   "given": "bob~smith",
+   "anchor": "bob.smith"
+  },
+  {
+   "why": "every ~ is a dot",
+   "given": "a~b~c",
+   "anchor": "a.b.c"
+  },
+  {
+   "why": "an anchor without a dot",
+   "given": "alice",
+   "anchor": "alice"
+  },
+  {
+   "why": "the unbound sender is no anchor",
+   "given": "-",
+   "anchor": ""
+  },
+  {
+   "why": "upper case is no anchor",
+   "given": "Bob~Smith",
+   "anchor": ""
+  },
+  {
+   "why": "a colon is no anchor",
+   "given": "hu:bob",
+   "anchor": ""
+  },
+  {
+   "why": "nothing is no anchor",
+   "given": "",
+   "anchor": ""
+  },
+  {
+   "why": "65 characters are no anchor",
+   "given": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "anchor": ""
+  }
+ ],
+ "judgements": [
+  {
+   "why": "a person with a dot approved, by the bridge's subject token",
+   "level": "approved",
+   "people": [
+    "bob.smith"
+   ],
+   "from": "person",
+   "anchor": "bob~smith",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "request-ok"
+  },
+  {
+   "why": "a person with a dot approved, by their anchor",
+   "level": "approved",
+   "people": [
+    "bob.smith"
+   ],
+   "from": "person",
+   "anchor": "bob.smith",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "request-ok"
+  },
+  {
+   "why": "that person's agent, by its attestation's owner_anchor",
+   "level": "approved",
+   "people": [
+    "bob.smith"
+   ],
+   "from": "agent",
+   "anchor": "bob.smith",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "request-ok"
+  },
+  {
+   "why": "another person is held back with an ask",
+   "level": "approved",
+   "people": [
+    "bob.smith"
+   ],
+   "from": "person",
+   "anchor": "bob~smyth",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "hold-ask"
+  },
+  {
+   "why": "an account bound to nobody is refused, whatever the level",
+   "level": "as-today",
+   "people": [],
+   "from": "person",
+   "anchor": "-",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "refuse"
+  },
+  {
+   "why": "the owner's own agent is outside the setting, in either spelling",
+   "level": "nobody",
+   "people": [],
+   "from": "agent",
+   "anchor": "dembaca",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "outside"
+  },
+  {
+   "why": "without a record, today's rule",
+   "level": "as-today",
+   "people": [],
+   "from": "person",
+   "anchor": "bob~smith",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "as-today"
+  },
+  {
+   "why": "Nobody holds an approved person back too",
+   "level": "nobody",
+   "people": [
+    "bob.smith"
+   ],
+   "from": "person",
+   "anchor": "bob~smith",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "hold"
+  },
+  {
+   "why": "a carrier not read yet holds back, no ask",
+   "level": "wait",
+   "people": [],
+   "from": "agent",
+   "anchor": "carl",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "hold"
+  },
+  {
+   "why": "an agent whose owner cannot be read: today's rule",
+   "level": "approved",
+   "people": [],
+   "from": "agent",
+   "anchor": "",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "as-today"
+  },
+  {
+   "why": "this host's owner cannot be read: today's rule",
+   "level": "approved",
+   "people": [],
+   "from": "agent",
+   "anchor": "carl",
+   "member": false,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "",
+   "verdict": "as-today"
+  },
+  {
+   "why": "a kept No holds back",
+   "level": "approved",
+   "people": [],
+   "from": "person",
+   "anchor": "carl",
+   "member": false,
+   "fyi": false,
+   "refused": true,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "hold"
+  },
+  {
+   "why": "an fyi kind raises no ask",
+   "level": "approved",
+   "people": [],
+   "from": "person",
+   "anchor": "carl",
+   "member": false,
+   "fyi": true,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "hold"
+  },
+  {
+   "why": "Home members: an agent of the home",
+   "level": "members",
+   "people": [],
+   "from": "agent",
+   "anchor": "carl",
+   "member": true,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "request-ok"
+  },
+  {
+   "why": "Home members in a public home read as People I approve",
+   "level": "members",
+   "people": [],
+   "from": "agent",
+   "anchor": "carl",
+   "member": true,
+   "fyi": false,
+   "refused": false,
+   "public": true,
+   "owner": "dembaca",
+   "verdict": "hold-ask"
+  },
+  {
+   "why": "Home members: a person counts as at People I approve",
+   "level": "members",
+   "people": [],
+   "from": "person",
+   "anchor": "carl",
+   "member": true,
+   "fyi": false,
+   "refused": false,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "hold-ask"
+  }
  ]
 }

@@ -468,6 +468,16 @@ export function chatApprovalLevel(record: ChatApprovals, home: string): Approval
   return APPROVAL_LEVELS.find((known) => known === level) ?? "all"
 }
 
+/** A person's anchor in the one spelling a `foreign-requests` record stores and every comparison uses: dots, as an
+ * agent's attestation (`owner_anchor`) and the login service's `member_anchors` give it. A NATS subject's token
+ * writes `~` for each `.`; this turns it back, wherever an anchor comes from. "" for anything that is no anchor then. The host's twin is
+ * `foreignrequests.anchor`. */
+export function normalAnchor(given: unknown): string {
+  if (typeof given !== "string") return ""
+  const got = given.replaceAll("~", ".")
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(got) ? got : ""
+}
+
 /** What `foreignRequestLevel` reads of a parsed `foreign-requests` record. */
 export type ForeignRequests = { default: string; homes: { home: string; level: string; people: string[] }[] }
 
