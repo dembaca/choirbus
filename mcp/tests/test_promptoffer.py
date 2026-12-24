@@ -378,7 +378,7 @@ def test_a_command_that_holds_none(command: str) -> None:
     {"secret_key": "x"}, {"secretKey": "x"}, {"api key": "x"}, {"pin": 1234}, {"headers": {"Authorization": "token x"}},
     {"env": [{"name": "DB_PASSWORD", "value": "x"}]}, {"env": [{"key": "DB_PASS", "value": 5}]}, {"args": ["--password", "x"]}, {"args": ["-u", "root", "--password", "x"]}, {"access key": "x"},
     {"headers": [["Authorization", "x"]]}, {"header": ["X-Api-Key", 5]}, {"credentials": {"user": "x"}},
-    {"tokens": ["x"]}, {"api_keys": ["x"]}, {"auth": "x"}, {"type": "password", "text": "x"}, {"name": "Your password", "value": "x"}])
+    {"tokens": ["x"]}, {"api_keys": ["x"]}, {"auth": "x"}, {"type": "password", "text": "x"}, {"text": "password", "value": "x"}, {"input": "password", "value": "x"}, {"name": "Your password", "value": "x"}])
 def test_an_argument_that_holds_a_credential(args: Obj) -> None:
     got = make("mcp__x__y", args)
     assert (got.reasons, got.call) == (("credential",), None)

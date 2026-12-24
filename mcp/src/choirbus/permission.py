@@ -482,7 +482,7 @@ def _read(text: str) -> _Call:
         args = None
     if isinstance(args, dict):
         return _Call(args, list(_nodes(_Node("", args))), [])
-    # Each escaped quote may start a search to the end; a longer text shows only as its size in any case.
+    # Each escaped quote may start a search to the end; a longer text shows only as its size (_cut_preview).
     top, pairs = _Node("", text), PAIR.findall(text) if len(text) <= PREVIEW_CHARS else []
     return _Call(None, [top, *(top.child(k, v) for k, v, _ in pairs)], pairs)
 
@@ -509,7 +509,8 @@ def _dump(view: _View, args: dict[str, Any]) -> str:
 
 def _cut_preview(view: _View, text: str, call: _Call) -> str:
     """A preview that is no JSON object, judged by the keys and values found in it."""
-    hidden = (view.content, view.credential, _chars(text) > SHORT_CHARS,
+    hidden = (len(text) > PREVIEW_CHARS,  # no key was looked for (_read), and _chars leaves blanks out
+              view.content, view.credential, _chars(text) > SHORT_CHARS,
               any(n.secret for n in call.nodes), _credential_value(call.nodes, doubt=False))
     if not any(hidden):
         return text

@@ -27,6 +27,16 @@ def test_no_preview_takes_long_to_show() -> None:
         assert _took(preview) < 0.5, preview[:12]
 
 
+@pytest.mark.parametrize("start", ['{"password": "hunter"', '{"file_path": ".env", "x": "hunter"', '{"path": "a", "content": "hunter"'])
+@pytest.mark.parametrize("filling", [" " * 12000, "\n" * 13000])
+def test_a_long_preview_that_is_no_json_never_shows(start: str, filling: str) -> None:
+    """No key is looked for in it, and its size leaves out the blanks around the mark: it is not short for that."""
+    text = f"{start}{filling} ⋯ 5 code points elided ⋯"
+    shown = permission.preview("mcp__x__y", text, False)
+    assert shown.startswith("‹input not shown: ") and "hunter" not in shown
+    assert "hunter" not in permission.prompt({"request_id": "abcde", "tool_name": "mcp__x__y", "input_preview": text})
+
+
 @pytest.mark.parametrize("value, is_path", [
     ({}, True), ({"x": 1}, True), ({"x": "b c"}, True), ({"path": "a"}, False), ({"x": {"path": "a"}}, False), ({"x": "/a"}, False),
     ({"path": {"x": 1}}, False), ({"path": {"path": {"x": 1}}}, False), ({"path": 5}, False), ({"files": 5}, True), ({"path": ["b"]}, False),

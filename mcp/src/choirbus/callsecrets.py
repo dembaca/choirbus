@@ -100,8 +100,8 @@ def _paired(value: Any) -> bool:
 
 def _object_of_two(value: dict[str, Any]) -> bool:
     """`{"name": "DB_PASSWORD", "value": …}`, `{"type": "password", "text": …}`"""
-    beside = [v for k, v in value.items() if permission._snake(k) not in _VALUES]
-    return len(beside) < len(value) and any(_names(beside))
+    values = {k for k in value if permission._snake(k) in _VALUES}
+    return any(values - {k} and any(_names([v])) for k, v in value.items())
 
 
 def _array_of_two(value: list[Any]) -> bool:
