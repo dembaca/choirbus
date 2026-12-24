@@ -36,6 +36,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
+from os.path import commonprefix
 from urllib.parse import quote, urlsplit
 
 from .mdcode import ESCAPABLE, code_ranges, seen, spaced
@@ -178,9 +179,14 @@ def _odd(label: str, url: str, own: str) -> bool:
         _IMAGE.search(label)) and _odd_shown(_IMAGE.sub(r"\1", label), url, parts.path, own)
 
 
+def _bare_label(label: str) -> str:
+    """The text shown without escapes, emphasis and what stands around a host."""
+    return _EMPHASIS.sub("", seen(label)[0]).strip(_MARKUP)
+
+
 def _odd_shown(label: str, url: str, path: str, own: str) -> bool:
     """The text shown names a post or a host that the target is not."""
-    label = _EMPHASIS.sub("", seen(label)[0]).strip(_MARKUP)
+    label = _bare_label(label)
     if _ID.fullmatch(label):
         return url != own + label
     name = _NAME.fullmatch(label)
@@ -345,11 +351,16 @@ def _badges(text: str) -> tuple[set[int], set[int]]:
     pass leaves for now: the link around each is odd."""
     found: set[int] = set()
     later: set[int] = set()
+    sure: dict[str, _Targets] | None = None  # read at the first badge with a reference
     for m in _BADGE.finditer(text):
         if text[m.start() - 1:m.start()].strip():
             continue  # a URL, a `!` or a `\\` before it may take the `[` as text
-        urls = [m["url"]] if m["url"] is not None else _sure_urls(text, _norm(m["ref"]))
-        if urls and not any(_misnames(m["alt"], _target(url)) for url in urls):
+        if m["url"] is not None:
+            to: _Targets | None = _Targets([m["url"]])
+        else:
+            sure = _sure_targets(text) if sure is None else sure
+            to = sure.get(_norm(m["ref"]))
+        if to and not to.misnames(m["alt"]):
             found.add(m.start("image") + 1)
         elif m["url"] is not None and _odd(m["image"], m["url"], ""):
             # the link is written out whole: the image is judged after that
@@ -357,23 +368,50 @@ def _badges(text: str) -> tuple[set[int], set[int]]:
     return found, later
 
 
-def _misnames(label: str, url: str) -> bool:
-    """`label` names a host that `url` is not on; a file name in its path counts for nothing."""
-    try:
-        urlsplit(url)
-    except ValueError:
-        return True
-    return _odd_shown(label, url, "", "")
+class _Targets:
+    """What the text of a badge's image is checked against: the URLs of its link, read
+    once however many badges share them."""
+
+    def __init__(self, urls: list[str]) -> None:
+        self.bad = False  # one of them is no URL
+        self.urls = {_target(url) for url in urls}  # as they really go
+        hosts = []  # the parts of each host, last first
+        for url in self.urls:
+            try:
+                urlsplit(url)
+            except ValueError:
+                self.bad = True
+            else:
+                hosts.append(_host(url).split(".")[::-1])
+        self.hosts = commonprefix(hosts)  # as far as all of them agree
+
+    def misnames(self, label: str) -> bool:
+        """`label` names a host that one of the URLs is not on (`_odd_shown`, for all of
+        them at once); a file name in a path counts for nothing."""
+        if self.bad:
+            return True
+        label = _bare_label(label)
+        if _ID.fullmatch(label):
+            return self.urls != {label}
+        if not (_ADDRESS.search(label) or _NAME.fullmatch(label)):
+            return False
+        want = _host(label).split(".")[::-1]
+        return self.hosts[:len(want)] != want
 
 
-def _sure_urls(text: str, label: str) -> list[str]:
-    """The URLs of `label`, where a definition of it stands that Mattermost takes for sure."""
+def _sure_targets(text: str) -> dict[str, _Targets]:
+    """By label, the URLs of every label a definition of which stands that Mattermost takes
+    for sure."""
     defs, lines = _definitions(text)
+    found: dict[str, _Targets] = {}
     for at in _definition_lines(text, Counter(dict.fromkeys(lines, 2))):
         # four spaces make it code
-        if text[text.rfind("\n", 0, at) + 1:at] in ("", " ", "  ", "   ") and _norm(_QUOTE.sub("\n", _LABEL_AT.match(text, at)["ref"])) == label:  # type: ignore[index]
-            return defs.get(label, [])
-    return []
+        if text[text.rfind("\n", 0, at) + 1:at] not in ("", " ", "  ", "   "):
+            continue
+        label = _norm(_QUOTE.sub("\n", _LABEL_AT.match(text, at)["ref"]))  # type: ignore[index]
+        if label in defs and label not in found:
+            found[label] = _Targets(defs[label])
+    return found
 
 
 def _paired_parens(text: str) -> dict[int, int]:
