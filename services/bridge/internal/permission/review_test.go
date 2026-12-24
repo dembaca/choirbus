@@ -186,3 +186,23 @@ func TestRT613AReplacedCloseOverwritesEveryChunk(t *testing.T) {
 	r.h.Publish(context.Background())
 	r.everyPartClosed(t, "replaced", nil)
 }
+
+// wholeNumber takes integers of at most 2^53 - 1 in size, on both sides of zero: -2^63 must not
+// pass through the overflow of its negation (57wv's finding on #1502).
+func TestRT613WholeNumberBoundsBothSides(t *testing.T) {
+	for in, want := range map[string]bool{
+		"0":                    true,
+		"9007199254740991":     true,  // 2^53 - 1
+		"-9007199254740991":    true,  // -(2^53 - 1)
+		"9007199254740992":     false, // 2^53
+		"-9007199254740992":    false, // -(2^53)
+		"-9223372036854775808": false, // -2^63, whose negation overflows
+		"9223372036854775807":  false, // 2^63 - 1
+		"1.0":                  false,
+		"1e3":                  false,
+	} {
+		if got := wholeNumber([]byte(in)); got != want {
+			t.Errorf("wholeNumber(%s) = %v, want %v", in, got, want)
+		}
+	}
+}
