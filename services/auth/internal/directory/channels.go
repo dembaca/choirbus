@@ -203,6 +203,11 @@ func (a Anchors) PersonKeys(ctx context.Context, sub string) (PersonKeys, uint64
 	return a.Store.PersonKeys(ctx, sub)
 }
 
+// KeyListKept says whether a key list is kept for the identity (callout.KeyLister); a doubt is an error.
+func (a Anchors) KeyListKept(ctx context.Context, sub, anchor string) (bool, error) {
+	return a.Store.KeyListKept(ctx, sub, anchor)
+}
+
 // PersonKeyOwners are the `sub`s that hold a key list (callout.KeyLister).
 func (a Anchors) PersonKeyOwners(ctx context.Context) ([]string, error) {
 	return a.Store.PersonKeyOwners(ctx)

@@ -4,6 +4,7 @@ package directory
 // bucket under another record's shape is no key list.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -127,4 +128,70 @@ func TestAKeyListKeepsItsFieldBounds(t *testing.T) {
 	if err := edge.Check(); err != nil {
 		t.Errorf("a key at every bound: %v", err)
 	}
+}
+
+// KeyListKept (#1494): false only when no list was ever written for the identity with that anchor,
+// true also for a list without keys; every doubt is an error, never false.
+func TestWhetherAKeyListWasEverKept(t *testing.T) {
+	s, nc := open(t)
+	for _, n := range []string{"ann", "bob", "cat", "dan", "eve"} {
+		if _, err := s.Login(ctx(t), "sub-"+n, n, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is := func(name, sub, anchor string, want bool) {
+		t.Helper()
+		if kept, err := s.KeyListKept(ctx(t), sub, anchor); err != nil || kept != want {
+			t.Errorf("%s: kept %v, %v", name, kept, err)
+		}
+	}
+	doubt := func(name string, c context.Context, sub, anchor string) {
+		t.Helper()
+		if kept, err := s.KeyListKept(c, sub, anchor); err == nil || kept {
+			t.Errorf("%s: kept %v, %v: want an error", name, kept, err)
+		}
+	}
+	is("no list", "sub-ann", "ann", false)
+	k := PersonKeys{Sub: "sub-ann", Keys: someKeys(1)}
+	rev, err := s.PutPersonKeys(ctx(t), k, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	is("a list", "sub-ann", "ann", true)
+	k.Keys, k.Removed = nil, []RemovedKey{{CredentialID: "cred0", At: 1}}
+	if _, err := s.PutPersonKeys(ctx(t), k, rev); err != nil {
+		t.Fatal(err)
+	}
+	is("a list whose last key was removed", "sub-ann", "ann", true)
+	is("another person's list", "sub-bob", "bob", false)
+
+	// Nothing in the service deletes a list; an operator with the bucket at hand can.
+	for sub, del := range map[string]func() error{
+		"sub-cat": func() error { return s.kv.Delete(ctx(t), personKeysPrefix+"sub-cat") },
+		"sub-dan": func() error { return s.kv.Purge(ctx(t), personKeysPrefix+"sub-dan") },
+	} {
+		if _, err := s.PutPersonKeys(ctx(t), PersonKeys{Sub: sub, Keys: someKeys(1)}, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := del(); err != nil {
+			t.Fatal(err)
+		}
+		doubt("a deleted list", ctx(t), sub, sub[len("sub-"):])
+	}
+	if _, err := s.kv.Put(ctx(t), personKeysPrefix+"sub-eve", []byte(forged)); err != nil {
+		t.Fatal(err)
+	}
+	doubt("a value that is no key list", ctx(t), "sub-eve", "eve")
+	doubt("an identity the directory does not know", ctx(t), "sub-none", "none")
+	doubt("an identity with another anchor", ctx(t), "sub-bob", "ann")
+	doubt("a sub that is no key", ctx(t), "../x", "x")
+	gone, cancel := context.WithCancel(ctx(t))
+	cancel()
+	doubt("a read out of time", gone, "sub-bob", "bob")
+	stream := s.stream
+	s.stream = nil
+	doubt("no stream to ask for a deleted entry", ctx(t), "sub-bob", "bob")
+	s.stream = stream
+	nc.Close()
+	doubt("a directory out of reach", ctx(t), "sub-bob", "bob")
 }

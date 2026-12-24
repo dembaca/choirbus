@@ -237,6 +237,10 @@ func TestAfterTheLastKeyGoesOnlyTheOperatorsRelyingPartyTakesAFirstKey(t *testin
 	e.put(t, tok, e.further(t, two, sigtest.New(t, "ES256")), 409)
 	e.put(t, tok, e.further(t, one, two), 409)
 	e.send(t, "DELETE", "/v1/me/keys/"+one.CredID(), tok, "", 200)
+	// the list stays without a key, so the login service never says "never" of this person (#1494)
+	if kept, err := e.store.KeyListKept(ctx(t), "sub-alice", e.anchor); err != nil || !kept {
+		t.Fatalf("after the last key: kept %v, %v", kept, err)
+	}
 	// a key removed signs nothing: no key is left to sign for a further one
 	e.put(t, tok, e.further(t, two, sigtest.New(t, "ES256")), 409)
 	// an own site: the object's relying party is not the operator's
