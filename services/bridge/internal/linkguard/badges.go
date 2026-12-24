@@ -32,7 +32,7 @@ func badges(r []rune) (out, later map[int]bool) {
 		}
 		image := utf8.RuneCountInString(text[:at[2]]) + 1
 		m := submatches(text, at)
-		exempt, after := judgeBadge(r, m[1], m[2], m[3], m[4])
+		exempt, after := judgeBadge(r, m)
 		if exempt {
 			out[image] = true
 		}
@@ -45,7 +45,8 @@ func badges(r []rune) (out, later map[int]bool) {
 
 // judgeBadge: whether the image of a badge needs no check of its own, and whether it gets
 // one only after the link around it is written out.
-func judgeBadge(r []rune, image, shown, url, ref string) (exempt, after bool) {
+func judgeBadge(r []rune, m []string) (exempt, after bool) {
+	image, shown, url, ref := m[1], m[2], m[3], m[4]
 	urls := []string{url}
 	if url == "" {
 		urls = sureURLs(r, label(ref))
