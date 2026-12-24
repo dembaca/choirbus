@@ -100,6 +100,11 @@ class Held:
         post still readable."""
         return bool(self.ask) and not self.answer and not self.gone and not self.lapsed(now)
 
+    @property
+    def reserved_here(self) -> bool:
+        """This process holds the slot of its ask, which is not out yet (`reserve_ask`)."""
+        return self.ask == RESERVED and self.by == _process
+
     def person(self) -> str:
         return self.anchor or self.who
 
@@ -589,7 +594,7 @@ def asked(post: str, ask: str, iat: int) -> bool:
 
     def sent(s: _State) -> None:
         h = s.held.get(post)
-        if h is not None and h.ask == RESERVED and h.by == _process:
+        if h is not None and h.reserved_here:
             s.held[post] = replace(h, ask=ask, iat=iat, wants_ask=False)
             got.append(True)
     _change(sent, strict=True)
@@ -614,10 +619,10 @@ def reserve_ask(post: str, now: float | None = None, *, read: Mapping[str, Any] 
                                **((read or {}) if free else {}))
         got.append(free)
     _change(take, now, strict=True)
-    if not (got and got[-1]) or post not in load(now).held:  # _fit may have dropped it at once: no ask
-        return False
-    _asked_here.add(post)
-    return True
+    taken = bool(got and got[-1]) and post in load(now).held  # _fit may have dropped it at once: no ask
+    if taken:
+        _asked_here.add(post)
+    return taken
 
 
 def _slot_free(s: _State, h: Held, at: float) -> bool:

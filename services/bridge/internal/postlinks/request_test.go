@@ -149,58 +149,69 @@ func (f *fakeChat) Post(context.Context, string, uint64) (mirror.Post, bool, err
 func (f *fakeChat) Position(context.Context, string) (uint64, bool, error)  { return 0, false, nil }
 func (f *fakeChat) Save(context.Context, string, uint64, mirror.Post) error { return nil }
 
-// The ask as the host sends it (tests/vectors/foreign-ask.json, which the host's test writes the
-// same), through the whole mirror with its guard: the copy links the request twice and holds
-// nothing of the post's text; the same ask without the prop, a host before it, keeps the id as code.
-func TestTheCopyOfAHostsAskLinksTheRequestAndQuotesNothing(t *testing.T) {
+// hostAsks is tests/vectors/foreign-ask.json: the asks as the host sends them, which the host's own
+// test holds to it.
+type hostAsks struct {
+	Home, Text string
+	Asks       []struct{ Request, Card string }
+}
+
+func readHostAsks(t *testing.T) hostAsks {
+	t.Helper()
 	raw, err := os.ReadFile("../../../../tests/vectors/foreign-ask.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var vec struct {
-		Home, Text string
-		Asks       []struct{ Request, Card string }
-	}
+	var vec hostAsks
 	if err := json.Unmarshal(raw, &vec); err != nil || len(vec.Asks) != 2 {
 		t.Fatalf("%v, %d asks", err, len(vec.Asks))
 	}
-	for _, ask := range vec.Asks {
-		for _, named := range []bool{true, false} {
-			l, rd := newLinker()
-			rd.posts[ask.Request] = Post{ID: ask.Request, ChannelID: home, Message: "MARKER of the held post, long enough"}
-			l.Copies = &fakeCopies{copies: map[string]string{vec.Home + ":7": idA}}
-			rd.posts[idA] = Post{ID: idA, ChannelID: home, Message: "MARKER of the held post, long enough"}
-			chat := &fakeChat{}
-			m := &mirror.Mirror{Home: vec.Home, Prefix: "x_", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-				Sink: chat, Store: chat, Links: mirror.LinksNone{}, PostLinks: l}
-			props := map[string]any{"x_a2a_kind": "ask", "x_ask_card": ask.Card}
-			if named {
-				props["x_ask_request"] = ask.Request
-			}
-			err := m.Handle(context.Background(), func(context.Context) (string, error) { return home, nil }, "agent-a", 9,
-				message.Msg{Kind: message.Post, Text: vec.Text, Props: props})
-			if err != nil || len(chat.posts) != 1 {
-				t.Fatalf("%v, %d posts", err, len(chat.posts))
-			}
-			all, _ := json.Marshal(chat.posts[0].props)
-			copied := chat.posts[0].text + string(all)
-			target := map[string]string{"n1:" + vec.Home + ":7": idA}[ask.Request]
-			if target == "" {
-				target = ask.Request
-			}
-			links, codes := 2, 0
-			if !named {
-				links, codes = 0, 2
-			}
-			if n := strings.Count(copied, "[the request](/agents/pl/"+target+")"); n != links {
-				t.Errorf("%s named %v: %d links, want %d: %s", ask.Request, named, n, links, copied)
-			}
-			if n := strings.Count(copied, "`"+ask.Request+"`"); n != codes {
-				t.Errorf("%s named %v: the id stands as code %d times, want %d: %s", ask.Request, named, n, codes, copied)
-			}
-			if strings.Contains(copied, "MARKER") || strings.Contains(copied, "ask_request") {
-				t.Errorf("%s named %v: the held post's text or the prop reached Mattermost: %s", ask.Request, named, copied)
-			}
+	return vec
+}
+
+// copyOfAsk is what reaches Mattermost of an ask with these props, through the whole mirror with its
+// guard: the text and the props as JSON. Both of the vector's held posts are in the home's channel.
+func copyOfAsk(t *testing.T, vec hostAsks, props map[string]any) string {
+	t.Helper()
+	const held = "MARKER of the held post, long enough"
+	l, rd := newLinker()
+	l.Copies = &fakeCopies{copies: map[string]string{vec.Home + ":7": idA}}
+	for _, id := range []string{idA, vec.Asks[1].Request} {
+		rd.posts[id] = Post{ID: id, ChannelID: home, Message: held}
+	}
+	chat := &fakeChat{}
+	m := &mirror.Mirror{Home: vec.Home, Prefix: "x_", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Sink: chat, Store: chat, Links: mirror.LinksNone{}, PostLinks: l}
+	err := m.Handle(context.Background(), func(context.Context) (string, error) { return home, nil }, "agent-a", 9,
+		message.Msg{Kind: message.Post, Text: vec.Text, Props: props})
+	if err != nil || len(chat.posts) != 1 {
+		t.Fatalf("%v, %d posts", err, len(chat.posts))
+	}
+	all, err := json.Marshal(chat.posts[0].props)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := chat.posts[0].text + string(all)
+	if strings.Contains(copied, "MARKER") || strings.Contains(copied, "ask_request") {
+		t.Errorf("the held post's text or the prop reached Mattermost: %s", copied)
+	}
+	return copied
+}
+
+// The copy of the host's ask links the request twice and holds nothing of the post's text; the same
+// ask without the prop, from a host before it, keeps the id as code.
+func TestTheCopyOfAHostsAskLinksTheRequestAndQuotesNothing(t *testing.T) {
+	vec := readHostAsks(t)
+	for i, target := range []string{idA, vec.Asks[1].Request} {
+		ask := vec.Asks[i]
+		link, code := "[the request](/agents/pl/"+target+")", "`"+ask.Request+"`"
+		props := map[string]any{"x_a2a_kind": "ask", "x_ask_card": ask.Card}
+		if got := copyOfAsk(t, vec, props); strings.Count(got, code) != 2 || strings.Contains(got, "the request]") {
+			t.Errorf("%s, without the prop: %s", ask.Request, got)
+		}
+		props["x_ask_request"] = ask.Request
+		if got := copyOfAsk(t, vec, props); strings.Count(got, link) != 2 || strings.Contains(got, code) {
+			t.Errorf("%s, with the prop: %s", ask.Request, got)
 		}
 	}
 }

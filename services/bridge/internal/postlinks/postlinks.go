@@ -165,51 +165,64 @@ func (l *Linker) Session(ctx context.Context, dest, request string) (text, card 
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	q := &quota{links: maxLinks, lookups: maxLookups}
 	text = func(s string) string { return l.rewrite(ctx, dest, s, q) }
-	return text, func(s string) string { return l.named(ctx, dest, text(s), request, q) }, cancel
+	held := heldPost{l: l, dest: dest, request: request, q: q}
+	return text, func(s string) string { return held.named(ctx, text(s)) }, cancel
 }
 
-// named is text with the held post request, where it stands as code of its own
-// (`<id>`, exactly that id), as a link called requestText; as it was when request
-// is no post of the channel dest or was not looked up in time.
-func (l *Linker) named(ctx context.Context, dest, text, request string, q *quota) string {
-	code := "`" + request + "`"
-	if !requestID.MatchString(request) || !strings.Contains(text, code) {
+// heldPost shows the held post request of a host's ask in the texts of its card,
+// in the channel dest, under the session's quota.
+type heldPost struct {
+	l             *Linker
+	dest, request string
+	q             *quota
+}
+
+// named is text with the held post, where it stands as code of its own (`<id>`,
+// exactly that id), as a link called requestText; as it was when request is no
+// post of the channel dest or was not looked up in time.
+func (h heldPost) named(ctx context.Context, text string) string {
+	code := "`" + h.request + "`"
+	if !requestID.MatchString(h.request) || !strings.Contains(text, code) {
 		return text
 	}
-	id, ok := l.requestPost(ctx, dest, request, q)
+	id, ok := h.post(ctx)
 	if !ok {
 		return text
 	}
 	var b strings.Builder
 	at := 0
 	for _, seg := range segments(text) {
-		end := at + len(seg.text)
-		if q.links > 0 && seg.code && seg.text == code && alone(text, at, end) {
-			q.links--
-			b.WriteString(l.permalink(requestText, id))
+		if h.q.links > 0 && seg.is(code, text, at) {
+			h.q.links--
+			b.WriteString(h.l.permalink(requestText, id))
 		} else {
 			b.WriteString(seg.text)
 		}
-		at = end
+		at += len(seg.text)
 	}
 	return b.String()
+}
+
+// post is the Mattermost post of the held post: only an ordinary post of the
+// channel dest itself.
+func (h heldPost) post(ctx context.Context) (string, bool) {
+	id, ok := h.l.postOf(ctx, h.request, h.q)
+	if !ok {
+		return "", false
+	}
+	i, ok := h.l.known(ctx, id, h.q)
+	return id, ok && i.channelID == h.dest
+}
+
+// is says whether the segment, at text[at:], is the code span code, on its own (alone).
+func (s segment) is(code, text string, at int) bool {
+	return s.code && s.text == code && alone(text, at, at+len(s.text))
 }
 
 // alone says whether the code span at s[i:j] is a word of its own (standalone)
 // and its first backtick is not escaped.
 func alone(s string, i, j int) bool {
 	return standalone(s, i, j) && !strings.HasSuffix(s[:i], `\`)
-}
-
-// requestPost is the Mattermost post of the held post request: only an ordinary
-// post of the channel dest itself.
-func (l *Linker) requestPost(ctx context.Context, dest, request string, q *quota) (string, bool) {
-	id, ok := l.postOf(ctx, request, q)
-	if !ok {
-		return "", false
-	}
-	i, ok := l.known(ctx, id, q)
-	return id, ok && i.channelID == dest
 }
 
 func (l *Linker) permalink(text, id string) string {
