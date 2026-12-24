@@ -314,11 +314,16 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		return
 	}
 	h.ownerAnchors(r.Context(), member)
+	// member_anchors is for the owner alone, so it is built from the owned records only
+	anchors := h.memberAnchors(r.Context(), owned)
 	// limit and held let a page say "3 of 5"; limit 0: creating homes is off; retired_term_sec
 	// lets it say until when a retired home still counts (retired.at plus the term, #1264)
 	out := map[string]any{"owned": owned, "offered": offered, "member": member, "names": names,
 		"limit": h.cfg.HomesPerPerson, "held": h.homesHeld(chs, id.Subject),
 		"retired_term_sec": int64(h.cfg.HomesRetiredTerm / time.Second)}
+	if len(anchors) > 0 {
+		out["member_anchors"] = anchors
+	}
 	if err := h.addChatPeople(r.Context(), out, id.Subject, owned, memberChannels(chs, member)); err != nil {
 		h.storeError(w, err)
 		return
@@ -332,6 +337,29 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 		out["anchor"] = anchor
 	}
 	reply(w, http.StatusOK, out)
+}
+
+// memberAnchors maps the `sub` of every member of the caller's owned homes to that person's anchor
+// as one subject token, the form `<bus>.hu.<home>.<anchor>` names them by (RT-6.50 step 4), so a
+// page can match the author of a post there (#1495, ADR-045). The caller passes owned homes only.
+// A retired home has no posts and adds nobody. A member the directory holds no anchor for, or
+// whose identity cannot be read now, is left out: the page then cannot confirm that person, and the
+// rest of the list is still the caller's.
+func (h *handler) memberAnchors(ctx context.Context, owned []directory.Channel) map[string]string {
+	var subs []string
+	for _, c := range owned {
+		if c.Retired == nil {
+			subs = append(subs, c.Members...)
+		}
+	}
+	slices.Sort(subs)
+	out := map[string]string{}
+	for _, sub := range slices.Compact(subs) {
+		if anchor, err := h.anchorToken(ctx, sub); err == nil && anchor != "" {
+			out[sub] = anchor
+		}
+	}
+	return out
 }
 
 // appendMember adds the row of a home the caller belongs to, directly or through the groups, and
