@@ -137,6 +137,14 @@ def foreign_requests_entry(issuer: str, client_id: str, owner: str) -> str:
     return "foreign_requests_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
 
 
+def foreign_held_entry(issuer: str, client_id: str) -> str:
+    """The entry of one installation's held foreign requests and kept "No"s (ADR-045 points 3 and 4, #1495,
+    `foreignhold`): every session of the owner on the host shares it; it holds no secret and no request's text."""
+    raw = "\0".join((issuer.rstrip("/"), client_id))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+    return "foreign_held_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
 def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make: Callable[[], str]) -> str:
     """The installation's seed from its own entry (#1266, RT-6.34 step 4), under that entry's lock.
     An entry never written takes the shared `NKEY_SEED` over once, so an installation keeps the

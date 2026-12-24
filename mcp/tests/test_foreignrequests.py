@@ -53,7 +53,8 @@ def test_the_mark_vectors(case: dict[str, Any]) -> None:
     card = json.loads(case["card"])
     assert fr.read_mark(card) == m
     assert card["context"].endswith("\n" + case["line"])
-    assert fr.MARK_PREFIX not in fr.shown_context(card["context"])
+    assert fr.MARK_PREFIX not in fr.shown_context(card["context"], card["scope"])
+    assert fr.shown_context(card["context"]) == card["context"]  # without the mark's scope: whole (RT-6.63)
     if m.record:
         assert pinning.parse_envelope(m.record).kind == fr.KIND   # the record in force, for the page to build on
 
@@ -143,7 +144,17 @@ def test_the_marks_line_stays_out_of_the_ask_record_and_the_post() -> None:
     assert fr.MARK_PREFIX not in natsbus.ask_card_bytes(ask).decode()         # the v1 card a reader hashes
     assert fr.MARK_PREFIX in natsbus.ask_card_bytes_v3(ask).decode()          # the full card the console reads
     assert natsbus.card_cut(ask)                                              # so a console answers from the full card
-    assert fr.shown_context(card["context"]) == "Someone of another circle asks one of your agents."
-    assert fr.shown_context(case["line"]) == ""
+    assert fr.shown_context(card["context"], fr.MARK_SCOPE) == "Someone of another circle asks one of your agents."
+    assert fr.shown_context(case["line"], fr.MARK_SCOPE) == ""
     src = Path(server.__file__).read_text()
-    assert '("Context", foreignmark.shown_context(context))' in src       # the post's Context field
+    assert '("Context", foreignmark.shown_context(context, scope))' in src       # the post's Context field
+
+
+def test_only_a_marked_card_loses_a_line_that_reads_as_a_mark() -> None:
+    """RT-6.63 step 6: an agent's own context line with the prefix, or one that is no valid mark, stays shown."""
+    own = "Context of my own.\nforeign_request: not a mark"
+    assert fr.shown_context(own) == own
+    assert fr.shown_context(own, fr.MARK_SCOPE) == own            # the scope, but no mark: whole
+    line = MARKS["marks"][0]["line"]
+    assert fr.shown_context("mine\n" + line) == "mine\n" + line   # a mark without the card's scope: whole
+    assert fr.shown_context("mine\n" + line, fr.MARK_SCOPE) == "mine"

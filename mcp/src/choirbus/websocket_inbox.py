@@ -18,8 +18,8 @@ from dataclasses import InitVar, dataclass, field
 from types import MappingProxyType
 from typing import Any
 
-from . import (a2a, askroute, asks, compose, ctxhandover, departed, gate, identity, lease, mandate, ownpost, receipt,
-               stats, unread, watermark, refusals)
+from . import (a2a, askroute, asks, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
+               receipt, stats, unread, watermark, refusals)
 from .channel import broadcast
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
@@ -70,6 +70,10 @@ class ClassifiedEvent:
     replayed: bool = False
     # RT-6.47 step 13: the lines of a mirror_refused event, by post id.
     lines: dict[str, str] = field(default_factory=dict)
+    # RT-6.63: a foreign request the person's setting accepts (an answer, information only) ...
+    request_ok: bool = False
+    # ... or one held back: its post is blanked to "held back, from <who>", and it is gated.
+    held_back: bool = False
 
 
 # RT-6.12 step 3: an edited post (PostEvent.edited) wakes the bot only when
@@ -241,6 +245,8 @@ class WebSocketInbox:
     # poll checks again at once (hookapi.ring, ADR-009 phase 1); None: nothing.
     on_queue: Callable[[], None] | None = None
     _gate_tasks: set[asyncio.Task[None]] = field(default_factory=set, repr=False, init=False)
+    # RT-6.63 step 7: the held posts' answers that came while no session ran, applied once per process.
+    _foreign_started: bool = field(default=False, repr=False, init=False)
     # Where the live events come from (events.py); None: the chat's own,
     # compose.event_source(client), built at the first connect.
     source: InitVar[EventSource | None] = None
@@ -413,6 +419,18 @@ class WebSocketInbox:
         await self._before_backfill()
         self._reader = asyncio.create_task(self._read_loop())
         await self._backfill()
+        await self._foreign_start()
+
+    async def _foreign_start(self) -> None:
+        """RT-6.63 step 7: answers to the server's asks for held posts that came while this agent's session was
+        gone, applied once at the first connect. Failing, they are read again at the next start."""
+        if self._foreign_started or not self._bot_user_id:
+            return
+        self._foreign_started = True
+        try:
+            await foreigngate.apply_at_start(self.client, self._bot_user_id, self.release)
+        except Exception as exc:  # noqa: BLE001 — the entries wait for the next start
+            log.info("held foreign requests not looked at: %s", type(exc).__name__)
 
     async def _before_backfill(self) -> None:
         """RT-6.6 step 6: the crown brought up to date before the backfill and
@@ -503,9 +521,7 @@ class WebSocketInbox:
         event = ClassifiedEvent(kind=kind, post=post,
                                 guest=post.channel_id in self.guest_channel_ids,
                                 lobby=post.channel_id in self.lobby_channel_ids)
-        await self._gate(event, channel_type)
-        await self._departed(event)
-        await self._put(event)
+        await self._classified(event, channel_type)
 
     def _seedable(self, lane: str) -> bool:
         """The lane's snapshot was really read: a backfill that raised, or that
@@ -673,13 +689,20 @@ class WebSocketInbox:
                                  channel_type=event.channel_type, edited=edited,
                                  guest=cid in self.guest_channel_ids,
                                  lobby=cid in self.lobby_channel_ids, replayed=event.replayed)
-        await self._gate(queued, channel_type)
-        await self._departed(queued)
-        # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
-        # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
-        # like a new post (#892).
-        await self._receipt(queued, kind, channel_type)
-        await self._put(queued)
+        await self._classified(queued, channel_type, kind)
+
+    async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
+        """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
+        (`kind`) also receipted. Not now when its follow is not settled (_judge)."""
+        if not await self._judge(event, channel_type):
+            return
+        await self._departed(event)
+        if kind:
+            # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
+            # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
+            # like a new post (#892).
+            await self._receipt(event, kind, channel_type)
+        await self._put(event)
 
     def _saw(self, event: PostEvent) -> None:
         """A new post in the home (a watched channel, not a guest channel or the lobby) moves
@@ -733,6 +756,8 @@ class WebSocketInbox:
             return
         if not asks.is_open(self._bot_user_id, pid):
             return
+        if await self._foreign_answer(pid, user, emoji):
+            return  # RT-6.63 step 7: the server's own ask for a held post, never the model's
         key = asks.seen_key(pid, user, emoji)
         if via and answer_seq:
             # a console answer is one message of its own (RT-6.11 step 8): keyed by its stream
@@ -760,6 +785,13 @@ class WebSocketInbox:
         await self._queue.put(event)
         self._queued()
 
+    async def _foreign_answer(self, ask: str, user: str, emoji: str) -> bool:
+        try:
+            return await foreigngate.answer(self.client, self._bot_user_id, ask, user, emoji, self.release)
+        except Exception as exc:  # noqa: BLE001 — the reaction goes on as any other
+            log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
+            return False
+
     async def _gate_reaction(self, event: ClassifiedEvent) -> None:
         """RT-6.16 step 7: with trusted humans configured, a reaction by anyone
         else wakes no worker, as their post would not: it approves nothing
@@ -778,6 +810,44 @@ class WebSocketInbox:
             log.info("wake gate open for reaction %s: %s", event.post.id, exc)
             return
         event.gated = f"from {who}, not trusted by me: approves nothing"
+
+    async def _judge(self, event: ClassifiedEvent, channel_type: str | None) -> bool:
+        """A foreign request judged by the person's setting (RT-6.63), then, where that left it as today, the wake
+        gate (RT-6.16). False: its follow is not settled yet, so it is judged again later and not queued now."""
+        got = await self._foreign(event, channel_type)
+        if got == foreigngate.LATER:
+            return False
+        if got != foreigngate.DECIDED:
+            await self._gate(event, channel_type)
+        elif event.held_back and event.kind != "reaction":
+            self.handled(event.post)  # held: it wakes nobody and holds no mark
+        return True
+
+    async def _foreign(self, event: ClassifiedEvent, channel_type: str | None) -> str:
+        """RT-6.63 steps 2 to 6 for a post in the home addressed to this agent; errors leave it as today."""
+        post = event.post
+        if event.guest or event.lobby or not self._bot_user_id or a2a.system(post):
+            return foreigngate.PASS
+        try:
+            mine = await self._in_own_thread(post, event.kind)
+            return await foreigngate.arrive(self.client, event, self._bot_user_id, mine,
+                                            lambda e: self._judged_later(e, channel_type))
+        except Exception as exc:  # noqa: BLE001 — as today
+            log.info("foreign request %s not judged: %s", post.id or None, type(exc).__name__)
+            return foreigngate.PASS
+
+    async def _judged_later(self, event: ClassifiedEvent, channel_type: str | None) -> None:
+        """A post whose follow (or the carrier) was not settled: judged again, queued once it is."""
+        await self._classified(event, channel_type)
+
+    async def release(self, held: Any) -> None:
+        """RT-6.63 step 7: "Once" (or "Yes, and here") releases exactly the held post, unchanged, marked
+        request_ok."""
+        post = await foreigngate.original(self.client, held)
+        if post is None:
+            log.info("released foreign request %s not read", held.post)
+            return
+        await self._put(ClassifiedEvent(kind=held.kind, post=post, request_ok=True))
 
     async def _gate(self, event: ClassifiedEvent, channel_type: str | None) -> None:
         """RT-6.16: with trusted humans configured, a post by anyone else that

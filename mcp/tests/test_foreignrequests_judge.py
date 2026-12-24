@@ -182,13 +182,14 @@ def test_the_carrier_takes_the_record_beside_the_other_kinds() -> None:
     assert _now().level == "nobody"
 
 
-def test_bus_info_shows_the_setting_and_that_it_has_no_effect_yet() -> None:
+def test_bus_info_shows_the_setting_and_the_presence_its_number() -> None:
     _offer(_record("approved", people=("alice",)))
     got = asyncio.run(fr.info(NOW + 120))
-    assert got["level"] == "approved" and got["approved"] == 1 and got["effect"] == "none yet"
+    assert got["level"] == "approved" and got["approved"] == 1 and "effect" not in got
+    assert asyncio.run(foreignrecord.stated(NOW + 120)) == {"iat": NOW}  # RT-6.63: the record in force
     client: Any = SimpleNamespace()
     shown = asyncio.run(server._home_records(client, "me"))["foreign_requests"]
-    assert shown["effect"] == "none yet"  # by the real clock NOW is ahead: today's rule
+    assert shown["level"] == "as-today"  # by the real clock NOW is ahead: today's rule
 
 
 # --- the judgement --------------------------------------------------------------------------------------------

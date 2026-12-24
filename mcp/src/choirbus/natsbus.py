@@ -757,7 +757,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
                     shown: Mapping[str, Any] | None = None,
                     dm_lane: bool = False, follows: bool = False, pinned: bool = False,
-                    approvals: Mapping[str, Any] | None = None) -> bytes:
+                    approvals: Mapping[str, Any] | None = None,
+                    foreign_requests: Mapping[str, Any] | None = None) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -776,6 +777,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     each left out when False, which an older reader and the console read as "no". `approvals`
     (RT-6.52 step 13): what approvallevel.stated says, left out on a host without pins; its
     `asks` go first when the body would pass PRESENCE_BODY_MAX, the rest of it never.
+    `foreign_requests` (RT-6.52 step 13, RT-6.63): `{"iat": n}` of the record in force, as
+    foreignrecord.stated says; left out without one.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -788,6 +791,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
                                            ("pinned", pinned)) if on})
     if approvals is not None:
         body["approvals"] = dict(approvals)
+    if foreign_requests is not None:
+        body["foreign_requests"] = dict(foreign_requests)
     if card is not None:
         clean = clean_card(card)
         for key in _CARD_KEYS:
@@ -1308,7 +1313,7 @@ def clean_ask(a: OpenAsk) -> OpenAsk:
         title=card_text(a.title, ASK_TITLE_MAX) or "",
         asked=max(0, int(a.asked)), answered=bool(a.answered),
         # the mark's line of a held foreign request (ADR-045) only in the full card, never in the record
-        context=card_block(foreignmark.shown_context(a.context), ASK_CONTEXT_MAX) or "",
+        context=card_block(foreignmark.shown_context(a.context, a.scope), ASK_CONTEXT_MAX) or "",
         recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
         decision=card_block(a.decision, ASK_DECISION_MAX) or "",
         where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen,
@@ -3611,8 +3616,13 @@ class NatsBus:
         known, not when somebody first asks, so a setting signed after that counts at once; and a
         record whose entry was locked as it came is stored now. Returns what the next presence states of
         it (step 13), None on a host without pins. In a thread, never raises."""
-        from . import approvallevel  # as in _on_trust_msg
+        from . import approvallevel, foreignrecord  # as in _on_trust_msg
 
+        try:  # RT-6.63: the number of the foreign-requests record in force, stated beside
+            self._foreign_stated = await foreignrecord.stated()
+        except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
+            log.info("nats bus: the foreign-requests record was not read (%s): not stated", type(exc).__name__)
+            self._foreign_stated = None
         try:
             return await approvallevel.stated(open_asks=self.waived_source)
         except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
@@ -4153,7 +4163,8 @@ class NatsBus:
         follows, pinned = self._own_trust_flags()
         return encode_presence(status, self._bot, self._bot_name, card, dm=dm, shown=shown,
                                dm_lane=True,  # RT-6.36 step 7: this bus reads its DM lane
-                               follows=follows, pinned=pinned, approvals=approvals)
+                               follows=follows, pinned=pinned, approvals=approvals,
+                               foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None)
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""

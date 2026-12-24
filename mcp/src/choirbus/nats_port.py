@@ -5842,6 +5842,12 @@ class NatsPort:
             return "gone"
         return "here" if bus.is_member(home, name) else "elsewhere"
 
+    def announced(self, home: str, name: str) -> bool:
+        """Whether the NATS name `name` announced itself in the home `home` within the last 24 h (natsbus.is_member):
+        an agent of the home, for "Home members" (RT-6.63 step 5). False without the bus."""
+        bus = self._live()
+        return bus is not None and bus.is_member(home, name)
+
     def agent_home(self, name: str) -> str:
         """The home of the NATS name `name` as the login service's fresh attestation states it
         (RT-6.41, natsbus.home_of), '' when no record states one or the bus is not up. It grants

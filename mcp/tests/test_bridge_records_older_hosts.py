@@ -164,8 +164,10 @@ PROVEN = {
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # #1380 (0.132.0, RT-6.13 step 11, review): natsbus's `_publish` says when a body is on the connection
         # (`written`), which this walk reaches; no reader of a bridge record changed: the tags pass again;
-        # merged with #1495's foreignrecord and foreignmark above: the tags pass again
-        "0d8a5dfd6e30a205dfe9db8e5c01663883c35c03394e945dc2d76154b7ebece2",
+        # merged with #1495's foreignrecord and foreignmark above: the tags pass again; #1495 part 2 (RT-6.63):
+        # the presence body gained `foreign_requests` (encode_presence) and foreignmark.shown_context reads the
+        # card's scope, which this walk reaches; an older reader ignores the key: the tags pass again
+        "6884eb909002cf30efefd4c8f7f9180ef7c895538bda006c6124ed984e739d3e",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
