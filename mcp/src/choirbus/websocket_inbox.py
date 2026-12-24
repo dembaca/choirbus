@@ -20,7 +20,7 @@ from typing import Any
 
 from . import (a2a, askroute, asks, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
                receipt, stats, unread, watermark, refusals)
-from .channel import RemarkWakes, broadcast
+from .channel import RemarkWakes, broadcast, counts_waiting
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent, RemarkEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
@@ -1009,9 +1009,7 @@ class WebSocketInbox:
         threads and reactions to an open ask are all queued events."""
         found: dict[str, list[ClassifiedEvent]] = {}
         for e in self._waiting():
-            # None of the gated, the server's own, or a console remark over its hourly bound (RT-6.11 step 13).
-            skip = e.gated or e.kind in OWN_EVENTS or e.kind == REMARK and bool(e.raw and e.raw["held"])
-            if not skip:
+            if counts_waiting(e, OWN_EVENTS):
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]

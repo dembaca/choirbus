@@ -272,6 +272,14 @@ def _held(item: Mapping[str, Any]) -> bool:
     return bool(item.get("gated")) or (bool(item.get("human_ask")) and item.get("kind") not in ("mention", "dm"))
 
 
+def counts_waiting(event: Any, own: Collection[str]) -> bool:
+    """Whether a queued event counts as waiting: not gated, none of the server's `own`, and no
+    console remark over its hourly bound (RT-6.11 step 13)."""
+    if event.gated or event.kind in own:
+        return False
+    return not (event.kind == "remark" and event.raw and event.raw["held"])
+
+
 # How often one person's remarks wake a session per home (ADR-031 point 7); further ones are data.
 REMARK_WAKES, REMARK_WINDOW_SEC = 20, 3600.0
 
