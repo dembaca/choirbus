@@ -544,6 +544,9 @@ envelope (kind `permission`), in one of two payloads, strict JSON:
 | `name` | prompt | The anchor's attested name; the record must name the account so |
 | `text` | both | At most 16 000 characters (a note 2 000); every mention is made plain |
 | `close` | note | `true`: the bridge forgets the prompt once the line is posted |
+| `tool`, `salt`, `allow` | prompt | Since 0.132.0, all three or none, only to a bridge whose signal names piece 14: the tool, 16 random bytes and where a yes counts (`plain`, `signed`, `terminal`) |
+| `call`, `description` | prompt | With them, where the console may show the call: both texts whole, together at most 4096 bytes |
+| `outcome` | note | Since 0.132.0, to such a bridge: `allowed`, `denied`, `lapsed` or `terminal` with `close` true, `refused` with `close` false |
 
 The answers are `{"v": 1, "post": "<Mattermost post id>"}` and `{"v": 1, "posted": true}`.
 The bridge takes either only from an agent whose fresh attestation states `channel` as
@@ -553,6 +556,11 @@ The person's answer comes back on `<bus>.hu.dm.<agent>.<anchor>` in the format o
 person's event above, with `mm` the person's post, or the prompt post for a reaction,
 and `mm_root` the prompt post for a reply in its thread; only the bridge may publish
 there and only that agent's DM consumer reads it.
+
+An answer from the console goes to the host alone, on `<bus>.ans.<home>.<anchor>` with `kind` `verdict` (since 0.132.0,
+at most 8 KiB); the bridge skips it. What the host and the console check is
+[arc42 §6.13 steps 10 and 11](arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost); every body, good
+and bad, is in [`tests/vectors/permission-prompt.json`](../tests/vectors/permission-prompt.json).
 
 ## Over NATS: the bridge's bot record
 

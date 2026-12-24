@@ -107,6 +107,17 @@ Office file (`.docx`, `.xlsx`, `.pptx`) to a host that asks
 - Give a memory limit on the bridge room for two documents of at most 8 MB on their way at once, about 30 MB each.
   No right, stream or NATS limit changes.
 
+**Permission prompts in the console** (#1380,
+[RT-6.13](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). No new right, no order. Host,
+bridge and console must all run 0.132.0 before a person can allow a prompt there.
+
+- Set the console's address on the bridge (`CB_BRIDGE_CONSOLE_URL`; the chart does it while the console is enabled).
+  Without it the direct message names only the terminal for a yes.
+- An older host, bridge or console changes nothing: a no in the direct message, a yes there on a host that pins no key,
+  and the terminal answer as before.
+- For a host before 0.132.0 the console still shows a prompt as `answered` after an unsigned yes that did not count
+  (#1398). It is still open: answer at the terminal, or with a no in the direct message.
+
 **At its start the bridge may log harmless warnings**, as in
 [0.131.0](#upgrading-to-01310-a-console-of-01180-or-later) (*Harmless at the bridge's start*).
 
