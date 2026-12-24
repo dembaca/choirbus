@@ -5,7 +5,8 @@ fail, a connect is cancelled, a held post is edited. After each walk, once every
 
 - a post the owner released is delivered exactly once, an approved person's post exactly once;
 - no stranger's text reaches the agent unless the owner released exactly that text;
-- at no point is more than one ask open per person, home and agent;
+- at no point is more than one ask open per person, home and agent, and per process at most one ask goes out per
+  entry (a new process may close the earlier one's ask and ask once anew; an edited post is asked about anew);
 - no owner's answer is lost while its process runs: an answered ask keeps its answer, unless the post was edited
   after it (one still waiting for the store's lock when the process ends is asked anew).
 
@@ -34,7 +35,8 @@ from test_foreigngate_release import Port, _restart, quick  # noqa: F401
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import asks, foreigngate, foreignhold, foreignrecord, keystore
+from choirbus import foreignanswer, asks, foreigngate, foreignhold, foreignpost, foreignrecord, keystore
+from choirbus.foreignhold import Held
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -60,6 +62,7 @@ class Walk:
         self.texts: dict[str, str] = {}         # post id -> the text the owner released ("Once")
         self.answered: dict[str, str] = {}      # post id -> the ask the owner answered
         self.edited: set[str] = set()
+        self.asks_seen: dict[tuple[str, str], set[str]] = {}  # (asking process, post id) -> its asks seen open
         self.problems: list[str] = []
         self.ops: list[str] = []
         real_current, real_save = foreigngate.current, keystore.HostFile.save
@@ -73,12 +76,14 @@ class Walk:
                 raise OSError(28, "No space left on device")
             real_save(store, name, value)
         self.threads: set[asyncio.Future[Any]] = set()
+        self.loop: asyncio.AbstractEventLoop | None = None
 
         async def to_thread(fn: Any, *a: Any, **kw: Any) -> Any:
             """As asyncio.to_thread, its call kept: a cancelled caller leaves it running, as a thread does."""
-            fut = asyncio.get_running_loop().run_in_executor(None, functools.partial(fn, *a, **kw))
-            self.threads.add(fut)
-            fut.add_done_callback(self.threads.discard)
+            loop = asyncio.get_running_loop()
+            fut = loop.run_in_executor(None, functools.partial(fn, *a, **kw))
+            if loop is self.loop:  # a loop of its own (asyncio.run in a thread) ends with its own call
+                self.threads.add(fut)
             return await asyncio.shield(fut)
         monkeypatch.setattr(foreigngate, "current", current)
         monkeypatch.setattr(keystore.HostFile, "save", save)
@@ -122,8 +127,9 @@ class Walk:
     async def restart(self) -> None:
         """The process ends (its tasks, timers and threads with it), a new one starts and connects."""
         await self._settle_tasks()
-        while self.threads:  # a thread a cancelled caller left running ends with its process, not after
-            await asyncio.gather(*self.threads, return_exceptions=True)
+        while running := [f for f in self.threads if not f.done()]:  # a thread a cancelled caller left running
+            await asyncio.wait(running)                                  # ends with its process, not after
+        self.threads.clear()
         for _loop, handle in self.g._timers.values():
             handle.cancel()
         kept = foreignhold.held_for(AGENT)  # the consumer reads again from the read mark: what was not collected
@@ -186,6 +192,7 @@ class Walk:
         self._check_asks()
 
     async def run(self) -> None:
+        self.loop = asyncio.get_running_loop()
         for _ in range(STEPS):
             await self._one()
         await self.settle()
@@ -219,25 +226,43 @@ class Walk:
             (h.anchor, h.home, h.agent) for h in foreignhold.held_for(AGENT).values() if h.asking(now))
         if many := [k for k, n in per.items() if n > 1]:
             self.problems.append(f"more than one open ask for {many}")
+        for h in foreignhold.held_for(AGENT).values():
+            if h.asking(now):
+                self._one_ask_here(h)
+
+    def _one_ask_here(self, h: Held) -> None:
+        """Per process at most one ask per entry (`by`: the process that sent it), an edited post aside (`ask_anew`)."""
+        if h.ask == foreignhold.RESERVED or h.post in self.edited:
+            return
+        seen = self.asks_seen.setdefault((h.by, h.post), set())
+        seen.add(h.ask)
+        if len(seen) == 2:
+            self.problems.append(f"{h.post} asked about twice in one process: {sorted(seen)}")
 
     def verdict(self) -> list[str]:
-        out = list(self.problems)
+        """What broke a promise: a post delivered twice, a released or approved one not exactly once, a lost answer."""
         kept = foreignhold.held_for(AGENT)
-        for pid, n in self.delivered.items():
-            if n > 1:
-                out.append(f"{pid} delivered {n} times")
-        for pid, h in kept.items():
-            text = self.texts.get(pid)
-            if h.released and text == self.client.memory[pid].message and self.delivered[pid] != 1:
-                out.append(f"{pid} released, delivered {self.delivered[pid]} times")
-        for pid, p in self.client.memory.items():
-            if p.user_id == "hu:alice" and self.delivered[pid] != 1:
-                out.append(f"{pid} of an approved person delivered {self.delivered[pid]} times")
-        for pid, ask in self.answered.items():
-            h = kept.get(pid)
-            if pid not in self.edited and h is not None and h.ask == ask and not h.answer and not h.gone:
-                out.append(f"the owner's answer to {ask} for {pid} is lost")
-        return out
+        return (self.problems + [f"{pid} delivered {n} times" for pid, n in self.delivered.items() if n > 1]
+                + [f"{pid} released, delivered {self.delivered[pid]} times" for pid, h in kept.items()
+                   if self._owed(pid, h)]
+                + [f"{pid} of an approved person delivered {self.delivered[pid]} times"
+                   for pid, p in self.client.memory.items() if self._approved_owed(pid, p)]
+                + [f"the owner's answer to {ask} for {pid} is lost" for pid, ask in self.answered.items()
+                   if self._lost(pid, ask, kept.get(pid))])
+
+    def _owed(self, pid: str, h: Held) -> bool:
+        """Released with its text unchanged: delivered exactly once."""
+        unchanged = self.texts.get(pid) == self.client.memory[pid].message
+        return h.released and unchanged and self.delivered[pid] != 1
+
+    def _approved_owed(self, pid: str, p: Post) -> bool:
+        return p.user_id == "hu:alice" and self.delivered[pid] != 1
+
+    def _lost(self, pid: str, ask: str, h: Held | None) -> bool:
+        """An answer to an ask still open on an unedited post that the store does not hold."""
+        if pid in self.edited or h is None:
+            return False
+        return h.ask == ask and not (h.answer or h.gone)
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -246,8 +271,8 @@ def test_a_random_walk_keeps_the_promises(seed: int, monkeypatch: pytest.MonkeyP
     _setting("approved", ("alice",))
     monkeypatch.setattr(foreignhold, "LOCK_SEC", 0.01)
     monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.03)
-    monkeypatch.setattr(foreigngate, "ANSWER_RETRY_SEC", 0.02)
-    monkeypatch.setattr(foreigngate, "BUSY_RETRY_SEC", 0.0)
+    monkeypatch.setattr(foreignanswer, "ANSWER_RETRY_SEC", 0.02)
+    monkeypatch.setattr(foreignpost, "BUSY_RETRY_SEC", 0.0)
     foreigngate._SWEEPING.clear()
     walk = Walk(seed, monkeypatch)
     asyncio.run(walk.run())
