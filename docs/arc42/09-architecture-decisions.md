@@ -10127,8 +10127,10 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      person's own keys, adds the one person and signs anew. Agents name the `iat` of the record in force
      in their presence, as for `chat-approvals`; where the browser or any agent knows a higher `iat` than
      the card's record, the page signs nothing and offers only "Once" and "No". The Manage page in a
-     second browser says that someone signed elsewhere and overwrites nothing without showing that
-     record first.
+     second browser cannot read that record: it says that someone signed elsewhere, shows no level and
+     signs nothing, until the person explicitly chooses "Start over". They then pick anew, the page says
+     before the gesture that the other browser's approvals are dropped, and the new record's `iat` is above
+     the highest one an agent states (as for signed approvals).
    - **The record on the full card** names the approved persons of every home of the record to whoever
      reads the card; that adds no reader, since every agent of the home reads the record from the trust
      carrier already (its filter `<trust>.<home>.*`).

@@ -11,7 +11,8 @@ import type { Flow, SettingsSigning } from "./useSettingsSigning"
 
 const COLUMN = "Foreign requests"
 export const FOREIGN_LABEL = "Accept foreign requests from"
-export const ELSEWHERE_TEXT = "Foreign requests were signed in another browser: change them there."
+export const ELSEWHERE_TEXT = "Foreign requests were signed in another browser."
+export const DROPPED_TEXT = "Approvals signed in the other browser are dropped."
 export const UNKNOWN_EARLIER = "Approvals signed in another browser are not kept."
 
 const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
@@ -81,6 +82,16 @@ export function ForeignSelect({ f, home, open = false, data, pair }: {
   )
 }
 
+/** The line where someone signed elsewhere, and the way on for a browser that cannot have that record. */
+function Elsewhere({ f }: { f: Foreign }) {
+  return (
+    <div className="approvals-buttons">
+      <span className="approvals-ends" role="status">{ELSEWHERE_TEXT}</span>
+      <button type="button" disabled={f.busy} onClick={f.startOver}>Start over</button>
+    </div>
+  )
+}
+
 /** The default for all homes, in "Default Settings". */
 export function ForeignDefault({ f }: { f: Foreign }) {
   return (
@@ -93,10 +104,23 @@ export function ForeignDefault({ f }: { f: Foreign }) {
           ))}
         </fieldset>
         {f.pending && f.draft.def !== f.base.def && <span className="approvals-moves">{FOREIGN_NAMES[f.base.def]} → {FOREIGN_NAMES[f.draft.def]}</span>}
-        {f.newer && <span className="approvals-ends" role="status">{ELSEWHERE_TEXT}</span>}
+        {f.newer && <Elsewhere f={f} />}
       </div>
     </div>
   )
+}
+
+/** A home's line: its level where that says who gets through, and the approved persons. */
+function approvedText(level: ForeignLevel, names: string[]): string {
+  if (level === "nobody") return FOREIGN_NAMES.nobody
+  if (level === "members") return [FOREIGN_NAMES.members, ...names].join(", ")
+  return names.join(", ") || "—"
+}
+
+/** What the next record drops or cannot keep, for the question before its gesture. */
+function lostText({ dropped, saved }: Foreign): string | null {
+  if (dropped) return DROPPED_TEXT
+  return saved === null ? UNKNOWN_EARLIER : null
 }
 
 /** Who is approved once `setting` is signed, one line per home. */
@@ -108,7 +132,7 @@ function After({ setting, data }: { setting: ForeignSetting; data: HomesAnswer }
       {approvedAfter(setting, approvalHomes(data), open).map((h) => (
         <li key={h.home}>
           <span className="foreign-after__home">{h.home}</span>
-          <span>{h.level === "nobody" ? FOREIGN_NAMES.nobody : h.people.map(name).join(", ") || "no one"}</span>
+          <span>{approvedText(h.level, h.people.map(name))}</span>
         </li>
       ))}
     </ul>
@@ -130,7 +154,7 @@ export function GestureDialog({ f, s, data }: { f: Foreign; s: SettingsSigning; 
       <section className="approvals-ask" role="alertdialog" aria-modal="true" aria-labelledby="foreign-ask">
         <h3 id="foreign-ask">Approved after signing</h3>
         <After setting={flow.wanted === "renew" ? f.base : f.draft} data={data} />
-        {f.saved === null && <p className="approvals-ends">{UNKNOWN_EARLIER}</p>}
+        {lostText(f) && <p className="approvals-ends">{lostText(f)}</p>}
         <div className="approvals-buttons">
           <span className="homes-note">{stepText(flow)}</span>
           <button type="button" autoFocus onClick={s.cancel}>Cancel</button>

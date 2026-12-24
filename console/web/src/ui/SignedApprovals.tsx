@@ -8,6 +8,7 @@ import { TrustPanel } from "./Trust"
 import type { Approvals, Note } from "./useApprovals"
 import { FOREIGN_LABEL, ForeignDefault, GestureDialog } from "./ForeignRequests"
 import type { Foreign } from "./useForeign"
+import { earliestEnd } from "./foreignState"
 import type { SettingsSigning } from "./useSettingsSigning"
 
 // The box's title and the selector's label, each here alone.
@@ -41,7 +42,7 @@ export function OffDialog({ onCancel, onConfirm }: { onCancel: () => void; onCon
   )
 }
 
-/** In the last 5 days of a setting looser than "All" its end stands out (#1493). */
+/** In the last 5 days of a setting that ends (`earliestEnd`) its end stands out (#1493). */
 const SOON_SEC = 5 * 86400
 
 function Term({ until, now }: { until: number; now: number }) {
@@ -51,14 +52,14 @@ function Term({ until, now }: { until: number; now: number }) {
   return <strong className="approvals-ends">ends in {days} {days === 1 ? "day" : "days"}</strong>
 }
 
-function Head({ a, s, inRow }: { a: Approvals; s: SettingsSigning; inRow: boolean }) {
-  const loose = a.held !== null && [a.held.default, ...a.held.homes.map((h) => h.level)].some((l) => l !== "all")
+function Head({ a, f, s, inRow }: { a: Approvals; f: Foreign; s: SettingsSigning; inRow: boolean }) {
+  const ends = s.pending ? null : earliestEnd(a.held, f.saved, a.now)
   return (
     <div className="homes-card__head">
       <div className="homes-card__title"><h2>{BOX_TITLE}</h2></div>
       {a.anchor !== "" && (
         <div className="approvals-buttons">
-          {loose && !s.pending && a.held && <Term until={a.held.until} now={a.now} />}
+          {ends !== null && <Term until={ends} now={a.now} />}
           {s.renewable && (
             <button type="button" className="homes-icon approvals-renew" title="Renew" aria-label="Renew" disabled={s.busy} onClick={s.renew}><RenewIcon /></button>
           )}
@@ -126,7 +127,7 @@ export function SignedApprovals({ a, f, s, api, me, cards, data, inRow = false }
   if (homes.length === 0) return null // nothing of theirs to send for
   return (
     <section className="homes-card approvals" aria-label={BOX_TITLE}>
-      <Head a={a} s={s} inRow={inRow} />
+      <Head a={a} f={f} s={s} inRow={inRow} />
       {a.anchor !== "" && <Setting a={a} />}
       {a.anchor !== "" && <ForeignDefault f={f} />}
       <Missing what="Not updated" homes={a.missing} busy={a.busy} again={a.again} />
