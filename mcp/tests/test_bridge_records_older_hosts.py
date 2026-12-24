@@ -156,8 +156,9 @@ PROVEN = {
         # read (`_missed`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1495 (0.132.0): signedobj gained the `foreign-requests` kind and the trust handler hands such a
         # record to foreignrequests.py, which this walk reaches through natsbus; no reader of a bridge record
-        # changed: the tags pass again
-        "ac95dd7dc1233c58520e83e8c8dc2fe0bd84de2e23e6b6d276656440b905e170",
+        # changed: the tags pass again; #1495: `clean_ask` drops the line of a held foreign request's mark
+        # (foreignmark.py), which no ask before it carries: the tags pass again
+        "5b4cd7d6103e9873da75c6898bca3737899bac760ba25fd9c46af2ba9003a04c",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

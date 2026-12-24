@@ -182,7 +182,7 @@ TODAY = Setting()
     (AT["approved"], Sender("agent", "alice"), ME, False, fr.REQUEST_OK),       # an approved person's agent
     (AT["approved"], Sender("person", "carl"), ME, False, fr.HOLD_ASK),
     (AT["approved"], Sender("person", "carl", fyi=True), ME, False, fr.HOLD),
-    (AT["approved"], Sender("person", "alice", refused=True), ME, False, fr.HOLD),
+    (AT["approved"], Sender("person", "alice", refused_at=NOW), ME, False, fr.HOLD),  # signed before the No
     (AT["members"], Sender("agent", "carl", member=True), ME, False, fr.REQUEST_OK),
     (AT["members"], Sender("agent", "carl", member=True), ME, True, fr.HOLD_ASK),  # public: as approved
     (AT["members"], Sender("person", "carl", member=True), ME, False, fr.HOLD_ASK),  # persons not yet
