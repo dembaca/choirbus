@@ -239,6 +239,9 @@ export interface HomesAnswer {
   /** The homes she is a member of, read-only; absent from a login service before 0.119.0. */
   member?: MemberHome[]
   names: Record<string, string>
+  /** The anchor of every member of the caller's own homes by `sub`, a dot kept (ADR-045 point 5); absent
+   * from a login service before 0.132.0 or while it would be empty. */
+  member_anchors?: Record<string, string>
   join: Record<string, JoinEntry>
   /** How many homes the person may hold, 0 when creating is off; absent from a login service
    * before 0.116.0. */

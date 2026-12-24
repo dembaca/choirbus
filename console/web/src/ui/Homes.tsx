@@ -2,9 +2,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react"
 import type { AgentCard, AgentsBy, ChatGapWhy, ChatPeopleRow, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
-import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
+import { useHomeSettings } from "./homeSettings"
 import { OtherHomes } from "./TrustFollow"
-import { useApprovals } from "./useApprovals"
 import { useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
@@ -539,8 +538,8 @@ function TasksCell(p: CellProps) {
   )
 }
 
-/** The four summary cells of a home that is not retired, in the grid's order: chat mirror, ask mode, signed
- * approvals, tasks from (an ended mandate marked, with Renew and Remove, #1264). */
+/** The summary cells of a home that is not retired, in the grid's order: chat mirror, ask mode, signed
+ * approvals, foreign requests, tasks from (an ended mandate marked, with Renew and Remove, #1264). */
 function SummaryCells({ approvals, ...p }: CellProps & { approvals?: ReactNode }) {
   return (
     <>
@@ -943,8 +942,8 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   }, [])
 
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
-  const approvals = useApprovals({ api, me, data, mine })
-  const pairAt = approvals.pairAt(openHome.open)
+  const { approvals, foreign, settings, inRow, cells, selects, memberParts } =
+    useHomeSettings({ api, me, data, mine, open: openHome.open })
 
   const count = agentCounts(cards)
   return (
@@ -962,7 +961,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
-          <TrustSection a={approvals} api={api} me={me} cards={cards} data={data} inRow={pairAt !== null} />
+          <TrustSection a={approvals} f={foreign} s={settings} api={api} me={me} cards={cards} data={data} inRow={inRow} />
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
@@ -970,16 +969,16 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
               <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
-                approvals={<ApprovalsCell a={approvals} home={home.name} />}>
+                approvals={cells(home.name, home.public)}>
                 <HomeForms home={home} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
-                  signing={<ApprovalsSelect a={approvals} home={home.name} pair={pairAt === home.name} />}
+                  signing={selects(home.name, home.public)}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
               </HomeRow>
             )} />
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent}
-            approvals={(home) => memberApprovals(approvals, home, pairAt === home)} />}
+            approvals={memberParts} />}
         </div>
       )}
     </>
