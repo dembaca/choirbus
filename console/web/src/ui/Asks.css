@@ -236,3 +236,17 @@
 .asks__foreign-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .asks__foreign-buttons button { min-height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
 .asks__foreign-buttons .asks__foreign-yes { border-color: var(--accent); background: var(--accent); color: var(--on-btn); font-weight: 500; }
+/* RT-6.43 step 14, ADR-031: the free text to the asking agent */
+.asks__remark { display: flex; flex-direction: column; gap: 8px; }
+.asks__remark textarea {
+  display: block; width: 100%; min-height: 75px; resize: vertical; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2);
+  font: inherit; color: inherit;
+}
+.asks__remark textarea:disabled, .asks__remark button:disabled { opacity: .55; cursor: not-allowed; }
+.asks__remark-row { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+.asks__remark-row button {
+  padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
+}
+.asks__remark-over { color: var(--danger); font-weight: 600; }
+.asks__remark-sent p { margin: 0; }

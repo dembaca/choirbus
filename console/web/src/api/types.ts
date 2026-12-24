@@ -525,6 +525,9 @@ export interface Ask {
   /** The console may answer it (RT-6.43 step 14): an ask over NATS, whole, open, of a
    * reachable agent whose release reads console answers. A hint; the server checks again. */
   consoleAnswer?: boolean
+  /** A free text to the asking agent can reach it (RT-6.43 step 14, ADR-031): the card shows
+   * the field. A hint; the server checks again. */
+  consoleRemark?: boolean
   /** Asked outside the asking agent's attested home (the lobby, a guest channel): a person's
    * answer right covers only that home, so the console does not answer it (RT-6.43 step 14). */
   outsideHome?: boolean
@@ -898,6 +901,9 @@ export interface ConsoleApi {
    * their own name (RT-6.43 step 14); throws AnswerRefused when nothing was sent. */
   /** `proof`: base64url of a signed approval's envelope (RT-6.56), only for a classed ask. */
   answerAsk(ask: Ask, choice: AnswerChoice, proof?: string | null): Promise<AnswerSent>
+  /** `POST /v1/asks/remark` (RT-6.43 step 14): a free text on an open ask, which approves
+   * nothing. Resolves only once the stream holds it; throws AnswerRefused otherwise. */
+  sendRemark(askId: string, text: string): Promise<void>
   /** `GET /v1/groups`: the groups of the list and the panel's numbers (#283). */
   groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer>
   /** `GET /v1/graph`: the graph beside the list, over the same scope (#353). */

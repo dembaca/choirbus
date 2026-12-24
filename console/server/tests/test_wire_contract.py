@@ -165,7 +165,7 @@ def test_the_app_side_shapes_split_by_seam() -> None:
     mine = FIXTURE["askForMe"]
     assert set(mine) == set(ask) | {"card"}
     assert set(mine["card"]) == {"context", "recommendation", "where", "decision", "answers", "chosen",
-                                 "sha256", "cut", "console_answer"}  # RT-6.43 step 14
+                                 "sha256", "cut", "console_answer", "console_remark"}  # RT-6.43 step 14
     me = FIXTURE["me"]
     assert set(me) == {"username", "display_name", "groups", "build"}
     assert set(me["build"]) == {"version", "revision"}  # #182: the footer's version

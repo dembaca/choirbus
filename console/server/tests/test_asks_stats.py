@@ -156,11 +156,11 @@ def test_the_asked_human_and_a_trusted_person_get_the_card() -> None:
     the people the asking agent trusts, as plain text, its answers in order."""
     f = _card_fleet()
     mine = {r["id"]: r for r in f.asks("dion")}[mm(1)]
-    hashed = {k: mine["card"].pop(k) for k in ("sha256", "cut", "console_answer")}
+    hashed = {k: mine["card"].pop(k) for k in ("sha256", "cut", "console_answer", "console_remark")}
     # RT-6.43 step 14: the card's hash; a Mattermost ask is never answered from the console
     assert hashed == {"sha256": ask_card_sha256(OpenAsk(mm(1), "approval", "dion", "Merge?",
                                                         int(NOW) - 60, **CARD)),
-                      "cut": False, "console_answer": False}
+                      "cut": False, "console_answer": False, "console_remark": False}
     assert mine["for_me"] is True and mine["card"] == {
         "context": "Two PRs touch the same file.\nMine is smaller.", "recommendation": "Merge mine first.",
         "where": "PR 118", "decision": "Merge PR 118 into main", "answers": ["go", "no-go"],

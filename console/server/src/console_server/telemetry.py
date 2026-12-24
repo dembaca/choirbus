@@ -52,7 +52,7 @@ MAX_VERSIONS = 8
 # the fixed assets; anything with a variable tail is its bucket, anything
 # else "other". Never a name, an id or a file of the app.
 _ROUTES = ("/", "/livez", "/login", "/callback", "/logout", "/metrics",
-           "/v1/me", "/v1/fleet", "/v1/asks", "/v1/asks/answer", "/v1/notices",
+           "/v1/me", "/v1/fleet", "/v1/asks", "/v1/asks/answer", "/v1/asks/remark", "/v1/notices",
            "/v1/notices/confirm", "/v1/trust/send", "/v1/keys", "/v1/keys/act", "/v1/stats",
            "/v1/agent-stats", "/v1/groups", "/v1/graph", "/v1/goals",
            "/v1/threads", "/settings/v1", "/join/v1/pending", "/v1/join-pending", "health", "static")

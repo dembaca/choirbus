@@ -161,7 +161,7 @@ const asks = (): AskWire[] => [
     decision: "Turn plan B piece 6 on for web-app", answers: ["go", "no-go"], chosen: null,
     // the console may answer it (RT-6.43 step 14): the server's hash of its card
     cardSha256: "88bb724091fefe5bc2877838b48c87cfd6594a0d371b6ca855bc9461f1806690",
-    cut: false, consoleAnswer: true,
+    cut: false, consoleAnswer: true, consoleRemark: true,
   },
   {
     // a long ask the record cut, whole from its full card (#667 part 2): answerable
@@ -175,7 +175,7 @@ const asks = (): AskWire[] => [
     decision: "Roll out the login service in six steps. " + "Step detail. ".repeat(120),
     answers: ["go", "no-go"], chosen: null,
     cardSha256: "5a1f0c3e9b7d24680ace13579bdf02468ace13579bdf02468ace13579bdf0246",
-    cut: true, full: true, consoleAnswer: true,
+    cut: true, full: true, consoleAnswer: true, consoleRemark: true,
   },
 ]
 
@@ -740,6 +740,7 @@ export function mockApi(): ConsoleApi {
       answeredHere.set(ask.id, list[at] ?? null)
       return "confirmed"
     },
+    async sendRemark(): Promise<void> {},
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {
       const open = await this.asks()
       return mockGroups(cardsNow, open, agentStats(), by, scope)

@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -64,7 +65,7 @@ from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, trustsend, verdicts
+from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, remarks, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet
@@ -101,6 +102,7 @@ RENEW_SEC = 600.0          # the credential lives 15 minutes; renewed every 10
 RENEW_BEFORE_SEC = 300.0   # ... or this long before its record's exp
 RENEW_MIN_SEC = 60.0       # never sooner after a connect (a skewed clock must not hammer)
 DENIALS_MAX = 64           # publish refusals NATS reported, kept to tell an answer's own
+ACK_WAIT_SEC = 5.0         # how long a remark waits for the stream's ack
 ANSWER_FLUSHES = 5         # flushes until an answer has left nats-py's pending buffer
 BACKOFF_MAX_SEC = 60.0
 CONNECT_TIMEOUT_SEC = 5.0
@@ -585,6 +587,32 @@ class View:
         """``prompt_answer.check`` over this session's own reading (#1380)."""
         return prompt_answer.check(self.fleet, self.prompt_book, self._prompt_token(), req)
 
+    def remark_check(self, req: remarks.Request) -> tuple[str, str | None]:
+        """Whether this login may write `req` now (RT-6.43 step 14, ADR-031 point 7): ("ok", the
+        asking agent), or `answer_check`'s refusals that hold for a text too: `unknown` (also an
+        ask the agent's server posted itself, which takes none), `ambiguous`, `agent_gone`,
+        `agent_release`. No age, card or choice: a remark approves nothing."""
+        target = self.fleet.answer_target(self.anchor(), req.ask)
+        if target is None:
+            return "unknown", None
+        agent, ask = target
+        if self.fleet.holders(req.ask) != [agent]:
+            return "ambiguous", None
+        if remarks.host_ask(self.fleet.full_card(agent, ask) or ask):
+            return "unknown", None
+        if self.fleet.state_of(agent) == "offline":
+            return "agent_gone", None
+        if not remarks.release_remarks(self.fleet.release_of(agent)):
+            return "agent_release", None
+        return "ok", agent
+
+    async def send_remark(self, req: remarks.Request, name: str) -> str:
+        """Publish the operator's remark (checked by remark_check): `sent` once the stream
+        acknowledged it, `refused` or `unavailable` as `PersonReader.remark`."""
+        if self.reader is None:
+            return "unavailable"
+        return await self.reader.remark(req, name)
+
     async def answer_prompt(self, req: verdicts.Request, wait: float | None = None
                             ) -> tuple[str, str | None]:
         """Publish the verdict `req` (checked by verdict_check) and wait up to `wait` seconds
@@ -796,14 +824,15 @@ class _Publisher:
         return "unclear" if "" in seen else ""
 
     async def _publish(self, nc: Conn, subject: str, body: Callable[[], bytes],
-                       who: str, what: str) -> str:
-        """Publish `what` on `nc` and hear what NATS says of it (there is no ack): ``sent``;
+                       who: str, what: str, reply: str = "") -> str:
+        """Publish `what` on `nc` and hear what NATS says of it (there is no ack but a remark's,
+        asked on `reply`): ``sent``;
         ``refused`` when NATS refused that subject; ``unavailable`` when the publish or a flush
         failed, data was still pending, or a refusal cannot be told apart. The caller holds
         ``_answering``."""
         mark = self._denial_seq
         try:
-            await nc.publish(subject, body())
+            await nc.publish(subject, body(), **({"reply": reply} if reply else {}))
             left = await self._flush_out(nc)
         except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
             log.warning("console: %s: %s was not sent (%s)", who, what, connect_reason(exc))
@@ -1292,6 +1321,57 @@ class PersonReader(_Publisher):
         (#1349, ``early.Trigger.renew_for``): only then, since NATS delivered nothing of a publish it
         refused; after any other outcome the first may have arrived."""
         return await self.send_answer(req.home, lambda: answers.body(req, name), "the answer")
+
+    async def remark(self, req: remarks.Request, name: str) -> str:
+        """Publish the operator's remark (RT-6.43 step 14) on ``<bus>.remark.<home>.<anchor>``,
+        the anchor from the login's own record. ``sent`` only with the stream's ack; else
+        ``refused`` or ``unavailable`` as ``answer``, a missing ack among the latter. A refused
+        one goes out once more after an early renewal, as an answer does."""
+        anchor = self.anchor or ""
+        if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
+            return "unavailable"
+        subject = f"{self.settings.bus_subject}.remark.{req.home}.{anchor}"
+        body = remarks.body(req, name)
+        since = self.early.standing
+        out = await self._send_stored(subject, body)
+        if out == "refused" and await self.early.renew_for(req.home, since):
+            out = await self._send_stored(subject, body)
+        return out
+
+    async def _send_stored(self, subject: str, body: bytes) -> str:
+        """``_publish`` with the stream's ack, one send at a time per login. The ack comes back on
+        a subject below the login's own deliver prefix, the only ones it may subscribe."""
+        async with self._answering:
+            nc = self._nc
+            if nc is None or nc.is_closed:
+                return "unavailable"
+            reply = f"deliver.{PERSON}.{self.login}.ack.{os.urandom(8).hex()}"
+            try:
+                sub = await nc.subscribe(reply)
+            except Exception as exc:  # noqa: BLE001 - the connection went: nothing was sent
+                log.warning("console: login %s…: the remark was not sent (%s)", self.login[:10],
+                            connect_reason(exc))
+                return "unavailable"
+            try:
+                out = await self._publish(nc, subject, lambda: body, f"login {self.login[:10]}…",
+                                          "the remark", reply)
+                if out == "refused":
+                    return out
+                # the ack is the word on it, also where the flush's own reading was unclear
+                return "sent" if await self._acked(sub) else "unavailable"
+            finally:
+                with contextlib.suppress(Exception):
+                    await sub.unsubscribe()
+
+    async def _acked(self, sub: Any) -> bool:
+        """Whether the stream's ack (``{"stream":…,"seq":…}``) came within ACK_WAIT_SEC."""
+        try:
+            doc = json.loads((await sub.next_msg(timeout=ACK_WAIT_SEC)).data)
+        except Exception as exc:  # noqa: BLE001 - no ack: the caller says it may not have been sent
+            log.warning("console: login %s…: no ack for the remark (%s)", self.login[:10],
+                        connect_reason(exc))
+            return False
+        return isinstance(doc, dict) and "error" not in doc and type(doc.get("seq")) is int
 
     async def send_answer(self, home: str, body: Callable[[], bytes], what: str) -> str:
         """Publish an answer or a verdict (#1380) on ``<bus>.ans.<home>.<anchor>``, with

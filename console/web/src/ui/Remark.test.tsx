@@ -1,0 +1,140 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { ReactElement, ReactNode } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+
+// No DOM and no testing library here: for the field's sending, useState is a stand-in that keeps
+// state between calls; `stand.on` off, React's own.
+const stand = vi.hoisted(() => ({ on: false, slots: [] as unknown[], at: 0 }))
+vi.mock("react", async (orig) => {
+  const real = await orig<typeof import("react")>()
+  return {
+    ...real,
+    useState: (init: unknown) => {
+      if (!stand.on) return real.useState(init)
+      const i = stand.at++
+      if (!(i in stand.slots)) stand.slots[i] = init
+      return [stand.slots[i], (v: unknown) => {
+        stand.slots[i] = typeof v === "function" ? (v as (was: unknown) => unknown)(stand.slots[i]) : v
+      }]
+    },
+  }
+})
+
+import { AnswerRefused, type Ask, type ConsoleApi } from "../api/types"
+import { httpApi } from "../api/http"
+import { mockApi } from "../api/mock"
+import { Unfolded } from "./Asks"
+import { remarkFailure, RemarkBox } from "./RemarkBox"
+import { cleanRemark, remarkBytes } from "./remarkText"
+
+const ask = (over: Partial<Ask> = {}): Ask => ({
+  id: "n1:dev:2105", home: "dev", by: "a", need: "Deploy?", kind: "approval", human: "dion", at: 0, end: "open",
+  forMe: true, mayAnswer: true, agentGone: false, threadId: "n1:dev:2105", answers: ["go", "no-go"],
+  decision: "Deploy 2.4", cardSha256: "a".repeat(64), consoleAnswer: true, consoleRemark: true, ...over,
+} as unknown as Ask)
+
+const card = (a: Ask, onThread: (() => void) | null = () => {}) =>
+  renderToStaticMarkup(<Unfolded api={mockApi()} ask={a} fresh={0} onThread={onThread} memberAnswers="yes" />)
+
+const FIELD = 'aria-label="Write to the agent"'
+
+describe("the free-text field on an ask's card (RT-6.43 step 14, ADR-031)", () => {
+  it("says on an approval ask that it approves nothing, and only there", () => {
+    expect(card(ask())).toContain(FIELD)
+    expect(card(ask())).toContain("approves nothing")
+    const question = card(ask({ kind: "question", answers: [] }))
+    expect(question).toContain(FIELD)
+    expect(question).not.toContain("approves nothing")
+    expect(card(ask())).not.toContain("Sent")
+    expect(card(ask({ end: "answered" }))).toContain(FIELD)
+  })
+
+  it("stands only where the server says it reaches the agent, for an operator it is meant for", () => {
+    expect(card(ask({ consoleRemark: undefined }))).not.toContain(FIELD)
+    expect(card(ask({ forMe: false, mayAnswer: false }))).not.toContain(FIELD)
+    expect(card(ask(), null)).not.toContain(FIELD)   // a member's view
+  })
+
+  it("cleans the text as the server does and counts its bytes", () => {
+    expect(cleanRemark("a\r\nb\u2028c\td\u200be\u200d\u202ef\x00\u{e0041}g\ud800 👍")).toBe("a\nb\nc defg 👍")
+    expect(remarkBytes("ä".repeat(1500) + "\u200b")).toBe(3000)
+  })
+
+  it("names what became of a text that did not go out", () => {
+    expect(remarkFailure(new AnswerRefused("rate", 429)).text).toBe("Not sent: too many. Try again later.")
+    expect(remarkFailure(new AnswerRefused("unavailable", 503)).text).toBe("May not have been sent.")
+    expect(remarkFailure(new TypeError("fetch")).text).toBe("May not have been sent.")
+    expect(remarkFailure(new AnswerRefused("unknown", 404)).closed).toBe(true)
+    expect(remarkFailure(new AnswerRefused("login_stale", 403, "/login?fresh=1")))
+      .toEqual({ text: "Not sent.", login: "/login?fresh=1" })
+  })
+})
+
+type Props = { children?: ReactNode; [key: string]: unknown }
+/** Every element of a tree, so a test reaches the form and its field without a DOM. */
+function elements(node: ReactNode): ReactElement<Props>[] {
+  if (Array.isArray(node)) return node.flatMap(elements)
+  if (typeof node !== "object" || node === null || !("props" in node)) return []
+  const el = node as ReactElement<Props>
+  return [el, ...elements(el.props.children)]
+}
+
+const written = (el: ReactElement<Props>): string =>
+  elements(el).flatMap((e) => [e.props.children].flat()).filter((c) => typeof c === "string").join(" | ")
+
+describe("sending a remark", () => {
+  beforeEach(() => { stand.on = true; stand.slots = []; return () => { stand.on = false } })
+
+  const box = (api: ConsoleApi) => {
+    stand.at = 0
+    return RemarkBox({ api, ask: ask(), who: "dion" }) as ReactElement<Props>
+  }
+  const type = (api: ConsoleApi, value: string) => {
+    const field = elements(box(api)).find((e) => e.type === "textarea")!
+    ;(field.props.onChange as (e: unknown) => void)({ target: { value } })
+  }
+  const submit = (api: ConsoleApi) =>
+    (box(api).props.onSubmit as (e: unknown) => Promise<void>)({ preventDefault: () => {} })
+
+  it("shows Sent only once the server confirmed it", async () => {
+    let confirm!: () => void
+    const sendRemark = vi.fn(() => new Promise<void>((done) => { confirm = done }))
+    const api = { ...mockApi(), sendRemark }
+    type(api, "Go, but not before Monday.\u200b")
+    const under = submit(api)
+    expect(sendRemark).toHaveBeenCalledWith("n1:dev:2105", "Go, but not before Monday.")
+    expect(written(box(api))).not.toContain("Sent")
+    confirm()
+    await under
+    expect(written(box(api))).toContain("Sent as dion")
+  })
+
+  it("keeps the text and says no Sent when it did not go out", async () => {
+    const api = { ...mockApi(), sendRemark: vi.fn(async () => { throw new AnswerRefused("unavailable", 503) }) }
+    type(api, "By date.")
+    await submit(api)
+    const text = written(box(api))
+    expect(text).toContain("May not have been sent.")
+    expect(text).not.toContain("Sent as")
+    expect(elements(box(api)).find((e) => e.type === "textarea")!.props.value).toBe("By date.")
+  })
+
+  it("posts the ask and the text, and takes nothing but a 200 sent for sent", async () => {
+    const replies: [number, unknown][] = [[200, { state: "sent" }], [202, { state: "sent" }], [200, {}]]
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => {
+      const [status, body] = replies.shift()!
+      return new Response(JSON.stringify(body), { status })
+    })
+    vi.stubGlobal("fetch", fetch)
+    try {
+      const api = httpApi("")
+      await expect(api.sendRemark("n1:dev:2105", "hi")).resolves.toBeUndefined()
+      expect(fetch.mock.calls[0][0]).toBe("/v1/asks/remark")
+      expect(JSON.parse(String(fetch.mock.calls[0][1]!.body))).toEqual({ ask: "n1:dev:2105", text: "hi" })
+      await expect(api.sendRemark("n1:dev:2105", "hi")).rejects.toBeInstanceOf(AnswerRefused)
+      await expect(api.sendRemark("n1:dev:2105", "hi")).rejects.toBeInstanceOf(AnswerRefused)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})

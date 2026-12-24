@@ -40,7 +40,7 @@ from choirbus.natsbus import (
     parse_ack,
 )
 
-from . import answers, foreign, notices
+from . import answers, foreign, notices, remarks
 
 log = logging.getLogger(__name__)
 # An ask older than this is shown as expired: a hint, a yes approves nothing then (RT-6.11);
@@ -950,7 +950,17 @@ class Fleet:
             and not row["agent_gone"]
             and row["end"] != "expired" and answers.release_answers(self.release_of(agent))
             and self.holders(ask.mm) == [agent])
+        card["console_remark"] = self._takes_remark(agent, home, ask, whole, row["agent_gone"])
         return card
+
+    def _takes_remark(self, agent: str, home: str, ask: natsbus.OpenAsk,
+                      whole: natsbus.OpenAsk | None, gone: bool) -> bool:
+        """Whether a console remark can reach `ask` (RT-6.43 step 14, ADR-031): as
+        `console_answer`, without what only an answer needs (the whole wording, 24 h), and never
+        on an ask the agent's server posted itself."""
+        return (self.answers_in(agent, home) and ask.mm.startswith(f"n1:{home}:") and not gone
+                and remarks.release_remarks(self.release_of(agent))
+                and not remarks.host_ask(whole or ask) and self.holders(ask.mm) == [agent])
 
     def full_card(self, agent: str, ask: natsbus.OpenAsk) -> natsbus.OpenAsk | None:
         """The full card of `ask`, an ask of `agent`'s fresh record (#667): the card book's, when

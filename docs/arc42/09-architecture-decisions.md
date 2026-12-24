@@ -39,7 +39,7 @@ code does today and point here where a decision will change them.
 | ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built; amended by ADR-038 (0.130.0): the join is `CB_JOIN_URL` alone, no command at the host, no join file and no mark | manage-page |
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records are to count nothing (ADR-025 point 2; that check is not built) | Accepted 2026-12-10, point 4 amended the same day and on 2026-12-23 (#1383); built 0.115.0 but for point 4's check on a pinned host | #745 |
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
-| ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters) and 0.134.0 (the agent's side and the bridge's copy); the console's box and the thread read (#796) not built | #770 |
+| ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; the login service's side built in 0.118.0, the agent's side, the bridge's copy and the console's field (on the ask card, not in the thread drawer: point 10 as amended 2026-12-25) in 0.134.0; the thread read (#796) not built | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); the addition of 2026-12-18 (the console's login rule by the member group, no realm role) built 0.130.0 (#1191); point 5 (no Mattermost setting served to hosts) not met | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open; amended 2026-12-17 (NATS behind an HTTPS gateway, 0.129.0) and 2026-12-19 (same-network groups for the watch against a stolen token, for 0.131.0) | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
@@ -7055,7 +7055,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
 
 ## ADR-031: The console's free-text answer to a question ask, and a remark in an ask's thread
 
-**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), cross-reviewed (PR #797), accepted 2026-12-11 with its four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889, listed at the end). Built in 0.118.0: the login service's side, points 2 and 3 (the remark's subject and rights, the person credential's payload limit of 8 KiB, the remark filter on the agents' and the bridge's consumers). Built in 0.134.0: the agent's side, points 3 to 5 (the addition of 2026-12-24 at the end). Built in 0.134.0 too: the bridge's copy, point 6 (the second addition of 2026-12-24 at the end). Not built: the console's endpoint and box, and the console's thread read it depends on (#796); nothing publishes a remark yet.
+**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), cross-reviewed (PR #797), accepted 2026-12-11 with its four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889, listed at the end). Built in 0.118.0: the login service's side, points 2 and 3 (the remark's subject and rights, the person credential's payload limit of 8 KiB, the remark filter on the agents' and the bridge's consumers). Built in 0.134.0: the agent's side, points 3 to 5 (the addition of 2026-12-24 at the end). Built in 0.134.0 too: the bridge's copy, point 6 (the second addition of 2026-12-24 at the end). Built in 0.134.0 too: the console's endpoint and its field, points 7 and 10 (the addition of 2026-12-25 at the end). Not built: the console's thread read (#796).
 
 **Notes:**
 
@@ -7312,19 +7312,18 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      such. Only then may a later decision let a signed remark carry a task as a chat reply
      does (point 5).
    - Until then the remark is part of the console's known deviation (RISK-12).
-10. **The box in the console.**
-    - Enabled only where every check of point 7 but the text holds, by `/v1/asks` (a
-      `console_remark` flag beside `console_answer`; no fresh login since 0.127.0, the
-      addition to point 1): a field "Write to the agent", labelled "Write in this thread: a question back or a
-      remark. It approves nothing.", the bytes left as characters, and Send. The result
-      says "Sent as <username>".
-    - Everywhere else there is no input at all, but a line of text in its place saying why
-      and where to write instead: "answer in Mattermost, where the bridge copies the ask" for an agent on an
-      older release, an ask no longer listed, or a person who may not answer. No field
-      looks like an input and takes nothing.
-    - The interim fix the issue asks for (#770: the disabled box shown as a line of
-      text, the "answer in Mattermost" line kept visible) opens no write path and may
-      ship before this decision is built, as a small change.
+10. **The field on the ask's card** (amended 2026-12-25: the owner chose the card over the thread
+    drawer, which point 10 first named beside `Asks.tsx`; the drawer's disabled box stays as it is).
+    - The card of an open ask on the Asks page has a field "Write to the agent" and Send wherever
+      every check of point 7 but the text holds, by `/v1/asks` (a `console_remark` flag beside
+      `console_answer`; no fresh login since 0.127.0, the addition to point 1). The label is the
+      whole wording: beside Send on an approval ask alone stands "approves nothing". The bytes left
+      show near the limit, the bytes too many beyond it, and then Send is off.
+    - "Sent as <username>" shows under the text only once the stream acknowledged the publish.
+    - Elsewhere the card has no field and no extra line: where the console cannot answer either,
+      the answer buttons' own line already says why. No field looks like an input and takes nothing.
+    - That the copy shows in Mattermost stands in the
+      [user guide](../guides/user-guide.md#day-to-day), not on the card.
 
 **Threat model:**
 
@@ -7525,6 +7524,27 @@ differs from the decision above in these points:
   in any post.
 - **Not tested:** whether Mattermost's mention keywords or first-name mentions fire on a bot's
   post (point 6). No lab test has been made; it is due before the console's endpoint ships.
+
+**Addition of 2026-12-25: the console's endpoint and field as built (0.134.0, #770; RT-6.43
+step 14).** They differ from the decision above in these points:
+
+- **On the ask's card** (point 10 as amended). Point 8's line "the agent's reply shows in
+  Mattermost" is not on the card either.
+- **`sent` is the stream's ack.** An answer is `sent` once NATS refused nothing by the flush; a
+  remark only once `BUS` acknowledged it. The ack comes back on
+  `deliver.person.<login>.ack.<random>`, below the login's own deliver subjects, so no credential
+  changes. Without one the person reads "May not have been sent.", and a second try may store the
+  text twice.
+- **The text is cleaned, not refused.** The console makes every line break a line feed and a tab a
+  space, and removes control, zero-width and direction characters, which the host refuses; that
+  also splits joined emoji. The page counts the bytes of the cleaned text.
+- **No card, choice or age.** The checks of an answer that bound an approval (24 h, the card's
+  whole wording and hash) are not made; an ask the agent's server posted itself (a held foreign
+  request, a login approval) takes no remark, as the host takes none.
+- **The refusals** are counted with the answers' on `/metrics`
+  (`choirbus_console_answers_refused_total`); members have no field and no right.
+- **Still not tested:** Mattermost's mention keywords and first-name mentions on the bridge's copy
+  (point 6), due before this endpoint ships.
 
 ## ADR-032: The core on NATS without Mattermost: plan B is the only plan
 

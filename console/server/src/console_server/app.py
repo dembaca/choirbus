@@ -38,7 +38,7 @@ from choirbus import approvallevel, ids, signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, early, keys, prompts, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
+from . import (answers, askcards, auth, early, keys, prompts, remarks, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
                served, stats_view, telemetry, trustsend, verdicts)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -82,7 +82,8 @@ HOMES_ACT_PATH = "/v1/homes/act"
 KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
 KEYS_ACT_PATH = "/v1/keys/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/notices/confirm-all", "/v1/asks/answer", HOMES_ACT_PATH,
-              KEYS_ACT_PATH, trustsend.PATH, joinpending.PATH, verdicts.PATH)
+              KEYS_ACT_PATH, trustsend.PATH, joinpending.PATH, verdicts.PATH,
+              remarks.PATH)
 T = TypeVar("T")
 # a refusal's status before the publish, else 409
 _REFUSAL_STATUS = {"unknown": 404, "expired": 410, "unavailable": 503}
@@ -246,11 +247,13 @@ class Console:
             "/v1/notices/confirm": self._confirm_notice,
             "/v1/notices/confirm-all": self._confirm_all_notices, ANSWER_PATH: self._answer,
             trustsend.PATH: self._trust_send, verdicts.PATH: self._verdict,
+            remarks.PATH: self._remark,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
             MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
             joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
+        self.remark_bounds = remarks.Bounds()  # #770: per person, apart from the answers'
         # #1380: per person and behavior, so a no never waits for a yes
         self.verdict_bounds = {b: answers.Bounds() for b in verdicts.BEHAVIORS}
         self.early_limits = early.Limits()  # early renewals of all sessions (#1349)
@@ -304,7 +307,8 @@ class Console:
                                               joinpending.PATH: joinpending.REQUEST_MAX,
                                               # an answer with a signed approval (RT-6.56)
                                               ANSWER_PATH: answers.REQUEST_PROOF_MAX,
-                                              verdicts.PATH: verdicts.ALLOW_MAX},
+                                              verdicts.PATH: verdicts.ALLOW_MAX,
+                                              remarks.PATH: remarks.REQUEST_MAX},
                                  host=self.settings.listen_host,
                                  port=self.settings.listen_port)
         await self._http.start()
@@ -644,6 +648,60 @@ class Console:
             return self._answer_refused("unavailable", 503)
         return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
 
+    def _remark_request(self, raw: bytes) -> remarks.Request | httpd.Response:
+        """The browser's remark request, or its refusal: 413 over its bound, 400 off the rules."""
+        try:
+            return remarks.decode_request(raw)
+        except answers.TooBig:
+            return self._answer_refused("body", 413)
+        except answers.BadRequest as exc:
+            return self._answer_refused("body", 400, {"why": str(exc)})
+
+    async def _remark(self, query: dict[str, str],
+                      headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/asks/remark` (RT-6.43 step 14, ADR-031 point 7, #770): the operator's free
+        text on an agent's open ask, published under that person's own NATS credential on
+        `<bus>.remark.<home>.<anchor>`. The checks of `_answer`, in its order, without what only an
+        answer has (24 h, the card, the choice); its own bounds (remarks.Bounds). 200 `sent` only
+        once the stream acknowledged the publish, else 503. It approves nothing. One INFO line
+        names home, ask, the text's length and anchor, never the text."""
+        if not self._same_origin(headers):
+            return self._answer_refused("cross_site", 403)
+        operator = self._answerer(headers)
+        if isinstance(operator, httpd.Response):
+            return operator
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._answer_refused("media_type", 415)
+        req = self._remark_request(headers.get(":body", "").encode("latin-1"))
+        if isinstance(req, httpd.Response):
+            return req
+        who = operator.sub or operator.username
+        repeated = await self._repeated(who, req, self.remark_bounds)
+        if repeated is not None:
+            return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
+        view = self._view(self._session_token(headers))
+        target = await self._with_right(view, lambda: view.remark_check(req), lambda _a: req.home,
+                                        lambda: self._repeated(who, req, self.remark_bounds))
+        if isinstance(target, httpd.Response):
+            return target
+        slot = self.remark_bounds.take(who, req)
+        if slot is None:
+            return self._answer_refused("rate", 429)
+        try:
+            sent = await view.send_remark(req, answers.display_name(operator.display,
+                                                                     operator.username))
+        except BaseException:
+            self.remark_bounds.forget(who, req)
+            slot.cancel()
+            raise
+        if sent != "sent":
+            return self._answer_not_sent(who, req, slot, sent, view, self.remark_bounds)
+        log.info("console remark: home %s ask %s (%d bytes) by %s", req.home, req.ask,
+                 len(req.text.encode("utf-8")), view.anchor())
+        result = answers.Result(200, {"state": "sent"})
+        slot.set_result(result)
+        return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+
     def _verdict_request(self, raw: bytes) -> verdicts.Request | httpd.Response:
         """The browser's verdict request, or its refusal: 409 `proof`, 413 or 400."""
         try:
@@ -812,7 +870,7 @@ class Console:
             return self._answer_refused("not_operator", 403)
         return operator
 
-    def _answer_not_sent(self, who: str, req: "answers.Request | verdicts.Request",
+    def _answer_not_sent(self, who: str, req: "answers.Request | verdicts.Request | remarks.Request",
                          slot: "asyncio.Future[answers.Result]", sent: str,
                          view: View | None = None,
                          bounds: answers.Bounds | None = None) -> httpd.Response:

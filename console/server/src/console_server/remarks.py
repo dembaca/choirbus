@@ -1,0 +1,125 @@
+"""A person's free text on an agent's open ask from the console, a remark (RT-6.43 step 14, RT-6.11
+step 13, ADR-031 point 7, #770).
+
+The browser posts ``{"ask":"n1:<home>:<n>","text":…}`` to ``POST /v1/asks/remark``; the server
+publishes ``{"v":1,"kind":"remark","ask":<n>,"text":…,"name":…}`` on ``<bus>.remark.<home>.<anchor>``
+with the person's own NATS credential and says ``sent`` only once the stream acknowledged it. A
+remark is no answer: nothing here carries a card hash or a choice, and it approves nothing.
+
+Pure here: the request's decoder, the text's cleaning, the body (checked with the MCP server's own
+decoder before it goes out) and the bounds, apart from the answers': six remarks a minute and thirty
+an hour per person, one per ten seconds per person and ask, and the same text on the same ask within
+a minute answered from the first result without a second publish.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import time
+from collections import deque
+from dataclasses import dataclass
+
+from choirbus import foreignmark, ids, login_notice, natsbus
+
+from . import answers
+
+PATH = "/v1/asks/remark"
+REQUEST_MAX = 10 * 1024       # bytes of the browser's body
+PER_HOUR = 30                 # remarks a person publishes within HOUR_SEC
+HOUR_SEC = 3600.0
+# The first release whose MCP server reads a console remark (#1558): an older agent drops it.
+REMARK_RELEASE = (0, 134, 0)
+_KEYS = {"ask", "text"}
+
+
+@dataclass(frozen=True)
+class Request:
+    ask: str       # n1:<home>:<n>
+    home: str
+    seq: int
+    text: str      # cleaned (``clean``)
+
+    @property
+    def choice(self) -> str:
+        """What tells one remark from another in the bounds: a digest of its text."""
+        return hashlib.sha256(self.text.encode("utf-8")).hexdigest()
+
+    @property
+    def signed(self) -> str:
+        return ""   # no proof: one remark per ask in the bounds' window, whatever its text
+
+
+def clean(text: str) -> str:
+    """The text as it is published: every line break as ``\\n``, a tab as a space, and without the
+    control, zero-width and direction characters the host refuses (natsbus.decode_console_remark)."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\u2028", "\n").replace("\u2029", "\n")
+    return natsbus._CARD_CONTROL.sub(lambda m: "\n" if m.group() == "\n" else "",
+                                     text.replace("\t", " "))
+
+
+def decode_request(raw: bytes) -> Request:
+    """Strict: a JSON object of exactly ``ask`` and ``text``, at most REQUEST_MAX bytes, the ask an
+    ask over NATS, the text 1 to natsbus.REMARK_TEXT_MAX bytes of UTF-8 once cleaned and not of white
+    space alone. BadRequest names the rule, never the body."""
+    if len(raw) > REQUEST_MAX:
+        raise answers.TooBig("the remark's body is larger than its bound")
+    try:
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=answers._no_duplicates)
+    except (UnicodeDecodeError, ValueError):
+        raise answers.BadRequest("the body is no JSON object") from None
+    if not isinstance(doc, dict) or set(doc) != _KEYS:
+        raise answers.BadRequest("the body takes exactly ask and text")
+    ask, text = doc["ask"], doc["text"]
+    m = ids.NATS_POST.fullmatch(ask) if isinstance(ask, str) else None
+    if m is None:
+        raise answers.BadRequest("ask: an ask over NATS, n1:<home>:<n>")
+    if not isinstance(text, str):
+        raise answers.BadRequest("text: a string")
+    text = clean(text)
+    if not text.strip() or len(text.encode("utf-8")) > natsbus.REMARK_TEXT_MAX:
+        raise answers.BadRequest("text: empty, or over 3000 bytes")
+    return Request(ask=ask, home=m["channel"], seq=int(m["seq"]), text=text)
+
+
+def body(req: Request, name: str) -> bytes:
+    """The published body, decoded with the MCP server's own strict decoder before it goes out."""
+    doc = {"v": 1, "kind": "remark", "ask": req.seq, "text": req.text, "name": name}
+    out = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    natsbus.decode_console_remark(out)
+    return out
+
+
+def release_remarks(version: str) -> bool:
+    """Whether an agent's stated release reads console remarks; False for none or an unreadable one."""
+    m = answers._VERSION.fullmatch(version or "")
+    return m is not None and tuple(int(x) for x in m.groups()) >= REMARK_RELEASE
+
+
+def host_ask(ask: natsbus.OpenAsk) -> bool:
+    """An ask the agent's server posted itself, which takes no remark (RT-6.11 step 13): for a held
+    foreign request (ADR-045), or a login approval."""
+    return ask.scope == foreignmark.MARK_SCOPE or ask.title == login_notice.ASK_TITLE
+
+
+class Bounds(answers.Bounds):
+    """The answers' bounds for a person's remarks (their own instance), and PER_HOUR on top."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._hour: dict[str, deque[float]] = {}
+
+    def take(self, who: str, req: answers.Bounded, now: float | None = None
+             ) -> asyncio.Future[answers.Result] | None:
+        at = time.monotonic() if now is None else now
+        if who not in self._hour and len(self._hour) >= answers.PEOPLE_MAX:
+            self._hour.clear()
+        seen = self._hour.setdefault(who, deque())
+        while seen and at - seen[0] > HOUR_SEC:
+            seen.popleft()
+        if len(seen) >= PER_HOUR:
+            return None
+        slot = super().take(who, req, at)
+        if slot is not None:
+            seen.append(at)
+        return slot
