@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
-ANSWER_TRIES = 5        # an owner's answer while the store is locked (foreignhold.Busy) is tried again so often,
-ANSWER_RETRY_SEC = 2.0  # this many seconds apart
+ANSWER_RETRY_SEC = 2.0  # an owner's answer while the store is locked (foreignhold.Busy) is tried again so often,
+#                         as long as its ask is open (foreignanswer.apply)
 
 
 @dataclass(frozen=True)
@@ -51,24 +51,53 @@ async def from_owner(client: ChatPort, user: str) -> bool:
     return anchor(user[len(PERSON):]) == mine
 
 
-async def apply(g: Any, a: Answer, tries: int = ANSWER_TRIES) -> None:
+async def apply(g: Any, a: Answer) -> None:
     """The answer set under the store's lock; only the call that set it acts (two answers at once release once).
-    A lock not free (foreignhold.Busy) loses no answer: it is tried again."""
-    held, got, in_force = a.held, a.got, a.in_force
+    A lock not free (foreignhold.Busy) loses no answer: it is tried again every ANSWER_RETRY_SEC as long as its ask
+    is open. While none is written the newest answer to the post counts (another ask of it, a "No" after a "Once"):
+    it takes the waiting one's place (`g.answers`); one whose ask lapsed meanwhile releases nothing."""
+    g.answers[a.held.post] = a
+    await _attempt(g, a.held.post)
+
+
+def _still_open(held: Held) -> bool:
+    return answerable(held) and asks.is_open(held.agent, held.ask)
+
+
+async def _attempt(g: Any, post: str) -> None:
+    """The answer waiting for `post`, written; on Busy tried again, under the post's one timer."""
+    a = g.answers.get(post)
+    if a is None:
+        return
+    if not _still_open(a.held):
+        g.answers.pop(post, None)
+        log.info("foreign requests: the answer to %s waited past its ask: nothing counts", a.held.ask)
+        return
     try:
-        no = (held.anchor, held.home, max(held.iat, in_force.iat, 1)) if got == foreignhold.NO else None
-        claimed = await off_loop(foreignhold.answer_once, held.key, held.ask, got, no=no)
+        claimed = await off_loop(foreignhold.answer_once, a.held.key, a.held.ask, a.got, no=_no(a))
     except foreignhold.Busy:
-        log.info("foreign requests: the answer to %s waits for the store's lock", held.ask)
-        if tries > 1:
-            g.once_in(" answer " + held.post, ANSWER_RETRY_SEC, lambda: apply(g, a, tries - 1))
+        log.info("foreign requests: the answer to %s waits for the store's lock", a.held.ask)
+        g.once_in(" answer " + post, ANSWER_RETRY_SEC, lambda: _attempt(g, post))
         return
-    if claimed is None:
-        return
+    if g.answers.get(post) is a:
+        del g.answers[post]
+    if claimed is not None:
+        await _acted(g, a, claimed)
+
+
+def _no(a: Answer) -> tuple[str, str, int] | None:
+    """A "No": the person, home and the record's number it is kept under (foreignhold.answer_once)."""
+    if a.got != foreignhold.NO:
+        return None
+    return a.held.anchor, a.held.home, max(a.held.iat, a.in_force.iat, 1)
+
+
+async def _acted(g: Any, a: Answer, claimed: Held) -> None:
+    held = a.held
     asks.resolve(held.agent, held.ask)
     if a.as_once:
         await once_note(g.client, held)  # the record is the console's to write, never the host's
-    if got in foreignhold.RELEASED:
+    if a.got in foreignhold.RELEASED:
         await g.release(claimed)
     await g.ask_waiting()  # a slot is free
 
