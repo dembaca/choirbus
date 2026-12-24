@@ -3,7 +3,7 @@ package permission
 // A prompt's text for the console, and the DM's line on how to answer it (RT-6.13, ADR-022's
 // amendment of 2026-12-23, points 4 and 12; the shared vectors of tests/vectors/permission-prompt.json,
 // C2). Only for a request with the new keys, which a host sends only while the bridge's signal names
-// piece 14; until the bridge announces it, none of this runs.
+// piece 14 (inbound's `pieces`).
 //
 // Beside the prompt record, one or two messages on <prompt>.<owner token>.<agent>~<id>~<1|2>: the call
 // and the description as the host sent them, before the DM's link guard and defused mentions, split at

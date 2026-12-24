@@ -1,5 +1,5 @@
 """A signed approval at the asking host (ADR-022 points 3 to 5, #1047; RT-6.11 step 8, RT-6.56), and the
-check of a signed permission verdict (its amendment of 2026-12-23, #1380), which nothing calls yet.
+check of a signed permission verdict (its amendment of 2026-12-23, #1380; RT-6.13 step 11).
 
 A person's approval of an `effect` or `host` ask is an object they signed with a key only they hold;
 the asking agent's own server checks it, by its own clock, against the keys it pinned (`trust.State`,
@@ -210,6 +210,15 @@ def _approving_keys(pin: trust.Pin) -> list[Mapping[str, str]]:
     return [k for k in pin.keys if ok is None or k["cred"] in ok]
 
 
+def can_sign(state: trust.State, anchor: str, now: int) -> bool:
+    """Whether `anchor` is a pinned person with a live pin and a key that approves: only of such a one can
+    `verify_verdict` take a verdict, so only such a one is offered a signature."""
+    try:
+        return bool(_approving_keys(_pin(state, anchor, now)))
+    except SignedObjectError:
+        return False
+
+
 def _check_passkey(proof: Any, key: Mapping[str, str], raw: bytes, state: trust.State) -> None:
     a = _assertion(proof)
     signedobj.verify_assertion(
@@ -368,6 +377,16 @@ def _check_prompt(obj: Mapping[str, Any], prompt: OpenPrompt | None) -> OpenProm
     if prompt.offered is not True:
         raise _refuse("not-offered", "the prompt was not whole or not offered for a signature")
     return prompt
+
+
+def still_pinned(verdict: VerifiedVerdict, state: trust.State, now: int) -> bool:
+    """Whether the key that signed `verdict` is a key of its signer's live pin that approves, in this `state`:
+    asked again when the check has taken a while, just before the call is allowed."""
+    try:
+        keys = _approving_keys(_pin(state, verdict.signer, now))
+    except signedobj.SignedObjectError:
+        return False
+    return any(k["cred"] == verdict.key for k in keys)
 
 
 def verify_verdict(raw: bytes, prompt: OpenPrompt | None, sender: str, state: trust.State, now: int,

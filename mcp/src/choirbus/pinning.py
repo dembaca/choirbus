@@ -39,6 +39,7 @@ PROOFS: dict[str, frozenset[str]] = {
     "key-removed": frozenset({"assertion"}),
     "follow": frozenset({"assertion"}),  # ADR-030 point 3
     "chat-approvals": frozenset({"assertion"}),  # ADR-025's amendment of 2026-12-23 (#1379)
+    "foreign-requests": frozenset({"assertion"}),  # ADR-045 point 2 (#1495), as a chat-approvals
 }
 
 
@@ -206,3 +207,9 @@ def chat_approvals(c: Checked, host: Host) -> None:
     if pin.approves is not None and c.obj["signer_key"] not in pin.approves:
         raise _refuse("signer-key", "the credential counts for following only")
     _not_removed(host.state, pin.anchor, c.obj["iat"])
+
+
+def foreign_requests(c: Checked, host: Host) -> None:
+    """Whether this host's owner signed a `foreign-requests` with a key that counts for approvals (ADR-045 point 2,
+    #1495): the check of `chat_approvals`, since it opens the agents to others as a looser approval level does."""
+    chat_approvals(c, host)

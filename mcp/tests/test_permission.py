@@ -16,7 +16,7 @@ from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 
 from choirbus.mmjson import post_of
 from choirbus.model import Me
-from choirbus import channel, permission, server
+from choirbus import channel, permission, requests, server
 
 
 BOT = "b" * 26
@@ -52,6 +52,57 @@ def test_prompt_shows_untrusted_text_as_code():
     assert "yes abcde" in text and "no abcde" in text
     long = permission.prompt(REQUEST | {"input_preview": "x" * 20000})
     assert len(long) < 13000 and "⋯ cut" in long
+
+
+def _sent(text):
+    """The request that carries the text, as the bridge reads it: the longest home, person and name."""
+    payload = {"op": "prompt", "channel": "c" * 64, "id": "abcde", "to": "t" * 128, "name": "n" * 64, "text": text}
+    return json.loads(requests._body("0" * 16, "permission", payload))["payload"]["text"]
+
+
+@pytest.mark.parametrize("sign", ["x", "ä", "漢", "😀"])
+def test_a_long_prompt_outside_ascii_goes_out_whole(sign):
+    """RT-6.13 step 2: with escapes 12000 such characters were 72 KB, over the bridge's 64 KiB, and no DM went out."""
+    text = permission.prompt(REQUEST | {"input_preview": sign * permission.PREVIEW_CHARS})
+    assert sign * permission.PREVIEW_CHARS in text and "⋯ cut" not in text
+    assert _sent(text) == text
+
+
+@pytest.mark.parametrize("what", [
+    {"input_preview": "\x01" * 12000}, {"input_preview": "`" * 12000}, {"input_preview": '"' * 40000},
+    {"description": "d" * 20000}, {"description": "😀" * 9000, "input_preview": "😀" * 12000},
+    {"description": "\x01" * 16000, "input_preview": "\x01" * 12000}, {"tool_name": "t" * 20000},
+    {"description": "`" * 9000, "input_preview": "`" * 9000, "tool_name": "T" * 9000}])
+def test_a_prompt_the_bridge_would_refuse_goes_out_cut_and_says_so(what):
+    text = permission.prompt(REQUEST | what)
+    assert len(text) <= 16000 and _sent(text) == text
+    for part in what.values():
+        assert part in text or "⋯ cut" in text
+    assert text.count("⋯ cut") >= 1 and "`abcde`" in text.splitlines()[0]
+    assert text.endswith("the first answer wins.") and len(text) > 5000  # as much as fits
+
+
+def test_a_cut_part_never_looks_whole():
+    """Each part that is cut says so itself, the one that is not does not."""
+    text = permission.prompt(REQUEST | {"description": "d" * 20000})
+    head, description, args = text.split("```\n")[0], text.split("```")[1], text.split("```")[3]
+    assert "cut" not in head and description.endswith("⋯ cut\n") and args == '\n{"command": "jira comment PROJ-1"}\n'
+
+
+def test_half_of_a_surrogate_pair_does_not_lose_the_prompt():
+    """UTF-8 has no form for one: the bridge reads U+FFFD, and a pair's two halves as their character,
+    as it read the escapes before."""
+    text = permission.prompt(REQUEST | {"description": "a\ud800b\udc00", "input_preview": "\ud83d\ude00\ud83d"})
+    got = _sent(text)
+    assert "a\ufffdb\ufffd" in got and "😀\ufffd" in got and "`abcde`" in got
+
+
+@pytest.mark.parametrize("kind", requests.KINDS)
+def test_a_request_of_every_kind_is_the_same_json_as_before(kind):
+    payload = {"text": "ä漢😀\u2028\x00\x7f\"\\", "n": [1, None, True]}
+    body = requests._body("0" * 16, kind, payload)
+    assert json.loads(body) == {"v": 1, "request": "0" * 16, "kind": kind, "payload": payload}
+    assert "ä漢😀".encode() in body and b"\\u00e4" not in body
 
 
 def test_on_a_pinned_host_the_prompt_invites_a_no_and_no_yes():

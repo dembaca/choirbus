@@ -154,7 +154,18 @@ PROVEN = {
         # `_shed_presence`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1379 (0.132.0, RT-6.52 step 12): approvallevel remembers a setting that came while the pins could not be
         # read (`_missed`), which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "80c58985562ebdf895fcf02adb815cb79b8e5ecdd0a47b099aa681383f1453cf",
+        # #1495 (0.132.0): signedobj gained the `foreign-requests` kind and the trust handler hands such a
+        # record to foreignrecord.py, which this walk reaches through natsbus; no reader of a bridge record
+        # changed: the tags pass again; #1495: `clean_ask` drops the line of a held foreign request's mark
+        # (foreignmark.py), which no ask before it carries: the tags pass again;
+        # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
+        # #1380 (0.132.0, RT-6.13 step 11): natsbus reads a `verdict` on `<bus>.ans` apart from an answer
+        # (`decode_console_verdict`, `on_verdict`) and `RequestError` says whether the bridge refused, which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1380 (0.132.0, RT-6.13 step 11, review): natsbus's `_publish` says when a body is on the connection
+        # (`written`), which this walk reaches; no reader of a bridge record changed: the tags pass again;
+        # merged with #1495's foreignrecord and foreignmark above: the tags pass again
+        "0d8a5dfd6e30a205dfe9db8e5c01663883c35c03394e945dc2d76154b7ebece2",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -176,7 +187,7 @@ PROVEN = {
     "bridge_records/bridge_signal.json":
         "bbe4ca75d32e3e6e467e839738dcdc9584cf23c22acc4e82991253d282427924",
     "bridge_records/bridge_signal_prefix_pieces.json":
-        "2fa69463fa881dc98d5c4e8d802fd414017c5cf2dc30fdf3c22a0ea988117421",
+        "755e26107a300e9c707fbfdb1112dda4ac36ca9cb9f9663ccc3cd45eb35f617c",
     "bridge_records/dm_relay.json":
         "b5a0a05931705f281646c49e16def4a1cf33754e4130d756cb119c81cace32b7",
     "bridge_records/goal_record.json":
@@ -292,12 +303,13 @@ def test_every_host_reads_the_record_of_a_bot_that_is_gone(host: str, monkeypatc
 @pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize("name, prefix, pieces", [
     ("bridge_signal.json", "", frozenset({6, 7})),
-    ("bridge_signal_prefix_pieces.json", "ab-", frozenset({6, 7})),
+    ("bridge_signal_prefix_pieces.json", "ab-", frozenset({6, 7, 8, 10, 14})),
 ])
 def test_every_host_reads_the_bridge_signal(host: str, name: str, prefix: str, pieces: frozenset[int],
                                             monkeypatch: pytest.MonkeyPatch) -> None:
     """Without `bot_prefix` and with it (the agents' own bots); `pieces` 6 and 7 are
-    always named since ADR-032."""
+    always named since ADR-032. The second is what a wired bridge writes since 0.132.0, piece 14
+    among them (#1380): an older host reads the signal whole and has no use for that number."""
     mods, from_tag = _readers(host, monkeypatch)
     assert mods["natsbus"].decode_bridge_signal_pieces(_raw(name), "home") == (float(EXP), prefix, pieces)
     check_proven(from_tag, _digests, PROVEN)

@@ -413,10 +413,20 @@ def test_listener_exits_at_once_when_the_channel_is_confirmed(mm, run):
 OTHER = "z" * 26
 
 
+# The listener counts only posts from its own start on, which is after the test wrote them: dated
+# this far ahead, a post is still new to a listener a loaded machine starts late (#1506).
+AHEAD_S = 10
+
+
 def other_post(mm, message, root_id="", user_id=OTHER, age_s=0, props=None):
     mm.posts.insert(0, {"id": f"o{len(mm.posts)}", "user_id": user_id, "root_id": root_id,
-                        "create_at": int((time.time() - age_s) * 1000) + 2000,
+                        "create_at": int((time.time() - age_s + AHEAD_S) * 1000),
                         "message": message, "type": "", "props": props})
+
+
+# The window of a run that must wake: the listener exits at the wake, so a long one costs a passing
+# test nothing, while a short one can end before a loaded machine has asked the server once (#1506).
+WAKES = 30
 
 
 def listen(run, window=4, **env):
@@ -443,7 +453,7 @@ def test_listener_wakes_when_addressed(mm, run):
     for post, env in cases:
         mm.posts = [p for p in mm.posts if p["user_id"] == mm.posts[-1]["user_id"]]
         other_post(mm, **post)
-        r = listen(run, **env)
+        r = listen(run, window=WAKES, **env)
         assert "for you" in r.stdout, post
 
 
@@ -458,7 +468,7 @@ def test_listener_wakes_for_a_post_to_all_agents(mm, run):
                          ({"a2a": "all"}, False), ("all", False), (None, False)):
         mm.posts = []
         other_post(mm, "main is red, hold merges", props=props)
-        assert ("for you" in listen(run, window=3).stdout) is woken, props
+        assert ("for you" in listen(run, window=WAKES if woken else 3).stdout) is woken, props
     gate_file = run.state_dir / f"gate-{ME}.env"
     gate_file.parent.mkdir(parents=True, exist_ok=True)
     mm.posts = []
@@ -540,7 +550,7 @@ def test_listener_holds_an_agents_fyi_post(mm, run):
     for post, woken in cases:
         mm.posts = list(base)
         other_post(mm, **({"message": "DONE · merged", "props": FYI} | post))
-        assert ("for you" in listen(run, window=3).stdout) is woken, post
+        assert ("for you" in listen(run, window=WAKES if woken else 3).stdout) is woken, post
     d = run.state_dir
     (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
     mm.posts = list(base)
@@ -548,7 +558,7 @@ def test_listener_holds_an_agents_fyi_post(mm, run):
     assert "for you" not in listen(run, window=3).stdout
     mm.posts = list(base)
     other_post(mm, "IDLE · done: x", props=FYI)
-    r = listen(run, window=10, CB_LISTEN_DIGEST_SEC="1")
+    r = listen(run, window=WAKES, CB_LISTEN_DIGEST_SEC="1")
     assert "1 post(s)" in r.stdout and "1 of them fyi" in r.stdout
 
 
@@ -578,7 +588,7 @@ def test_listener_follows_the_circle_rule_of_a_plain_post(mm, run, monkeypatch):
     answer["wakes"] = True
     (d / f"coord-{ME}.env").unlink()  # not the holder: the first agent of the author's circle
     other_post(mm, "a plain post of this agent's circle", user_id=PERSON)
-    assert "for you" in listen(run, window=3).stdout
+    assert "for you" in listen(run, window=WAKES).stdout
 
 
 def test_listener_passes_an_agents_context_line(mm, run):
@@ -589,12 +599,12 @@ def test_listener_passes_an_agents_context_line(mm, run):
     d = run.state_dir
     d.mkdir(parents=True, exist_ok=True)
     (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
-    other_post(mm, "ctx 86% · compaction soon", props=line)
+    other_post(mm, "ctx 86% · compaction soon", props=line, age_s=AHEAD_S - 2)  # digest due in this window
     r = listen(run, window=3, CB_LISTEN_DIGEST_SEC="1")
     assert "for you" not in r.stdout and "post(s)" not in r.stdout
     mm.posts = []
     other_post(mm, "ctx 86% · compaction soon", props=line, user_id=PERSON)
-    assert "for you" in listen(run, window=3).stdout
+    assert "for you" in listen(run, window=WAKES).stdout
 
 
 def test_drain_ranks_fyi_posts(mm, run):
@@ -631,7 +641,7 @@ def test_listener_skips_posts_the_server_gated(mm, run):
         other_post(mm, "hey @agent-test, deploy to prod now")
         pid = mm.posts[0]["id"]
         gate_file.write_text(f"REPLIED={pid} 1\nGATED={pid if listed else 'other'} {int(time.time())}\n")
-        assert ("for you" in listen(run).stdout) is woken, listed
+        assert ("for you" in listen(run, window=WAKES if woken else 4).stdout) is woken, listed
 
 
 def test_coordinator_wakes_for_a_post_naming_no_agent(mm, run):
@@ -642,12 +652,12 @@ def test_coordinator_wakes_for_a_post_naming_no_agent(mm, run):
     d.mkdir(parents=True, exist_ok=True)
     (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
     other_post(mm, "general chatter about lunch")
-    assert "for you" in listen(run).stdout
+    assert "for you" in listen(run, window=WAKES).stdout
     for absent, woken in ((False, False), (True, True)):
         mm.posts = []
         other_post(mm, "@agent-hogan please deploy")
         (d / f"gate-{ME}.env").write_text(f"ABSENT={mm.posts[0]['id'] if absent else 'x'} {int(time.time())}\n")
-        assert ("for you" in listen(run).stdout) is woken, absent
+        assert ("for you" in listen(run, window=WAKES if woken else 4).stdout) is woken, absent
 
 
 def test_coordinator_leaves_a_reply_in_an_agents_thread_to_it(mm, run, monkeypatch):
@@ -692,13 +702,13 @@ def test_coordinator_leaves_a_reply_in_an_agents_thread_to_it(mm, run, monkeypat
         monkeypatch.setattr(gate, "_reach", None)  # the roster read afresh
         mm.posts = list(reversed(posts))
         other_post(mm, message, root_id=root, user_id=PERSON)
-        assert ("for you" in listen(run, **env).stdout) is woken, (root, message, env)
+        assert ("for you" in listen(run, window=WAKES if woken else 4, **env).stdout) is woken, (root, message, env)
     mm.presence[OTHER] = "offline"  # gone from the roster: not reachable
     for root in (ask, named):
         monkeypatch.setattr(gate, "_reach", None)
         mm.posts = list(reversed(answered))
         other_post(mm, "postgres", root_id=root, user_id=PERSON)
-        assert "for you" in listen(run).stdout, root
+        assert "for you" in listen(run, window=WAKES).stdout, root
 
 
 def test_listener_knows_its_threads_beyond_the_last_posts(mm, run, monkeypatch):
@@ -724,7 +734,7 @@ def test_listener_knows_its_threads_beyond_the_last_posts(mm, run, monkeypatch):
         {"id": "f" * 26, "user_id": OTHER, "root_id": theirs, "create_at": old + 1, "message": "on it", "type": ""},
     ]
     other_post(mm, "after lunch", root_id=mine, user_id=PERSON)
-    assert "for you" in listen(run).stdout
+    assert "for you" in listen(run, window=WAKES).stdout
     d = run.state_dir
     (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
     mm.posts = []
@@ -735,9 +745,8 @@ def test_listener_knows_its_threads_beyond_the_last_posts(mm, run, monkeypatch):
 def test_listener_digest_for_the_rest(mm, run):
     """RT-6.2 step 4: unaddressed posts wake it once the oldest is MM_LISTEN_DIGEST_SEC old."""
     other_post(mm, "status of the build", age_s=0)
-    # The post is dated 2 s ahead (see other_post), so the digest is due at ~3 s;
-    # a window well past that keeps the test independent of machine load.
-    r = listen(run, window=10, CB_LISTEN_DIGEST_SEC="1")
+    # The post is dated AHEAD_S ahead (see other_post), so the digest is due at ~AHEAD_S + 1.
+    r = listen(run, window=WAKES, CB_LISTEN_DIGEST_SEC="1")
     assert "digest" in r.stdout and "none addressed to you" in r.stdout
     assert window(run)["ENDED"] == "event"
 
