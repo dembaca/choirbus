@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignrecord, foreignrequests as fr, foreignsweep, gate, trust
 from .foreignhold import Held
 from .foreignask import owner, public
-from .foreignmark import anchor
+from .foreignmark import ANSWERS, anchor
 from .foreignpost import UNREAD, close_ask, lost, off_loop as _off_loop, original
 from .foreignrecord import AS_TODAY, Setting
 from .ids import dm_seq
@@ -341,10 +341,13 @@ class Gate:
         return ""
 
     async def _answered_meanwhile(self, held: Held) -> bool:
-        """Whether the people's backlog, read back whole before the old ask is closed, holds an answer to it
-        (RT-6.65): then no new ask. Not whole, or no such port: asked anew as before."""
+        """Whether the people's backlog, read back whole before the old ask is closed, holds the owner's answer
+        to it (RT-6.65): then no new ask. Another person's, or not whole, or no such port: asked anew as before."""
         answered = getattr(self.client, "backlog_answered", None)
-        return callable(answered) and bool(await answered(held.ask))
+        mine, _name = owner(self.client)
+        if not callable(answered) or not mine:
+            return False
+        return bool(await answered(held.ask, lambda who, emoji: owners_answer(mine, who, emoji)))
 
     async def release(self, held: Held, tries: int = RELEASE_TRIES, *, last: bool = False) -> bool:
         """"Once" (or "Yes, and here") releases exactly the held post, read again unchanged, marked request_ok;
@@ -488,6 +491,12 @@ class Gate:
         except Exception as exc:  # noqa: BLE001 — the server's ask all the same: never the model's
             log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
         return False
+
+
+def owners_answer(mine: str, who: str, emoji: str) -> bool:
+    """An answer to the server's ask that counts (RT-6.63 step 7): the owner's anchor and one of its three
+    keycaps (Yes, and here, Once, No), in the chat or the console's."""
+    return anchor(who) == mine and (asks.choice_of(emoji) or 0) in range(1, len(ANSWERS) + 1)
 
 
 def _open_entry(me: str, pid: str) -> Held | None:

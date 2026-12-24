@@ -16,8 +16,10 @@ the presences are read is it evaluated (`Backlog.due`):
 
 The crash rule: after a crash (no clean `bye`) whose last sign of life is under CRASH_SEC old, what came past
 the last handled position counts as it would have today, every post and reaction; after a clean `bye`, or
-later, only answers to open asks count. What is held is never handed out before the verdict; the server
-judges each released event as every other, the 24 h by its delivery too (RT-6.11).
+later, only answers to open asks count. What the server stored after the process's first login began is live
+and goes on whatever the verdict; SETTLE_SEC runs from the last login that succeeded. What is held is never
+handed out before the verdict, and a verdict goes on in stream order; the server judges each released event as
+every other, the 24 h by its delivery too (RT-6.11).
 
 A small file per agent (`marks_path`) keeps the last handled people position per channel, the time of the
 last sign of life and whether the process ended with a clean `bye`.
@@ -31,8 +33,8 @@ import logging
 import os
 import secrets
 import time
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -112,7 +114,8 @@ def starts(open_asks: Mapping[str, Iterable[int]], marks: Marks, now: float) -> 
 class Item:
     """One held delivery: its stream sequence, the person, its kind, the ask's sequence it bears on
     (`target`: the reacted post, the reply's root, the console answer's ask; 0 none), the emoji or choice,
-    whether it arrived after the backlog was in (`live`) and what the bus hands on (`payload`)."""
+    whether it arrived after the backlog was in (`live`), what the bus hands on (`payload`) and the server's
+    time it was stored at (`at`, epoch s)."""
 
     seq: int
     anchor: str
@@ -121,6 +124,7 @@ class Item:
     emoji: str = ""
     live: bool = False
     payload: Any = None
+    at: float = 0.0
 
     @property
     def answer(self) -> bool:
@@ -189,6 +193,30 @@ def _latest(standing: list[Item]) -> list[Item]:
     return [*answers[-1:], *(i for i in standing if not i.answer)]
 
 
+def _others(items: list[Item], keep: list[Item]) -> list[Item]:
+    ids = {id(i) for i in keep}
+    return [i for i in items if id(i) not in ids]
+
+
+@dataclass(frozen=True)
+class Kept:
+    """The marks file, and the marks the process's first backlog found there (`Backlog.prior`)."""
+
+    path: Path
+    prior: Marks | None = None
+
+
+def _marks_of(path: Path, prior: Marks | None, now: float) -> tuple[Marks, Marks]:
+    """(the previous process's marks, this process's own, written as running). The own keep the handled
+    positions only after a fresh crash, which this process reads on from: past a clean end or an old crash it
+    starts with new messages, and a crash of its own must not read back from a position of before."""
+    if prior is not None:
+        return prior, replace(load_marks(path), at=now, clean=False)
+    found = load_marks(path)
+    seq = dict(found.seq) if found.fresh_crash(now) else {}
+    return found, Marks(seq, now, False)
+
+
 @dataclass
 class _Channel:
     start: int
@@ -196,41 +224,63 @@ class _Channel:
     items: list[Item] = field(default_factory=list)
     seen: set[int] = field(default_factory=set)
     whole: bool = False   # a delivery said nothing more was pending
-    done: bool = False
+    judged: bool = False  # its verdict is out: what comes now goes on after the verdict's events (`more`)
+    done: bool = False    # handed on: its deliveries go the usual way
 
 
 class Backlog:
     """The backlog of one process (RT-6.65): the marks, the starts its first hello sends and the held items."""
 
-    def __init__(self, path: Path, open_asks: Mapping[str, Iterable[int]], now: float | None = None) -> None:
+    def __init__(self, path: Path | Kept, open_asks: Mapping[str, Iterable[int]], now: float | None = None) -> None:
+        """`path` a `Kept` for a later backlog of the same process (a start tried again): what the file holds
+        then is this process's own, never a crash."""
+        kept = path if isinstance(path, Kept) else Kept(path)
         self.now = now if now is not None else time.time()
-        self.path = path
-        self.marks = load_marks(path)
-        self.fresh = self.marks.fresh_crash(self.now)
+        self.path = kept.path
+        self.prior, self.marks = _marks_of(kept.path, kept.prior, self.now)
+        self.fresh = self.prior.fresh_crash(self.now)
         asks = {ch: frozenset(s) for ch, s in open_asks.items()}
         self._chans = {ch: _Channel(start, asks.get(ch, frozenset()))
-                       for ch, start in starts(asks, self.marks, self.now).items()}
+                       for ch, start in starts(asks, self.prior, self.now).items()}
         self.cuts_id = ""  # the id of the login the record must name; "" once no hello asks any more
         self.cut: tuple[str, frozenset[str]] | None = None  # the record's `cut` as read last
-        self.answered: set[tuple[str, int]] = set()
+        self.answered: dict[tuple[str, int], list[tuple[str, str]]] = {}
         self.settled = asyncio.Event()
         self.whole = True  # every channel's backlog was whole (`due`)
+        self.login_at = 0.0   # the last login that succeeded: SETTLE_SEC runs from it
+        self.live_from = 0.0  # the first login that succeeded began: what the server took since is live
+        self._attempt = 0.0
         if not self._chans:
             self.settled.set()
-        self.marks.clean = False
-        self.marks.at = self.now
-        save_marks(path, self.marks)
+        save_marks(self.path, self.marks)
 
     def starts(self) -> dict[str, int]:
         return {ch: c.start for ch, c in self._chans.items()}
 
-    def next_cuts(self) -> str:
-        """The id for this login's hello: a new one for every login, "" when no backlog waits."""
+    def next_cuts(self, at: float) -> str:
+        """The id for the hello of a login begun at `at`: a new one for every login, "" when no backlog waits."""
+        self._attempt = at
         self.cuts_id = new_cuts_id() if self._open() else ""
         return self.cuts_id
 
+    def logged_in(self, now: float) -> None:
+        """A login succeeded: SETTLE_SEC runs from now; the first one's begin divides the backlog from live."""
+        self.login_at = now
+        self.live_from = self.live_from or self._attempt or now
+
     def _open(self) -> list[str]:
         return [ch for ch, c in self._chans.items() if not c.done]
+
+    def _waiting(self) -> list[str]:
+        return [ch for ch, c in self._chans.items() if not c.judged]
+
+    def _judged(self) -> list[str]:
+        return [ch for ch, c in self._chans.items() if c.judged]
+
+    def _live(self, c: _Channel, item: Item) -> bool:
+        """After the backlog was in, or stored by the server once this process's first login began."""
+        since = self.live_from or self._attempt
+        return c.whole or (since > 0 and item.at >= since)
 
     def holds(self, ch: str) -> bool:
         c = self._chans.get(ch)
@@ -242,17 +292,17 @@ class Backlog:
         if item.seq <= c.start or item.seq in c.seen:
             return  # a start by time, or a reconnect's repeat
         c.seen.add(item.seq)
-        if c.whole:
-            item = Item(item.seq, item.anchor, item.kind, item.target, item.emoji, True, item.payload)
+        if self._live(c, item):
+            item = replace(item, live=True)
         c.items.append(item)
         c.whole = c.whole or pending == 0
 
     def due(self, now: float, ready: bool) -> list[tuple[str, list[Item], list[Item]]]:
         """The channels to hand on now: (channel, what goes on, what is dropped). Before SETTLE_SEC only
         those whose verdict is sure; at it every one, the unsure ones lapsed."""
-        late = now - self.now >= SETTLE_SEC
+        late = self.login_at > 0 and now - self.login_at >= SETTLE_SEC
         out = []
-        for ch in self._open():
+        for ch in self._waiting():
             whole = ready and self._whole(ch)
             if whole or late:
                 out.append((ch, *self._verdict(ch, whole)))
@@ -272,39 +322,64 @@ class Backlog:
 
     def _verdict(self, ch: str, whole: bool) -> tuple[list[Item], list[Item]]:
         c = self._chans[ch]
-        processed = self.marks.seq.get(ch, 0)
-        keep = survivors(c.items, c.asks, processed, self.fresh) if whole else lapsed(c.items, processed, self.fresh)
+        processed, fresh = self._processed(ch)
+        keep = survivors(c.items, c.asks, processed, fresh) if whole else lapsed(c.items, processed, fresh)
         self._note(ch, keep, whole)
-        ids = {id(i) for i in keep}
-        dropped = [i for i in c.items if id(i) not in ids]
-        c.items, c.done = [], True
+        dropped = _others(c.items, keep)
+        c.items, c.judged = [], True
         self.whole = self.whole and whole
         return keep, dropped
+
+    def _processed(self, ch: str) -> tuple[int, bool]:
+        """The previous process's handled position of `ch`, and whether past it counts as today: a fresh crash
+        of a process that had handled that channel (none: only answers to open asks)."""
+        seq = self.prior.seq.get(ch, 0)
+        return seq, self.fresh and seq > 0
+
+    def more(self, ch: str) -> tuple[list[Item], list[Item]]:
+        """What came for a judged channel while its verdict was handed on: live goes on, the rest as a lapse."""
+        c = self._chans[ch]
+        processed, fresh = self._processed(ch)
+        keep = lapsed(c.items, processed, fresh)
+        dropped = _others(c.items, keep)
+        c.items = []
+        return keep, dropped
+
+    def close(self, ch: str) -> None:
+        """The channel's verdict and what came meanwhile are handed on: its deliveries go the usual way."""
+        self._chans[ch].done = True
 
     def _note(self, ch: str, keep: list[Item], whole: bool) -> None:
         """The asks a whole backlog answered (`take_answered`); a lapse is logged."""
         if whole:
-            self.answered |= {(ch, i.target) for i in keep if i.answer and i.kind != UNREACTION}
+            for i in keep:
+                if i.answer and i.kind != UNREACTION:
+                    self.answered.setdefault((ch, i.target), []).append((i.anchor, i.emoji))
         else:
             log.info("backlog: the answers read back in %s lapse: the backlog is not known to be whole", ch)
 
     def finish(self) -> None:
-        """Called once the channels `due` named were handed on."""
+        """Called once the channels `due` named were handed on (`close` each, with what came meanwhile)."""
+        for ch in self._judged():
+            self.close(ch)
         if not self._open():
             self.cuts_id = ""
             self.settled.set()
 
-    def take_answered(self, ch: str, seq: int) -> bool:
-        """Whether the whole backlog held an answer to that ask (once: a second call says no)."""
-        if (ch, seq) in self.answered:
-            self.answered.discard((ch, seq))
-            return True
-        return False
+    def take_answered(self, ch: str, seq: int, counts: Callable[[str, str], bool]) -> bool:
+        """Whether the whole backlog held an answer to that ask that `counts` (person's anchor, emoji or
+        choice) takes: the asked person's valid answer alone (once: a second call says no)."""
+        return any(counts(who, emoji) for who, emoji in self.answered.pop((ch, seq), []))
 
     def handled(self, ch: str, seq: int) -> None:
-        """A person's event of `ch` was handled: the mark follows it."""
-        if seq > self.marks.seq.get(ch, 0):
-            self.marks.seq[ch] = seq
+        """A person's event of `ch` was handled: the mark follows the bus's cursor, which never goes back but
+        at a stream made anew (`reset`)."""
+        self.marks.seq[ch] = seq
+        self.alive()
+
+    def reset(self, ch: str) -> None:
+        """`BUS` was made anew: the handled position of `ch` is another stream's."""
+        if self.marks.seq.pop(ch, None) is not None:
             self.alive()
 
     def alive(self, now: float | None = None) -> None:

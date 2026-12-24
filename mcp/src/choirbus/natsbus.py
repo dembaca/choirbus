@@ -52,7 +52,7 @@ from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError
 
 from . import a2a, askhint, askstate, backlog, foreignmark, ids, refusals, secret_scan
-from .backlog import Backlog
+from .backlog import Backlog, Item as BacklogItem
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -2842,14 +2842,16 @@ def _backlog_item(d: _Delivery) -> backlog.Item | None:
     except MessageError:
         return None
     target = m.root if m.kind == "post" else m.ref
-    return backlog.Item(seq, d.anchor, m.kind, target or 0, m.emoji or "", payload=d)
+    return backlog.Item(seq, d.anchor, m.kind, target or 0, m.emoji or "", payload=d, at=d.ack.time)
 
 
 def _answer_item(d: _Delivery) -> backlog.Item:
+    """A console answer's item: its choice as the reaction it stands for (RT-6.11 step 8)."""
     if _is_verdict(d.data):
-        return backlog.Item(d.ack.stream_seq, d.anchor, backlog.OTHER, payload=d)
+        return backlog.Item(d.ack.stream_seq, d.anchor, backlog.OTHER, payload=d, at=d.ack.time)
     got = decode_console_answer(d.data)
-    return backlog.Item(d.ack.stream_seq, d.anchor, backlog.ANSWER, got.ask, got.choice, payload=d)
+    return backlog.Item(d.ack.stream_seq, d.anchor, backlog.ANSWER, got.ask, a2a.console_reaction(got.choice),
+                        payload=d, at=d.ack.time)
 
 
 class NatsBus:
@@ -3134,6 +3136,7 @@ class NatsBus:
 
     backlog: Backlog | None = None  # RT-6.65: set by the port before `start`
     _backlog_task: asyncio.Future[None] | None = None
+    _backlog_busy = False  # a tick hands a verdict on: another one waits for it, a delivery is held meanwhile
 
     def _backlog_cuts(self) -> str:
         """The hello's `cuts`: a new id for each login, a reconnect's too, while the backlog waits for its
@@ -3142,7 +3145,7 @@ class NatsBus:
         if b is None:
             return ""
         b.alive()
-        cuts = b.next_cuts()
+        cuts = b.next_cuts(getattr(self, "_open_wall", 0.0) or time.time())
         if cuts and self._backlog_task is None:
             self._backlog_task = asyncio.ensure_future(self._backlog_wait())
             self._tasks.append(self._backlog_task)
@@ -3166,15 +3169,34 @@ class NatsBus:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest
         (RT-6.65 step 3): only once the record, the attestation and the presences are read."""
         b = self.backlog
-        if b is None or b.settled.is_set():
-            return
-        ready = self.attestation_known(self.name) and self._presence_read
-        for _ch, keep, dropped in b.due(time.time(), ready):
-            for i in dropped:
-                self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
-            for i in keep:
+        if b is None or b.settled.is_set() or self._backlog_busy:
+            return  # a running tick hands on what a delivery adds meanwhile (`_backlog_hand`)
+        self._backlog_busy = True
+        try:
+            ready = self.attestation_known(self.name) and self._presence_read
+            for ch, keep, dropped in b.due(time.time(), ready):
+                await self._backlog_hand(ch, keep, dropped)
+            b.finish()
+        finally:
+            self._backlog_busy = False
+
+    async def _backlog_hand(self, ch: str, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
+        """A channel's verdict in stream order, then what came meanwhile, until nothing more: no new event
+        overtakes the backlog, and the cursor never goes back."""
+        b = self.backlog
+        while b is not None and (keep or dropped):
+            await self._backlog_in_order(keep, dropped)
+            keep, dropped = b.more(ch)
+        if b is not None:
+            b.close(ch)
+
+    async def _backlog_in_order(self, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
+        kept = {id(i) for i in keep}
+        for i in sorted([*keep, *dropped], key=lambda i: i.seq):
+            if id(i) in kept:
                 await self._hand_person(i.payload, replayed=not i.live)
-        b.finish()
+            else:
+                self._handed(i.payload.key, i.payload.ack.stream_seq, i.payload.at)
 
     def _backlog_holds(self, d: _Delivery) -> bool:
         """Whether the delivery is held for the backlog of its channel (RT-6.65)."""
@@ -3228,7 +3250,10 @@ class NatsBus:
         """The message at `stream_seq` (server time `at`, ms) was handed over: the cursor
         follows it (#213). Called only once the delivered event's callback returned, so a
         message still in the callback, a failed one, or a cancelled one leaves the cursor
-        before it: a reconnect or the host's read mark brings it again."""
+        before it: a reconnect or the host's read mark brings it again. It never goes back
+        (RT-6.65: a dropped backlog event before a kept one); only a stream made anew resets it."""
+        if stream_seq < self._last_seq.get(where, 0):
+            return
         self._last_seq[where] = stream_seq
         self._last_time[where] = at
         self._bus_handed = max(self._bus_handed, stream_seq)
@@ -3243,8 +3268,14 @@ class NatsBus:
         the cursor then, so the new stream's low sequences are not dropped."""
         if (consumer_seq == 1 and stream_seq <= self._last_seq.get(where, 0)
                 and at > self._last_time.get(where, 0)):
-            self._last_seq.pop(where, None)
-            self._last_time.pop(where, None)
+            self._forget_cursor(where)
+
+    def _forget_cursor(self, where: str) -> None:
+        """The cursor of `where` is another stream's (`BUS` made anew), and so the people's mark (RT-6.65)."""
+        self._last_seq.pop(where, None)
+        self._last_time.pop(where, None)
+        if where.startswith("hu.") and self.backlog is not None:
+            self.backlog.reset(where[3:])
 
     # --- lifecycle ---------------------------------------------------------------
     async def start(self) -> None:
@@ -3267,8 +3298,8 @@ class NatsBus:
             log.warning("nats bus: first connect failed, retrying: %s", connect_reason(exc))
             retry = True
         self._loop = asyncio.get_running_loop()
-        self._tasks = [asyncio.create_task(self._supervise()), asyncio.create_task(self._heartbeat()),
-                       asyncio.create_task(self._announce_asks())]
+        self._tasks += [asyncio.create_task(self._supervise()), asyncio.create_task(self._heartbeat()),
+                        asyncio.create_task(self._announce_asks())]  # beside `_open`'s backlog task
         if self._memberships:
             self._start_member_task()
         if retry:
@@ -3342,6 +3373,8 @@ class NatsBus:
         nc = await connect_in_order(self._s, lambda servers, window: self._dial(servers, window, hooks))
         del hello
         self._nc = nc
+        if self.backlog is not None:
+            self.backlog.logged_in(time.time())  # RT-6.65: its 30 s run from here
         self._opened_at = time.monotonic()  # not before: the login may have waited for its approval
         self._watch_read_loop(nc)
         self._note_address(nc.client_ip)
@@ -5145,8 +5178,7 @@ class NatsBus:
             # (RT-6.42 step 9). A repeat of a replay that also reached another connection of
             # this process is dropped here, by stream sequence.
             if ack.consumer_seq == 1 and at > self._last_time.get(key, 0):
-                self._last_seq.pop(key, None)
-                self._last_time.pop(key, None)
+                self._forget_cursor(key)
             else:
                 return  # a repeat
         d = _Delivery(channel, key, anchor, ack, data, answer)
