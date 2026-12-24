@@ -309,6 +309,25 @@ def test_at_a_new_start_a_held_post_comes_through_when_the_person_is_now_allowed
     assert original.id not in foreignhold.held_for(AGENT) and (held.ask, "white_check_mark") in client.marked
 
 
+@pytest.mark.parametrize("restarted", [True, False])
+def test_an_ended_processs_ask_about_a_person_refused_since_is_closed(gatehost: SimpleNamespace,
+                                                                      restarted: bool) -> None:
+    """The person got a "No" for another post while this ask went out: after a restart nobody could answer it from
+    the console, so it is closed, and the post stays held quietly; the running process's own ask stays open."""
+    client = Port()
+    original, held = _held(client)
+    foreignhold.refuse(held.anchor, held.home, 1 << 40)
+    if restarted:
+        _restart()
+    else:
+        foreigngate._SWEPT.clear()
+    asyncio.run(_gate(client).connected())
+    kept = foreignhold.held_for(AGENT)[original.id]
+    assert len(gatehost.asked) == 1 and not kept.answer                      # no new ask, still held
+    assert ((held.ask, "white_check_mark") in client.marked) is restarted
+    assert (kept.ask, kept.wants_ask) == (("", False) if restarted else (held.ask, False))
+
+
 def test_at_each_new_start_an_open_ask_is_asked_anew_once(gatehost: SimpleNamespace) -> None:
     client = Port()
     original, held = _held(client)

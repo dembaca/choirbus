@@ -270,9 +270,16 @@ class Gate:
     async def _hold_again(self, held: Held, post: Any, v: _Verdict) -> str:
         if v.got == fr.HOLD_ASK and v.setting is not None:
             return await self._ask_again(held, post, v.setting)
-        if held.wants_ask and v.got in (fr.HOLD, fr.REFUSE):
-            await _off_loop(foreignhold.update, held.post, wants_ask=False)  # held quietly, asked no more
+        if v.got in (fr.HOLD, fr.REFUSE):
+            await self._hold_quietly(held)
         return ""
+
+    async def _hold_quietly(self, held: Held) -> None:
+        """Asked about no more; an ask an earlier process sent, which no console answer reaches now, is closed."""
+        if held.wants_ask:
+            await _off_loop(foreignhold.update, held.post, wants_ask=False)
+        if held.reaskable(time.time()) and await _off_loop(foreignhold.clear_ask, held.post, held.ask):
+            await close_ask(self.client, held)
 
     async def _ask_again(self, held: Held, post: Any, setting: Setting) -> str:
         """Asked about where it waits for a slot; an ask an earlier process sent (`Held.reaskable`, never this
