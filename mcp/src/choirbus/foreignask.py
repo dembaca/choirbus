@@ -72,9 +72,9 @@ def owner(client: Any) -> tuple[str, str]:
 
 
 def owner_unread(client: Any) -> bool:
-    """This agent's attestation, or the owner it names, is not read now (not: it names another owner than the
-    pinned one)."""
-    return not anchor(getattr(_attestation(client), "owner_anchor", "") or "")
+    """This agent's attestation, the owner it names or that owner's key list is not read now (not: it names another
+    owner than the pinned one, or none of the listed keys counts)."""
+    return not anchor(getattr(_attestation(client), "owner_anchor", "") or "") or trust.load().unread
 
 
 def _attestation(client: Any) -> Any:

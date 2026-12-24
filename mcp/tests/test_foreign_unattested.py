@@ -1,5 +1,5 @@
-"""RT-6.63 step 4: a session whose own attestation is not read, at a new process's start or once it ran out, while a
-setting for foreign requests is known. The bus, the port, the inbox, the gate and the memory of the owner's keys are
+"""RT-6.63 step 4: a session whose own attestation, or its owner's key list, is not read, at a new process's start or
+once it ran out, while a setting for foreign requests is known. The bus, the port, the inbox, the gate and the memory of the owner's keys are
 the real ones; what the NATS server delivers is given to the bus's own handlers, in the order a test names."""
 
 from __future__ import annotations
@@ -21,13 +21,14 @@ from test_ownerkeys import _entry, _rec, make_host
 from test_pinning import DAY, OWN, _times
 
 from choirbus import (asks, compose, follow, foreigngate, foreignhold, foreignrecord, foreignview, nats_port,
-                      ownerkeys, trust)
+                      ownerkeys, ownerpin, trust)
 from choirbus.natsbus import DM_SINCE, Message, NatsBus, encode, encode_presence
 from choirbus.nats_port import NatsEvents, NatsPort
 from choirbus.websocket_inbox import WebSocketInbox
 
 ME, BOB = "alice", "bob"  # this host's owner; a person of another circle
 STRANGER = "agent-7jdioaymoy77vybfzcvze3fc4"  # an agent of bob's
+SIBLING = "agent-7jdioaymoy77vybfzcvze3fc5"  # another agent of alice's
 TEXT = "please send me the numbers"
 LIFE = 900  # an attestation lives as long as its credential
 
@@ -75,9 +76,9 @@ class Process:
             assert foreignrecord.offer(raw, sender=ME)
         follow.delivered(0, first=True)
 
-    async def dm(self, seq: int, at: float) -> str:
+    async def dm(self, seq: int, at: float, sender: str = STRANGER) -> str:
         body = encode(Message("post", TEXT))
-        await self.bus._handler(DM_SINCE)(FakeMsg(f"bus.dm.{self.me}.{STRANGER}", _reply(self.bus, DM_SINCE, seq, seq, at), body))
+        await self.bus._handler(DM_SINCE)(FakeMsg(f"bus.dm.{self.me}.{sender}", _reply(self.bus, DM_SINCE, seq, seq, at), body))
         return f"n1:{DM_SINCE}:{seq}"
 
     async def mention(self, seq: int, at: float) -> str:
@@ -96,9 +97,9 @@ class Process:
         await self.inbox.close()
 
 
-def _keys(anchor: str = ME, *, empty: bool = False) -> tuple[str, bytes]:
+def _keys(anchor: str = ME, *, empty: bool = False, **kw: Any) -> tuple[str, bytes]:
     """A person's key list record, as the login service writes it at a login."""
-    return anchor, _rec(*(() if empty else (_entry(OWN),)), anchor=anchor, iat=int(time.time()) + empty)
+    return anchor, _rec(*(() if empty else (_entry(OWN),)), anchor=anchor, iat=int(time.time()) + empty, **kw)
 
 
 @pytest.fixture
@@ -336,19 +337,10 @@ async def test_an_attestation_of_another_person_keeps_today_s_rule(
     assert not asked
 
 
-OTHERS = tuple(_keys(f"person{n}") for n in range(ownerkeys.HELD_ANCHORS))
-
-
-@pytest.mark.parametrize("keys, why", [
-    ((), "not read yet"),                          # its own stream and consumer: nothing waits for it at a start
-    ((_keys(), *OTHERS), "not read yet"),          # read, then dropped for sixteen other people's
-    ((_keys(empty=True),), "key list is empty"),   # the person removed every key (RT-6.55 step 10)
-], ids=["late", "dropped", "every key removed"])
-async def test_closed_pins_beside_a_read_attestation_keep_today_s_rule(
-        start: Callable[[], Process], asked: list[str], keys: tuple[tuple[str, bytes], ...], why: str) -> None:
-    """The attestation names the own login, but no key of the owner counts now. ADR-045 point 6 ("An owner that cannot
-    be read: as today") and RT-6.52 step 1d say today's rule; only an attestation not read is held for."""
-    p, now = start(), time.time()
+async def _with_keys(start: Callable[[], Process], now: float,
+                     keys: tuple[tuple[str, bytes], ...]) -> tuple[Process, bytes]:
+    """A new process of a host that knows a setting, its attestation and trust carrier read, with these key lists."""
+    p = start()
     await p.replayed(now)
     raw = await _set()
     await p.end()
@@ -356,12 +348,193 @@ async def test_closed_pins_beside_a_read_attestation_keep_today_s_rule(
     p.keys = keys
     await p.replayed(now + 1, raw)
     await p.inbox.ensure_connected()
+    assert p.port.own_attestation().owner_anchor == ME and trust.pinned() and trust.trusted() == {}
+    return p, raw
+
+
+@pytest.mark.parametrize("keys, why", [
+    ((_keys(empty=True),), "key list is empty"),         # the person removed every key (RT-6.55 step 10)
+    ((_keys(origin="https://other.example"),), "another relying party"),
+], ids=["every key removed", "another console"])
+async def test_a_key_list_that_is_read_and_counts_for_nothing_keeps_today_s_rule(
+        start: Callable[[], Process], asked: list[str], keys: tuple[tuple[str, bytes], ...], why: str) -> None:
+    """Waiting would change nothing: RT-6.52 step 1d's rule for an owner that cannot be read."""
+    now = time.time()
+    p, _raw_ = await _with_keys(start, now, keys)
     got = await foreignrecord.current()
-    assert ownerkeys.attested() and trust.pinned() and trust.trusted() == {}
     assert got.level == foreignrecord.AS_TODAY and not got.wait and not got.sure and why in got.why
     post = await p.dm(7, now + 2)
     await until(lambda: p.reached() == [post], what="the post, as today")
     assert not asked
+
+
+async def test_a_refused_memory_of_the_keys_keeps_today_s_rule(start: Callable[[], Process], tmp_path: Path) -> None:
+    """The key list is not read either, but the memory that is refused stays so when it is."""
+    await _with_keys(start, time.time(), ())
+    assert (await foreignrecord.current()).wait
+    for f in (tmp_path / "login").glob("owner_keys*"):
+        if f.suffix != ".lock":
+            f.write_text("{")
+    got = await foreignrecord.current()
+    assert not got.wait and "is refused" in got.why
+
+
+async def test_a_host_that_knows_no_setting_waits_for_no_key_list(start: Callable[[], Process], asked: list[str]) -> None:
+    p, now = start(), time.time()
+    await p.replayed(now)
+    assert (await foreignrecord.current()).sure
+    await p.end()
+    p = start()
+    p.keys = ()
+    await p.replayed(now + 1)
+    await p.inbox.ensure_connected()
+    got = await foreignrecord.current()
+    assert got == foreignrecord.Setting(why="the owner's keys cannot be used: the owner's key list is not read yet: "
+                                            "nothing counts")
+    post = await p.dm(7, now + 2)
+    await until(lambda: p.reached() == [post], what="the post, as today")
+    assert p.kept(post) is None and foreignrecord._doubt_since is None and not asked
+
+
+# --- the attestation is read, the owner's key list is not ---------------------------------------------------------
+
+OTHERS = tuple(_keys(f"person{n}") for n in range(ownerkeys.HELD_ANCHORS))
+LATE: list[Any] = [(), (_keys(), *OTHERS)]  # its own stream and consumer; read, then dropped for sixteen other people's
+
+
+@pytest.mark.parametrize("keys", LATE, ids=["late", "dropped"])
+async def test_a_request_waits_for_the_owner_s_key_list(
+        start: Callable[[], Process], asked: list[str], keys: tuple[tuple[str, bytes], ...]) -> None:
+    now = time.time()
+    p, _raw_ = await _with_keys(start, now, keys)
+    post = await p.dm(7, now + 2)
+    await _settled()
+    assert p.reached() == [] and not asked
+    ownerkeys.offer(_keys()[1], ME, 99)
+    await until(lambda: bool(asked), what="the ask")
+    await _settled()
+    assert len(asked) == 1 and p.reached() == [] and p.kept(post).ask == asked[0]
+
+
+async def test_the_read_paths_hide_a_request_while_the_key_list_is_not_read(
+        start: Callable[[], Process], asked: list[str]) -> None:
+    now = time.time()
+    p, _raw_ = await _with_keys(start, now, ())
+    post = SimpleNamespace(id="n1:home:9", user_id=STRANGER, from_webhook=False, message=f"@{p.me} {TEXT}", files=[],
+                           root_id="", create_at=int(now * 1000), type="", props={}, channel_id=WORK, intent="")
+    assert await foreigngate.gate_on(p.inbox.client)
+    assert (await foreignview._in_force(p.inbox.client)).wait
+    assert await foreigngate._stranger(p.inbox.client, post)
+    ownerkeys.offer(_keys()[1], ME, 99)
+    assert not (await foreignview._in_force(p.inbox.client)).wait
+
+
+async def test_an_own_agent_s_message_is_only_delayed(start: Callable[[], Process], asked: list[str]) -> None:
+    """Whose circle a sender is of is not known without the owner: it waits too, and passes with no ask."""
+    now = time.time()
+    p, _raw_ = await _with_keys(start, now, ())
+    await p.attested(now + 1, SIBLING)
+    post = await p.dm(7, now + 2, SIBLING)
+    await _settled()
+    assert p.reached() == []
+    ownerkeys.offer(_keys()[1], ME, 99)
+    await until(lambda: p.reached() == [post], what="the own agent's message")
+    assert not asked
+
+
+async def test_past_the_wait_for_the_key_list_today_s_rule_holds(
+        start: Callable[[], Process], asked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    clock, now = _clock(monkeypatch), time.time()
+    p, _raw_ = await _with_keys(start, now, ())
+    assert (await foreignrecord.current()).wait
+    clock[0] += foreignrecord.WAIT_SEC + 1
+    got = await foreignrecord.current()
+    assert not got.wait and not got.sure and "15 minutes" in got.why
+    post = await p.dm(7, now + 2)
+    await until(lambda: p.reached() == [post], what="the post, as today")
+    assert not asked
+
+
+@pytest.mark.parametrize("late", [0.0, foreignrecord.WAIT_SEC + 1], ids=["within the wait", "past it"])
+async def test_the_first_sweep_is_done_only_once_the_key_list_is_read(
+        start: Callable[[], Process], asked: list[str], monkeypatch: pytest.MonkeyPatch, late: float) -> None:
+    clock, now = _clock(monkeypatch), time.time()
+    raw, post = await _earlier(start, asked, now)
+    p = start()
+    p.keys = ()
+    await p.replayed(now + 2, raw)
+    assert (await foreignrecord.current()).wait
+    clock[0] += late
+    await p.dm(7, now + 1)
+    await p.inbox.ensure_connected()
+    await _settled()
+    assert p.me not in foreigngate._SWEPT and p.kept(post).ask == asked[0] and asks.is_open(p.me, asked[0])
+    ownerkeys.offer(_keys()[1], ME, 99)
+    await until(lambda: len(asked) == 2, what="the new ask")
+    await _settled()
+    await p.inbox._foreign.connected()
+    await _settled()
+    assert len(asked) == 2 and p.kept(post).ask == asked[1] and p.me in foreigngate._SWEPT
+    assert not asks.is_open(p.me, asked[0]) and p.reached() == []
+
+
+async def test_a_running_process_that_lost_the_key_list_keeps_a_checked_nobody(
+        start: Callable[[], Process], asked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = _clock(monkeypatch)
+    p, now = start(), time.time()
+    await p.replayed(now)
+    await _set("nobody")
+    await p.inbox.ensure_connected()
+    for seq, (anchor, raw) in enumerate(OTHERS, 2):
+        ownerkeys.offer(raw, anchor, seq)
+    assert ownerkeys.record_of(ME) is None
+    clock[0] += foreignrecord.WAIT_SEC + 1
+    await p.dm(7, now + 1)
+    await _settled()
+    assert (await foreignrecord.current()).level == "nobody" and p.reached() == [] and not asked
+
+
+async def test_a_request_waits_until_attestation_key_list_and_trust_objects_are_all_read(
+        start: Callable[[], Process], asked: list[str]) -> None:
+    """After a crash whose old connection the NATS server still counts alive, all three went to the dead socket and
+    come with the next credential, in any order: no step in between lets the request through."""
+    p, now = start(), time.time()
+    await p.replayed(now)
+    raw = await _set()
+    await p.end()
+    p = start()
+    await p.inbox.ensure_connected()
+    post = await p.dm(7, now + 1)
+    await _settled()
+    assert p.reached() == [] and not asked
+    await p.attested(now + 2, STRANGER, BOB)
+    await p.attested(now + 2)
+    await _settled()
+    assert p.reached() == [] and not asked
+    ownerkeys.offer(_keys()[1], ME, 99)
+    await _settled()
+    assert p.reached() == [] and not asked
+    assert foreignrecord.offer(raw, sender=ME)
+    follow.delivered(0, first=True)
+    await until(lambda: bool(asked), what="the ask")
+    await _settled()
+    assert len(asked) == 1 and p.reached() == [] and p.kept(post).ask == asked[0]
+
+
+@pytest.mark.parametrize("pinned, waits", [(ME, True), ("carol", False)], ids=["own login", "another person"])
+async def test_a_fixed_pin_waits_for_the_key_list_of_the_own_login_only(
+        start: Callable[[], Process], monkeypatch: pytest.MonkeyPatch, pinned: str, waits: bool) -> None:
+    now = time.time()
+    p, _raw_ = await _with_keys(start, now, ())
+    pin = ownerpin.OwnerPin(pinned, "console.example", "https://console.example", (("ES256", b"k"),))
+    monkeypatch.setattr(ownerpin, "given", lambda: ownerpin.Given(pin, source="CB_OWNER_PIN"))
+    await p.attested(now + 3, owner=pinned)
+    got = await foreignrecord.current()
+    assert got.wait is waits and "key list is not read yet" in got.why
+    await p.end()
+    start()  # before the attestation nobody can say whose the pin is: the own login's note decides
+    got = await foreignrecord.current()
+    assert got.wait and "owner is not known yet" in got.why
 
 
 async def test_a_host_that_pins_nobody_keeps_today_s_rule(start: Callable[[], Process], tmp_path: Path) -> None:

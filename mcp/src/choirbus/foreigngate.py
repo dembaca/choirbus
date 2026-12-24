@@ -287,8 +287,9 @@ class Gate:
         a slot (anew at a new process's start), else held quietly: after a "No" no new ask."""
         event = _event(kind=held.kind, post=post)
         mine = await self.inbox._in_own_thread(post, held.kind, copies_unsure=True)
+        unread = foreignask.owner_unread(self.client)  # before the verdict: what comes meanwhile is no gap
         v = await verdict(_Arrival(self, event, mine is not False, _lane_type(held.post)))
-        if _undecided(v) or _unattested(self.client, v):
+        if _undecided(v) or (unread and not _frees(v)):  # not judged: a first sweep is not done with it
             self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post, start=start))
             return LATER
         if not _frees(v):
@@ -545,12 +546,23 @@ def _system_here(event: Any, me: str) -> bool:
     return not any((event.guest, event.lobby, not me, event.kind == "reaction"))
 
 
+async def gate_on(client: Any) -> bool:
+    """The gate is on (RT-6.16), also while the attestation or the owner's key list is not read: nobody is trusted
+    then, which on a host that names no trusted humans itself reads as a gate that is off."""
+    return trust.load().unread or await gate.active(client)
+
+
+async def _of_another_circle(client: Any, post: Any) -> bool:
+    """While the owner is not read nobody is known to be of this circle."""
+    if trust.load().unread:
+        return True
+    return (await gate.author_classes(client, [post]))[0] in (gate.OTHER, gate.FOREIGN)
+
+
 async def _stranger(client: Any, post: Any) -> bool:
     """By someone of another circle, the gate on; in doubt (a record is in force) yes."""
     try:
-        if not await gate.active(client):
-            return False
-        return (await gate.author_classes(client, [post]))[0] in (gate.OTHER, gate.FOREIGN)
+        return await gate_on(client) and await _of_another_circle(client, post)
     except Exception as exc:  # noqa: BLE001 — a record is in force: in doubt hidden
         log.info("foreign requests: a system reply's author not read: %s", type(exc).__name__)
         return True
@@ -566,12 +578,6 @@ def _undecided(v: Any) -> bool:
     if v.got == LATER:
         return True
     return v.setting is not None and _waits(v.got, v.setting)
-
-
-def _unattested(client: Any, v: _Verdict) -> bool:
-    """A verdict that does not free, given while this agent's own attestation is not read: no judgement of a held
-    post, so a new process's first sweep is not done with it (RT-6.63 step 7)."""
-    return not _frees(v) and foreignask.owner_unread(client)
 
 
 _ASKS = " asks"  # the timer of the asks that did not go out (no post id has a space)
@@ -697,9 +703,9 @@ async def _in_scope(a: _Arrival) -> bool:
     by someone of another circle."""
     if a.event.kind not in ADDRESSED and not a.mine:
         return False
-    if not trust.pinned() or not await gate.active(a.client):
+    if not trust.pinned() or not await gate_on(a.client):
         return False
-    return (await gate.author_classes(a.client, [a.event.post]))[0] in (gate.OTHER, gate.FOREIGN)
+    return await _of_another_circle(a.client, a.event.post)
 
 
 async def _as_kept(a: _Arrival, kept: Held) -> str:
@@ -778,7 +784,7 @@ _OWNER_UNREAD: dict[str, float] = {}  # agent -> since when its own attestation 
 
 def _owner_waits(client: Any, me: str, setting: Setting, now: float | None = None) -> bool:
     """This agent's own owner is not read while a record is known: its posts wait (no ask) and are judged again
-    once the attestation is back, for at most foreignrecord.WAIT_SEC, under "Nobody" without end (RT-6.63 step 4)."""
+    once the attestation and the owner's key list are read, for at most foreignrecord.WAIT_SEC, under "Nobody" without end (RT-6.63 step 4)."""
     at = time.time() if now is None else now
     if not foreignask.owner_unread(client) or (setting.level == foreignrecord.AS_TODAY and not setting.wait):
         _OWNER_UNREAD.pop(me, None)
