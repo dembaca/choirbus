@@ -1,6 +1,7 @@
 package linkguard
 
 import (
+	"cmp"
 	"regexp"
 	"sort"
 	"strings"
@@ -33,7 +34,7 @@ type refState struct {
 
 // refs writes out a reference link whose definition makes it odd: at its usage,
 // as an odd inline link is; the definition line stays (links.py _refs).
-func refs(text string) string {
+func refs(text string, grown *int) string {
 	defs, lines := definitions(text)
 	if len(defs) == 0 {
 		return text
@@ -42,7 +43,8 @@ func refs(text string) string {
 	shut, code, c := brackets(r), codeAt(r), newCursor(r)
 	defined := definitionLines(r, lines)
 	var out strings.Builder
-	st := refState{odd: map[string]string{}}
+	st := refState{grown: *grown, odd: map[string]string{}}
+	defer func() { *grown = st.grown }()
 	for i := 0; i < len(r); {
 		var n int
 		var rep string
@@ -74,20 +76,25 @@ func usage(c *cursor, shut []int, i int, defs map[string][]string, defined map[i
 	if !ok {
 		return 0, ""
 	}
-	if ref == "" {
-		ref = text
+	url := st.oddRef(defs, text, cmp.Or(ref, text))
+	// Mattermost may take `[text]` alone where the ref is undefined or over lines
+	if url == "" && ref != "" && (strings.Contains(ref, "\n") || len(defs[label(ref)]) == 0) {
+		refEnd = end
+		url = st.oddRef(defs, text, text)
 	}
-	urls := defs[norm(quoteRE.ReplaceAllString(ref, "\n"))]
-	if len(urls) == 0 {
-		// an undefined ref makes no link: what follows the `[` is read on
-		return 0, ""
-	}
-	url := st.oddURL(text, ref, urls)
 	if url == "" {
 		// Mattermost may read a link further in: read on from there
 		return 0, ""
 	}
 	return refEnd - i, st.replaced(text, url, refEnd-i)
+}
+
+// label is a ref as its definitions are filed: a quote's marks aside.
+func label(ref string) string { return norm(quoteRE.ReplaceAllString(ref, "\n")) }
+
+// oddRef is the first URL of ref's definitions that is odd under text, "" for none.
+func (st *refState) oddRef(defs map[string][]string, text, ref string) string {
+	return st.oddURL(text, ref, defs[label(ref)])
 }
 
 // usageText is the `[text]` of a usage at i and where it ends. Brackets inside the text
@@ -213,8 +220,8 @@ func norm(ref string) string {
 			b.WriteByte(' ')
 		}
 		for _, c := range f {
-			if c == 'ß' {
-				b.WriteString("ss")
+			if c == 'ß' || c == 'ẞ' {
+				b.WriteString("SS")
 				continue
 			}
 			b.WriteRune(fold(c))

@@ -26,12 +26,16 @@ var quoteRE = regexp.MustCompile(`\n(?:[ \t]*>)+`)
 // imageRE: an image in a label is no text of it (`[![]()host](…)`).
 var imageRE = regexp.MustCompile(`!\[[^\[\]]*\](?:\([^()\n]*\)|\[[^\[\]\n]*\])`)
 
+// target is a destination as Mattermost reads its references and escapes, without the
+// blanks a reference may spell before it.
+func target(url string) string { return strings.TrimLeft(Unescape(url), " \t\r\n\f\v") }
+
 // aroundHost: what a label may wear around the host without hiding it: brackets, `_` and
 // blanks of any script.
 func aroundHost(c rune) bool { return c == '_' || c == '[' || c == ']' || isSpace(c) }
 
 func odd(label, url string) bool {
-	url = Unescape(url) // Mattermost reads the references and escapes of a destination
+	url = target(url)
 	if hidden.MatchString(label) || oddHost(url) {
 		return true
 	}
@@ -65,7 +69,7 @@ func odd(label, url string) bool {
 
 // writtenOut is the label plus the full ASCII URL.
 func writtenOut(label, url string) string {
-	label, full := trimSpace(hidden.ReplaceAllString(label, "")), ascii(Unescape(url))
+	label, full := trimSpace(hidden.ReplaceAllString(label, "")), ascii(target(url))
 	if label != "" && label != full {
 		return label + " (" + full + ")"
 	}

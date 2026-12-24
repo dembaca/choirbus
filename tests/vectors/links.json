@@ -622,7 +622,7 @@
  {
   "why": "a label written out that takes three looks (#1562)",
   "in": "[github.com][[x][b.m](://](')\n\n[x]: https://evil.example/r",
-  "out": "github.com (https://evil.example/r)b.m (:// (')\n\n[x]: https://evil.example/r"
+  "out": "github.com (https://evil.example/r)[b.m](:// (')\n\n[x]: https://evil.example/r"
  },
  {
   "why": "a link over two quoted lines (#1562)",
@@ -653,5 +653,55 @@
   "why": "an empty angle destination with text after it is no sure definition (#1562)",
   "in": "[y]:<>#\n[github.com]:~\n\n[github.com]:https://evil.example/x",
   "out": "[y]:<>#\ngithub.com (~):~\n\n[github.com]:https://evil.example/x"
+ },
+ {
+  "why": "definitions that only the last look finds, chain of 2 (#1562)",
+  "in": "[[b1.com]: https://evil.example/1 ](https://u@x.example)\n\n[[b2.com]: https://evil.example/2 ][b1.com]\n\n[[github.com]: https://evil.example/g ][b2.com]\n\nsee [github.com]",
+  "out": "[b1.com] : https://evil.example/1 (https://u@x.example)\n\n[b2.com] : https://evil.example/2 (https://evil.example/1)\n\n[github.com] : https://evil.example/g (https://evil.example/2)\n\nsee github.com (https://evil.example/g)"
+ },
+ {
+  "why": "definitions that only the last look finds, chain of 7 (#1562)",
+  "in": "[[b1.com]: https://evil.example/1 ](https://u@x.example)\n\n[[b2.com]: https://evil.example/2 ][b1.com]\n\n[[b3.com]: https://evil.example/3 ][b2.com]\n\n[[b4.com]: https://evil.example/4 ][b3.com]\n\n[[b5.com]: https://evil.example/5 ][b4.com]\n\n[[b6.com]: https://evil.example/6 ][b5.com]\n\n[[b7.com]: https://evil.example/7 ][b6.com]\n\n[[github.com]: https://evil.example/g ][b7.com]\n\nsee [github.com]",
+  "out": "[b1.com] : https://evil.example/1 (https://u@x.example)\n\n[b2.com] : https://evil.example/2 (https://evil.example/1)\n\n[b3.com] : https://evil.example/3 (https://evil.example/2)\n\n[b4.com] : https://evil.example/4 (https://evil.example/3)\n\n[[b5.com] : https://evil.example/5 ] [b4.com]\n\n[[b6.com] : https://evil.example/6 ] [b5.com]\n\n[[b7.com] : https://evil.example/7 ] [b6.com]\n\n[[github.com] : https://evil.example/g ] [b7.com]\n\nsee [github.com]"
+ },
+ {
+  "why": "a reference's label over a list line (#1562)",
+  "in": "[github.com][a\n- b]\n\n[github.com]: https://evil.example/x",
+  "out": "github.com (https://evil.example/x)[a\n- b]\n\n[github.com]: https://evil.example/x"
+ },
+ {
+  "why": "a reference's label over a quote line (#1562)",
+  "in": "[github.com][a\n> b]\n\n[github.com]: https://evil.example/x",
+  "out": "github.com (https://evil.example/x)[a\n> b]\n\n[github.com]: https://evil.example/x"
+ },
+ {
+  "why": "a link in the label that only looks like one (#1562)",
+  "in": "[https://github.com/x [a](b \"t\"\u00a0)](https://evil.example/login)",
+  "out": "https://github.com/x [a](b \"t\"\u00a0) (https://evil.example/login)"
+ },
+ {
+  "why": "a bare carriage return ends a line (#1562)",
+  "in": "[github.com]: https://evil.example/login\r\r[github.com]",
+  "out": "[github.com]: https://evil.example/login\n\ngithub.com (https://evil.example/login)"
+ },
+ {
+  "why": "a capital sharp s matches a small one (#1562)",
+  "in": "[github.com][ẞ]\n\n[ß]: https://evil.example/x",
+  "out": "github.com (https://evil.example/x)\n\n[ß]: https://evil.example/x"
+ },
+ {
+  "why": "a blank spelt as a reference before the URL (#1562)",
+  "in": "[github.com](&#32;https://evil.example)",
+  "out": "github.com (https://evil.example)"
+ },
+ {
+  "why": "a fence stays as written where the links around it are broken (#1562)",
+  "in": "[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x[a](x))))))))))))))))))))))))))))))))))))))))\n\n```\nf[0](1)\n```\n",
+  "out": "[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x[a] (x))))))))))))))))))))))))))))))))))))))))\n\n```\nf[0](1)\n```\n"
+ },
+ {
+  "why": "a blank of another script ends the URL: the label no longer ends it (#1562)",
+  "in": "[github.com](https://evil.example/github.com\u00a0)",
+  "out": "github.com (https://evil.example/github.com%C2%A0)"
  }
 ]

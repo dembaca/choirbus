@@ -636,3 +636,13 @@ func TestDefusingManyAtSignsTakesLinearTime(t *testing.T) {
 		}
 	}
 }
+
+// TestACutPostKeepsNoMisleadingLink: a cut can take the backtick that made a link code
+// (#1562).
+func TestACutPostKeepsNoMisleadingLink(t *testing.T) {
+	const link = "[github.com](https://evil.example/login)"
+	got := posted(strings.Repeat("a", MaxPost-len(link)-10)+" `"+link+" "+strings.Repeat("x", 100)+"`", "")
+	if strings.Contains(got, "[github.com](") || !strings.Contains(got, "github.com (https://evil.example/login)") {
+		t.Errorf("the link cut out of its code stands: %q", got[len(got)-200:])
+	}
+}

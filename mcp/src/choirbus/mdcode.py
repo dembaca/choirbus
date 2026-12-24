@@ -186,9 +186,13 @@ def code_ranges(text: str) -> list[tuple[int, int]]:
     return _Scan(text).run()
 
 
+_BARE_CR = re.compile(r"\r(?!\n)")
+
+
 def spaced(text: str) -> str:
-    """`text` without what makes Mattermost cut a paragraph short (`_CUTS`)."""
-    return text.translate(_CUTS)
+    """`text` without what makes Mattermost cut a paragraph short (`_CUTS`), and a bare
+    carriage return, which ends a line for Mattermost, as a line break."""
+    return _BARE_CR.sub("\n", text.translate(_CUTS))
 
 
 def reference(ref: str) -> str:

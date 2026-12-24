@@ -353,6 +353,13 @@ SLOW_ONCE = {
     "nested-links": "[a](x" * 10922 + ")" * 10922,
     "nested-host-links": "[github.com](https://github.com/" * 1985 + ")" * 1985,
     "nested-images": "![a](x[" * 8192 + ")" * 8192,
+    "blank-lines-after-links": "[a](" * 8000 + "\n" * 32000,
+    "blank-lines-after-images": "![a](" * 8000 + "\n" * 24000,
+    "spaces-after-links": "[a](" * 8000 + " " * 32000,
+    "quote-lines-after-links": "[a](x" * 6000 + "\n>" * 16000,
+    "title-after-links": "[a](" * 8000 + ' "' + "x" * 32000,
+    "shared-title-end": "[a](x (" * 4000 + ")" + " " * 30000,
+    "backslashes": "[a](b)" + "\\" * 60000,
     "ats": "@" * 65536,
     "ats-and-a-name": "@" * 65529 + "channel",
 }

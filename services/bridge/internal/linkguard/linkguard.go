@@ -23,6 +23,7 @@
 package linkguard
 
 import (
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -33,6 +34,22 @@ import (
 // passes are the looks after the first one, at most.
 const passes = 3
 
+// broken is text with no link and no definition left outside code: what could not be
+// judged to the end shows as written.
+func broken(text string) string {
+	var b strings.Builder
+	pos := 0
+	for _, code := range append(CodeRanges(text), Range{From: len(text), To: len(text)}) {
+		b.WriteString(opensLinkRE.ReplaceAllString(text[pos:code.From], "] $1"))
+		b.WriteString(text[code.From:code.To])
+		pos = code.To
+	}
+	return b.String()
+}
+
+// opensLinkRE: what opens a link or a definition after a label.
+var opensLinkRE = regexp.MustCompile(`\]([(\[:])`)
+
 // nestedReads: how often a text may be read over for the links inside other links.
 const nestedReads = 8
 
@@ -40,17 +57,21 @@ const nestedReads = 8
 // post without permalinks.
 func Guard(text string) string {
 	text = Spaced(text)
-	out := guardOnce(text)
+	grown := 0
+	out := guardOnce(text, &grown)
 	// a label written out can start a definition or a link of its own: look again
 	// until the text settles, each look takes brackets away
 	for i := 0; i < passes && out != text; i++ {
-		text, out = out, guardOnce(out)
+		text, out = out, guardOnce(out, &grown)
+	}
+	if out != text {
+		return broken(out)
 	}
 	return out
 }
 
-func guardOnce(text string) string {
-	r := []rune(refs(text))
+func guardOnce(text string, grown *int) string {
+	r := []rune(refs(text, grown))
 	// read: the characters of the links left as written and read on from inside
 	read, deep := 0, false
 	out := scan(r, func(c *cursor) (int, string) {
@@ -65,7 +86,7 @@ func guardOnce(text string) string {
 	if deep {
 		// links nested so deep that reading each takes too long: none of them stays
 		// one, each URL shows
-		return strings.ReplaceAll(string(r), "](", "] (")
+		return broken(string(r))
 	}
 	return out
 }
@@ -94,10 +115,14 @@ type cursor struct {
 	okEven, okOdd []int
 	// code is the code of the text: from a rune, up to a rune
 	code map[int]int
-	// pairs is the `]` that pairs with each `[`, links those `]` that end a
-	// link's label and open the `[` of an escape aside, both in order
-	pairs        map[int]int
-	links, opens []int
+	// pairs is the `]` that pairs with each `[`; opens are the `[`, those of an
+	// escape aside, in order
+	pairs map[int]int
+	opens []int
+	// spaces and blanks end the runs from a position, closed is what closing found
+	// there: many `](` can reach one run, each is read once
+	spaces, blanks map[int]int
+	closed         map[int]closed
 	// ends is where a destination from each position stops as Mattermost reads it,
 	// closers the unescaped `"`, `'` and `)`, blankLines the line breaks before a blank
 	// line
@@ -108,6 +133,11 @@ type cursor struct {
 
 // dest is what follows a label's `]`: where the link ends, the destination as
 // the range [from, to) of the runes, and whether it is a link at all.
+type closed struct {
+	end int
+	ok  bool
+}
+
 type dest struct {
 	end, from, to int
 	ok            bool
@@ -115,7 +145,8 @@ type dest struct {
 
 func newCursor(r []rune) *cursor {
 	n := len(r)
-	c := &cursor{r: r, next: make([]int, n+1), blank: make([]int, n+1), angle: make([]int, n+1), seen: map[int]dest{}}
+	c := &cursor{r: r, next: make([]int, n+1), blank: make([]int, n+1), angle: make([]int, n+1), seen: map[int]dest{},
+		spaces: map[int]int{}, blanks: map[int]int{}, closed: map[int]closed{}}
 	c.next[n], c.blank[n], c.angle[n] = n, n, n
 	for i := n - 1; i >= 0; i-- {
 		c.next[i], c.blank[i], c.angle[i] = c.next[i+1], c.blank[i+1], c.angle[i+1]
@@ -140,12 +171,6 @@ func (c *cursor) bracketed() {
 	c.closers, c.blankLines = closers(c.r), blankLines(c.r)
 	c.escapes()
 	c.pairs = pairs(c.r)
-	for i, j := range c.pairs {
-		if !image(c.r, i) && c.destination(j+1).ok {
-			c.links = append(c.links, j)
-		}
-	}
-	sort.Ints(c.links)
 }
 
 // opens are the `[` of a text, escaped ones aside.
@@ -269,20 +294,36 @@ func (c *cursor) titleEnd(k int) int {
 	return k
 }
 
-func skipBlank(r []rune, p int) int {
-	return skip(r, p, isBlank)
+// closing is close, read once for each position.
+func (c *cursor) closing(p int) (int, bool) {
+	d, ok := c.closed[p]
+	if !ok {
+		d.end, d.ok = c.close(p)
+		c.closed[p] = d
+	}
+	return d.end, d.ok
 }
 
-// closing reads an optional title and the `)` after a destination: as Mattermost reads
+// skipped is where skip from p ends, read once for each position.
+func (c *cursor) skipped(seen map[int]int, p int, blank func(rune) bool) int {
+	end, ok := seen[p]
+	if !ok {
+		end = skip(c.r, p, blank)
+		seen[p] = end
+	}
+	return end
+}
+
+// close reads an optional title and the `)` after a destination: as Mattermost reads
 // them, else as the pattern of links.py does.
-func (c *cursor) closing(p int) (int, bool) {
-	k := skipBlank(c.r, p)
+func (c *cursor) close(p int) (int, bool) {
+	k := c.skipped(c.blanks, p, isBlank)
 	if t := c.titleEnd(k); k > p && t > k {
-		if e := skipBlank(c.r, t); e < len(c.r) && c.r[e] == ')' {
+		if e := c.skipped(c.blanks, t, isBlank); e < len(c.r) && c.r[e] == ')' {
 			return e + 1, true
 		}
 	}
-	return closing(c.r, p)
+	return c.patternClose(p)
 }
 
 // plainDest reads a destination without angle brackets at p and what closes the link: as
@@ -328,10 +369,6 @@ func pairs(r []rune) map[int]int {
 	}
 	return out
 }
-
-// image: the `[` at i is an image's; one inside a label leaves the label's own link
-// standing.
-func image(r []rune, i int) bool { return i > 0 && r[i-1] == '!' }
 
 // blankAfter: the line that starts at i is blank and ends with a newline.
 func blankAfter(r []rune, i int) bool {
@@ -596,6 +633,7 @@ func skipSpace(r []rune, p int) int {
 	return skip(r, p, isSpace)
 }
 
+// skip is skipSpace for the blanks blank names.
 func skip(r []rune, p int, blank func(rune) bool) int {
 	for atLine := false; p < len(r) && (blank(r[p]) || atLine && r[p] == '>'); p++ {
 		atLine = atLine || r[p] == '\n'
@@ -603,12 +641,13 @@ func skip(r []rune, p int, blank func(rune) bool) int {
 	return p
 }
 
-// closing reads an optional title and the `)` after a destination.
-func closing(r []rune, p int) (int, bool) {
-	k := skipSpace(r, p)
+// patternClose is close as the pattern of links.py reads it.
+func (c *cursor) patternClose(p int) (int, bool) {
+	r := c.r
+	k := c.skipped(c.spaces, p, isSpace)
 	if k > p {
 		if t := title(r, k); t > k {
-			if e := skipSpace(r, t); e < len(r) && r[e] == ')' {
+			if e := c.skipped(c.spaces, t, isSpace); e < len(r) && r[e] == ')' {
 				return e + 1, true
 			}
 		}
@@ -651,10 +690,9 @@ func title(r []rune, p int) int {
 // is judged instead); where it makes no link, the ends a pattern would try, for a
 // label without a `[` of its own.
 func (c *cursor) labelEnd(ls int) int {
+	// the pair wins whatever the label holds: a link left as written is read on from
+	// inside
 	if pair, ok := c.pairs[ls-1]; ok && c.destination(pair+1).ok {
-		if k := sort.SearchInts(c.links, ls); k < len(c.links) && c.links[k] < pair {
-			return -1
-		}
 		return pair
 	}
 	end := c.patternEnd(ls)

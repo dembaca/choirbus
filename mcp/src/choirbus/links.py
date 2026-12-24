@@ -149,6 +149,12 @@ def _host(url: str) -> str:
 _IMAGE = re.compile(r"!\[[^\[\]]*+\](?:\([^()\n]*+\)|\[[^\[\]\n]*+\])")
 
 
+def _target(url: str) -> str:
+    """A destination as Mattermost reads its references and escapes, without the blanks a
+    reference may spell before it."""
+    return seen(url)[0].lstrip(" \t\r\n\f\v")
+
+
 def _odd_host(url: str) -> bool:
     host = _host(url)
     return not host.isascii() or "xn--" in host or bool(_HIDDEN.search(url))
@@ -156,7 +162,7 @@ def _odd_host(url: str) -> bool:
 
 def _odd(label: str, url: str, own: str) -> bool:
     """A link that is not what it shows."""
-    url = seen(url)[0]  # Mattermost reads the references and escapes of a destination
+    url = _target(url)
     if _HIDDEN.search(label) or _odd_host(url):
         return True
     try:
@@ -199,7 +205,7 @@ def _ascii(url: str) -> str:
 
 
 def _written_out(label: str, url: str) -> str:
-    label, full = _HIDDEN.sub("", label).strip(), _ascii(seen(url)[0])
+    label, full = _HIDDEN.sub("", label).strip(), _ascii(_target(url))
     return f"{label} ({full})" if label and label != full else full
 
 
@@ -361,6 +367,9 @@ class _Links:
         self._label = [m.start() for m in found(r"\n|(?<!\\)\]", text)]
         self._open = [m.end() - 1 for m in found(r"\\.|\[", text) if m[0] == "["]
         self._blank = [m.start() for m in found(r"[\s)]", text)]
+        # many `](` can reach one run of blanks: each is read once
+        self._skips: dict[tuple[re.Pattern[str], int], int] = {}
+        self._closed: dict[int, tuple[int, str | None] | None] = {}
         self._ends_at = _destination_ends(text)
         self._closers = _closer_positions(text)
         self._blank_lines = [m.start() for m in found(r"\n[ \t\r]*+(?=\n)", text)]
@@ -372,17 +381,11 @@ class _Links:
         self._escaped_ends()
         # the `]` that closes each `[` as Mattermost pairs them, and those of a link
         self.pairs = _pairs(text)
-        self._links = self._link_ends()
         self._hit: _Link | None = None
         self._done = False
 
-    def _link_ends(self) -> list[int]:
-        """The `]` of each pair that makes a link; an image inside a label leaves the
-        label's own link standing."""
-        return sorted(j for i, j in self.pairs.items() if self.text[i - 1:i] != "!" and self._after(j + 1))
-
     def _escaped_ends(self) -> None:
-        for m in re.finditer(r"(\\+)\]", self.text):
+        for m in re.finditer(r"(?<!\\)(\\++)\]", self.text):
             if self._after(m.end()):
                 (self._ok_odd if len(m[1]) % 2 else self._ok_even).append(m.end() - 1)
 
@@ -395,22 +398,33 @@ class _Links:
         m = quoted.match(self.text, k) if quoted else None
         return m.end() if m else k
 
+    def _skip(self, white: re.Pattern[str], p: int) -> int:
+        """Where what `white` matches from p ends."""
+        if (end := self._skips.get((white, p))) is None:
+            end = self._skips[white, p] = white.match(self.text, p).end()  # type: ignore[union-attr]
+        return end
+
     def _closing(self, p: int) -> tuple[int, str | None] | None:
+        if p not in self._closed:
+            self._closed[p] = self._close(p)
+        return self._closed[p]
+
+    def _close(self, p: int) -> tuple[int, str | None] | None:
         """An optional title and the `)` after a destination: the link's end and its `"` title.
         As Mattermost reads them, else as a pattern would."""
         if titled := self._titled(p, _ASCII_WHITE, self._title_end) or self._titled(p, _WHITE, self._title):
             return titled
-        k = _WHITE.match(self.text, p).end()  # type: ignore[union-attr]
+        k = self._skip(_WHITE, p)
         return (k + 1, None) if self.text[k:k + 1] == ")" else None
 
     def _titled(self, p: int, white: re.Pattern[str],
                 title_end: Callable[[int], int]) -> tuple[int, str | None] | None:
         """A title and the `)` after it, `white` between them."""
         text = self.text
-        k = white.match(text, p).end()  # type: ignore[union-attr]
+        k = self._skip(white, p)
         if k == p or (t := title_end(k)) <= k:
             return None
-        e = white.match(text, t).end()  # type: ignore[union-attr]
+        e = self._skip(white, t)
         if text[e:e + 1] != ")":
             return None
         return e + 1, text[k + 1:t - 1] if text[k] == '"' else None
@@ -460,13 +474,12 @@ class _Links:
 
     def _label_end(self, ls: int) -> int:
         """Where the label that starts at ls ends in a link, -1 for none. The `]` that
-        pairs with its `[` wins, unless the label holds a link itself (that one is
-        judged instead); where it makes no link, the ends a pattern would try, for a
+        pairs with its `[` wins, whatever the label holds (one left as written is read
+        on from inside); where it makes no link, the ends a pattern would try, for a
         label without a `[` of its own."""
         pair = self.pairs.get(ls - 1)
         if pair is not None and self._after(pair + 1):
-            k = bisect_left(self._links, ls)
-            return -1 if k < len(self._links) and self._links[k] < pair else pair
+            return pair
         end = self._pattern_end(ls)
         k = bisect_left(self._open, ls)
         return -1 if k < len(self._open) and self._open[k] < end else end
@@ -581,6 +594,20 @@ def _read_again(link: _Link | None, pos: int) -> int:
     return link.end() - link.at if link and pos == link.at + 1 else 0
 
 
+# What opens a link or a definition after a label.
+_OPENS_LINK = re.compile(r"\](?=[(\[:])")
+
+
+def _broken(message: str) -> str:
+    """`message` with no link and no definition left outside code: what could not be
+    judged to the end shows as written."""
+    out, pos = [], 0
+    for start, end in [*code_ranges(message), (len(message), len(message))]:
+        out += [_OPENS_LINK.sub("] ", message[pos:start]), message[start:end]]
+        pos = end
+    return "".join(out)
+
+
 def _before_code(found: re.Match[str], start: int) -> bool:
     """A token goes before the code from start on; so does an id alone in a code span,
     which is linked."""
@@ -611,7 +638,7 @@ def _each(message: str, one: Callable[[Any], str]) -> str:
         if read > _NESTED_READS * len(message):
             # links nested so deep that reading each takes too long: none of them
             # stays one, each URL shows
-            return message.replace("](", "] (")
+            return _broken(message)
     return "".join(out)
 
 
@@ -663,16 +690,16 @@ def _replaced(label: str, url: str, size: int, grown: int) -> tuple[str, int]:
     return _removed(label), REF_GROWTH_MAX + 1
 
 
-def _refs(message: str, own: str) -> str:
+def _refs(message: str, own: str, grown: int) -> tuple[str, int]:
     """A reference link whose definition makes it odd is written out like an
     odd inline link: label plus full URL, at the usage. The definition line stays
     (a renderer shows none), so it cannot show the label over the real target."""
     defs, lines = _definitions(message)
     if not defs:
-        return message
+        return message, grown
     shut, links, code = _brackets(message), _Links(message), code_ranges(message)
     starts, defined = [a for a, _ in code], _definition_lines(message, lines)
-    out, pos, done, grown = [], 0, 0, 0
+    out, pos, done = [], 0, 0
     judged: dict[tuple[str, str], str | None] = {}  # a long URL is judged once per usage text
     while m := _OPENER.search(message, pos):
         k = bisect_right(starts, m.start()) - 1
@@ -682,21 +709,31 @@ def _refs(message: str, own: str) -> str:
         # an undefined ref makes no link: what follows the `[` is read on
         pos = m.start() + 1
         use = _usage(message, shut, links, defined, m.start())
-        urls = defs.get(_norm(_QUOTE.sub("\n", use[1] or use[0])), []) if use else []
-        if not use or not urls:
+        if not use:
             continue
-        text, ref, pos = use
-        if (text, ref) not in judged:
-            judged[text, ref] = urls[0] if len(urls) > _DEFS_MAX else next(
-                (u for u in urls if _odd(text, u, own)), None)
-        if (url := judged[text, ref]) is None:
-            # Mattermost may read a link further in: read on from there
-            pos = m.start() + 1
-        else:
-            rep, grown = _replaced(text, url, pos - m.start(), grown)
+        text, ref, end = use
+        url = _odd_url(judged, defs, own, text, ref or text)
+        # Mattermost may take `[text]` alone where the ref is undefined or over lines
+        if url is None and ("\n" in ref or _norm(ref or text) not in defs) and ref:
+            end = m.start() + (message[m.start()] == "!") + len(text) + 2
+            url = _odd_url(judged, defs, own, text, text)
+        # else Mattermost may read a link further in: read on from there
+        if url is not None:
+            rep, grown = _replaced(text, url, end - m.start(), grown)
             out += [message[done:m.start()], rep]
-            done = pos
-    return "".join(out) + message[done:]
+            done = pos = end
+    return "".join(out) + message[done:], grown
+
+
+def _odd_url(judged: dict[tuple[str, str], str | None], defs: dict[str, list[str]], own: str,
+             text: str, ref: str) -> str | None:
+    """The first URL of `ref`'s definitions that is odd under `text`, a long URL judged
+    once per usage text."""
+    if (text, ref) not in judged:
+        urls = defs.get(_norm(_QUOTE.sub("\n", ref)), [])
+        judged[text, ref] = urls[0] if len(urls) > _DEFS_MAX else next(
+            (u for u in urls if _odd(text, u, own)), None)
+    return judged[text, ref]
 
 
 def _bare(text: str) -> str:
@@ -741,12 +778,14 @@ def _settled(message: str, own: str, one: Callable[[Any], str]) -> str:
         if m["link"] and _odd(m["label"], _dest(m), own):
             return (m["pre"] or "") + _written_out(m["label"], _dest(m))
         return str(m[0])
-    out, before = _each(_refs(message, own), one), message
+    refs, grown = _refs(message, own, 0)
+    out, before = _each(refs, one), message
     for _ in range(_PASSES):
         if out == before:
-            break
-        out, before = _each(_refs(out, own), again), out
-    return out
+            return out
+        refs, grown = _refs(out, own, grown)
+        out, before = _each(refs, again), out
+    return out if out == before else _broken(out)
 
 
 def send(message: str, *, post_url: str,

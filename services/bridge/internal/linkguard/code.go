@@ -292,7 +292,20 @@ var cuts = strings.NewReplacer("\v", " ", "\f", " ")
 // Spaced is a text without what makes Mattermost cut a paragraph short: it cuts one that
 // starts with a vertical tab or form feed at its end, which joins lines. The guards make
 // each a space first.
-func Spaced(text string) string { return cuts.Replace(text) }
+// A bare carriage return ends a line for Mattermost: it becomes a line break.
+func Spaced(text string) string {
+	text = cuts.Replace(text)
+	if !strings.ContainsRune(text, '\r') {
+		return text
+	}
+	b := []byte(text)
+	for i := range b {
+		if b[i] == '\r' && (i+1 == len(b) || b[i+1] != '\n') {
+			b[i] = '\n'
+		}
+	}
+	return string(b)
+}
 
 // Unescape is a text with its references and escapes read.
 func Unescape(text string) string {
