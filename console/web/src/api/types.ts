@@ -425,6 +425,14 @@ export interface PermissionPrompt {
   outcome: PromptOutcome | null
 }
 
+/** Whether this login's records arrive from the bus (RT-6.43 step 15): `wait` during a login or a short
+ * reconnect, `no` while the console keeps trying, `ended` when only a new login reads again. */
+export const READINGS = ["yes", "wait", "no", "ended"] as const
+export type Reading = (typeof READINGS)[number]
+
+/** `GET /v1/prompts`: the prompts, and whether anything is read at all. */
+export interface PromptsAnswer { prompts: PermissionPrompt[]; reading: Reading }
+
 export const PROMPT_OUTCOMES = ["allowed", "denied", "lapsed", "terminal"] as const
 export type PromptOutcome = (typeof PROMPT_OUTCOMES)[number]
 
@@ -856,7 +864,7 @@ export interface ConsoleApi {
              onState?: (state: ConnState) => void): () => void
   asks(): Promise<Ask[]>
   /** `GET /v1/prompts`: the operator's own agents' permission prompts (RT-6.43). */
-  prompts(): Promise<PermissionPrompt[]>
+  prompts(): Promise<PromptsAnswer>
   /** `POST /v1/prompts/answer`; a refusal is an AnswerRefused with the server's `state`. */
   answerPrompt(answer: PromptAnswer): Promise<PromptSent>
   /** `GET /v1/notices`: the theft notices about the operator's own login key (RT-6.34). */

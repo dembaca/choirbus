@@ -115,6 +115,7 @@ RECORD_MAX = 4096
 RECORD_WAIT_SEC = 30.0     # no own record this long after a connect: say so
 CREDENTIAL_SEC = 900.0     # a person's credential, when no record told its exp
 MEMBER_FIRST_SEC = 120.0   # a member's reader refused before its first record: retried this long
+UNREAD_SEC = 10.0          # connects failing this long: the page says it (four in a row, at 0, 1, 3 and 7 s)
 RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
 SEEN_ALL_BURST = 10        # "Seen all": the login service takes 10 of an owner's confirmations at once,
@@ -653,7 +654,7 @@ class View:
             home_of=lambda a: self.fleet.verdict_home(a, token) or self.fleet.home_of(a),
             name_of=self.fleet.shown_name,
             offers=lambda a: prompt_answer.offers(self.fleet, token, a)),
-            "state": self.bus()["state"]}
+            "state": self.bus()["state"], "reads": self.reads()}
 
     def goals(self, by: str, scope: str) -> dict[str, Any]:
         """`/v1/goals` (#326, RT-6.43 step 13): the goal records of the homes this login may
@@ -677,6 +678,10 @@ class View:
                             scope_homes=scope_homes, by=by, scope=scope, anchor=anchor,
                             owners=owners, name=self.fleet.shown_name, alias=self.fleet.alias_of,
                             now=self.fleet.server_now, reading=self.bus()["state"])
+
+    def reads(self) -> str:
+        """`PersonReader.reads`; without a reader nothing is read."""
+        return "no" if self.reader is None else self.reader.reads()
 
     def bus(self) -> dict[str, Any]:
         """What the browser sees of this session's reading (``/v1/me``)."""
@@ -926,6 +931,7 @@ class PersonReader(_Publisher):
         self._prompts_logged = False
         self._notices = Dedupe()
         self._started = time.time()
+        self._failing: float | None = None       # since when no connect or renewal went through (monotonic)
 
     # --- the seam: one connection with this login's key -------------------------
 
@@ -953,6 +959,24 @@ class PersonReader(_Publisher):
     @property
     def running(self) -> bool:
         return self._task is not None and not self._task.done()
+
+    def reads(self) -> str:
+        """Whether this login's records arrive, as the page is told (RT-6.43 step 15): `yes`, also
+        while a renewal fails and the connection before it still stands; `wait` for a login or a
+        reconnect under way; `no` once connects have failed for UNREAD_SEC, or without the login's
+        own record in time: it may still come; `ended`: only a new login reads again. Never the reason."""
+        if self.state.startswith(("refused", "ended")):
+            return "ended"
+        if self._record.is_set() and self._nc is not None and not self._nc.is_closed:
+            return "yes"
+        if self.state.startswith("waiting: no record"):
+            return "no"
+        since = self._failing
+        return "no" if since is not None and time.monotonic() - since >= UNREAD_SEC else "wait"
+
+    def _failed(self) -> None:
+        """A connect or renewal failed: `reads` counts from the first in a row."""
+        self._failing = self._failing or time.monotonic()
 
     @property
     def holds_secrets(self) -> bool:
@@ -1017,6 +1041,7 @@ class PersonReader(_Publisher):
                 raise
             except Exception as exc:  # noqa: BLE001
                 access = None
+                self._failed()
                 if "authorization" in str(exc).lower():
                     # NATS says the same for a refusal (no operator, no
                     # anchor, too many logins) and for a login service that
@@ -1047,6 +1072,7 @@ class PersonReader(_Publisher):
             except Exception as exc:  # noqa: BLE001
                 log.warning("console: login %.10s…: subscribe failed (%s)",
                             self.login, connect_reason(exc))
+                self._failed()
                 self._nc = old
                 await nc.close()
                 await asyncio.sleep(backoff)
@@ -1054,6 +1080,7 @@ class PersonReader(_Publisher):
                 continue
             await early.retire(old, self._answering)
             backoff = 1.0
+            self._failing = None
             self.connects += 1
             self.view.count("bus_connect")
             if self._record.is_set():
@@ -1145,6 +1172,7 @@ class PersonReader(_Publisher):
         except Exception as exc:  # noqa: BLE001 - the realm or the network, passing
             self.view.count("credential_renewal_failure")
             self.state = "waiting: the renewal is failing"
+            self._failed()
             log.warning("console: login %.10s…: renewal failed (%s); retrying in %.0f s",
                         self.login, type(exc).__name__, backoff)
             await asyncio.sleep(backoff)

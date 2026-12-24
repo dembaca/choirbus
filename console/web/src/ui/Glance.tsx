@@ -4,6 +4,7 @@ import { since } from "../clock"
 import { askerName, openAsksFirst } from "./agents"
 import { AgentLabel, StateBar } from "./AgentList"
 import { AskLink } from "./AskLink"
+import { unknownYet, useReading } from "./BusReading"
 import { headline } from "./JoinPending"
 import "./Glance.css"
 
@@ -33,6 +34,7 @@ export function Glance({ answer, asks, cards, folded, onFold, onShowAsk, joins =
   joins?: number
   onShowJoins?: () => void
 }) {
+  const reading = useReading()
   const mine = answer?.glance.mine
   const flock = answer?.glance.flock
   const asksNow = answer?.glance.asks
@@ -72,7 +74,7 @@ export function Glance({ answer, asks, cards, folded, onFold, onShowAsk, joins =
       <section className="glance__block glance__block--needs" aria-label="Needs you">
         <h3>Needs you</h3>
         {needs.length === 0
-          ? <p className="muted small">Nothing waits on you.</p>
+          ? <p className="muted small">{reading === "yes" ? "Nothing waits on you." : "–"}</p>
           : (
             <ul className="glance__needs">
               {needs.map((ask) => {
@@ -110,7 +112,7 @@ export function Glance({ answer, asks, cards, folded, onFold, onShowAsk, joins =
               </ul>
             </>
           )
-          : <p className="muted small">reading the flock…</p>}
+          : <p className="muted small">{unknownYet(reading, "reading the flock…")}</p>}
       </section>
     </aside>
   )
