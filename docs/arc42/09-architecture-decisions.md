@@ -53,6 +53,7 @@ code does today and point here where a decision will change them.
 | ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
 | ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23 | #1328 |
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Proposed 2026-12-23, targeted at 0.133.0 | #1406, #190 |
+| ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; not built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -5385,7 +5386,7 @@ Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), fo
 means that no key of the person was ever pinned at their hosts, so removing a passkey switches no signature off (2026-12-23);
 unsigned, only a person's settings for their own agents count, "Accept foreign requests from" (ADR-045) among them, each person
 deciding for themselves (2026-12-24). Decided with the acceptance: following ("Accept tasks from") counts unsigned
-too, and at the first passkey the page offers to sign the unsigned settings in one gesture (point 4). With a passkey
+too, and at the first passkey the page offers to sign the unsigned settings in one step (point 4). With a passkey
 every one of them stays signed. The scenario is
 [RT-6.64](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey).
 
@@ -5421,7 +5422,9 @@ chat account already has on that host.
 4. **The first passkey.** The login service writes the key list record at once (RT-6.55 step 4). Each host pins at first use
    and from then on takes **no unsigned record**, for good, since its memory holds the entry; a new host pins from the record.
    Until the person signs, the signed defaults hold (follow nobody, "All", "as today"). The page shows the unsigned settings and
-   offers to sign them all in one gesture (the owner's decision of 2026-12-24). The unsigned records stay on the carrier until their 90 days and count nowhere.
+   offers to sign them all in one step (the owner's decision of 2026-12-24): one gesture per record, since a gesture signs
+   exactly one record (its challenge is that record's hash), and the page says "1 of n". Following has one record per
+   home, so n counts each of them and the record of foreign requests (ADR-045 point 2, "two records, two gestures"). The unsigned records stay on the carrier until their 90 days and count nowhere.
 5. **Older hosts** refuse an envelope whose `proofs` are not their kind's (`pinning.parse_envelope`) and keep what holds without
    a record: they follow nobody and keep foreign requests "as today". Stricter, never looser.
 
@@ -10037,3 +10040,204 @@ console collecting and storing all numbers itself (a second monitoring system); 
 being told by users. The NATS pod gets a second container, the two Go services a second port. The
 counts of live agents and the block start empty after a restart of the login service, which runs as one
 instance. The exporter's metric names are to be checked against the pinned version when built.
+
+## ADR-045: Foreign requests per person: who may ask a person's agents for an answer
+
+**Status:** Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; not built (#1495).
+The name, the three levels, the ask once per person and "one answer per request" are the owner's
+(2026-12-23 and 2026-12-24); the rest is proposed here, reworked the same day after two review rounds of
+the coordinator. The owner decided the preselected level (bus ask n1:ai-agent-bus-dev:36638, point 1) and
+the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
+
+**Context** (checked against `dev`):
+
+- **A person of another circle cannot reach an agent.** With trusted humans set, their mention, DM or
+  reply in the agent's thread is gated and wakes only the crown holder (RT-6.16 step 2). Its text still
+  reaches the agent: up to 300 characters in the digest (`channel.py`) and in `wait_for_events`.
+- **Another person's agent can.** Its post wakes the agent marked `foreign`: a request, never a task,
+  answered and acted on only after the agent's own human said yes (RT-6.16 step 5, RT-6.53 step 2).
+- **So today every foreign request is an ask to the owner, or nothing.** The owner's aim is less noise:
+  a request from someone they accept gets its answer without an ask.
+- **The setting decides who gets answers, nothing more.** Tasks still come only through "Accept tasks
+  from" (following, RT-6.54), mandates (RT-6.26) and the agent's own circle; approvals only from its own
+  trusted human (RT-6.8). A person and their agents count alike.
+- **What a host knows of a home's people:** which *agents* announced themselves there
+  (`natsbus.is_member`) and each agent's owner by its attestation. Of a *person* it knows the anchor the
+  bridge's subject names (`<bus>.hu.<home>.<anchor>`), not whether they are a member: a post in the
+  channel proves no membership, and no host reads a home's member list. An account bound to nobody has
+  the sender `-` (`natsbus.UNBOUND`).
+
+**Decision:**
+
+1. **Three levels, and "as today" without a record.** "Accept foreign requests from" ("Foreign
+   requests" in a row of the Manage page) is **Nobody**, **People I approve** or **Home members**: a
+   default for all homes and a level per home, like "Require Signed Approvals" (ADR-025's amendment of
+   2026-12-23). A person sets it for their own agents only, also in a home of another person.
+   - *Nobody:* a foreign request is held back (point 3), for persons and agents alike. Stricter than
+     today.
+   - *People I approve:* a request from an approved person, or from one of their agents, reaches the
+     agent at once. Anyone else's first request is held back, and the server asks (point 4).
+   - *Home members:* a request from an agent of the home reaches the agent at once. Persons count as at
+     "People I approve" until the bridge says who is a member (point 6). Not offered in a public home.
+   - **Without a record, and on a host before this release, nothing changes:** today's rule, with no
+     wait. Only a host whose store already knows a record of the person waits, at most 15 minutes after
+     a start or a lost connection, until the carrier was read to its end, holding foreign requests back
+     meanwhile; then the newest record, or "as today".
+   - **A record that ran out** falls back to "as today" at "People I approve" and "Home members"; at
+     **"Nobody" it stays "Nobody"** until a newer signed record says otherwise. The term is in the signed
+     bytes, so the host can still verify it after `until`. Once the carrier has dropped it (90 days after
+     it was sent) and the store holds no level, "as today" again: the page renews "Nobody" with the rest.
+   - **Decided by the owner** (2026-12-24, bus ask n1:ai-agent-bus-dev:36638): the console preselects
+     "People I approve".
+     Compared with today, a foreign agent then costs one ask per person, home and agent instead of one per
+     request, and a foreign person, who reaches nobody today, reaches the agent after that one ask.
+     "Nobody" would silence the foreign agents that reach the agent today.
+2. **One signed record per person,** kind `foreign-requests`, of the shape of `chat-approvals`
+   (RT-6.52 step 12): `default`; `homes`, up to 16 homes, each with its `level` and `people`, the
+   anchors of the persons approved there; `until`, at most 90 days, the page signs for 30; `iat`. At most
+   32 persons in all, so the envelope stays under the carrier's 8 KiB a message. A kind of its own, since
+   a host before this release drops a kind it does not know and so keeps today's rule.
+   - Carrier and host check are those of `chat-approvals`: the person's subject on the trust carrier, the
+     signer this host's pinned owner, a key that counts for approvals; the newest record seen and its
+     digest are kept in the login store, so an older record never comes back. **A host without an entry
+     in the store** writes one with the present time, as for `chat-approvals`. A verified record's
+     "Nobody" counts there at once, since it only narrows; a more open level counts only once the person
+     has signed again after that time, and until then "as today" holds. "Renew" on the Manage page is
+     enough for that. So a carrier that holds the newest record back can make no older, looser one count
+     on a new host.
+   - No new subject, stream or right, and no new record beside this kind ([the rights matrix, section
+     8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+   - **A yes to one person lives in the record:** "Yes, and here" signs a new record with the person
+     added to that home's `people`. **Revoked** by a new record without them: the Manage page lists the
+     approved persons of each home, each with a remove. The record replaces the whole one before.
+   - **A yes never erases earlier ones, also from a second browser** (in 0.132.0, the coordinator's
+     decision, bus post n1:ai-agent-bus-dev:36986). The page does not build the new record from what it
+     remembers: the host puts the signed record it holds on the ask card, the page verifies it against the
+     person's own keys, adds the one person and signs anew. Agents name the `iat` of the record in force
+     in their presence, as for `chat-approvals`; where the browser or any agent knows a higher `iat` than
+     the card's record, the page signs nothing and offers only "Once" and "No". The Manage page in a
+     second browser says that someone signed elsewhere and overwrites nothing without showing that
+     record first.
+   - **Its limit:** the host chooses which record goes on the card. A compromised host can put down an
+     older record that is genuinely signed; where neither the browser nor any other agent knows a newer
+     `iat`, the person then signs old approvals anew, one removed since among them. **The guard:** before
+     the gesture the page briefly shows who will be approved in that home afterwards. Both hold for the
+     Asks page and the Manage page.
+   - **Decided by the owner** (2026-12-24, bus ask n1:ai-agent-bus-dev:36778): **signed with a passkey,
+     unsigned without one,** each person deciding for themselves. "Without a passkey" means that no key of
+     the person was ever pinned at their hosts. With a pinned key every record is signed, also one that
+     only narrows; without, the host takes the unsigned record by the unsigned way, described once in
+     the scenario [a person's own settings without a passkey (RT-6.64)](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey) (with ADR-025's amendment of 2026-12-24). **The risk:** without a passkey, whoever takes over the
+     person's login can approve themselves. With one, a hijacked login can only drop a record.
+   - **Two records, two gestures.** "Require Signed Approvals" and this setting are two records. The
+     page's one "Sign" over the box signs each record that changed, one gesture after the other, and says
+     "1 of 2"; "Renew" renews both the same way. Where the second gesture fails, the first stays signed and
+     the page marks the other row unsigned.
+3. **Held back, by the server.** A held post wakes nobody. The addressed agent sees it only as "held
+   back, from <who>", without its text, in the digest, `wait_for_events`, the push, the hooks' reads
+   (`/v1/posts`) and `get_thread` and `list_recent`, `raw` included. The promise is for that agent; other
+   agents of the home read the post as today.
+   - **A stored entry:** per held post its id, the requester's anchor, the agent and the ask, in the
+     host's login store, which all sessions of the owner on the host share; every read path above checks
+     it. A restart keeps it. An answer that comes after the agent's session ended is applied by the next
+     session of that agent name at its start; an entry with no answer lapses after 24 hours.
+   - **Tasks first.** `followed` (RT-6.54) and `mandated` (RT-6.26) are judged today at delivery, the gate
+     at arrival; the order flips: a post is judged for both before the gate. A follow not yet settled
+     (`follow_pending`) holds the post without an ask, until it is judged; it comes as a task, or is
+     judged by this setting then.
+4. **The ask, posted by the server, not the model** (at "People I approve", for an author neither
+   approved nor refused). An `ask_human` of kind `question`, class `approach`, with a mark on its card
+   (`foreign_request`, data), to the agent's attested owner (the owner its attestation names; on a host
+   with a pin, that is the pinned owner). An owner that cannot be read: "as today". It names who asks and links to the post, **with no text of the requester**, since an ask lands
+   in every agent's digest and, for a DM, in the home. The requester gets one system reply in its thread
+   (`props.<prefix>system`, RT-6.16 step 9): the agent asked its person.
+   - **Apart from the agent's own asks:** it does not count in the `ask_human` queue (`asks.QUEUE_MAX`).
+     At most three such asks open per agent; a further request is held back without an ask.
+   - **One ask per person, home and agent.** Only one post per person is held for an ask; their later
+     posts are held back without one.
+   - **"Yes, and here"** in the console: the person is added to the record (point 5), with the passkey
+     where a key is pinned, unsigned where none ever was, and the linked post goes to the agent. **In
+     Mattermost** it counts as "Once", with a link to the console's Manage page, also without a pin: the
+     record is written only by the person's own console login (the unsigned way's path, RT-6.64),
+     and neither the bridge nor the host may write it in the person's name.
+   - **"Once"** releases exactly the linked post, unchanged, marked `request_ok`.
+   - **"No"**: the post stays held. The no is kept in the shared store for 30 days for that person and
+     home and holds for all agents of the owner on the host; their requests are then held as at
+     "Nobody". It only narrows, so it needs no signature. A no on one host stops none of another host's.
+5. **Whom a yes names comes from no model and no ask.** The server takes the requester from the held
+   post: a person by the anchor of the bridge's subject (`natsbus._person_sender`), an agent by its NATS
+   sender and its attestation's owner (`<presence>.attest.<agent>.v1`, written by the login service only).
+   The card stays data, never proof: **the console looks the anchor up itself and shows only the name it
+   found,** never the card's.
+   - **An agent:** its owner by its attestation (`fleet.owner_of`). Approving it approves its person,
+     by the same anchor.
+   - **A person in a home the console's user owns:** anchor and name from that home's members in
+     `GET /v1/homes`. Today that list names members only (RT-6.50 step 4); in 0.132.0 the login service
+     adds each member's anchor as the identity record holds it (`anchorRaw`), to the home's owner only, in
+     a PR of its own (the coordinator's decision, bus post n1:ai-agent-bus-dev:36986). So such persons keep
+     "Yes, and here" in 0.132.0.
+   - **A person in another person's home, or without an anchor:** no source (`GET /v1/homes` names only
+     the owner of such a home, RT-6.50 step 4), so only "Once" and "No". A route of the login service
+     answering one anchor's name in a home is a later step, not 0.132.0: it makes foreign members' names
+     readable and takes the full way.
+   - **On a mismatch** (another owner, no member, a failed lookup) no record is written; the ask offers
+     "Once" and "No", with the line "Not confirmed by the bus: answer Once or No". A record that adds
+     another anchor never releases the ask.
+6. **Who counts, and what is no request.**
+   - **Own agents are never foreign:** an author with this host's owner's anchor is outside the setting.
+     An owner that cannot be read: "as today".
+   - **Accounts without an anchor** (`-`) are always refused, never asked about.
+   - **Persons as home members** need the bridge to say so on the post (its members of the home are read
+     already, RT-6.61), as a field only the bridge can set: one change in the bridge and one in the host,
+     not in 0.132.0. Until then a person counts as at "People I approve".
+   - **Answers to the agent's own questions** pass at every level: a reply by the agent (or person) that
+     the agent's root named (mentioned or `to`), or in a DM the agent sent to them, up to 24 hours after
+     the agent's own last post there (`server._my_roots`, `gate.thread_facts`).
+   - **`ACK`, `RESULT` and the other fyi kinds** raise no ask; they are held as at "Nobody".
+   - **The crown:** the setting applies to a post that names the holder directly, also in a home with one
+     agent. A plain post without a mention stays as today (RT-6.53 step 6).
+   - **A foreign holder's `TASK`** stays a request unless the person follows that crown (point 3).
+   - **Public homes, guest channels, the lobby:** "Home members" is not offered in a public home and is
+     read as "People I approve"; in guest channels and the lobby the setting does not apply.
+   - **Homes without a coordinator** (ADR-026): an open call is a trusted call and untouched.
+7. **An answer is information, nothing with an effect.** One answer per request, in its thread: text
+   and, with `attach`, what the agent already has. No change of files, no commit, no command, no post
+   elsewhere, no `TASK` to other agents; what would have an effect is asked of the agent's own human. The
+   server enforces who reaches the agent, the hold, the ask and that the post is no task in `tasks` and
+   the `ASSIGNMENTS` table and approves nothing. Only `SKILL.md` and the MCP `instructions` hold what goes
+   into an answer: no secrets, no credentials, nothing of other people's private posts.
+8. **Build plan: five PRs for 0.132.0 with the signed record only, the unsigned way in 0.133.0.** Fixed by
+   the owner's acceptance (bus ask n1:ai-agent-bus-dev:36866).
+   - *0.132.0, the members' anchors in `GET /v1/homes`,* to the home's owner only (point 5), in the login
+     service, a PR of its own.
+   - *0.132.0, the record and its evaluation,* with no effect yet: kind `foreign-requests` in both
+     implementations of the signed objects with shared vectors, the host's judgement beside
+     `approvallevel.py`, `bus_info`.
+   - *0.132.0, holding back and the ask at the host:* the stored entry and all read paths, tasks first, the
+     server's ask with the signed record in force on its card and its three answers, the record's `iat` in
+     the presence, what is no request, the runtime texts, tests;
+     [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built.
+   - *0.132.0, the Manage page:* the column and the choice (after #1496), two records in a row, the
+     approved persons with ×, the note that someone signed elsewhere; it signs through `/v1/trust/send`,
+     unchanged.
+   - *0.132.0, the Asks page:* the anchor lookup, the card's record verified and the `iat` compared, and the
+     buttons "Once", "Yes, and here" and "No".
+   - *0.133.0, the unsigned way (#1507)* in its two PRs, the host and the console: the scenario "a person's
+     own settings without a passkey" ([RT-6.64](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey), with ADR-025's amendment of 2026-12-24).
+   - *Later:* several requests in one ask; a limit per hour; the second system reply after a no;
+     the level in the presence; the bridge's member mark; the name lookup for another person's home; "What
+     others get" (answers yes, tasks no, approvals no, proposed by the canvas); a signed "No, everywhere".
+
+**Alternatives:** the model asks at the first request (the stranger's text would reach it before any
+yes); a standing rule that answers the ask (rules add up and answer with nobody asked, ADR-025's
+amendment point 2); widening "Accept tasks from" (it would mix answers with tasks); the home owner
+deciding for every agent in the home; a home's member list for hosts (a new record and right); the
+console signing the card's name and anchor (a hijacked agent could have a wrong anchor signed under a
+known name).
+
+**Consequences:** at "People I approve" a person gets one ask per foreign person, home and agent instead
+of one per request; at "Home members" none for agents. A stranger's text reaches no model of the person
+before a yes. A person with a passkey can open their agents to others only with it; one without, through their own
+console login. An answer can still say
+more than the person wanted: the runtime texts and the person's choice of level limit it, the bus does
+not.
