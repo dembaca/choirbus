@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import { TrustRefused, type Ask, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { foreignRequestsEnvelope } from "../trust/build"
-import { noteSigned, preview, requester, withPerson } from "../trust/foreign"
+import { noteSigned, preview, requester } from "../trust/foreign"
 import { b64u, parse, unb64u, loads, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
 import { Asks } from "./Asks"
@@ -69,10 +69,6 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     const plan = await prepare(info(), "alex", data(), NOW)
     expect(typeof plan).toBe("object")
     if (typeof plan !== "object") return
-    expect(plan.homes).toEqual([
-      { home: "data-lab", level: "approved", people: ["erin.x"] },
-      { home: "web-shop", level: "approved", people: ["mira"] },
-    ])
     expect(plan.lines.map((l) => [l.home, l.people.map((p) => p.name)])).toEqual(
       [["web-shop", ["mira"]], ["data-lab", ["erin"]]])
     expect(plan.lines[0].people[0].added).toBe(true)
@@ -94,11 +90,9 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     noteSigned("alex", NOW + 5)
     expect(await why(info())).toBe(WHY.newer)
   })
-  it("gives a home without an entry the default's level and never a person twice", () => {
-    const old = { default: "members", homes: [{ home: "a", level: "approved", people: ["mira"] }] }
-    expect(withPerson(old, "b", "mira")[1]).toEqual({ home: "b", level: "members", people: ["mira"] })
-    expect(withPerson(old, "a", "mira")[0].people).toEqual(["mira"])
-    expect(preview(old.homes, "a", { anchor: "mira", name: "Mira" }, null)[0].people[0].name).toBe("Mira")
+  it("shows a person without a name here by their anchor", () => {
+    const homes = [{ home: "a", level: "approved", people: ["zoe", "mira"] }]
+    expect(preview(homes, "a", { anchor: "mira", name: "Mira" }, null)[0].people.map((p) => p.name)).toEqual(["zoe", "Mira"])
   })
 })
 
@@ -132,13 +126,13 @@ describe("RT-6.63 the gesture", () => {
 
   it("asks for none on an old login or after a newer record of this browser", async () => {
     const p = await plan()
-    expect(signRecord(p, me({ loginFreshUntil: NOW * 1000, freshLogin: "/login?fresh=1" }), NOW, NOW * 1000))
+    expect(signRecord(p, me({ loginFreshUntil: NOW * 1000, freshLogin: "/login?fresh=1" }), NOW * 1000))
       .toMatchObject({ login: "/login?fresh=1" })
     noteSigned("alex", NOW + 5)
-    expect(signRecord(p, me(), NOW, NOW * 1000)).toEqual({ text: WHY.newer })
+    expect(signRecord(p, me(), NOW * 1000)).toEqual({ text: WHY.newer })
   })
   it("signs a record with a higher number than the card's, whatever this clock says, for 30 days", async () => {
-    const got = signRecord(await plan(), me(), NOW, (NOW - 100) * 1000)
+    const got = signRecord(await plan(), me(), (NOW - 100) * 1000)
     if ("text" in got) throw new Error(got.text)
     const env = loads(unb64u(b64u(await got.raw as Bytes))) as { object: string }
     expect(parse(unb64u(env.object))[1]).toMatchObject({ iat: NOW + 1, until: NOW + 1 + 30 * 86400, default: "approved" })

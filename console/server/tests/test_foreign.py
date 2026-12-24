@@ -7,7 +7,7 @@ import json
 from dataclasses import replace
 from typing import Any
 
-from choirbus import foreignrequests, signedobj
+from choirbus import foreignmark, signedobj
 from choirbus.natsbus import OpenAsk, PresenceCard, encode_ask_record, encode_presence
 
 from console_server import answers, foreign
@@ -21,13 +21,13 @@ MARKED = f"presence.attest.{B}.v1"
 
 
 def marked(source: str = "agent", who: str = B, iat: int = 7, **over: Any) -> OpenAsk:
-    line = foreignrequests.mark_line(foreignrequests.Mark(
+    line = foreignmark.mark_line(foreignmark.Mark(
         source, who, "dev", "n1:dev:2100", iat, RECORD if iat else b""))
     fields: dict[str, Any] = dict(
         mm=ASK, kind="question", human="dion", title="A request from bot", asked=int(NOW) - 30,
         context=f"Someone of another circle asks one of your agents.\n\n{line}", decision="Let it answer?",
-        where="~dev", answers=foreignrequests.ANSWERS, cls="approach", object="n1:dev:2100",
-        scope=foreignrequests.MARK_SCOPE)
+        where="~dev", answers=foreignmark.ANSWERS, cls="approach", object="n1:dev:2100",
+        scope=foreignmark.MARK_SCOPE)
     fields.update(over)
     return OpenAsk(**fields)
 

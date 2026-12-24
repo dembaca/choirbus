@@ -3,11 +3,9 @@
 // and the next record, which adds that one person and keeps every other entry.
 import type { ForeignInfo, HomesAnswer, KeysView } from "../api/types"
 import {
-  b64u, checkObject, loads, normalAnchor, parse, unb64u, verifyAssertion, KEY_ADDED_LIFE, V, type ForeignRequests,
+  loads, normalAnchor, parse, unb64u, verifyAssertion, type ForeignRequests,
 } from "./signedobj"
 
-/** How long the page signs for: 30 days from now, as "Renew" does. */
-export const FOREIGN_TERM = 30 * 24 * 3600
 const AHEAD_SEC = 300
 
 export interface Requester { anchor: string; name: string }
@@ -58,26 +56,6 @@ export async function heldRecord(f: ForeignInfo, me: string, keys: KeysView, now
       && obj.iat <= now + AHEAD_SEC
     return fits ? obj : null
   } catch { return null }
-}
-
-/** `old`'s homes with `anchor` approved in `home`; a home without an entry gets one with the default's level. */
-export function withPerson(old: ForeignRequests, home: string, anchor: string): ForeignRequests["homes"] {
-  const homes = old.homes.map((e) => ({ ...e, people: [...e.people] }))
-  let entry = homes.find((e) => e.home === home)
-  if (entry === undefined) homes.push(entry = { home, level: old.default, people: [] })
-  if (!entry.people.some((p) => normalAnchor(p) === anchor)) entry.people.push(anchor)
-  return homes
-}
-
-/** Whether a record of these homes keeps the schema's bounds (16 homes, 32 persons, 5 KiB). */
-export function fitsRecord(def: string, homes: ForeignRequests["homes"], signer: string, signerKey: string): boolean {
-  try {
-    checkObject({
-      v: V, kind: "foreign-requests", signer, signer_key: signerKey, default: def, homes, iat: 1,
-      until: 1 + FOREIGN_TERM, exp: 1 + KEY_ADDED_LIFE, nonce: b64u(new Uint8Array(16)),
-    })
-    return true
-  } catch { return false }
 }
 
 export interface PreviewLine { home: string; here: boolean; people: { name: string; added: boolean }[] }

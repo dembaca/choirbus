@@ -101,7 +101,7 @@
    "anchor": "bob.smith"
   },
   {
-   "why": "a subject's token writes ~ for the dot",
+   "why": "a subject's token and member_anchors write ~ for the dot",
    "given": "bob~smith",
    "anchor": "bob.smith"
   },
@@ -152,7 +152,8 @@
    "anchor": "bob~smith",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "request-ok"
@@ -167,7 +168,8 @@
    "anchor": "bob.smith",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "request-ok"
@@ -182,7 +184,8 @@
    "anchor": "bob.smith",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "request-ok"
@@ -197,7 +200,8 @@
    "anchor": "bob~smyth",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "hold-ask"
@@ -210,7 +214,8 @@
    "anchor": "-",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "refuse"
@@ -223,7 +228,8 @@
    "anchor": "dembaca",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "outside"
@@ -236,7 +242,8 @@
    "anchor": "bob~smith",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "as-today"
@@ -251,7 +258,8 @@
    "anchor": "bob~smith",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "hold"
@@ -264,7 +272,8 @@
    "anchor": "carl",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "hold"
@@ -277,7 +286,8 @@
    "anchor": "",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "as-today"
@@ -290,7 +300,8 @@
    "anchor": "carl",
    "member": false,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "",
    "verdict": "as-today"
@@ -303,10 +314,73 @@
    "anchor": "carl",
    "member": false,
    "fyi": false,
-   "refused": true,
+   "refused_iat": 1800000500,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "hold"
+  },
+  {
+   "why": "a No holds back while the record in force is the one in force at the No",
+   "level": "approved",
+   "people": [
+    "carl"
+   ],
+   "from": "person",
+   "anchor": "carl",
+   "member": false,
+   "fyi": false,
+   "refused_iat": 1800000500,
+   "iat": 1800000500,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "hold"
+  },
+  {
+   "why": "a record with a higher number than at the No that names the person wins",
+   "level": "approved",
+   "people": [
+    "carl"
+   ],
+   "from": "person",
+   "anchor": "carl",
+   "member": false,
+   "fyi": false,
+   "refused_iat": 1800000500,
+   "iat": 1800000501,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "request-ok"
+  },
+  {
+   "why": "an fyi kind of an approved person wakes the agent, as its own circle's",
+   "level": "approved",
+   "people": [
+    "bob.smith"
+   ],
+   "from": "person",
+   "anchor": "bob~smith",
+   "member": false,
+   "fyi": true,
+   "refused_iat": 0,
+   "iat": 0,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "request-ok"
+  },
+  {
+   "why": "an fyi kind of an agent of the home at Home members wakes the agent",
+   "level": "members",
+   "people": [],
+   "from": "agent",
+   "anchor": "carl",
+   "member": true,
+   "fyi": true,
+   "refused_iat": 0,
+   "iat": 0,
+   "public": false,
+   "owner": "dembaca",
+   "verdict": "request-ok"
   },
   {
    "why": "an fyi kind raises no ask",
@@ -316,7 +390,8 @@
    "anchor": "carl",
    "member": false,
    "fyi": true,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "hold"
@@ -329,7 +404,8 @@
    "anchor": "carl",
    "member": true,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "request-ok"
@@ -342,7 +418,8 @@
    "anchor": "carl",
    "member": true,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": true,
    "owner": "dembaca",
    "verdict": "hold-ask"
@@ -355,10 +432,659 @@
    "anchor": "carl",
    "member": true,
    "fyi": false,
-   "refused": false,
+   "refused_iat": 0,
+   "iat": 0,
    "public": false,
    "owner": "dembaca",
    "verdict": "hold-ask"
+  }
+ ],
+ "approve_here": [
+  {
+   "why": "a person added to a home with an entry of its own, every other entry kept",
+   "record": {
+    "default": "approved",
+    "exp": 1800000600,
+    "homes": [
+     {
+      "home": "projekt-x",
+      "level": "approved",
+      "people": [
+       "alice",
+       "bob.smith"
+      ]
+     },
+     {
+      "home": "projekt-y",
+      "level": "members",
+      "people": []
+     },
+     {
+      "home": "projekt-z",
+      "level": "nobody",
+      "people": []
+     }
+    ],
+    "iat": 1800000000,
+    "kind": "foreign-requests",
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "signer": "hu:ann",
+    "signer_key": "Y3JlZC1FZERTQQ",
+    "until": 1802592000,
+    "v": 1
+   },
+   "home": "projekt-y",
+   "person": "carl",
+   "now": 1800000100,
+   "default": "approved",
+   "homes": [
+    {
+     "home": "projekt-x",
+     "level": "approved",
+     "people": [
+      "alice",
+      "bob.smith"
+     ]
+    },
+    {
+     "home": "projekt-y",
+     "level": "members",
+     "people": [
+      "carl"
+     ]
+    },
+    {
+     "home": "projekt-z",
+     "level": "nobody",
+     "people": []
+    }
+   ],
+   "until": 1802592100,
+   "iat": 1800000100
+  },
+  {
+   "why": "a home without an entry gets one with the default's level",
+   "record": {
+    "default": "approved",
+    "exp": 1800000600,
+    "homes": [
+     {
+      "home": "projekt-x",
+      "level": "approved",
+      "people": [
+       "alice",
+       "bob.smith"
+      ]
+     },
+     {
+      "home": "projekt-y",
+      "level": "members",
+      "people": []
+     },
+     {
+      "home": "projekt-z",
+      "level": "nobody",
+      "people": []
+     }
+    ],
+    "iat": 1800000000,
+    "kind": "foreign-requests",
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "signer": "hu:ann",
+    "signer_key": "Y3JlZC1FZERTQQ",
+    "until": 1802592000,
+    "v": 1
+   },
+   "home": "projekt-w",
+   "person": "carl",
+   "now": 1800000100,
+   "default": "approved",
+   "homes": [
+    {
+     "home": "projekt-x",
+     "level": "approved",
+     "people": [
+      "alice",
+      "bob.smith"
+     ]
+    },
+    {
+     "home": "projekt-y",
+     "level": "members",
+     "people": []
+    },
+    {
+     "home": "projekt-z",
+     "level": "nobody",
+     "people": []
+    },
+    {
+     "home": "projekt-w",
+     "level": "approved",
+     "people": [
+      "carl"
+     ]
+    }
+   ],
+   "until": 1802592100,
+   "iat": 1800000100
+  },
+  {
+   "why": "a person given with ~ is stored with dots",
+   "record": {
+    "default": "approved",
+    "exp": 1800000600,
+    "homes": [
+     {
+      "home": "projekt-x",
+      "level": "approved",
+      "people": [
+       "alice",
+       "bob.smith"
+      ]
+     },
+     {
+      "home": "projekt-y",
+      "level": "members",
+      "people": []
+     },
+     {
+      "home": "projekt-z",
+      "level": "nobody",
+      "people": []
+     }
+    ],
+    "iat": 1800000000,
+    "kind": "foreign-requests",
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "signer": "hu:ann",
+    "signer_key": "Y3JlZC1FZERTQQ",
+    "until": 1802592000,
+    "v": 1
+   },
+   "home": "projekt-w",
+   "person": "carl~jones",
+   "now": 1800000100,
+   "default": "approved",
+   "homes": [
+    {
+     "home": "projekt-x",
+     "level": "approved",
+     "people": [
+      "alice",
+      "bob.smith"
+     ]
+    },
+    {
+     "home": "projekt-y",
+     "level": "members",
+     "people": []
+    },
+    {
+     "home": "projekt-z",
+     "level": "nobody",
+     "people": []
+    },
+    {
+     "home": "projekt-w",
+     "level": "approved",
+     "people": [
+      "carl.jones"
+     ]
+    }
+   ],
+   "until": 1802592100,
+   "iat": 1800000100
+  },
+  {
+   "why": "a person already approved is not added twice",
+   "record": {
+    "default": "approved",
+    "exp": 1800000600,
+    "homes": [
+     {
+      "home": "projekt-x",
+      "level": "approved",
+      "people": [
+       "alice",
+       "bob.smith"
+      ]
+     },
+     {
+      "home": "projekt-y",
+      "level": "members",
+      "people": []
+     },
+     {
+      "home": "projekt-z",
+      "level": "nobody",
+      "people": []
+     }
+    ],
+    "iat": 1800000000,
+    "kind": "foreign-requests",
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "signer": "hu:ann",
+    "signer_key": "Y3JlZC1FZERTQQ",
+    "until": 1802592000,
+    "v": 1
+   },
+   "home": "projekt-x",
+   "person": "bob~smith",
+   "now": 1800000100,
+   "default": "approved",
+   "homes": [
+    {
+     "home": "projekt-x",
+     "level": "approved",
+     "people": [
+      "alice",
+      "bob.smith"
+     ]
+    },
+    {
+     "home": "projekt-y",
+     "level": "members",
+     "people": []
+    },
+    {
+     "home": "projekt-z",
+     "level": "nobody",
+     "people": []
+    }
+   ],
+   "until": 1802592100,
+   "iat": 1800000100
+  },
+  {
+   "why": "a browser clock behind the record's number signs the next number",
+   "record": {
+    "default": "approved",
+    "exp": 1800000600,
+    "homes": [
+     {
+      "home": "projekt-x",
+      "level": "approved",
+      "people": [
+       "alice",
+       "bob.smith"
+      ]
+     },
+     {
+      "home": "projekt-y",
+      "level": "members",
+      "people": []
+     },
+     {
+      "home": "projekt-z",
+      "level": "nobody",
+      "people": []
+     }
+    ],
+    "iat": 1800000000,
+    "kind": "foreign-requests",
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "signer": "hu:ann",
+    "signer_key": "Y3JlZC1FZERTQQ",
+    "until": 1802592000,
+    "v": 1
+   },
+   "home": "projekt-y",
+   "person": "carl",
+   "now": 1799000000,
+   "default": "approved",
+   "homes": [
+    {
+     "home": "projekt-x",
+     "level": "approved",
+     "people": [
+      "alice",
+      "bob.smith"
+     ]
+    },
+    {
+     "home": "projekt-y",
+     "level": "members",
+     "people": [
+      "carl"
+     ]
+    },
+    {
+     "home": "projekt-z",
+     "level": "nobody",
+     "people": []
+    }
+   ],
+   "until": 1802592001,
+   "iat": 1800000001
+  }
+ ],
+ "approve_here_refused": [
+  {
+   "why": "a seventeenth home",
+   "record": {
+    "default": "approved",
+    "exp": 1800000600,
+    "homes": [
+     {
+      "home": "h0",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h1",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h2",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h3",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h4",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h5",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h6",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h7",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h8",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h9",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h10",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h11",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h12",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h13",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h14",
+      "level": "nobody",
+      "people": []
+     },
+     {
+      "home": "h15",
+      "level": "nobody",
+      "people": []
+     }
+    ],
+    "iat": 1800000000,
+    "kind": "foreign-requests",
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "signer": "hu:ann",
+    "signer_key": "Y3JlZC1FZERTQQ",
+    "until": 1802592000,
+    "v": 1
+   },
+   "home": "projekt-w",
+   "person": "carl",
+   "now": 1800000100
+  },
+  {
+   "why": "a thirty-third person",
+   "record": {
+    "default": "approved",
+    "exp": 1800000600,
+    "homes": [
+     {
+      "home": "h0",
+      "level": "approved",
+      "people": [
+       "p0",
+       "p1",
+       "p2",
+       "p3",
+       "p4",
+       "p5",
+       "p6",
+       "p7",
+       "p8",
+       "p9",
+       "p10",
+       "p11",
+       "p12",
+       "p13",
+       "p14",
+       "p15",
+       "p16",
+       "p17",
+       "p18",
+       "p19",
+       "p20",
+       "p21",
+       "p22",
+       "p23",
+       "p24",
+       "p25",
+       "p26",
+       "p27",
+       "p28",
+       "p29",
+       "p30",
+       "p31"
+      ]
+     }
+    ],
+    "iat": 1800000000,
+    "kind": "foreign-requests",
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "signer": "hu:ann",
+    "signer_key": "Y3JlZC1FZERTQQ",
+    "until": 1802592000,
+    "v": 1
+   },
+   "home": "h0",
+   "person": "carl",
+   "now": 1800000100
+  },
+  {
+   "why": "no anchor",
+   "record": {
+    "default": "approved",
+    "exp": 1800000600,
+    "homes": [
+     {
+      "home": "projekt-x",
+      "level": "approved",
+      "people": [
+       "alice",
+       "bob.smith"
+      ]
+     },
+     {
+      "home": "projekt-y",
+      "level": "members",
+      "people": []
+     },
+     {
+      "home": "projekt-z",
+      "level": "nobody",
+      "people": []
+     }
+    ],
+    "iat": 1800000000,
+    "kind": "foreign-requests",
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "signer": "hu:ann",
+    "signer_key": "Y3JlZC1FZERTQQ",
+    "until": 1802592000,
+    "v": 1
+   },
+   "home": "projekt-x",
+   "person": "-",
+   "now": 1800000100
+  }
+ ],
+ "yes_here_offered": [
+  {
+   "why": "a card without a record (iat 0): Once and No only",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "known_iat": 0,
+   "offered": false
+  },
+  {
+   "why": "a card with the record in force",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "known_iat": 1800000000,
+   "offered": true
+  },
+  {
+   "why": "nothing known yet beside the card",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "known_iat": 0,
+   "offered": true
+  },
+  {
+   "why": "an agent or the browser knows a higher number: Once and No only",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "known_iat": 1800000001,
+   "offered": false
+  }
+ ],
+ "answered": [
+  {
+   "why": "No",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "index": 2,
+   "in_force_iat": 1800000005,
+   "in_force_home": "projekt-x",
+   "people": [
+    "bob.smith"
+   ],
+   "requester": "bob.smith",
+   "does": "no"
+  },
+  {
+   "why": "Once",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "index": 1,
+   "in_force_iat": 1800000000,
+   "in_force_home": "projekt-x",
+   "people": [],
+   "requester": "bob.smith",
+   "does": "once"
+  },
+  {
+   "why": "Yes, and here with a newer record that names the person",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "index": 0,
+   "in_force_iat": 1800000005,
+   "in_force_home": "projekt-x",
+   "people": [
+    "bob.smith"
+   ],
+   "requester": "bob.smith",
+   "does": "yes_here"
+  },
+  {
+   "why": "Yes, and here with a newer record that names the person's agent's owner in the ~ spelling",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "index": 0,
+   "in_force_iat": 1800000005,
+   "in_force_home": "projekt-x",
+   "people": [
+    "bob.smith"
+   ],
+   "requester": "bob~smith",
+   "does": "yes_here"
+  },
+  {
+   "why": "Yes, and here without a newer record (an older console, Mattermost) counts as Once",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "index": 0,
+   "in_force_iat": 1800000000,
+   "in_force_home": "projekt-x",
+   "people": [
+    "bob.smith"
+   ],
+   "requester": "bob.smith",
+   "does": "once"
+  },
+  {
+   "why": "newer is by number: a record of the card's own number is not newer",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "index": 0,
+   "in_force_iat": 1800000000,
+   "in_force_home": "projekt-x",
+   "people": [
+    "bob.smith",
+    "carl"
+   ],
+   "requester": "carl",
+   "does": "once"
+  },
+  {
+   "why": "a newer record without the person releases nothing",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "index": 0,
+   "in_force_iat": 1800000005,
+   "in_force_home": "projekt-x",
+   "people": [
+    "alice"
+   ],
+   "requester": "bob.smith",
+   "does": ""
+  },
+  {
+   "why": "a newer record for another home counts as Once",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "index": 0,
+   "in_force_iat": 1800000005,
+   "in_force_home": "projekt-y",
+   "people": [
+    "bob.smith"
+   ],
+   "requester": "bob.smith",
+   "does": "once"
+  },
+  {
+   "why": "no fourth answer",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "index": 3,
+   "in_force_iat": 1800000005,
+   "in_force_home": "projekt-x",
+   "people": [],
+   "requester": "bob.smith",
+   "does": ""
   }
  ]
 }

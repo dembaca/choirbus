@@ -6,9 +6,9 @@ import { TrustRefused, type Ask, type ConsoleApi, type ForeignInfo, type HomesAn
 import { loginHref } from "../api/http"
 import { foreignRequestsEnvelope } from "../trust/build"
 import {
-  fitsRecord, FOREIGN_TERM, heldRecord, noteSigned, preview, requester, signedNumber, withPerson,
-  type PreviewLine, type Requester,
+  heldRecord, noteSigned, preview, requester, signedNumber, type HeldRecord, type PreviewLine, type Requester,
 } from "../trust/foreign"
+import { approveHere, RENEW_SEC, yesHereOffered } from "../trust/foreignRequests"
 import { approvalHomes } from "./approvalsSign"
 import { Markdown } from "./markdown"
 import { followSignerOf } from "./TrustFollow"
@@ -52,8 +52,7 @@ export const WHY = {
 } as const
 
 export interface Plan {
-  default: string; homes: { home: string; level: string; people: string[] }[]
-  signerKey: string; rp: string; lines: PreviewLine[]
+  old: HeldRecord; home: string; person: string; signerKey: string; rp: string; lines: PreviewLine[]
 }
 
 /** The passkey to sign with and the key list it stands on, null where either is missing. */
@@ -72,10 +71,13 @@ export async function prepare(f: ForeignInfo, me: string, data: ForeignData, now
   if (signer === null) return WHY.passkey
   const old = await heldRecord(f, me, signer.keys, now)
   if (old === null) return WHY.record
-  if (Math.max(f.known, signedNumber(me)) > f.iat) return WHY.newer
-  const homes = withPerson(old, f.home, who.anchor)
-  if (!fitsRecord(old.default, homes, me, signer.key)) return WHY.full
-  return { default: old.default, homes, signerKey: signer.key, rp: signer.rp, lines: preview(homes, f.home, who, data.homes) }
+  if (!yesHereOffered(f.iat, true, Math.max(f.known, signedNumber(me)))) return WHY.newer
+  const next = approveHere(old, f.home, who.anchor, now)
+  if (next === null) return WHY.full
+  return {
+    old, home: f.home, person: who.anchor, signerKey: signer.key, rp: signer.rp,
+    lines: preview(next.homes, f.home, who, data.homes),
+  }
 }
 
 function usePlan(f: ForeignInfo, me: string, data: ForeignData | null): Plan | string | null {
@@ -128,17 +130,18 @@ export interface ForeignBoxProps {
 }
 
 /** Asks for the passkey over the next record, or says why not. Nothing is awaited before the envelope: the
- * browser allows the gesture only right after a click. \`cardIat\`: the number of the record it builds on. */
-export function signRecord(plan: Plan, me: Operator, cardIat: number, nowMs: number): Note | { raw: Promise<Uint8Array>; iat: number } {
+ * browser allows the gesture only right after a click.. */
+export function signRecord(plan: Plan, me: Operator, nowMs: number): Note | { raw: Promise<Uint8Array>; iat: number } {
   const anchor = me.anchor ?? ""
   if (me.loginFreshUntil !== undefined && nowMs >= me.loginFreshUntil) {
     return { text: STALE.text, login: me.freshLogin ?? null }
   }
-  if (signedNumber(anchor) > cardIat) return { text: WHY.newer }
-  const iat = Math.max(Math.floor(nowMs / 1000), cardIat + 1)
-  return { iat, raw: foreignRequestsEnvelope({
-    signer: anchor, signerKey: plan.signerKey, rp: plan.rp, default: plan.default, homes: plan.homes, now: iat,
-    until: iat + FOREIGN_TERM,
+  if (signedNumber(anchor) > plan.old.iat) return { text: WHY.newer }
+  const next = approveHere(plan.old, plan.home, plan.person, Math.floor(nowMs / 1000))
+  if (next === null) return { text: WHY.full }
+  return { iat: next.iat, raw: foreignRequestsEnvelope({
+    signer: anchor, signerKey: plan.signerKey, rp: plan.rp, default: next.default, homes: next.homes,
+    now: next.iat, until: next.until,
   }) }
 }
 
@@ -177,7 +180,7 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   const sign = (plan: Plan): void => {
     const kept = signed.current
     if (kept && signedNumber(anchor) <= kept.iat) { run(() => deliver(kept)); return }
-    const got = signRecord(plan, me, ask.foreign.iat, Date.now())
+    const got = signRecord(plan, me, Date.now())
     if ("text" in got) { setNote(got); return }
     run(async () => {
       signed.current = { raw: await got.raw, iat: got.iat, delivered: false }
@@ -192,7 +195,7 @@ const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en
 function Preview({ lines }: { lines: PreviewLine[] }) {
   return (
     <div className="asks__approved small">
-      <span className="muted">Approved after “Yes, and here”, until {day(Date.now() / 1000 + FOREIGN_TERM)}:</span>
+      <span className="muted">Approved after “Yes, and here”, until {day(Date.now() / 1000 + RENEW_SEC)}:</span>
       {lines.map((l) => (
         <span key={l.home}>~{l.home}: {l.people.map((p, i) => (
           <span key={i}>{i > 0 && ", "}{p.added ? <strong>+{p.name}</strong> : p.name}</span>

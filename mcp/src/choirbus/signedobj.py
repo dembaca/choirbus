@@ -14,10 +14,10 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
   kinds for inviting other persons (`invitation`, `acceptance`, `renewal`, `removal`,
   `withdrawal`) left with 0.123.0: an object of one of them is of an unknown kind and refused.
   Beside them the person's own settings: `follow` (ADR-030, RT-6.54), `chat-approvals`, which
-  approvals need a signature (ADR-025's amendment of 2026-12-23, #1379), and `foreign-requests`, whose
-  requests the person's agents answer without an ask (ADR-045, #1495). The host checks and remembers
-  `chat-approvals` (`approvallevel.py`), and an unsigned approval of an ask counts by it (`waiver.py`);
-  `foreign-requests` is judged by `foreignrequests.py`;
+  approvals need a signature (ADR-025's amendment of 2026-12-23, #1379), checked and remembered by
+  `approvallevel.py`, by which an unsigned approval of an ask counts (`waiver.py`), and
+  `foreign-requests`, whose requests the person's agents answer without an ask (ADR-045, #1495),
+  judged by `foreignrecord.py`;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
   EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
   the host's own clock.
@@ -329,7 +329,7 @@ _LEVEL_RE = re.compile(r"[a-z]{1,16}")
 
 
 # Whose requests a person's agents answer without an ask (ADR-045 points 1 and 2; #1495): nobody's, the
-# persons the person approved, the home's members. Without a record, "as today" (foreignrequests.AS_TODAY).
+# persons the person approved, the home's members. Without a record, "as today" (foreignrecord.AS_TODAY).
 FOREIGN_LEVELS = ("nobody", "approved", "members")
 FOREIGN_HOMES_MAX = APPROVAL_HOMES_MAX  # homes with an entry of their own in one record
 FOREIGN_PEOPLE_MAX = 32  # approved persons in all homes of one record together
