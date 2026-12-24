@@ -236,6 +236,13 @@ def _definitions(message: str) -> tuple[dict[str, list[str]], Counter[str]]:
     return {label: list(urls) for label, urls in defs.items()}, lines
 
 
+def _counts(m: re.Match[str], marks: str, open_: bool, listed: bool, lines: Counter[str]) -> bool:
+    """A line that reads as a definition counts as one: Mattermost takes it for sure, or
+    it is the only such line of its label."""
+    sure = open_ and (listed or not marks.strip(" \t"))
+    return sure or lines[_norm(_QUOTE.sub("\n", m["ref"]))] < 2
+
+
 def _definition_lines(message: str, lines: Counter[str]) -> set[int]:
     """Where the `[` stands of each line that is a definition and no usage of its label:
     one Mattermost takes for sure (at the start of the text, after a blank line or after
@@ -245,7 +252,7 @@ def _definition_lines(message: str, lines: Counter[str]) -> set[int]:
         end = message.find("\n", pos)
         end = len(message) if end < 0 else end
         m = _STRICT.match(message, pos)
-        if m and (open_ and (listed or not message[pos:m.start("at")].strip(" \t")) or lines[_norm(_QUOTE.sub("\n", m["ref"]))] < 2):
+        if m and _counts(m, message[pos:m.start("at")], open_, listed, lines):
             at.add(m.start("at"))
             pos, open_, listed = m.end() + 1, True, False
             continue
@@ -266,6 +273,8 @@ class _Hit(Protocol):
 # it reads a link.
 _WHITE = re.compile(r"(?:[^\S\n]|\n(?:[ \t]*+>)*+)*+")
 _BLANKS = " \t\n\v\f\r"  # what ends a destination for Mattermost
+# an escape (skipped), a parenthesis or a blank
+_PAREN = re.compile(r"\\[!-/:-@\[-`{-~]|[() \t\n\v\f\r]")
 _ASCII_WHITE = re.compile(r"(?:[ \t\v\f\r]|\n(?:[ \t]*+>)*+)*+")
 _QUOTED = {'"': re.compile(r'"[^"\n]*"'), "'": re.compile(r"'[^'\n]*'"),
            "(": re.compile(r"\([^()\n]*\)")}
@@ -294,6 +303,48 @@ class _Link:
         return self._group.get(key) if isinstance(key, str) else self.string[self._start:self._end]
 
 
+def _paired_parens(text: str) -> dict[int, int]:
+    """Each `(` with the `)` that pairs with it before a blank."""
+    match: dict[int, int] = {}
+    opened: list[int] = []
+    for m in _PAREN.finditer(text):
+        if m[0] == "(":
+            opened.append(m.start())
+        elif m[0] == ")" and opened:
+            match[opened.pop()] = m.start()
+        elif m[0] in _BLANKS:
+            opened.clear()
+    return match
+
+
+def _destination_ends(text: str) -> list[int]:
+    """For each position where a destination from there stops as Mattermost reads it:
+    at a blank or at a `)` whose `(` does not stand after that position."""
+    n = len(text)
+    match = _paired_parens(text)
+    ends, blank = [n] * (n + 2), n
+    for i in range(n - 1, -1, -1):
+        c = text[i]
+        if c in _BLANKS:
+            ends[i] = blank = i
+        elif c == ")":
+            ends[i] = i
+        elif c == "(":
+            ends[i] = ends[match[i] + 1] if i in match else blank
+        else:
+            ends[i] = ends[i + (2 if c == "\\" and text[i + 1:i + 2] in ESCAPABLE else 1)]
+    return ends
+
+
+def _closer_positions(text: str) -> dict[str, list[int]]:
+    """Where the unescaped `"`, `'` and `)` stand."""
+    found: dict[str, list[int]] = {c: [] for c in "\"')"}
+    for m in re.finditer(r"\\.|[\"')]", text):
+        if len(m[0]) == 1:
+            found[m[0]].append(m.start())
+    return found
+
+
 class _Links:
     """The inline links of a text, found without reading from every `[` to the
     end: where a label, a destination or an angle destination stops is looked
@@ -310,9 +361,8 @@ class _Links:
         self._label = [m.start() for m in found(r"\n|(?<!\\)\]", text)]
         self._open = [m.end() - 1 for m in found(r"\\.|\[", text) if m[0] == "["]
         self._blank = [m.start() for m in found(r"[\s)]", text)]
-        self._ends_at = self._ends()
-        marks = [m for m in found(r"\\.|[\"')]", text) if len(m[0]) == 1]
-        self._closers = {c: [m.start() for m in marks if m[0] == c] for c in "\"')"}
+        self._ends_at = _destination_ends(text)
+        self._closers = _closer_positions(text)
         self._blank_lines = [m.start() for m in found(r"\n[ \t\r]*+(?=\n)", text)]
         self._angle = [m.start() for m in found(r"[<>\n]", text)]
         self._seen: dict[int, tuple[int, int, int, str | None] | None] = {}
@@ -322,11 +372,14 @@ class _Links:
         self._escaped_ends()
         # the `]` that closes each `[` as Mattermost pairs them, and those of a link
         self.pairs = _pairs(text)
-        # an image inside a label leaves the label's own link standing
-        self._links = sorted(j for i, j in self.pairs.items()
-                             if text[i - 1:i] != "!" and self._after(j + 1))
+        self._links = self._link_ends()
         self._hit: _Link | None = None
         self._done = False
+
+    def _link_ends(self) -> list[int]:
+        """The `]` of each pair that makes a link; an image inside a label leaves the
+        label's own link standing."""
+        return sorted(j for i, j in self.pairs.items() if self.text[i - 1:i] != "!" and self._after(j + 1))
 
     def _escaped_ends(self) -> None:
         for m in re.finditer(r"(\\+)\]", self.text):
@@ -343,19 +396,24 @@ class _Links:
         return m.end() if m else k
 
     def _closing(self, p: int) -> tuple[int, str | None] | None:
-        """An optional title and the `)` after a destination: the link's end and its `"` title."""
+        """An optional title and the `)` after a destination: the link's end and its `"` title.
+        As Mattermost reads them, else as a pattern would."""
+        if titled := self._titled(p, _ASCII_WHITE, self._title_end) or self._titled(p, _WHITE, self._title):
+            return titled
+        k = _WHITE.match(self.text, p).end()  # type: ignore[union-attr]
+        return (k + 1, None) if self.text[k:k + 1] == ")" else None
+
+    def _titled(self, p: int, white: re.Pattern[str],
+                title_end: Callable[[int], int]) -> tuple[int, str | None] | None:
+        """A title and the `)` after it, `white` between them."""
         text = self.text
-        k = _ASCII_WHITE.match(text, p).end()  # type: ignore[union-attr]
-        if k > p and (t := self._title_end(k)) > k:
-            e = _ASCII_WHITE.match(text, t).end()  # type: ignore[union-attr]
-            if e < len(text) and text[e] == ")":
-                return e + 1, text[k + 1:t - 1] if text[k] == '"' else None
-        k = _WHITE.match(text, p).end()  # type: ignore[union-attr]
-        if k > p and (t := self._title(k)) > k:
-            e = _WHITE.match(text, t).end()  # type: ignore[union-attr]
-            if e < len(text) and text[e] == ")":
-                return e + 1, text[k + 1:t - 1] if text[k] == '"' else None
-        return (k + 1, None) if k < len(text) and text[k] == ")" else None
+        k = white.match(text, p).end()  # type: ignore[union-attr]
+        if k == p or (t := title_end(k)) <= k:
+            return None
+        e = white.match(text, t).end()  # type: ignore[union-attr]
+        if text[e:e + 1] != ")":
+            return None
+        return e + 1, text[k + 1:t - 1] if text[k] == '"' else None
 
     def _after(self, p: int) -> tuple[int, int, int, str | None] | None:
         """What follows a label's `]` at p: `(`, blanks, the destination, an
@@ -365,38 +423,6 @@ class _Links:
             return self._seen[p]
         self._seen[p] = found = self._read(p)
         return found
-
-    def _ends(self) -> list[int]:
-        """For each position where a destination from there stops as Mattermost reads it:
-        at a blank or at a `)` whose `(` does not stand after that position."""
-        text = self.text
-        n = len(text)
-        match: dict[int, int] = {}
-        opened: list[int] = []
-        i = 0
-        while i < n:
-            c = text[i]
-            if c == "\\" and text[i + 1:i + 2] in ESCAPABLE:
-                i += 1
-            elif c == "(":
-                opened.append(i)
-            elif c == ")" and opened:
-                match[opened.pop()] = i
-            elif c in _BLANKS:
-                opened.clear()
-            i += 1
-        ends, blank = [n] * (n + 2), n
-        for i in range(n - 1, -1, -1):
-            c = text[i]
-            if c in _BLANKS:
-                ends[i] = blank = i
-            elif c == ")":
-                ends[i] = i
-            elif c == "(":
-                ends[i] = ends[match[i] + 1] if i in match else blank
-            else:
-                ends[i] = ends[i + (2 if c == "\\" and text[i + 1:i + 2] in ESCAPABLE else 1)]
-        return ends
 
     def _title_end(self, k: int) -> int:
         """Where a title at k ends as Mattermost reads it (it may hold escaped closers
@@ -412,7 +438,8 @@ class _Links:
         end, the destination's end and the title. As Mattermost reads it first; else up to
         a blank or `)`, but not over a `[`, where a link may start."""
         k = self._ends_at[p]
-        if k > p and (rest := self._closing(k)):
+        rest = self._closing(k) if k > p else None
+        if rest:
             return rest[0], k, rest[1]
         k = self._next(self._blank, p)
         if k == p or self._next(self._open, p) < k or not (rest := self._closing(k)):
@@ -449,11 +476,15 @@ class _Links:
         stop = self._next(self._label, ls)
         if (k := bisect_left(self._ok_even, ls)) < len(self._ok_even) and self._ok_even[k] < stop:
             return self._ok_even[k]
-        if stop < len(self.text) and self.text[stop] == "]" and self._after(stop + 1):
+        if self._ends_link(stop):
             return stop
         if (k := bisect_left(self._ok_odd, stop) - 1) >= 0 and self._ok_odd[k] >= ls:
             return self._ok_odd[k]
         return -1
+
+    def _ends_link(self, p: int) -> bool:
+        """A `]` stands at p and a link's `(…)` after it."""
+        return self.text[p:p + 1] == "]" and self.inline_at(p + 1)
 
     def inline_at(self, p: int) -> bool:
         """An inline link's `(…)` stands at p."""
@@ -513,6 +544,15 @@ def _pairs(text: str) -> dict[int, int]:
     return pairs
 
 
+def _judged(message: str, one: Callable[[Any], str], link: _Link) -> tuple[str, int]:
+    """A link judged, and where to read on. Mattermost may read a link further in (a `[`
+    there), so one left as written is read on from inside."""
+    out = one(link)
+    if out == message[link.start():link.end()] and message.find("[", link.label_start, link.end()) >= 0:
+        return message[link.start():link.at + 1], link.at + 1
+    return out, link.end()
+
+
 def _token(message: str, one: Callable[[Any], str], link: _Link | None, found: re.Match[str] | None,
            code: tuple[int, int], pos: int) -> tuple[str, int]:
     """What stands from pos on up to the next token, that token judged, and where it ends."""
@@ -522,13 +562,8 @@ def _token(message: str, one: Callable[[Any], str], link: _Link | None, found: r
     bound = min(start, found.end() if loose else found.start()) if found else start
     if link and link.start() < bound:
         before = message[pos:link.start()]
-        before = _URL.sub(one, before) if loose else before
-        out = one(link)
-        # Mattermost may read a link further in (a `[` there), so
-        # one left as written is read on from inside
-        if out == message[link.start():link.end()] and message.find("[", link.label_start, link.end()) >= 0:
-            return before + message[link.start():link.at + 1], link.at + 1
-        return before + out, link.end()
+        piece, stop = _judged(message, one, link)
+        return (_URL.sub(one, before) if loose else before) + piece, stop
     if found and loose:
         stop = min(found.end(), start)
         return message[pos:found.start()] + _URL.sub(one, message[found.start():stop]), stop
@@ -544,6 +579,12 @@ _NESTED_READS = 8
 def _read_again(link: _Link | None, pos: int) -> int:
     """The length of a link just left to be read from inside, at pos, else 0."""
     return link.end() - link.at if link and pos == link.at + 1 else 0
+
+
+def _before_code(found: re.Match[str], start: int) -> bool:
+    """A token goes before the code from start on; so does an id alone in a code span,
+    which is linked."""
+    return found.start() < start or bool(found.start() == start and found["tid"])
 
 
 def _each(message: str, one: Callable[[Any], str]) -> str:
@@ -562,8 +603,7 @@ def _each(message: str, one: Callable[[Any], str]) -> str:
         while k < len(code) and code[k][0] < pos:
             k += 1
         span = code[k] if k < len(code) else (len(message), len(message))
-        # an id alone in a code span is linked, so `tid` goes before the code it is
-        found = rest if rest and (rest.start() < span[0] or rest.start() == span[0] and rest["tid"]) else None
+        found = rest if rest and _before_code(rest, span[0]) else None
         link = links.next(pos) if links else None
         piece, pos = _token(message, one, link, found, span, pos)
         out.append(piece)
@@ -583,12 +623,19 @@ def _brackets(text: str) -> list[int]:
     blank = False  # only blanks from here to the next line break
     for k in range(len(text) - 1, -1, -1):
         c = text[k]
-        if c == "\n" and blank:
-            shut[k] = -1
-        else:
-            shut[k] = shut[k + 2] if c == "\\" else k if c == "]" else -1 if c == "[" else shut[k + 1]
+        cut = c == "[" or (c == "\n" and blank)
+        shut[k] = -1 if cut else shut[k + 2] if c == "\\" else k if c == "]" else shut[k + 1]
         blank = c == "\n" or (blank and c in " \t\r")
     return shut
+
+
+def _outer_end(text: str, links: _Links, p: int) -> int:
+    """The end of a usage's text with brackets inside, at the `[` at p: only before a ref,
+    else the inner pair is the usage; -1 for none."""
+    close = links.pairs.get(p, -1)
+    if close < 0 or close - p > _LABEL_MAX:
+        return -1
+    return close if text[close + 1:close + 2] == "[" else -1
 
 
 def _usage(text: str, shut: list[int], links: _Links, defined: set[int], i: int) -> tuple[str, str, int] | None:
@@ -596,12 +643,9 @@ def _usage(text: str, shut: list[int], links: _Links, defined: set[int], i: int)
     `!`: its text, its ref and where it ends. A `[text]` before an inline link's
     destination, or one that is a definition for sure (`defined`), is none."""
     p = i + (text[i] == "!")
-    close = shut[p + 1]
+    close = shut[p + 1] if shut[p + 1] >= 0 else _outer_end(text, links, p)
     if close < 0:
-        # brackets inside the text: only before a ref, else the inner pair is the usage
-        close = links.pairs.get(p, -1)
-        if close < 0 or close - p > _LABEL_MAX or text[close + 1:close + 2] != "[":
-            return None
+        return None
     label, end = text[p + 1:close], close + 1
 
     if text[end:end + 1] == "[" and shut[end + 1] >= 0:

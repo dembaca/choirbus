@@ -101,10 +101,16 @@ func usageText(c *cursor, shut []int, i int) (string, int, bool) {
 		return text, end, true
 	}
 	k, found := c.pairs[p]
-	if !found || k-p > labelMax || k+1 >= len(r) || r[k+1] != '[' {
+	if !found || !beforeRef(r, p, k) {
 		return "", 0, false
 	}
 	return string(r[p+1 : k]), k + 1, true
+}
+
+// beforeRef: the text from the `[` at p to the `]` at k, brackets and all, is short enough
+// and stands before a ref.
+func beforeRef(r []rune, p, k int) bool {
+	return k-p <= labelMax && k+1 < len(r) && r[k+1] == '['
 }
 
 // replaced is what stands for an odd usage of size runes: written out, or past the growth
@@ -131,10 +137,15 @@ func reference(c *cursor, shut []int, defined bool, end int) (string, int, bool)
 	if ref, e, ok := bracket(r, shut, end); ok {
 		return ref, e, true
 	}
-	if defined && end < len(r) && r[end] == ':' || c.destination(end).ok {
+	if definitionAfter(r, defined, end) || c.destination(end).ok {
 		return "", 0, false
 	}
 	return "", end, true
+}
+
+// definitionAfter: the text that ends at end starts a line that is a definition.
+func definitionAfter(r []rune, defined bool, end int) bool {
+	return defined && end < len(r) && r[end] == ':'
 }
 
 // oddURL is the first of a label's URLs that is odd under text, "" for none.
@@ -284,11 +295,18 @@ func definitionAt(text string, pos int, open, listed bool, lines map[string]int)
 		return line, -1
 	}
 	label := text[pos+m[4] : pos+m[5]]
-	marked := strings.Trim(text[pos:pos+m[3]], " \t") != ""
-	if blankLineRE.MatchString(label) || (!open || marked && !listed) && lines[norm(quoteRE.ReplaceAllString(label, "\n"))] > 1 {
+	// sure: at a paragraph's start, a mark before it only where one may stand
+	sure := open && (listed || strings.Trim(text[pos:pos+m[3]], " \t") == "")
+	if blankLineRE.MatchString(label) || !counts(sure, label, lines) {
 		return line, -1
 	}
 	return pos + m[1], pos + m[3]
+}
+
+// counts: a line that reads as a definition counts as one: Mattermost takes it for sure,
+// or it is the only such line of its label.
+func counts(sure bool, label string, lines map[string]int) bool {
+	return sure || lines[norm(quoteRE.ReplaceAllString(label, "\n"))] < 2
 }
 
 // submatches are the texts of a match's groups, "" for one that did not take part.

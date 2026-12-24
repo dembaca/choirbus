@@ -141,8 +141,7 @@ func (c *cursor) bracketed() {
 	c.escapes()
 	c.pairs = pairs(c.r)
 	for i, j := range c.pairs {
-		// an image inside a label leaves the label's own link standing
-		if (i == 0 || c.r[i-1] != '!') && c.destination(j+1).ok {
+		if !image(c.r, i) && c.destination(j+1).ok {
 			c.links = append(c.links, j)
 		}
 	}
@@ -330,10 +329,14 @@ func pairs(r []rune) map[int]int {
 	return out
 }
 
+// image: the `[` at i is an image's; one inside a label leaves the label's own link
+// standing.
+func image(r []rune, i int) bool { return i > 0 && r[i-1] == '!' }
+
 // blankAfter: the line that starts at i is blank and ends with a newline.
 func blankAfter(r []rune, i int) bool {
 	for ; i < len(r); i++ {
-		if r[i] != ' ' && r[i] != '\t' && r[i] != '\r' {
+		if !strings.ContainsRune(" \t\r", r[i]) {
 			return r[i] == '\n'
 		}
 	}
@@ -562,12 +565,15 @@ func (c *cursor) readDest(p int) dest {
 	}
 	end, k, ok := c.plainDest(p)
 	from, to := p, k
-	if ok && k-p >= 2 && r[p] == '<' && r[k-1] == '>' {
+	if ok && angled(r[p:k]) {
 		// links.py's _dest drops the angle brackets only as a pair
 		from, to = p+1, k-1
 	}
 	return dest{end: end, from: from, to: to, ok: ok}
 }
+
+// angled: a destination written in angle brackets.
+func angled(d []rune) bool { return len(d) >= 2 && d[0] == '<' && d[len(d)-1] == '>' }
 
 // angleDest reads `<…>` at p (no angle bracket or line break inside) and what
 // closes the link after it.
@@ -658,13 +664,18 @@ func (c *cursor) labelEnd(ls int) int {
 	return end
 }
 
+// endsLink: a `]` stands at p and a link's `(…)` after it.
+func (c *cursor) endsLink(p int) bool {
+	return p < len(c.r) && c.r[p] == ']' && c.destination(p+1).ok
+}
+
 // patternEnd is the label end the regular expression's backtracking finds.
 func (c *cursor) patternEnd(ls int) int {
-	r, stop := c.r, c.next[ls]
+	stop := c.next[ls]
 	if k := sort.SearchInts(c.okEven, ls); k < len(c.okEven) && c.okEven[k] < stop {
 		return c.okEven[k]
 	}
-	if stop < len(r) && r[stop] == ']' && c.destination(stop+1).ok {
+	if c.endsLink(stop) {
 		return stop
 	}
 	if k := sort.SearchInts(c.okOdd, stop) - 1; k >= 0 && c.okOdd[k] >= ls {

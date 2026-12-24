@@ -611,8 +611,8 @@ func TestACutPostKeepsNoLiveMention(t *testing.T) {
 	for _, tail := range []string{"`@channel` and more", "``` @channel ```", "[x](https://a.example/ `@channel`"} {
 		for room := 1; room <= len(tail); room++ {
 			got := posted(strings.Repeat("a", MaxPost-room-1)+" "+tail, "")
-			if i := strings.Index(got, "@channel"); i >= 0 && !strings.HasSuffix(got, "`@channel` …") &&
-				!strings.Contains(got[i:], "`") {
+			// live: no backtick closes the code the cut opened
+			if i := strings.Index(got, "@channel"); i >= 0 && !strings.Contains(got[i:], "`") {
 				t.Errorf("room %d of %q: live mention in %q", room, tail, got[i-4:])
 			}
 			if n := utf8.RuneCountInString(got); n > MaxPost+cutRoom {
