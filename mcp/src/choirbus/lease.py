@@ -977,12 +977,12 @@ VIEW_WAIT_SEC = 10.0
 _VIEW_POLL_SEC = 0.1
 
 
-async def _view_back(user_id: str) -> None:
+async def _view_back(user_id: str, wait: bool) -> None:
     """A holder (its mirror runs) whose NATS view is unknown waits, at most VIEW_WAIT_SEC, until
     the view is known again: the crown is judged then, not while the connection is renewed.
     A view that stays unknown, or a NATS side that is down, leaves the post plain, with a line in
-    the log."""
-    if not _nats_home or crown_held(user_id):
+    the log. wait=False does nothing."""
+    if not (wait and _nats_home) or crown_held(user_id):
         return
     if not (_coord(user_id).get("CROWN_UNTIL", 0) > time.time() and _at_this_home(user_id)):
         return
@@ -1003,11 +1003,8 @@ async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",
     a guest, and that channel has its own crown. Unsure: no crown, after a
     bounded wait for the view (_view_back); wait=False for a diagnosis that
     must not wait (bus_info)."""
-    if not user_id:
-        return False
-    if wait:
-        await _view_back(user_id)
-    if not crown_held(user_id):
+    await _view_back(user_id, wait)
+    if not user_id or not crown_held(user_id):
         return False
     try:
         home = await home_id(client)
