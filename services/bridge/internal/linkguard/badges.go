@@ -71,7 +71,7 @@ type targets struct {
 	bad  bool            // one of them is no URL
 	urls map[string]bool // as they really go
 	// hosts are the parts of their hosts, last first, as far as all of them agree
-	hosts []string
+	hosts hostParts
 }
 
 func targetsOf(urls []string) targets {
@@ -83,9 +83,9 @@ func targetsOf(urls []string) targets {
 			to.bad = true
 			continue
 		}
-		parts := hostParts(host(url))
+		parts := partsOf(host(url))
 		if i > 0 {
-			parts = parts[:agreeing(to.hosts, parts)]
+			parts = parts[:to.hosts.agreeing(parts)]
 		}
 		to.hosts = parts
 	}
@@ -93,14 +93,16 @@ func targetsOf(urls []string) targets {
 }
 
 // hostParts are the parts of a host between its dots, last first.
-func hostParts(host string) []string {
+type hostParts []string
+
+func partsOf(host string) hostParts {
 	parts := strings.Split(host, ".")
 	slices.Reverse(parts)
 	return parts
 }
 
 // agreeing is how many parts a and b share from the start.
-func agreeing(a, b []string) int {
+func (a hostParts) agreeing(b hostParts) int {
 	n := 0
 	for n < len(a) && n < len(b) && a[n] == b[n] {
 		n++
@@ -121,8 +123,8 @@ func (to targets) misnamed(shown string) bool {
 	if !isName(shown) && !isAddress(shown) {
 		return false
 	}
-	want := hostParts(host(shown))
-	return agreeing(to.hosts, want) < len(want)
+	want := partsOf(host(shown))
+	return to.hosts.agreeing(want) < len(want)
 }
 
 // defines is the label of the definition whose `[` stands at at, the start of rest; ""

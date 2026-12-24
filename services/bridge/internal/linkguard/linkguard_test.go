@@ -1,8 +1,8 @@
 package linkguard
 
 import (
-	"fmt"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -108,12 +108,7 @@ func TestStaysFastOnLongHostileInput(t *testing.T) {
 // badges name them: k labels, or one label with k URLs (#1562).
 func TestStaysFastWithManyBadgesAndDefinitions(t *testing.T) {
 	for _, k := range []int{1, 1066} {
-		var labels, urls strings.Builder
-		for i := range k {
-			fmt.Fprintf(&labels, "[r%d]: https://a.example/%d\n", i, i)
-			fmt.Fprintf(&urls, "[r0]: https://h%d.a.example/\n", i)
-		}
-		for name, defs := range map[string]string{"labels": labels.String(), "urls of one label": urls.String()} {
+		for name, defs := range manyDefinitions(k) {
 			badge := "[![a.example][i]][r0] "
 			text := defs + "\n" + strings.Repeat(badge, message.MaxBody/len(badge))
 			start := time.Now()
@@ -123,6 +118,16 @@ func TestStaysFastWithManyBadgesAndDefinitions(t *testing.T) {
 			}
 		}
 	}
+}
+
+// manyDefinitions are k definitions, of k labels and of one label with k URLs.
+func manyDefinitions(k int) map[string]string {
+	var labels, urls strings.Builder
+	for i := range k {
+		fmt.Fprintf(&labels, "[r%d]: https://a.example/%d\n", i, i)
+		fmt.Fprintf(&urls, "[r0]: https://h%d.a.example/\n", i)
+	}
+	return map[string]string{"labels": labels.String(), "urls of one label": urls.String()}
 }
 
 // TestStaysFastOnTextsThatOnceTookSeconds: the same bound for shapes that are no short
