@@ -199,6 +199,9 @@ export interface MyAgent {
   /** The level of signed approvals that same presence states for its home (RT-6.52 step 13, 0.132.0).
    * Absent while the presence is not known, on a host without pins and from an older host or login service. */
   approvals?: AgentApprovals
+  /** The number (`iat`) of the `foreign-requests` record in force at the agent's host, by its presence
+   * (ADR-045). Not yet passed on by the login service and the console server: absent until it is. */
+  foreign_requests?: { iat: number }
 }
 
 /** What an agent says about signed approvals in its home: to show, never to sign from (a steered agent can
@@ -235,6 +238,9 @@ export interface HomesAnswer {
   /** The homes she is a member of, read-only; absent from a login service before 0.119.0. */
   member?: MemberHome[]
   names: Record<string, string>
+  /** The anchor of every member of the caller's own homes by `sub`, a dot kept (ADR-045 point 5); absent
+   * from a login service before 0.132.0 or while it would be empty. */
+  member_anchors?: Record<string, string>
   join: Record<string, JoinEntry>
   /** How many homes the person may hold, 0 when creating is off; absent from a login service
    * before 0.116.0. */

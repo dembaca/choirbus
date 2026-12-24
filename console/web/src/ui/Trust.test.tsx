@@ -4,11 +4,15 @@ import { mockApi } from "../api/mock"
 import { TrustRefused, type AgentCard, type Operator } from "../api/types"
 import * as trust from "./Trust"
 import { useApprovals } from "./useApprovals"
+import { useForeign } from "./useForeign"
+import { useSettingsSigning } from "./useSettingsSigning"
 import { failureText, keysHomes, trustHomeNames, TrustPanel, TrustSection, versionAtLeast } from "./Trust"
 
 const card = (home: string, version: string, owner = "ann") => ({ home, version, for: owner }) as AgentCard
-function Section(props: Omit<Parameters<typeof TrustSection>[0], "a">) {
-  return <TrustSection a={useApprovals({ api: props.api, me: props.me, data: props.data })} {...props} />
+function Section(props: Omit<Parameters<typeof TrustSection>[0], "a" | "f" | "s">) {
+  const a = useApprovals({ api: props.api, me: props.me, data: props.data })
+  const f = useForeign({ api: props.api, me: props.me, data: props.data, view: a.view })
+  return <TrustSection a={a} f={f} s={useSettingsSigning(a, f)} {...props} />
 }
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [], build: { version: null, commit: null } } as unknown as Operator
 

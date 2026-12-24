@@ -1,0 +1,177 @@
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { renderToStaticMarkup } from "react-dom/server"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { mockApi } from "../api/mock"
+import type { HomesAnswer, MyAgent, Operator } from "../api/types"
+import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
+import { foreignRequestLevel, loads, normalAnchor, parse, unb64u, type ForeignRequests } from "../trust/signedobj"
+import { ELSEWHERE_TEXT, ForeignCell, ForeignSelect, GestureDialog, UNKNOWN_EARLIER } from "./ForeignRequests"
+import {
+  anchorNames, approvedAfter, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
+  settingOfRecord, type ForeignPicks,
+} from "./foreignState"
+import { SignedApprovals } from "./SignedApprovals"
+import { useApprovals } from "./useApprovals"
+import { signForeign, useForeign, type Foreign } from "./useForeign"
+import { pairOf, useSettingsSigning, type SettingsSigning } from "./useSettingsSigning"
+
+vi.mock("../trust/passkey", async (orig) => ({
+  ...(await orig<typeof import("../trust/passkey")>()),
+  sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
+}))
+
+const vectors = JSON.parse(readFileSync(
+  fileURLToPath(new URL("../../../../tests/vectors/foreign-requests.json", import.meta.url)), "utf8")) as {
+  anchors: { why: string; given: string; anchor: string }[]
+}
+
+const NOW = 1_800_000_000
+const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [] } as unknown as Operator
+const data = {
+  owned: [{ name: "shop", public: false }, { name: "open", public: true }], member: [{ name: "acme", state: "active" }],
+  offered: [], names: { s1: "Erin", s2: "Bob Smith" }, member_anchors: { s1: "erin", s2: "bob.smith" },
+} as unknown as HomesAnswer
+const saved = (patch: Partial<SavedForeign> = {}): SavedForeign => ({
+  default: "nobody", homes: [{ home: "shop", level: "approved", people: ["erin", "carl"] }], own: ["shop"],
+  iat: NOW, until: NOW + 100, envelope: "{}", exp: NOW + 100, took: ["shop", "open", "acme"], old: {}, failed: [], ...patch,
+})
+const picks = (patch: Partial<ForeignPicks>): ForeignPicks => ({ ...NO_FOREIGN_PICKS, ...patch })
+const agent = (iat: number): MyAgent => ({ name: "a", home: "shop", last_login: 0, foreign_requests: { iat } })
+
+function storage(): void {
+  const kept = new Map<string, string>()
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v) },
+  })
+}
+afterEach(() => { vi.unstubAllGlobals() })
+
+function Page({ mine = null, show }: {
+  mine?: readonly MyAgent[] | null; show?: (f: Foreign, s: SettingsSigning) => React.ReactNode
+}) {
+  const a = useApprovals({ api: mockApi(), me, data, mine, now: NOW * 1000 })
+  const f = useForeign({ api: mockApi(), me, data, mine, view: null, now: NOW * 1000 })
+  const s = useSettingsSigning(a, f)
+  return <>{show ? show(f, s) : <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={me} data={data} />}</>
+}
+const html = (show?: (f: Foreign, s: SettingsSigning) => React.ReactNode, mine: readonly MyAgent[] | null = null): string =>
+  renderToStaticMarkup(<Page mine={mine} show={show} />)
+
+describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
+  it("spells an anchor as the shared vectors do", () => {
+    for (const v of vectors.anchors) expect(normalAnchor(v.given), v.why).toBe(v.anchor)
+  })
+
+  it("keeps everyone approved earlier, and gives a home without a level of its own the default's", () => {
+    const record = saved({ default: "approved", own: [], homes: [{ home: "shop", level: "approved", people: ["erin"] }] })
+    const moved = foreignBox(record, picks({ def: "nobody" })).draft
+    expect(entriesOf(moved)).toEqual([{ home: "shop", level: "nobody", people: ["erin"] }])
+    // an expired record's persons stay in the next one
+    expect(settingOfRecord(saved({ until: NOW - 1 })).people).toEqual({ shop: ["erin", "carl"] })
+    const picked = foreignBox(saved(), picks({ homes: { acme: "members" }, removed: { shop: ["carl"] } })).draft
+    expect(entriesOf(picked)).toEqual([
+      { home: "shop", level: "approved", people: ["erin"] }, { home: "acme", level: "members", people: [] },
+    ])
+  })
+
+  it("waits for a signature only once something is picked", () => {
+    expect(foreignBox(null, NO_FOREIGN_PICKS)).toMatchObject({ pending: false, base: { def: "approved" } })
+    expect(foreignBox(null, picks({ def: "approved" })).pending).toBe(true)
+    expect(foreignBox(saved(), picks({ def: "nobody" })).pending).toBe(false)
+    expect(foreignBox(saved(), picks({ removed: { shop: ["carl"] } })).pending).toBe(true)
+  })
+
+  it("takes a higher number at an agent for a record signed elsewhere, also where this browser has none", () => {
+    expect(foreignElsewhere(saved(), [agent(NOW + 1)])).toBe(true)
+    expect(foreignElsewhere(saved(), [agent(NOW)])).toBe(false)
+    expect(foreignElsewhere(null, [agent(5)])).toBe(true)
+    expect(foreignElsewhere(null, [agent(0)])).toBe(false)
+  })
+
+  it("knows a level only where the home took the record, and after its end only Nobody", () => {
+    expect(foreignInForce(saved(), "shop", NOW)).toBe("approved")
+    expect(foreignInForce(saved({ took: [] }), "shop", NOW)).toBeNull()
+    expect(foreignInForce(saved(), "shop", NOW + 100)).toBeNull()
+    expect(foreignInForce(saved(), "open", NOW + 100)).toBe("nobody")
+  })
+
+  it("lists who is approved after signing, every home, a public one without Home members", () => {
+    const after = approvedAfter(settingOfRecord(saved({ default: "members" })), ["open", "acme"], (h) => h === "open")
+    expect(after).toEqual([
+      { home: "open", level: "approved", people: [] }, { home: "acme", level: "members", people: [] },
+      { home: "shop", level: "approved", people: ["erin", "carl"] },
+    ])
+    expect(anchorNames(data)("bob.smith")).toBe("Bob Smith")
+    expect(anchorNames(data)("carl")).toBe("carl")
+  })
+
+  it("signs the whole record for 30 days under a number after the last one", async () => {
+    storage()
+    const trustSend = vi.fn(async () => {})
+    const got = await signForeign({
+      api: { ...mockApi(), trustSend }, anchor: "ann", signerKey: "a2V5", rp: "console.example", now: NOW,
+      targets: { required: ["shop"], other: [] }, last: saved({ iat: NOW + 7 }), setting: settingOfRecord(saved()),
+    })
+    const env = loads(new TextEncoder().encode(got.saved?.envelope ?? "")) as { object: string }
+    const [kind, obj] = parse(unb64u(env.object))
+    expect(kind).toBe("foreign-requests")
+    expect(obj).toMatchObject({ signer: "ann", default: "nobody", iat: NOW + 8, until: NOW + 8 + 30 * 86400 })
+    expect(foreignRequestLevel(obj as unknown as ForeignRequests, "shop")).toEqual(["approved", ["erin", "carl"]])
+    expect(loadForeign("ann")?.took).toEqual(["shop", "open", "acme"])
+    expect(trustSend).toHaveBeenCalledTimes(3) // every home that held the record before, too
+  })
+
+  it("preselects People I approve without a record and signs nothing by itself", () => {
+    storage()
+    const box = html()
+    expect(box).toContain(">Accept foreign requests from<")
+    expect(box).toMatch(/aria-pressed="true">People I approve</)
+    expect(box).not.toContain(">Sign<")
+    expect(box).not.toContain("Renew")
+    const cell = html((f) => <ForeignCell f={f} home="shop" />)
+    expect(cell).toContain(">—<")
+  })
+
+  it("shows the record's level and its approved persons by name, each with a ×", () => {
+    storage()
+    saveForeign("ann", saved())
+    expect(html((f) => <ForeignCell f={f} home="shop" />)).toMatch(/home-row__value--own">People I approve</)
+    const select = html((f) => <ForeignSelect f={f} home="shop" data={data} pair={null} />)
+    expect(select).toContain('aria-label="Take back your yes for Erin"')
+    expect(select).toContain('aria-label="Take back your yes for carl"')
+    expect(html((f) => <ForeignSelect f={f} home="open" open data={data} pair={null} />)).not.toContain("Home members")
+  })
+
+  it("says that someone signed elsewhere and offers nothing to change it", () => {
+    storage()
+    saveForeign("ann", saved())
+    const box = html(undefined, [agent(NOW + 1)])
+    expect(box).toContain(ELSEWHERE_TEXT)
+    expect(box).not.toContain('aria-label="Renew"')
+    const select = html((f) => <ForeignSelect f={f} home="shop" data={data} pair={null} />, [agent(NOW + 1)])
+    expect(select).toContain("disabled")
+    expect(select).not.toContain("Take back")
+  })
+
+  it("shows before a gesture who will be approved, home by home, and where this browser knows no record", () => {
+    storage()
+    const flow = { steps: ["approvals", "foreign"] as const, at: 0, wanted: "picked" as const, seen: 0 }
+    const dialog = () => html((f, s) => <GestureDialog f={f} s={{ ...s, flow: { ...flow, steps: [...flow.steps] } }} data={data} />)
+    expect(dialog()).toContain(UNKNOWN_EARLIER)
+    expect(dialog()).toContain("1 of 2")
+    saveForeign("ann", saved())
+    expect(dialog()).toContain("Erin, carl")
+    expect(dialog()).toContain(">acme<")
+    expect(dialog()).not.toContain(UNKNOWN_EARLIER)
+  })
+
+  it("puts Sign and Discard in the open home whose own setting changed", () => {
+    const quiet = { pending: false, draft: { def: "all" }, base: { def: "all" }, pairAt: () => null }
+    const box = foreignBox(saved(), picks({ removed: { shop: ["carl"] } }))
+    expect(pairOf(quiet as never, box as never, ["shop", null])).toBe("shop")
+    expect(pairOf(quiet as never, box as never, ["acme", null])).toBeNull()
+    const def = foreignBox(saved(), picks({ def: "approved" }))
+    expect(pairOf(quiet as never, def as never, ["shop"])).toBeNull()
+  })
+})

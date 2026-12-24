@@ -10,6 +10,8 @@ import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome
 import { boxState, holding, levelShown, newerElsewhere, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
 import { OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
 import { settlesPick, useApprovals, type Approvals } from "./useApprovals"
+import { useForeign } from "./useForeign"
+import { useSettingsSigning } from "./useSettingsSigning"
 
 vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
@@ -41,7 +43,9 @@ function Page({ now, mine, who = me, show }: {
   now: number; mine: readonly MyAgent[] | null | undefined; who?: Operator; show?: (a: Approvals) => ReactNode
 }) {
   const a = useApprovals({ api: mockApi(), me: who, data, mine, now: now * 1000 })
-  return <>{show ? show(a) : <SignedApprovals a={a} api={mockApi()} me={who} data={data} />}</>
+  const f = useForeign({ api: mockApi(), me: who, data, mine, view: a.view, now: now * 1000 })
+  const s = useSettingsSigning(a, f)
+  return <>{show ? show(a) : <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={who} data={data} />}</>
 }
 const box = (now = NOW, mine: readonly MyAgent[] | null = null): string =>
   renderToStaticMarkup(<Page now={now} mine={mine} />)

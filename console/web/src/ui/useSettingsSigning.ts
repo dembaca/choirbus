@@ -1,0 +1,67 @@
+import { useState } from "react"
+import { loadForeign } from "../trust/foreignStore"
+import { changedForeignHomes } from "./foreignState"
+import type { Approvals } from "./useApprovals"
+import type { Foreign } from "./useForeign"
+
+export type Step = "approvals" | "foreign"
+
+/** The gestures still to come: which record each signs, and the number of the `foreign-requests` record the
+ * question showed its persons from. */
+export interface Flow { steps: Step[]; at: number; wanted: "picked" | "renew"; seen: number }
+
+const stepsOf = (approvals: boolean, foreign: boolean): Step[] =>
+  [...(approvals ? ["approvals" as const] : []), ...(foreign ? ["foreign" as const] : [])]
+
+/** The first of the open homes with a change of its own, while neither default changed: its forms hold "Sign"
+ * and "Discard". null: the box does. */
+export function pairOf(a: Approvals, f: Foreign, open: readonly (string | null)[]): string | null {
+  if (!(a.pending || f.pending) || a.draft.def !== a.base.def || f.draft.def !== f.base.def) return null
+  const foreign = changedForeignHomes(f.base, f.draft)
+  return open.find((h): h is string => h !== null && (a.pairAt(h) === h || foreign.includes(h))) ?? null
+}
+
+/** One "Sign", "Discard" and "Renew" over the two records (ADR-045 point 2, "two records, two gestures"). Signed
+ * approvals alone go their own way, as before. With foreign requests among them the page asks before each
+ * gesture and shows who will be approved; a gesture that fails leaves the ones before it signed. */
+export function useSettingsSigning(a: Approvals, f: Foreign) {
+  const [flow, setFlow] = useState<Flow | null>(null)
+  const [asksOff, setAsksOff] = useState(false)
+  const open = (wanted: Flow["wanted"], steps: Step[]): void => {
+    f.reload()
+    setFlow({ steps, at: 0, wanted, seen: loadForeign(f.anchor)?.iat ?? 0 })
+  }
+  const picked = (): void => { open("picked", stepsOf(a.pending, f.pending)) }
+  const next = (was: Flow): void => { setFlow(was.at + 1 < was.steps.length ? { ...was, at: was.at + 1 } : null) }
+  /** The click that starts one gesture: nothing is awaited before it. */
+  const gesture = (): void => {
+    if (flow === null) return
+    const step = flow.steps[flow.at]
+    // another tab signed meanwhile: show who is approved now before asking again
+    if (step === "foreign" && (loadForeign(f.anchor)?.iat ?? 0) !== flow.seen) { open(flow.wanted, flow.steps.slice(flow.at)); return }
+    const off = flow.wanted === "picked" && a.asks
+    const done = step === "foreign" ? f.sign(flow.wanted) : a.go(flow.wanted === "renew" ? "renew" : off ? "off" : "picked")
+    void done.then((signed) => { if (signed) next(flow); else setFlow(null) })
+  }
+  const pending = a.pending || f.pending
+  return {
+    pending, flow, asksOff, gesture,
+    busy: a.busy || f.busy,
+    renewable: !pending && (a.renewable || f.renewable),
+    pairAt: (row: string | null) => pairOf(a, f, [row, a.editing]),
+    sign: (): void => {
+      if (!f.pending) { a.sign(); return }
+      if (a.pending && a.asks) setAsksOff(true)
+      else picked()
+    },
+    renew: (): void => {
+      if (!f.renewable) { a.renew(); return }
+      open("renew", stepsOf(a.renewable, true))
+    },
+    discard: (): void => { a.discard(); f.discard() },
+    cancel: (): void => { setFlow(null); setAsksOff(false) },
+    confirmOff: (): void => { setAsksOff(false); picked() },
+  }
+}
+
+export type SettingsSigning = ReturnType<typeof useSettingsSigning>

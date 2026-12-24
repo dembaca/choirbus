@@ -20,7 +20,7 @@ export function approvalHomes(data: HomesAnswer): string[] {
   return [...new Set(live.map((h) => h.name))]
 }
 
-export interface SignResult { saved: SavedApprovals | null; problem: string | null; login: string | null }
+export type SignResult = Sent<SavedApprovals>
 
 const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
 
@@ -32,10 +32,15 @@ async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uin
   }
 }
 
+/** What a sent record keeps of its delivery: `chat-approvals` and `foreign-requests` alike. */
+export interface Delivery { envelope: string; until: number; took: string[]; failed: string[]; old: Record<string, number> }
+
+export interface Sent<R> { saved: R | null; problem: string | null; login: string | null }
+
 /** Sends `record` to `homes` and notes, home by home, who has it and who does not. A refusal from a home
  * without an agent of theirs is no failure; such a home stays listed only while it runs an earlier record. An
  * old login ends the round: every home not reached yet lacks the record too. */
-async function deliver(api: ConsoleApi, record: SavedApprovals, homes: string[], required: string[]) {
+async function deliver<R extends Delivery>(api: ConsoleApi, record: R, homes: string[], required: string[]) {
   const send = sender(api)
   const raw = new TextEncoder().encode(record.envelope)
   const took = new Set(record.took), failed = new Set(record.failed), old = { ...record.old }
@@ -64,17 +69,21 @@ function addMissed(failed: Set<string>, rest: string[], took: Set<string>): void
 }
 
 /** A record no home has, none lacks and none failed for is not worth keeping. */
-const worthKeeping = (r: SavedApprovals): boolean => r.took.length + r.failed.length + Object.keys(r.old).length > 0
+const worthKeeping = (r: Delivery): boolean => r.took.length + r.failed.length + Object.keys(r.old).length > 0
 
-async function finish(anchor: string, sending: ReturnType<typeof deliver>): Promise<SignResult> {
-  const { record, problem, login } = await sending
+export async function sendRecord<R extends Delivery>(i: {
+  api: ConsoleApi; record: R; homes: string[]; required: string[]; keep: (r: R) => void
+}): Promise<Sent<R>> {
+  const { record, problem, login } = await deliver(i.api, i.record, i.homes, i.required)
   if (!worthKeeping(record)) return { saved: null, problem: NOWHERE, login }
-  saveApprovals(anchor, record)
+  i.keep(record)
   return { saved: record, problem, login }
 }
 
+const keepApprovals = (anchor: string) => (r: SavedApprovals): void => { saveApprovals(anchor, r) }
+
 /** What the homes hold of the records before the next one: each home that took the last one runs it until it ends. */
-function held(last: SavedApprovals | null, now: number): Record<string, number> {
+export function held(last: Delivery | null, now: number): Record<string, number> {
   const old = { ...(last?.old ?? {}) }
   for (const home of last?.took ?? []) old[home] = Math.max(old[home] ?? 0, last?.until ?? 0)
   return Object.fromEntries(Object.entries(old).filter(([, until]) => until > now))
@@ -99,12 +108,14 @@ export async function signApprovals(i: {
     exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],
   }
   const homes = [...new Set([...i.targets.required, ...i.targets.other, ...Object.keys(record.old)])]
-  return finish(i.anchor, deliver(i.api, record, homes, i.targets.required))
+  return sendRecord({ api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor) })
 }
 
 /** Sends the record signed last, as it is, to the homes that lack it: no new gesture. */
 export function sendAgain(i: {
   api: ConsoleApi; anchor: string; last: SavedApprovals; now: number; targets: Targets
 }): Promise<SignResult> {
-  return finish(i.anchor, deliver(i.api, i.last, lacking(i.last, i.now), i.targets.required))
+  return sendRecord({
+    api: i.api, record: i.last, homes: lacking(i.last, i.now), required: i.targets.required, keep: keepApprovals(i.anchor),
+  })
 }
