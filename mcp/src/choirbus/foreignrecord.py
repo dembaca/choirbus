@@ -178,13 +178,16 @@ def _signed(c: pinning.Checked, state: trust.State, now: int) -> bool:
     return True
 
 
-def _newest(state: trust.State, now: int) -> list[pinning.Checked]:
-    """The kept records with the highest `iat` the owner signed, by the pins now; more than one only for one second."""
+def _newest(state: trust.State, now: int, upto: int | None = None) -> list[pinning.Checked]:
+    """The kept records with the highest `iat` the owner signed, by the pins now; more than one only for one second.
+    With `upto`, of those whose `iat` is not past it."""
     with _lock:
         mine = sorted(_kept.get(approvallevel._owner(state), {}).values(), key=lambda c: int(c.obj["iat"]),
                       reverse=True)
     top: list[pinning.Checked] = []
     for c in mine:
+        if upto is not None and c.obj["iat"] > upto:
+            continue
         if top and c.obj["iat"] < top[0].obj["iat"]:
             break
         if _signed(c, state, now):
@@ -331,8 +334,8 @@ def _judge(state: trust.State, now: int, wait: float) -> Setting:
     ahead = bool(top) and top[0].obj["iat"] > now + signedobj.SKEW_SEC
     seen = None if ahead else approvallevel._mark(top)
     # a verified Nobody only narrows: it counts before anything that says "as today", an unread carrier and a
-    # login store that cannot be used (`_remember` in doubt) too
-    nobody = None if ahead else _nobody(top, home)
+    # login store that cannot be used (`_remember` in doubt) too; a record of the future hides none of before it
+    nobody = _nobody(_newest(state, now, now + signedobj.SKEW_SEC) if ahead else top, home)
     mark = _remembered(owner, seen, now, wait, nobody is not None)
     unread = follow.carrier_unread()
     if not unread:

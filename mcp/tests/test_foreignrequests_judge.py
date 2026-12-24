@@ -191,6 +191,19 @@ def test_a_nobody_of_the_future_does_not_count_also_while_the_login_store_cannot
     assert _now().level != "nobody"
 
 
+def test_a_record_of_the_future_hides_no_nobody_from_before_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record whose `iat` lies past this host's clock says "as today" by itself; a verified Nobody before it
+    still holds, also while the login store cannot be used."""
+    _offer(_record("nobody", at=5))
+    _offer(_record("approved", at=foreignrecord.signedobj.SKEW_SEC + 3600))
+    assert _now().level == "nobody"
+
+    def unusable(*_a: Any) -> Any:
+        raise approvallevel._Doubt("another process holds the lock of the entry in the login store")
+    monkeypatch.setattr(foreignrecord, "_remember", unusable)
+    assert _now().level == "nobody"
+
+
 def test_a_read_carrier_starts_the_next_wait_anew_also_while_nobody_holds(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [0.0]
     monkeypatch.setattr(foreignrecord.time, "monotonic", lambda: clock[0])
