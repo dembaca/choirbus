@@ -24,6 +24,7 @@ OUTSIDE = "outside"        # the setting does not apply: own agents, tasks, answ
 REFUSE = "refuse"          # an account bound to nobody: never a request, never asked about
 HOLD = "hold"              # held back, no ask
 HOLD_ASK = "hold-ask"      # held back, the host asks its owner once
+WAIT = "wait"              # held back, no ask, judged again: an owner that cannot be read now (RT-6.63 step 4)
 REQUEST_OK = "request-ok"  # wakes the agent, marked `request_ok`: an answer, information only
 VERDICTS = (AS_TODAY, OUTSIDE, REFUSE, HOLD, HOLD_ASK, REQUEST_OK)
 
@@ -60,18 +61,21 @@ class _Case:
     sender: Sender
     owner: str
     public: bool
+    owner_waits: bool = False
 
 
 Rule = Callable[[_Case], "Verdict | None"]
 
 
-def judge(setting: Setting, sender: Sender, owner: str, *, public: bool = False) -> Verdict:
+def judge(setting: Setting, sender: Sender, owner: str, *, public: bool = False,
+          owner_waits: bool = False) -> Verdict:
     """Which verdict `setting` gives a post of `sender` to an agent of `owner` (this host's owner's anchor, ""
     when it cannot be read), ADR-045 points 1 and 6: the first of RULES that speaks. `public`: the home is
-    public, where "Home members" reads as "People I approve"."""
+    public, where "Home members" reads as "People I approve". `owner_waits`: the owner is not read because this
+    agent's attestation is not read now, while a record is known (not because it names another owner)."""
     if sender.anchor == UNBOUND:
         return Verdict(REFUSE, "an account bound to nobody")
-    case = _Case(setting, replace(sender, anchor=anchor(sender.anchor)), anchor(owner), public)
+    case = _Case(setting, replace(sender, anchor=anchor(sender.anchor)), anchor(owner), public, owner_waits)
     return next(v for rule in RULES if (v := rule(case)) is not None)
 
 
@@ -80,7 +84,13 @@ def _outside(c: _Case) -> Verdict | None:
 
 
 def _no_owner(c: _Case) -> Verdict | None:
-    return None if c.owner else Verdict(AS_TODAY, "this host's owner cannot be read")
+    """No owner read: held and judged again while the attestation is not read and a record is known, else as
+    today (an attestation that names another owner than the pinned one; no record)."""
+    if c.owner:
+        return None
+    if c.owner_waits:
+        return Verdict(WAIT, "this host's owner cannot be read now")
+    return Verdict(AS_TODAY, "this host's owner cannot be read")
 
 
 def _own(c: _Case) -> Verdict | None:
@@ -96,7 +106,10 @@ def _today(c: _Case) -> Verdict | None:
 
 
 def _unknown_author(c: _Case) -> Verdict | None:
-    return None if c.sender.anchor else Verdict(AS_TODAY, "the agent's owner cannot be read")
+    """An agent whose owner cannot be read while a record applies: held and judged again until it can be read
+    (its entry lapses after HELD_SEC), never as today: one of the owner's own agents is delayed, never let through
+    as a stranger nor lost before then."""
+    return None if c.sender.anchor else Verdict(WAIT, "the agent's owner cannot be read now")
 
 
 def _nobody(c: _Case) -> Verdict | None:

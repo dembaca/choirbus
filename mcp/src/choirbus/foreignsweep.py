@@ -1,0 +1,185 @@
+"""RT-6.63 step 7: the sweep, the one pass that moves each open entry of an agent one step on, and what it makes
+up of a write that did not land (the ask that went out, the slot of one that did not); and the server's ask itself. foreigngate.Gate runs it
+after each connect, every RETRY_SEC while an entry is open, and after each post judged; the gate decides each step
+(`Gate.safely`)."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from typing import Any
+
+from . import foreigngate as fg, foreignhold
+from .foreignask import ASKED_TEXT, ask_texts, owner
+from .foreignhold import Held
+from .foreignrecord import Setting
+from .foreignpost import UNREAD, off_loop, original, system_reply
+
+log = logging.getLogger(__name__)
+
+
+async def ask_waiting(g: Any) -> None:
+    """The held posts that wait for an ask's slot, oldest first, judged again (`rejudge`): asked about,
+    passed, or held quietly (ADR-045 point 4)."""
+    waiting = sorted((h for h in foreignhold.held_for(g.me).values() if h.waits_for_slot),
+                     key=lambda h: h.at)
+    for held in waiting:
+        if await g.safely(held.post) == fg.FAILED:
+            g.once_in(fg._ASKS, fg.RETRY_SEC, g.ask_waiting)  # not out: tried again
+            return
+    if waiting:
+        _at_lapse(g)
+
+
+def _at_lapse(g: Any) -> None:
+    """While posts wait for a slot: the waiting ones judged again RETRY_SEC after the oldest open ask lapses
+    (HELD_SEC), which frees its slot."""
+    opened = foreignhold.open_asks(g.me)
+    if opened:
+        lapse = min(h.at for h in opened) + foreignhold.HELD_SEC - time.time()
+        g.once_in(fg._LAPSE, max(lapse, 0.0) + fg.RETRY_SEC, g.ask_waiting)
+
+
+async def sweep(g: Any) -> None:
+    """The one pass over this agent's open entries, after each connect, every RETRY_SEC while one is open and
+    after each post judged: each moves one step on. What a write that did not land owes is written (the ask that
+    went out, the slot of one that did not), a release not handed over is handed over, a post not judged yet is
+    judged, one handed on and not collected is handed on again by a new process; at a new process's first sweep
+    every held entry is judged again too, until none of them waits to be judged; then the posts that wait for a
+    slot are asked about. One sweep per agent at a time: two connects in a row ask nothing twice."""
+    if g.me in fg._SWEEPING:
+        return
+    fg._SWEEPING.add(g.me)
+    try:
+        first = g.me not in fg._SWEPT
+        if await sweep_once(g, first) and first:
+            fg._SWEPT.add(g.me)
+        await g.ask_waiting()
+    finally:
+        fg._SWEEPING.discard(g.me)
+    keep_sweeping(g)
+
+
+def keep_sweeping(g: Any) -> None:
+    """The next sweep in RETRY_SEC while one of this agent's entries is open."""
+    if foreignhold.held_for(g.me) or foreignhold.out_for(g.me):
+        g.once_in(fg._SWEEP, fg.RETRY_SEC, g.sweep)
+
+
+async def sweep_once(g: Any, first: bool) -> bool:
+    """Each entry one step on (`_step`); True when none of them waits to be judged."""
+    stays = False
+    for held in sorted(foreignhold.held_for(g.me).values(), key=lambda h: h.at):
+        stays = await step(g, held, first) == fg.LATER or stays
+    for out in foreignhold.out_for(g.me):
+        await hand_on_again(g, out)
+    return not stays
+
+
+async def step(g: Any, held: Held, first: bool) -> str:
+    if first or held.pending or held.later:
+        return str(await g.safely(held.post, start=first))
+    try:
+        await make_up(g, held)
+    except Exception as exc:  # noqa: BLE001 — made up at the next sweep
+        log.info("foreign request %s: its write not made up yet: %s", held.post, type(exc).__name__)
+    return ""
+
+
+async def make_up(g: Any, held: Held) -> None:
+    """What an earlier write that did not land owes: the ask that went out (`foreignhold.not_written`), or the
+    slot of one that did not go out and was not freed."""
+    if (late := foreignhold.unwritten(held.key)) is not None:
+        await write_asked(g, held, *late)
+    elif held.ask == foreignhold.RESERVED and held.by == foreignhold.this_process() \
+            and held.key not in g._asking:
+        await free_slot(g, held, again=True)
+
+
+async def hand_on_again(g: Any, out: Held) -> None:
+    """An entry handed on by an earlier process and not collected: handed on again, once in this process
+    (a replay of its post that came first hands it on instead, `arrive`)."""
+    if foreignhold.settled_here(out.key):
+        return
+    try:
+        post = await original(g.client, out)
+        if post is UNREAD:
+            return  # tried again at the next sweep
+        if post is None:
+            await off_loop(foreignhold.collected, out.key)  # gone: nothing left to hand on
+            return
+        foreignhold.handing_on(out.key)
+        await g._hand_on(out, post)
+    except Exception as exc:  # noqa: BLE001 — at the next sweep
+        log.info("foreign request %s not handed on again: %s", out.post, type(exc).__name__)
+
+
+async def write_asked(g: Any, held: Held, ask: str, iat: int) -> None:
+    """The ask that went out written on its entry; not written (Busy): counted as asked in this process
+    (`foreignhold.not_written`, so an answer finds it) and written again in RETRY_SEC while its slot is still held."""
+    try:
+        await off_loop(foreignhold.asked, held.key, ask, iat)
+    except foreignhold.Busy:
+        foreignhold.not_written(held.key, ask, iat)
+        if _still_reserved(g, held.post):
+            g.once_in(" asked " + held.post, fg.RETRY_SEC, lambda: write_asked(g, held, ask, iat))
+
+
+async def free_slot(g: Any, held: Held, again: bool = False) -> None:
+    """The slot of an ask that did not go out freed; not written (Busy): tried again in RETRY_SEC, and once it
+    is free the waiting posts are judged again (no slot stays taken for HELD_SEC)."""
+    try:
+        await off_loop(foreignhold.unreserve, held.key)
+    except foreignhold.Busy:
+        if _still_reserved(g, held.post):
+            g.once_in(" free " + held.post, fg.RETRY_SEC, lambda: free_slot(g, held, again=True))
+        return
+    if again:
+        await g.ask_waiting()
+
+
+def _still_reserved(g: Any, post: str) -> bool:
+    h = foreignhold.held_for(g.me).get(post)
+    return h is not None and h.ask == foreignhold.RESERVED
+
+
+async def write_later(g: Any, post: str, fn: Callable[..., Any], **fields: Any) -> None:
+    """A note on the entry that may wait: not written (Busy), tried once more in RETRY_SEC."""
+    try:
+        await off_loop(fn, post, **fields)
+    except foreignhold.Busy:
+        g.once_in(" note " + post, fg.RETRY_SEC, lambda: off_loop(fn, post, **fields))
+
+
+async def ask(g: Any, held: Held, setting: Setting) -> str:
+    """The server's ask, to the attested owner only (ADR-045 point 4), and once one system reply to the requester.
+    One per person, home and agent, at most three open: the slot is taken under the store's lock before the ask
+    goes out (WAITS without one, FAILED when it did not go out: tried again). A write after it that does not land
+    (Busy) is made up later in this process (`write_asked`, `free_slot`)."""
+    client = g.client
+    to, send = owner(client)[1], fg.post_ask
+    if send is None or not to:
+        return fg.WAITS
+    g._asking.add(held.key)
+    try:
+        return await _send_ask(g, held, setting, send, to)
+    finally:
+        g._asking.discard(held.key)
+
+
+async def _send_ask(g: Any, held: Held, setting: Setting, send: Any, to: str) -> str:
+    client = g.client
+    if not await off_loop(foreignhold.reserve_ask, held.key):
+        return fg.WAITS
+    try:
+        ask = await send(client, fg.Ask(held, *ask_texts(held, setting), to=to))
+    except Exception as exc:  # noqa: BLE001 — the post stays held; the ask is tried again
+        log.info("foreign requests: no ask for post %s: %s", held.post, type(exc).__name__)
+        await free_slot(g, held)
+        return fg.FAILED
+    await write_asked(g, held, ask, setting.iat if setting.record else 0)
+    if not foreignhold.held_for(held.agent).get(held.post, held).told:
+        await system_reply(client, held, ASKED_TEXT)
+        await write_later(g, held.key, foreignhold.update, told=True)
+    return fg.ASKED

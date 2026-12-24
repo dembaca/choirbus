@@ -71,7 +71,7 @@ async def lost(client: ChatPort, held: Held) -> None:
     await close_ask(client, held)
     if not held.gone and held.asked_about:
         await system_reply(client, held, WRITE_AGAIN_TEXT)
-    await off_loop(foreignhold.update, held.post, gone=True, pending=False, wants_ask=False)
+    await off_loop(foreignhold.update, held.key, gone=True, pending=False, wants_ask=False)
 
 
 async def original(client: ChatPort, held: Held) -> Any:

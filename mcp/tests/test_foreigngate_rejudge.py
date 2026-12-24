@@ -255,9 +255,9 @@ def test_drop_and_update_reach_an_entry_kept_for_this_session_only(monkeypatch: 
     monkeypatch.setattr(foreignhold, "_name", lambda: "")               # the store cannot be used
     assert not foreignhold.hold(h)
     monkeypatch.setattr(foreignhold, "_name", name)                     # and can again
-    foreignhold.update(h.post, answer=foreignhold.ONCE)
+    foreignhold.update(h.key, answer=foreignhold.ONCE)
     assert foreignhold.held_for(AGENT)[h.post].answer == foreignhold.ONCE
-    foreignhold.drop(h.post)
+    foreignhold.drop(h.key)
     assert h.post not in foreignhold.held_for(AGENT)
 
 
