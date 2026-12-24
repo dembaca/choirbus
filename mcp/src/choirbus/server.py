@@ -2388,7 +2388,7 @@ _EVERYONE = ("channel", "all", "here")
 
 def _prose_parts(text: str) -> list[tuple[bool, str]]:
     """Text as (code, part) in order, the parts joined giving it back: code is
-    what is code beyond doubt, left as written (RT-6.11 step 12, #1562)."""
+    what is code beyond doubt, left as written (RT-6.11 step 13, #1562)."""
     parts: list[tuple[bool, str]] = []
     at = 0
     for start, end in mdcode.code_ranges(text):
@@ -2403,8 +2403,9 @@ def _in_prose(text: str, change: Callable[[str], str]) -> str:
 
 
 # What the guard looks for in the prose as Mattermost reads it (`mdcode.seen`).
-_AT_NAME = re.compile(r"@+([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
-_AT_EVERYONE = re.compile(rf"@+({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
+# A run of @ is taken whole, from its first: from each @ of a long run would take minutes.
+_AT_NAME = re.compile(r"(?<!@)@++([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
+_AT_EVERYONE = re.compile(rf"(?<!@)@++({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
 
 
 def _joined(part: str, start: int, end: int) -> bool:

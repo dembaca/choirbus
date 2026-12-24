@@ -478,5 +478,180 @@
   "why": "a full reference before a colon",
   "in": "[x]: https://evil.example/r\n\n[github.com][x]: y",
   "out": "[x]: https://evil.example/r\n\ngithub.com (https://evil.example/r): y"
+ },
+ {
+  "why": "a label with U+00A0 at its edge (#1562)",
+  "in": "[github.com\u00a0](https://evil.example/login)",
+  "out": "github.com (https://evil.example/login)"
+ },
+ {
+  "why": "a label with U+2003 at its edge (#1562)",
+  "in": "[github.com\u2003](https://evil.example/login)",
+  "out": "github.com (https://evil.example/login)"
+ },
+ {
+  "why": "a label with U+2009 at its edge (#1562)",
+  "in": "[github.com\u2009](https://evil.example/login)",
+  "out": "github.com (https://evil.example/login)"
+ },
+ {
+  "why": "a label with U+202F at its edge (#1562)",
+  "in": "[github.com\u202f](https://evil.example/login)",
+  "out": "github.com (https://evil.example/login)"
+ },
+ {
+  "why": "a label with U+3000 at its edge (#1562)",
+  "in": "[github.com\u3000](https://evil.example/login)",
+  "out": "github.com (https://evil.example/login)"
+ },
+ {
+  "why": "a label with a named space at its edge (#1562)",
+  "in": "[github.com&nbsp;](https://evil.example/login)",
+  "out": "github.com&nbsp; (https://evil.example/login)"
+ },
+ {
+  "why": "a label with a space of another script at its start (#1562)",
+  "in": "[\u3000github.com](https://evil.example/login)",
+  "out": "github.com (https://evil.example/login)"
+ },
+ {
+  "why": "a link inside a destination (#1562)",
+  "in": "[github.com](https://evil.example/[a](b))",
+  "out": "github.com (https://evil.example/[a](b))"
+ },
+ {
+  "why": "balanced parentheses in a destination (#1562)",
+  "in": "[github.com](https://evil.example/a_(b)_c)",
+  "out": "github.com (https://evil.example/a_(b)_c)"
+ },
+ {
+  "why": "a second line that only looks like a definition (#1562)",
+  "in": "[github.com]: https://evil.example/r\n\n[github.com]: please sign in",
+  "out": "[github.com]: https://evil.example/r\n\ngithub.com (https://evil.example/r): please sign in"
+ },
+ {
+  "why": "a link title over two lines (#1562)",
+  "in": "[github.com](https://evil.example/x \"a\nb\")",
+  "out": "github.com (https://evil.example/x)"
+ },
+ {
+  "why": "an escaped quote in a link title (#1562)",
+  "in": "[github.com](https://evil.example/x \"a\\\"b\")",
+  "out": "github.com (https://evil.example/x)"
+ },
+ {
+  "why": "an escaped quote in a definition's title (#1562)",
+  "in": "[github.com]\n\n[github.com]: https://evil.example/x \"a\\\"b\"",
+  "out": "github.com (https://evil.example/x)\n\n[github.com]: https://evil.example/x \"a\\\"b\""
+ },
+ {
+  "why": "a definition's title over two lines (#1562)",
+  "in": "[github.com]\n\n[github.com]: https://evil.example/x \"a\nb\"",
+  "out": "github.com (https://evil.example/x)\n\ngithub.com (https://evil.example/x): https://evil.example/x \"a\nb\""
+ },
+ {
+  "why": "a line break in a label with its own definition (#1562)",
+  "in": "[github.com\n]\n\n[github.com]: https://evil.example/x",
+  "out": "github.com (https://evil.example/x)\n\n[github.com]: https://evil.example/x"
+ },
+ {
+  "why": "a line break in a reference's label (#1562)",
+  "in": "[github.com][\nx]\n\n[x]: https://evil.example/x",
+  "out": "github.com (https://evil.example/x)\n\n[x]: https://evil.example/x"
+ },
+ {
+  "why": "an escaped bracket in a definition's label (#1562)",
+  "in": "[github.com][a\\]b]\n\n[a\\]b]: https://evil.example/x",
+  "out": "github.com (https://evil.example/x)\n\n[a\\]b]: https://evil.example/x"
+ },
+ {
+  "why": "a bare address before a link in loose code (#1562)",
+  "in": "` https://gіthub.com/a [x](https://ok.example) `",
+  "out": "` https://gіthub.com/a [x](https://ok.example) `"
+ },
+ {
+  "why": "a reference in a destination (#1562)",
+  "in": "[github.com](&#104;ttps://evil.example/x)",
+  "out": "github.com (https://evil.example/x)"
+ },
+ {
+  "why": "a bare address before a link behind loose code (#1562)",
+  "in": "[a](https://ok.example) ` https://gіthub.com/a [x](https://ok.example) `",
+  "out": "[a](https://ok.example) ` https://xn--gthub-n2e.com/a [x](https://ok.example) `"
+ },
+ {
+  "why": "a link inside the destination of a harmless one (#1562)",
+  "in": "[]([github.com](https://evil.example/x)\n\n)",
+  "out": "[](github.com (https://evil.example/x)\n\n)"
+ },
+ {
+  "why": "a link in what only looks like the destination behind an escaped bracket (#1562)",
+  "in": "\\[x]([github.com](https://evil.example/x))",
+  "out": "\\[x](github.com (https://evil.example/x))"
+ },
+ {
+  "why": "a second line that reads as a definition and is none (#1562)",
+  "in": "[github.com]: https://evil.example/r\nl\n[github.com]: https://evil.example/r",
+  "out": "[github.com]: https://evil.example/r\nl\ngithub.com (https://evil.example/r): https://evil.example/r"
+ },
+ {
+  "why": "an ordered mark right after a definition starts no list (#1562)",
+  "in": "[github.com]: https://evil.example/r\n2. [github.com]: x",
+  "out": "[github.com]: https://evil.example/r\n2. github.com (https://evil.example/r): x"
+ },
+ {
+  "why": "a URL with a parenthesis is no sure definition (#1562)",
+  "in": "[github.com]: https://evil.example/r\n[github.com]:)",
+  "out": "[github.com]: https://evil.example/r\ngithub.com (https://evil.example/r):)"
+ },
+ {
+  "why": "an empty text before a reference (#1562)",
+  "in": "[][github.com][x]\n\n[x]: https://evil.example/r\n[github.com]: l",
+  "out": "[]github.com (https://evil.example/r)\n\n[x]: https://evil.example/r\n[github.com]: l"
+ },
+ {
+  "why": "a reference inside another one's text (#1562)",
+  "in": "[[github.com][x]][x]\n\n[x]: https://evil.example/r",
+  "out": "github.com (https://evil.example/r) (https://evil.example/r)\n\n[x]: https://evil.example/r"
+ },
+ {
+  "why": "a harmless usage before the reference Mattermost reads (#1562)",
+  "in": "a\n[github.com]:[b][github.com][x]\n\n[x]: https://evil.example/r",
+  "out": "a\n[github.com]:[b]github.com (https://evil.example/r)\n\n[x]: https://evil.example/r"
+ },
+ {
+  "why": "a label written out that takes three looks (#1562)",
+  "in": "[github.com][[x][b.m](://](')\n\n[x]: https://evil.example/r",
+  "out": "github.com (https://evil.example/r)b.m (:// (')\n\n[x]: https://evil.example/r"
+ },
+ {
+  "why": "a link over two quoted lines (#1562)",
+  "in": ">[github.com](evil.example\n>)",
+  "out": ">github.com (evil.example)"
+ },
+ {
+  "why": "a destination and a title on quoted lines (#1562)",
+  "in": "> [github.com](\n> https://evil.example/x\n> \"t\"\n> )",
+  "out": "> github.com (https://evil.example/x)"
+ },
+ {
+  "why": "an image before the host in a label (#1562)",
+  "in": "[![]()github.com](https://evil.example/x)",
+  "out": "![]()github.com (https://evil.example/x)"
+ },
+ {
+  "why": "an image with a destination before the host in a label (#1562)",
+  "in": "[![](a)github.com](https://evil.example/x)",
+  "out": "![](a)github.com (https://evil.example/x)"
+ },
+ {
+  "why": "a misnamed image inside a harmless link's label (#1562)",
+  "in": "[![github.com](https://evil.example/x.png)](https://ok.example)",
+  "out": "github.com (https://evil.example/x.png) (https://ok.example)"
+ },
+ {
+  "why": "an empty angle destination with text after it is no sure definition (#1562)",
+  "in": "[y]:<>#\n[github.com]:~\n\n[github.com]:https://evil.example/x",
+  "out": "[y]:<>#\ngithub.com (~):~\n\n[github.com]:https://evil.example/x"
  }
 ]

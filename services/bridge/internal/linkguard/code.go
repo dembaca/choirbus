@@ -22,7 +22,7 @@ var (
 	inItemRE = regexp.MustCompile("^[ \t]*(?:(?:[-+*]|\\d{1,9}[.)])[ \t]+)+(?:`{3,}|~{3,})[^`]*$")
 	itemRE   = regexp.MustCompile(`^ {0,3}(?:[-+*]|(\d{1,9})[.)]) {1,4}`)
 	// what may take a later backtick: a link, a `<…>` form, an address
-	takesRE = regexp.MustCompile(`(?i)^(?:://|www\d{0,3}\.|<[^\s\p{Z}]|\][(\[])`)
+	takesRE = regexp.MustCompile(`(?i)^(?:://|www\d{0,3}\.|<[^\s\x0b]|\][(\[])`)
 )
 
 type codeScan struct {
@@ -34,11 +34,17 @@ type codeScan struct {
 	// holds a fence, no indented one until the item ends; tainted: the paragraph holds
 	// what may take a backtick
 	noFence, inItem, tainted bool
+	// items: by where a list item's text starts, its last line and the least indent
+	// after it; noted: the lines it holds
+	items map[int]itemSeen
+	noted int
 }
+
+type itemSeen struct{ line, low int }
 
 // CodeRanges is the code of a text, in order, none overlapping.
 func CodeRanges(text string) []Range {
-	s := &codeScan{text: text}
+	s := &codeScan{text: text, items: map[int]itemSeen{}}
 	for _, m := range lineRE.FindAllStringIndex(text, -1) {
 		if m[1] > m[0] {
 			s.starts = append(s.starts, m[0])
@@ -147,20 +153,32 @@ func (s *codeScan) inDoubt(i int, head string) bool {
 
 // itemHolds: a list item above holds line i, its text at most three spaces left of width.
 func (s *codeScan) itemHolds(i, width int) bool {
-	low := width
-	for j := i - 1; j >= 0; j-- {
-		line := s.lines[j]
+	s.note(i)
+	at, near := 0, itemSeen{line: -1}
+	for text, seen := range s.items {
+		if text <= width && seen.line > near.line {
+			at, near = text, seen
+		}
+	}
+	return near.line >= 0 && width-at <= 3 && min(near.low, width) >= at
+}
+
+// note takes the lines before upto into items, each once: a walk back from every fence
+// would read a long list again and again.
+func (s *codeScan) note(upto int) {
+	for ; s.noted < upto; s.noted++ {
+		line := s.lines[s.noted]
 		if blankLine(line) {
 			continue
 		}
-		if at := s.itemText(j); at > 0 && at <= width {
-			return width-at <= 3 && low >= at
+		indent := indentOf(line)
+		for text, seen := range s.items {
+			s.items[text] = itemSeen{seen.line, min(seen.low, indent)}
 		}
-		if low = min(low, indentOf(line)); low == 0 {
-			return false
+		if text := s.itemText(s.noted); text > 0 {
+			s.items[text] = itemSeen{s.noted, 1 << 30}
 		}
 	}
-	return false
 }
 
 // itemText is where the text of the list item on line j starts, 0 where none starts there.

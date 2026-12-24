@@ -103,6 +103,31 @@ func TestStaysFastOnLongHostileInput(t *testing.T) {
 	}
 }
 
+// TestStaysFastOnTextsThatOnceTookSeconds: the same bound for shapes that are no short
+// pattern repeated: a long run before a backtick, and one list item with very many
+// fences or indented blocks in it (#1562).
+func TestStaysFastOnTextsThatOnceTookSeconds(t *testing.T) {
+	texts := []string{
+		strings.Repeat("~", message.MaxBody-1) + "`",
+		"- " + strings.Repeat("~", message.MaxBody-3) + "`",
+		"- a\n" + strings.Repeat("\n      b\n\n  c\n", message.MaxBody/13),
+		"- a\n" + strings.Repeat("      ```\n", message.MaxBody/11),
+		"- a\n" + strings.Repeat("  ```\n  ```\n", message.MaxBody/13),
+		"[a](" + strings.Repeat("(", message.MaxBody-5),
+		strings.Repeat("[a](x", message.MaxBody/6) + strings.Repeat(")", message.MaxBody/6),
+		strings.Repeat("[github.com](https://github.com/", message.MaxBody/33) + strings.Repeat(")", message.MaxBody/33),
+		strings.Repeat("![a](x[", message.MaxBody/8) + strings.Repeat(")", message.MaxBody/8),
+		"[a](x \"" + strings.Repeat("[a](x \"", message.MaxBody/8),
+	}
+	for _, text := range texts {
+		start := time.Now()
+		Guard(text)
+		if d := time.Since(start); d > 500*time.Millisecond {
+			t.Errorf("Guard of %d bytes of %.40q took %v, want linear time", len(text), text, d)
+		}
+	}
+}
+
 // TestReferenceUsagesCannotAmplifyTheOutput: a long definition used thousands of
 // times gains at most refGrowthMax characters, then the usages say "(link
 // removed)" (RT-6.15 step 4, #627).

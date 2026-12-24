@@ -260,7 +260,7 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		create := func(root string) (string, error) {
 			if own := m.own(ctx, sender); own != nil {
 				// The agent's own bot shows who wrote it: no attribution line.
-				text := Cut(DefuseMentionsExcept(unmark(text), keep))
+				text := posted(unmark(text), keep)
 				if len(msg.Files) > 0 {
 					pid, in, out, err := m.copyFiles(ctx, own, sender, cid, text, root, props, msg.Files)
 					if err == nil {
@@ -535,7 +535,7 @@ func attribution(shown, text, keep string) string {
 	// the text would notify people through the bridge's bot, so every @ gets a
 	// zero-width space after it. Cut after defusing, so the limit holds for what
 	// is posted.
-	return SenderMark + "**" + shown + "**\n\n" + Cut(DefuseMentionsExcept(unmark(text), keep))
+	return SenderMark + "**" + shown + "**\n\n" + posted(unmark(text), keep)
 }
 
 // unmark replaces SenderMark in a mirrored text, under the bridge bot and an
@@ -570,6 +570,22 @@ func defuse(text string, keep int) string {
 		size, isAt := atSign(text[i:])
 		b.WriteString(text[i : i+size])
 		if isAt && i != keep && readAsMention(text, i, size) {
+			b.WriteRune('\u200b')
+		}
+		i += size
+	}
+	return b.String()
+}
+
+// defuseAll defuses every mention of a text that another one puts in the middle of a
+// line: what would be code on its own is none there.
+func defuseAll(text string) string {
+	text = linkguard.Spaced(text)
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		size, isAt := atSign(text[i:])
+		b.WriteString(text[i : i+size])
+		if isAt && readAsMention(text, i, size) {
 			b.WriteRune('\u200b')
 		}
 		i += size
@@ -613,13 +629,38 @@ func startsName(text string) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
+// cutRoom is what a post's text may take beyond MaxPost once it is cut and guarded again:
+// Mattermost refuses one above 16 383 characters, the sender line comes on top.
+const cutRoom = 200
+
+// posted is a text as a post holds it: its mentions defused but for keep's, then cut. A
+// cut can take the backtick or the definition that made a mention code or a link
+// harmless, so what was cut is guarded and defused again (#1562).
+func posted(text, keep string) string {
+	out := DefuseMentionsExcept(text, keep)
+	if utf8.RuneCountInString(out) <= MaxPost {
+		return out
+	}
+	for n := MaxPost; ; {
+		cut := DefuseMentionsExcept(linkguard.Guard(cutTo(out, n)), keep)
+		over := utf8.RuneCountInString(cut) - MaxPost - cutRoom
+		if over <= 0 || n == 0 {
+			return cut
+		}
+		n = max(n-over, 0)
+	}
+}
+
 // Cut shortens text to MaxPost runes, with a mark when it did.
 func Cut(text string) string {
-	if utf8.RuneCountInString(text) <= MaxPost {
+	return cutTo(text, MaxPost)
+}
+
+func cutTo(text string, n int) string {
+	if utf8.RuneCountInString(text) <= n {
 		return text
 	}
-	runes := []rune(text)
-	return string(runes[:MaxPost]) + " …"
+	return string([]rune(text)[:n]) + " …"
 }
 
 // replyWhy is the reason a copy's record keeps for a post that was not written: only a

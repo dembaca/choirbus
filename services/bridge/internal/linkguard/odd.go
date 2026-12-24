@@ -23,7 +23,15 @@ var emphasis = strings.NewReplacer("`", "", "*", "", "~", "")
 // quoteRE is the `>` of a quote at the start of a label's line.
 var quoteRE = regexp.MustCompile(`\n(?:[ \t]*>)+`)
 
+// imageRE: an image in a label is no text of it (`[![]()host](…)`).
+var imageRE = regexp.MustCompile(`!\[[^\[\]]*\](?:\([^()\n]*\)|\[[^\[\]\n]*\])`)
+
+// aroundHost: what a label may wear around the host without hiding it: brackets, `_` and
+// blanks of any script.
+func aroundHost(c rune) bool { return c == '_' || c == '[' || c == ']' || isSpace(c) }
+
 func odd(label, url string) bool {
+	url = Unescape(url) // Mattermost reads the references and escapes of a destination
 	if hidden.MatchString(label) || oddHost(url) {
 		return true
 	}
@@ -39,7 +47,7 @@ func odd(label, url string) bool {
 	if strings.Contains(p.netloc, "@") {
 		return true
 	}
-	label = strings.Trim(emphasis.Replace(Unescape(quoteRE.ReplaceAllString(label, "\n"))), "_[] \t\r\n")
+	label = strings.TrimFunc(emphasis.Replace(Unescape(imageRE.ReplaceAllString(quoteRE.ReplaceAllString(label, "\n"), ""))), aroundHost)
 	if isPostID(label) {
 		return url != label
 	}
@@ -57,7 +65,7 @@ func odd(label, url string) bool {
 
 // writtenOut is the label plus the full ASCII URL.
 func writtenOut(label, url string) string {
-	label, full := trimSpace(hidden.ReplaceAllString(label, "")), ascii(url)
+	label, full := trimSpace(hidden.ReplaceAllString(label, "")), ascii(Unescape(url))
 	if label != "" && label != full {
 		return label + " (" + full + ")"
 	}
@@ -132,7 +140,7 @@ func isIPv4(segs []string) bool {
 			return false
 		}
 		for _, c := range seg {
-			if !unicode.IsDigit(c) {
+			if c < '0' || c > '9' {
 				return false
 			}
 		}

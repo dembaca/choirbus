@@ -23,27 +23,51 @@
 package linkguard
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
+// passes are the looks after the first one, at most.
+const passes = 3
+
+// nestedReads: how often a text may be read over for the links inside other links.
+const nestedReads = 8
+
 // Guard is a text with every odd link written out, as links.send does for a
 // post without permalinks.
 func Guard(text string) string {
 	text = Spaced(text)
 	out := guardOnce(text)
-	if out != text {
-		// a label written out can start a definition or a link of its own
-		out = guardOnce(out)
+	// a label written out can start a definition or a link of its own: look again
+	// until the text settles, each look takes brackets away
+	for i := 0; i < passes && out != text; i++ {
+		text, out = out, guardOnce(out)
 	}
 	return out
 }
 
 func guardOnce(text string) string {
 	r := []rune(refs(text))
-	return scan(r, func(c *cursor) (int, string) { return c.token() })
+	// read: the characters of the links left as written and read on from inside
+	read, deep := 0, false
+	out := scan(r, func(c *cursor) (int, string) {
+		if deep {
+			return len(r) - c.i, ""
+		}
+		n, out := c.token()
+		read += c.again
+		c.again, deep = 0, read > nestedReads*len(r)
+		return n, out
+	})
+	if deep {
+		// links nested so deep that reading each takes too long: none of them stays
+		// one, each URL shows
+		return strings.ReplaceAll(string(r), "](", "] (")
+	}
+	return out
 }
 
 // cursor is a text being scanned: its runes and, for each position, where the
@@ -52,6 +76,8 @@ func guardOnce(text string) string {
 type cursor struct {
 	r []rune
 	i int
+	// again: the length of a link that token just left to be read from inside
+	again int
 	// next[j] is where a label from j stops: the first line break or `]`
 	// without a backslash before it, len(r) for none
 	next []int
@@ -72,8 +98,12 @@ type cursor struct {
 	// link's label and open the `[` of an escape aside, both in order
 	pairs        map[int]int
 	links, opens []int
-	// inner is where a `](` stands
-	inner []int
+	// ends is where a destination from each position stops as Mattermost reads it,
+	// closers the unescaped `"`, `'` and `)`, blankLines the line breaks before a blank
+	// line
+	ends       []int
+	closers    map[rune][]int
+	blankLines []int
 }
 
 // dest is what follows a label's `]`: where the link ends, the destination as
@@ -105,11 +135,14 @@ func newCursor(r []rune) *cursor {
 
 // bracketed reads where the brackets of the text stand, then the link ends.
 func (c *cursor) bracketed() {
-	c.opens, c.inner = opens(c.r), inner(c.r)
+	c.opens = opens(c.r)
+	c.ends = destEnds(c.r)
+	c.closers, c.blankLines = closers(c.r), blankLines(c.r)
 	c.escapes()
 	c.pairs = pairs(c.r)
-	for _, j := range c.pairs {
-		if c.destination(j + 1).ok {
+	for i, j := range c.pairs {
+		// an image inside a label leaves the label's own link standing
+		if (i == 0 || c.r[i-1] != '!') && c.destination(j+1).ok {
 			c.links = append(c.links, j)
 		}
 	}
@@ -130,15 +163,144 @@ func opens(r []rune) []int {
 	return out
 }
 
-// inner is where a `](` stands.
-func inner(r []rune) []int {
+// isBlank: what ends a destination for Mattermost.
+func isBlank(c rune) bool { return c == ' ' || c >= '\t' && c <= '\r' }
+
+func escaped(r []rune, i int) bool {
+	return r[i] == '\\' && i+1 < len(r) && r[i+1] < 0x80 && strings.IndexByte(escapable, byte(r[i+1])) >= 0
+}
+
+// parens gives each `(` the `)` that pairs with it before a blank.
+func parens(r []rune) map[int]int {
+	out := map[int]int{}
+	var open []int
+	for i := 0; i < len(r); i++ {
+		switch {
+		case escaped(r, i):
+			i++
+		case r[i] == '(':
+			open = append(open, i)
+		case r[i] == ')' && len(open) > 0:
+			out[open[len(open)-1]] = i
+			open = open[:len(open)-1]
+		case isBlank(r[i]):
+			open = open[:0]
+		}
+	}
+	return out
+}
+
+// destEnds gives for each position where a destination from there stops as Mattermost
+// reads it: at a blank or at a `)` whose `(` does not stand after that position.
+func destEnds(r []rune) []int {
+	n := len(r)
+	match := parens(r)
+	ends := make([]int, n+2)
+	ends[n], ends[n+1] = n, n
+	blank := n
+	for i := n - 1; i >= 0; i-- {
+		switch {
+		case isBlank(r[i]):
+			ends[i], blank = i, i
+		case r[i] == ')':
+			ends[i] = i
+		case r[i] == '(':
+			ends[i] = blank
+			if m, ok := match[i]; ok {
+				ends[i] = ends[m+1]
+			}
+		case escaped(r, i):
+			ends[i] = ends[i+2]
+		default:
+			ends[i] = ends[i+1]
+		}
+	}
+	return ends
+}
+
+// closers are where the unescaped `"`, `'` and `)` stand.
+func closers(r []rune) map[rune][]int {
+	out := map[rune][]int{}
+	for i := 0; i < len(r); i++ {
+		switch {
+		case escaped(r, i):
+			i++
+		case r[i] == '"' || r[i] == '\'' || r[i] == ')':
+			out[r[i]] = append(out[r[i]], i)
+		}
+	}
+	return out
+}
+
+// blankLines are the line breaks that a blank line follows.
+func blankLines(r []rune) []int {
 	var out []int
-	for i := 0; i+1 < len(r); i++ {
-		if r[i] == ']' && r[i+1] == '(' {
+	for i, ch := range r {
+		if ch == '\n' && blankAfter(r, i+1) {
 			out = append(out, i)
 		}
 	}
 	return out
+}
+
+func (c *cursor) following(at []int, i int) int {
+	if k := sort.SearchInts(at, i); k < len(at) {
+		return at[k]
+	}
+	return len(c.r)
+}
+
+// titleEnd is where a title at k ends as Mattermost reads it (it may hold escaped
+// closers and line breaks, no blank line), k where none does.
+func (c *cursor) titleEnd(k int) int {
+	if k >= len(c.r) {
+		return k
+	}
+	shut := c.r[k]
+	switch shut {
+	case '"', '\'':
+	case '(':
+		shut = ')'
+	default:
+		return k
+	}
+	if j := c.following(c.closers[shut], k+1); j < c.following(c.blankLines, k) {
+		return j + 1
+	}
+	return k
+}
+
+func skipBlank(r []rune, p int) int {
+	return skip(r, p, isBlank)
+}
+
+// closing reads an optional title and the `)` after a destination: as Mattermost reads
+// them, else as the pattern of links.py does.
+func (c *cursor) closing(p int) (int, bool) {
+	k := skipBlank(c.r, p)
+	if t := c.titleEnd(k); k > p && t > k {
+		if e := skipBlank(c.r, t); e < len(c.r) && c.r[e] == ')' {
+			return e + 1, true
+		}
+	}
+	return closing(c.r, p)
+}
+
+// plainDest reads a destination without angle brackets at p and what closes the link: as
+// Mattermost reads it first; else up to a blank or `)`, but not over a `[`, where a link
+// may start. It gives the link's end and the destination's.
+func (c *cursor) plainDest(p int) (int, int, bool) {
+	if k := c.ends[p]; k > p {
+		if end, ok := c.closing(k); ok {
+			return end, k, true
+		}
+	}
+	k := c.blank[p]
+	if k == p || c.following(c.opens, p) < k {
+		return 0, 0, false
+	}
+	end, ok := c.closing(k)
+	return end, k, ok
 }
 
 // pairs gives each `[` the `]` that pairs with it, as Mattermost does, within a
@@ -239,7 +401,10 @@ func (c *cursor) token() (int, string) {
 	switch c.r[c.i] {
 	case '!', '[':
 		if l, ok := c.link(); ok {
-			return l.n, l.rewrite()
+			if out := l.rewrite(); out != l.raw || !l.nested {
+				return l.n, out
+			}
+			c.again = l.n
 		}
 	case '<', 'h', 'w':
 		if n := bareLen(c.r, c.i); n > 0 {
@@ -324,6 +489,9 @@ type link struct {
 	raw   string
 	label string
 	dest  string
+	// nested: a `[` stands inside, after its own. Mattermost may read a link there instead, so
+	// a link left as written is read on from inside.
+	nested bool
 }
 
 // rewrite is the link written out when it is odd, else as it stands.
@@ -368,7 +536,7 @@ func (c *cursor) link() (link, bool) {
 		return link{}, false
 	}
 	d := c.destination(end + 1)
-	return link{n: d.end - c.i, raw: string(r[c.i:d.end]), label: string(r[ls:end]), dest: string(r[d.from:d.to])}, true
+	return link{n: d.end - c.i, raw: string(r[c.i:d.end]), label: string(r[ls:end]), dest: string(r[d.from:d.to]), nested: slices.Contains(r[ls:d.end], '[')}, true
 }
 
 // destination reads what follows a label's `]` at p: `(`, blanks, the
@@ -392,29 +560,13 @@ func (c *cursor) readDest(p int) dest {
 	if d := c.angleDest(p); d.ok {
 		return d
 	}
-	k := c.blank[p]
-	// a `(` left open before a link: Mattermost reads on, and the link inside is the link
-	if k == p || c.opensLink(p, k) {
-		return dest{}
-	}
-	end, ok := closing(r, k)
+	end, k, ok := c.plainDest(p)
 	from, to := p, k
-	if k-p >= 2 && r[p] == '<' && r[k-1] == '>' {
+	if ok && k-p >= 2 && r[p] == '<' && r[k-1] == '>' {
 		// links.py's _dest drops the angle brackets only as a pair
 		from, to = p+1, k-1
 	}
 	return dest{end: end, from: from, to: to, ok: ok}
-}
-
-// opensLink: a `[` in the range [p, k) with a `](` after it: the `(` of a destination
-// there stays open, so Mattermost reads on, and the link inside is the link.
-func (c *cursor) opensLink(p, k int) bool {
-	i := sort.SearchInts(c.opens, p)
-	if i == len(c.opens) {
-		return false
-	}
-	j := sort.SearchInts(c.inner, c.opens[i])
-	return j < len(c.inner) && c.inner[j] < k-1
 }
 
 // angleDest reads `<…>` at p (no angle bracket or line break inside) and what
@@ -428,13 +580,19 @@ func (c *cursor) angleDest(p int) dest {
 	if k >= len(r) || r[k] != '>' {
 		return dest{}
 	}
-	end, ok := closing(r, k+1)
+	end, ok := c.closing(k + 1)
 	return dest{end: end, from: p + 1, to: k, ok: ok}
 }
 
+// skipSpace passes the blanks from p, and the marks of a quote at the start of a line:
+// Mattermost takes them off before it reads a link.
 func skipSpace(r []rune, p int) int {
-	for p < len(r) && isSpace(r[p]) {
-		p++
+	return skip(r, p, isSpace)
+}
+
+func skip(r []rune, p int, blank func(rune) bool) int {
+	for atLine := false; p < len(r) && (blank(r[p]) || atLine && r[p] == '>'); p++ {
+		atLine = atLine || r[p] == '\n'
 	}
 	return p
 }
@@ -488,7 +646,7 @@ func title(r []rune, p int) int {
 // label without a `[` of its own.
 func (c *cursor) labelEnd(ls int) int {
 	if pair, ok := c.pairs[ls-1]; ok && c.destination(pair+1).ok {
-		if c.links[sort.SearchInts(c.links, ls)] < pair {
+		if k := sort.SearchInts(c.links, ls); k < len(c.links) && c.links[k] < pair {
 			return -1
 		}
 		return pair

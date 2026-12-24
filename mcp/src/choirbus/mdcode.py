@@ -20,16 +20,20 @@ from html.entities import html5
 
 _LINE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)?")
 # A fence line: no backtick may follow the run. [1] indent, [2] the run.
-_OPEN = re.compile(r"([ \t]*)(`{3,}|~{3,})[^`]*")
+# The run and the rest are possessive: a long run before a backtick is tried once.
+_OPEN = re.compile(r"([ \t]*)(`{3,}+|~{3,}+)[^`]*+")
 # A fence right after a list marker: its block lives in the list item.
-_IN_ITEM = re.compile(r"[ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)+(?:`{3,}|~{3,})[^`]*")
-_ITEM = re.compile(r" {0,3}(?:[-+*]|(\d{1,9})[.)]) {1,4}(?=\S)")
+# `\d` and `\s` are ASCII only here, as in the bridge's patterns.
+_IN_ITEM = re.compile(r"[ \t]*+(?:(?:[-+*]|\d{1,9}[.)])[ \t]++)++(?:`{3,}+|~{3,}+)[^`]*+", re.ASCII)
+_ITEM = re.compile(r" {0,3}(?:[-+*]|(\d{1,9})[.)]) {1,4}(?=[^ \t])", re.ASCII)
 # What may take a later backtick: a link, a `<…>` form, an address.
-_TAKES = re.compile(r"://|www\d{0,3}\.|<(?=\S)|\](?=[(\[])", re.I)
+_TAKES = re.compile(r"://|www\d{0,3}\.|<(?=\S)|\](?=[(\[])", re.I | re.ASCII)
+# What the bridge's TrimSpace takes: Python's `str.strip` takes U+001C to U+001F too.
+_SPACE = "".join(c for c in map(chr, range(0x3001)) if c.isspace() and not "\x1c" <= c <= "\x1f")
 # A vertical tab or form feed: Mattermost cuts a paragraph that starts with one short at its
 # end, which joins lines. The guards make each a space first.
 _CUTS = str.maketrans("\v\f", "  ")
-_ESCAPABLE = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+ESCAPABLE = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 REFERENCE = re.compile(r"&(#[0-9]{1,8}|#[xX][0-9a-fA-F]{1,8}|[a-zA-Z][a-zA-Z0-9]{0,31});")
 
 
@@ -42,12 +46,12 @@ def _closes(line: str, run: str) -> bool:
     """`line`, its indent cut, closes the fence `run` as Mattermost reads it."""
     if not line.startswith(run):
         return False
-    return not line[len(run):].strip().strip(run[0])
+    return not line[len(run):].strip(_SPACE).strip(run[0])
 
 
 def _escapes(text: str, i: int) -> bool:
     """The backslash at i takes the character after it."""
-    return text[i] == "\\" and i + 1 < len(text) and text[i + 1] in _ESCAPABLE
+    return text[i] == "\\" and i + 1 < len(text) and text[i + 1] in ESCAPABLE
 
 
 class _Scan:
@@ -60,6 +64,9 @@ class _Scan:
         self.no_fence = False  # a fence line was in doubt: no later one is trusted
         self.in_item = False  # a list item holds a fence: no indented one until the item ends
         self.tainted = False  # the paragraph holds what may take a backtick
+        # by where a list item's text starts: its last line, and the least indent after it
+        self.items: dict[int, tuple[int, int]] = {}
+        self.noted = 0  # the lines `items` holds
 
     def run(self) -> list[tuple[int, int]]:
         i = 0
@@ -121,18 +128,26 @@ class _Scan:
 
     def _item_holds(self, i: int, width: int) -> bool:
         """A list item above holds line i, its text at most three spaces left of `width`."""
-        low = width
-        for j in range(i - 1, -1, -1):
+        self._note(i)
+        near = max((line, at, low) for at, (line, low) in self.items.items() if at <= width) if any(
+            at <= width for at in self.items) else None
+        if not near:
+            return False
+        _, at, low = near
+        return width - at <= 3 and min(low, width) >= at
+
+    def _note(self, upto: int) -> None:
+        """Take the lines before `upto` into `items`, each once: a walk back from every
+        fence would read a long list again and again."""
+        for j in range(self.noted, upto):
             line = self.lines[j]
             if not line.strip(" \t"):
                 continue
-            at = self._item_text(j)
-            if 0 < at <= width:
-                return width - at <= 3 and low >= at
-            low = min(low, _indent(line))
-            if not low:
-                return False
-        return False
+            indent = _indent(line)
+            self.items = {at: (seen, min(low, indent)) for at, (seen, low) in self.items.items()}
+            if at := self._item_text(j):
+                self.items[at] = (j, 1 << 30)
+        self.noted = max(self.noted, upto)
 
     def _item_text(self, j: int) -> int:
         """Where the text of the list item on line j starts, 0 where none starts there.

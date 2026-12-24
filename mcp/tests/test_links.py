@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from choirbus import asks, links, tasks
+from choirbus import asks, links, server, tasks
 
 PL = "https://mm.example/agents/pl/"
 POST_ID = "if61sbeu1b88xf6wjpimzuh8uy"
@@ -340,3 +340,30 @@ def test_reference_usages_cannot_amplify_the_output():
     out = links.send("[github.com] " * 2500 + "\n\n[github.com]: " + mid, post_url="")
     assert out.startswith(f"github.com ({mid}) github.com ({mid}) github.com (link removed) ")
     assert out.count(mid) == 3  # two usages and the definition line
+
+
+SLOW_ONCE = {
+    "tildes": "~" * 65535 + "`",
+    "tildes-in-an-item": "- " + "~" * 65533 + "`",
+    "indented-blocks": "- a\n" + "\n      b\n\n  c\n" * 5000,
+    "indented-fences": "- a\n" + "      ```\n" * 6000,
+    "item-fences": "- a\n" + "  ```\n  ```\n" * 5000,
+    "parentheses": "[a](" + "(" * 65531,
+    "titles": "[a](x \"" * 8192,
+    "nested-links": "[a](x" * 10922 + ")" * 10922,
+    "nested-host-links": "[github.com](https://github.com/" * 1985 + ")" * 1985,
+    "nested-images": "![a](x[" * 8192 + ")" * 8192,
+    "ats": "@" * 65536,
+    "ats-and-a-name": "@" * 65529 + "channel",
+}
+
+
+@pytest.mark.parametrize("text", SLOW_ONCE.values(), ids=SLOW_ONCE.keys())
+def test_texts_that_once_took_seconds_are_guarded_at_once(text):
+    """RT-6.15 step 4, #1562: shapes that are no short pattern repeated (a long run
+    before a backtick, one list item with very many fences or indented blocks, a long
+    run of @), at the size of a bus message."""
+    start = time.perf_counter()
+    server._unbroadcast(links.send(text, post_url=""))
+    server._mentions(text, server._AT_NAME)
+    assert time.perf_counter() - start < 1
