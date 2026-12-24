@@ -168,9 +168,10 @@ PROVEN = {
         # the presence body gained `foreign_requests` (encode_presence) and foreignmark.shown_context reads the
         # card's scope, which this walk reaches; an older reader ignores the key: the tags pass again; the same
         # (RT-6.63 step 4): decode_attestation reads the optional `home_public` (absent: public), which this walk
-        # reaches; an older reader ignores the key: the tags pass again; #1521's review: the walk reaches the
-        # foreign gate's release and the mark's Mattermost ids, no reader of a bridge record: the tags pass again
-        "a1382b9f6a94e0b9cbc68204ddd9319d2f5426cdb1735fc0d9b109f90e55ef88",
+        # reaches; an older reader ignores the key: the tags pass again; #1495 (review of #1521): keystore's
+        # HostFile.set_aside and the inverted read paths, the foreign gate's release and the mark's Mattermost ids,
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "0e4766dc73c435d8b16a5bffff6b55df219c7a8d1c269767dc659c3dd4bdd506",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -330,7 +330,7 @@ def test_a_held_post_that_cannot_be_read_again_asks_the_requester_to_write_anew(
     assert client.sent[-1][0] == foreigngate.WRITE_AGAIN_TEXT and client.sent[-1][1]["root_id"] == original.id
     kept = foreignhold.held_for(AGENT)[original.id]
     assert kept.gone and (held.ask, "white_check_mark") in client.marked
-    assert foreignhold.shown([original], AGENT)[0].message == "held back, from stranger"
+    assert not kept.released and not kept.asking(time.time())               # it stays hidden, asked about no more
 
 
 def test_the_home_s_consumer_starts_at_the_oldest_open_entry_and_hands_over_nothing_twice() -> None:

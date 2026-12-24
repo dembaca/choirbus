@@ -1,14 +1,19 @@
 """The held foreign requests and the kept "No"s (ADR-045 point 3, RT-6.63 step 5): what the host remembers of a
-stranger's request it held back from one of its agents, and what every read path of that agent shows instead.
+stranger's request it held back from one of its agents.
 
 One entry of the login store per installation (`entry_name`), which every session of the owner on
 this host shares, so a restart keeps it and the next session of an agent applies an answer that came after its own
 ended. It holds no secret and no text of a request: per held post its id, its thread, how it reached the agent, the
 requester (an agent's name or a person's anchor, and the anchor the setting judges), the home, the agent, the time,
 the ask and its answer; per person and home a "No" with the number of the record in force as it was given; per agent
-and recipient the time of its own last DM to them (an answer to it passes, ADR-045 point 6). An entry
-with no answer lapses after HELD_SEC, a "No" after NO_SEC. Where the store cannot be used, the entry is held for this
-session only (`stored` False) and no ask goes out (RT-6.63, error handling of step 5).
+and recipient the time of its own last DM to them (an answer to it passes, ADR-045 point 6). The ask of an entry
+lapses after HELD_SEC, the entry itself after ENTRY_SEC, a "No" after NO_SEC. The entry is bounded (BYTES_MAX, below
+what HostFile.load reads; PER_PERSON unanswered entries a person); when full, entries with no ask go first, then
+answered ones, an open ask and a "No" last (`_fit`). What drops out stays hidden: while a record is in force the read
+paths judge every stranger's post anew (foreignview), the store only says what was released. Fields this release
+does not know are kept as they are, a broken entry alone is skipped, and a file that cannot be decoded is set aside
+and started anew. Where the store cannot be used, the entry is held for this session only (`stored` False) and no
+ask goes out (RT-6.63, error handling of step 5).
 """
 
 from __future__ import annotations
@@ -18,8 +23,8 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from collections.abc import Iterator, Mapping
+from dataclasses import MISSING, dataclass, field, fields, replace
 from types import MappingProxyType
 from typing import Any
 
@@ -29,10 +34,13 @@ from .model import Post
 log = logging.getLogger(__name__)
 
 FORM = 1
-HELD_SEC = 24 * 3600     # a held post with no answer lapses (ADR-045 point 3)
+HELD_SEC = 24 * 3600     # the ask of a held post lapses (ADR-045 point 3); the post stays held
 NO_SEC = 30 * 86400      # a "No" holds for that person and home (ADR-045 point 4)
-HELD_MAX = 256           # entries kept; the oldest go first
+ENTRY_SEC = NO_SEC       # a held entry is kept at most so long; past it the read paths judge the post anew
+HELD_MAX = 256           # entries kept; see _fit for which go first
 NOS_MAX = 256
+BYTES_MAX = 48 * 1024    # the whole entry, below the 65,536 characters HostFile.load reads
+PER_PERSON = 16          # unanswered entries of one person; beyond, a post is held with no entry and no ask
 ASKS_MAX = 3             # the server's asks open per agent (ADR-045 point 4)
 LOCK_SEC = 2.0
 LATER_MAX = 64           # posts not judged yet kept per agent across a restart (RT-6.63 step 5)
@@ -73,15 +81,24 @@ class Held:
     told: bool = False       # the requester got the system reply that the agent asked its person
     later: bool = False      # not judged yet (the carrier or a follow not settled): judged again
     gone: bool = False       # the post could not be read again: the requester was asked to write anew
+    # The fields a later release wrote that this one does not know, kept as they are when it writes the entry.
+    extra: tuple[tuple[str, Any], ...] = field(default=(), compare=False, repr=False)
 
     @property
     def released(self) -> bool:
         return self.answer in RELEASED
 
-    @property
-    def open(self) -> bool:
-        """Its ask is out (or its slot reserved) and not answered."""
-        return bool(self.ask) and not self.answer and not self.gone
+    def lapsed(self, now: float) -> bool:
+        """Its ask lapsed unanswered (HELD_SEC): an answer releases nothing now; the post stays held."""
+        return not self.answer and now - self.at >= HELD_SEC
+
+    def asking(self, now: float) -> bool:
+        """The server's ask for it is open (or its slot reserved, RESERVED): asked, not answered, not lapsed, its
+        post still readable."""
+        return bool(self.ask) and not self.answer and not self.gone and not self.lapsed(now)
+
+    def person(self) -> str:
+        return self.anchor or self.who
 
 
 @dataclass
@@ -122,37 +139,131 @@ def _store() -> keystore.HostFile:
     return keystore.HostFile(keystore.store_directory())
 
 
+class Undecodable(ValueError):
+    """The entry is no JSON object of this form: it is set aside and started anew (_change_stored)."""
+
+
 def _decode(text: str | None) -> _State:
+    """The entry as it was written: a broken held entry, "No" or DM time is skipped alone, an unknown field kept."""
     if not text:
         return _State({}, {})
-    doc = json.loads(text)
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        raise Undecodable("no JSON") from None
     if not isinstance(doc, dict) or doc.get("form") != FORM:
-        raise ValueError("another form")
-    return _State(_held_of(doc), _nos_of(doc), {k: int(v) for k, v in (doc.get("dms") or {}).items()})
+        raise Undecodable("another form")
+    return _State(_held_of(doc.get("held")), _pairs(doc.get("nos"), _no_of), _pairs(doc.get("dms"), _time_of))
 
 
-def _held_of(doc: Mapping[str, Any]) -> dict[str, Held]:
-    return {h["post"]: Held(**h) for h in doc.get("held", []) if isinstance(h, dict)}
+_FIELDS = {f.name: f.type for f in fields(Held) if f.name != "extra"}
+_REQUIRED = {f.name for f in fields(Held) if f.default is MISSING and f.default_factory is MISSING}
 
 
-def _nos_of(doc: Mapping[str, Any]) -> dict[str, tuple[int, int]]:
-    return {k: (int(v[0]), int(v[1])) for k, v in (doc.get("nos") or {}).items()}
+def _held_of(items: Any) -> dict[str, Held]:
+    got = (_held_one(h) for h in (items if isinstance(items, list) else ()))
+    return {h.post: h for h in got if h is not None}
+
+
+def _held_one(raw: Any) -> Held | None:
+    """One held entry, None when it is broken: not an object, a field this release needs missing or of another
+    type, no post id."""
+    if not isinstance(raw, dict) or not _REQUIRED <= raw.keys():
+        return None
+    known = {k: v for k, v in raw.items() if k in _FIELDS}
+    if not all(_typed(v, _FIELDS[k]) for k, v in known.items()) or not known["post"]:
+        return None
+    return Held(**known, extra=tuple(sorted((str(k), v) for k, v in raw.items() if k not in _FIELDS)))
+
+
+def _typed(value: Any, kind: Any) -> bool:
+    if kind in ("bool", bool):
+        return type(value) is bool
+    return type(value) is int if kind in ("int", int) else isinstance(value, str)
+
+
+def _pairs(items: Any, one: Any) -> dict[str, Any]:
+    """The items of a mapping that read well (`one` returns None for one that does not)."""
+    if not isinstance(items, dict):
+        return {}
+    return {k: v for k, v in ((str(k), one(raw)) for k, raw in items.items()) if v is not None}
+
+
+def _no_of(raw: Any) -> tuple[int, int] | None:
+    ok = isinstance(raw, list) and len(raw) == 2 and all(type(v) is int for v in raw)
+    return (raw[0], raw[1]) if ok else None
+
+
+def _time_of(raw: Any) -> int | None:
+    return raw if type(raw) is int else None
+
+
+# The fields release, the asks and the timers keep: written only where they differ from their default, so an entry
+# that needs none takes no more room than before (BYTES_MAX).
+_SPARSE = ("digest", "post_at", "fyi", "wants_ask", "pending", "reasked", "told", "later", "gone")
+
+
+def _entry_json(h: Held) -> dict[str, Any]:
+    return {**dict(h.extra), **{k: getattr(h, k) for k in _FIELDS if k not in _SPARSE or getattr(h, k)}}
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
 def _encode(state: _State) -> str:
-    return json.dumps({"form": FORM, "held": [asdict(h) for h in state.held.values()],
-                       "nos": {k: list(v) for k, v in state.nos.items()}, "dms": state.dms}, sort_keys=True,
-                      separators=(",", ":"))
+    return _dumps({"form": FORM, "held": [_entry_json(h) for h in state.held.values()],
+                   "nos": {k: list(v) for k, v in state.nos.items()}, "dms": state.dms})
+
+
+def _tier(h: Held, now: float) -> int:
+    """Which go first when the entry is full: 0 an entry with no ask, 1 one answered (or its ask lapsed), 2 one
+    with an open ask or a "No"."""
+    if h.answer == NO or h.asking(now):
+        return 2
+    return 1 if h.ask or h.answer else 0
+
+
+def _held_order(held: Mapping[str, Held], now: float) -> list[Held]:
+    """The order in which held entries go: by tier, the oldest first."""
+    return sorted(held.values(), key=lambda h: (_tier(h, now), h.at))
 
 
 def _pruned(state: _State, now: float) -> _State:
-    """Without what lapsed, and within the bounds: the oldest go first."""
-    held = {p: h for p, h in state.held.items() if h.released or now - h.at < HELD_SEC}
-    held = dict(sorted(held.items(), key=lambda kv: kv[1].at)[-HELD_MAX:])
+    """Without what lapsed, and within the bounds."""
+    kept = {p: h for p, h in state.held.items() if now - h.at < ENTRY_SEC}
+    held = {h.post: h for h in sorted(_held_order(kept, now)[-HELD_MAX:], key=lambda h: h.at)}
     nos = {k: v for k, v in state.nos.items() if now - v[0] < NO_SEC}
     nos = dict(sorted(nos.items(), key=lambda kv: kv[1][0])[-NOS_MAX:])
     dms = dict(sorted(((k, v) for k, v in state.dms.items() if now - v < HELD_SEC), key=lambda kv: kv[1])[-NOS_MAX:])
     return _State(held, nos, dms)
+
+
+def _drops(state: _State, now: float) -> Iterator[tuple[dict[str, Any], str, int]]:
+    """What may go when the entry is full, in order, each with about the bytes it takes: held entries with no ask,
+    answered ones, the DM times, held entries with an open ask or a "No", the "No"s."""
+    order = _held_order(state.held, now)
+    for h in (h for h in order if _tier(h, now) < 2):
+        yield state.held, h.post, len(_dumps(_entry_json(h))) + 1
+    for k, v in sorted(state.dms.items(), key=lambda kv: kv[1]):
+        yield state.dms, k, len(_dumps(k)) + len(_dumps(v)) + 2
+    for h in (h for h in order if _tier(h, now) == 2):
+        yield state.held, h.post, len(_dumps(_entry_json(h))) + 1
+    for k, n in sorted(state.nos.items(), key=lambda kv: kv[1][0]):
+        yield state.nos, k, len(_dumps(k)) + len(_dumps(list(n))) + 2
+
+
+def _fit(state: _State, now: float) -> None:
+    """Within BYTES_MAX (ASCII: characters are bytes), dropping in _drops' order."""
+    while (over := len(_encode(state)) - BYTES_MAX) > 0:
+        gone = 0
+        for bucket, key, size in list(_drops(state, now)):
+            if gone >= over:
+                break
+            del bucket[key]
+            gone += size
+        if not gone:
+            return
 
 
 def _merged(stored: _State) -> _State:
@@ -165,7 +276,7 @@ def _read_store() -> _State:
         return _State({}, {})
     try:
         return _decode(_store().load(name))
-    except (OSError, ValueError, TypeError, KeyError, keystore.KeyStoreError) as exc:
+    except (OSError, ValueError, keystore.KeyStoreError) as exc:  # Undecodable too: set aside at the next write
         log.info("foreign requests: the held entries were not read: %s", type(exc).__name__)
         return _State({}, {})
 
@@ -202,7 +313,7 @@ def _change(update: Any, now: float | None = None) -> bool:
     if name:
         try:
             return _change_stored(name, update, at)
-        except (OSError, ValueError, TypeError, KeyError, keystore.KeyStoreError) as exc:
+        except (OSError, ValueError, keystore.KeyStoreError) as exc:
             log.info("foreign requests: the held entries were not written: %s", type(exc).__name__)
     with _lock:
         update(_local)
@@ -224,21 +335,43 @@ def _change_stored(name: str, update: Any, at: float) -> bool:
             raise OSError("locked")
         time.sleep(0.02)
     try:
-        state = _pruned(_decode(store.load(name)), at)
+        state = _pruned(_loaded(store, name), at)
         update(state)
+        _fit(state, at)
         store.save(name, _encode(state))
     finally:
         store.unlock(handle)
     return True
 
 
+def _loaded(store: keystore.HostFile, name: str) -> _State:
+    """The stored entry; one that cannot be decoded is set aside (`<name>_broken`, the last such kept) and the
+    entry starts anew: what it held stays hidden, judged anew by the read paths."""
+    try:
+        return _decode(store.load(name))
+    except Undecodable as exc:
+        log.warning("foreign requests: the held entries could not be decoded (%s): set aside, started anew", exc)
+        store.set_aside(name, name + "_broken")
+        return _State({}, {})
+
+
 def hold(h: Held, now: float | None = None) -> bool:
-    """Keep `h`, unless that post is held already (a post that waited to be judged is replaced); True when the
-    store keeps it (an ask may go out)."""
+    """Keep `h`, unless that post is held already (a post that waited to be judged, `later`, is replaced); True when
+    the store keeps it (an ask may go out). False also for a person with PER_PERSON unanswered entries: the post is
+    held all the same, with no entry and no ask."""
+    took: list[bool] = []
+
     def put(s: _State) -> None:
-        if (kept := s.held.get(h.post)) is None or kept.later:
-            s.held[h.post] = h
-    return _change(put, now)
+        kept = s.held.get(h.post)
+        if kept is not None and not kept.later:
+            took.append(True)
+            return
+        if sum(1 for o in s.held.values() if not o.answer and not o.later and o.person() == h.person()) \
+                >= PER_PERSON:
+            return
+        s.held[h.post] = h
+        took.append(True)
+    return _change(put, now) and bool(took)
 
 
 def wait(h: Held, now: float | None = None) -> bool:
@@ -287,12 +420,14 @@ def reserve_ask(post: str, now: float | None = None) -> bool:
     (`wants_ask`) for a free slot."""
     got: list[bool] = []
 
+    at = time.time() if now is None else now
+
     def take(s: _State) -> None:
         h = s.held.get(post)
-        if h is None or h.ask or h.answer or h.gone or h.later:
+        if h is None or h.ask or h.answer or h.gone or h.later or h.lapsed(at):
             got.append(False)
             return
-        mine = [e for e in s.held.values() if e.agent == h.agent and e.open]
+        mine = [e for e in s.held.values() if e.agent == h.agent and e.asking(at)]
         free = len(mine) < ASKS_MAX and not any(e.anchor == h.anchor and e.home == h.home for e in mine)
         s.held[post] = replace(h, ask=RESERVED if free else "", wants_ask=True)
         got.append(free)
@@ -334,7 +469,8 @@ def _set(state: _State, post: str, **fields: Any) -> None:
 
 def open_asks(agent: str, now: float | None = None) -> list[Held]:
     """The server's asks open for `agent`: asked (or its slot reserved), not answered, not lapsed."""
-    return [h for h in held_for(agent, now).values() if h.open]
+    at = time.time() if now is None else now
+    return [h for h in held_for(agent, now).values() if h.asking(at)]
 
 
 def may_ask(agent: str, anchor: str, home: str, now: float | None = None) -> bool:
@@ -376,39 +512,26 @@ def digest(post: Post) -> str:
     """What a release compares: the post's thread, text and files as it was held (RT-6.63 step 7: "Once"
     releases exactly that post)."""
     parts = (post.root_id or "", post.message or "", *sorted(f.id for f in post.files))
-    return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:32]
+    return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:24]
 
 
-# --- what the agent reads instead -----------------------------------------------------------------------------
+# --- what the agent reads instead (foreignview decides when) -----------------------------------------------------------------------------
 
 def held_text(who: str) -> str:
     return f"held back, from {who}"
 
 
-def blank(post: Post, h: Held) -> Post:
+def blank(post: Post, who: Held | str) -> Post:
     """The post as the addressed agent reads it while it is held: who sent it, no text, no files, nothing else."""
-    text = held_text(h.who)
-    raw = {"id": post.id, "channel_id": post.channel_id, "root_id": post.root_id, "user_id": post.user_id,
-           "create_at": post.create_at, "message": text, "held_back": True}
+    text = held_text(who.who if isinstance(who, Held) else who)
+    raw = blank_raw({k: getattr(post, k) for k in _RAW_KEPT}, text)
     return Post(id=post.id, channel_id=post.channel_id, root_id=post.root_id, user_id=post.user_id,
                 create_at=post.create_at, edit_at=post.edit_at, message=text, raw=MappingProxyType(raw))
 
 
-def shown(posts: Sequence[Post], agent: str) -> list[Post]:
-    """`posts` as `agent` may read them: every one held from it blanked (RT-6.63 step 5)."""
-    if not agent or not posts:
-        return list(posts)
-    held = {p: h for p, h in held_for(agent).items() if not h.released}
-    return [blank(p, held[p.id]) if p.id in held else p for p in posts]
+_RAW_KEPT = ("id", "channel_id", "root_id", "user_id", "create_at")
 
 
-def shown_raw(items: Iterable[Mapping[str, Any]], agent: str) -> list[dict[str, Any]]:
-    """Raw posts (JSON) as `agent` may read them, for the `raw` read paths."""
-    held = {p: h for p, h in held_for(agent).items() if not h.released} if agent else {}
-    out = []
-    for item in items:
-        h = held.get(str(item.get("id", "")))
-        out.append(dict(item) if h is None else {k: item.get(k) for k in ("id", "channel_id", "root_id", "user_id",
-                                                                           "create_at")}
-                   | {"message": held_text(h.who), "held_back": True})
-    return out
+def blank_raw(item: Mapping[str, Any], text: str) -> dict[str, Any]:
+    """A raw post (JSON) as the addressed agent reads it while it is held: `text` is held_text's."""
+    return {k: item.get(k) for k in _RAW_KEPT} | {"message": text, "held_back": True}
