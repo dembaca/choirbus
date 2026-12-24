@@ -13,7 +13,7 @@ import pytest
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import HOME, ME, NOW, _offer, _record, host  # noqa: F401
 
-from choirbus import (asks, channel, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
+from choirbus import (asks, channel, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
                       identity, natsbus, server, trust)
 from choirbus.foreignhold import Held
 from choirbus.model import Me, Post, Thread
@@ -183,7 +183,7 @@ def test_a_stranger_s_first_request_is_held_without_its_text_and_the_server_asks
     assert TEXT not in need + context and "stranger" in need
     mark = foreignmark._mark_of(context.rpartition("\n")[2])                  # the card's mark, the record on it
     assert (mark.source, mark.who, mark.post, mark.iat) == ("person", "stranger", e.post.id, NOW) and mark.record
-    assert foreignmark.shown_context(context, foreignmark.MARK_SCOPE).endswith("for 30 days.")
+    assert foreignmark.shown_context(context, foreignmark.MARK_SCOPE).endswith(foreignask.NO_SESSION_TEXT)
     ((reply, kw),) = client.sent                                               # one system reply in their thread
     assert "asked its person" in reply and kw["root_id"] == e.post.id
     assert foreignhold.held_for(AGENT)[e.post.id].ask == "n1:projekt-x:801"

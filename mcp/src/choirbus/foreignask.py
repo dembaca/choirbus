@@ -12,6 +12,7 @@ from .foreignrecord import Setting
 
 ASKED_TEXT = "This agent asked its person about this request."
 WRITE_AGAIN_TEXT = "This agent could not read your request again after a restart: please write it again."
+NO_SESSION_TEXT = "An answer given while no session runs may be lost; the agent then asks anew."
 
 
 def ask_texts(held: Held, setting: Setting) -> tuple[str, str]:
@@ -24,7 +25,7 @@ def ask_texts(held: Held, setting: Setting) -> tuple[str, str]:
     # the post's id as code: the bridge links a bare id with the start of its text (postlinks), never one in code
     context = (f"Held back: post `{held.post}` in {held.home}. Its text reaches nobody before your answer.\n"
                f"{ANSWERS[0]}: this post and later ones of theirs here. {ANSWERS[1]}: this post only. "
-               f"{ANSWERS[2]}: none, for 30 days.\n{mark}")
+               f"{ANSWERS[2]}: none, for 30 days.\n{NO_SESSION_TEXT}\n{mark}")
     return need, context
 
 
