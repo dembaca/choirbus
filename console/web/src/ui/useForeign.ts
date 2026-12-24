@@ -112,6 +112,20 @@ function sendMissing(at: Acting): void {
   }), () => {})
 }
 
+/** What this browser signed against what the agents state: nothing of it where a newer record exists, and no
+ * "Renew" or "Send again" before the agents' list was read, which alone tells that. */
+function shownFrom(last: SavedForeign | null, picks: ForeignPicks, mine: ForeignIn["mine"], now: number) {
+  const newer = foreignElsewhere(last, mine)
+  const saved = newer ? null : last
+  const state = foreignBox(saved, newer ? NO_FOREIGN_PICKS : picks)
+  const sure = mine !== undefined && saved !== null ? saved : null
+  return {
+    ...state, saved, newer,
+    renewable: sure !== null && now < sure.until && !state.pending,
+    missing: sure !== null && now < sure.exp ? lacking(sure, now) : [],
+  }
+}
+
 /** The page's foreign requests (ADR-045): what this browser signed, what is picked and not yet signed, and what
  * the buttons do. Where an agent states a newer record, nothing is shown as known and nothing is signed: the page
  * cannot show that record, so it never replaces it. */
@@ -121,11 +135,7 @@ export function useForeign(input: ForeignIn) {
   const [picks, setPicks] = useState<ForeignPicks>(NO_FOREIGN_PICKS)
   const signing = useRun(setSaved)
   const now = Math.floor((input.now ?? Date.now()) / 1000)
-  const newer = foreignElsewhere(saved, input.mine)
-  const known = newer ? null : saved
-  const state = foreignBox(known, newer ? NO_FOREIGN_PICKS : picks)
-  // until the agents' list was read, nothing tells whether a newer record exists
-  const sure = input.mine !== undefined && !newer
+  const view = shownFrom(saved, picks, input.mine, now)
   const pick = (next: (was: ForeignPicks) => ForeignPicks): void => { setPicks(next); signing.setNote(null) }
 
   const at: Acting = { input, anchor, signing, setSaved }
@@ -133,9 +143,7 @@ export function useForeign(input: ForeignIn) {
   const sign = (wanted: "picked" | "renew"): Promise<boolean> =>
     signNext(at, wanted === "renew" ? NO_FOREIGN_PICKS : picks, () => { setPicks(NO_FOREIGN_PICKS) })
   return {
-    ...state, anchor, now, saved: known, newer, busy: signing.busy, note: signing.note, sign,
-    renewable: sure && known !== null && now < known.until && !state.pending,
-    missing: sure && known !== null && now < known.exp ? lacking(known, now) : [],
+    ...view, anchor, now, busy: signing.busy, note: signing.note, sign,
     pick: (def: ForeignLevel) => { pick((was) => ({ ...was, def })) },
     pickHome: (home: string, level: ForeignLevel | "") => { pick((was) => ({ ...was, homes: { ...was.homes, [home]: level } })) },
     take: (home: string, person: string) => {
