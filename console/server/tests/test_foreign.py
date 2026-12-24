@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from choirbus import foreignmark, signedobj
 from choirbus.natsbus import OpenAsk, PresenceCard, encode_ask_record, encode_presence
@@ -18,11 +21,13 @@ from console_server.fleet import Fleet
 ASK = "n1:dev:2106"
 RECORD = b'{"the":"signed record"}'
 MARKED = f"presence.attest.{B}.v1"
+VECTORS = json.loads((Path(__file__).parents[3] / "tests" / "vectors" / "foreign-requests.json")
+                     .read_text(encoding="utf-8"))
 
 
-def marked(source: str = "agent", who: str = B, iat: int = 7, **over: Any) -> OpenAsk:
+def marked(source: str = "agent", who: str = B, iat: int = 7, text: str = "", **over: Any) -> OpenAsk:
     line = foreignmark.mark_line(foreignmark.Mark(
-        source, who, "dev", "n1:dev:2100", iat, RECORD if iat else b""))
+        source, who, "dev", "n1:dev:2100", iat, RECORD if iat else b"", text=text))
     fields: dict[str, Any] = dict(
         mm=ASK, kind="question", human="dion", title="A request from bot", asked=int(NOW) - 30,
         context=f"Someone of another circle asks one of your agents.\n\n{line}", decision="Let it answer?",
@@ -56,7 +61,8 @@ def test_the_owner_gets_the_block_with_the_person_the_attestation_names() -> Non
     f, _ = fleet_with(marked(), state="9")
     got = row_for(f, "dion")["foreign"]
     assert got == {"from": "agent", "who": B, "home": "dev", "post": "n1:dev:2100", "iat": 7,
-                   "record": signedobj.b64u(RECORD), "known": 9, "anchor": "erin.x", "name": "erin.x"}
+                   "record": signedobj.b64u(RECORD), "known": 9, "anchor": "erin.x", "name": "erin.x",
+                   "text": "", "cut": False, "files": 0}
 
 
 def test_the_mark_is_in_no_card_and_the_hash_is_still_the_whole_one() -> None:
@@ -114,3 +120,37 @@ def test_a_stated_number_is_a_positive_integer_or_nothing() -> None:
     for bad in (b"", b"[]", b"{}", b'{"foreign_requests":5}', b'{"foreign_requests":{"iat":true}}',
                 b'{"foreign_requests":{"iat":-1}}', b'{"foreign_requests":{"iat":1e300}}'):
         assert foreign.stated_iat(bad) == 0, bad
+
+
+def vector_card(card: str) -> OpenAsk:
+    c = json.loads(card)
+    return OpenAsk(mm=ASK, kind=c["kind"], human="dion", title="A request", asked=int(NOW), context=c["context"],
+                   answers=tuple(c["answers"]), cls=c["class"], action=c["action"], object=c["object"],
+                   scope=c["scope"])
+
+
+@pytest.mark.parametrize("v", VECTORS["marks"], ids=lambda v: v["why"])
+def test_the_block_reads_every_mark_of_the_vectors(v: dict[str, Any]) -> None:
+    card = vector_card(v["card"])
+    got = foreign.block(card, lambda _: None, "dion", 0)
+    assert got is not None
+    assert {k: got[k] for k in ("post", "text", "cut", "files")} == {
+        "post": v["post"], "text": v.get("text", ""), "cut": v.get("cut", False), "files": v.get("files", 0)}
+    assert foreignmark.MARK_PREFIX not in foreign.shown(card).context
+
+
+@pytest.mark.parametrize("v", VECTORS["bad_marks"], ids=lambda v: v["why"])
+def test_a_bad_mark_of_the_vectors_gives_no_block_and_breaks_nothing(v: dict[str, Any]) -> None:
+    card = vector_card(v["card"])
+    assert foreign.block(card, lambda _: None, "dion", 0) is None
+    foreign.shown(card)
+
+
+def test_the_request_text_goes_to_the_asked_agents_owner_alone() -> None:
+    words = "Which port does staging listen on?"
+    f, _ = fleet_with(marked(text=words))
+    assert row_for(f, "dion")["foreign"]["text"] == words
+    assert words not in json.dumps(row_for(f, "dion")["card"])
+    for anchor in ("carol", "erin.x"):
+        rows = json.dumps(f.asks(anchor))
+        assert words not in rows and signedobj.b64u(words.encode()) not in rows

@@ -256,9 +256,12 @@ function Preview({ lines }: { lines: PreviewLine[] }) {
 export function requestNote(f: ForeignInfo): string {
   if (f.text === undefined) return ""
   const files = f.files ?? 0
-  if (f.text === "" && (files === 0 || f.post.startsWith("n1:@dm:"))) return "direct message, text not shown"
+  if (f.text === "" && files === 0) return "direct message, text not shown"
   return files > 0 ? `${files} file${files > 1 ? "s" : ""}` : ""
 }
+
+/** Control characters and the bidi embeddings, overrides and isolates, which would reorder or hide what is read. */
+const UNSAFE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
 
 /** The request as its sender wrote it: foreign text, quoted, rendered inert (`Markdown`: no HTML, no images,
  * a link's target printed) and painted inside its box only. */
@@ -268,7 +271,7 @@ function Request({ f }: { f: ForeignInfo }) {
   return (
     <div className="asks__request">
       {f.text && <blockquote className={f.cut ? "asks__quote asks__quote--cut" : "asks__quote"} aria-label="The request">
-        <Markdown text={f.text} />
+        <Markdown text={f.text.replace(UNSAFE, "\ufffd")} />
         {f.cut && <span className="chip chip--for-me asks__cut">cut</span>}
       </blockquote>}
       {note && <p className="small muted">{note}</p>}

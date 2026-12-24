@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import { mockApi } from "../api/mock"
@@ -246,7 +248,7 @@ describe("RT-6.63 the request's text on the Asks page", () => {
   })
 
   it("says so for a direct message, and nothing where the card gave no text", () => {
-    for (const over of [{ text: "" }, { text: "", post: "n1:@dm:7", files: 1 }]) {
+    for (const over of [{ text: "" }, { text: "", post: "n1:@dm:7", files: 0 }, { text: "", post: "a".repeat(26) }]) {
       const html = row(over)
       expect(html).toContain("direct message, text not shown")
       expect(html).not.toContain("<blockquote")
@@ -255,5 +257,26 @@ describe("RT-6.63 the request's text on the Asks page", () => {
     expect(none).not.toContain("direct message")
     expect(none).not.toContain("files")
     expect(none).not.toContain("<blockquote")
+  })
+
+  it("shows control and bidi override characters as such, not as what they do", () => {
+    const html = row({ text: "pay \u202egnp.exe\u2066x\u0000\u0007\u009b done 👩‍👩‍👧 ה\u200f\n\tnext" })
+    expect(quote(html)).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/)
+    expect(quote(html)).toContain("pay \ufffdgnp.exe\ufffdx\ufffd\ufffd\ufffd done 👩‍👩‍👧 ה\u200f")
+  })
+
+  it("renders every mark of the shared vectors", () => {
+    const { marks } = JSON.parse(readFileSync(fileURLToPath(
+      new URL("../../../../tests/vectors/foreign-requests.json", import.meta.url)), "utf8")) as {
+      marks: { why: string; post: string; text?: string; cut?: boolean; files?: number }[]
+    }
+    expect(marks.length).toBeGreaterThan(8)
+    for (const m of marks) {
+      const text = m.text ?? ""
+      const html = row({ post: m.post, text, cut: m.cut, files: m.files })
+      expect(html.includes("<blockquote"), m.why).toBe(text !== "")
+      expect(quote(html), m.why).not.toMatch(/<(img|script|iframe)/)
+      expect(html.includes("asks__cut"), m.why).toBe(m.cut === true)
+    }
   })
 })

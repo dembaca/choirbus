@@ -54,7 +54,10 @@ def block(card: natsbus.OpenAsk, attested: Callable[[str], Attestation | None], 
     if mark is None:
         return None
     got = {"from": mark.source, "who": mark.who, "home": mark.home, "post": mark.post, "iat": mark.iat,
-           "record": signedobj.b64u(mark.record) if mark.record else "", "known": known}
+           "record": signedobj.b64u(mark.record) if mark.record else "", "known": known,
+           # the held request's own words and what was left of them out (step 6): a stranger's text, for this
+           # block's one reader, the asked agent's owner
+           "text": mark.text, "cut": mark.cut, "files": mark.files}
     att = attested(mark.who) if mark.source == "agent" else None
     if att and owner_token(att.owner_anchor) not in (natsbus.NO_OWNER, me):
         anchor = foreignmark.anchor(att.owner_anchor)
