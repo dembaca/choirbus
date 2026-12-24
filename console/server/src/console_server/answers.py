@@ -53,6 +53,11 @@ FULL_CARD_RELEASE = (0, 113, 0)
 # The first release whose MCP server takes a signed verdict to a permission prompt (#1380): the
 # page offers its buttons to no older one.
 VERDICT_RELEASE = (0, 132, 0)
+# The first release whose host keeps its open asks at a clean bye and reads answers to them back after
+# its session ended (#1547, RT-6.65): the console keeps such an agent's last ask record, and takes
+# answers to it, until each ask is AWAY_SEC old.
+AWAY_RELEASE = (0, 134, 0)
+AWAY_SEC = 24 * 3600
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _CARD_HASH = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"ask", "choice", "card"}
@@ -174,6 +179,19 @@ def release_full_cards(version: str) -> bool:
     False for none or an unreadable one."""
     m = _VERSION.fullmatch(version or "")
     return m is not None and tuple(int(x) for x in m.groups()) >= FULL_CARD_RELEASE
+
+
+def release_away(version: str) -> bool:
+    """Whether an agent's stated release reads answers back after its session ended (AWAY_RELEASE
+    or later); False for none or an unreadable one."""
+    m = _VERSION.fullmatch(version or "")
+    return m is not None and tuple(int(x) for x in m.groups()) >= AWAY_RELEASE
+
+
+def free_text(ask: natsbus.OpenAsk) -> bool:
+    """A question without answers of its own: its answer is free text, which no host reads back
+    after its session ended yet (#1558), so the console takes none for an ended agent (#1547)."""
+    return ask.kind == "question" and not ask.answers
 
 
 def release_verdicts(version: str) -> bool:

@@ -292,6 +292,11 @@ class View:
         # the login service as the person (RT-6.50); dropped with the session
         self.keys: Any = None
         self.stats_lines = 0          # STATS deliveries read; the book keeps the valid ones
+        # #1547: answers sent to an ended agent's asks (ask id -> choice), in this server's memory
+        # alone, until the card ends; and the homes where NATS refused an answer to an ended agent
+        # (no answer right past its credential: a login service before 0.134.0, or past its grace)
+        self.sent_answers: dict[str, str] = {}
+        self.no_right_homes: set[str] = set()
 
     def fire(self) -> None:
         for wake in list(self.wakes):
@@ -326,7 +331,24 @@ class View:
         """The open asks this session's consumers delivered (RT-6.43 step 6): "for me" and
         "may answer" compare the operator's anchor from the login's own record, never the
         login name; n/a until that record came."""
-        return self.fleet.asks(self.anchor())
+        rows = self.fleet.asks(self.anchor())
+        if self.fleet.synced:
+            shown = {row["id"] for row in rows}
+            self.sent_answers = {k: v for k, v in self.sent_answers.items() if k in shown}
+        for row in rows:
+            self._away_row(row)
+        return rows
+
+    def _away_row(self, row: dict[str, Any]) -> None:
+        """An ended agent's row (#1547): `sent` with the choice this login sent it, where one went
+        out; no button where NATS refused this login an answer in its home."""
+        if not row["agent_gone"]:
+            return
+        if row["id"] in self.sent_answers:
+            row["sent"] = self.sent_answers[row["id"]]
+        card = row.get("card")
+        if card is not None and row["home"] in self.no_right_homes:
+            card["console_answer"] = False
 
     def notices(self) -> list[dict[str, Any]]:
         """`/v1/notices`: the login service's theft notices about the operator's own anchor
@@ -488,7 +510,7 @@ class View:
         whole = self.fleet.full_card(agent, ask)
         if ask.cut and whole is None:
             return "cut", None
-        if self.fleet.state_of(agent) == "offline":
+        if not self.fleet.reachable(agent, ask):
             return "agent_gone", None
         if not answers.release_answers(self.fleet.release_of(agent)):
             return "agent_release", None
@@ -549,11 +571,23 @@ class View:
         if self.reader is None:
             return "unavailable"
         out = await self.reader.answer(req, name)
+        if self.fleet.state_of(agent) == "offline":
+            return self._sent_away(req, out)
         if out != "sent":
             return out   # refused (403 login_stale) or unavailable: nothing reached the agent
         if before or not want:
             return "sent"   # shown already, or the record cannot tell this answer apart
         return "confirmed" if await self._until(lambda: shown() or None, wait) else "sent"
+
+    def _sent_away(self, req: answers.Request, out: str) -> str:
+        """What came of an answer to an ended agent (#1547): its record shows nothing before the
+        host runs again, so `sent` at once, kept for the page; a refusal by NATS takes the buttons
+        of that home away (the login service gives no answer right there)."""
+        if out == "sent":
+            self.sent_answers[req.ask] = req.choice
+        elif out == "refused":
+            self.no_right_homes.add(req.home)
+        return out
 
     async def _until(self, shown: Callable[[], T | None], wait: float) -> T | None:
         """`shown`'s first word that is not None, asked at every delivery, for up to `wait` s."""

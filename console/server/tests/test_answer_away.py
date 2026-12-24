@@ -1,0 +1,258 @@
+"""An answer to an open ask after the agent's session ended (#1547, RT-6.43 step 6 and 14, RT-6.65).
+
+A host from 0.134.0 on publishes, at its clean `bye`, one last ask record with its own open asks under
+24 h, in the live format with the usual `exp` of 30 min. The console keeps that record past its `exp`
+only while the agent's last presence names such a release, until each ask is 24 h old; who may answer
+comes from the agent's last attestation from before the end. The records and presences are the ones an
+MCP server really publishes (`natsbus.encode_ask_record`, `encode_presence`)."""
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+from choirbus.natsbus import (OpenAsk, PresenceCard, agent_name, ask_card_sha256, encode_ask_record,
+                              encode_presence)
+
+from console_server import prompt_answer
+from console_server.answers import Request, decode_request
+from console_server.fleet import Fleet
+from console_server.nats_read import View
+
+NOW = time.time()
+NKEY = "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4"
+A = agent_name("dion", NKEY)     # owner dion, trusts carol; home dev
+GO = "n1:dev:2105"
+OTHER = "n1:dev:2107"
+ENDED = NOW - 3600               # the session ended an hour ago: past the record's 30 min
+
+
+def ack(seq: int, ts: float, pending: int = 0) -> str:
+    return f"$JS.ACK.PRESENCE.console.{seq}.{seq}.{seq}.{int(ts * 1e9)}.{pending}"
+
+
+def attestation(trusted: list[str], exp: float) -> bytes:
+    return json.dumps({"v": 1, "agent": A, "home": "dev", "owner": {"anchor": "dion", "name": "dion"},
+                       "trusted": [{"anchor": a, "name": a} for a in trusted],
+                       "cut": False, "iat": 1, "exp": int(exp)}).encode()
+
+
+def go_ask(mm: str = GO, **over: Any) -> OpenAsk:
+    fields: dict[str, Any] = dict(mm=mm, kind="approval", human="dion", title="Merge #118?",
+                                  asked=int(ENDED) - 600, decision="Merge PR 118 into main",
+                                  answers=("go", "no-go"))
+    fields.update(over)
+    return OpenAsk(**fields)
+
+
+class Feed:
+    def __init__(self, fleet: Fleet) -> None:
+        self.fleet, self.seq = fleet, 0
+
+    def __call__(self, subject: str, data: bytes, at: float, pending: int = 0) -> bool:
+        self.seq += 1
+        return self.fleet.on_delivery(subject, data, ack(self.seq, at, pending), "PRESENCE", "console")
+
+
+def ended(release: str = "v0.134.0 unchecked", asks: list[OpenAsk] | None = None,
+          presence: bool = True) -> tuple[Fleet, Feed]:
+    """A whose session ended an hour ago with a clean bye, its last record holding `asks`; another
+    agent's presence now keeps the server's clock current."""
+    f = Fleet()
+    feed = Feed(f)
+    feed(f"presence.attest.{A}.v1", attestation(["carol"], ENDED + 300), ENDED - 600)
+    feed(f"presence.ask.dev.{A}", encode_ask_record(asks if asks is not None else [go_ask()],
+                                                    int(ENDED), home="dev"), ENDED)
+    if presence:
+        feed(f"presence.dion.{A}", encode_presence("bye", "", "agent-a", PresenceCard(release=release)), ENDED)
+    feed("presence.person.x.v1", b"{}", NOW)     # the login's own record: the server's time now
+    return f, feed
+
+
+def req(ask: str = GO, choice: str = "go", of: OpenAsk | None = None) -> Request:
+    return decode_request(json.dumps({"ask": ask, "choice": choice,
+                                      "card": ask_card_sha256(of or go_ask(ask))}).encode())
+
+
+class Reader:
+    def __init__(self) -> None:
+        self.anchor = "dion"
+        self.refused = False
+        self.sent: list[Request] = []
+        self.answer_until: int | None = None
+
+    def _capped(self) -> bool:
+        return False
+
+    async def answer(self, r: Request, name: str) -> str:
+        if self.refused:
+            return "refused"
+        self.sent.append(r)
+        return "sent"
+
+
+def view_of(fleet: Fleet) -> tuple[View, Reader]:
+    view = View("presence")
+    view.fleet = fleet
+    reader = Reader()
+    view.reader = reader  # type: ignore[assignment]
+    return view, reader
+
+
+# --- point 1: the window hangs on the release of the last presence ---------------------------------
+
+def test_a_release_from_0_134_keeps_the_record_and_its_button_past_30_minutes() -> None:
+    f, _ = ended()
+    (row,) = f.asks("dion")
+    assert row["id"] == GO and row["agent_gone"] is True and row["end"] == "open"
+    assert row["card"]["console_answer"] is True
+
+
+def test_an_older_release_or_no_presence_keeps_the_30_minutes_and_no_button() -> None:
+    assert ended(release="v0.133.0 unchecked")[0].asks("dion") == []
+    assert ended(presence=False)[0].asks("dion") == []
+    # within the 30 min an older release shows the row, but no button
+    f = Fleet()
+    feed = Feed(f)
+    feed(f"presence.attest.{A}.v1", attestation(["carol"], NOW + 300), NOW - 60)
+    feed(f"presence.ask.dev.{A}", encode_ask_record([go_ask(asked=int(NOW) - 120)], int(NOW) - 60, home="dev"),
+         NOW - 60)
+    feed(f"presence.dion.{A}", encode_presence("bye", "", "agent-a", PresenceCard(release="v0.133.0 x")), NOW)
+    (row,) = f.asks("dion")
+    assert row["agent_gone"] is True and row["card"]["console_answer"] is False
+
+
+def test_each_ask_goes_when_it_is_24_hours_old() -> None:
+    old = go_ask(OTHER, asked=int(NOW) - 24 * 3600 - 1)
+    f, _ = ended(asks=[go_ask(), old])
+    assert [r["id"] for r in f.asks("dion")] == [GO]
+    f._see(ENDED - 600 + 24 * 3600 + 1)    # GO is 24 h old now
+    assert f.asks("dion") == []
+
+
+# --- point 2: which asks are open comes only from the host's last record ---------------------------
+
+def test_a_settled_ask_from_the_card_book_does_not_come_back() -> None:
+    f, _ = ended(release="v0.134.0 unchecked")
+    book = {2105: go_ask(), 2107: go_ask(OTHER)}    # ASKCARDS still holds the settled ask 2107
+    f.card_lookup = lambda home, agent, seq: book.get(seq)
+    rows = f.asks("dion")
+    assert [r["id"] for r in rows] == [GO]
+    assert f.answer_target("dion", OTHER) is None
+
+
+# --- point 3: a new session's record replaces the old one at once ----------------------------------
+
+def test_a_new_sessions_presence_and_record_replace_the_kept_one() -> None:
+    f, feed = ended()
+    feed(f"presence.dion.{A}", encode_presence("online", "", "agent-a", PresenceCard(release="v0.134.0 x")), NOW)
+    assert f.asks("dion") == []    # running again: the kept record is past its exp
+    feed(f"presence.ask.dev.{A}", encode_ask_record([go_ask(OTHER, asked=int(NOW))], int(NOW), home="dev"), NOW)
+    assert [r["id"] for r in f.asks("dion")] == [OTHER]
+
+
+# --- point 4: an ended agent never shows as running -------------------------------------------------
+
+def test_an_ended_agent_alone_is_never_shown_running_while_the_replay_runs() -> None:
+    f = Fleet()
+    feed = Feed(f)
+    card = PresenceCard(release="v0.134.0 x", state="working")
+    feed(f"presence.dion.{A}", encode_presence("online", "", "agent-a", card), NOW - 600, pending=1)
+    assert f.state_of(A) == "offline"     # its stamp is the newest seen yet: not proof it runs
+    feed("presence.person.x.v1", b"{}", NOW)  # the login's own record, the replay's end
+    assert f.state_of(A) == "offline"
+    feed(f"presence.dion.{A}", encode_presence("online", "", "agent-a", card), NOW)
+    assert f.state_of(A) == "working"
+
+
+# --- point 5: no answer right, no button --------------------------------------------------------------
+
+async def test_a_refused_answer_to_an_ended_agent_takes_the_buttons_of_its_home_away() -> None:
+    f, _ = ended()
+    view, reader = view_of(f)
+    reader.refused = True                  # an older login service: no answer right past the agent's exp
+    state, target = view.answer_check(req())
+    assert state == "ok" and target is not None
+    assert await view.answer_ask(req(), target, "dion", wait=0.05) == "refused"
+    (row,) = view.asks()
+    assert row["card"]["console_answer"] is False and "sent" not in row
+
+
+def test_past_the_grace_no_one_may_answer() -> None:
+    f, _ = ended()
+    f._see(ENDED + 300 + 24 * 3600 + 1)    # 24 h past the agent's last credential
+    assert f.answer_target("dion", GO) is None
+    assert all(r.get("card", {}).get("console_answer") is not True for r in f.asks("dion"))
+
+
+# --- point 6: who may answer comes from the last attestation -------------------------------------
+
+def test_the_last_attestation_names_who_may_answer_until_a_newer_one() -> None:
+    f, feed = ended()
+    (row,) = f.asks("carol")
+    assert row["may_answer"] is True and row["card"]["console_answer"] is True
+    feed(f"presence.attest.{A}.v1", attestation([], ENDED + 300), ENDED - 300)  # a newer one: carol is out
+    (row,) = f.asks("carol")
+    assert row["may_answer"] is False and "card" not in row
+    assert f.answer_target("carol", GO) is None
+
+
+# --- point 7: "sent" in the server's memory per login --------------------------------------------
+
+async def test_sent_survives_a_reload_and_not_a_restart() -> None:
+    f, _ = ended()
+    view, reader = view_of(f)
+    _state, target = view.answer_check(req())
+    assert target is not None
+    assert await view.answer_ask(req(), target, "dion", wait=5) == "sent"   # no wait on an ended agent
+    assert len(reader.sent) == 1
+    assert view.asks()[0]["sent"] == "go"
+    assert view.asks()[0]["sent"] == "go"          # a reload reads the same session again
+    restarted, _r = view_of(f)
+    (row,) = restarted.asks()
+    assert "sent" not in row and row["card"]["console_answer"] is True   # may click again
+
+
+async def test_sent_ends_with_the_card() -> None:
+    f, feed = ended()
+    view, _reader = view_of(f)
+    _state, target = view.answer_check(req())
+    assert target is not None
+    await view.answer_ask(req(), target, "dion")
+    feed(f"presence.ask.dev.{A}", encode_ask_record([], int(NOW), home="dev"), NOW)
+    assert view.asks() == []
+    assert view.sent_answers == {}
+
+
+# --- point 8: the agent_gone refusal ----------------------------------------------------------------
+
+def test_agent_gone_goes_within_the_window_and_stays_for_all_else() -> None:
+    view, _ = view_of(ended()[0])
+    assert view.answer_check(req())[0] == "ok"
+    f = Fleet()
+    feed = Feed(f)
+    feed(f"presence.attest.{A}.v1", attestation(["carol"], NOW + 300), NOW - 60)
+    feed(f"presence.ask.dev.{A}", encode_ask_record([go_ask(asked=int(NOW) - 120)], int(NOW) - 60, home="dev"),
+         NOW - 60)
+    feed(f"presence.dion.{A}", encode_presence("bye", "", "agent-a", PresenceCard(release="v0.133.0 x")), NOW)
+    assert view_of(f)[0].answer_check(req(of=go_ask(asked=int(NOW) - 120)))[0] == "agent_gone"
+
+
+# --- point 9: free text stays refused offline --------------------------------------------------------
+
+def test_an_ended_agents_question_without_answers_takes_no_answer() -> None:
+    free = go_ask(kind="question", answers=(), decision="")
+    f, _ = ended(asks=[free])
+    (row,) = f.asks("dion")
+    assert row["card"]["console_answer"] is False
+    view, _ = view_of(f)
+    assert view.answer_check(req(of=free))[0] == "agent_gone"
+
+
+# --- point 10: permission prompts stay refused offline -------------------------------------------
+
+def test_a_permission_prompt_of_an_ended_agent_stays_refused() -> None:
+    f, _ = ended()
+    assert f.state_of(A) == "offline"
+    assert prompt_answer.agent_refusal(f, A) == "agent_gone"
+    assert prompt_answer.offers(f, "dion", A) is False

@@ -47,6 +47,8 @@ export interface WireAsk {
   thread_id: string
   /** #1265: the emoji (shortcode, "" for a reply) and the time in ms of an unsigned answer. */
   unsigned_reaction?: { emoji: string; at: number }
+  /** #1547: the choice this login sent to an ended agent's ask; absent for none. */
+  sent?: string
   /** Only for the asked human and those the asking agent trusts; absent for
    * everyone else (and from a server before the card). */
   card?: WireAskCard
@@ -258,6 +260,13 @@ function unsignedOf(row: WireAsk): Pick<Ask, "unsignedReaction"> {
   return row.unsigned_reaction === undefined ? {} : { unsignedReaction: row.unsigned_reaction }
 }
 
+const CHOICES: readonly string[] = ["go", "no", "A", "B", "C", "D"]
+
+/** The answer this login sent to an ended agent's ask (#1547), only a choice the protocol knows. */
+function sentOf(row: WireAsk): Pick<Ask, "sent"> {
+  return typeof row.sent === "string" && CHOICES.includes(row.sent) ? { sent: row.sent as AnswerChoice } : {}
+}
+
 function askOf(row: WireAsk): Ask {
   return {
     id: row.id,
@@ -277,6 +286,7 @@ function askOf(row: WireAsk): Ask {
     agentGone: row.agent_gone,
     threadId: row.thread_id,
     ...unsignedOf(row),
+    ...sentOf(row),
     ...(row.card === undefined ? {} : {
       context: row.card.context,
       recommendation: row.card.recommendation,

@@ -441,14 +441,16 @@ answers `{"state": …}`:
 | 403 | `cross_site` | Not the page's own fetch |
 | 403 | `login_stale` | The login is older than 10 minutes, the credential's answer right ended (`answer_until`), or NATS refused the publish (#628); `login` names `/login?fresh=1` |
 | 404 | `unknown` | No open ask over NATS the person may answer |
-| 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id) |
+| 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id; `agent_gone`: the agent is not running, and not ended on 0.134.0 or later with an ask that takes a choice) |
 | 410 | `expired` | Older than 24 h |
 | 413, 415 | `body`, `media_type` | Over 512 bytes, not JSON |
 | 429 | `rate` | Over a bound |
 | 503 | `unavailable` | No live connection, or NATS refused something the console cannot tell apart from this publish: nothing counts as sent |
 
 `/v1/asks` hands with each card its `sha256` (this hash, over the record's ask), `cut` and
-`console_answer` (whether the console may answer it, a hint the route checks again). An ask
+`console_answer` (whether the console may answer it, a hint the route checks again); since
+0.134.0 a row of an agent whose session ended carries `sent`, the choice this login sent it, where
+one went out ([RT-6.43 step 6](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), #1547). An ask
 already answered is not refused: a changed answer reaches the agent as a correction, a repeat
 is dropped there.
 

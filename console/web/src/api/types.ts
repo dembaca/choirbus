@@ -498,6 +498,9 @@ export interface Ask {
   /** The console may answer it (RT-6.43 step 14): an ask over NATS, whole, open, of a
    * reachable agent whose release reads console answers. A hint; the server checks again. */
   consoleAnswer?: boolean
+  /** The answer this login sent to the ask of an agent whose session ended (#1547), held by the
+   * console server until the card ends; absent for none. */
+  sent?: AnswerChoice
   /** Asked outside the asking agent's attested home (the lobby, a guest channel): a person's
    * answer right covers only that home, so the console does not answer it (RT-6.43 step 14). */
   outsideHome?: boolean
