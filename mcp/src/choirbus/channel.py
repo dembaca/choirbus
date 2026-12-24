@@ -236,8 +236,11 @@ def check(code: str) -> dict[str, Any]:
 
 
 def broadcast(message: str) -> bool:
-    """The message names everyone: @channel, @all or @here."""
-    return any(w.rstrip(".,:;!?") in BROADCAST for w in message.lower().split())
+    """The message names everyone: @channel, @all or @here; read without zero-width or format characters, as a
+    bridge's copy writes them (a2a.visible)."""
+    from . import a2a  # late: a2a reads config, which reads this module's neighbours
+
+    return any(w.rstrip(".,:;!?") in BROADCAST for w in a2a.visible(message).lower().split())
 
 
 def inert(text: str) -> str:

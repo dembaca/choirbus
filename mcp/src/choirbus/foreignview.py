@@ -89,11 +89,16 @@ async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = F
 
 
 def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
-    """The judgement failed: every post the setting judges that may be addressed to the agent (a mention, a DM, a
-    reply) is held back, except one certainly of its circle (its owner, or an agent of that owner)."""
+    """The judgement failed: what the store holds stays held, and every other post the setting judges that may be
+    addressed to the agent (a mention, a DM, a reply) is held back too, except one certainly of its circle (its
+    owner, or an agent of that owner). With the agent's own names unreadable, every such post: a mention by one of
+    them cannot be told."""
+    try:
+        out = _by_store(client, posts, me)[0]
+    except Exception:  # noqa: BLE001 — the store in doubt too: what follows holds the rest
+        out = {}
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
     own, names = _circle(client), _names(client)
-    out: dict[str, str] = {}
     for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(p, me, names)):
         author = foreigngate.author_of(client, p)
         if not _of(own, author):
@@ -109,14 +114,17 @@ def _circle(client: Any) -> str:
         return ""
 
 
-def _names(client: Any) -> frozenset[str]:
+def _names(client: Any) -> frozenset[str] | None:
+    """The agent's own names, None where they cannot be read (every post may then name it)."""
     try:
         return identity.own_names(client)
-    except Exception:  # noqa: BLE001 — mentioned by its id only
-        return frozenset()
+    except Exception:  # noqa: BLE001 — in doubt every post
+        return None
 
 
-def _may_address(p: Post, me: str, names: frozenset[str]) -> bool:
+def _may_address(p: Post, me: str, names: frozenset[str] | None) -> bool:
+    if names is None:
+        return True
     return bool(p.root_id) or ids.dm_seq(p.id) is not None or unread.names_me(p.message, me, me, names)
 
 
@@ -175,19 +183,22 @@ def _by_store(client: Any, posts: Sequence[Post], me: str) -> tuple[dict[str, st
     judge (by an author the setting judges, or a copy) and which of them are copies."""
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
     entry = _entries(posts, copies, foreignhold.held_for(me))
-    out = {p.id: h.who for p in posts if (h := entry[p.id]) is not None and not _shows(h, p)}
+    out = {p.id: h.who for p in posts if (h := entry[p.id]) is not None and not _shows(client, h, p, posts)}
     rest = [p for p in posts if entry[p.id] is None and _judged_here(client, p, me, copies)]
     return out, rest, set(copies)
 
 
-def _shows(h: Any, p: Post) -> bool:
-    """Released, and the post unchanged since it was held (foreignhold.changed): a changed one is held again; a
-    bridge's copy, which carries no digest of its own, not edited since the hold."""
+def _shows(client: Any, h: Any, p: Post, page: Sequence[Post]) -> bool:
+    """Released, and the post unchanged since it was held (foreignhold.changed): a changed one is held again. A
+    bridge's copy, which carries no digest of its own, by its NATS post where the session knows it; else only while
+    the bridge never edited it: the chat's times alone, never against the host's clock."""
     if not h.released:
         return False
     if p.id == h.post:
         return not foreignhold.changed(h, p)
-    return bool((p.edit_at or 0) <= h.at * 1000)
+    if (got := original(client, p, page)) is not None:
+        return not foreignhold.changed(h, got)
+    return not p.edit_at
 
 
 def _entries(posts: Sequence[Post], copies: Mapping[str, str], kept: Mapping[str, Any]) -> dict[str, Any]:
@@ -217,13 +228,24 @@ async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> d
         return out
     r = await _read(client, posts, me, whole)
     own, mirrors = _split(rest, copies)
-    out |= await _copies_hidden(r, mirrors) | await _system_hidden(client, [p for p in own if a2a.system(p)])
-    return out | _words_kept(await _judged(foreigngate.judging(client, me, setting), await _items(r, own)), r.unsure)
+    known = _originals(r, mirrors)
+    out |= await _copies_hidden(r, [p for p in mirrors if p.id not in known])
+    out |= await _system_hidden(client, [p for p in own if a2a.system(p)])
+    originals = list({o.id: o for o in known.values()}.values())
+    judged = _words_kept(await _judged(foreigngate.judging(client, me, setting), await _items(r, own + originals)),
+                         r.unsure)
+    return out | judged | {cid: judged[o.id] for cid, o in known.items() if o.id in judged}
 
 
 def _split(rest: list[Post], copies: set[str]) -> tuple[list[Post], list[Post]]:
     """The posts of authors the setting judges, and the bridge's copies."""
     return [p for p in rest if p.id not in copies], [p for p in rest if p.id in copies]
+
+
+def _originals(r: _Read, copies: list[Post]) -> dict[str, Post]:
+    """Per copy, its NATS post where the session knows it: the copy reads as that post is judged, by its author,
+    channel and text (one of the owner's own agents is shown, a stranger's text is not)."""
+    return {p.id: got for p in copies if (got := original(r.client, p, r.page)) is not None}
 
 
 async def _copies_hidden(r: _Read, copies: list[Post]) -> dict[str, str]:
@@ -362,6 +384,7 @@ class _Thread:
     last: dict[str, int]
     first: dict[str, int]
     partial: bool = False  # from a read that is not the whole thread, with its root
+    people: tuple[str, ...] = ()  # the names the root mentions that are no agent's (tasks.person_mentions)
 
 
 async def _facts(r: _Read, p: Post) -> Any:
@@ -383,4 +406,5 @@ def _whole(page: Sequence[Post], p: Post, *, partial: bool = False) -> _Thread |
     last = {q.user_id: q.create_at for q in before}
     first = {q.user_id: q.create_at for q in reversed(before)}
     return _Thread(author="" if root.from_webhook else root.user_id, named=tuple(tasks.mentions(root.message)),
-                   posters=set(last), last=last, first=first, partial=partial)
+                   posters=set(last), last=last, first=first, partial=partial,
+                   people=tuple(tasks.person_mentions(root.message)))

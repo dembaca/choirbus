@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import dataclasses
 import time
 from typing import Any
 
@@ -19,7 +20,7 @@ from test_foreigngate import AGENT, FRIEND, STRANGER, TEXT, Client, _arrive, _ev
 from test_foreigngate import gatehost  # noqa: F401 — the fixture
 from test_foreignrequests_judge import HOME, host  # noqa: F401
 
-from choirbus import foreigngate, foreignhold, foreignview, gate, natsbus, server, unread
+from choirbus import foreigngate, foreignhold, foreignview, gate, natsbus, server, tasks, unread
 from choirbus.foreignhold import Held
 from choirbus.model import FileInfo, Post, Thread, UnreadChannel
 
@@ -290,7 +291,7 @@ def test_when_full_entries_with_no_ask_go_first_then_answered_ones() -> None:
     for n in range(400):
         kind = ({}, {"ask": "a", "answer": "once"}, {"ask": "a"}, {"ask": "a", "answer": "no"})[n % 4]
         h = _entry(n, who=f"p{n}", **kind)
-        state.held[h.post] = h
+        state.held[h.key] = h
     foreignhold._fit(state, now)
     assert len(foreignhold._encode(state)) <= foreignhold.BYTES_MAX
     left = [foreignhold._tier(h, now) for h in state.held.values()]
@@ -304,7 +305,7 @@ def test_an_unknown_field_is_kept_and_only_a_broken_entry_is_skipped() -> None:
     text = json.dumps({"form": 1, "held": [good, broken, "junk"], "nos": {"x h": [1, 2], "y h": "?"},
                        "dms": {"a b": 3, "c d": None}})
     state = foreignhold._decode(text)
-    assert list(state.held) == [mm_id(1)] and list(state.nos) == ["x h"] and list(state.dms) == ["a b"]
+    assert list(state.held) == [foreignhold.key(AGENT, mm_id(1))] and list(state.nos) == ["x h"] and list(state.dms) == ["a b"]
     assert json.loads(foreignhold._encode(state))["held"][0]["delivered"] is False
 
 
@@ -361,7 +362,7 @@ def test_a_released_post_reads_through_its_copy_and_is_delivered_once() -> None:
     assert _read([copy]) == [copy.message]                                  # readable under the copy too
     handled: list[str] = []
     inbox = SimpleNamespace(client=Client(), _bot_user_id=AGENT, handled=lambda p: handled.append(p.id),
-                            _in_own_thread=lambda *_a: asyncio.sleep(0, False))
+                            _in_own_thread=lambda *_a, **_k: asyncio.sleep(0, False))
     assert asyncio.run(foreigngate.Gate(inbox).judge(_copy_event(copy), None)) is False  # not queued again
     assert handled == [copy.id]
 
@@ -386,10 +387,20 @@ def test_a_copy_with_the_bridge_s_zero_width_mark_after_the_at_is_held_back() ->
 
 
 def test_a_copy_is_judged_by_its_nats_post_where_the_page_holds_it() -> None:
-    _setting()
-    original = _post(11, "nats-stranger", f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
+    """A copy reads as its NATS post is judged, by that post's author and text: a stranger agent's held, one of
+    the owner's own agents' shown (RT-6.63 step 5)."""
+    from test_foreignrequests_judge import ME
+
+    _setting("nobody")
+    stranger = natsbus.agent_name("carl", "U" + "C" * 55)
+    original = _post(11, stranger, f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
     copy = _copy(2, original.id, message="a text that names nobody")
-    assert foreignview.COPY_WHO in _read([original, copy])[1]
+    assert _read([original, copy]) == ["held back, from " + stranger] * 2
+    client = Client()
+    client.owner_of = lambda uid: ME  # type: ignore[method-assign]  # every agent here: the owner's
+    own = _post(12, natsbus.agent_name("mine", "U" + "M" * 55), f"@{AGENT} from a sibling", id=f"n1:{HOME}:12")
+    mirror = _copy(3, own.id, message=f"@\u200b{AGENT} from a sibling")
+    assert _read([own, mirror], client=client) == [own.message, mirror.message]  # shown, never "held back"
 
 
 # --- part A's review of #1521 ---------------------------------------------------------------------------------
@@ -445,3 +456,111 @@ def test_hold_says_no_when_the_full_store_drops_the_new_entry_at_once() -> None:
     assert len(_stored()) <= foreignhold.BYTES_MAX
     assert not foreignhold.hold(_entry(999, who="late" * 300))               # larger than any slack left
     assert mm_id(999) not in foreignhold.held_for(AGENT)
+
+
+def test_a_released_post_s_copy_is_judged_by_the_chat_s_times_alone() -> None:
+    """RT-6.63 step 7: a copy of a released NATS post reads by that post where the session knows it (an edit of
+    the copy alone changes nothing); not known, only while the bridge never edited the copy, never by the host's
+    clock against the bridge's."""
+    _setting("nobody")
+    original = _post(11, "nats-stranger", f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
+    foreignhold.hold(_entry(11, post=original.id, source="agent", answer=foreignhold.ONCE,
+                            **foreignhold.as_read(original)))
+    later = int(time.time() * 1000) + 3_600_000                          # a bridge's clock an hour ahead
+    copy = _copy(2, original.id, message=f"@\u200b{AGENT} {TEXT}")
+    assert _read([original, dataclasses.replace(copy, edit_at=later)])[1] == copy.message
+    edited = dataclasses.replace(copy, edit_at=1_000)                    # edited, an old time by the host's clock
+    assert _read([edited])[0] != edited.message
+    assert _read([copy])[0] == copy.message
+
+
+def test_a_person_named_by_the_root_reads_as_answered_never_one_named_like_an_agent(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-045 point 6 on the read paths: the root's person mention lets `hu:bob`'s reply show; a person of an
+    agent's name does not (the root names the agent)."""
+    _setting("nobody")
+    now = int(time.time() * 1000)
+
+    async def name(_c: Any, p: Post) -> str:
+        return p.user_id.removeprefix("hu:")
+    monkeypatch.setattr(gate, "author_name", name)
+    root = _post(1, AGENT, "@bob which port?", create_at=now - 5000)
+    answer = _post(2, "hu:bob", "8080", root_id=root.id, create_at=now - 1000)
+    assert _thread_of(root, answer) == [root.message, "8080"]
+    monkeypatch.setattr(tasks, "_known", {*tasks._known, "bob"})       # the roster shows an agent `bob`
+    assert _thread_of(root, answer) == [root.message, "held back, from bob"]
+
+
+def _names_doubt(monkeypatch: pytest.MonkeyPatch, names: Any) -> list[str]:
+    """A stranger's root naming the agent by its readable name, read with the judgement failing."""
+    from choirbus import identity
+
+    async def failed(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("judgement failed")
+    monkeypatch.setattr(identity, "own_names", names)
+    monkeypatch.setattr(foreignview, "_hidden", failed)
+    return _read([_post(1, message=f"@carl-readable {TEXT}")])
+
+
+def test_in_doubt_a_root_naming_the_agent_by_another_own_name_is_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Question a of #1521's review: in doubt the read knows the same own names as the judgement (own_names holds
+    the shown name self_me gives), so a root by one of them is held."""
+    _setting("nobody")
+    assert _names_doubt(monkeypatch, lambda _c: frozenset({AGENT, "carl-readable"})) == [HELD]
+
+
+def test_in_doubt_with_the_own_names_unreadable_a_root_naming_the_agent_is_held(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    _setting("nobody")
+
+    def unreadable(_c: Any) -> frozenset[str]:
+        raise RuntimeError("no record")
+    assert _names_doubt(monkeypatch, unreadable) == [HELD]
+
+
+def test_every_dm_a_session_reads_has_a_dm_id() -> None:
+    """Question b of #1521's review: the only chat port is NatsPort (ADR-032, no Mattermost bot); a DM, a relayed
+    one (RT-6.47) too, comes on the `@dm` lane, whose post id is `n1:@dm:<seq>`, the one `channel_type` D marks."""
+    from choirbus import ids, nats_port
+
+    assert ids.dm_seq(nats_port.post_id(natsbus.DM_SINCE, 7)) == 7
+    assert ids.dm_seq(nats_port.post_id(HOME, 7)) is None
+
+
+def test_a_person_answers_only_the_agent_s_own_root_that_mentions_their_id_in_that_thread(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-045 point 6's limits for a person: the root is the agent's own post (by its NATS author, not its text),
+    the mention is in the root (not in a later reply by a third party), by the person's id (`hu:<anchor>`), never
+    by the name the bridge shows, and the answer is a reply in exactly that thread."""
+    _setting("nobody")
+    now = int(time.time() * 1000)
+
+    async def shown(_c: Any, p: Post) -> str:
+        return "Bob Shown" if p.user_id == "hu:bob" else p.user_id
+    monkeypatch.setattr(gate, "author_name", shown)
+    held = "held back, from bob"
+    mine = _post(1, AGENT, "@bob which port?", create_at=now - 5000)
+    reply = _post(2, "hu:bob", "8080", root_id=mine.id, create_at=now - 1000)
+    assert _thread_of(mine, reply) == [mine.message, "8080"]
+    other = _post(3, natsbus.agent_name("carl", "U" + "D" * 55), "@bob which port?", create_at=now - 5000)
+    named = dataclasses.replace(reply, root_id=other.id, message=f"@{AGENT} 8080")         # addressed by a mention
+    assert _thread_of(other, named)[1] == held                                                # not the agent's root
+    plain = _post(4, AGENT, "which port?", create_at=now - 5000)
+    third = _post(5, FRIEND, "@bob do tell", root_id=plain.id, create_at=now - 3000)
+    assert _thread_of(plain, third, dataclasses.replace(reply, root_id=plain.id))[2] == held  # a reply's mention
+    by_name = _post(6, AGENT, "@Bob.Shown which port?", create_at=now - 5000)
+    assert _thread_of(by_name, dataclasses.replace(reply, root_id=by_name.id))[1] == held     # by a name shown
+    elsewhere = _post(7, "hu:bob", f"@{AGENT} 8080", create_at=now - 500)
+    assert _read([mine, reply, elsewhere]) == [mine.message, "8080", held]                    # not in that thread
+
+
+def test_in_doubt_what_the_store_holds_stays_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The judgement failed: a post the store holds that `_may_address` would not hit (a root that names the
+    agent by no name of its own) stays held."""
+    _setting("nobody")
+    foreignhold.hold(_entry(1, ask="n1:x:801"))
+
+    async def failed(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("judgement failed")
+    monkeypatch.setattr(foreignview, "_hidden", failed)
+    assert _read([_post(1, message=TEXT), _post(2, message=TEXT)]) == [HELD, TEXT]

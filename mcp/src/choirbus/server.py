@@ -3731,10 +3731,12 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                     context: str, recommendation: str, decision: str, where: str,
                     blocking: bool, answers: list[str], root_id: str,
                     human: str = "", forwarded: bool = False, kind: str = "",
-                    typed: askclass.Typed | None = None, approval: str = "") -> dict[str, Any]:
+                    typed: askclass.Typed | None = None, approval: str = "",
+                    request: str = "") -> dict[str, Any]:
     """Post and record an ask to `to` (RT-6.11 step 1); with human, a
     question to the 👑 `to` that falls back to that human (RT-6.25 step 3).
-    approval: its approval class (approvalclass.classify), "" for Host (RT-6.11 step 12)."""
+    approval: its approval class (approvalclass.classify), "" for Host (RT-6.11 step 12).
+    request: the held post a host's ask is about, for the bridge's link (RT-6.63 step 6)."""
     waived = await waiver.at_post(client, to, typed, approval)
     # The question is the card's title, so it stands in the card; the text
     # keeps the mention, which notifies (RT-6.11 step 1).
@@ -3767,7 +3769,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
         # RT-6.11: the alternatives as data too, so a reader need not parse the
         # Answer line (a text that is itself "yes" or holds a " · " broke that)
         props["ask_answers"] = list(answers)
-    props |= _signed_only(typed, waived)
+    props |= _signed_only(typed, waived) | _about(request)
     stats.record("post", chars=len(text), w=a2a.ASK)
     # RT-6.31 step 5: the debug card after the ask's own, about the thread it came from.
     shown = await _with_debug(client, me.id, props, channel_id="", root_id="", thread=root_id,
@@ -3821,12 +3823,13 @@ async def _post_foreign_ask(client: ChatPort, ask: foreigngate.Ask) -> str:
     agent's attested owner (`ask.to`): a question of class approach whose card carries the mark (scope
     foreign_request/1, object the held post). Posted directly, never queued: it counts in no ask_human queue
     (asks.open_to leaves it out). The post's id stands as code, so the bridge never links it with the start of
-    its text (ADR-045 point 4)."""
+    its text (ADR-045 point 4), but with the words "the request" where `ask.link` names it (`ask_request`)."""
     me = await identity.self_me(client)
     typed = askclass.Typed("approach", "", ask.held.post, foreignmark.MARK_SCOPE)
     out = await _post_ask(client, me, to=ask.to, head=ask.need, need=ask.need, context=ask.context,
                           recommendation="", decision="", where=f"post `{ask.held.post}`", blocking=False,
-                          answers=list(foreignmark.ANSWERS), root_id="", kind=askroute.QUESTION, typed=typed)
+                          answers=list(foreignmark.ANSWERS), root_id="", kind=askroute.QUESTION, typed=typed,
+                          request=ask.link)
     return str(out["ask"])
 
 
@@ -3993,6 +3996,12 @@ def _signed_only(typed: askclass.Typed | None, waived: waiver.Waiver | None) -> 
     return {"ask_signed": True} if typed and typed.cls in ("effect", "host") and trust.pinned() else {}
 
 
+def _about(request: str) -> dict[str, str]:
+    """RT-6.63 step 6: `ask_request`, the held post a host's ask is about, for the bridge's link; nothing for any
+    other ask."""
+    return {"ask_request": request} if request else {}
+
+
 def _typed_dict(typed: askclass.Typed | None) -> dict[str, str]:
     """The class and typed action as the asks file keeps them (asks.TYPED_KEYS), {} for none."""
     return {"class": typed.cls, "action": typed.action, "object": typed.object, "scope": typed.scope} if typed else {}
@@ -4035,13 +4044,21 @@ async def _resolve_note(client: ChatPort, uid: str, post_id: str, note: str) -> 
     return ""
 
 
+def _held_ask(uid: str, post_id: str) -> bool:
+    """`post_id` is the server's ask for a held foreign request; a store that cannot be read counts as one."""
+    try:
+        return foreignhold.entry_of_ask(uid, post_id) is not None
+    except foreignhold.Busy:
+        return True
+
+
 def _not_resolvable(uid: str, post_id: str) -> str:
     """Why `resolve_ask` closes nothing ("" when it may): the server's own ask for a held foreign request, which
     only the person's answer closes (RT-6.63 step 6); or (#651) an ask from before this home went over NATS, not
     open in this session's own asks (another agent's, or its own long closed or expired), whose Mattermost post is
     in no channel this session marks over NATS: the bridge would drop the ✅ silently, so say so, rather than an
     answer that looks done (RT-6.11, RT-6.19)."""
-    if asks.is_foreign(uid, post_id) or foreignhold.entry_of_ask(uid, post_id) is not None:
+    if asks.is_foreign(uid, post_id) or _held_ask(uid, post_id):
         return "that is the server's ask for a held foreign request: only your human's answer closes it (RT-6.63)"
     if not asks.is_open(uid, post_id) and lease.nats_visibility() and not NATS_POST.fullmatch(post_id):
         return ("an ask from before this home went over NATS (a Mattermost id) cannot be marked from here; the "
@@ -4985,15 +5002,18 @@ async def _push_prepare() -> None:
     channel.confirmed_file(uid).unlink(missing_ok=True)
 
 
-async def _in_my_thread(item: dict[str, Any], uid: str) -> bool | None:
-    """Whether the item is a reply in a thread this bot posted in; None: unsure."""
+async def _in_my_thread(item: dict[str, Any], uid: str, *, copies_unsure: bool = False) -> bool | None:
+    """Whether the item is a reply in a thread this bot posted in; None: unsure. A bridge's copy whose NATS post is
+    not known makes it unsure only for the foreign-request gate (`copies_unsure`); every other caller reads such a
+    copy as not this bot's, as before (RT-6.63 step 5)."""
     root = slim.root_of(item)
     if root and root not in _my_threads:
         try:
             thread = await _get_client().thread(root)
         except Exception:  # noqa: BLE001
             return None
-        return _mine_in(thread.posts, root, uid)
+        got = _mine_in(thread.posts, root, uid)
+        return got if got is not None or copies_unsure else False
     return bool(root) and root in _my_threads
 
 

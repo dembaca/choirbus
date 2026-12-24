@@ -17,7 +17,7 @@ from test_foreigngate_release import MM_POST, FullInbox, Port, _gate, _held, _pe
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import a2a, asks, foreigngate, foreignhold, foreignrecord, foreignrewind, foreignview
+from choirbus import a2a, asks, foreignanswer, foreigngate, foreignhold, foreignrecord, foreignrewind, foreignview
 from choirbus.foreignhold import Held
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
@@ -32,8 +32,12 @@ class JudgingInbox(FullInbox):
     """An inbox whose `_classified` judges as the real one does, and queues what passes."""
 
     async def _classified(self, event: Any, channel_type: str | None) -> None:
-        if await self._foreign.judge(event, channel_type):
-            self.queued.append(event)
+        try:
+            if await self._foreign.judge(event, channel_type):
+                self._foreign.queued(event)  # as websocket_inbox does, right before it queues
+                self.queued.append(event)
+        finally:
+            self._foreign.done(event)
 
 
 def _judging(client: Port) -> foreigngate.Gate:
@@ -145,7 +149,8 @@ def test_a_start_before_the_carrier_is_read_judges_again_at_the_next_connect(
     assert AGENT not in foreigngate._SWEPT                               # not judged: the start is not done
     monkeypatch.setattr(foreigngate, "current", real)                    # the carrier is read now
     asyncio.run(g.connected())
-    assert foreignhold.held_for(AGENT)[original.id].reasked and len(gatehost.asked) == 2
+    assert len(gatehost.asked) == 2
+    assert foreignhold.held_for(AGENT)[original.id].by == foreignhold.this_process()
 
 
 def test_a_start_before_the_home_is_attested_keeps_the_post_held(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -180,7 +185,7 @@ def test_without_the_owner_s_name_an_unknown_account_answers_nothing() -> None:
 def test_a_reply_in_a_thread_not_read_is_held_while_a_record_is_in_force() -> None:
     _setting("nobody")
 
-    async def unsure(_item: Any, _uid: str) -> bool | None:
+    async def unsure(_item: Any, _uid: str, **_k: Any) -> bool | None:
         return None
     inbox = WebSocketInbox(client=Port(), in_my_thread=unsure)  # type: ignore[arg-type]
     inbox._bot_user_id = AGENT
@@ -234,7 +239,7 @@ def test_an_owner_s_answer_while_the_store_is_locked_is_tried_again(monkeypatch:
     client = Port()
     _, held = _held(client)
     monkeypatch.setattr(foreignhold, "LOCK_SEC", 0.05)
-    monkeypatch.setattr(foreigngate, "ANSWER_RETRY_SEC", 0.05, raising=False)
+    monkeypatch.setattr(foreignanswer, "ANSWER_RETRY_SEC", 0.05, raising=False)
     store = foreignhold._store()
     handle = store.try_lock(foreignhold._name())
     assert handle is not None
@@ -255,9 +260,9 @@ def test_drop_and_update_reach_an_entry_kept_for_this_session_only(monkeypatch: 
     monkeypatch.setattr(foreignhold, "_name", lambda: "")               # the store cannot be used
     assert not foreignhold.hold(h)
     monkeypatch.setattr(foreignhold, "_name", name)                     # and can again
-    foreignhold.update(h.post, answer=foreignhold.ONCE)
+    foreignhold.update(h.key, answer=foreignhold.ONCE)
     assert foreignhold.held_for(AGENT)[h.post].answer == foreignhold.ONCE
-    foreignhold.drop(h.post)
+    foreignhold.drop(h.key)
     assert h.post not in foreignhold.held_for(AGENT)
 
 

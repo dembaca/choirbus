@@ -37,6 +37,20 @@ def shown_context(context: str, scope: str = "") -> str:
     return head.rstrip()
 
 
+def stored_context(context: str) -> str:
+    """The context of an ask of scope MARK_SCOPE as a file of this host may keep it: its mark without the held
+    post's text (`text` "", `cut` false). The agent's own shell reads the state directory, and the text reaches the
+    agent on no way before a yes (RT-6.63 step 6). A line with the prefix that does not read as a mark goes too."""
+    head, _, last = context.rpartition("\n")
+    if not last.startswith(MARK_PREFIX):
+        return context
+    try:
+        bare = mark_line(replace(_mark_of(last), text="", cut=False))
+    except MarkError:
+        return head.rstrip()
+    return f"{head}\n{bare}"
+
+
 # --- the mark on the server's ask ---------------------------------------------------------------------
 
 MARK_V = 1
@@ -119,6 +133,7 @@ def _check(m: Mark) -> None:
     _check_where(m)
     _check_record(m)
     _check_text(m)
+    _check_files(m)
 
 
 def _check_who(m: Mark) -> None:
@@ -148,9 +163,17 @@ def _check_text(m: Mark) -> None:
         raise MarkError(f"the text is over {TEXT_MAX} characters")
     if m.cut and not m.text:
         raise MarkError("a cut text is not empty")
+
+
+def _check_files(m: Mark) -> None:
     if not _is_number(m.files):
         raise MarkError("files is a number")
-    if _is_dm(m) and (m.text or m.files):
+    if _is_dm(m):
+        _check_bare(m)
+
+
+def _check_bare(m: Mark) -> None:
+    if m.text or m.files:
         raise MarkError("a direct message carries no text and no files")
 
 

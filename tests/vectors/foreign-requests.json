@@ -582,7 +582,7 @@
    "verdict": "hold"
   },
   {
-   "why": "an agent whose owner cannot be read: today's rule",
+   "why": "an agent whose owner cannot be read while a record applies: held, judged again",
    "level": "approved",
    "people": [],
    "from": "agent",
@@ -593,10 +593,10 @@
    "iat": 0,
    "public": false,
    "owner": "dembaca",
-   "verdict": "as-today"
+   "verdict": "wait"
   },
   {
-   "why": "this host's owner cannot be read: today's rule",
+   "why": "this host's owner cannot be read (an attestation of another owner): today's rule",
    "level": "approved",
    "people": [],
    "from": "agent",
@@ -608,6 +608,21 @@
    "public": false,
    "owner": "",
    "verdict": "as-today"
+  },
+  {
+   "why": "this host's own attestation not read while a record is known: held, judged again",
+   "level": "approved",
+   "people": [],
+   "from": "agent",
+   "anchor": "carl",
+   "member": false,
+   "fyi": false,
+   "refused_iat": 0,
+   "iat": 0,
+   "public": false,
+   "owner": "",
+   "owner_waits": true,
+   "verdict": "wait"
   },
   {
    "why": "a kept No holds back",

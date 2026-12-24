@@ -177,8 +177,13 @@ PROVEN = {
         # and reviews: a2a.visible, the hand-over's process marks and the setting in doubt (foreignhold,
         # foreignrecord), which this walk reaches; no reader of a bridge record changed: the tags pass again;
         # the mark carries the held post's text (foreignmark, #1495), which this walk reaches; no reader of a
-        # bridge record changed: the tags pass again
-        "d52c772916becc2c00a2b8c175e7bf3087749ade73662baa1fff8dfd091fcf95",
+        # bridge record changed: the tags pass again;
+        # CodeScene's read of #1521: the gate's calls out and the owner's answer moved to foreignpost and
+        # foreignanswer, no reader's behaviour: the tags pass again; the reads of #1521 by 57wv (the store
+        # that cannot be read, the lost "No"s, the owner's anchor alone, the Manage note), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again; the read of bc277002a (the lost-No
+        # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again
+        "1e0d41761152ecbfb86d09a2488f44fb06913a2ec201d316fbbd0e939987a3f8",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

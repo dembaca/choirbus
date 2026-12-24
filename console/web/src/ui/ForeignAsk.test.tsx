@@ -114,6 +114,16 @@ describe("RT-6.63 what Yes, and here would sign", () => {
       .toEqual({ home: "Other homes", level: "members", people: [] })
   })
 
+  it("offers only Once and No for a person the ask names by no anchor", async () => {
+    const unnamed: HomesAnswer = { ...homes,
+      owned: [{ name: "web-shop", owner: "s0", public: false, member_anchors: { s1: "" } }],
+      member: [{ name: "other", owner: "s3", state: "active" }] }
+    for (const f of [info({ who: "" }), info({ who: "", home: "other" })]) {
+      expect(requester(f, "alex", unnamed)).toBeNull()
+      expect(await prepare(f, alex(), { homes: unnamed, keys }, NOW)).toBe(WHY.unconfirmed)
+    }
+  })
+
   it("offers no Yes where the homes were not read, also for an agent", async () => {
     const agent = info({ from: "agent", who: "review-bot", anchor: "mira", name: "Mira" })
     expect(await prepare(agent, alex(), { homes: null, keys }, NOW)).toBe(WHY.homes)

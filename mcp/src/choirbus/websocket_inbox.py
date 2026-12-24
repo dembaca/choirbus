@@ -238,7 +238,7 @@ class WebSocketInbox:
     _typing: asyncio.Task[None] | None = field(default=None, repr=False, init=False)
     # The wake gate (RT-6.16) asks the server whether a reply is in a thread
     # this bot posted in, so pusher and gate share one cache; None: never.
-    in_my_thread: Callable[[dict[str, Any], str], Awaitable[bool | None]] | None = None
+    in_my_thread: Callable[..., Awaitable[bool | None]] | None = None  # (item, uid, *, copies_unsure=False)
     # Run at every (re)connect before the missed posts are judged: the server
     # renews the crown there (RT-6.6 step 6), so a sleep longer than the lease
     # does not leave them gated or held as if it had none; None: nothing.
@@ -589,6 +589,7 @@ class WebSocketInbox:
             await asyncio.sleep(self.typing_interval)
 
     async def close(self) -> None:
+        self._foreign.ended()  # RT-6.63 step 7: the next session hands over again what this one did not collect
         self.stop_typing()
         if self._connect_task is not None and not self._connect_task.done():
             self._connect_task.cancel()
@@ -686,15 +687,19 @@ class WebSocketInbox:
     async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
         """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
         (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge)."""
-        if not await self._foreign.judge(event, channel_type):
-            return
-        await self._departed(event)
-        if kind:
-            # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
-            # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
-            # like a new post (#892).
-            await self._receipt(event, kind, channel_type)
-        await self._put(event)
+        try:
+            if not await self._foreign.judge(event, channel_type):
+                return
+            await self._departed(event)
+            if kind:
+                # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
+                # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
+                # like a new post (#892).
+                await self._receipt(event, kind, channel_type)
+            self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
+            await self._put(event)
+        finally:
+            self._foreign.done(event)
 
     def _saw(self, event: PostEvent) -> None:
         """A new post in the home (a watched channel, not a guest channel or the lobby) moves
@@ -718,13 +723,16 @@ class WebSocketInbox:
         await receipt.arrived(self.client, queued.post, self._bot_user_id, bool(queued.gated), mine, kind,
                               (channel_type or "").upper() in ("D", "G"))
 
-    async def _in_own_thread(self, post: Post, kind: str) -> bool | None:
+    async def _in_own_thread(self, post: Post, kind: str, *, copies_unsure: bool = False) -> bool | None:
         """A reply in a thread this agent posted in (not a mention or DM, which name it): its
         receipt is owed by this agent too (#813, RT-6.12 step 7). None: unsure (the thread was not
         read); the foreign-request gate holds such a reply while a record is in force (RT-6.63)."""
         if not (post.root_id and kind not in ("mention", "dm") and self.in_my_thread and self._bot_user_id):
             return False
-        return await self.in_my_thread({"post": {"root_id": post.root_id}}, self._bot_user_id)
+        item = {"post": {"root_id": post.root_id}}
+        if copies_unsure:  # the foreign-request gate: a copy whose NATS post is not known is unsure
+            return await self.in_my_thread(item, self._bot_user_id, copies_unsure=True)
+        return await self.in_my_thread(item, self._bot_user_id)
 
     def _edit_may_wake(self, post: Post) -> bool:
         """RT-6.12 step 3: an edit wakes at most once per post, never for one
@@ -747,7 +755,10 @@ class WebSocketInbox:
         pid, user, emoji = reaction.post_id, reaction.user_id, reaction.emoji_name
         if not pid or not emoji or user == self._bot_user_id:
             return
-        if not await self._foreign.for_model(pid, user, emoji):
+        def again() -> Any:
+            return self._queue_reaction(reaction, channel_id, replayed=replayed, via=via, answer_seq=answer_seq,
+                                        signed=signed)
+        if not await self._foreign.for_model(pid, user, emoji, again):
             return  # not an open ask of the agent's; RT-6.63 step 7: the server's own ask takes its answers
         key = asks.seen_key(pid, user, emoji)
         if via and answer_seq:
@@ -1250,7 +1261,6 @@ class WebSocketInbox:
         read watermark passes its post, which the pending count of the Stop
         hook and the listener then leaves out."""
         for event in sorted(events, key=lambda e: e.post.create_at):
-            if event.request_ok:
-                self._foreign.collected(event.post)  # RT-6.63 step 7: a released post collected, no longer owed
+            self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
                 self.handled(event.post)
