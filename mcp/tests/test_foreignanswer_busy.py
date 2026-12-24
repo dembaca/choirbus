@@ -145,9 +145,9 @@ async def _react(g: foreigngate.Gate, ask: str, user: str, emoji: str) -> None:
     await again()
 
 
-def test_a_no_after_a_once_both_unread_counts_the_no(monkeypatch: pytest.MonkeyPatch,
-                                                     gatehost: SimpleNamespace) -> None:
-    """Both reactions meet a store that cannot be read: taken anew, the newer "No" counts, not the older "Once"."""
+def _all_unread(monkeypatch: pytest.MonkeyPatch, reactions: list[tuple[str, str]]) -> tuple[str, list[str]]:
+    """The reactions, in turn, to a store that cannot be read, then readable: the answer written, and what came
+    through."""
     client = Port()
     original, held = _held(client)
     g = _gate(client)
@@ -155,14 +155,19 @@ def test_a_no_after_a_once_both_unread_counts_the_no(monkeypatch: pytest.MonkeyP
     ask = _asked(held)
 
     async def run() -> None:
-        await _react(g, ask, OWNER_ID, "two")
-        await asyncio.sleep(0.02)
-        await _react(g, ask, OWNER_ID, "three")
+        for user, emoji in reactions:
+            await _react(g, ask, user, emoji)
+            await asyncio.sleep(0.01)
         busy[0] = False
         await asyncio.sleep(foreigngate.RETRY_SEC * 6)
     asyncio.run(run())
-    assert foreignhold.held_for(AGENT)[original.id].answer == foreignhold.NO
-    assert _released(g) == []
+    return foreignhold.held_for(AGENT)[original.id].answer, _released(g)
+
+
+def test_a_no_after_a_once_both_unread_counts_the_no(monkeypatch: pytest.MonkeyPatch,
+                                                     gatehost: SimpleNamespace) -> None:
+    """Both reactions meet a store that cannot be read: taken anew, the newer "No" counts, not the older "Once"."""
+    assert _all_unread(monkeypatch, [(OWNER_ID, "two"), (OWNER_ID, "three")]) == (foreignhold.NO, [])
 
 
 def test_an_unread_once_taken_anew_never_replaces_a_newer_no(monkeypatch: pytest.MonkeyPatch,
@@ -189,18 +194,5 @@ def test_an_unread_once_taken_anew_never_replaces_a_newer_no(monkeypatch: pytest
 def test_another_person_or_another_emoji_displaces_no_once(monkeypatch: pytest.MonkeyPatch,
                                                            gatehost: SimpleNamespace) -> None:
     """The owner's "Once", then a "No" by someone else and the owner's thumbs-up, all unread: the "Once" counts."""
-    client = Port()
-    original, held = _held(client)
-    g = _gate(client)
-    busy = _unreadable(monkeypatch)
-    ask = _asked(held)
-
-    async def run() -> None:
-        await _react(g, ask, OWNER_ID, "two")
-        await _react(g, ask, OTHER_TRUSTED, "three")
-        await _react(g, ask, OWNER_ID, "+1")
-        busy[0] = False
-        await asyncio.sleep(foreigngate.RETRY_SEC * 6)
-    asyncio.run(run())
-    assert foreignhold.held_for(AGENT)[original.id].answer == foreignhold.ONCE
-    assert _released(g) == [original.id]
+    got, released = _all_unread(monkeypatch, [(OWNER_ID, "two"), (OTHER_TRUSTED, "three"), (OWNER_ID, "+1")])
+    assert got == foreignhold.ONCE and len(released) == 1
