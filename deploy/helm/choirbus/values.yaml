@@ -111,6 +111,26 @@ auth:
     # CB_AUTHD_DIR_API at https://localhost:<port>): {name, key}. Empty with certManager: its ca.crt.
     # With your own certificate it must name localhost too; without a CA neither name is set.
     ca: {}
+    # The admin API from outside the cluster, for administrators without the cluster's network:
+    # None (only the <release>-auth Service, inside the cluster) or LoadBalancer, a second Service
+    # <release>-auth-admin with the admin port alone (never the health port 8080),
+    # externalTrafficPolicy Local. It opens the login service's directory outward, so the chart
+    # refuses it unless the sources are restricted: networkPolicy.adminFrom (required while
+    # networkPolicy.enabled) or, without the policies, loadBalancerSourceRanges. A prefix of
+    # length 0 (0.0.0.0/0, ::/0) is no restriction and is refused.
+    # loadBalancerSourceRanges alone is only as good as the load balancer: not every cloud
+    # honours it. Keep the NetworkPolicy, which the cluster enforces; its adminFrom must then
+    # hold the callers' own addresses as the pod sees them (a load balancer that source-NATs
+    # hides them: the policy would have to let the balancer in, and so everyone behind it).
+    # The certificate must name the host that callers use (certManager.dnsNames). labels
+    # add to the Service's (the chart's own are refused).
+    expose:
+      type: None
+      annotations: {}
+      labels: {}
+      loadBalancerSourceRanges: []
+      # The load balancer's port; the pod keeps auth.admin.port.
+      port: 443
 
   # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).
   # For example CB_AUTH_CALLOUT_GATEWAYS (an HTTPS gateway's addresses, see nats.websocket) and,

@@ -291,6 +291,7 @@ running from a release you checked.
    | `auth.bridgeNkey` | the bridge's public key |
    | `auth.lobby` | the lobby's name, the same as every person's `CB_AGENT_LOBBY` |
    | `auth.admin.enabled: true`, its certificate, `networkPolicy.adminFrom` | the directory's admin API, reached from your administrators' network (the VPN's addresses) |
+   | `auth.admin.expose.type: LoadBalancer` (optional; default `None`) | the admin API from outside the cluster: a Service `<release>-auth-admin` with the admin port alone, `externalTrafficPolicy: Local`, on `expose.port` (443); `expose.annotations`, `.labels`, `.loadBalancerSourceRanges`. Refused unless the sources are restricted ([the admin API from outside](#the-admin-api-from-outside-the-cluster)) |
    | `bridge.natsUrl`, `bridge.mattermost.url`, `.team` | the bridge's NATS and Mattermost |
    | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi` | the console |
    | `auth.consoleClientId`, `auth.operatorGroup`, `auth.consoleRpId`, `auth.consoleOrigin` | the login service's side of the console; the last two are the console's host name and origin, for passkeys |
@@ -866,6 +867,7 @@ configuration are not touched, so streams, buckets and every agent's consumers s
    selector cannot change. Stop and delete the old Deployments (and Services that select the
    old labels) first, then `helm install`: two bridges would post everything twice. Each
    service is down until its new pod is ready; for the agents that is a reconnect, not a loss.
+   The Deployments are replaced, so each component is briefly down.
    Keep the console's host name: join URLs need no change.
 4. **Check** the login service ready, then the bridge, the console's `/healthz`, one agent
    joining and posting, `authd dir ls`.
@@ -912,6 +914,42 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 
 ## Reference
 
+### The admin API from outside the cluster
+
+By default the admin API is reached inside the cluster only (the `<release>-auth` Service). Where
+administrators have no way into the cluster's network, `auth.admin.expose.type: LoadBalancer`
+adds the Service `<release>-auth-admin`: the admin port alone (the health port 8080 is never on
+it), `externalTrafficPolicy: Local`, on `auth.admin.expose.port` (443). The `<release>-auth`
+Service stays as it is, and the console keeps using it. This opens the directory of who may use
+what towards that network; every route still asks for a Keycloak token, and the connection is TLS.
+
+```yaml
+auth:
+  admin:
+    enabled: true
+    expose:
+      type: LoadBalancer
+      loadBalancerSourceRanges: [192.0.2.0/24]   # the administrators' addresses
+networkPolicy:
+  adminFrom:
+    - ipBlock: {cidr: 192.0.2.0/24}             # the same addresses, enforced by the cluster
+```
+
+The chart refuses the render when the admin API is off, or the sources are not restricted: with
+`networkPolicy.enabled`, `networkPolicy.adminFrom` is required as always; without it,
+`loadBalancerSourceRanges` is. A prefix of length 0 (`0.0.0.0/0`, `::/0`, `192.0.2.1/0`) in
+either is refused.
+
+**Keep the NetworkPolicy.** `loadBalancerSourceRanges` is only as good as the load balancer: not
+every cloud honours it. The policy acts on the address the pod sees, which
+`externalTrafficPolicy: Local` keeps the caller's own where the load balancer passes it through.
+Where the load balancer source-NATs, the pod sees the balancer's addresses: the policy drops the
+callers unless `adminFrom` names those, and then it lets in whoever the balancer lets in. The
+login service's limit per address then counts the balancer too. An `adminFrom` entry with only a
+selector admits pods, not callers from outside. Put the name callers use into the admin
+certificate (`auth.admin.certManager.dnsNames`, or your own certificate), and point
+`CB_AUTHD_DIR_API` at `https://<that name>`.
+
 ### What a pod can take beyond the chart's own
 
 Each of `auth`, `bridge` and `console` takes the same values, all empty by default; with none
@@ -939,7 +977,7 @@ needs ([the deployment view](arc42/07-deployment-view.md)).
 | Component | Takes | Reaches |
 |---|---|---|
 | NATS | 4222 from anywhere (`networkPolicy.nats.from` narrows it) and from the chart's pods | DNS |
-| Login service | the admin API from `networkPolicy.adminFrom` and the console | DNS, NATS, Keycloak |
+| Login service | the admin API from `networkPolicy.adminFrom` (also through `auth.admin.expose`) and the console | DNS, NATS, Keycloak |
 | Bridge | 8095 (`/register/v1/`) from the Ingress controller | DNS, NATS, Mattermost |
 | Console | 8747 from the Ingress controller; metrics (8748) from `networkPolicy.console.metricsFrom` | DNS, NATS, Keycloak, the admin API |
 | `helm test` pods | nothing | DNS, NATS |
