@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+### Changed
+
+- **Where to set the checked values (#1411).** The docs, the site and the console's "Add agent" drawer name the safe place per harness for `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN`: in Claude Code managed settings, since a project's `env` replaces a value from the shell or from corral ([checked values](docs/join.md#checked-values)). The operator guide says what a short-lived pod needs to follow the crown (#1056).
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service

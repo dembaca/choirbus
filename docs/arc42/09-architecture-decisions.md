@@ -8922,6 +8922,8 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    whether they protect:** in the project's `.claude/settings.json` the agent can change them; they
    protect only from configuration the agent cannot write, under corral its global configuration's
    fixed environment (RISK-50, RISK-48). The docs say that place, not a command.
+   *Addendum 2026-12-24:* the place depends on the harness, since a Claude Code project's `env`
+   replaces the environment's value ([checked values](../join.md#checked-values)).
 3. **No command at the host.** `choirbus join` and `choirbus-trust` are removed, code and docs:
    README, `docs/join.md`, the setup guide, SKILL.md, the hook and start texts and the site.
    `~/.config/choirbus` holds nothing the server reads.
