@@ -3341,3 +3341,73 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 7 | The record, the realm or the member group cannot be read within 2 s (a read that outlasts it goes on and fills the cache), the member group is past its bound, or there is no realm client | The answer carries the owner and the direct members, no group people, and `groups_unread: true`; never an error answer, so the bridge still adds the direct members (`TestAFailedGroupReadKeepsTheDirectMembersAndSaysUnread`) |
 | 7 | A home's group is past its bound of 1000 people | That group adds nobody and is named in `too_large`; the people of the other groups come as usual; `groups_unread: true` beside it for older bridges; the bridge compares no channel and retries only with `groups_unread_other` (`TestAGroupPastItsBoundDropsOutAloneAndIsNamed`, `TestKeeperDoesNotRetryOnlyForAGroupTooLarge`) |
 | 8 | The member group is no group of the realm, or the realm does not answer at the start | Logged; the start goes on, the groups grant from the claim, and the bridge's answers say `groups_unread` |
+
+## 6.63 A foreign request judged by the person's setting
+
+**Purpose:** **Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; not built** ([ADR-045](09-architecture-decisions.md#adr-045-foreign-requests-per-person-who-may-ask-a-persons-agents-for-an-answer), #1495). A person of another circle, or their agent, asks one of a person's agents something; the agent's person decides once, per home, whose requests their agents answer without an ask. Today every such request is an ask, or reaches nobody (RT-6.16 steps 2 and 5).
+
+**Trigger:** A post of a foreign person or a foreign agent that names the agent, is a DM to it, or replies in its thread (RT-6.16 step 1's classes `other` and `foreign`); the person's answer to the server's ask of step 6.
+
+**Participants:** MCP server, Operator console; NATS server (the trust carrier), Login service
+
+**Quality goal illustrated:** `#secure` A stranger's text reaches no model of the person before a yes, and an answer is never a task or an approval; `#usable` One ask per person, home and agent, not one per request
+
+### Sequence
+
+1. **The record.** The person sets `foreign-requests` on the Manage page, signed with the passkey where a key is pinned, unsigned where none ever was (the scenario [a person's own settings without a passkey (RT-6.64)](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey)): a default, a level per home, the approved persons per home, a term (ADR-045 point 2). It goes over the trust carrier as `chat-approvals` does (RT-6.52 step 12); the host judges it the same way. On a host whose store has no entry yet, "Nobody" counts at once; a more open level only once the person has signed again (on the Manage page "Renew" is enough), and until then "as today".
+2. **Tasks first.** A post is judged for `followed` (RT-6.54) and `mandated` (RT-6.26) before the gate; such a post is a task and passes at every level. One whose follow is not settled yet is held without an ask until it is.
+3. **What else is outside the setting.** An author with this host's owner's anchor (own agents); an answer to the agent's own question (a reply by whom its root or DM addressed, up to 24 hours after its last post there); a post without a mention that wakes the crown or a circle (RT-6.53 step 6); guest channels and the lobby. An account without an anchor (`-`) is always refused.
+4. **The level.** The home's own entry, or the default. No record: **as today**, with no wait. A store that knows a record, the carrier not read to its end: held, at most 15 minutes. Past `until`: "as today", except "Nobody", which holds until a newer record. A public home reads "Home members" as "People I approve", and persons always count so until the bridge marks members.
+5. **The verdict.**
+   - *Nobody*, a no kept, or an fyi kind: held back.
+   - *Home members* for an agent of the home, or the author's anchor in the home's `people`: the post wakes the agent marked `foreign` and `request_ok`: answer it in its thread, information only.
+   - *People I approve*, author not approved: held back, and the server asks (step 6) when no ask for this person, home and agent is open and the agent has fewer than three.
+   - *As today:* RT-6.16 steps 2 and 5, unchanged.
+   Held back means a stored entry in the host's login store; the addressed agent sees only "held back, from <who>" in the digest, `wait_for_events`, the push, `/v1/posts`, `get_thread` and `list_recent`. A restart keeps the entry; it lapses after 24 hours.
+6. **The ask.** The server posts an `ask_human` of kind `question`, class `approach`, marked `foreign_request` on its card, to the agent's attested owner: who asks and a link to the post, no text of it. It does not count in the agent's ask queue. One system reply in the requester's thread says the agent asked its person.
+7. **The answer.** Before "Yes, and here" the console looks the anchor up itself, an agent by its attestation, a person of a home the user owns by its members' anchors in `GET /v1/homes` (from 0.132.0, to the home's owner only), and shows only that name. "Yes, and here" in the console verifies the signed record the card carries against the person's own keys, adds that anchor to it and signs it anew, so no earlier yes is lost (unless a compromised host put an older signed record on the card, ADR-045 point 2; before the gesture the page shows who will be approved in that home afterwards, here and on the Manage page), with the passkey where a key is pinned, unsigned where none ever was, and the linked post wakes the agent. Where the browser or any agent's presence knows a higher `iat` than the card's record, the page signs nothing. In Mattermost, for a person of another person's home or without an anchor, and after such a mismatch, only "Once" and "No"; the Manage page in a second browser says that someone signed elsewhere and overwrites nothing without showing it first. "Once" releases exactly the linked post. "No" keeps it held and keeps the no for 30 days for that person and home, for all agents of the owner on the host. An answer after the agent's session ended is applied by its next session.
+8. **Still no task, no approval.** The post is left out of `coordinator("tasks")` and the `ASSIGNMENTS` table and never counts as `from_trusted_human`. Whatever has an effect the agent asks of its own human.
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 1 | A record signed by another key than a pinned one, off the schema, older than the newest seen | Refused; the record in force stays, or "as today" without one |
+| 1 | The host runs a release before this one | It drops the kind; today's rule holds there |
+| 1 | The page signs "Require Signed Approvals" and this record, and the second gesture fails | The first stays signed; the page marks the other row unsigned |
+| 1 | A carrier holds the newest record back from a new host | Only an older "Nobody" counts there; a more open level waits for a record signed after the host's first entry: "as today" until then |
+| 4 | The carrier is not read to its end within 15 minutes | As today |
+| 4 | The owner of this host or the author's attestation cannot be read | As today |
+| 5 | The stored entry cannot be written | The post is held for this session only and no ask goes out |
+| 6 | Three such asks are open for the agent | The post is held back without an ask |
+| 6 | The agent's attested owner cannot be read | As today |
+| 7 | The console's lookup finds another owner, no member, or fails | No record is written; "Not confirmed by the bus: answer Once or No" |
+| 7 | A record adds another anchor than the one the ask named | The ask is not released |
+| 7 | The card's record does not verify against the person's keys, or a higher `iat` is known | Nothing is signed; only "Once" and "No" |
+| 7 | The entry lapsed after 24 hours, or the agent never starts again | The answer releases nothing |
+| 8 | A request asks for a change, a commit or a command | The agent asks its own human; the request approves nothing |
+
+## 6.64 A person's own settings without a passkey
+
+**Purpose:** **Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; not built** ([ADR-025's amendment of 2026-12-24](09-architecture-decisions.md#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes), #1494). A person who never had a passkey sets "Accept tasks from" and "Accept foreign requests from" for their own agents without a signature.
+
+**Trigger:** The Manage page's save of such a setting by a person the login service lists no key for.
+
+**Participants:** Operator console, MCP server; NATS server (the trust carrier), Login service
+
+**Quality goal illustrated:** `#secure` Unsigned only where the host trusts names anyway, never once a key was pinned; `#usable` A person's own settings without a passkey
+
+### Sequence
+
+1. **The page sends.** Without a key on the person's list, the page sends the record unsigned: the same kind and subject as signed (RT-6.52 step 10a), with empty `proofs`, over the person's send-only credential.
+2. **The host checks "never pinned".** It takes the record only while it has no fixed pin, no memory of the owner's keys and no older `trust.json`, and has read the presence consumer and the trust carrier to their end with no key list record for its owner; the subject's anchor must be the record's signer and the host's owner.
+3. **It counts.** The newest unsigned record by `iat` holds, as its signed twin would; `bus_info` says that it is unsigned.
+4. **The first passkey.** The key list record arrives, the host pins at first use and takes no unsigned record again. The signed defaults hold until the person signs: the page offers all unsigned settings in one step, one gesture per record (a follow record per home, the foreign requests' record), and says "1 of n".
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 2 | A carrier not read to its end, a lock, an unreadable store, a key list record (an empty one too) | No unsigned record counts; the signed defaults hold |
+| 2 | A host before this release | It refuses the envelope and keeps what holds without a record |
+| 4 | A host that has not read the key list record yet | It acts on the unsigned record until it reads the key list record, at its next login at the latest |
