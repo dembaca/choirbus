@@ -352,6 +352,7 @@ route updates this table.
 | Asks: "Allow" a permission prompt, signed with a passkey, or "Deny" it, unsigned (`/v1/prompts/answer`, since 0.132.0) | prompts of their own agents, where their login has the right | prompts of their own agents, where their login has the right | no more than their group |
 | Theft notices and their "Seen" (`/v1/notices`) | own | own | no more than their group |
 | Answer an ask, signed with a passkey where one is registered (`/v1/asks/answer`) | asks they may answer, in homes of their sphere where their login has the right | asks they may answer | no more than their group |
+| The ask about a foreign request on the Asks page: "Once", "No", and "Yes, and here", which signs the person's `foreign-requests` record with their passkey (`/v1/asks`, `/v1/asks/answer`, `/v1/trust/send`; 0.132.0, ADR-045, RT-6.63 step 7) | own agents' asks | own agents' asks | no more than their group |
 | Threads and "Chat with agent" (`/v1/threads/…`) | no | yes | no more than their group |
 | Stats (`/v1/stats`, `/v1/agent-stats`) | no | yes | no more than their group |
 | Metrics (`/metrics`) | no | yes | no more than their group |
