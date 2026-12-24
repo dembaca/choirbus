@@ -30,21 +30,30 @@ func badges(r []rune) (out, later map[int]bool) {
 		if at[0] > 0 && strings.IndexByte(" \t\r\n", text[at[0]-1]) < 0 {
 			continue // a URL, a `!` or a `\` before it may take the `[` as text
 		}
-		m := submatches(text, at)
-		urls := []string{m[3]}
-		if m[3] == "" {
-			urls = sureURLs(r, label(m[4]))
-		}
 		image := utf8.RuneCountInString(text[:at[2]]) + 1
-		switch {
-		case len(urls) > 0 && !misnamed(m[2], urls):
+		m := submatches(text, at)
+		exempt, after := judgeBadge(r, m[1], m[2], m[3], m[4])
+		if exempt {
 			out[image] = true
-		case m[3] != "" && odd(m[1], m[3]):
-			// the link is written out whole: the image is judged after that
+		}
+		if after {
 			later[image] = true
 		}
 	}
 	return out, later
+}
+
+// judgeBadge: whether the image of a badge needs no check of its own, and whether it gets
+// one only after the link around it is written out.
+func judgeBadge(r []rune, image, shown, url, ref string) (exempt, after bool) {
+	urls := []string{url}
+	if url == "" {
+		urls = sureURLs(r, label(ref))
+	}
+	if len(urls) > 0 && !misnamed(shown, urls) {
+		return true, false
+	}
+	return false, url != "" && odd(image, url)
 }
 
 // misnamed: shown names a host that one of the URLs is not on; a file name in a path
@@ -57,6 +66,12 @@ func misnamed(shown string, urls []string) bool {
 		}
 	}
 	return false
+}
+
+// defines: the definition whose `[` stands at at is one of ref, and no indented code.
+func defines(r []rune, at int, ref string) bool {
+	m := labelAtRE.FindStringSubmatch(string(r[at:]))
+	return m != nil && label(m[1]) == ref && indented(r, at) < 4
 }
 
 // indented is what stands before at on its line: 4 for more than three spaces or
@@ -82,7 +97,7 @@ func sureURLs(r []rune, ref string) []string {
 		many[k] = 2
 	}
 	for at := range definitionLines(r, many) {
-		if m := labelAtRE.FindStringSubmatch(string(r[at:])); m != nil && label(m[1]) == ref && indented(r, at) < 4 {
+		if defines(r, at, ref) {
 			return defs[ref]
 		}
 	}
