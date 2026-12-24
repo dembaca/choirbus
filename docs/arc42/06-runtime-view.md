@@ -2636,7 +2636,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 2 | The home is not one the bridge serves | Refused: `the bridge serves no home "<home>"` |
 | 2 | The body is invalid (a field, a state, a date, a link, the size) | Refused with the field named; nothing stored; the bridge publishes nothing |
 | 2 | The bridge publishes but the record does not arrive on the writer's goals consumer within 3 s (a missing `goals.<HOME>.v1` right, no `GOALS` stream, or no goals consumer yet) | The tool refuses with `the bridge answered published, but the record did not arrive …`, never "stored"; the coordinator logs it and retries at its next check |
-| 2 | The NATS connection is gone (`no NATS connection`) | Answered as an error (`the record was not published: …`); nothing is pretended |
+| 2 | The bridge has no NATS connection, or publishing the record fails | Refused: `no goal record is stored: the bridge has no NATS connection` without a connection at all, `the record was not published: …` when the publish itself fails; nothing is pretended |
 | 2 | The bridge is away, or no bridge serves the home | The request times out; no record is written and none is pretended |
 | 1 | The login service's JetStream user lacks the `GOALS` stream's rights (a server not updated yet) | The service starts with the goal records off and one line naming the rights, again at most every 5 minutes; it retries and makes the stream once a reload grants them, no restart; no agent gets a goals consumer meanwhile |
 | 1 | An existing `GOALS` with unsafe settings | Found at the first try: the start stops with the setting named. Found by a later try: the goal records stay off, logged as an error of its own that asks an operator to mend or remove the stream; no credential reads `deliver.<agent>.goals` meanwhile |
@@ -2648,6 +2648,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 4 | No goal consumer (an older login service, or a bridge without the right) | The session reads no record; `goal(action="read")` answers with none, never an empty goal |
 | 5 | The record is older than two hours | The console shows it as stale and names who estimated; nothing is recomputed |
 | 7 | The coordinator loses the crown mid-update | It writes nothing more; the new holder carries the record over at its first check |
+
 ## 6.47 A DM through the bridge for a session without a bot
 
 **Purpose:** Every session is without a Mattermost bot (since 0.118.0, ADR-032; RT-6.18), so a DM to an agent that reads no NATS DM lane (an older plugin, or one with no NATS side at all; issue #460, NATS parity gap 1) goes through the bridge. The bridge posts the DM with the sender's own bridge-made bot, never the bridge bot, and carries the recipient bot's replies back over NATS. The MCP server sends it and turns a carried reply into a DM (#460 part 3), the bridge relays it (part 1), and the login service carries the replies (part 2).
