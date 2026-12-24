@@ -45,6 +45,7 @@ const homes: HomesAnswer = {
 const info = (over: Partial<ForeignInfo> = {}): ForeignInfo => ({
   from: "person", who: "mira", home: "web-shop", post: "n1:web-shop:4", iat: NOW, record, known: NOW, ...over,
 })
+const alex = (anchor = "alex"): Operator => ({ username: anchor, anchor }) as Operator
 const data = (): ForeignData => ({ homes, keys })
 const saved = (over: Partial<SavedForeign> = {}): SavedForeign => ({
   default: "approved", homes: [], until: NOW + 9, iat: NOW, envelope: "{}", exp: NOW + 9, took: [], old: {}, failed: [], ...over,
@@ -70,7 +71,7 @@ describe("RT-6.63 who asks is looked up, never read from the ask", () => {
 
 describe("RT-6.63 what Yes, and here would sign", () => {
   it("adds the one person to the card's record and keeps every other entry", async () => {
-    const plan = await prepare(info(), "alex", data(), NOW)
+    const plan = await prepare(info(), alex(), data(), NOW)
     expect(typeof plan).toBe("object")
     if (typeof plan !== "object") return
     expect(plan.lines.map((l) => [l.home, l.people.map((p) => p.name)])).toEqual(
@@ -78,13 +79,13 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     expect(plan.lines[0].people[0].added).toBe(true)
   })
   it("signs nothing without a lookup, a record, a key, a verifying record or with a newer number", async () => {
-    const why = (f: ForeignInfo, d: ForeignData = data(), me = "alex") => prepare(f, me, d, NOW)
+    const why = (f: ForeignInfo, d: ForeignData = data(), me = alex()) => prepare(f, me, d, NOW)
     expect(await why(info({ who: "mallory" }))).toBe(WHY.unconfirmed)
     expect(await why(info({ iat: 0, record: "" }))).toBe(WHY.none)
     expect(await why(info(), { homes, keys: { ...keys, keys: [] } })).toBe(WHY.passkey)
     expect(await why(info(), { homes, keys: null })).toBe(WHY.passkey)
     expect(await why(info({ iat: NOW - 1 }))).toBe(WHY.record)
-    expect(await why(info(), data(), "someone")).toBe(WHY.record)
+    expect(await why(info(), data(), alex("someone"))).toBe(WHY.record)
     const env = loads(unb64u(record)) as { object: string }
     const forged = b64u(new TextEncoder().encode(new TextDecoder().decode(unb64u(record))
       .replace(env.object, b64u(new TextEncoder().encode(new TextDecoder().decode(unb64u(env.object))
@@ -128,7 +129,7 @@ describe("RT-6.63 the record goes to the asked home first and is kept for the Ma
 
 describe("RT-6.63 the gesture", () => {
   const me = (over: Partial<Operator> = {}) => ({ username: "alex", anchor: "alex", ...over }) as Operator
-  const plan = async () => await prepare(info(), "alex", data(), NOW) as Plan
+  const plan = async () => await prepare(info(), alex(), data(), NOW) as Plan
 
   it("asks for none on an old login or after a newer record of this browser", async () => {
     const p = await plan()

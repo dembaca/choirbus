@@ -58,23 +58,23 @@ export interface Plan {
 }
 
 /** The number of the record this browser signed last, 0 for none. */
-const signedHere = (me: string): number => loadForeign(me)?.iat ?? 0
+const signedHere = (me: Operator): number => loadForeign(me.anchor ?? "")?.iat ?? 0
 
 /** The passkey to sign with and the key list it stands on, null where either is missing. */
-function passkey(me: string, keys: KeysView | null): { key: string; rp: string; keys: KeysView } | null {
+function passkey(me: Operator, keys: KeysView | null): { key: string; rp: string; keys: KeysView } | null {
   if (keys === null) return null
-  const { key, rp } = followSignerOf(keys, loadKey(me)?.cred ?? null, location.hostname)
+  const { key, rp } = followSignerOf(keys, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
   return key === null ? null : { key, rp, keys }
 }
 
 /** What "Yes, and here" would sign, or why it signs nothing. */
-export async function prepare(f: ForeignInfo, me: string, data: ForeignData, now: number): Promise<Plan | string> {
-  const who = requester(f, me, data.homes)
+export async function prepare(f: ForeignInfo, me: Operator, data: ForeignData, now: number): Promise<Plan | string> {
+  const who = requester(f, me.anchor ?? "", data.homes)
   if (who === null) return WHY.unconfirmed
   if (!f.record || !f.iat) return WHY.none
   const signer = passkey(me, data.keys)
   if (signer === null) return WHY.passkey
-  const old = await heldRecord(f, me, signer.keys, now)
+  const old = await heldRecord(f, me.anchor ?? "", signer.keys, now)
   if (old === null) return WHY.record
   if (!yesHereOffered(f.iat, true, Math.max(f.known, signedHere(me)))) return WHY.newer
   const next = approveHere(old, f.home, who.anchor, now)
@@ -85,7 +85,7 @@ export async function prepare(f: ForeignInfo, me: string, data: ForeignData, now
   }
 }
 
-function usePlan(f: ForeignInfo, me: string, data: ForeignData | null): Plan | string | null {
+function usePlan(f: ForeignInfo, me: Operator, data: ForeignData | null): Plan | string | null {
   const [plan, setPlan] = useState<Plan | string | null>(null)
   useEffect(() => {
     if (data === null) return
@@ -186,7 +186,7 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   }
   const sign = (plan: Plan): void => {
     const kept = signed.current
-    if (kept && signedHere(anchor) <= kept.iat) { run(() => deliver(kept)); return }
+    if (kept && signedHere(me) <= kept.iat) { run(() => deliver(kept)); return }
     const got = signRecord(plan, me, Date.now())
     if ("text" in got) { setNote(got); return }
     run(async () => {
@@ -226,7 +226,7 @@ function Status({ note }: { note: Note | null }) {
 
 export function ForeignBox(props: ForeignBoxProps) {
   const { ask, me, data } = props
-  const plan = usePlan(ask.foreign, me.anchor ?? "", data)
+  const plan = usePlan(ask.foreign, me, data)
   const state = useForeignAnswer(props)
   const off = state.busy || state.done
   const context = ask.context?.trim()
