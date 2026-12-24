@@ -127,12 +127,7 @@ class Walk:
 
     async def restart(self) -> None:
         """The process ends (its tasks, timers and threads with it), a new one starts and connects."""
-        await self._settle_tasks()
-        while running := [f for f in self.threads if not f.done()]:  # a thread a cancelled caller left running
-            await asyncio.wait(running)                                  # ends with its process, not after
-        self.threads.clear()
-        for _loop, handle in self.g._timers.values():
-            handle.cancel()
+        await self._end_process()
         kept = foreignhold.held_for(AGENT)  # the consumer reads again from the read mark: what was not collected
         uncollected = [p for p in self.client.memory if p not in kept and not self.delivered[p]]
         # an answer still waiting for the store's lock ends with the process: the new one asks anew (RT-6.63 step 7)
@@ -144,6 +139,15 @@ class Walk:
         for pid in uncollected:                              # the read mark did not pass them: read again
             p = self.client.memory[pid]
             await self.g.inbox._classified(ClassifiedEvent(kind="mention", post=p), None)
+
+    async def _end_process(self) -> None:
+        """Its tasks settled, the threads a cancelled caller left running ended, its timers gone."""
+        await self._settle_tasks()
+        while running := [f for f in self.threads if not f.done()]:
+            await asyncio.wait(running)
+        self.threads.clear()
+        for _loop, handle in self.g._timers.values():
+            handle.cancel()
 
     async def unread_toggle(self) -> None:
         self.unread = not self.unread
