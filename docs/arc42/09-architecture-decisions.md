@@ -3718,7 +3718,7 @@ prompt (the owner's post in the same thread). How that is done, below, the owner
 Built of it: the checks of points 1 and 13 for file content and credentials, which the DM uses (0.132.0, #1393,
 `permission.file_content`, `credential_path`, `credential_call`); and, used by nothing yet, the shared vectors, the digest
 (point 2) and the object (point 3) at the host and in the page's code, and the host's check (point 8,
-`approvals.verify_verdict`), and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the
+`approvals.verify_verdict`), what a host offers for a prompt (points 1, 2, 5 and 13, `promptoffer.py`, `callsecrets.py` and `shellpaths.py`, with `tests/vectors/permission-call.json`), and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the
 bridge's part (points 4, 5 and 12: the strict reading of the new keys, the text messages and their closing, the DM's line
 and link, the verdict skipped; [RT-6.13 step 10](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
 dormant until the bridge announces piece 14; the console's server (point 6 and the rows: [its route and its
@@ -3743,7 +3743,7 @@ host asked.
      keeps every post, while the call holds the whole comment an agent wants to post. Only file content and what
      point 13 hides as a credential become a size here too. A `Bash` call carries the agent's
      description among its arguments; the host takes it out of the call. If it is not the same text as the
-     description below, no signature is offered.
+     description below, it stays in the call and no signature is offered.
    - **the description:** the agent's own words about the call.
 
    Tool, request id, agent and home are fields of their own, signed as such (point 3). The DM keeps its text and order.
@@ -3761,8 +3761,12 @@ host asked.
        **A hidden value counts as left out:** such a prompt gets no button for a signed yes in the console.
      - *Settled:* the call has no arguments (`{}`), the tool's name is not 1 to 128 characters of `[A-Za-z0-9_.:-]`, or
        the preview holds `NaN` or `Infinity`.
+     - *Host (built, stricter than the rules above, never looser):* a key holds a character outside ASCII (the lists of
+       names cannot judge look-alike letters); objects and arrays nest more than 32 deep; a mark or half of a surrogate
+       pair stands in the description. The words of a command are judged for point 13 also in another tool's value under a key `command`.
 
      A command that holds one of the marks itself loses the button too, which is harmless.
+     On a host without pins `allow` stays `plain`; for a tool whose name is outside that form it sends today's request without the new keys.
    - *Settled:* **the call is written out again with its keys in the order they came and every number as it was written**
      (`1.00`, `1e400`). *Contract:* no spaces between the parts, characters outside ASCII as they are; no other part reads it as JSON.
    - **File content is answered at the terminal.** Claude Code folds line breaks and indentation to single spaces before
@@ -3986,6 +3990,14 @@ host asked.
       path it counts as a match; in a call without a path the DM hides that value alone, wholly, and title, repository
       and issue number stay. It runs with its rules for files (`file=True`); its rule for any long run of characters would take every
       commit hash for a credential.
+    - *Host (built, stricter):* **for the offer of a signature the words beside a value count too** (`callsecrets.py`; the DM hides what it did
+      before): known forms of options (`curl -u`, `mysql -p`, `docker login -p`, `--password`), a value beside a name that usually names a
+      secret (`DB_PASS=`, `X-Api-Key:`, `secretKey`), such a name with its value in an object or an array, and the tokens of some
+      services by their start (`glpat-`, `npm_`), in the values, the keys, the description and the whole call as it would travel. A
+      page token or a `-p` of an unknown command costs the button. **It is a precaution and no complete list.** Not seen are among others the options of
+      single programs (`ldapsearch -w`, `ssh-keygen -N`, `htpasswd -b`, `sqlcmd -P`, `openssl enc -k`), `vault login`, `aws configure set`, a
+      password of digits alone after the `-p` of an unknown program (it reads as a port),
+      and a credential without a name or a known form (`echo hunter2 | …`).
     - **Keys that name a secret:** every string and number under a key whose last part is `password`, `passwd`, `passphrase`,
       `secret`, `token`, `api_key`, `private_key`, `credential` or `credentials` (snake case, camel case too) is shown as its size, also inside an
       object or array there, with or without a path, for every tool but `Bash`. `max_tokens` stays visible; that `page_token` goes too is accepted.
@@ -3998,7 +4010,8 @@ host asked.
       host cannot take it out reliably. What holds with this amendment: if a word of the command matches the list or
       `secret_scan.findings` finds a credential in it, `allow` is `terminal`, and the call and the description are not sent for the
       console. So the server's memory gets no copy beyond today's record of 500 characters. A path hidden in a
-      variable or a script is not recognised.
+      variable or a script is not recognised; a word of which only a part comes from one is (`.e$(true)nv`, `${X}v`: that part may be anything).
+      Nor is a relative path after a `cd`, or a name in some rarer spellings of the shell (`.e[[:alpha:]]v`, `.e${X:-${Y:-n}}v`, `.en$'v'`, `.e@(n)v`).
     - *Settled:* **the description is judged too,** for every tool: when `secret_scan.findings` finds a credential in it, that counts as left out (point 1),
       and neither call nor description is sent for the console.
 
@@ -4099,7 +4112,7 @@ know whole, so its owner would see no prompt at all until the console is updated
      verification; a session key.
    - The bodies between the parts are in `tests/vectors/permission-prompt.json`, read by `mcp/tests/test_permission_prompt_vectors.py`,
      `services/bridge/internal/permission/contract_test.go` and `console/web/src/trust/promptVectors.test.ts`.
-2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `permission.py` (the call built apart from
+2. **Host:** `signedobj.py` (the kind), `approvals.py` (`verify_verdict`), `promptoffer.py` (the call built apart from
    the DM's preview, the description, what is left out by the checks that are there, `file_content` and `credential_call`, the latter through `in_time`; salt and digest in `Pending`), `natsbus.py` (the body kind on `<bus>.ans`; the comment at
    `MAX_PIECE`, which still calls 14 "registration ends"), `nats_port.py` (piece 14, the new keys),
    `server.py` (the verdict's way to `_pusher.verdict`, outcomes). Tests for every row of point 9, every reason of point 1,

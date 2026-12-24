@@ -15,7 +15,7 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
   `withdrawal`) left with 0.123.0: an object of one of them is of an unknown kind and refused.
   Beside them the person's own settings: `follow` (ADR-030, RT-6.54) and `chat-approvals`, which
   approvals need a signature (ADR-025's amendment of 2026-12-23, #1379). The host checks and
-  remembers the second (`approvallevel.py`), but no approval reads it yet;
+  remembers the second (`approvallevel.py`), and an unsigned approval of an ask counts by it (`waiver.py`);
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
   EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
   the host's own clock.
@@ -59,6 +59,7 @@ APPROVAL_LIFE = 10 * 60  # ADR-022 point 3, for the kinds ADR-022 adds
 # A permission prompt as a person signs it (ADR-022's amendment of 2026-12-23, points 1 and 2).
 PROMPT_SALT_BYTES = 16  # exactly
 PROMPT_MAX_BYTES = 4096  # the call and the description together, in UTF-8
+_PROMPT_REF = b"choirbus.permission.prompt_ref.v1:"
 
 OWNER_CODE_LEN = 16  # characters of base32: 80 bits (ADR-024 point 3)
 
@@ -154,6 +155,14 @@ def prompt_digest(salt: bytes, call: str, description: str) -> str:
     if len(first) + len(second) > PROMPT_MAX_BYTES:
         raise SignedObjectError("size", f"more than {PROMPT_MAX_BYTES} bytes")
     return digest(salt + len(first).to_bytes(4, "big") + first + second)
+
+
+def prompt_ref(salt: bytes) -> str:
+    """The name of a permission prompt, by which a `deny` says which one it means (the same amendment,
+    "A no names its prompt"): SHA-256, 64 lower-case hex characters, of a fixed text and the salt."""
+    if not isinstance(salt, bytes) or len(salt) != PROMPT_SALT_BYTES:
+        raise SignedObjectError("salt", f"exactly {PROMPT_SALT_BYTES} bytes are needed")
+    return digest(_PROMPT_REF + salt)
 
 
 def _is_border(size: object, end: int) -> bool:
@@ -350,7 +359,7 @@ SCHEMAS: dict[str, dict[str, Check]] = {
                "hosts": _list(_NAME, 0, FOLLOW_MAX), "until": _int(), **_TIMES},
     # ADR-025's amendment of 2026-12-23, point 2 (#1379): which approvals of the person's agents need a
     # signature. `default`: the level of every home `homes` does not name. A newer record replaces the
-    # whole one before. No host acts on it yet.
+    # whole one before. Hosts act on it for asks (`waiver.py`), never for a permission prompt.
     "chat-approvals": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "default": _LEVEL,
                        "homes": _list(_obj({"home": _HOME, "level": _LEVEL}), 0, APPROVAL_HOMES_MAX),
                        "until": _int(), **_TIMES},
@@ -365,6 +374,11 @@ assert set(SCHEMAS) == set(KINDS)
 SESSION_KEY_LIFE = 8 * 3600
 _REQUEST_RE = re.compile(r"[a-km-z]{5}")  # Claude Code's ids: five letters a-z without l
 _TOOL_RE = re.compile(r"[A-Za-z0-9_.:-]{1,128}")  # ASCII alone: no look-alike letter in a signed tool
+
+
+def tool_ok(name: str) -> bool:
+    """Whether a tool's name has the form a `signed-verdict` can name."""
+    return _TOOL_RE.fullmatch(name) is not None
 
 
 def _matching(pattern: re.Pattern[str], what: str) -> Check:

@@ -210,6 +210,15 @@ def _approving_keys(pin: trust.Pin) -> list[Mapping[str, str]]:
     return [k for k in pin.keys if ok is None or k["cred"] in ok]
 
 
+def can_sign(state: trust.State, anchor: str, now: int) -> bool:
+    """Whether `anchor` is a pinned person with a live pin and a key that approves: only of such a one can
+    `verify_verdict` take a verdict, so only such a one is offered a signature."""
+    try:
+        return bool(_approving_keys(_pin(state, anchor, now)))
+    except SignedObjectError:
+        return False
+
+
 def _check_passkey(proof: Any, key: Mapping[str, str], raw: bytes, state: trust.State) -> None:
     a = _assertion(proof)
     signedobj.verify_assertion(
