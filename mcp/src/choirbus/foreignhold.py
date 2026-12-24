@@ -100,6 +100,20 @@ class Held:
     def person(self) -> str:
         return self.anchor or self.who
 
+    def askable(self, now: float) -> bool:
+        """No ask out or reserved, no answer, readable, judged, not lapsed: the server may ask about it."""
+        return not (self.ask or self.answer or self.gone or self.later) and not self.lapsed(now)
+
+    @property
+    def unsettled(self) -> bool:
+        """Still to be handed over or decided: not judged yet, released and not handed over, or not answered; its
+        post readable."""
+        return not self.gone and (self.later or self.pending or not self.answer)
+
+    def waits_for(self, ask: str) -> bool:
+        """`ask` is its ask, and no answer is set yet."""
+        return self.ask == ask and not self.answer
+
 
 @dataclass
 class _State:
@@ -428,15 +442,20 @@ def reserve_ask(post: str, now: float | None = None) -> bool:
 
     def take(s: _State) -> None:
         h = s.held.get(post)
-        if h is None or h.ask or h.answer or h.gone or h.later or h.lapsed(at):
+        if h is None or not h.askable(at):
             got.append(False)
             return
-        mine = [e for e in s.held.values() if e.agent == h.agent and e.asking(at)]
-        free = len(mine) < ASKS_MAX and not any(e.anchor == h.anchor and e.home == h.home for e in mine)
+        free = _slot_free(s, h, at)
         s.held[post] = replace(h, ask=RESERVED if free else "", wants_ask=True)
         got.append(free)
     _change(take, now)
     return bool(got and got[-1])
+
+
+def _slot_free(s: _State, h: Held, at: float) -> bool:
+    """Fewer than ASKS_MAX asks open for its agent, none of them for that person and home."""
+    mine = [e for e in s.held.values() if e.agent == h.agent and e.asking(at)]
+    return len(mine) < ASKS_MAX and not any(e.anchor == h.anchor and e.home == h.home for e in mine)
 
 
 def unreserve(post: str) -> None:
@@ -459,7 +478,7 @@ def answer_once(post: str, ask: str, got: str, now: float | None = None) -> Held
 
     def take(s: _State) -> None:
         h = s.held.get(post)
-        if h is not None and h.ask == ask and not h.answer:
+        if h is not None and h.waits_for(ask):
             s.held[post] = replace(h, answer=got, pending=got in RELEASED)
             out.append(s.held[post])
     _change(take, now)

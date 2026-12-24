@@ -534,6 +534,11 @@ def parse_post_id(value: str) -> tuple[str, int] | None:
     return (m["channel"], int(m["seq"])) if m else None
 
 
+def _before_process(upto: int, created_ms: int, born_ms: int) -> bool:
+    """Without a read mark (`upto` 0), a replayed post written before this process started (RT-6.63 step 7)."""
+    return upto == 0 and created_ms < born_ms
+
+
 def dm_post_id(seq: int) -> str:
     """A direct message's id (plan B piece 3): a DM has no channel, so its id says so
     (`n1:@dm:<stream sequence>`) and no channel's post can carry it."""
@@ -4859,7 +4864,7 @@ class NatsPort:
         upto = self._rewound.get(ch)
         if upto is None:
             return False
-        if seq <= upto or (upto == 0 and created_ms < self._born_ms):
+        if seq <= upto or _before_process(upto, created_ms, self._born_ms):
             return True
         self._rewound.pop(ch, None)  # past the replay: from here on as always
         return False
