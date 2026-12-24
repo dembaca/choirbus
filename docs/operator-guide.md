@@ -404,7 +404,8 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    with a binding is refused (400) and people's homes live on NATS alone.
 5. **A home's agent settings** (ask mode, mandate, debug categories,
    [ADR-029](arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)):
-   its owner sets them in the console; an administrator for any home with
+   its owner sets them in the console (the Manage page, a home's "Edit": the ask mode as "Owner first" for `direct` and
+   "Coordinator first" for `coordinator`, the mandate as "Accept tasks from"); an administrator for any home with
    `authd dir agents payments-dev --ask-mode coordinator`, `--mandate ops --until 2026-12-31
    --note "release week"`, `--debug wake,asks --for 2h`, `--mandate-off --debug-off`. A
    session follows one only when its setter is one of its trusted humans. The bridge signs
@@ -895,6 +896,7 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | every login refused after a restart | login service | `auth.directoryImported` is true and the directory is missing or unmarked: restore the volume (*Back up and restore*) |
 | `bridge resource not made` | login service | its JetStream user cannot create the bridge's buckets: grant `$JS.API.STREAM.CREATE` and `.INFO` on both |
 | `the permission prompts are off: …`, likewise `the ask cards`, `the goal records`, `the trust objects`, `the key list records` | login service | the line names what is missing: the stream's rights, or room in JetStream (`PROMPTS` needs 4 MiB of memory store). Everything else runs; the service makes the stream once a reload grants it |
+| the console shows a person no agents, no asks and no permission prompts, though there are some; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait, or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
 | `the trust stream is over three quarters full` | login service | `nats stream info TRUST` and who publishes; when full, the oldest message goes |
 | `answers not noted: ~<home>` | bridge `/healthz` body, an error line in its log | a home's consumer lacks the answers filter: run the `nats consumer edit` the log line names. `/healthz` stays 200 on purpose: alert on the line |
 | the bridge's readiness stays 503 | bridge | one home is stuck: its log names it (often a channel of that name the bridge did not make) |

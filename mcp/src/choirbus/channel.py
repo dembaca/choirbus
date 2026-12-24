@@ -236,8 +236,11 @@ def check(code: str) -> dict[str, Any]:
 
 
 def broadcast(message: str) -> bool:
-    """The message names everyone: @channel, @all or @here."""
-    return any(w.rstrip(".,:;!?") in BROADCAST for w in message.lower().split())
+    """The message names everyone: @channel, @all or @here; read without zero-width or format characters, as a
+    bridge's copy writes them (a2a.visible)."""
+    from . import a2a  # late: a2a reads config, which reads this module's neighbours
+
+    return any(w.rstrip(".,:;!?") in BROADCAST for w in a2a.visible(message).lower().split())
 
 
 def inert(text: str) -> str:
@@ -384,6 +387,8 @@ _FLAGS = (
     "guest",  # RT-6.22: not your home; a task goes there
     "lobby",  # RT-6.22 step 3: the lobby, not your home
     "foreign",  # ADR-001: another owner's agent, a request
+    "request_ok",  # RT-6.63: a foreign request the person's setting accepts: an answer, information only
+    "held_back",  # RT-6.63: a stranger's request held back, its text withheld; the server asked the person
     "expired",  # RT-6.11: too late to approve
     "not_approver",  # RT-6.42 step 9: no fresh approver record, approves nothing
     "unsigned",  # RT-6.52 (#1153): an unsigned answer on a pinned host; unsigned_hint says what to do (RT-6.11 step 11: may be said again after each unsigned 👍)
@@ -412,6 +417,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "ctx", "candidate",  # crown_ctx (RT-6.6 step 16)
                 "home", "channels", "granted",  # home_access (RT-6.10 step 8)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
+                "signature_waived",  # RT-6.11 step 12: the answer needs no signature, by which level and setting; its words may say no
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):
             meta[key] = str(item[key])

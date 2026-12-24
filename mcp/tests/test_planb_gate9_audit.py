@@ -159,7 +159,7 @@ async def rig(tmp_path: Path, request: pytest.FixtureRequest) -> Any:
         for _ in range(100):
             try:
                 await admin.connect(
-                    url, user="admin", password=admin_pw, allow_reconnect=False
+                    url, user="admin", password=admin_pw, allow_reconnect=False, reconnect_time_wait=0.1
                 )
                 break
             except Exception:

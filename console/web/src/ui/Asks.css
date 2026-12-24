@@ -39,6 +39,7 @@
 .asks__meta { overflow-wrap: anywhere; }
 .asks__age { text-align: right; }
 .asks__state { white-space: nowrap; }
+.asks__waived { display: block; margin-top: 4px; }
 .asks__state .chip + .chip { margin-left: 4px; }
 
 /* the thread button with the red count at its corner */
@@ -219,3 +220,19 @@
 .ask__signed > div { display: contents; }
 .ask__signed dt { font-weight: 600; }
 .ask__signed dd { margin: 0; overflow-wrap: anywhere; }
+
+/* a foreign request's box (ADR-045), open on its row */
+.asks__foreign { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px 12px; background: var(--accent-soft); overflow-wrap: anywhere; }
+.asks__foreign p { margin: 0; }
+.asks__foreign-text { display: flex; flex: 1 1 360px; flex-direction: column; gap: 4px; min-width: 0; }
+/* another person's text: a quote, whole, that paints nothing outside its box (stacked marks over the page) */
+.asks__quote { margin: 0; contain: paint; unicode-bidi: isolate; padding: 6px 10px; border-left: 3px solid var(--line); background: var(--surface); }
+.asks__quote .md__h { font-size: 1em; }
+/* "cut" stands at the text's end: after its last paragraph's last word, else under its last block */
+.asks__quote--cut .md, .asks__quote--cut .md > p:last-child { display: inline; }
+.asks__cut { margin-left: 6px; }
+.asks__request { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.asks__approved { display: flex; flex-direction: column; gap: 2px; }
+.asks__foreign-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.asks__foreign-buttons button { min-height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.asks__foreign-buttons .asks__foreign-yes { border-color: var(--accent); background: var(--accent); color: var(--on-btn); font-weight: 500; }

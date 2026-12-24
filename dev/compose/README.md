@@ -74,15 +74,16 @@ DEV_STACK=b DEV_PORT_OFFSET=100 ./seed.sh --up     # project choirbus-dev-b, eve
   follow it) and its console client are made for them. `seed.sh` refuses another name or
   offset until `./seed.sh --down`.
 
-People: Mattermost's `admin` (system admin), `alice`, `bob` and `carol`; Keycloak's `alice` and
+People: Mattermost's `admin` (system admin), `alice`, `bob`, `carol` and `dana`; Keycloak's `alice` and
 `mallory`, from the test realm (`mcp/tests/keycloak/realm.json`) with this stack's
-own passwords, and `bob` and `carol`, made by `seed.sh` in the realm: it generates every password into
-`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD`, `DEV_KC_CAROL_PASSWORD`, `DEV_KC_ERIN_PASSWORD`
+own passwords, and `bob`, `carol` and `dana`, made by `seed.sh` in the realm: it generates every password into
+`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD`, `DEV_KC_CAROL_PASSWORD`, `DEV_KC_DANA_PASSWORD`, `DEV_KC_ERIN_PASSWORD`
 among them, git-ignored) and renders the realm with them into `secrets/realm.json`, which Keycloak
 imports. alice is in `approvers` (approves devices, administers the directory) and `/ops`
 (operates the console); bob is in `/ops` only: a second operator. mallory has no Mattermost
 account and is no operator (row 5 needs her so), and is in the `members` group (row 10). carol is no operator and a member of the `members` group only (`CB_AUTH_MEMBER_GROUP`, ADR-032 point 3):
-she makes her own homes on the console's Homes page (row 14). erin is a realm user in no group: she gets no
+she makes her own homes on the console's Homes page (row 14). dana is as carol, for rows 22 and 23 alone: she registers a
+passkey there, and once she has, each host of hers trusts nobody while she has none (RT-6.55), so no other row may use her. erin is a realm user in no group: she gets no
 credential, as an agent or at the console (row 5).
 
 The Homes page is on (RT-6.50 step 10): the console calls the login service's admin API at
@@ -91,7 +92,7 @@ stack's CA), and the login service offers Mattermost as a home's bridge (`CB_AUT
 allows 50 homes per person (`CB_AUTH_HOMES_PER_PERSON`; each run of row 14
 retires one of carol's, which counts for the retired term).
 
-The Mattermost accounts of alice, bob and carol are OpenID accounts bound to their Keycloak ids
+The Mattermost accounts of alice, bob, carol and dana are OpenID accounts bound to their Keycloak ids
 (`seed_accounts`: `PUT /users/{id}/auth`, which Team Edition accepts): the bridge binds a
 Mattermost account to a person only when its OpenID `auth_data` is the person's Keycloak `sub`
 (ADR-032 point 4), and an agent of alice's is a peer of her other agents, not `foreign`.
@@ -220,6 +221,14 @@ settings or state), its device login answered as alice; it runs without a Matter
 | 19 | an ask needing a signature (#1312, `CB_BRIDGE_CONSOLE_URL`): with an owner pin, an `effect` ask's copy in Mattermost carries "Approving needs your signature" and the console's Asks link, and `ask_signed` is no prop of the post; an `approach` question's copy has no such line | pass |
 | 20 | no lobby name assumed (#1326): without `CB_AGENT_LOBBY` the session has its home, a `lobby_note`, no warning, and a post to `~agents` is refused; with it, and a leftover `CB_NATS_HOMES`, a post reaches the lobby and the variable is named in one log line; with neither home nor lobby it says "the session has no home" | pass |
 | 21 | the answer right for the first agent in a new home (#1349, RT-6.43 step 14), on the quick start profile only (otherwise not run): carol (a member), then alice (an operator), makes a home, logs in at the console, joins an agent there; its ask is answered in that same session, without a new login, and the agent gets the answer. The home is retired after | pass |
+| 22 | an approval that needs no signature (signed approvals, #1379, RT-6.11 step 12, RT-6.52 steps 12 and 13): dana makes a home, joins an agent there and registers a passkey at the console, which pins the agent's host. With no setting signed, an ask to merge has no line in its Mattermost card that her approval is enough, and her 👍 there comes marked `unsigned` and `not_approver`. She signs the level `host` for the home; `bus_info` and the console's `GET /v1/my-agents` say it. The same ask stays as it was, also for a ✅ (the host tells one emoji of one person on an ask once); a new one has the line, stands in `approvals.asks`, and her 👍 counts, marked `signature_waived` with the setting's number and never `signed`. An act on the machine still needs a signature. On another ask that needs none, carol's 👍 approves nothing, and once dana has signed `all` again, neither does dana's. The passkey is a software one, and since no page of the console signs the setting yet, the row builds the record itself and sends it by the console's route (`POST /v1/trust/send`); the page and a real passkey are not checked. carol is put in the channel by Mattermost's admin. A run that was killed leaves dana's passkey registered, and the row then fails at the registration (409): start a fresh stack | pass |
+| 23 | a tool permission prompt answered in the console (#1380, RT-6.13 steps 10 and 11, RT-6.43 step 15): dana makes a home, joins an agent there and registers a passkey, as in row 22. Claude Code is played by an MCP client that starts the real server as a channel, sends `notifications/claude/channel/permission_request` and keeps every verdict it gets. A `Bash` prompt's DM in Mattermost ends with the bridge's line and the console's link and invites no yes; `GET /v1/prompts` shows the call and the description byte for byte, `allow` `signed`. A `yes <id>`, a 👍, an allow without a proof (409), one signed by another key and one signed for another call send Claude Code nothing: the prompt stays open, and the console's row says `refused` after the last two. Then the signed allow reaches it as `allow`, exactly once; the prompt closes in the console and its text messages on the stream `PROMPTS` are overwritten. A second prompt, over 2048 bytes and so in two messages, is denied in the console without a signature. A call that names `.env` is `terminal`: no link, neither call nor description in the console, and a signed allow is refused (409); a `no <id>` in the DM denies it. With "Signed approvals" at `host` and at `none` a yes in the DM still does nothing. The server runs with a made-up variable, `SMOKE_SECRET`: a command that names it is shown as written, and its value, which the host puts in to judge the words, is in no request to the bridge, no message on NATS, no DM, not in `GET /v1/prompts`, the relay log, the server's stderr or its files; a second command, which leads to `.env` only with that value, is `terminal`. Not checked: the page and a real passkey (the row signs what `GET /v1/prompts` shows), a real Claude Code, a host that pins no key, the end of a turn, the 24 hours, restarts, a signed allow for a `.env` call at the host itself, and an unsigned allow sent to the host over NATS directly (the console's server refuses both before, with 409; that the host refuses them is in the shared vectors, `tests/vectors/permission-prompt.json`). The agent's workspace is a temporary folder: below `secrets/`, where the other rows' agents work, every word of a command could name a file of a credential folder, and the host offers no signature. A run that was killed leaves dana's passkey registered, as in row 22 | pass |
+
+Run on 2026-12-24, rows 22 and 23 with the bridge naming piece 14 (`dev` at `774e12f18` merged in): 127 checks on a
+fresh plain stack and 127 on a fresh quick start stack, none failed; row 23 alone, again on the used plain stack: 93.
+Once more after the texts, with `dev` at `98849e9b0` merged in, on a fresh plain stack: 127, none failed.
+Counter-checks the same day: with a bridge that does not name 14 the row fails from the DM's link on; with a server
+changed to write the variable's value into the DM's text, its log and the relay log, all seven checks of the value fail.
 
 Run on 2026-12-23, rows 10 and 18 to 21 (81 checks) and then rows 1 to 9 and 11 to 16 (173 checks), on a fresh
 quick start stack of this branch at `40a4f79ac` (`dev` at `f44cddd8a` merged in): none failed, 2 not run (row 5's

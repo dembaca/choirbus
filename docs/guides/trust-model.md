@@ -99,15 +99,22 @@ not hold for someone who can change the host's files (see [the end of this guide
   nothing, and other trusted people no longer count at all. Setting the key by hand (`CB_OWNER_PIN`) does the same.
   A host that has remembered your keys counts no approval while the login service names someone else as its owner
   than the person logged in on that host; it does not fall back to unsigned approvals. The agent's choirbus server
-  enforces this and the next two points
+  enforces this and the next three points
   ([the owner's key at the host](../arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
+- **When a user has signed a setting that says for which approvals their chat 👍 is enough, then** the agent's choirbus
+  server lets it count for these, in the homes and until the day the setting names, and for nobody else's 👍. The ask itself
+  says so. From 0.132.0 the user signs the setting on the console's Manage page; until they do, every approval needs the
+  signature ([an ask whose unsigned approval is enough](../arc42/06-runtime-view.md#611-asking-a-human)).
 - A *host* ask needs a fresh passkey tap each time. An *effect* ask needs one tap every 8 hours, then a click.
   Questions and a plain no still need no signature.
-- On a pinned host, a yes in the chat no longer allows your coding tool's permission prompt: you allow it at the
-  terminal. A no by Mattermost direct message still denies it. That message, with a preview of the tool call, goes to
-  Mattermost from pinned hosts too: file contents and values that look like secrets appear only as their size, as far as the check can tell; a shell
-  command appears in full. On a host that is not pinned, the responsible human can
-  answer Claude Code's prompts with yes or no by direct message
+- Your coding tool's permission prompt, on a pinned host: you allow it at the terminal or, from 0.132.0, in the console
+  with a fresh passkey tap, but only when the console shows the whole call. File content and calls that touch
+  credentials stay at the terminal. A yes by Mattermost direct message does not count, whatever "Require Signed
+  Approvals" says. A no needs no signature: in the direct message it always counts, in the console "Deny"
+  stands beside "Allow". The prompt's direct message, with a preview of the tool call, goes to Mattermost from
+  pinned hosts too: file contents and values that look like secrets appear only as their size, as far as the check
+  can tell; a shell command appears in full.
+- On a host that is not pinned, the responsible human answers Claude Code's prompts with yes or no by direct message
   ([permission prompts](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
 
 ## What you still have to trust

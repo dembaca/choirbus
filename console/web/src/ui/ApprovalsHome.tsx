@@ -1,0 +1,73 @@
+import type { ReactNode } from "react"
+import { APPROVAL_LEVELS } from "../trust/signedobj"
+import { LEVEL_NAMES, levelIn, levelShown, statedText } from "./approvalsState"
+import type { Approvals } from "./useApprovals"
+
+const COLUMN = "Signed approvals"
+
+export interface Pair { busy: boolean; discard: () => void; sign: () => void }
+
+/** "Sign" and "Discard" for what is picked and not yet signed. */
+export function SignPair({ a }: { a: Pair }) {
+  return (
+    <>
+      <button type="button" disabled={a.busy} onClick={a.discard}>Discard</button>
+      <button type="button" className="homes-primary" disabled={a.busy} onClick={a.sign}>Sign</button>
+    </>
+  )
+}
+
+const UNKNOWN_TIP = "Unknown here: no agent of yours there states a level"
+
+/** Grey for the default, bold for the home's own level, neither where this browser does not know which. */
+const LOOK = (own: boolean | null | undefined): string =>
+  own === true ? " home-row__value--own" : own === false ? " home-row__value--default" : ""
+
+/** A home row's "Signed approvals": the level in force, grey where it is the default and bold where the home has
+ * its own, "—" where the console does not know it; old → new where the unsigned pick would change it (RT-6.52
+ * step 1c). */
+export function ApprovalsCell({ a, home }: { a: Approvals; home: string }) {
+  const to = levelIn(a.draft, home)
+  const moves = a.pending && to !== levelIn(a.base, home)
+  const shown = levelShown(statedText(a.mine, home, a.now), home, a.held, a.base)
+  const text = shown?.text ?? "—"
+  return (
+    <div className="home-row__cell">
+      <span className="home-row__label">{COLUMN}</span>
+      {moves
+        ? <span className="home-row__value"><strong>{text} → {LEVEL_NAMES[to]}</strong></span>
+        : <span className={`home-row__value${LOOK(shown?.own)}`}
+            title={shown ? undefined : UNKNOWN_TIP}>{text}</span>}
+    </div>
+  )
+}
+
+/** The home's own level in its "Coordination Settings": "Default" follows the box's setting. */
+export function ApprovalsSelect({ a, home, pair, act = a }: {
+  a: Approvals; home: string; pair: boolean
+  /** What the pair does, where the page signs more than this record. */
+  act?: Pair
+}) {
+  if (a.anchor === "") return null // as in the box: nothing can be signed yet
+  return (
+    <div className="homes-setting approvals-home">
+      <span className="homes-setting__now">{COLUMN}</span>
+      <div className="approvals-buttons">
+        <select aria-label={`Signed approvals of ${home}`} value={a.draft.homes[home] ?? ""} disabled={a.busy}
+          onChange={(e) => { a.pickHome(home, APPROVAL_LEVELS.find((l) => l === e.target.value) ?? "") }}>
+          <option value="">Default</option>
+          {APPROVAL_LEVELS.map((l) => <option key={l} value={l}>{LEVEL_NAMES[l]}</option>)}
+        </select>
+        {pair && <SignPair a={act} />}
+      </div>
+    </div>
+  )
+}
+
+/** The same for a row of another person's home, which has no other settings of its own: the cell for the row
+ * and the select its "Edit" shows; `edit` tells the signed approvals which row is open. */
+export function memberApprovals(a: Approvals, home: string, pair: boolean, act?: Pair): MemberParts {
+  return { cell: <ApprovalsCell a={a} home={home} />, select: <ApprovalsSelect a={a} home={home} pair={pair} act={act} />, edit: a.edit }
+}
+
+export interface MemberParts { cell: ReactNode; select: ReactNode; edit: (home: string | null) => void }

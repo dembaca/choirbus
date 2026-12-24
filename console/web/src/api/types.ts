@@ -9,6 +9,8 @@
 // `display_name`); `http.ts` maps the wire to the app's camelCase types —
 // the mock speaks the app's shapes directly.
 
+import type { ApprovalLevel } from "../trust/signedobj"
+
 /** An agent's state as the console server reads it (ADR-015 point 5,
  * `Fleet.state_of`), the first that holds: `offline` at a bye or no fresh
  * presence; `waiting` while one of its asks waits on a human; the state word
@@ -127,6 +129,8 @@ export interface HomeRecord {
   owner: string
   public: boolean
   members?: string[]
+  /** Each member's anchor by `sub`, to the home's owner alone (RT-6.50 step 4, from 0.132.0). */
+  member_anchors?: Record<string, string>
   bindings?: Record<string, string>
   planb?: unknown
   chat_ids?: unknown
@@ -194,6 +198,26 @@ export interface MyAgent {
    * is not known (not fresh, an older login service): "not known", never "no". */
   follows?: boolean
   pinned?: boolean
+  /** The level of signed approvals that same presence states for its home (RT-6.52 step 13, 0.132.0).
+   * Absent while the presence is not known, on a host without pins and from an older host or login service. */
+  approvals?: AgentApprovals
+  /** The number (`iat`) of the person's foreign-requests record in force at the agent's host, by that same
+   * presence (RT-6.52 step 13, 0.132.0; #1495). Absent for none, while the presence is not known and from an older
+   * host or login service. The agent's own word: a page that knows a lower number only becomes stricter. */
+  foreign_requests?: { iat: number }
+}
+
+/** What an agent says about signed approvals in its home: to show, never to sign from (a steered agent can
+ * state anything about itself). */
+export interface AgentApprovals {
+  level: ApprovalLevel
+  /** The end of the record in force (Unix seconds); absent without one, and the level is then "all". Not
+   * compared with the clock on the way here. */
+  until?: number
+  /** The highest number (`iat`) the agent's host knows the person signed, in force or not; absent for none. */
+  iat?: number
+  /** Its open asks for which an unsigned approval is enough, at most 16 post ids, the newest; absent for none. */
+  asks?: string[]
 }
 
 /** Why a person is not in a home's Mattermost channel, as the bridge words it (#1192). */
@@ -217,6 +241,9 @@ export interface HomesAnswer {
   /** The homes she is a member of, read-only; absent from a login service before 0.119.0. */
   member?: MemberHome[]
   names: Record<string, string>
+  /** The anchor of every member of the caller's own homes by `sub`, a dot kept (ADR-045 point 5); absent
+   * from a login service before 0.132.0 or while it would be empty. */
+  member_anchors?: Record<string, string>
   join: Record<string, JoinEntry>
   /** How many homes the person may hold, 0 when creating is off; absent from a login service
    * before 0.116.0. */
@@ -375,10 +402,12 @@ export type NoticeSeen = "confirmed" | "sent"
  * their records came back (`confirmed`), not yet (`sent`) or there was none (`none`). */
 export interface NoticesSeenAll { state: "confirmed" | "sent" | "none"; n: number }
 
-/** `GET /v1/prompts` (RT-6.43, the permission prompts, read only): a tool permission prompt the
- * bridge relayed as a DM to the operator, for one of the operator's own agents. `text` is the DM's
- * text cut to 500 characters (`cut` says so), shown as plain text; `asked` and `closed` are Unix
- * seconds. Nothing is answered through the console. */
+/** `GET /v1/prompts` (RT-6.43 step 15, the table "The console's route for a permission prompt's
+ * answer" in ADR-015): a tool permission prompt of one of the operator's own agents. `text` is the
+ * DM's text cut to 500 characters (`cut`), "" for a prompt the record does not list; `asked` and
+ * `closed` are Unix seconds. `salt`, `call` and `description` are there only while the whole text is,
+ * unchanged from the host: the page neutralizes them when it draws them. A server before 0.132.0
+ * sends none of the keys from `tool` on; http.ts reads them as null and `answerable` false. */
 export interface PermissionPrompt {
   agent: string
   name: string
@@ -387,12 +416,55 @@ export interface PermissionPrompt {
   text: string
   cut: boolean
   asked: number
-  state: "open" | "answered" | "expired"
+  state: "open" | "answered" | "expired" | "closed"
   closed: number
   where: string
+  tool: string | null
+  allow: "plain" | "signed" | "terminal" | null
+  salt: string | null
+  call: string | null
+  description: string | null
+  /** A hint for the buttons; the server's route and the host check again. */
+  answerable: boolean
+  last: "refused" | null
+  outcome: PromptOutcome | null
+}
+
+export const PROMPT_OUTCOMES = ["allowed", "denied", "lapsed", "terminal"] as const
+export type PromptOutcome = (typeof PROMPT_OUTCOMES)[number]
+
+/** `POST /v1/prompts/answer`: an allow always with its signed proof, a deny never, but with the
+ * name of the prompt it means. Nothing about who answers: the server takes that from the login. */
+export type PromptAnswer = { agent: string; request: string } & (
+  { behavior: "allow"; proof: string } | { behavior: "deny"; promptRef: string })
+
+/** 200 `confirmed` (with what the prompt ended in) or `refused` (the host refused the signature),
+ * 202 `sent`: published, no word back. */
+export type PromptSent = { state: "confirmed"; outcome: PromptOutcome | null } | { state: "refused" } | { state: "sent" }
+
+/** What `/v1/asks` says of a foreign request (RT-6.63 step 7). `anchor` and `name`: an agent requester's person
+ * by its attestation; a person is looked up by the page. `iat` and `record`: the signed record in force at the
+ * host, 0 and "" for none. `known`: the highest number the owner's agents state. */
+export interface ForeignInfo {
+  from: "agent" | "person"
+  who: string
+  home: string
+  post: string
+  iat: number
+  record: string
+  known: number
+  anchor?: string
+  name?: string
+  /** The held request's text, another person's words: "" for a direct message or a post of files only, absent
+   * where the card carries none or an unreadable one. `cut`: shortened. `files`: its attachments. */
+  text?: string
+  cut?: boolean
+  files?: number
 }
 
 export interface Ask {
+  /** The server's ask about a foreign request (ADR-045), for the owner of the asked agent alone. */
+  foreign?: ForeignInfo
   /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
    * piece 6, #380) its NATS post id `n1:<home>:<n>`. An opaque key either way. */
   id: string
@@ -810,8 +882,10 @@ export interface ConsoleApi {
   watchFleet(onEvent: (event: FleetEvent) => void,
              onState?: (state: ConnState) => void): () => void
   asks(): Promise<Ask[]>
-  /** `GET /v1/prompts`: the operator's own agents' permission prompts, read only (RT-6.43). */
+  /** `GET /v1/prompts`: the operator's own agents' permission prompts (RT-6.43). */
   prompts(): Promise<PermissionPrompt[]>
+  /** `POST /v1/prompts/answer`; a refusal is an AnswerRefused with the server's `state`. */
+  answerPrompt(answer: PromptAnswer): Promise<PromptSent>
   /** `GET /v1/notices`: the theft notices about the operator's own login key (RT-6.34). */
   notices(): Promise<TheftNotice[]>
   /** `POST /v1/notices/confirm?id=`: the owner's "Seen" on one of them (RT-6.34), the

@@ -3,9 +3,17 @@ import { describe, expect, it } from "vitest"
 import { mockApi } from "../api/mock"
 import { TrustRefused, type AgentCard, type Operator } from "../api/types"
 import * as trust from "./Trust"
+import { useApprovals } from "./useApprovals"
+import { useForeign } from "./useForeign"
+import { useSettingsSigning } from "./useSettingsSigning"
 import { failureText, keysHomes, trustHomeNames, TrustPanel, TrustSection, versionAtLeast } from "./Trust"
 
 const card = (home: string, version: string, owner = "ann") => ({ home, version, for: owner }) as AgentCard
+function Section(props: Omit<Parameters<typeof TrustSection>[0], "a" | "f" | "s">) {
+  const a = useApprovals({ api: props.api, me: props.me, data: props.data })
+  const f = useForeign({ api: props.api, me: props.me, data: props.data, view: a.view })
+  return <TrustSection a={a} f={f} s={useSettingsSigning(a, f)} {...props} />
+}
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [], build: { version: null, commit: null } } as unknown as Operator
 
 describe("RT-6.55 the Manage page's keys: the key list only (ADR-038)", () => {
@@ -49,10 +57,10 @@ describe("RT-6.55 the Manage page's keys: the key list only (ADR-038)", () => {
 
   it("shows the section without a flag to everyone with a home, also outside the operators group, and to nobody without one", () => {
     const data = { owned: [{ name: "a" }], offered: [], names: {}, join: {} } as never
-    const show = (who: Operator, d: unknown = data) => renderToStaticMarkup(<TrustSection api={mockApi()} me={who} cards={[card("a", "0.130.0")]} data={d as never} />)
+    const show = (who: Operator, d: unknown = data) => renderToStaticMarkup(<Section api={mockApi()} me={who} cards={[card("a", "0.130.0")]} data={d as never} />)
     expect("trustOn" in trust).toBe(false) // `?trust=1` and localStorage["cb.trust"] are gone
     expect(show(me)).toContain("Your Passkeys")
-    const outside = renderToStaticMarkup(<TrustSection api={mockApi()} me={{ ...me, operator: false }} cards={undefined}
+    const outside = renderToStaticMarkup(<Section api={mockApi()} me={{ ...me, operator: false }} cards={undefined}
       data={{ owned: [], member: [{ name: "web" }], offered: [], names: {}, join: {} } as never} />)
     expect(outside).toContain("Your Passkeys")
     expect(outside).not.toContain("No agent of yours runs") // such a person sees no agent cards

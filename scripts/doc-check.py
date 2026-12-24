@@ -291,7 +291,7 @@ ENV_SKIP = ("docs/", "site/", "CHANGELOG.md")
 # fixture); the page-to-code direction must not be satisfied by them.
 ENV_TEST = re.compile(r"(^|/)(tests?/|test_|.*_test\.(go|py)$|.*\.(test|spec)\.(ts|tsx|js|mjs)$)")
 # The check's own two files quote names as examples; they must not count as reads.
-ENV_SELF = ("scripts/doc-check.py", "tests/hooks/test_env_names.py")
+ENV_SELF = ("scripts/doc-check.py", "tests/hooks/test_env_names_hooks.py")
 
 
 def env_section(text: str, start: str) -> str:

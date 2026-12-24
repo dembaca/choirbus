@@ -40,7 +40,7 @@ from choirbus.natsbus import (
     parse_ack,
 )
 
-from . import answers, notices
+from . import answers, foreign, notices
 
 log = logging.getLogger(__name__)
 # An ask older than this is shown as expired: a hint, a yes approves nothing then (RT-6.11);
@@ -140,6 +140,8 @@ class Fleet:
     _names: dict[str, str] = field(default_factory=dict)
     # agent -> the HELLO card's data its presence states (self-stated, bounded)
     _cards: dict[str, PresenceCard] = field(default_factory=dict)
+    # agent -> the `foreign_requests.iat` its presence states (ADR-045), 0 for none
+    _foreign_iat: dict[str, int] = field(default_factory=dict)
     # channel -> agent -> (stream sequence, server time) of its membership
     _members: dict[str, dict[str, tuple[int, float]]] = field(default_factory=dict)
     # channel -> agent -> stream sequence of its crown claim
@@ -230,7 +232,7 @@ class Fleet:
                     self._bots[agent] = bot
                 else:
                     self._bots.pop(agent, None)
-                self._cards[agent] = decode_presence_card(data)
+                self._take_card(agent, data)
                 label = decode_presence_name(data)
                 if label:
                     self._names[agent] = label
@@ -301,6 +303,7 @@ class Fleet:
                 self._bots.pop(agent, None)
                 self._names.pop(agent, None)
                 self._cards.pop(agent, None)
+                self._foreign_iat.pop(agent, None)
         self._attests = {a: row for a, row in self._attests.items()
                          if row[1] >= edge}
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(row) > self.server_now}
@@ -890,7 +893,28 @@ class Fleet:
                 # before that anchor is known, gets the title alone and no `card` key.
                 if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
                     rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
+                    self._foreign(agent, ask, rows[-1], me)
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
+
+    def _take_card(self, agent: str, data: bytes) -> None:
+        self._cards[agent] = decode_presence_card(data)
+        self._foreign_iat[agent] = foreign.stated_iat(data)
+
+    def _foreign(self, agent: str, ask: natsbus.OpenAsk, row: dict[str, Any], me: str | None) -> None:
+        """The server's ask about a foreign request (ADR-045): the owner of the asked agent alone
+        answers it here, with the row's `foreign` block."""
+        whole = self.full_card(agent, ask)
+        if not foreign.is_marked(ask if whole is None else whole):
+            return
+        own = self.own(me)
+        if me is None or agent not in own:
+            row["may_answer"] = False
+            row["card"]["console_answer"] = False
+            return
+        known = max((self._foreign_iat.get(a, 0) for a in own), default=0)
+        got = None if whole is None else foreign.block(whole, self._fresh_attestation, me, known)
+        if got:
+            row["foreign"] = got
 
     def _ask_group(self, agent: str, att: Attestation | None) -> tuple[str | None, str | None]:
         """What the Asks page groups an agent's asks by beside the home (#800): the repository
@@ -905,7 +929,8 @@ class Fleet:
         wording in the record, open, of a reachable agent whose release reads answers. A
         hint for the page; the route checks it all again."""
         whole = self.full_card(agent, ask) if ask.mm.startswith(f"n1:{home}:") else None
-        card = _card(ask) if whole is None else _card(whole, chosen=ask.chosen)
+        card = (_card(foreign.shown(ask)) if whole is None
+                else _card(foreign.shown(whole), chosen=ask.chosen))
         card["sha256"] = answers.card_sha256(ask, whole)
         card["cut"] = ask.cut
         if whole is not None and whole.cls:
@@ -950,6 +975,22 @@ class Fleet:
         att = self._fresh_attestation(agent)
         return att is not None and bool(att.home) and att.home == home
 
+    def verdict_home(self, agent: str, anchor: str | None) -> str:
+        """The home a console verdict to `agent`'s permission prompt goes to (#1380): the one its
+        fresh attestation states, when that names `anchor` as its OWNER (a trusted person answers
+        no prompt); else ""."""
+        att = self._fresh_attestation(agent)
+        if att is None or agent not in self.own(anchor):
+            return ""
+        return att.home or ""
+
+    def _answerable_by(self, anchor: str, agent: str, record: AskRecord) -> tuple[natsbus.OpenAsk, ...]:
+        """`record`'s asks `anchor` may answer: the server's ask about a foreign request is its owner's
+        alone (ADR-045)."""
+        if agent in self.own(anchor):
+            return record.asks
+        return tuple(a for a in record.asks if not foreign.is_marked(a))
+
     def answer_target(self, anchor: str | None, ask_id: str
                       ) -> tuple[str, natsbus.OpenAsk] | None:
         """The ask a console answer names (RT-6.43 step 14): (the asking agent, its open ask)
@@ -967,7 +1008,7 @@ class Fleet:
             _seq, _at, home, record = row
             if agent not in allowed or self._ask_exp(row) <= now:
                 continue
-            for ask in record.asks:
+            for ask in self._answerable_by(anchor, agent, record):
                 if (ask.mm == ask_id and ask_id.startswith(f"n1:{home}:")
                         and self.answers_in(agent, home)):
                     return agent, ask

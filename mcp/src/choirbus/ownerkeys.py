@@ -192,6 +192,11 @@ def bind_installation(installation: Callable[[], tuple[str, str] | None]) -> Non
     _installation = installation
 
 
+def installation() -> tuple[str, str] | None:
+    """This session's installation (issuer, client), None while it is not known."""
+    return _installation()
+
+
 def memory_name() -> str:
     """The entry of this installation's memory (#1330), "" while the installation is not known."""
     got = _installation()

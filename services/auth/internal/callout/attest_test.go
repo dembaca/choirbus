@@ -477,6 +477,8 @@ func TestTheAttestationNamesTheHomesOwnerByAnchor(t *testing.T) {
 	for _, c := range []directory.Channel{
 		{Name: "home", Owner: "sub-bob", Members: []string{"sub-alice", "sub-bob"}},
 		{Name: "orphan", Members: []string{"sub-alice"}},
+		{Name: "open", Owner: "sub-bob", Public: true},
+		{Name: "closed", Owner: "sub-bob", Members: []string{"sub-bob"}},
 	} {
 		if _, err := dir.PutChannel(ctx5(t), c, 0); err != nil {
 			t.Fatal(err)
@@ -492,12 +494,48 @@ func TestTheAttestationNamesTheHomesOwnerByAnchor(t *testing.T) {
 	if att.HomeOwner != bob.Anchor || bob.Anchor == "" || !strings.Contains(string(p.body), `"home_owner":"`+bob.Anchor+`"`) {
 		t.Errorf("home owner %q (bob's anchor %q) in %s", att.HomeOwner, bob.Anchor, p.body)
 	}
+	if !strings.Contains(string(p.body), `"home_public":false`) {
+		t.Errorf("a private home is not stated as one: %s", p.body)
+	}
 	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "orphan"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if p, att = lastAttestation(t, f); att.HomeOwner != "" || strings.Contains(string(p.body), "home_owner") {
 		t.Errorf("an ownerless home states an owner: %s", p.body)
 	}
+	if !strings.Contains(string(p.body), `"home_public":false`) {
+		t.Errorf("an ownerless private home: %s", p.body)
+	}
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "open"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ = lastAttestation(t, f); !strings.Contains(string(p.body), `"home_public":true`) {
+		t.Errorf("a public home is not stated as one: %s", p.body)
+	}
+	// No home named, and one that is not granted: the record names none and says nothing of it.
+	for _, hello := range []Hello{{Guests: []string{"open"}}, {Home: "closed", Guests: []string{"open"}}} {
+		if _, err := l.connect("alice", l.realm.Token("alice", nil), hello, nil); err != nil {
+			t.Fatal(err)
+		}
+		if p, att = lastAttestation(t, f); att.Home != "" || strings.Contains(string(p.body), "home_public") {
+			t.Errorf("hello home %q: a record without a home: %s", hello.Home, p.body)
+		}
+	}
+	// A home the directory cannot describe: the login goes on and the record states nothing.
+	l.svc.channels = unreadHomes{directory.Channels{Store: dir}}
+	if _, err := l.connect("alice", l.realm.Token("alice", nil), Hello{Home: "open"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, att = lastAttestation(t, f); att.Home != "open" || att.HomePublic != nil || strings.Contains(string(p.body), "home_public") {
+		t.Errorf("an unread home: %s", p.body)
+	}
+}
+
+// unreadHomes grants as the directory does and cannot say anything of a home.
+type unreadHomes struct{ directory.Channels }
+
+func (unreadHomes) Home(context.Context, string) (directory.HomeFacts, error) {
+	return directory.HomeFacts{}, errors.New("directory down")
 }
 
 // lastAttestation is the last record published on an attestation subject (beside it a login also
