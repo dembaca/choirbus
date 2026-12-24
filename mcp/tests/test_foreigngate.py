@@ -14,7 +14,7 @@ from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import HOME, ME, NOW, _offer, _record, host  # noqa: F401
 
 from choirbus import (asks, channel, foreignanswer, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
-                      identity, natsbus, server, trust)
+                      identity, natsbus, server, tasks, trust)
 from choirbus.foreignhold import Held
 from choirbus.model import Me, Post, Thread
 from choirbus.websocket_inbox import ClassifiedEvent
@@ -251,7 +251,8 @@ def test_tasks_first_followed_and_mandated_pass_and_a_follow_not_settled_waits_w
 def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.MonkeyPatch) -> None:
     _setting("nobody")
     now = int(time.time() * 1000)
-    facts = gate._Root(author=AGENT, by_agent=False, named=("stranger",), posters={AGENT}, last={AGENT: now - 1000})
+    facts = gate._Root(author=AGENT, by_agent=False, named=(), posters={AGENT}, last={AGENT: now - 1000},
+                       people=("stranger",))
 
     async def got(*_a: Any, **_kw: Any) -> Any:
         return facts
@@ -265,6 +266,32 @@ def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.Monkey
     facts.last[AGENT] = now - 25 * 3600 * 1000                             # past 24 h: no answer any more
     assert _arrive(Client(), _event(n=3, root_id="n1:projekt-x:500", kind="watched_channel"),
                    mine=True) == foreigngate.DECIDED
+
+
+@pytest.mark.parametrize("kept_no", [False, True])
+def test_a_person_is_never_the_agent_of_the_same_name_the_root_asked(monkeypatch: pytest.MonkeyPatch,
+                                                                     kept_no: bool) -> None:
+    """ADR-045 point 6: the root asked an agent `stranger`; the person `hu:stranger`'s reply is no answer to it,
+    under "Nobody" or after a kept "No"."""
+    _setting("approved", people=("stranger",)) if kept_no else _setting("nobody")
+    if kept_no:
+        foreignhold.refuse("stranger", HOME, iat=2**40)               # a "No" after the record in force
+    now = int(time.time() * 1000)
+    msg = "@stranger which port?"
+
+    async def got(*_a: Any, **_kw: Any) -> Any:
+        return facts
+
+    async def name(_c: Any, _p: Post) -> str:
+        return "stranger"
+    monkeypatch.setattr(gate, "thread_facts", got)
+    monkeypatch.setattr(gate, "author_name", name)
+    monkeypatch.setattr(tasks, "_known", {*tasks._known, "stranger"})  # the roster shows an agent `stranger`
+    facts = gate._Root(author=AGENT, by_agent=False, named=tuple(tasks.mentions(msg)), posters={AGENT},
+                       last={AGENT: now - 1000}, people=tuple(tasks.person_mentions(msg)))
+    assert facts.named == ("stranger",) and facts.people == ()
+    e = _event(root_id="n1:projekt-x:500", kind="watched_channel")
+    assert _arrive(Client(), e, mine=True) == foreigngate.DECIDED and e.held_back
 
 
 # --- the answers ---------------------------------------------------------------------------------------------

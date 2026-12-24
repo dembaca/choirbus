@@ -767,9 +767,12 @@ async def answers_own_question(client: ChatPort, me: str, i: Item) -> bool:
         return False
     if post.create_at - facts.last.get(me, 0) > foreignhold.HELD_SEC * 1000:
         return False
-    names = {n.lower() for n in facts.named}
+    person = post.user_id.startswith(PERSON)
+    # a person by the root's person mentions alone, an agent by its agent mentions: `hu:alice` is never the agent
+    # `alice` the root named, so no person's reply passes a "Nobody" or a kept "No" by an agent's name
+    names = {n.lower() for n in (facts.people if person else facts.named)}
     who = (await gate.author_name(client, post)).lower().lstrip("@")
-    return bool(names & {who, post.user_id.lower(), post.user_id.removeprefix(PERSON).lower()})
+    return bool(names & {who, post.user_id.removeprefix(PERSON).lower()})
 
 
 async def _act(a: _Arrival, v: _Verdict) -> str:

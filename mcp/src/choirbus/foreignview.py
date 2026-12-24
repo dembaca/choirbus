@@ -376,6 +376,7 @@ class _Thread:
     last: dict[str, int]
     first: dict[str, int]
     partial: bool = False  # from a read that is not the whole thread, with its root
+    people: tuple[str, ...] = ()  # the names the root mentions that are no agent's (tasks.person_mentions)
 
 
 async def _facts(r: _Read, p: Post) -> Any:
@@ -397,4 +398,5 @@ def _whole(page: Sequence[Post], p: Post, *, partial: bool = False) -> _Thread |
     last = {q.user_id: q.create_at for q in before}
     first = {q.user_id: q.create_at for q in reversed(before)}
     return _Thread(author="" if root.from_webhook else root.user_id, named=tuple(tasks.mentions(root.message)),
-                   posters=set(last), last=last, first=first, partial=partial)
+                   posters=set(last), last=last, first=first, partial=partial,
+                   people=tuple(tasks.person_mentions(root.message)))

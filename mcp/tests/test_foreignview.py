@@ -20,7 +20,7 @@ from test_foreigngate import AGENT, FRIEND, STRANGER, TEXT, Client, _arrive, _ev
 from test_foreigngate import gatehost  # noqa: F401 — the fixture
 from test_foreignrequests_judge import HOME, host  # noqa: F401
 
-from choirbus import foreigngate, foreignhold, foreignview, gate, natsbus, server, unread
+from choirbus import foreigngate, foreignhold, foreignview, gate, natsbus, server, tasks, unread
 from choirbus.foreignhold import Held
 from choirbus.model import FileInfo, Post, Thread, UnreadChannel
 
@@ -472,3 +472,57 @@ def test_a_released_post_s_copy_is_judged_by_the_chat_s_times_alone() -> None:
     edited = dataclasses.replace(copy, edit_at=1_000)                    # edited, an old time by the host's clock
     assert _read([edited])[0] != edited.message
     assert _read([copy])[0] == copy.message
+
+
+def test_a_person_named_by_the_root_reads_as_answered_never_one_named_like_an_agent(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-045 point 6 on the read paths: the root's person mention lets `hu:bob`'s reply show; a person of an
+    agent's name does not (the root names the agent)."""
+    _setting("nobody")
+    now = int(time.time() * 1000)
+
+    async def name(_c: Any, p: Post) -> str:
+        return p.user_id.removeprefix("hu:")
+    monkeypatch.setattr(gate, "author_name", name)
+    root = _post(1, AGENT, "@bob which port?", create_at=now - 5000)
+    answer = _post(2, "hu:bob", "8080", root_id=root.id, create_at=now - 1000)
+    assert _thread_of(root, answer) == [root.message, "8080"]
+    monkeypatch.setattr(tasks, "_known", {*tasks._known, "bob"})       # the roster shows an agent `bob`
+    assert _thread_of(root, answer) == [root.message, "held back, from bob"]
+
+
+def _names_doubt(monkeypatch: pytest.MonkeyPatch, names: Any) -> list[str]:
+    """A stranger's root naming the agent by its readable name, read with the judgement failing."""
+    from choirbus import identity
+
+    async def failed(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("judgement failed")
+    monkeypatch.setattr(identity, "own_names", names)
+    monkeypatch.setattr(foreignview, "_hidden", failed)
+    return _read([_post(1, message=f"@carl-readable {TEXT}")])
+
+
+def test_in_doubt_a_root_naming_the_agent_by_another_own_name_is_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Question a of #1521's review: in doubt the read knows the same own names as the judgement (own_names holds
+    the shown name self_me gives), so a root by one of them is held."""
+    _setting("nobody")
+    assert _names_doubt(monkeypatch, lambda _c: frozenset({AGENT, "carl-readable"})) == [HELD]
+
+
+@pytest.mark.xfail(strict=True, reason="#1521 question a: own names unreadable in doubt, a mention by one shows")
+def test_in_doubt_with_the_own_names_unreadable_a_root_naming_the_agent_is_held(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    _setting("nobody")
+
+    def unreadable(_c: Any) -> frozenset[str]:
+        raise RuntimeError("no record")
+    assert _names_doubt(monkeypatch, unreadable) == [HELD]
+
+
+def test_every_dm_a_session_reads_has_a_dm_id() -> None:
+    """Question b of #1521's review: the only chat port is NatsPort (ADR-032, no Mattermost bot); a DM, a relayed
+    one (RT-6.47) too, comes on the `@dm` lane, whose post id is `n1:@dm:<seq>`, the one `channel_type` D marks."""
+    from choirbus import ids, nats_port
+
+    assert ids.dm_seq(nats_port.post_id(natsbus.DM_SINCE, 7)) == 7
+    assert ids.dm_seq(nats_port.post_id(HOME, 7)) is None

@@ -112,6 +112,7 @@ class _Root:
     named: tuple[str, ...]
     posters: set[str]
     read_at: float = 0.0  # time.monotonic() of the read
+    people: tuple[str, ...] = ()  # the names its text mentions that are no agent's (tasks.person_mentions)
     # RT-6.6 step 5: the replies that name agents, (create_at, author, names), and each poster's
     # newest create_at: a forward to B is B's thread once B posted after it (forwarded_to).
     forwards: list[tuple[int, str, frozenset[str]]] = field(default_factory=list)
@@ -218,6 +219,7 @@ async def _read_root(client: ChatPort, root_id: str) -> _Root | None:
             raise LookupError("no root in the thread")
         author = "" if root.from_webhook else root.user_id
         named = tuple(tasks.mentions(root.message))
+        people = tuple(tasks.person_mentions(root.message))
         by_agent = old.by_agent if old else bool(
             named and author and await client.agents({author}))
     except Exception as exc:  # noqa: BLE001 — unsure
@@ -229,7 +231,7 @@ async def _read_root(client: ChatPort, root_id: str) -> _Root | None:
         return None
     _failed.pop(root_id, None)
     facts = _Root(author=author, by_agent=by_agent, named=named, posters=set(),
-                  read_at=time.monotonic())
+                  read_at=time.monotonic(), people=people)
     for p in thread.posts:
         facts.add(p)
     _roots.pop(root_id, None)
