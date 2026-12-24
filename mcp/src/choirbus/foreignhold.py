@@ -326,14 +326,18 @@ def _loaded(store: keystore.HostFile, name: str) -> _State:
         return _State({}, {})
 
 
+def _full(s: _State, person: str) -> bool:
+    """That person has PER_PERSON unanswered entries."""
+    return sum(1 for o in s.held.values() if not o.answer and o.person() == person) >= PER_PERSON
+
+
 def hold(h: Held, now: float | None = None) -> bool:
     """Keep `h`, unless that post is held already; True when the store keeps it (an ask may go out). False also
     for a person with PER_PERSON unanswered entries: the post is held all the same, with no entry and no ask."""
     took: list[bool] = []
 
     def put(s: _State) -> None:
-        if h.post not in s.held and sum(1 for o in s.held.values() if not o.answer and o.person() == h.person()) \
-                >= PER_PERSON:
+        if h.post not in s.held and _full(s, h.person()):
             return
         s.held.setdefault(h.post, h)
         took.append(True)

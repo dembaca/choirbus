@@ -199,13 +199,18 @@ async def channels(client: ChatPort, watched: Collection[str], guests: Collectio
         else:
             mine = [p for p in posts if not _passed(p, uid, gated) and _for_me(p, ch, name, also)
                     and _deliverable(p, ch, uid, name, watched, also)]
-        from . import foreignview  # late: it reads unread.names_me
-
-        if mine and (held := await foreignview.hidden(client, mine, uid)):
-            mine = [p for p in mine if p.id not in held]  # RT-6.63 step 5: held back, it waits for nobody
+        mine = await _not_held(client, mine, uid)
         if mine:
             out.append(Pending(ch, len(mine), mine))
     return out
+
+
+async def _not_held(client: ChatPort, posts: list[Post], uid: str) -> list[Post]:
+    """RT-6.63 step 5: a post held back from the agent waits for nobody."""
+    from . import foreignview  # late: it reads unread.names_me
+
+    held = await foreignview.hidden(client, posts, uid)
+    return [p for p in posts if p.id not in held]
 
 
 async def detail(client: ChatPort, rows: list[Pending]) -> list[dict[str, Any]]:
