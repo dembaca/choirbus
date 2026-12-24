@@ -150,7 +150,7 @@ async def test_session_start_registers_no_bot_when_all_is_on(
     # #429 point 6: the runbook's "Crown election" row reads bus_info.crown, also without a bot.
     assert info["crown"] is False
 
-    async def crowned(_client: Any, _name: str, **kw: Any) -> bool:
+    async def crowned(*_: Any, **kw: Any) -> bool:
         assert kw == {"wait": False}  # bus_info, a diagnosis, never waits for the view (#1577)
         return True
 
