@@ -75,31 +75,29 @@ func (c *cl) truncated(t *testing.T) uint64 {
 	return si.State.FirstSeq
 }
 
+// loginCut logs a new host of bob in with since and "cuts": true and returns the record's cut.
+func (c *cl) loginCut(t *testing.T, f *fakeAttester, since map[string]uint64) ([]string, bool) {
+	t.Helper()
+	if _, err := c.login("bob", newHost(), Hello{Home: "home", Since: since, Cuts: true}); err != nil {
+		t.Fatal(err)
+	}
+	return cutOfRecord(t, lastChannelRecord(t, f))
+}
+
 // RT-6.65 step 2: a people start below the stream's first message is reported in cut; a start
 // the stream still holds is not, and a hello without a position for the people reports [].
 func TestAPeopleStartBelowTheFirstMessageIsInTheRecordsCut(t *testing.T) {
 	c, f := cutLab(t)
 	first := c.truncated(t)
-	since := map[string]uint64{consumers.SinceHu + "home": first - 2, consumers.SincePresence: 1}
-	if _, err := c.login("bob", newHost(), Hello{Home: "home", Since: since, Cuts: true}); err != nil {
-		t.Fatal(err)
-	}
-	if cut, ok := cutOfRecord(t, lastChannelRecord(t, f)); !ok || !slices.Equal(cut, []string{"home"}) {
+	if cut, ok := c.loginCut(t, f, map[string]uint64{consumers.SinceHu + "home": first - 2}); !ok || !slices.Equal(cut, []string{"home"}) {
 		t.Fatalf("a truncated people stream: cut %v (key %v), want [home]", cut, ok)
 	}
 	// The start the stream still holds (its first message): nothing moved.
-	since[consumers.SinceHu+"home"] = first - 1
-	if _, err := c.login("bob", newHost(), Hello{Home: "home", Since: since, Cuts: true}); err != nil {
-		t.Fatal(err)
-	}
-	if cut, ok := cutOfRecord(t, lastChannelRecord(t, f)); !ok || len(cut) != 0 {
+	if cut, ok := c.loginCut(t, f, map[string]uint64{consumers.SinceHu + "home": first - 1}); !ok || len(cut) != 0 {
 		t.Fatalf("a start the stream holds: cut %v (key %v), want []", cut, ok)
 	}
 	// No position for the people at all: [].
-	if _, err := c.login("bob", newHost(), Hello{Home: "home", Cuts: true}); err != nil {
-		t.Fatal(err)
-	}
-	if cut, ok := cutOfRecord(t, lastChannelRecord(t, f)); !ok || len(cut) != 0 {
+	if cut, ok := c.loginCut(t, f, nil); !ok || len(cut) != 0 {
 		t.Fatalf("no people position: cut %v (key %v), want []", cut, ok)
 	}
 }

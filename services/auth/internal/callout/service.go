@@ -565,6 +565,16 @@ func (s *Service) request(data []byte, now time.Time) (*jwt.AuthorizationRequest
 	return req, nil
 }
 
+// grantedHome is the hello's home as granted (RT-6.41): the record states the home the
+// credential's crown claim is for, and "" when the hello named none or the human is no member of
+// it - the same datum grant checked, never a claim of the agent beyond it.
+func grantedHome(home string, channels []string) string {
+	if home != "" && slices.Contains(channels, home) {
+		return home
+	}
+	return ""
+}
+
 // authorize returns the user JWT for req, and log attributes without secrets.
 func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestClaims, now time.Time) (string, []any, error) {
 	if userJWT, who, handled, err := s.otherPath(ctx, req, now); handled {
@@ -631,13 +641,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		}
 	}
 	who = append(who, "channels", channels)
-	// The hello's home as granted (RT-6.41): the record states the home the credential's crown
-	// claim is for, and "" when the hello named none or the human is no member of it - the same
-	// datum grant checked, never a claim of the agent beyond it.
-	home := ""
-	if hello.Home != "" && slices.Contains(channels, hello.Home) {
-		home = hello.Home
-	}
+	home := grantedHome(hello.Home, channels)
 
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = agent
@@ -678,8 +682,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 			return "", who, fmt.Errorf("attestation: %w", err)
 		}
 		// The channels granted, with the chat's ids (RT-6.39 step 6).
-		rec := chanRecordIn{agent: agent, granted: channels, cut: cutOf(hello.Cuts, cuts), iat: now.Unix(), exp: uc.Expires}
-		if err := s.channelRecord(ctx, at, rec); err != nil {
+		if err := s.channelRecord(ctx, at, chanRecordIn{agent, channels, cutOf(hello.Cuts, cuts), now.Unix(), uc.Expires}); err != nil {
 			return "", who, fmt.Errorf("%w: channel record: %v", token.ErrDirectory, err)
 		}
 		// Beside it, after it: why an asked-for home was not granted, when it is
