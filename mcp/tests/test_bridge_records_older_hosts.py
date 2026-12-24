@@ -171,7 +171,7 @@ PROVEN = {
         # reaches; an older reader ignores the key: the tags pass again; #1495 (review of #1521): keystore's
         # HostFile.set_aside and the inverted read paths, the foreign gate's release and the mark's Mattermost ids,
         # which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "0e4766dc73c435d8b16a5bffff6b55df219c7a8d1c269767dc659c3dd4bdd506",
+        "a3c0f57179f7bca4ad6da4bbce311dc5dfca930a736495aea59d82b7063ebf44",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
