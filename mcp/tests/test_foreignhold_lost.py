@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -174,3 +175,67 @@ def test_a_dm_from_before_the_agents_own_answers_nothing() -> None:
     assert foreignhold.dm_answered(AGENT, "hu:bob", sent + 5)
     assert foreignhold.dm_answered(AGENT, "hu:bob", sent - 30)        # two clocks
     assert not foreignhold.dm_answered(AGENT, "hu:bob", sent - 3600)  # written before the agent's own DM
+
+
+# --- the mark on every way a "No" is lost (the read of bc277002a) ---------------------------------------------
+
+def _save(text: str) -> None:
+    foreignhold._store().save(foreignhold._name(), text)
+    foreignhold._forget()
+
+
+def _doc() -> dict[str, Any]:
+    return json.loads(foreignhold._store().load(foreignhold._name()) or "{}")
+
+
+def test_a_write_first_marks_the_nos_lost(gatehost: SimpleNamespace) -> None:
+    """The entry that cannot be decoded met by a write (the agent's DM) before any read: marked all the same."""
+    _save("{ broken")
+    foreignhold.dm_sent(AGENT, "hu:someone")
+    assert foreignhold.nos_lost() > 0
+    assert foreignhold.LOST in _doc()["nos"]                                      # written with the new entry
+
+
+@pytest.mark.parametrize("nos", [[["mallory home", 1, 5]], "x", {"mallory home": "x"}, {"mallory home": [1]}])
+def test_a_no_that_cannot_be_read_marks_the_nos_lost(gatehost: SimpleNamespace, nos: Any) -> None:
+    """`nos` of another type, or one "No" broken while the rest reads: the "No"s count as lost, never as none."""
+    foreignhold.dm_sent(AGENT, "hu:someone")
+    doc = _doc()
+    doc["nos"] = nos
+    _save(json.dumps(doc))
+    assert foreignhold.nos_lost() > 0
+    assert foreignhold.held_for(AGENT) == {} and foreignhold.load().dms   # what reads well stays
+    assert foreignhold.LOST in _doc()["nos"]                                      # written anew, marked
+
+
+def test_the_later_mark_counts(gatehost: SimpleNamespace) -> None:
+    """An older mark in this session's own entries never hides a newer one of the store."""
+    foreignhold._local.nos[foreignhold.LOST] = (int(time.time()) - 1000,) * 2
+    _save("{ broken")
+    assert foreignhold.nos_lost() >= time.time() - 5
+
+
+def test_a_mark_in_this_session_stays_put_while_the_store_cannot_be_written(monkeypatch: pytest.MonkeyPatch,
+                                                                            gatehost: SimpleNamespace) -> None:
+    """Read again and again with the store's lock never free: the mark keeps its first time, so a record signed
+    after it ends it."""
+    _save("{ broken")
+    monkeypatch.setattr(foreignhold, "LOCK_SEC", 0.0)
+    monkeypatch.setattr(type(foreignhold._store()), "try_lock", lambda *_a: None)
+    clock = [time.time()]
+    monkeypatch.setattr(foreignhold.time, "time", lambda: clock[0])
+    first = foreignhold.nos_lost()
+    clock[0] += 100
+    foreignhold._forget()
+    assert foreignhold.nos_lost() == first > 0
+
+
+def test_bus_info_names_a_store_that_cannot_be_read(monkeypatch: pytest.MonkeyPatch,
+                                                    gatehost: SimpleNamespace) -> None:
+    _setting("approved", people=("alice",))
+
+    def unreadable(*_a: Any, **_k: Any) -> Any:
+        raise keystore.KeyStoreError("no read")
+    monkeypatch.setattr(type(foreignhold._store()), "load", unreadable)
+    foreignhold._forget()
+    assert asyncio.run(foreignrecord.info(NOW + 120))["warning"] == foreignrecord.STORE_UNREADABLE
