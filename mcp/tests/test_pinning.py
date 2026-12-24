@@ -121,7 +121,7 @@ def test_an_envelope_carries_exactly_the_proofs_of_its_kind() -> None:
 def test_the_proofs_are_those_of_the_own_keys_kinds_and_the_follow_record_and_no_more() -> None:
     assert pinning.PROOFS == {"owner-key": {"assertion", "mac"}, "key-added": {"assertion", "new_key_assertion"},
                               "key-removed": {"assertion"}, "follow": {"assertion"},
-                              "chat-approvals": {"assertion"}}
+                              "chat-approvals": {"assertion"}, "foreign-requests": {"assertion"}}
     assert set(pinning.PROOFS) == set(signedobj.KINDS)  # a kind without its proofs would be a KeyError
 
 

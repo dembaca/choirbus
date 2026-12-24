@@ -67,6 +67,19 @@ def test_the_vectors_give_every_level_and_the_strictest_is_first() -> None:
     assert so.APPROVAL_LEVELS[0] == "all"
 
 
+@pytest.mark.parametrize("case", VECTORS["foreign_levels"], ids=lambda c: c["why"])
+def test_the_level_and_the_people_a_foreign_requests_record_gives_a_home(case: dict[str, Any]) -> None:
+    """ADR-045 points 1 and 2 (#1495)."""
+    kind, obj = so.parse(case["bytes"].encode())
+    assert kind == "foreign-requests"
+    assert so.foreign_request_level(obj, case["home"]) == (case["level"], tuple(case["people"]))
+
+
+def test_the_foreign_levels_vectors_give_every_level() -> None:
+    assert set(so.FOREIGN_LEVELS) <= {c["level"] for c in VECTORS["foreign_levels"]}
+    assert so.FOREIGN_LEVELS == ("nobody", "approved", "members")
+
+
 def test_a_chat_approvals_is_no_approval_and_no_certificate() -> None:
     """Its bytes pass no reader of a signed approval (RT-6.56), which has kinds of its own."""
     for case in (c for c in VECTORS["objects"] if c["kind"] == "chat-approvals"):
@@ -191,8 +204,8 @@ def test_the_five_kinds_that_left_with_0_123_0_are_refused_as_unknown() -> None:
             so.parse(c["raw"].encode())
         assert e.value.rule == "kind", c["why"]
     # the person's own key (ADR-024), the follow record (ADR-030, RT-6.54) and which approvals need a
-    # signature (#1379): nothing that invites
-    assert set(so.KINDS) == {"owner-key", "key-added", "key-removed", "follow", "chat-approvals"}
+    # signature (#1379), whose foreign requests the agents answer (ADR-045, #1495): nothing that invites
+    assert set(so.KINDS) == {"owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests"}
 
 
 def test_a_raw_number_is_not_read_as_a_boolean() -> None:

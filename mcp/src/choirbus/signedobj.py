@@ -13,9 +13,11 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
   and types. What a host does with them (who may sign which, the pins) is `pinning.py`'s. The
   kinds for inviting other persons (`invitation`, `acceptance`, `renewal`, `removal`,
   `withdrawal`) left with 0.123.0: an object of one of them is of an unknown kind and refused.
-  Beside them the person's own settings: `follow` (ADR-030, RT-6.54) and `chat-approvals`, which
-  approvals need a signature (ADR-025's amendment of 2026-12-23, #1379). The host checks and
-  remembers the second (`approvallevel.py`), and an unsigned approval of an ask counts by it (`waiver.py`);
+  Beside them the person's own settings: `follow` (ADR-030, RT-6.54), `chat-approvals`, which
+  approvals need a signature (ADR-025's amendment of 2026-12-23, #1379), checked and remembered by
+  `approvallevel.py`, by which an unsigned approval of an ask counts (`waiver.py`), and
+  `foreign-requests`, whose requests the person's agents answer without an ask (ADR-045, #1495),
+  judged by `foreignrecord.py`;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
   EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
   the host's own clock.
@@ -48,7 +50,7 @@ MAX_OBJECT_BYTES = 8 * 1024  # ADR-022 point 4's limit of a signed answer, an ob
 
 ALGS = ("ES256", "EdDSA", "RS256")
 CLASSES = ("approach", "effect", "host")  # ADR-021
-KINDS = ("owner-key", "key-added", "key-removed", "follow", "chat-approvals")
+KINDS = ("owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests")
 
 # Longest lives, in seconds (ADR-024 points 3, 5 and 6).
 OWNER_KEY_LIFE = 10 * 60
@@ -326,6 +328,21 @@ APPROVAL_HOMES_MAX = 16  # homes with a level of their own in one record
 _LEVEL_RE = re.compile(r"[a-z]{1,16}")
 
 
+# Whose requests a person's agents answer without an ask (ADR-045 points 1 and 2; #1495): nobody's, the
+# persons the person approved, the home's members. Without a record, "as today" (foreignrecord.AS_TODAY).
+FOREIGN_LEVELS = ("nobody", "approved", "members")
+FOREIGN_HOMES_MAX = APPROVAL_HOMES_MAX  # homes with an entry of their own in one record
+FOREIGN_PEOPLE_MAX = 32  # approved persons in all homes of one record together
+FOREIGN_OBJECT_MAX = 5 * 1024  # its canonical bytes: base64url and a passkey's proof stay under the carrier's 8 KiB
+_PERSON_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")  # an anchor as the bus names it (natsbus.OWNER_RE)
+
+
+def _PERSON(v: Any) -> None:  # noqa: N802 — a check like _HOME
+    """An approved person's anchor, in the form the bridge's subject names it (natsbus.owner_of_token)."""
+    if not isinstance(v, str) or not _PERSON_RE.fullmatch(v):
+        raise _bad("an anchor is needed: lower case letters, digits and ._-, at most 64")
+
+
 def _LEVEL(v: Any) -> None:  # noqa: N802 — a check like _HOME
     """A level by its shape only: a later release may add one, and a host that does not know it reads
     `all` (`chat_approval_level`) instead of refusing the whole record."""
@@ -363,6 +380,14 @@ SCHEMAS: dict[str, dict[str, Check]] = {
     "chat-approvals": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "default": _LEVEL,
                        "homes": _list(_obj({"home": _HOME, "level": _LEVEL}), 0, APPROVAL_HOMES_MAX),
                        "until": _int(), **_TIMES},
+    # ADR-045 point 2 (#1495): whose foreign requests the person's agents answer without an ask. `default`:
+    # the level of every home `homes` does not name; each home's `people`: the anchors approved there. A newer
+    # record replaces the whole one before.
+    "foreign-requests": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "default": _LEVEL,
+                         "homes": _list(_obj({"home": _HOME, "level": _LEVEL,
+                                              "people": _list(_PERSON, 0, FOREIGN_PEOPLE_MAX)}),
+                                        0, FOREIGN_HOMES_MAX),
+                         "until": _int(), **_TIMES},
 }
 # Exactly these kinds `parse` takes: a test holds the two lists together.
 assert set(SCHEMAS) == set(KINDS)
@@ -441,7 +466,7 @@ def parse_approval(raw: bytes) -> tuple[str, dict[str, Any]]:
 # The longest life of each kind's `exp` after its `iat` (points 3 and 5).
 LIFE: dict[str, int] = {
     "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
-    "follow": KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE,
+    "follow": KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE, "foreign-requests": KEY_ADDED_LIFE,
 }
 
 
@@ -488,8 +513,20 @@ def _check_chat_approvals(obj: Mapping[str, Any]) -> None:
         raise _bad("a home twice")
 
 
+def _check_foreign_requests(obj: Mapping[str, Any]) -> None:
+    """What a `foreign-requests` record holds whatever the clock says: a term of at most 90 days, no home
+    twice, at most FOREIGN_PEOPLE_MAX approved persons in all its homes together and at most FOREIGN_OBJECT_MAX
+    canonical bytes."""
+    _check_chat_approvals(obj)
+    if sum(len(e["people"]) for e in obj["homes"]) > FOREIGN_PEOPLE_MAX:
+        raise _bad(f"more than {FOREIGN_PEOPLE_MAX} approved persons")
+    if len(_dump(dict(obj))) > FOREIGN_OBJECT_MAX:
+        raise _bad(f"a record over {FOREIGN_OBJECT_MAX} bytes")
+
+
 # What a kind holds beyond its keys, their types and its life.
-_KIND_RULES: dict[str, Check] = {"follow": _check_follow, "chat-approvals": _check_chat_approvals}
+_KIND_RULES: dict[str, Check] = {"follow": _check_follow, "chat-approvals": _check_chat_approvals,
+                                 "foreign-requests": _check_foreign_requests}
 
 
 def chat_approval_level(record: Mapping[str, Any], home: str) -> str:
@@ -498,6 +535,17 @@ def chat_approval_level(record: Mapping[str, Any], home: str) -> str:
     judges neither the time, nor who signed, nor whether a newer record exists: the caller must."""
     level = next((e["level"] for e in record["homes"] if e["home"] == home), record["default"])
     return level if level in APPROVAL_LEVELS else "all"
+
+
+def foreign_request_level(record: Mapping[str, Any], home: str) -> tuple[str, tuple[str, ...]]:
+    """(level, people) a parsed `foreign-requests` record gives `home`: the home's own entry, else `default`
+    with nobody approved. The level as written: one that is none of FOREIGN_LEVELS is the caller's to read
+    (foreignrequests reads it as "as today"). It judges neither the time, nor who signed, nor whether a newer
+    record exists: the caller must."""
+    entry = next((e for e in record["homes"] if e["home"] == home), None)
+    if entry is None:
+        return record["default"], ()
+    return entry["level"], tuple(entry["people"])
 
 
 def encode(obj: Mapping[str, Any]) -> bytes:
