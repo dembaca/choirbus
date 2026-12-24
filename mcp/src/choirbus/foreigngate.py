@@ -111,6 +111,8 @@ class Gate:
     _handing: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # entry -> the events handing it on now
     _unfound: dict[str, int] = field(default_factory=dict, repr=False)  # entry marked `out` -> sweeps that missed it
     _unkept: dict[str, tuple[Any, str | None]] = field(default_factory=dict, repr=False)  # waits, no entry (wait)
+    answers: dict[str, Any] = field(default_factory=dict, repr=False)  # post -> the owner's answer waiting for the lock
+    _reacted: dict[str, Any] = field(default_factory=dict, repr=False)  # server's ask -> its newest answer not read yet
 
     @property
     def client(self) -> Any:
@@ -466,20 +468,56 @@ class Gate:
         """Whether a reaction goes on to the model: one to an open ask of the agent, never to the server's ask
         for a held post, which this takes (RT-6.63 step 7), also where no entry names that ask. Where the store
         cannot tell (Busy), `again` takes the reaction anew in RETRY_SEC, so no answer is lost, to the agent's own
-        ask or to the server's."""
+        ask or to the server's; on the server's ask only the owner's newest answer is taken anew (`_newest`)."""
         if not asks.is_open(self.me, ask):
             return False
+        r = foreignanswer.Reaction(ask, user, emoji, again, own=not asks.is_foreign(self.me, ask))
+        if not r.own:
+            await self._newest(r)
         try:
-            if not asks.is_foreign(self.me, ask) and foreignhold.entry_of_ask(self.me, ask) is None:
-                return True
-            await foreignanswer.answer(self, ask, user, emoji)
+            return await self._judged(r)
         except foreignhold.Busy:
-            if again is not None:
-                self.once_in(f"{_AGAIN}{ask} {user} {emoji}", RETRY_SEC, again)
-            log.info("answer to ask %s not judged: the store is busy; taken anew in %ss", ask, RETRY_SEC)
+            self._anew(r)
         except Exception as exc:  # noqa: BLE001 — the server's ask all the same: never the model's
             log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
         return False
+
+    async def _judged(self, r: foreignanswer.Reaction) -> bool:
+        """True: the agent's own ask, no entry names it. Busy where the store cannot tell."""
+        if r.own and foreignhold.entry_of_ask(self.me, r.ask) is None:
+            return True
+        await foreignanswer.answer(self, r)
+        if self._reacted.get(r.ask) is r:
+            del self._reacted[r.ask]  # judged: nothing of it is left to take anew
+        return False
+
+    def newest(self, r: foreignanswer.Reaction) -> bool:
+        """The reaction may still answer: the agent's own ask, or on the server's ask no newer answer came since."""
+        return r.own or self._reacted.get(r.ask) is r
+
+    async def _newest(self, r: foreignanswer.Reaction) -> None:
+        """The owner's answer to the server's ask (one of its three) is the newest: an older one waiting for the
+        store, to be read or written, drops out. Another person's reaction or another emoji displaces nothing."""
+        if not await foreignanswer.counts(self.client, r.user, r.emoji):
+            return
+        self._reacted[r.ask] = r
+        for post in [p for p, a in self.answers.items() if a.held.ask == r.ask]:
+            del self.answers[post]
+
+    def _anew(self, r: foreignanswer.Reaction) -> None:
+        """A reaction the store could not judge, taken anew in RETRY_SEC: on the agent's own ask each one, on the
+        server's ask only the newest answer, under the ask's one timer."""
+        if r.own and r.again is not None:
+            self.once_in(f"{_AGAIN}{r.ask} {r.user} {r.emoji}", RETRY_SEC, r.again)
+        elif self._reacted.get(r.ask) is r:
+            self.once_in(_AGAIN + r.ask, RETRY_SEC, lambda: self._retake(r.ask))
+        log.info("answer to ask %s not judged: the store is busy; taken anew in %ss", r.ask, RETRY_SEC)
+
+    async def _retake(self, ask: str) -> None:
+        r = self._reacted.pop(ask, None)
+        if r is None:
+            return
+        await (r.again() if r.again is not None else self.for_model(ask, r.user, r.emoji))
 
 
 def _open_entry(me: str, pid: str) -> Held | None:

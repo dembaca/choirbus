@@ -24,7 +24,7 @@ import logging
 import secrets
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import MISSING, dataclass, field, fields, replace
 from types import MappingProxyType
 from typing import Any
@@ -759,15 +759,19 @@ def answer(entry: str, got: str, now: float | None = None) -> None:
 
 
 def answer_once(entry: str, ask: str, got: str, now: float | None = None, *,
-                no: tuple[str, str, int] | None = None) -> Held | None:
+                no: tuple[str, str, int] | None = None, still: Callable[[], bool] | None = None) -> Held | None:
     """The answer `got` to the ask `ask` of `post`, set under the entry's lock only while none is set: the entry
     as it is now when this call set it, None when another answer came first (a release happens once). A release
     stays `pending` until the post is handed to the agent. `no` (anchor, home, the record's number): the "No" for
-    that person and home, in the same write. Busy when the lock is not free: tried again."""
+    that person and home, in the same write. `still`, asked under the lock: whether the answer is still the one to
+    write (a newer one took its place meanwhile: nothing is written). Busy when the lock is not free: tried
+    again."""
     out: list[Held] = []
     at = int(time.time() if now is None else now)
 
     def take(s: _State) -> None:
+        if still is not None and not still():
+            return
         h = s.held.get(entry)
         if h is None or not (h := _as_asked(h)).waits_for(ask):
             return

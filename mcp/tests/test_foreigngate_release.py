@@ -502,6 +502,8 @@ def test_the_ask_names_the_post_as_code_so_the_bridge_links_no_text(monkeypatch:
     assert f"`{MM_POST}`" in shown and shown.replace(f"`{MM_POST}`", "").count(MM_POST) == 0
 
 
+
+
 def test_the_owner_s_answer_to_the_server_s_ask_while_the_store_is_busy_is_taken_anew(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """#1545: the store is Busy as the owner reacts to the ask for a held post: the reaction is taken anew, as for
