@@ -3741,7 +3741,8 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     ]
     if where.strip():
         fields.append(("Where", _one_line(where), False))
-    for title, value in (("Context", context), ("Recommendation", recommendation),
+    # the mark's line of a held foreign request (ADR-045) only in the full card, never in the post
+    for title, value in (("Context", foreignrequests.shown_context(context)), ("Recommendation", recommendation),
                          ("Decision", decision)):
         if value.strip():
             fields.append((title, _paragraphs(value), False))

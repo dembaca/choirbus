@@ -51,7 +51,7 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError
 
-from . import a2a, askhint, askstate, ids, refusals, secret_scan
+from . import a2a, askhint, askstate, foreignmark, ids, refusals, secret_scan
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -1302,7 +1302,8 @@ def clean_ask(a: OpenAsk) -> OpenAsk:
         human=a.human if a.human == NO_OWNER or HUMAN_TOKEN_RE.fullmatch(a.human or "") else NO_OWNER,
         title=card_text(a.title, ASK_TITLE_MAX) or "",
         asked=max(0, int(a.asked)), answered=bool(a.answered),
-        context=card_block(a.context, ASK_CONTEXT_MAX) or "",
+        # the mark's line of a held foreign request (ADR-045) only in the full card, never in the record
+        context=card_block(foreignmark.shown_context(a.context), ASK_CONTEXT_MAX) or "",
         recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
         decision=card_block(a.decision, ASK_DECISION_MAX) or "",
         where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen,

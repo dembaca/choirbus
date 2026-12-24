@@ -30,7 +30,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from . import approvallevel, follow, keystore, ownerkeys, pinning, signedobj, trust
+from . import approvallevel, follow, foreignmark, keystore, ownerkeys, pinning, signedobj, trust
 from .approvallevel import Mark as Entry
 from .signedobj import SignedObjectError
 
@@ -47,7 +47,8 @@ PRESENCE_KEY = "foreign_requests"
 
 MARK_V = 1
 MARK_SCOPE = "foreign_request/1"          # the card's `scope`: the mark and its form
-MARK_PREFIX = "foreign_request: "         # the card's last `context` line, before the mark's JSON
+MARK_PREFIX = foreignmark.MARK_PREFIX      # the card's last `context` line, before the mark's JSON
+shown_context = foreignmark.shown_context  # the context without it: post, ask record, CARD line, page
 # The answers in this order; a reader goes by the position (ANSWER_IDS), never by the text.
 ANSWERS = ("Yes, and here", "Once", "No")
 ANSWER_IDS = ("yes_here", "once", "no")
@@ -159,10 +160,57 @@ def _mark_of(line: str) -> Mark:
     return m
 
 
-def shown_context(context: str) -> str:
-    """The context without the mark's line: what a page shows as text."""
-    head, _, last = context.rpartition("\n")
-    return head.rstrip() if last.startswith(MARK_PREFIX) else context
+# --- "Yes, and here", "Once" and "No" -------------------------------------------------------------------------
+
+RENEW_SEC = 30 * 24 * 3600  # a record the page signs holds 30 days from its `iat`, as "Renew" (APPROVALS_TERM)
+
+
+class ApproveError(ValueError):
+    """No record can add the person: the page offers "Once" and "No" only."""
+
+
+def yes_here_offered(m: Mark, known_iat: int = 0) -> bool:
+    """Whether a page may offer "Yes, and here" on a card with mark `m`: only with the record in force on the card
+    (`iat` above 0), and only when neither the browser nor any agent knows a higher number than the card's
+    (`known_iat`, the highest of both)."""
+    return m.iat > 0 and bool(m.record) and known_iat <= m.iat
+
+
+def approve_here(record: Mapping[str, Any], home: str, person: str, now: int) -> dict[str, Any]:
+    """The `default`, `homes`, `until` and `iat` of the record that adds `person` (any spelling) to `home`, built
+    on `record` (the card's, verified by the page): every other entry unchanged; a home without an entry of its
+    own gets one with the default's level, so a yes changes no level. `iat` is the next number (at least `now`),
+    `until` RENEW_SEC after it. ApproveError where the record would pass its bounds or `person` is no anchor."""
+    who = anchor(person)
+    if not who:
+        raise ApproveError("no anchor")
+    homes = [{"home": e["home"], "level": e["level"], "people": list(e["people"])} for e in record["homes"]]
+    entry = next((e for e in homes if e["home"] == home), None)
+    if entry is None:
+        entry = {"home": home, "level": record["default"], "people": []}
+        homes.append(entry)
+    if who not in entry["people"]:
+        entry["people"].append(who)
+    if len(homes) > signedobj.FOREIGN_HOMES_MAX or \
+            sum(len(e["people"]) for e in homes) > signedobj.FOREIGN_PEOPLE_MAX:
+        raise ApproveError("the record is full")
+    iat = max(now, int(record["iat"]) + 1)
+    return {"default": record["default"], "homes": homes, "until": iat + RENEW_SEC, "iat": iat}
+
+
+def answered(index: int, m: Mark, in_force: Setting, requester: str) -> str:
+    """What an answer to the ask with mark `m` does, by its position (ANSWER_IDS) and the record in force at the
+    host when it came: "no", "once", "yes_here", or "" (releases nothing). "Yes, and here" counts as such only
+    with a record whose number is above the card's `iat` (by number, not by the clock) that names `requester`
+    (the person, or the agent's attested owner; any spelling) in the card's home; a newer record without them
+    releases nothing; without a newer record, from an older console or Mattermost, it counts as "Once"."""
+    if index not in (0, 1, 2):
+        return ""
+    if index != 0:
+        return ANSWER_IDS[index]
+    if in_force.iat <= m.iat or in_force.home != m.home:
+        return "once"
+    return "yes_here" if anchor(requester) in {anchor(p) for p in in_force.people} else ""
 
 
 # --- the record in force at this host ----------------------------------------------------------------------
@@ -448,7 +496,8 @@ class Sender:
     a person's anchor as the bridge's subject names it (UNBOUND for an account bound to nobody), for an agent its
     attested owner's, "" when that cannot be read; in either spelling (`anchor` makes it one); `member`: an agent that announced itself in this home
     (`natsbus.is_member`), always False for a person until the bridge marks members; `fyi`: a kind such as ACK or
-    RESULT; `refused`: a "No" is kept for this person and home; `outside`: why the setting does not apply to the
+    RESULT; `refused_at`: when a "No" for this person and home was given (Unix seconds), 0 for none: a record signed
+    after it (`iat` above it) that names them wins over it; `outside`: why the setting does not apply to the
     post, "" when it does (a followed or mandated task, an answer to the agent's own question, a post without a
     mention for the crown or a circle, a guest channel or the lobby): the caller's to find."""
 
@@ -456,7 +505,7 @@ class Sender:
     anchor: str
     member: bool = False
     fyi: bool = False
-    refused: bool = False
+    refused_at: int = 0
     outside: str = ""
 
 
@@ -492,12 +541,13 @@ def judge(setting: Setting, sender: Sender, owner: str, *, public: bool = False)
 def _by_level(setting: Setting, sender: Sender, public: bool) -> Verdict:
     if setting.level == NOBODY:
         return Verdict(HOLD, "Nobody")
-    if sender.refused:
+    if sender.anchor in {anchor(p) for p in setting.people} and (not sender.refused_at
+                                                                  or setting.iat > sender.refused_at):
+        return Verdict(REQUEST_OK, "approved here")
+    if sender.refused_at:
         return Verdict(HOLD, "a No is kept for this person and home")
     if setting.level == MEMBERS and not public and sender.source == AGENT and sender.member:
         return Verdict(REQUEST_OK, "an agent of the home")
-    if sender.anchor in {anchor(p) for p in setting.people}:
-        return Verdict(REQUEST_OK, "approved here")
     if sender.fyi:
         return Verdict(HOLD, "an fyi kind raises no ask")
     return Verdict(HOLD_ASK, "not approved here")

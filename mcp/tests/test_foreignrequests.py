@@ -3,6 +3,7 @@ ask, against the vectors the host and the console share (`tests/vectors/foreign-
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -86,7 +87,8 @@ def test_one_spelling_of_an_anchor(case: dict[str, Any]) -> None:
 @pytest.mark.parametrize("case", MARKS["judgements"], ids=lambda c: c["why"])
 def test_the_judgement_vectors(case: dict[str, Any]) -> None:
     setting = fr.Setting(wait=True) if case["level"] == "wait" else fr.Setting(case["level"], tuple(case["people"]))
-    sender = fr.Sender(case["from"], case["anchor"], case["member"], case["fyi"], case["refused"])
+    setting = replace(setting, iat=case["iat"])
+    sender = fr.Sender(case["from"], case["anchor"], case["member"], case["fyi"], case["refused_at"])
     assert fr.judge(setting, sender, case["owner"], public=case["public"]).verdict == case["verdict"]
 
 
@@ -94,3 +96,54 @@ def test_a_person_s_mark_takes_the_dots_only() -> None:
     with pytest.raises(fr.MarkError):
         fr.mark_line(fr.Mark("person", "bob~smith", "projekt-x", "n1:projekt-x:1"))
     assert "bob.smith" in fr.mark_line(fr.Mark("person", "bob.smith", "projekt-x", "n1:projekt-x:1"))
+
+
+@pytest.mark.parametrize("case", MARKS["approve_here"], ids=lambda c: c["why"])
+def test_yes_and_here_builds_on_the_cards_record(case: dict[str, Any]) -> None:
+    got = fr.approve_here(case["record"], case["home"], case["person"], case["now"])
+    assert got == {k: case[k] for k in ("default", "homes", "until", "iat")}
+    assert got["until"] - got["iat"] == fr.RENEW_SEC == 30 * 86400        # as "Renew"
+    assert got["iat"] > case["record"]["iat"]
+    kept = {e["home"]: e for e in case["record"]["homes"]}
+    for e in got["homes"]:
+        if e["home"] != case["home"]:
+            assert e == kept[e["home"]]                                     # every other entry unchanged
+    entry = next(e for e in got["homes"] if e["home"] == case["home"])
+    assert entry["level"] == kept.get(case["home"], {"level": case["record"]["default"]})["level"]
+
+
+@pytest.mark.parametrize("case", MARKS["approve_here_refused"], ids=lambda c: c["why"])
+def test_yes_and_here_refused_where_the_record_is_full(case: dict[str, Any]) -> None:
+    with pytest.raises(fr.ApproveError):
+        fr.approve_here(case["record"], case["home"], case["person"], case["now"])
+
+
+@pytest.mark.parametrize("case", MARKS["yes_here_offered"], ids=lambda c: c["why"])
+def test_yes_and_here_only_on_the_newest_record(case: dict[str, Any]) -> None:
+    assert fr.yes_here_offered(fr.read_mark(json.loads(case["card"])), case["known_iat"]) is case["offered"]
+
+
+@pytest.mark.parametrize("case", MARKS["answered"], ids=lambda c: c["why"])
+def test_what_an_answer_does(case: dict[str, Any]) -> None:
+    m = fr.read_mark(json.loads(case["card"]))
+    assert m is not None
+    in_force = fr.Setting("approved", tuple(case["people"]), home=case["in_force_home"], iat=case["in_force_iat"])
+    assert fr.answered(case["index"], m, in_force, case["requester"]) == case["does"]
+
+
+def test_the_marks_line_stays_out_of_the_ask_record_and_the_post() -> None:
+    from choirbus import server
+
+    case = MARKS["marks"][1]
+    card = json.loads(case["card"])
+    ask = natsbus.OpenAsk(mm=card["mm"], kind="question", human="-", title=card["title"], asked=card["asked"],
+                          context=card["context"], decision=card["decision"], answers=tuple(card["answers"]),
+                          cls="approach", object=card["object"], scope=card["scope"])
+    assert fr.MARK_PREFIX not in natsbus.clean_ask(ask).context              # the record on NATS
+    assert fr.MARK_PREFIX not in natsbus.ask_card_bytes(ask).decode()         # the v1 card a reader hashes
+    assert fr.MARK_PREFIX in natsbus.ask_card_bytes_v3(ask).decode()          # the full card the console reads
+    assert natsbus.card_cut(ask)                                              # so a console answers from the full card
+    assert fr.shown_context(card["context"]) == "Someone of another circle asks one of your agents."
+    assert fr.shown_context(case["line"]) == ""
+    src = Path(server.__file__).read_text()
+    assert '("Context", foreignrequests.shown_context(context))' in src       # the post's Context field
