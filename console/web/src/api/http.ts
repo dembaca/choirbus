@@ -15,7 +15,7 @@
 // goes to the server's `/login` route (the mock never 401s), once per page
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
-  AgentCard, AgentStatsRow, Ask, ConsoleApi, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
+  AgentCard, AgentStatsRow, Ask, ConsoleApi, ForeignInfo, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
   GroupsAnswer, HomeAct, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent, KeysView, Operator,
 } from "./types"
@@ -50,6 +50,8 @@ export interface WireAsk {
   /** Only for the asked human and those the asking agent trusts; absent for
    * everyone else (and from a server before the card). */
   card?: WireAskCard
+  /** The server's ask about a foreign request (ADR-045): only for the asked agent's owner. */
+  foreign?: ForeignInfo
 }
 
 /** The ask's card as `/v1/asks` hands it: "" for a part the ask has none of. */
@@ -277,6 +279,7 @@ function askOf(row: WireAsk): Ask {
     agentGone: row.agent_gone,
     threadId: row.thread_id,
     ...unsignedOf(row),
+    ...(row.foreign === undefined ? {} : { foreign: row.foreign }),
     ...(row.card === undefined ? {} : {
       context: row.card.context,
       recommendation: row.card.recommendation,

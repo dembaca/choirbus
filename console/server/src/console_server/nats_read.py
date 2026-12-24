@@ -64,7 +64,7 @@ from choirbus import natsbus
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, trustsend, verdicts
+from . import answers, askcards, config, early, foreign, goals, groups, notices, prompt_answer, prompts, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet
@@ -493,6 +493,8 @@ class View:
         if not answers.release_answers(self.fleet.release_of(agent)):
             return "agent_release", None
         shown = ask if whole is None else whole
+        if foreign.is_marked(shown) and agent not in self.fleet.own(self.anchor()):
+            return "unknown", None   # a foreign request: its owner's to answer (ADR-045)
         if req.choice not in answers.choices(shown.answers):
             return "choice", None
         want = answers.card_sha256(ask, whole)

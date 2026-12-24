@@ -77,6 +77,19 @@ export function followEnvelope(i: FollowIn): Promise<Bytes> {
   }, i.rp, i.signerKey)
 }
 
+export type ForeignRequestsIn = {
+  signer: string; signerKey: string; default: string; homes: { home: string; level: string; people: string[] }[]
+  now: number; until: number; rp: string
+}
+
+/** A person's `foreign-requests` record (ADR-045 point 2), signed by their own passkey. */
+export function foreignRequestsEnvelope(i: ForeignRequestsIn): Promise<Bytes> {
+  return signed("foreign-requests", {
+    ...owner(i), default: i.default, until: i.until,
+    homes: i.homes.map(({ home, level, people }) => ({ home, level, people: [...people] })),
+  }, i.rp, i.signerKey)
+}
+
 export type ChatApprovalsIn = {
   signer: string; signerKey: string; default: string; homes: { home: string; level: string }[]
   now: number; until: number; rp: string

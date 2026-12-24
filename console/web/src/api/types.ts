@@ -129,6 +129,8 @@ export interface HomeRecord {
   owner: string
   public: boolean
   members?: string[]
+  /** Each member's anchor by `sub`, to the home's owner alone (RT-6.50 step 4, from 0.132.0). */
+  member_anchors?: Record<string, string>
   bindings?: Record<string, string>
   planb?: unknown
   chat_ids?: unknown
@@ -433,7 +435,24 @@ export type PromptAnswer = { agent: string; request: string } & (
  * 202 `sent`: published, no word back. */
 export type PromptSent = { state: "confirmed"; outcome: PromptOutcome | null } | { state: "refused" } | { state: "sent" }
 
+/** What `/v1/asks` says of a foreign request (RT-6.63 step 7). `anchor` and `name`: an agent requester's person
+ * by its attestation; a person is looked up by the page. `iat` and `record`: the signed record in force at the
+ * host, 0 and "" for none. `known`: the highest number the owner's agents state. */
+export interface ForeignInfo {
+  from: "agent" | "person"
+  who: string
+  home: string
+  post: string
+  iat: number
+  record: string
+  known: number
+  anchor?: string
+  name?: string
+}
+
 export interface Ask {
+  /** The server's ask about a foreign request (ADR-045), for the owner of the asked agent alone. */
+  foreign?: ForeignInfo
   /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
    * piece 6, #380) its NATS post id `n1:<home>:<n>`. An opaque key either way. */
   id: string

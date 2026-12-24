@@ -220,3 +220,11 @@
 .ask__signed > div { display: contents; }
 .ask__signed dt { font-weight: 600; }
 .ask__signed dd { margin: 0; overflow-wrap: anywhere; }
+
+/* a foreign request's box (ADR-045), open on its row */
+.asks__foreign { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 14px; background: var(--accent-soft); overflow-wrap: anywhere; }
+.asks__foreign p { margin: 0; }
+.asks__approved { display: flex; flex-direction: column; gap: 2px; }
+.asks__foreign-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.asks__foreign-buttons button { min-height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.asks__foreign-buttons .asks__foreign-yes { border-color: var(--accent); background: var(--accent); color: var(--on-btn); font-weight: 500; }
