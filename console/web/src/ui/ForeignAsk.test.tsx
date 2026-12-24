@@ -40,8 +40,9 @@ beforeEach(async () => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 const homes: HomesAnswer = {
-  owned: [{ name: "web-shop", owner: "s0", public: false, member_anchors: { s1: "mira", s2: "erin.x" } }],
-  offered: [], join: {}, names: { s1: "mira", s2: "erin", s3: "carol" },
+  owned: [{ name: "web-shop", owner: "s0", public: false, members: ["s0", "s1", "s2"] }],
+  member_anchors: { s0: "alex", s1: "mira", s2: "erin.x" },
+  offered: [], join: {}, names: { s0: "alex", s1: "mira", s2: "erin", s3: "carol" },
   member: [{ name: "other", owner: "s3", owner_anchor: "carol", state: "active" }],
 }
 const info = (over: Partial<ForeignInfo> = {}): ForeignInfo => ({
@@ -60,6 +61,14 @@ describe("RT-6.63 who asks is looked up, never read from the ask", () => {
     expect(requester(info(), "alex", homes)).toEqual({ anchor: "mira", name: "mira" })
     expect(requester(info({ who: "erin~x" }), "alex", homes)).toEqual({ anchor: "erin.x", name: "erin" })
     expect(requester(info({ who: "carol", home: "other" }), "alex", homes)).toEqual({ anchor: "carol", name: "carol" })
+  })
+  it("confirms a person only in the home they are a member of: member_anchors is one map for all own homes", () => {
+    const two: HomesAnswer = { ...homes, names: { ...homes.names, s4: "nadia" },
+      owned: [...homes.owned, { name: "lab", owner: "s0", public: false, members: ["s0", "s4"] }],
+      member_anchors: { ...homes.member_anchors, s4: "nadia" } }
+    expect(requester(info({ who: "nadia", home: "lab" }), "alex", two)).toEqual({ anchor: "nadia", name: "nadia" })
+    expect(requester(info({ who: "nadia" }), "alex", two)).toBeNull()
+    expect(requester(info({ home: "lab" }), "alex", two)).toBeNull()
   })
   it("finds nothing for an unknown person, another home, an unattested agent or the person signing", () => {
     for (const f of [info({ who: "mallory" }), info({ home: "other" }), info({ from: "agent", who: "bot" })]) {
@@ -116,7 +125,7 @@ describe("RT-6.63 what Yes, and here would sign", () => {
 
   it("offers only Once and No for a person the ask names by no anchor", async () => {
     const unnamed: HomesAnswer = { ...homes,
-      owned: [{ name: "web-shop", owner: "s0", public: false, member_anchors: { s1: "" } }],
+      owned: [{ name: "web-shop", owner: "s0", public: false, members: ["s1", "s2"] }], member_anchors: { s1: "" },
       member: [{ name: "other", owner: "s3", state: "active" }] }
     for (const f of [info({ who: "" }), info({ who: "", home: "other" })]) {
       expect(requester(f, "alex", unnamed)).toBeNull()
