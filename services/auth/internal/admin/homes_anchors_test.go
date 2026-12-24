@@ -39,7 +39,7 @@ func (e *homesEnv) addMembers(t *testing.T, name string, subs ...string) {
 
 func TestHomeListGivesTheOwnerTheMembersAnchors(t *testing.T) {
 	e := setupHomes(t, Config{})
-	// a dotted anchor, to see the subject token's form; sub-erin was never on the bus
+	// a dotted anchor, which stays as the identity record holds it; sub-erin was never on the bus
 	_, err := e.store.Login(ctx(t), "sub-firstlast", "first.last", "first.last")
 	noErr(t, err)
 	_, err = e.store.ClaimAccount(ctx(t), "sub-firstlast", "mattermost", "first.last")
@@ -49,7 +49,7 @@ func TestHomeListGivesTheOwnerTheMembersAnchors(t *testing.T) {
 	e.create(t, carol, "mine")
 	e.addMembers(t, "mine", "sub-bob", "sub-firstlast", "sub-erin")
 
-	all := map[string]string{"sub-carol": "sub-carol", "sub-bob": "sub-bob", "sub-firstlast": "first~last"}
+	all := map[string]string{"sub-carol": "sub-carol", "sub-bob": "sub-bob", "sub-firstlast": "first.last"}
 	e.wantAnchors(t, "the owner", carol, all)
 	e.wantAnchors(t, "a member", bob, nil)
 	e.wantAnchors(t, "a non-member", dave, nil)

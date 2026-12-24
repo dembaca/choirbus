@@ -337,15 +337,16 @@ func (h *handler) listHomes(w http.ResponseWriter, r *http.Request, id token.Ide
 }
 
 // addMemberAnchors puts `member_anchors` into the list's answer: the `sub` of every member of the
-// caller's owned homes to that person's anchor as one subject token, the form
-// `<bus>.hu.<home>.<anchor>` names them by (RT-6.50 step 4), so a page can match the author of a
-// post there (#1495, ADR-045). The caller passes owned homes only. A member the directory holds no
-// anchor for, or whose identity cannot be read now, is left out: the page then cannot confirm that
-// person, and the rest of the list is still the caller's. Left out while it would be empty.
+// caller's owned homes to that person's anchor as the identity record holds it (anchorRaw, a dot
+// kept), the form a host reads a person's `<bus>.hu.<home>.<anchor>` post as and names them by
+// (#1495, ADR-045 point 5, RT-6.50 step 4). The caller passes owned homes only. A member the
+// directory holds no anchor for, or whose identity cannot be read now, is left out: the page then
+// cannot confirm that person, and the rest of the list is still the caller's. Left out while it
+// would be empty.
 func (h *handler) addMemberAnchors(ctx context.Context, out map[string]any, owned []directory.Channel) {
 	anchors := map[string]string{}
 	for _, sub := range liveMembers(owned) {
-		if anchor, err := h.anchorToken(ctx, sub); err == nil && anchor != "" {
+		if anchor, err := h.anchorRaw(ctx, sub); err == nil && anchor != "" {
 			anchors[sub] = anchor
 		}
 	}
