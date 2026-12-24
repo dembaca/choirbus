@@ -889,7 +889,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	s.noteClaim(login, id, ans.exp) // the member refresh's claim (RT-6.61)
 	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
-		"agents", len(sp.Agents), "cut", sp.Cut, "answer_homes", ans.homes, "answer_until", ans.until)
+		"agents", len(sp.Agents), "ended", len(sp.Ended), "cut", sp.Cut, "answer_homes", ans.homes, "answer_until", ans.until)
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
@@ -952,13 +952,19 @@ func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *j
 	return nil
 }
 
-// memberSphere is a directory sphere as the consumers read it.
+// memberSphere is a directory sphere as the consumers read it: the running agents and the ended
+// ones (#1547) apart.
 func memberSphere(sp directory.Sphere) consumers.MemberSphere {
-	agents := make([]consumers.MemberAgent, 0, len(sp.Agents))
-	for _, a := range sp.Agents {
+	return consumers.MemberSphere{Homes: sp.Homes, Agents: memberAgents(sp.Agents), Ended: memberAgents(sp.Ended)}
+}
+
+// memberAgents is a list of a sphere's agents as the consumers read it.
+func memberAgents(list []directory.SphereAgent) []consumers.MemberAgent {
+	agents := make([]consumers.MemberAgent, 0, len(list))
+	for _, a := range list {
 		agents = append(agents, consumers.MemberAgent{Name: a.Name, Owner: a.Owner})
 	}
-	return consumers.MemberSphere{Homes: sp.Homes, Agents: agents}
+	return agents
 }
 
 // senderPermissions: publish exactly the person's own trust subjects, subscribe to nothing.

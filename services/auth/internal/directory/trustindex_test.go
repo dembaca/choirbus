@@ -126,8 +126,8 @@ func TestATrustChainOpensNothingOverTwoSteps(t *testing.T) {
 	}
 }
 
-// Expired records are deleted by the sweep, unexpired ones stay; a record
-// without agent or owner is refused.
+// Records a day past their expiry (the answer grace, #1547) are deleted by the
+// sweep, the others stay; a record without agent or owner is refused.
 func TestThePruneDropsOnlyExpiredRecords(t *testing.T) {
 	s, _ := open(t)
 	now := time.Unix(1_800_000_000, 0)
@@ -136,7 +136,7 @@ func TestThePruneDropsOnlyExpiredRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.PruneAgentTrust(ctx(t), now); err != nil {
+	if err := s.PruneAgentTrust(ctx(t), now.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	keys, err := s.keysWith(ctx(t), agentTrustPrefix)
@@ -165,7 +165,7 @@ func TestTheTrustIndexSweepsInTheBackgroundOnly(t *testing.T) {
 		}
 		return len(keys)
 	}
-	for agent, exp := range map[string]int64{"agent-a": now.Unix() - 1, "agent-b": now.Unix() + 900} {
+	for agent, exp := range map[string]int64{"agent-a": now.Unix() - 86_401, "agent-b": now.Unix() + 900} {
 		if err := ix.Index(ctx(t), AgentTrust{Agent: agent, Owner: "ann.k", Exp: exp}); err != nil {
 			t.Fatal(err)
 		}
@@ -204,7 +204,7 @@ func TestThePruneLeavesNoHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.PruneAgentTrust(ctx(t), now); err != nil {
+	if err := s.PruneAgentTrust(ctx(t), now.Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	h, err := s.kv.History(ctx(t), agentTrustKey("agent-old"))
@@ -353,8 +353,64 @@ func TestOnlyATrustingAgentsHomeTakesThePersonsAnswers(t *testing.T) {
 	if got := answerable("sub-nobody"); len(got) != 0 {
 		t.Fatalf("an unbound sub answers in %v", got)
 	}
-	now = time.Unix(exp, 0)
+	now = time.Unix(exp, 0).Add(24 * time.Hour)
 	if got := answerable("sub-ann"); len(got) != 0 {
-		t.Fatalf("after expiry: %v", got)
+		t.Fatalf("a day after expiry: %v", got)
+	}
+}
+
+// #1547 (RT-6.43): past its expiry a record still takes the person's answers in its home for a
+// day (AnswerGrace), and opens nothing else: no channel to read, no home for trust objects, no
+// running agent in the person's lists. A day past it takes none, and the prune keeps it until then.
+func TestAnEndedAgentsHomeTakesAnswersForADayAndOpensNothingElse(t *testing.T) {
+	s, _ := open(t)
+	now := time.Unix(1_800_000_000, 0)
+	p := Persons{Store: s, Now: func() time.Time { return now }}
+	if _, err := s.Login(ctx(t), "sub-ann", "ann.k", "ann.k"); err != nil {
+		t.Fatal(err)
+	}
+	exp := now.Add(-time.Hour).Unix()
+	for _, r := range []AgentTrust{
+		{Agent: "agent-bob1", Owner: "bob.k", Trusted: []string{"ann.k"}, Channels: []string{"bobhome", "guestx"}, Home: "bobhome", Exp: exp},
+		{Agent: "agent-ann1", Owner: "ann.k", Channels: []string{"annhome"}, Home: "annhome", Exp: exp},
+	} {
+		if err := s.PutAgentTrust(ctx(t), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := p.Answerable(ctx(t), "sub-ann"); err != nil || !slices.Equal(got, []string{"annhome", "bobhome"}) {
+		t.Fatalf("an hour past expiry ann answers in %v, %v", got, err)
+	}
+	if got, err := p.Visible(ctx(t), "sub-ann"); err != nil || len(got) != 0 {
+		t.Fatalf("an hour past expiry ann sees %v, %v", got, err)
+	}
+	if got, err := p.TrustHomes(ctx(t), "sub-ann"); err != nil || len(got) != 0 {
+		t.Fatalf("an hour past expiry ann sends trust objects to %v, %v", got, err)
+	}
+	own, err := s.AgentsOf(ctx(t), "ann.k", now)
+	in, err2 := s.AgentsIn(ctx(t), []string{"annhome", "bobhome"}, now)
+	if len(own)+len(in) != 0 || err != nil || err2 != nil {
+		t.Fatalf("running agents %v %v, %v %v", own, in, err, err2)
+	}
+	count := func() int {
+		t.Helper()
+		if err := s.PruneAgentTrust(ctx(t), now); err != nil {
+			t.Fatal(err)
+		}
+		keys, err := s.keysWith(ctx(t), agentTrustPrefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(keys)
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("the prune left %d records an hour past expiry", n)
+	}
+	now = time.Unix(exp, 0).Add(24 * time.Hour)
+	if got, err := p.Answerable(ctx(t), "sub-ann"); err != nil || len(got) != 0 {
+		t.Fatalf("a day past expiry ann answers in %v, %v", got, err)
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("the prune left %d records a day past expiry", n)
 	}
 }

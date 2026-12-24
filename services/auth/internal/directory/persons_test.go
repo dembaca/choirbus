@@ -232,3 +232,67 @@ func TestAMembersSphereIsCutAtTheBoundWithTheirOwnAgentsKept(t *testing.T) {
 		t.Fatalf("not the newest first: %v", sp.Agents[1])
 	}
 }
+
+// #1547: an agent whose credential ended within AnswerGrace still takes answers (Answerable), and
+// is in the member's sphere among the ended agents, after all running ones, for its last presence
+// and attestation. Ended agents never push out running ones: the running ones come first up to
+// SphereAgentsMax, the ended ones fill what is left, and they set no Cut.
+func TestAMembersSphereKeepsEndedAgentsAfterTheRunningOnes(t *testing.T) {
+	s, _ := open(t)
+	now := time.Unix(1_800_000_000, 0)
+	p := Persons{Store: s, Now: func() time.Time { return now }}
+	if _, err := s.Login(ctx(t), "sub-ann", "ann.k", "ann.k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutChannel(ctx(t), Channel{Name: "big", Owner: "sub-x", Members: []string{"sub-ann"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	put := func(name, owner string, exp time.Time, iat int) {
+		t.Helper()
+		r := AgentTrust{Agent: name, Owner: owner, Channels: []string{"big"}, Home: "big", Exp: exp.Unix(), Iat: int64(iat)}
+		if err := s.PutAgentTrust(ctx(t), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ended, running := now.Add(-time.Hour), now.Add(time.Hour)
+	put("a-ann", "ann.k", ended, 1)              // her own, ended an hour ago
+	put("a-far", "x", now.Add(-25*time.Hour), 2) // a day past: in nothing
+	for i := range 5 {
+		put("e-"+strconv.Itoa(i), "x", ended, i+10)
+	}
+	for i := range SphereAgentsMax - 3 {
+		put("r-"+strconv.Itoa(i), "x", running, i+10)
+	}
+	if got, err := p.Answerable(ctx(t), "sub-ann"); err != nil || !slices.Equal(got, []string{"big"}) {
+		t.Fatalf("answerable %v, %v", got, err)
+	}
+	sp, err := p.Sphere(ctx(t), "sub-ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sp.Agents) != SphereAgentsMax-3 || len(sp.Ended) != 3 || sp.Cut {
+		t.Fatalf("%d running, %d ended, cut %v", len(sp.Agents), len(sp.Ended), sp.Cut)
+	}
+	for _, a := range slices.Concat(sp.Agents, sp.Ended) {
+		if a.Name == "a-far" {
+			t.Fatal("an agent a day past its expiry is in the sphere")
+		}
+	}
+	for _, a := range sp.Agents {
+		if a.Name[0] != 'r' {
+			t.Fatalf("an ended agent among the running: %v", a)
+		}
+	}
+	// three more running agents: the ended ones make room, nothing is cut
+	for i := range 3 {
+		put("r-more"+strconv.Itoa(i), "x", running, i+1000)
+	}
+	if sp, err = p.Sphere(ctx(t), "sub-ann"); err != nil || len(sp.Agents) != SphereAgentsMax || len(sp.Ended) != 0 || sp.Cut {
+		t.Fatalf("%d running, %d ended, cut %v, %v", len(sp.Agents), len(sp.Ended), sp.Cut, err)
+	}
+	// one more: the running ones are cut at the bound
+	put("r-last", "x", running, 2000)
+	if sp, err = p.Sphere(ctx(t), "sub-ann"); err != nil || len(sp.Agents) != SphereAgentsMax || len(sp.Ended) != 0 || !sp.Cut {
+		t.Fatalf("%d running, %d ended, cut %v, %v", len(sp.Agents), len(sp.Ended), sp.Cut, err)
+	}
+}
