@@ -977,21 +977,38 @@ VIEW_WAIT_SEC = 10.0
 _VIEW_POLL_SEC = 0.1
 
 
-async def _view_back(user_id: str) -> None:
-    """A holder (its mirror runs) whose NATS view is unknown waits, at most VIEW_WAIT_SEC, until
-    the view is known again: the crown is judged then, not while the connection is renewed.
-    A view that stays unknown, or a NATS side that is down, leaves the post plain, with a line in
-    the log."""
-    if not _nats_home or crown_held(user_id):
+# A wait ran out and the view was not known since: no further wait until it is, so a backlog of
+# posts on a broken connection is not held up once per post.
+_view_gave_up = False
+
+
+def _view_needed(user_id: str, anyone: bool) -> bool:
+    """Whether a wait for the view can change the answer: for `anyone`, in every NATS home; else
+    only for a holder (its mirror runs) that the unknown view keeps from its crown."""
+    if not _nats_home:
+        return False
+    if anyone:
+        return True
+    mirror = _coord(user_id).get("CROWN_UNTIL", 0) > time.time() and _at_this_home(user_id)
+    return mirror and not crown_held(user_id)
+
+
+async def view_back(user_id: str, *, anyone: bool = False) -> None:
+    """Wait, at most VIEW_WAIT_SEC, while the NATS view is unknown (the planned renewal of the
+    connection takes seconds, #1577), so that the crown is judged by a view, not by none. Only a
+    holder waits, unless `anyone`: what a person's post or `@crown-<home>` depends on, which every
+    session reads from the view. A view that stays unknown, or a NATS side that is down, leaves
+    the answer as without a view, with a line in the log."""
+    global _view_gave_up
+    if not _view_needed(user_id, anyone):
         return
-    if not (_coord(user_id).get("CROWN_UNTIL", 0) > time.time() and _at_this_home(user_id)):
-        return
-    end = time.monotonic() + VIEW_WAIT_SEC
+    end = time.monotonic() + (0.0 if _view_gave_up else VIEW_WAIT_SEC)
     while nats_state().kind == "unknown" and time.monotonic() < end:
         await asyncio.sleep(_VIEW_POLL_SEC)
     state = nats_state()
-    if state.kind != "ok":
-        log.warning("crown: a post goes out without the 👑: the NATS view is %s %s", state.kind, state.why)
+    if state.kind != "ok" and not _view_gave_up:
+        log.warning("crown: judged without the 👑: the NATS view is %s %s", state.kind, state.why)
+    _view_gave_up = state.kind == "unknown"
 
 
 async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",
@@ -1006,7 +1023,7 @@ async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",
     if not user_id:
         return False
     if wait:
-        await _view_back(user_id)
+        await view_back(user_id)
     if not crown_held(user_id):
         return False
     try:
@@ -1041,7 +1058,8 @@ async def coordinates_in(client: ChatPort, user_id: str, channel_id: str) -> boo
     channel_id (RT-6.6 step 5, RT-6.16 step 2): a channel it routes
     (`routes`), a DM or group message, or one it was not told (''). Unsure:
     as before, the crown counts. A crown claimed in another home counts
-    nowhere (crown_held, #258)."""
+    nowhere (crown_held, #258). A holder waits for an unknown view first (view_back)."""
+    await view_back(user_id)
     if not user_id or not crown_held(user_id):
         return False
     homes = await routes(client)  # resolves the home crown_held compares with

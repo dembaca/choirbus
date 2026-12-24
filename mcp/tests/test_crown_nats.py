@@ -1806,3 +1806,96 @@ async def test_bus_info_does_not_wait_for_an_unknown_view(w: World, monkeypatch:
     w.fake.connected = w.fake.synced = False
     out = await asyncio.wait_for(server.bus_info(), 5)
     assert json.loads(out)["crown"] is False
+
+
+# --- what is judged during the renewal: a person's plain post and @crown-<home> (#1577) --------------
+
+def _renewing(w: World) -> "asyncio.Task[None]":
+    """The connection is being renewed now; the view is back after a moment."""
+    w.fake.connected = w.fake.synced = False
+
+    async def renewed() -> None:
+        await asyncio.sleep(0.3)
+        w.fake.connected = w.fake.synced = True
+
+    return asyncio.create_task(renewed())
+
+
+async def _holder_and_peer(w: World, *, me_first: bool = True) -> None:
+    claimant(w.fake, NAME_ME, 5 if me_first else 20)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "alice", "bob")
+    _circle(w, NAME_A, "carol")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("path", ["push", "wait_for_events"])
+async def test_a_persons_post_during_the_holders_renewal_is_still_for_crown(
+        w: World, monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    """RT-6.6 step 5 (#1577): a holder in a turn judges a person's plain post once the view is back,
+    not while the connection is renewed: the push wakes it and wait_for_events marks it."""
+    await _holder_and_peer(w)
+    _file_crown()
+    events, items, _ = await _person_post(w, monkeypatch, "hu:bob")
+    pushed = server._PushItem({k: v for k, v in items[0].items() if k != "for_crown"})
+    pushed.event = events[0]
+    pushed[server.channel.CHANNEL_ID] = WORK
+    back = _renewing(w)
+    if path == "push":
+        assert await server._push_addressed(pushed)
+        assert pushed.get("for_crown") is True
+    else:
+        item = dict(pushed)
+        await server._view_before_judging(events)
+        await server._crown_events(events, [item])
+        assert item.get("for_crown") is True
+    await back
+
+
+async def test_a_persons_post_of_a_peers_circle_waits_too_and_wakes_it(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 6 (#1577): a session that is not the holder waits as well: the view alone says
+    that a person's post is for it (for_circle)."""
+    await _holder_and_peer(w, me_first=False)
+    events, items, _ = await _person_post(w, monkeypatch, "hu:bob")
+    pushed = server._PushItem({k: v for k, v in items[0].items() if k != "for_circle"})
+    pushed.event = events[0]
+    pushed[server.channel.CHANNEL_ID] = WORK
+    back = _renewing(w)
+    assert await server._push_addressed(pushed) and pushed.get("for_circle") is True
+    await back
+
+
+async def test_crown_alias_during_the_senders_renewal_names_the_holder(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.6 step 5 (#1577): @crown-<home> written while the sender's connection is renewed waits
+    for the view and names the holder, not plain words."""
+    await _holder_and_peer(w, me_first=False)
+    monkeypatch.setattr(server, "_get_client", lambda: w.port)
+    back = _renewing(w)
+    text, note = await server._crown_alias(w.port, f"@crown-{w.port.work_channel_name} please look")
+    assert "@crown-" not in text and text.startswith("@"), note
+    await back
+
+
+async def test_a_view_that_stays_unknown_holds_up_one_post_only(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a wait that ran out, the next posts are judged at once until the view is known (#1577)."""
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 0.3)
+    w.fake.synced = False
+    await lease.view_back(NAME_ME, anyone=True)
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 30.0)
+    await asyncio.wait_for(lease.view_back(NAME_ME, anyone=True), 1)
+    w.fake.synced = True
+    await lease.view_back(NAME_ME, anyone=True)
+    assert not lease._view_gave_up
+
+
+async def test_the_holders_inbox_does_not_gate_as_a_worker_during_the_renewal(w: World) -> None:
+    """RT-6.16 step 2, RT-6.6 step 5 (#1577): the holder is never gated where it routes, also for a
+    post that arrives while its connection is renewed."""
+    await _holder_and_peer(w)
+    _file_crown()
+    back = _renewing(w)
+    assert await lease.coordinates_in(w.port, NAME_ME, WORK)  # type: ignore[arg-type]
+    await back

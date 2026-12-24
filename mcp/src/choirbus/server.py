@@ -2474,6 +2474,7 @@ async def _crown_alias(client: ChatPort, text: str) -> tuple[str, str]:
     if not any(alias.search(p) for code, p in _prose_parts(text) if not code):
         return text, ""
     try:
+        await lease.view_back(await _my_id(client), anyone=True)  # RT-6.38 step 2: a renewal (#1577)
         holder = await lease.command(client, "who")
     except Exception as exc:  # noqa: BLE001 — the post still goes out, with the alias plain
         log.info("crown alias skipped: %s", exc)
@@ -4434,6 +4435,7 @@ async def wait_for_events(
         _tool_idle.set()
     receipt.delivered(e.post.id for e in events)  # RT-6.12 step 7: the 👑's 👀 with the return
     payload = await _event_items(events, raw)
+    await _view_before_judging(events)
     for e in events:
         debug.delivered_via(e.post.id, "returned by wait_for_events")  # RT-6.31
     await _typing_for_task(events, payload)
@@ -5058,6 +5060,17 @@ async def _agent_thread(item: dict[str, Any], uid: str, wake: str = lease.WAKE_C
                                                circle=wake == lease.WAKE_CIRCLE))
 
 
+async def _view_before_judging(events: list[Any]) -> None:
+    """RT-6.6 step 5, RT-6.53 step 6 (#1577): a plain post is judged by the crown view, so while
+    the connection is renewed it waits for the view (lease.view_back), once per batch: a person's
+    post for every session, an agent's for the holder. An agent's fyi post wakes nobody either way."""
+    plain = [e for e in events if getattr(e, "kind", "") == "watched_channel" and e.post.intent != a2a.FYI]
+    if not plain:
+        return
+    person = any(e.post.user_id.startswith(lease.PERSON) for e in plain)
+    await lease.view_back(await _my_id(_get_client()), anyone=person)
+
+
 async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     """Whether the pusher wakes the agent with item now (RT-6.12 step 3).
     unsure: the answer where the bot or the thread cannot be read; the
@@ -5070,6 +5083,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
         return unsure
     root = slim.root_of(item)
     event = getattr(item, "event", None)
+    await _view_before_judging([] if event is None else [event])
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
     wake = lease.plain_wake(uid, event.post.user_id if event is not None else "")
