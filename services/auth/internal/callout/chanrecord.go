@@ -14,6 +14,8 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 )
 
 // ChatProduct is the chat the ids are of.
@@ -35,6 +37,27 @@ type ChannelRecord struct {
 	Channels map[string]string `json:"channels"`
 	IAT      int64             `json:"iat"`
 	Exp      int64             `json:"exp"`
+	// Cut (RT-6.65, #1524): the people channels whose consumer this login could not start where
+	// the hello asked, the stream no longer holding that position; [] when none moved. Only
+	// when the hello asked for it ("cuts"): nil leaves the key out for an older host.
+	Cut *[]string `json:"cut,omitempty"`
+}
+
+// chanRecordIn is what one login's channel record is made of.
+type chanRecordIn struct {
+	agent    string
+	granted  []string
+	cut      *[]string // the record's Cut, nil for none (cutOf)
+	iat, exp int64
+}
+
+// cutOf is the record's Cut: the moved people channels when the hello asked for them, else nil.
+func cutOf(asked bool, cuts *consumers.Cuts) *[]string {
+	if !asked {
+		return nil
+	}
+	chans := cuts.Channels()
+	return &chans
 }
 
 func (s *Service) chanRecordSubject(agent string) string {
@@ -45,18 +68,19 @@ func (s *Service) chanRecordSubject(agent string) string {
 // Channels has no ids makes none. An error refuses the login, like the
 // attestation's, but a failed publish only a warning: the login still
 // succeeds, and the session fails closed without the record (switch on).
-func (s *Service) channelRecord(ctx context.Context, a Attester, agent string, granted []string, iat, exp int64) error {
+func (s *Service) channelRecord(ctx context.Context, a Attester, in chanRecordIn) error {
 	ci, ok := s.channels.(ChatIDs)
 	if !ok {
 		return nil
 	}
-	names := append([]string(nil), granted...)
+	agent := in.agent
+	names := append([]string(nil), in.granted...)
 	sort.Strings(names)
 	ids, err := ci.ChatIDs(ctx, ChatProduct, names)
 	if err != nil {
 		return err
 	}
-	rec := ChannelRecord{V: 1, Agent: agent, Channels: make(map[string]string, len(names)), IAT: iat, Exp: exp}
+	rec := ChannelRecord{V: 1, Agent: agent, Channels: make(map[string]string, len(names)), IAT: in.iat, Exp: in.exp, Cut: in.cut}
 	for _, n := range names {
 		rec.Channels[n] = ids[n]
 	}

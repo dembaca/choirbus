@@ -129,6 +129,10 @@ type Hello struct {
 	// service before it ignores the field (json.Unmarshal keeps no unknown field), and a
 	// host before it sends none: no pause, as before.
 	Lost bool `json:"lost,omitempty"`
+	// Cuts asks for the channel record's "cut" (RT-6.65, #1524): the people channels whose start
+	// this login could not keep, since the stream no longer holds the position after it. Only on
+	// request, since a host before it decodes the record strictly and refuses an unknown key.
+	Cuts bool `json:"cuts,omitempty"`
 	// Session is the session's own part of the agent name (#163): 26 characters
 	// of lower-case base32, sent only while the host key is shared. Absent is
 	// valid; a present one that does not fit refuses the login, since ignoring
@@ -656,6 +660,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if errs := vr.Errors(); len(errs) > 0 {
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
+	ctx, cuts := consumers.WithCuts(ctx) // the people channels whose start moved (RT-6.65)
 	if err := s.reconcile(consumers.AfterLoss(ctx, hello.Lost), uc, agent, id.Owner, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello.Since); err != nil {
 		return "", who, err
 	}
@@ -673,7 +678,8 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 			return "", who, fmt.Errorf("attestation: %w", err)
 		}
 		// The channels granted, with the chat's ids (RT-6.39 step 6).
-		if err := s.channelRecord(ctx, at, agent, channels, now.Unix(), uc.Expires); err != nil {
+		rec := chanRecordIn{agent: agent, granted: channels, cut: cutOf(hello.Cuts, cuts), iat: now.Unix(), exp: uc.Expires}
+		if err := s.channelRecord(ctx, at, rec); err != nil {
 			return "", who, fmt.Errorf("%w: channel record: %v", token.ErrDirectory, err)
 		}
 		// Beside it, after it: why an asked-for home was not granted, when it is
