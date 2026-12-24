@@ -17,7 +17,7 @@ from test_foreigngate_release import MM_POST, FullInbox, Port, _gate, _held, _pe
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import a2a, asks, foreigngate, foreignhold, foreignrecord, foreignrewind, foreignview
+from choirbus import a2a, asks, foreignanswer, foreigngate, foreignhold, foreignrecord, foreignrewind, foreignview
 from choirbus.foreignhold import Held
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
@@ -234,7 +234,7 @@ def test_an_owner_s_answer_while_the_store_is_locked_is_tried_again(monkeypatch:
     client = Port()
     _, held = _held(client)
     monkeypatch.setattr(foreignhold, "LOCK_SEC", 0.05)
-    monkeypatch.setattr(foreigngate, "ANSWER_RETRY_SEC", 0.05, raising=False)
+    monkeypatch.setattr(foreignanswer, "ANSWER_RETRY_SEC", 0.05, raising=False)
     store = foreignhold._store()
     handle = store.try_lock(foreignhold._name())
     assert handle is not None

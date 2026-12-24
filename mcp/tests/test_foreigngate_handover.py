@@ -20,8 +20,8 @@ from test_foreigngate_release import (MM_POST, FullInbox, Port, _gate, _held, _p
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import NOW, _offer, _record, host  # noqa: F401
 
-from choirbus import (approvallevel, asks, foreigngate, foreignhold, foreignrecord, foreignview, gate, keystore,
-                      natsbus)
+from choirbus import (foreignanswer, approvallevel, asks, foreigngate, foreignhold, foreignpost, foreignrecord, foreignview, gate,
+                      keystore, natsbus)
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -48,7 +48,7 @@ def _fail_saves(monkeypatch: pytest.MonkeyPatch, times: int) -> list[int]:
 
 @pytest.fixture(autouse=True)
 def fast(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(foreigngate, "BUSY_RETRY_SEC", 0.0, raising=False)
+    monkeypatch.setattr(foreignpost, "BUSY_RETRY_SEC", 0.0, raising=False)
     getattr(foreigngate, "_SWEEPING", set()).clear()
 
 
@@ -126,7 +126,7 @@ def test_a_lock_busy_at_the_hand_over_delays_but_does_not_lose(monkeypatch: pyte
     client = Port()
     _, held = _held(client)
     monkeypatch.setattr(foreignhold, "LOCK_SEC", 0.05)
-    monkeypatch.setattr(foreigngate, "ANSWER_RETRY_SEC", 0.05)
+    monkeypatch.setattr(foreignanswer, "ANSWER_RETRY_SEC", 0.05)
     monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.05)
     g = _gate(client)
     asks.add(AGENT, held.ask, "dembaca", kind="question")

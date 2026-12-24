@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, TypeGuard
 
 from . import approvallevel, follow, keystore, ownerkeys, pinning, signedobj, trust
 from .approvallevel import Mark as Entry
@@ -265,7 +265,7 @@ def _in_doubt(doubt: Setting, state: trust.State | None, now: int) -> Setting:
     global _doubt_since
     with _lock:
         last = _last
-    if last is not None and last.level == NOBODY and last.until > now:
+    if _nobody_holds(last, now):
         return replace(last, why=doubt.why)
     if last is None and not _known(state, now):
         return doubt
@@ -279,15 +279,24 @@ def _in_doubt(doubt: Setting, state: trust.State | None, now: int) -> Setting:
     return Setting(why=doubt.why, act=doubt.act, wait=True, home=home)
 
 
+def _nobody_holds(last: Setting | None, now: int) -> TypeGuard[Setting]:
+    """The last checked record says Nobody and has not ended."""
+    return last is not None and last.level == NOBODY and last.until > now
+
+
 def _known(state: trust.State | None, now: int) -> bool:
     """A record of the owner is known: one the carrier brought and this process verified, or one noted in the login
     store's entry."""
+    return _verified(state, now) or _noted(state)
+
+
+def _verified(state: trust.State | None, now: int) -> bool:
+    if state is None or not approvallevel._owner(state):
+        return False
     try:
-        if state is not None and approvallevel._owner(state) and _newest(state, now):
-            return True
+        return bool(_newest(state, now))
     except Exception:  # noqa: BLE001 — not read: the store's note decides
-        pass
-    return _noted(state)
+        return False
 
 
 def _noted(state: trust.State | None) -> bool:

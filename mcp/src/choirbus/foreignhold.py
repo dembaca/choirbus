@@ -113,6 +113,11 @@ class Held:
         post readable."""
         return not self.gone and (self.later or self.pending or not self.answer)
 
+    @property
+    def waits_for_slot(self) -> bool:
+        """Held, judged, unanswered and readable, and waiting for an ask's slot (`reserve_ask`)."""
+        return self.wants_ask and not (self.ask or self.answer or self.gone or self.later)
+
     def waits_for(self, ask: str) -> bool:
         """`ask` is its ask, and no answer is set yet."""
         return self.ask == ask and not self.answer
@@ -522,10 +527,9 @@ def take(post: str, digest_now: str) -> Held | None:
 
     def claim(s: _State) -> None:
         h = s.held.get(post)
-        if out or h is None or not h.takeable(digest_now) or post in _handed:
-            return
-        _handed.add(post)
-        out.append(h)
+        if not out and h is not None and _takeable_here(h, digest_now):
+            _handed.add(post)
+            out.append(h)
     try:
         _change(claim, local=True, strict=True)
     except Busy:
@@ -533,6 +537,10 @@ def take(post: str, digest_now: str) -> Held | None:
             _handed.discard(post)
         raise
     return out[0] if out else None
+
+
+def _takeable_here(h: Held, digest_now: str) -> bool:
+    return h.takeable(digest_now) and h.post not in _handed
 
 
 def handed_here(post: str) -> bool:

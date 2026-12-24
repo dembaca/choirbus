@@ -15,7 +15,7 @@ answer then. Two places carry the rest. One hand-over: every delivery takes its 
 slot judge a kept post, then hand it over, ask, or hold it quietly; only a sure verdict frees a held post, never
 one in doubt. The home's consumer starts at the oldest entry that may still come through
 (`foreignrewind.rewind`) so the post can be read again, handed to the agent no second time (RT-6.63 step 7). The
-store's calls run in a thread (`_off_loop`): its lock may wait.
+store's calls run in a thread (`foreignpost.off_loop`): its lock may wait.
 """
 
 from __future__ import annotations
@@ -27,10 +27,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, foreignhold, foreignrequests as fr, gate, stats, trust
+from . import a2a, asks, foreignhold, foreignrequests as fr, gate, trust
 from .foreignhold import Held
-from .foreignask import ASKED_TEXT, WRITE_AGAIN_TEXT, ask_texts, owner, public, requester as _requester
+from .foreignask import ASKED_TEXT, ask_texts, owner, public, requester as _requester
 from .foreignmark import Mark, anchor
+from .foreignanswer import Answer, answerable, apply, from_owner
+from .foreignpost import UNREAD, close_ask, lost, off_loop as _off_loop, original, system_reply
 from .foreignrecord import AS_TODAY, Setting, current
 from .ids import dm_seq
 from .natsbus import is_nats_user
@@ -49,9 +51,6 @@ SWEEP_TRIES = 3     # ... and at a new process's start, while its consumer repla
 SWEEP_WAIT_SEC = 5.0  # this many seconds
 ASKED, WAITS, FAILED = "asked", "waits", "failed"  # what `_ask` did
 ADDRESSED = ("mention", "dm")
-UNREAD: Any = object()  # what `original` gives when the read failed: tried again, never "write anew"
-ANSWER_TRIES = 5        # an owner's answer while the store is locked (foreignhold.Busy) is tried again so often,
-ANSWER_RETRY_SEC = 2.0  # this many seconds apart
 
 
 def _event(**kw: Any) -> Any:
@@ -376,8 +375,7 @@ class Gate:
     async def ask_waiting(self) -> None:
         """The held posts that wait for an ask's slot, oldest first, judged again (`rejudge`): asked about,
         passed, or held quietly (ADR-045 point 4)."""
-        waiting = sorted((h for h in foreignhold.held_for(self.me).values()
-                          if h.wants_ask and not h.ask and not h.answer and not h.gone and not h.later),
+        waiting = sorted((h for h in foreignhold.held_for(self.me).values() if h.waits_for_slot),
                          key=lambda h: h.at)
         for held in waiting:
             if await self.safely(held.post) == FAILED:
@@ -489,23 +487,6 @@ _ASKS = " asks"  # the timer of the asks that did not go out (no post id has a s
 _SWEPT: set[str] = set()  # the agents whose held entries this process judged again, none left waiting
 _SWEEPING: set[str] = set()  # the agents whose connect judges their entries again now
 _LAPSE = " lapse"  # the timer of the oldest open ask's lapse
-BUSY_TRIES = 3  # a store call whose lock was not free, or whose write failed (foreignhold.Busy), so often in all,
-BUSY_RETRY_SEC = 0.2  # this many seconds apart (the lock itself waits foreignhold.LOCK_SEC)
-
-
-async def _off_loop(fn: Callable[..., Any], *args: Any, **kw: Any) -> Any:
-    """A call into the store, whose lock may wait up to foreignhold.LOCK_SEC: in a thread, never in the loop. A
-    write whose lock was not free or that failed (foreignhold.Busy: nothing counted) is tried again, BUSY_TRIES in
-    all; then Busy goes to the caller, which keeps the post to be judged again."""
-    for n in range(BUSY_TRIES):
-        try:
-            return await asyncio.to_thread(fn, *args, **kw)
-        except foreignhold.Busy as exc:
-            if n + 1 >= BUSY_TRIES:
-                raise
-            log.info("foreign requests: the store waits (%s): tried again", exc)
-            await asyncio.sleep(BUSY_RETRY_SEC)
-    raise foreignhold.Busy("not tried")
 
 
 async def _no_record() -> bool:
@@ -836,43 +817,6 @@ async def _ask(client: ChatPort, held: Held, setting: Setting) -> str:
     return ASKED
 
 
-
-
-async def system_reply(client: ChatPort, held: Held, text: str) -> None:
-    """The server's own reply to the requester: in their thread, or for a DM (`n1:@dm:…`, no thread) a DM back."""
-    stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
-    props = {a2a.system_key(): True}
-    try:
-        if dm_seq(held.post) is not None:
-            send = getattr(client, "dm", None)
-            if send is None or not await send(held.who, text, props=props):
-                log.info("foreign requests: no DM back to %s: not over NATS", held.who)
-            return
-        await client.post(text, channel_id=held.channel or None, root_id=held.root or held.post, props=props)
-    except Exception as exc:  # noqa: BLE001 — the ask is out all the same
-        log.info("foreign requests: no system reply for %s: %s", held.post, type(exc).__name__)
-
-
-async def close_ask(client: ChatPort, held: Held) -> None:
-    """The server's ask for `held` closed: no longer open for the agent, marked done for the person."""
-    if not held.ask or held.ask == foreignhold.RESERVED:
-        return
-    asks.resolve(held.agent, held.ask)
-    try:
-        await client.add_reaction(held.ask, a2a.done_reaction())
-    except Exception as exc:  # noqa: BLE001 — closed here all the same
-        log.info("foreign requests: the old ask %s not marked: %s", held.ask, type(exc).__name__)
-
-
-async def lost(client: ChatPort, held: Held) -> None:
-    """The held post is not there to read again (a restart, RT-6.63 step 7): its ask closed, the requester,
-    where it was asked about, asked to write anew; the entry stays, its text hidden."""
-    await close_ask(client, held)
-    if not held.gone and held.asked_about:
-        await system_reply(client, held, WRITE_AGAIN_TEXT)
-    await _off_loop(foreignhold.update, held.post, gone=True, pending=False, wants_ask=False)
-
-
 # --- the answers -----------------------------------------------------------------------------------------------
 
 async def answer(g: Gate, ask: str, user: str, emoji: str) -> bool:
@@ -881,82 +825,15 @@ async def answer(g: Gate, ask: str, user: str, emoji: str) -> bool:
     held = foreignhold.entry_of_ask(g.me, ask)
     if held is None:
         return False
-    if not _answerable(held) or not await _from_owner(g.client, user):
+    if not answerable(held) or not await from_owner(g.client, user):
         return True
     in_force = await current()
     index = (asks.choice_of(emoji) or 0) - 1
     got = fr.answered(index, Mark(held.source, _requester(held), held.home, held.post, held.iat), in_force,
                       held.anchor)
     if got:
-        await _apply(g, _Answer(held, got, in_force))
+        await apply(g, Answer(held, got, in_force))
     return True
-
-
-@dataclass(frozen=True)
-class _Answer:
-    held: Held
-    got: str
-    in_force: Setting
-
-
-def _answerable(held: Held) -> bool:
-    """Not answered yet, its post still readable, and its ask not lapsed (HELD_SEC): a later answer releases
-    nothing."""
-    return not held.answer and not held.gone and not held.lapsed(time.time())
-
-
-async def _from_owner(client: ChatPort, user: str) -> bool:
-    """The answerer is the attested owner: a person's id over NATS (`hu:<anchor>`, the console's too) by its
-    anchor, any other account by its username."""
-    mine, name = owner(client)
-    if not mine:
-        return False
-    if user.startswith(PERSON):
-        return anchor(user[len(PERSON):]) == mine
-    if not name:
-        return False  # without the owner's name only the anchor counts: "" never matches
-    try:
-        return (await client.usernames({user})).get(user, "").lower() == name.lower()
-    except Exception as exc:  # noqa: BLE001 — unsure: no answer
-        log.info("foreign requests: the answerer was not read: %s", type(exc).__name__)
-        return False
-
-
-async def _apply(g: Gate, a: _Answer, tries: int = ANSWER_TRIES) -> None:
-    """The answer set under the store's lock; only the call that set it acts (two answers at once release once).
-    A lock not free (foreignhold.Busy) loses no answer: it is tried again."""
-    held, got, in_force = a.held, a.got, a.in_force
-    try:
-        claimed = await _off_loop(foreignhold.answer_once, held.post, held.ask, got)
-    except foreignhold.Busy:
-        log.info("foreign requests: the answer to %s waits for the store's lock", held.ask)
-        if tries > 1:
-            g.once_in(" answer " + held.post, ANSWER_RETRY_SEC, lambda: _apply(g, a, tries - 1))
-        return
-    if claimed is None:
-        return
-    if got == foreignhold.NO:
-        await _off_loop(foreignhold.refuse, held.anchor, held.home, max(held.iat, in_force.iat, 1))
-    asks.resolve(held.agent, held.ask)
-    if got in foreignhold.RELEASED:
-        await g.release(claimed)
-    await g.ask_waiting()  # a slot is free
-
-
-async def original(client: ChatPort, held: Held) -> Any:
-    """The held post as it is now, read again for its release: from the session's memory (a DM too, which has no
-    thread), else from its thread; None when it is not there, UNREAD when the read failed."""
-    known = getattr(client, "known_post", None)
-    if callable(known) and (post := known(held.post)) is not None:
-        return post
-    if dm_seq(held.post) is not None:
-        return None
-    try:
-        thread = await client.thread(held.root or held.post)
-    except Exception as exc:  # noqa: BLE001 — not read: tried again
-        log.info("foreign requests: post %s not read again: %s", held.post, type(exc).__name__)
-        return UNREAD
-    return next((p for p in thread.posts if p.id == held.post), None)
 
 
 # --- a new process ---------------------------------------------------------------------------------------------

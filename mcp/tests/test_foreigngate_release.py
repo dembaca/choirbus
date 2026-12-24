@@ -15,7 +15,7 @@ from test_foreigngate import (AGENT, HOME, OWNER_ID, STRANGER, TEXT, Client, Inb
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import asks, foreigngate, foreignhold, foreignmark, foreignrewind, gate, nats_port, server
+from choirbus import asks, foreignask, foreigngate, foreignhold, foreignmark, foreignrewind, gate, nats_port, server
 from choirbus.foreignhold import Held
 from choirbus.model import Post, Thread
 from choirbus.websocket_inbox import ClassifiedEvent
@@ -331,7 +331,7 @@ def test_a_held_post_that_cannot_be_read_again_asks_the_requester_to_write_anew(
     del client.memory[original.id]
     _restart()
     asyncio.run(_gate(client).connected())
-    assert client.sent[-1][0] == foreigngate.WRITE_AGAIN_TEXT and client.sent[-1][1]["root_id"] == original.id
+    assert client.sent[-1][0] == foreignask.WRITE_AGAIN_TEXT and client.sent[-1][1]["root_id"] == original.id
     kept = foreignhold.held_for(AGENT)[original.id]
     assert kept.gone and (held.ask, "white_check_mark") in client.marked
     assert not kept.released and not kept.asking(time.time())               # it stays hidden, asked about no more
