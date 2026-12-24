@@ -51,7 +51,7 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError
 
-from . import a2a, askhint, askstate, ids, refusals, secret_scan
+from . import a2a, askhint, askstate, foreignmark, ids, refusals, secret_scan
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -226,9 +226,10 @@ _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 def _take_trust_object(data: bytes, sender: str) -> bool:
     """A record of the trust carrier to the module of its kind; False when neither takes it."""
-    from . import approvallevel, follow  # as in NatsBus._on_trust_msg
+    from . import approvallevel, follow, foreignrecord  # as in NatsBus._on_trust_msg
 
-    return follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
+    return (follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
+            or foreignrecord.offer(data, sender=sender))
 
 
 def feed_refused(text: str, name: str) -> str:
@@ -1306,7 +1307,8 @@ def clean_ask(a: OpenAsk) -> OpenAsk:
         human=a.human if a.human == NO_OWNER or HUMAN_TOKEN_RE.fullmatch(a.human or "") else NO_OWNER,
         title=card_text(a.title, ASK_TITLE_MAX) or "",
         asked=max(0, int(a.asked)), answered=bool(a.answered),
-        context=card_block(a.context, ASK_CONTEXT_MAX) or "",
+        # the mark's line of a held foreign request (ADR-045) only in the full card, never in the record
+        context=card_block(foreignmark.shown_context(a.context), ASK_CONTEXT_MAX) or "",
         recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
         decision=card_block(a.decision, ASK_DECISION_MAX) or "",
         where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen,
@@ -4327,7 +4329,8 @@ class NatsBus:
         pins nothing. The state is the process's, not the connection's: a replay counts on
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
-        A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12).
+        A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
+        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
 

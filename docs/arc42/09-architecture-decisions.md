@@ -5261,6 +5261,8 @@ the host tells them apart.
    but routine"), `host` ("Host only"), `none` ("Off").
 2. **One small record per person,** kind `chat-approvals`: `default`, one value; `homes`, up to 16 homes with a value of their
    own; `until`; `iat`, its running number. No record, one that ran out or cannot be read, a value the host does not know: `all`.
+   The person's setting whose foreign requests their agents answer (`foreign-requests`, #1495) takes this shape with the
+   approved persons per home; its format is RT-6.52 step 1d.
    Form, carrier and fresh passkey gesture are the follow record's (RT-6.54), but only a key that counts for **approvals** signs
    it: one the login service merely lists counts for following (RT-6.55 step 7). *Not a standing rule with one more proof level:*
    rules add up and approve with nobody asked, so a host that misread the level would approve alone.
@@ -10088,6 +10090,8 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      **"Nobody" it stays "Nobody"** until a newer signed record says otherwise. The term is in the signed
      bytes, so the host can still verify it after `until`. Once the carrier has dropped it (90 days after
      it was sent) and the store holds no level, "as today" again: the page renews "Nobody" with the rest.
+   - **A level this release does not know** (a later release's) counts as "People I approve" with the
+     record's `people`, and `bus_info` says "update this host" (the coordinator's decision, #1513).
    - **Decided by the owner** (2026-12-24, bus ask n1:ai-agent-bus-dev:36638): the console preselects
      "People I approve".
      Compared with today, a foreign agent then costs one ask per person, home and agent instead of one per
@@ -10121,6 +10125,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      only "Once" and "No". The Manage page in a
      second browser says that someone signed elsewhere and overwrites nothing without showing that
      record first.
+   - **The record on the full card** names the approved persons of every home of the record to whoever
+     reads the card; that adds no reader, since every agent of the home reads the record from the trust
+     carrier already (its filter `<trust>.<home>.*`).
    - **Its limit:** the host chooses which record goes on the card. A compromised host can put down an
      older record that is genuinely signed; where neither the browser nor any other agent knows a newer
      `iat`, the person then signs old approvals anew, one removed since among them. **The guard:** before
@@ -10196,7 +10203,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    - **Answers to the agent's own questions** pass at every level: a reply by the agent (or person) that
      the agent's root named (mentioned or `to`), or in a DM the agent sent to them, up to 24 hours after
      the agent's own last post there (`server._my_roots`, `gate.thread_facts`).
-   - **`ACK`, `RESULT` and the other fyi kinds** raise no ask; they are held as at "Nobody".
+   - **`ACK`, `RESULT` and the other fyi kinds** raise no ask: from an approved person or their agents, and
+     at "Home members" from an agent of the home, they wake the agent as its own circle's do; from anyone
+     else they are held back without an ask.
    - **The crown:** the setting applies to a post that names the holder directly, also in a home with one
      agent. A plain post without a mention stays as today (RT-6.53 step 6).
    - **A foreign holder's `TASK`** stays a request unless the person follows that crown (point 3).
