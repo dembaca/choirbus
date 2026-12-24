@@ -135,7 +135,8 @@ func TestPresenceForeignRequestsNumberIsRead(t *testing.T) {
 		`{"iat":7,"later":{"a":1}}`: 7, // a later host's key
 	} {
 		said, ok := readForeign(body, "online", time.Second)
-		if !ok || said.ForeignRequests == nil || said.ForeignRequests.Iat != want || said.Approvals != nil {
+		whole := directory.AgentPresence{Pinned: true, ForeignRequests: &directory.AgentForeignRequests{Iat: want}}
+		if !ok || !reflect.DeepEqual(said, whole) {
 			t.Errorf("%s: got %+v", body, said.ForeignRequests)
 		}
 	}
