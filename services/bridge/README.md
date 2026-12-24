@@ -95,15 +95,20 @@ comments say what each is for. It never pulls and holds no delete right. You mak
 buckets (`BUS_BRIDGE`, `BUS_BRIDGE_SEEN`, from `internal/store/`; `BUS_BRIDGE_RECORDS` is unused since 0.115.0)
 and two kinds of consumers, a `bridge_<home>` per home on `BUS` and `bridge_presence` on
 `PRESENCE` ([installing without the chart, the bridge](../../docs/guides/install-guide.md#the-bridge)); the
-others it makes itself at every start. A home's consumer filters `bus.ch`, `bus.hu` and
-`bus.ans`: the last is a person's answers from the console, which the bridge copies into
+others it makes itself at every start. A home's consumer filters `bus.ch`, `bus.hu`,
+`bus.ans` and `bus.remark`. `bus.ans` is a person's answers from the console, which the bridge copies into
 the ask's thread as a note mentioning the person, at most 5 a minute per person and the rest listed after the
 minute, every ask by name, ten a note, so
 everyone sees each answer given in their name ([RT-6.42 step 14](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
-It checks that filter at its start and hourly with the info of its own home's consumer
+`bus.remark` is a person's free text on an ask, which the bridge copies into the ask's thread
+as a line quote under the writer's name, with mentions, links and images defused, at most 10 a
+minute per person by the stream's time; beyond that one note names the asks and says the texts
+were not copied ([RT-6.42 step 16](../../docs/arc42/06-runtime-view.md#642-peoples-posts-onto-nats)).
+No console publishes such a text yet. A bridge before 0.134.0 copies none and warns for each.
+It checks the last two filters at its start and hourly with the info of its own home's consumer
 (`$JS.API.CONSUMER.INFO.BUS.bridge_<HOME>`, under its one consumer-info right `$JS.API.CONSUMER.INFO.BUS.*`): a consumer
 without it is an error in the log with the `nats consumer edit` command and a line
-`answers not noted: ~<home>` on `/healthz` (until the next hourly check or a restart);
+`answers not noted: ~<home>` or `texts not copied: ~<home>` on `/healthz` (until the next hourly check or a restart);
 without the right, a warning naming it, beside the connection's own `bridge: NATS refused`
 error line for the refused request.
 

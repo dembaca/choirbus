@@ -19,6 +19,15 @@ From before 0.123.0 the bridge goes before the login service.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
    its old rights until its next login or reconnect, at most 15 minutes.
 
+## Upgrading to 0.134.0: a home's consumer gets a fourth filter
+
+The bridge copies a person's free text from the console into the ask's Mattermost thread (#770). A `bridge_<home>`
+consumer the login service made has the filter already. One you made yourself needs it: the bridge logs an error with
+the `nats consumer edit` command and `/healthz` says `texts not copied: ~<home>`
+([installing without the chart, the bridge](install-guide.md#the-bridge)). No console publishes such a text yet. A
+bridge before 0.134.0 copies none and warns for each; a text it moved past is not copied after its update.
+After a bridge rollback, a waiting fold note of texts looks like an odd "answers" note.
+
 ## Upgrading to 0.132.0: the lobby is set, not assumed
 
 **Order:** the login service before the hosts (#1395). An older login service replays nothing after a lost

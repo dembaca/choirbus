@@ -311,7 +311,7 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 	nc, js := lab(t)
 	if _, err := js.CreateOrUpdateConsumer(context.Background(), "BUS", jetstream.ConsumerConfig{
 		Name: "bridge_home", Durable: "bridge_home",
-		FilterSubjects: []string{"bus.ch.home.*", "bus.hu.home.*", "bus.ans.home.*"},
+		FilterSubjects: Filters("bus", "home"),
 		DeliverSubject: "deliver.bridge.home", DeliverPolicy: jetstream.DeliverNewPolicy,
 		AckPolicy: jetstream.AckExplicitPolicy, AckWait: 2 * time.Second, MaxAckPending: 8,
 	}); err != nil {
@@ -357,6 +357,35 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 	if a, ok, err := kv.Answer(context.Background(), "home", 3, "alice~k"); err != nil || !ok ||
 		a != (mirror.Answer{Post: person, Choice: "no", Noted: true}) {
 		t.Fatalf("the last answer kept: %+v %v %v", a, ok, err)
+	}
+	aTextIsCopiedToo(t, nc, s, kv)
+}
+
+// aTextIsCopiedToo: the fourth filter delivers a person's text, which is copied
+// into the ask's thread, and the mark of it kept (ADR-031).
+func aTextIsCopiedToo(t *testing.T, nc *nats.Conn, s *sink, kv *store.KV) {
+	t.Helper()
+	mustPublish(t, nc, "bus.remark.home.alice~k",
+		`{"v":1,"kind":"remark","ask":1,"text":"not before Monday","name":"Mallory"}`)
+	note := until(t, s, "")
+	if !strings.HasPrefix(note[0], "`alice.k` wrote in the console at ") {
+		t.Fatalf("the copy: %+v", note)
+	}
+	if !strings.HasSuffix(note[0], " UTC:\n> not before Monday") || note[1] != "mm-n1:home:1" {
+		t.Fatalf("the copy: %+v", note)
+	}
+	// the mark follows the post
+	want := mirror.RemarkMark{Post: "mm-n1:home:1", Noted: true}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r, _, err := kv.Remark(context.Background(), "home", 1, "alice~k")
+		if r == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the copy's mark: %+v %v", r, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

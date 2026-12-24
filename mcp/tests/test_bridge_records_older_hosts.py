@@ -186,8 +186,15 @@ PROVEN = {
         # foreignanswer, no reader's behaviour: the tags pass again; the reads of #1521 by 57wv (the store
         # that cannot be read, the lost "No"s, the owner's anchor alone, the Manage note), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again; the read of bc277002a (the lost-No
-        # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again
-        "1e0d41761152ecbfb86d09a2488f44fb06913a2ec201d316fbbd0e939987a3f8",
+        # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again;
+        # #1524 (0.133.0): natsbus's hello asks for `cuts` and reads the record's `cut`, the people backlog is
+        # held until it is whole; an older reader ignores both, no reader of a bridge record changed: again;
+        # the review of #1553 (the backlog in stream order, live after the login, the mark reset): the same, again;
+        # its second round (`more` asked once, live events on an ask by the latest state, 5 s skew): again;
+        # its third round (the 5 s only past the handled position): again; CodeScene's six findings (no behaviour): again
+        # #770: natsbus reads a console remark beside the answer (`_on_remark_deliver`), which no older
+        # reader reaches: the tags pass, only the digest moves
+        "989a72f9e5151f97c386aa6f47047e8ffa5c9dc25569886baeb4c60a60b0074b",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -633,6 +633,14 @@ def _approval(pid: str, ks: dict[str, str], cards: dict[str, str]) -> bool:
     return ks.get(pid) != "question" and typed_of(cards.get(pid, "")).get("class") != "approach"
 
 
+def takes_remark_answer(uid: str, post_id: str) -> bool:
+    """Whether a console remark ends the wait of `post_id` (RT-6.11 step 13): a question ask of class
+    approach or none. An ask for an approval stays open."""
+    if not uid or kinds(uid).get(post_id) != "question":
+        return False
+    return typed_of(_all_cards(uid).get(post_id, "")).get("class", "") in ("", "approach")
+
+
 def answered(uid: str, post_id: str, at: float = 0, *, thread: bool = False,
              chosen: str = "") -> tuple[str, int] | None:
     """A trusted human's answer at `at` (default now) to an ask_human ask: with

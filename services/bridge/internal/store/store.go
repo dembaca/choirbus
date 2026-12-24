@@ -12,7 +12,9 @@
 // agent's bot (#525, RT-6.44 steps 3 and 8), and `ans.<home>.<ask>.<token>`
 // a person's last answer to an ask, from the console or the chat, and
 // `fold.<home>` the answers counted beyond a person's notes of a minute
-// (RT-6.42 step 14). The keys of people's events it
+// (RT-6.42 step 14) and the console texts beyond their copies, and
+// `rem.<home>.<ask>.<token>` the mark of a person's copied console texts on an
+// ask (ADR-031). The keys of people's events it
 // carried live in a bucket of their own with an age limit (Seen).
 package store
 
@@ -25,6 +27,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -436,27 +439,52 @@ func isWrongSequence(err error) bool {
 // Answer is the last answer of the person with the anchor token to the ask
 // of a home (RT-6.42 step 14), false when none is kept.
 func (s *KV) Answer(ctx context.Context, home string, ask uint64, token string) (mirror.Answer, bool, error) {
-	e, err := s.kv.Get(ctx, answerKey(home, ask, token))
-	if errors.Is(err, jetstream.ErrKeyNotFound) {
-		return mirror.Answer{}, false, nil
-	}
-	if err != nil {
-		return mirror.Answer{}, false, err
-	}
-	var a mirror.Answer
-	if err := json.Unmarshal(e.Value(), &a); err != nil {
-		return mirror.Answer{}, false, fmt.Errorf("store: %s: %w", e.Key(), err)
-	}
-	return a, true, nil
+	return getJSON[mirror.Answer](ctx, s.kv, answerKey(home, ask, token))
 }
 
 // SetAnswer keeps a person's last answer to an ask, over the one before.
 func (s *KV) SetAnswer(ctx context.Context, home string, ask uint64, token string, a mirror.Answer) error {
-	raw, err := json.Marshal(a)
+	return putJSON(ctx, s.kv, answerKey(home, ask, token), a)
+}
+
+// Remark is what the bridge keeps of one person's copied console texts on an
+// ask of a home (rem.<home>.<ask>.<token>, ADR-031), false when none is kept.
+func (s *KV) Remark(ctx context.Context, home string, ask uint64, token string) (mirror.RemarkMark, bool, error) {
+	return getJSON[mirror.RemarkMark](ctx, s.kv, remarkMarkKey(home, ask, token))
+}
+
+// SetRemark keeps a person's mark of an ask, over the one before.
+func (s *KV) SetRemark(ctx context.Context, home string, ask uint64, token string, r mirror.RemarkMark) error {
+	return putJSON(ctx, s.kv, remarkMarkKey(home, ask, token), r)
+}
+
+func remarkMarkKey(home string, ask uint64, token string) string {
+	return "rem." + strings.TrimPrefix(answerKey(home, ask, token), "ans.")
+}
+
+// getJSON reads a key's JSON value, false when the key is not there.
+func getJSON[T any](ctx context.Context, kv jetstream.KeyValue, key string) (T, bool, error) {
+	var v T
+	e, err := kv.Get(ctx, key)
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return v, false, nil
+	}
+	if err != nil {
+		return v, false, err
+	}
+	if err := json.Unmarshal(e.Value(), &v); err != nil {
+		var none T
+		return none, false, fmt.Errorf("store: %s: %w", e.Key(), err)
+	}
+	return v, true, nil
+}
+
+func putJSON(ctx context.Context, kv jetstream.KeyValue, key string, v any) error {
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	_, err = s.kv.Put(ctx, answerKey(home, ask, token), raw)
+	_, err = kv.Put(ctx, key, raw)
 	return err
 }
 

@@ -10,7 +10,7 @@ package mirror
 // choice and the stream's time; nothing else of the body, whose `name` is
 // never trusted.
 //
-// ConsoleAnswer and ChatAnswer run on the home's reader goroutine alone, one
+// ConsoleAnswer, ChatAnswer and ConsoleRemark (remark.go) run on the home's reader goroutine alone, one
 // message at a time; the lookup bound below relies on that.
 
 import (
@@ -121,6 +121,9 @@ type FoldedAsk struct {
 type Answers interface {
 	Answer(ctx context.Context, home string, ask uint64, token string) (Answer, bool, error)
 	SetAnswer(ctx context.Context, home string, ask uint64, token string, a Answer) error
+	// Remark and SetRemark keep the mark of a person's console texts on an ask.
+	Remark(ctx context.Context, home string, ask uint64, token string) (RemarkMark, bool, error)
+	SetRemark(ctx context.Context, home string, ask uint64, token string, r RemarkMark) error
 	Folds(ctx context.Context, home string) (map[string]Fold, error)
 	SetFolds(ctx context.Context, home string, f map[string]Fold) error
 }
@@ -147,6 +150,9 @@ type NoteCheck interface {
 
 var (
 	answerKeys = map[string]bool{"v": true, "kind": true, "ask": true, "choice": true, "card": true, "name": true}
+	// answerKnown adds proofKey, the one optional key.
+	answerKnown = map[string]bool{"v": true, "kind": true, "ask": true, "choice": true, "card": true, "name": true,
+		"proof": true}
 	// proofKey is the one key a console answer may carry beyond answerKeys.
 	proofKey      = "proof"
 	proofRE       = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -255,10 +261,16 @@ func answerProof(fields map[string]json.RawMessage, size int) string {
 	return ""
 }
 
-// answerFields splits one JSON object into its six keys' raw values and an
-// optional `proof`, refusing an unknown, a duplicate or a missing key and
-// anything after the object.
+// answerFields is objectFields of a console answer: its six keys and an
+// optional `proof`.
 func answerFields(data []byte) (map[string]json.RawMessage, string) {
+	return objectFields(data, answerKeys, answerKnown)
+}
+
+// objectFields splits one JSON object into its required keys' raw values and
+// those of the further known ones, refusing an unknown, a duplicate or a missing
+// key and anything after the object.
+func objectFields(data []byte, required, known map[string]bool) (map[string]json.RawMessage, string) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
@@ -266,35 +278,49 @@ func answerFields(data []byte) (map[string]json.RawMessage, string) {
 	}
 	fields := map[string]json.RawMessage{}
 	for dec.More() {
-		t, err := dec.Token()
-		key, ok := t.(string)
-		if err != nil || !ok {
-			return nil, "not a JSON object"
+		if reason := readMember(dec, known, fields); reason != "" {
+			return nil, reason
 		}
-		if !answerKeys[key] && key != proofKey {
-			return nil, "not exactly the fields of its kind"
-		}
-		if _, dup := fields[key]; dup {
-			return nil, "duplicate key"
-		}
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
-			return nil, "not a JSON object"
-		}
-		fields[key] = raw
 	}
-	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+	if !endsObject(dec) {
 		return nil, "not a JSON object"
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, "not a JSON object"
-	}
-	for key := range answerKeys {
+	for key := range required {
 		if _, ok := fields[key]; !ok {
 			return nil, "not exactly the fields of its kind"
 		}
 	}
 	return fields, ""
+}
+
+// readMember reads one known key and its raw value into fields.
+func readMember(dec *json.Decoder, known map[string]bool, fields map[string]json.RawMessage) string {
+	t, err := dec.Token()
+	key, ok := t.(string)
+	if err != nil || !ok {
+		return "not a JSON object"
+	}
+	if !known[key] {
+		return "not exactly the fields of its kind"
+	}
+	if _, dup := fields[key]; dup {
+		return "duplicate key"
+	}
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return "not a JSON object"
+	}
+	fields[key] = raw
+	return ""
+}
+
+// endsObject says the object closes here and nothing follows it.
+func endsObject(dec *json.Decoder) bool {
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return false
+	}
+	_, err := dec.Token()
+	return errors.Is(err, io.EOF)
 }
 
 // ChoiceOf is the console's choice a chat reaction on an ask stands for (the
@@ -405,15 +431,21 @@ func (m *Mirror) noteAnswer(ctx context.Context, channelID func(context.Context)
 // it makes no note.
 func (m *Mirror) answerOf(token string, data []byte) (ConsoleAnswer, string) {
 	a, reason := DecodeAnswer(data)
-	switch {
-	case reason != "":
+	if reason != "" {
 		return a, reason
-	case token == "-" || strings.Contains(token, ".") || !anchorRE.MatchString(presence.OwnerAnchor(token)):
-		return a, "no anchor"
-	case m.Owners == nil || m.Usernames == nil || m.Answers == nil:
-		return a, "the bridge reads no account records"
 	}
-	return a, ""
+	return a, m.personReason(token)
+}
+
+// personReason is why nothing of the anchor token is posted, "" for none.
+func (m *Mirror) personReason(token string) string {
+	switch {
+	case token == "-" || strings.Contains(token, ".") || !anchorRE.MatchString(presence.OwnerAnchor(token)):
+		return "no anchor"
+	case m.Owners == nil || m.Usernames == nil || m.Answers == nil:
+		return "the bridge reads no account records"
+	}
+	return ""
 }
 
 // askThread is the Mattermost post of the ask's stream sequence and the root
@@ -467,7 +499,7 @@ func (m *Mirror) needsNote(ctx context.Context, channelID func(context.Context) 
 // (needsNote). Beyond the bound the answer is kept for the minute's list.
 func (m *Mirror) limitedNote(ctx context.Context, channelID func(context.Context) (string, error),
 	token string, seq uint64, a ConsoleAnswer, now Answer, who, thread string, at time.Time) (bool, error) {
-	ok, last, end := m.noteLimit.take(token, m.now())
+	ok, last, end := m.noteLimit.take(token, m.now(), AnswerNotesPerMinute)
 	if !ok {
 		m.Log.Info("bridge: a console answer counted, not noted: the person's notes of this minute are out",
 			"home", m.Home, "seq", seq, "ask", a.Ask)
@@ -516,7 +548,7 @@ func (m *Mirror) fold(ctx context.Context, token string, seq uint64, a ConsoleAn
 	f, ok := m.folds[token]
 	if !ok && len(m.folds) >= foldPeople {
 		m.Log.Error("bridge: too many people's counted console answers wait, this one is not listed",
-			"home", m.Home, "seq", seq, "ask", m.natsID(a.Ask), "choice", a.Choice)
+			"home", m.Home, "seq", seq, "list", token, "ask", m.natsID(a.Ask), "choice", a.Choice)
 		return nil
 	}
 	if !ok {
@@ -530,12 +562,12 @@ func (m *Mirror) fold(ctx context.Context, token string, seq uint64, a ConsoleAn
 	next[token] = in
 	if why := foldFull(next, token); added && why != "" {
 		m.Log.Error("bridge: a counted console answer not named in the list, only counted",
-			"home", m.Home, "seq", seq, "ask", m.natsID(a.Ask), "choice", a.Choice, "reason", why)
+			"home", m.Home, "seq", seq, "list", token, "ask", m.natsID(a.Ask), "choice", a.Choice, "reason", why)
 		next[token] = counted(f, seq)
 	}
 	if foldBytes(next) > foldMaxBytes {
 		m.Log.Error("bridge: the home's counted console answers are full, this one is not listed",
-			"home", m.Home, "seq", seq, "ask", m.natsID(a.Ask), "choice", a.Choice)
+			"home", m.Home, "seq", seq, "list", token, "ask", m.natsID(a.Ask), "choice", a.Choice)
 		return nil
 	}
 	return m.writeFolds(ctx, next, token, f, seq, a)
@@ -581,11 +613,11 @@ func (m *Mirror) writeFolds(ctx context.Context, next map[string]Fold, token str
 	err := m.Answers.SetFolds(ctx, m.Home, next)
 	if errors.Is(err, ErrFoldsTooBig) {
 		m.Log.Error("bridge: the counted console answers refused for their size, this one only counted",
-			"home", m.Home, "seq", seq, "ask", m.natsID(a.Ask), "choice", a.Choice, "error", err)
+			"home", m.Home, "seq", seq, "list", token, "ask", m.natsID(a.Ask), "choice", a.Choice, "error", err)
 		next[token] = counted(f, seq)
 		if err = m.Answers.SetFolds(ctx, m.Home, next); errors.Is(err, ErrFoldsTooBig) {
 			m.Log.Error("bridge: the counted console answers not written, this one is not listed",
-				"home", m.Home, "seq", seq, "ask", m.natsID(a.Ask), "error", err)
+				"home", m.Home, "seq", seq, "list", token, "ask", m.natsID(a.Ask), "error", err)
 			return nil
 		}
 	}
@@ -632,16 +664,22 @@ func (m *Mirror) FlushFolded(ctx context.Context, channelID func(context.Context
 // tried again at the next call and none before it is posted twice.
 func (m *Mirror) listFold(ctx context.Context, channelID func(context.Context) (string, error),
 	token string, f Fold) error {
-	anchor := presence.OwnerAnchor(token)
+	person, texts := strings.CutPrefix(token, remarkFold)
+	anchor := presence.OwnerAnchor(person)
 	who, err := m.lookupName(ctx, anchor)
 	if err != nil {
 		m.Log.Error("bridge: the counted console answers' person not looked up, the note names the anchor",
 			"home", m.Home, "error", err)
 		who = "`" + anchor + "`"
 	}
+	text := FoldNote
+	if texts {
+		text = RemarkFoldNote
+	}
 	for {
 		n := min(foldList, len(f.Asks))
-		if err := m.foldNote(ctx, channelID, who, f, n); err != nil {
+		note := text(m.Home, who, f, n)
+		if err := m.foldNote(ctx, channelID, who, note, f, n); err != nil {
 			return err
 		}
 		rest := f
@@ -664,12 +702,12 @@ func (m *Mirror) listFold(ctx context.Context, channelID func(context.Context) (
 
 // foldNote posts one note of a person's list, naming its next n asks.
 func (m *Mirror) foldNote(ctx context.Context, channelID func(context.Context) (string, error),
-	who string, f Fold, n int) error {
+	who, note string, f Fold, n int) error {
 	cid, err := channelID(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = m.Sink.Create(ctx, cid, FoldNote(m.Home, who, f, n), "",
+	_, err = m.Sink.Create(ctx, cid, note, "",
 		map[string]any{m.Prefix + "nats_id": m.natsID(f.Seq)})
 	if refused(err) {
 		m.Log.Error("bridge: a note of counted console answers refused, its asks not listed", "home", m.Home,
@@ -697,11 +735,27 @@ func FoldNote(home, who string, f Fold, n int) string {
 	return s
 }
 
-// foldAsks names each ask with its choice: n1:<home>:<ask> <choice>.
+// RemarkFoldNote is FoldNote for the texts beyond a person's copies of a
+// minute: the asks, and that the texts were not copied.
+func RemarkFoldNote(home, who string, f Fold, n int) string {
+	part := ""
+	if notes := (f.Listed + len(f.Asks) + foldList - 1) / foldList; notes > 1 {
+		part = fmt.Sprintf(" (note %d of %d)", f.Listed/foldList+1, notes)
+	}
+	s := fmt.Sprintf("more console texts by %s within a minute than %d copies, these texts not copied%s: %s",
+		who, RemarkCopiesPerMinute, part, strings.Join(foldAsks(home, f.Asks[:n]), ", "))
+	if n == len(f.Asks) && f.More > 0 {
+		s += fmt.Sprintf(", and %d more texts, their asks not named: more than the bridge keeps, "+
+			"its error log names each ask", f.More)
+	}
+	return s
+}
+
+// foldAsks names each ask with its choice (a text has none): n1:<home>:<ask> <choice>.
 func foldAsks(home string, asks []FoldedAsk) []string {
 	out := make([]string, 0, len(asks))
 	for _, a := range asks {
-		out = append(out, fmt.Sprintf("n1:%s:%d %s", home, a.Ask, a.Choice))
+		out = append(out, strings.TrimSpace(fmt.Sprintf("n1:%s:%d %s", home, a.Ask, a.Choice)))
 	}
 	return out
 }
@@ -786,7 +840,7 @@ func (m *Mirror) answerer(ctx context.Context, seq uint64, anchor string) (strin
 	if m.now().Sub(m.lookup.since) < AnswerLookupWait {
 		return "", err
 	}
-	m.Log.Error("bridge: the console answer's person not looked up in time, the note names the anchor",
+	m.Log.Error("bridge: the console message's person not looked up in time, the post names the anchor",
 		"home", m.Home, "seq", seq, "wait", AnswerLookupWait.String(), "error", err)
 	m.lookup = lookupState{}
 	return "`" + anchor + "`", nil
@@ -839,10 +893,10 @@ type noteWindow struct {
 	used  int
 }
 
-// take spends one of the person's notes of the minute: false when they are
+// take spends one of the person's `per` posts of the minute: false when they are
 // out (the answer is kept for the list); whether this is the minute's last
 // note; and when the minute ends.
-func (l *noteLimit) take(token string, now time.Time) (bool, bool, time.Time) {
+func (l *noteLimit) take(token string, now time.Time, per int) (bool, bool, time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	w := l.by[token]
@@ -857,11 +911,11 @@ func (l *noteLimit) take(token string, now time.Time) (bool, bool, time.Time) {
 		w.start, w.used = now, 0
 	}
 	end := w.start.Add(time.Minute)
-	if w.used >= AnswerNotesPerMinute {
+	if w.used >= per {
 		return false, false, end
 	}
 	w.used++
-	return true, w.used == AnswerNotesPerMinute, end
+	return true, w.used == per, end
 }
 
 // giveBack undoes a take whose note failed, so its retry counts once.
@@ -884,16 +938,32 @@ func (d *answerDropLog) warn(m *Mirror, reason string) {
 	if reason == ReasonVerdict { // no answer at all: the host's line under the prompt is the note
 		return
 	}
+	if d.due(reason) {
+		m.Log.Warn("bridge: a console answer dropped, no note", "home", m.Home, "reason", reason)
+	}
+}
+
+// due says the reason was not logged within the last minute, and notes it.
+func (d *answerDropLog) due(reason string) bool {
 	d.mu.Lock()
 	now := time.Now()
 	if last, ok := d.at[reason]; ok && now.Sub(last) < time.Minute {
 		d.mu.Unlock()
-		return
+		return false
 	}
 	if d.at == nil || len(d.at) > 64 {
 		d.at = map[string]time.Time{}
 	}
 	d.at[reason] = now
 	d.mu.Unlock()
-	m.Log.Warn("bridge: a console answer dropped, no note", "home", m.Home, "reason", reason)
+	return true
+}
+
+// remarkDropLog is answerDropLog for a dropped console text.
+type remarkDropLog struct{ answerDropLog }
+
+func (d *remarkDropLog) warn(m *Mirror, reason string) {
+	if d.due(reason) {
+		m.Log.Warn("bridge: a console text dropped, not copied", "home", m.Home, "reason", reason)
+	}
 }

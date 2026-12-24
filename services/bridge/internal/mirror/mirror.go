@@ -170,6 +170,8 @@ type Mirror struct {
 	people      personCache
 	mentions    mentionLimit
 	answerDrops answerDropLog
+	remarkDrops remarkDropLog
+	remarkLimit noteLimit // by the stream's time, apart from the answers' notes
 	// Console is CB_BRIDGE_CONSOLE_URL as its origin, "" for none: the link in the signature line of
 	// an ask that needs one (#1312). noConsoleSaid keeps the log of its absence to one line.
 	Console       string

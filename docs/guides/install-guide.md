@@ -138,15 +138,16 @@ Every setting and its NATS rights: [`services/bridge/README.md`](../../services/
        --target 'deliver.bridge.presence' --deliver last_per_subject --ack none --defaults
    ```
 
-   The bridge makes its other consumers itself. A home's consumer carries three filters, `bus.ch.<home>.*`,
-   `bus.hu.<home>.*` and `bus.ans.<home>.*` (a person's answers from the console, into the ask's thread). The
-   bridge checks them at its start and hourly. For a consumer without the third it logs an error naming the home
+   The bridge makes its other consumers itself. A home's consumer carries four filters, `bus.ch.<home>.*`,
+   `bus.hu.<home>.*`, `bus.ans.<home>.*` (a person's answers from the console, noted in the ask's thread) and
+   `bus.remark.<home>.*` (their texts in that thread, copied there). The
+   bridge checks the last two at its start and hourly. For a consumer without one it logs an error naming the home
    and this command, which replaces the list:
 
    ```bash
    nats consumer edit BUS bridge_payments-dev \
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
-       --filter 'bus.ans.payments-dev.*'
+       --filter 'bus.ans.payments-dev.*' --filter 'bus.remark.payments-dev.*'
    ```
 
 3. **Its Mattermost access:** `CB_BRIDGE_MM_URL`, `CB_BRIDGE_MM_TEAM`, `CB_BRIDGE_MM_TOKEN_FILE`, and for the

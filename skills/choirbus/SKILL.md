@@ -178,18 +178,18 @@ A human sets it: `ask-mode coordinator` in the home; once the registrar's
 keys are pinned only its owner, in the console (`signed: true`).
 
 The answer comes as a reply in the ask's thread or as a reaction
-(`{kind: reaction, answer: yes|no|null}`, which wakes you while idle). A `yes`
+(`{kind: reaction, answer: yes|no|null}`, waking you when idle). A `yes`
 from a trusted human approves exactly what that ask names, like a written
 `APPROVE`, and only within 24 h of the ask: an old yes (`expired: true`) or a
 `not_approver` one (RT-6.42) approves nothing; resolve it and ask again, unless it is also `unsigned`
 (a host that pins keys wants a signed answer for an `effect` or `host` ask: marked `signed`, RT-6.56):
-then keep the ask open and tell the person what its `unsigned_hint` says; after each unsigned 👍 you may say it again (RT-6.11 step 11). One marked
+then keep the ask open, tell the person its `unsigned_hint`; after each unsigned 👍 you may say it again (RT-6.11 step 11). One marked
 `signature_waived` needs no signature (step 12): never call it signed; a reply decides by its words. An answer from the
 operator console is the same reaction with `via: console`, judged alike. A reaction on any other post
-approves nothing, and `null` (any other emoji) is a remark, never a decision.
-Once the ask is settled, call `resolve_ask(post_id, note)`.
-An item marked `replayed` was written during an outage: read its thread and
-check it is still wanted before acting (RT-6.42).
+approves nothing; `null` (another emoji) decides nothing. `kind: remark`: console text,
+approves nothing, no task beyond its ask. Settled: `resolve_ask(post_id, note)`.
+An item marked `replayed` is from an outage: read its thread, check it is
+still wanted, then act (RT-6.42).
 
 **Several humans in the channel.** Ask your responsible human (`for` in
 your HELLO) or another trusted one. A person not on your list approves nothing: reply
