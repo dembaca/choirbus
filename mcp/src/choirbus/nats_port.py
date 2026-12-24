@@ -698,8 +698,9 @@ def ask_wire(props: Mapping[str, Any] | None, message: str, prefix: str) -> dict
 def _request_wire(props: Mapping[str, Any] | None, prefix: str) -> dict[str, natsbus.Prop]:
     """The held post a host's ask names (`ask_request`), {} for any other ask or a text that is no post's id."""
     request = (props or {}).get("ask_request")
-    named = isinstance(request, str) and _REQUEST_ID.fullmatch(request)
-    return {f"{prefix}{_ASK_REQUEST}": request} if named else {}
+    if not isinstance(request, str) or not _REQUEST_ID.fullmatch(request):
+        return {}
+    return {f"{prefix}{_ASK_REQUEST}": request}
 
 
 def _json_list(value: object) -> list[Any] | None:
