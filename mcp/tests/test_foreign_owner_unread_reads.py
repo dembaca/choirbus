@@ -123,11 +123,15 @@ async def test_the_owner_s_own_message_goes_on_as_today(
     assert await _hidden(p, [event.post]) == []
 
 
-@pytest.mark.parametrize("how", HOWS)
-@pytest.mark.parametrize("who, login", [("bob", ME), ("-", ME), (ME, ""), ("-", "-")],
-                         ids=["another person", "bound to nobody", "own login not known", "both nobody"])
-async def test_another_person_s_message_waits(start: Callable[[], Process], asked: list[str],
-                                              monkeypatch: pytest.MonkeyPatch, who: str, login: str, how: str) -> None:
+WAITS = {"another person": ("bob", ME), "bound to nobody": ("-", ME), "own login not known": (ME, ""),
+         "both nobody": ("-", "-")}  # who writes, and the own login
+
+
+@pytest.mark.parametrize("case", [(*who, how) for who in WAITS.values() for how in HOWS],
+                         ids=[f"{name}-{how}" for name in WAITS for how in HOWS])
+async def test_another_person_s_message_waits(
+        start: Callable[[], Process], asked: list[str], monkeypatch: pytest.MonkeyPatch, case: tuple[str, str, str]) -> None:
+    who, login, how = case
     p = await _unread(start, monkeypatch)
     assert (await foreigngate.in_force()).wait
     monkeypatch.setattr(ownerkeys, "own_login", lambda: login)
