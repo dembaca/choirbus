@@ -43,6 +43,8 @@ BYTES_MAX = 48 * 1024    # the whole entry, below the 65,536 characters HostFile
 PER_PERSON = 16          # unanswered entries of one person; beyond, a post is held with no entry and no ask
 ASKS_MAX = 3             # the server's asks open per agent (ADR-045 point 4)
 LOCK_SEC = 2.0
+LATER_MAX = 64           # posts not judged yet kept per agent across a restart (RT-6.63 step 5)
+RESERVED = "-"           # an ask's slot taken under the lock, its post not out yet (`reserve_ask`)
 # What an answer did to the held post: ONCE and YES_HERE released it, NO keeps it held.
 ONCE, YES_HERE, NO = "once", "yes_here", "no"
 RELEASED = (ONCE, YES_HERE)
@@ -69,6 +71,16 @@ class Held:
     ask: str = ""
     iat: int = 0
     answer: str = ""
+    # What release, the asks and the timers keep (RT-6.63 steps 5 to 7); an older entry reads each as its default.
+    digest: str = ""         # the post's text as it was held (`digest`): one changed since is not released
+    post_at: int = 0         # the post's create_at, ms: where the home's consumer starts after a restart
+    fyi: bool = False        # the post's kind was an fyi one, for judging it again after a restart
+    wants_ask: bool = False  # the server asks about it once a slot is free (`reserve_ask`)
+    pending: bool = False    # answered "Once" or "Yes, and here", not handed to the agent yet
+    reasked: bool = False    # asked anew once after a restart (RT-6.63 step 7)
+    told: bool = False       # the requester got the system reply that the agent asked its person
+    later: bool = False      # not judged yet (the carrier or a follow not settled): judged again
+    gone: bool = False       # the post could not be read again: the requester was asked to write anew
     # The fields a later release wrote that this one does not know, kept as they are when it writes the entry.
     extra: tuple[tuple[str, Any], ...] = field(default=(), compare=False, repr=False)
 
@@ -81,8 +93,9 @@ class Held:
         return not self.answer and now - self.at >= HELD_SEC
 
     def asking(self, now: float) -> bool:
-        """The server's ask for it is open: asked, not answered, not lapsed."""
-        return bool(self.ask) and not self.answer and not self.lapsed(now)
+        """The server's ask for it is open (or its slot reserved, RESERVED): asked, not answered, not lapsed, its
+        post still readable."""
+        return bool(self.ask) and not self.answer and not self.gone and not self.lapsed(now)
 
     def person(self) -> str:
         return self.anchor or self.who
@@ -164,6 +177,8 @@ def _held_one(raw: Any) -> Held | None:
 
 
 def _typed(value: Any, kind: Any) -> bool:
+    if kind in ("bool", bool):
+        return type(value) is bool
     return type(value) is int if kind in ("int", int) else isinstance(value, str)
 
 
@@ -183,8 +198,13 @@ def _time_of(raw: Any) -> int | None:
     return raw if type(raw) is int else None
 
 
+# The fields release, the asks and the timers keep: written only where they differ from their default, so an entry
+# that needs none takes no more room than before (BYTES_MAX).
+_SPARSE = ("digest", "post_at", "fyi", "wants_ask", "pending", "reasked", "told", "later", "gone")
+
+
 def _entry_json(h: Held) -> dict[str, Any]:
-    return {**dict(h.extra), **{k: getattr(h, k) for k in _FIELDS}}
+    return {**dict(h.extra), **{k: getattr(h, k) for k in _FIELDS if k not in _SPARSE or getattr(h, k)}}
 
 
 def _dumps(value: Any) -> str:
@@ -267,6 +287,8 @@ def load(now: float | None = None) -> _State:
     at = time.time() if now is None else now
     if now is None and (fresh := _fresh()) is not None:
         return fresh
+    with _lock:
+        _tidy_local(at)
     got = _pruned(_merged(_read_store()), at)
     with _lock:
         _memo = (time.monotonic(), got)
@@ -295,7 +317,14 @@ def _change(update: Any, now: float | None = None) -> bool:
             log.info("foreign requests: the held entries were not written: %s", type(exc).__name__)
     with _lock:
         update(_local)
+        _tidy_local(at)
     return False
+
+
+def _tidy_local(at: float) -> None:
+    """This session's own entries within the same bounds as the store's, so they never grow (under _lock)."""
+    kept = _pruned(_local, at)
+    _local.held, _local.nos, _local.dms = kept.held, kept.nos, kept.dms
 
 
 def _change_stored(name: str, update: Any, at: float) -> bool:
@@ -328,20 +357,51 @@ def _loaded(store: keystore.HostFile, name: str) -> _State:
 
 def _full(s: _State, person: str) -> bool:
     """That person has PER_PERSON unanswered entries."""
-    return sum(1 for o in s.held.values() if not o.answer and o.person() == person) >= PER_PERSON
+    return sum(1 for o in s.held.values() if not o.answer and not o.later and o.person() == person) >= PER_PERSON
 
 
 def hold(h: Held, now: float | None = None) -> bool:
-    """Keep `h`, unless that post is held already; True when the store keeps it (an ask may go out). False also
-    for a person with PER_PERSON unanswered entries: the post is held all the same, with no entry and no ask."""
+    """Keep `h`, unless that post is held already (a post that waited to be judged, `later`, is replaced); True when
+    the store keeps it (an ask may go out). False also for a person with PER_PERSON unanswered entries: the post is
+    held all the same, with no entry and no ask."""
     took: list[bool] = []
 
     def put(s: _State) -> None:
-        if h.post not in s.held and _full(s, h.person()):
+        kept = s.held.get(h.post)
+        if kept is not None and not kept.later:
+            took.append(True)
             return
-        s.held.setdefault(h.post, h)
+        if _full(s, h.person()):
+            return
+        s.held[h.post] = h
         took.append(True)
     return _change(put, now) and bool(took) and h.post in load(now).held  # _fit may have dropped it at once
+
+
+def wait(h: Held, now: float | None = None) -> bool:
+    """Keep `h` as not judged yet (`later`), at most LATER_MAX per agent; True when it is kept."""
+    got: list[bool] = []
+
+    def put(s: _State) -> None:
+        if h.post in s.held:
+            got.append(s.held[h.post].later)
+            return
+        waiting = sum(1 for e in s.held.values() if e.agent == h.agent and e.later)
+        got.append(waiting < LATER_MAX)
+        if got[-1]:
+            s.held[h.post] = replace(h, later=True)
+    _change(put, now)
+    return bool(got and got[-1])
+
+
+def drop(post: str) -> None:
+    """Forget the entry of `post` (judged again, it is no longer held)."""
+    _change(lambda s: s.held.pop(post, None))
+
+
+def update(post: str, **fields: Any) -> None:
+    """Set `fields` on the entry of `post`, if there is one."""
+    _change(lambda s: _set(s, post, **fields))
 
 
 def held_for(agent: str, now: float | None = None) -> dict[str, Held]:
@@ -355,11 +415,55 @@ def entry_of_ask(agent: str, ask: str) -> Held | None:
 
 def asked(post: str, ask: str, iat: int) -> None:
     """The server's ask for the held post went out."""
-    _change(lambda s: _set(s, post, ask=ask, iat=iat))
+    _change(lambda s: _set(s, post, ask=ask, iat=iat, wants_ask=False))
+
+
+def reserve_ask(post: str, now: float | None = None) -> bool:
+    """Take the slot of the server's ask for `post` under the entry's lock, before the ask goes out (ADR-045
+    point 4: one per person, home and agent, at most ASKS_MAX open): True when it got one; else it waits
+    (`wants_ask`) for a free slot."""
+    got: list[bool] = []
+
+    at = time.time() if now is None else now
+
+    def take(s: _State) -> None:
+        h = s.held.get(post)
+        if h is None or h.ask or h.answer or h.gone or h.later or h.lapsed(at):
+            got.append(False)
+            return
+        mine = [e for e in s.held.values() if e.agent == h.agent and e.asking(at)]
+        free = len(mine) < ASKS_MAX and not any(e.anchor == h.anchor and e.home == h.home for e in mine)
+        s.held[post] = replace(h, ask=RESERVED if free else "", wants_ask=True)
+        got.append(free)
+    _change(take, now)
+    return bool(got and got[-1])
+
+
+def unreserve(post: str) -> None:
+    """The ask for `post` did not go out: its slot is free again, and it waits for the next try."""
+    def free(s: _State) -> None:
+        if (h := s.held.get(post)) is not None and h.ask == RESERVED:
+            s.held[post] = replace(h, ask="", wants_ask=True)
+    _change(free)
 
 
 def answer(post: str, got: str, now: float | None = None) -> None:
     _change(lambda s: _set(s, post, answer=got), now)
+
+
+def answer_once(post: str, ask: str, got: str, now: float | None = None) -> Held | None:
+    """The answer `got` to the ask `ask` of `post`, set under the entry's lock only while none is set: the entry
+    as it is now when this call set it, None when another answer came first (a release happens once). A release
+    stays `pending` until the post is handed to the agent."""
+    out: list[Held] = []
+
+    def take(s: _State) -> None:
+        h = s.held.get(post)
+        if h is not None and h.ask == ask and not h.answer:
+            s.held[post] = replace(h, answer=got, pending=got in RELEASED)
+            out.append(s.held[post])
+    _change(take, now)
+    return out[0] if out else None
 
 
 def _set(state: _State, post: str, **fields: Any) -> None:
@@ -368,7 +472,7 @@ def _set(state: _State, post: str, **fields: Any) -> None:
 
 
 def open_asks(agent: str, now: float | None = None) -> list[Held]:
-    """The server's asks open for `agent`: asked, not answered, not lapsed."""
+    """The server's asks open for `agent`: asked (or its slot reserved), not answered, not lapsed."""
     at = time.time() if now is None else now
     return [h for h in held_for(agent, now).values() if h.asking(at)]
 
@@ -406,6 +510,13 @@ def refused_iat(anchor: str, home: str, now: float | None = None) -> int:
     """The number kept with a "No" for that person and home, 0 for none."""
     got = load(now).nos.get(_no_key(anchor, home))
     return got[1] if got else 0
+
+
+def digest(post: Post) -> str:
+    """What a release compares: the post's thread, text and files as it was held (RT-6.63 step 7: "Once"
+    releases exactly that post)."""
+    parts = (post.root_id or "", post.message or "", *sorted(f.id for f in post.files))
+    return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:24]
 
 
 # --- what the agent reads instead (foreignview decides when) -----------------------------------------------------------------------------

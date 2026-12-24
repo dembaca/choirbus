@@ -24,6 +24,18 @@
    "line": "foreign_request: {\"from\":\"person\",\"home\":\"projekt-x\",\"iat\":1800000000,\"post\":\"n1:@dm:12\",\"record\":\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\",\"v\":1,\"who\":\"bob.smith\"}",
    "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
    "sha256": "d3ad4830fa4441cc3b095edfcd74a0a8cbcde51759db7a7a8a68e3ddb05638ef"
+  },
+  {
+   "why": "a person writes in Mattermost: its post has a Mattermost id",
+   "from": "person",
+   "who": "carol.jones",
+   "home": "projekt-x",
+   "post": "k3mbd1xq7jfr5e8ytg9wa2zcnh",
+   "iat": 0,
+   "record": "",
+   "line": "foreign_request: {\"from\":\"person\",\"home\":\"projekt-x\",\"iat\":0,\"post\":\"k3mbd1xq7jfr5e8ytg9wa2zcnh\",\"record\":\"\",\"v\":1,\"who\":\"carol.jones\"}",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"k3mbd1xq7jfr5e8ytg9wa2zcnh\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"carol.jones\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"k3mbd1xq7jfr5e8ytg9wa2zcnh\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from carol.jones\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "sha256": "4101b2c19ec4181d6d5c1dbe9f8ffaaf8d2deb17843960a03e98c096bab31c16"
   }
  ],
  "bad_marks": [
@@ -82,6 +94,14 @@
   {
    "why": "the mark's JSON with a space",
    "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\": \\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "a post id of neither form: 25 characters",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"k3mbd1xq7jfr5e8ytg9wa2zcn\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"carol.jones\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"k3mbd1xq7jfr5e8ytg9wa2zcn\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from carol.jones\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "a post id of neither form: upper case",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"K3MBD1XQ7JFR5E8YTG9WA2ZCNH\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"carol.jones\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"K3MBD1XQ7JFR5E8YTG9WA2ZCNH\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from carol.jones\",\"v\":3,\"where\":\"~projekt-x\"}"
   }
  ],
  "answers": [

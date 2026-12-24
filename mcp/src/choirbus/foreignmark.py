@@ -49,7 +49,9 @@ MARK_MAX = signedobj.MAX_OBJECT_BYTES * 2  # characters of the mark's line: the 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # natsbus.AGENT_RE
 _ANCHOR_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")      # natsbus.OWNER_RE: an anchor as the bus names it
 _HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")        # natsbus.CHANNEL_RE
-_POST_RE = re.compile(r"n1:(?:@dm|[a-z0-9][a-z0-9_-]{0,63}):[0-9]{1,18}")
+# A held post's id, in exactly two forms: a NATS id (`n1:<home>:<n>`, `n1:@dm:<n>`) or a Mattermost id (26 lower-case
+# letters and digits), the id of a person's post the bridge carries (RT-6.63 step 6).
+_POST_RE = re.compile(r"n1:(?:@dm|[a-z0-9][a-z0-9_-]{0,63}):[0-9]{1,18}|[a-z0-9]{26}")
 
 
 def anchor(given: str) -> str:

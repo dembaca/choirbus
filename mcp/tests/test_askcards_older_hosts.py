@@ -30,8 +30,9 @@ PROVEN = {
     # moved with #1108: OpenAsk gained the class fields and the v3 card; v1's hash and clean_ask read as before;
     # moved with #1495: clean_ask drops the line of a held foreign request's mark (foreignmark.shown_context),
     # which no ask of an older host carries: the tags pass again; #1495 part 2 (RT-6.63): only a card of scope
-    # foreign_request/1 whose last line reads as a mark loses it, an older host's never: the tags pass again
-    "natsbus.py clean_ask+ask_card_sha256": "03f1bc690cd15f0502e959e1f9a4bf8b20ee553045763c8f528a178eeac2ef8e",
+    # foreign_request/1 whose last line reads as a mark loses it, an older host's never: the tags pass again;
+    # #1521's review: the mark also names a Mattermost id, which no older host's card carries: the tags pass again
+    "natsbus.py clean_ask+ask_card_sha256": "71d60593b1441045b36310dc7a822c9a5a5675f3ccf13a5f9c2d67d1f61d0283",
 }
 
 

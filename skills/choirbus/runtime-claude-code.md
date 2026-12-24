@@ -86,8 +86,8 @@ you: show it in your reply, never on the bus (RT-6.34).
 ## Permission prompts
 
 Started as a channel, Claude Code's permission prompts also go by DM to your
-responsible human, whose `yes <id>` / `no <id>` (with pinned keys only `no`)
-goes to Claude Code, never to you (RT-6.13).
+responsible human. The verdict, given there or in the console, goes to Claude
+Code, never to you: ask for none (RT-6.13).
 
 When auto mode refuses a tool call, the PermissionDenied hook tells the MCP
 server, and the turn's end asks you once to tell your human with an

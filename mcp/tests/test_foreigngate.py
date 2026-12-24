@@ -105,8 +105,14 @@ def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNa
     return host
 
 
+def post_id(uid: str, n: int) -> str:
+    """A person's post comes from the bridge under a Mattermost id (26 lower-case letters and digits, the smoke run
+    of row 24), an agent's under its NATS id."""
+    return f"mm{n:04d}" + "p" * 20 if uid.startswith("hu:") else f"n1:{HOME}:{n}"
+
+
 def _event(uid: str = STRANGER, n: int = 1, *, kind: str = "mention", **kw: Any) -> Any:
-    return ClassifiedEvent(kind=kind, post=Post(id=f"n1:{HOME}:{n}", channel_id="c", user_id=uid,
+    return ClassifiedEvent(kind=kind, post=Post(id=post_id(uid, n), channel_id="c", user_id=uid,
                                                 create_at=int(time.time() * 1000), message=TEXT, **kw))
 
 
@@ -236,7 +242,8 @@ def test_tasks_first_followed_and_mandated_pass_and_a_follow_not_settled_waits_w
     monkeypatch.setattr(follow, "judge", pending)
     e = _event(agent, 2)
     assert _arrive(Client(), e) == foreigngate.LATER                       # judged again later
-    assert not e.held_back and not gatehost.asked and not foreignhold.held_for(AGENT)
+    assert not e.held_back and not gatehost.asked
+    assert [h.later for h in foreignhold.held_for(AGENT).values()] == [True]  # kept as not judged yet, no ask
 
 
 def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.MonkeyPatch) -> None:

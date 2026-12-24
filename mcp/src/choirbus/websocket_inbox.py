@@ -420,6 +420,7 @@ class WebSocketInbox:
         await self._before_backfill()
         self._reader = asyncio.create_task(self._read_loop())
         await self._backfill()
+        self._foreign.after_connect()  # RT-6.63 step 7: releases owed, and a new process judges its held posts again
 
     async def _before_backfill(self) -> None:
         """RT-6.6 step 6: the crown brought up to date before the backfill and
