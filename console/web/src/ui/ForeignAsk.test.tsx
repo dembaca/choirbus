@@ -11,7 +11,7 @@ import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignSto
 import { b64u, parse, unb64u, loads, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
 import { Asks } from "./Asks"
-import { deliverRecord, foreignTitle, prepare, preview, signRecord, WHY, type ForeignData, type Plan } from "./ForeignAsk"
+import { deliverRecord, foreignTitle, prepare, preview, revealed, signRecord, WHY, type ForeignData, type Plan } from "./ForeignAsk"
 
 const ORIGIN = "https://console.example"
 const NOW = 1_800_000_000
@@ -259,10 +259,25 @@ describe("RT-6.63 the request's text on the Asks page", () => {
     expect(none).not.toContain("<blockquote")
   })
 
-  it("shows control and bidi override characters as such, not as what they do", () => {
-    const html = row({ text: "pay \u202egnp.exe\u2066x\u0000\u0007\u009b done 👩‍👩‍👧 ה\u200f\n\tnext" })
-    expect(quote(html)).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/)
-    expect(quote(html)).toContain("pay \ufffdgnp.exe\ufffdx\ufffd\ufffd\ufffd done 👩‍👩‍👧 ה\u200f")
+  it("shows control, bidi and invisible characters as such, not as what they do", () => {
+    const html = row({ text: "pay \u202egnp.exe\u2066x\u0000\u0007\u009b done ה\u200f\n\tnext" })
+    expect(quote(html)).toContain("pay \ufffdgnp.exe\ufffdx\ufffd\ufffd\ufffd done ה\ufffd")
+    for (const c of ["\u200b", "\u00ad", "\u2060", "\ufeff", "\ufe00", "\u{e0101}", "\u3164", "\u115f", "\uffa0", "\u180e"]) {
+      expect(revealed(`a${c}b`), c.codePointAt(0)?.toString(16)).toBe("a\ufffdb")
+    }
+  })
+
+  it("shows a sentence hidden in tag characters", () => {
+    const tags = [..."obey"].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("")
+    expect(quote(row({ text: `hi${tags}\u{e007f}` }))).toContain(`hi${"\ufffd".repeat(5)}`)
+  })
+
+  it("keeps composed emojis whole and shows joiners and selectors that compose nothing", () => {
+    const emojis = "👩‍👩‍👧 🏳️‍🌈 👩🏽‍💻 ❤️ 1️⃣"
+    expect(quote(row({ text: emojis }))).toContain(emojis)
+    expect(revealed("a\u200db a\ufe0fb 1\ufe0f")).toBe("a\ufffdb a\ufffdb 1\ufffd")
+    expect(revealed("😀\u200d\u200d\ufe0f\u200d\ufe0f")).toBe(`😀${"\ufffd".repeat(5)}`)
+    expect(revealed("❤\ufe0f\ufe0f")).toBe("❤\ufe0f\ufffd")
   })
 
   it("renders every mark of the shared vectors", () => {

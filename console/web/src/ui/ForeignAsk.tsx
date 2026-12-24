@@ -259,15 +259,22 @@ export function requestNote(f: ForeignInfo): string {
   return f.text === "" ? "direct message, text not shown" : ""
 }
 
-/** Control characters and the bidi embeddings, overrides and isolates, which would reorder or hide what is read. */
-const UNSAFE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
+/** What an agent reads and a person does not see, or sees reordered: control characters, every format
+ * character (bidi controls, zero width, soft hyphen, tags) and every default-ignorable one (variation selectors,
+ * Hangul fillers). The first group is what emojis are made of, kept only where it makes one: U+200D between two
+ * pictographs, U+FE0F right after one or in a keycap. Anywhere else, so also in a run of them, which could
+ * carry data, both are shown like the rest. */
+const HIDDEN = /((?<=\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?)\u200D(?=\p{Extended_Pictographic})|(?<=\p{Extended_Pictographic})\uFE0F|(?<=[#*0-9])\uFE0F(?=\u20E3))|[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
+
+/** `text` with each hidden character shown as U+FFFD. */
+export const revealed = (text: string): string => text.replace(HIDDEN, (_, emoji?: string) => emoji ?? "\uFFFD")
 
 /** The request as its sender wrote it: foreign text, quoted, rendered inert (`Markdown`: no HTML, no images,
  * a link's target printed) and painted inside its box only. */
 function Quote({ text, cut }: { text: string; cut?: boolean }) {
   return (
     <blockquote className={cut ? "asks__quote asks__quote--cut" : "asks__quote"} aria-label="The request">
-      <Markdown text={text.replace(UNSAFE, "\ufffd")} />
+      <Markdown text={revealed(text)} />
       {cut && <span className="chip chip--for-me asks__cut">cut</span>}
     </blockquote>
   )
