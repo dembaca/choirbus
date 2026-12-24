@@ -25,9 +25,11 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -39,13 +41,16 @@ from pathlib import Path
 from typing import Any
 
 import approve
-from choirbus import attest, ownerpin, pinning, signedobj
+from choirbus import attest, channel, ownerpin, permission, pinning, signedobj
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from mcp import ClientSession, StdioServerParameters
+from mcp.client.extension import NotificationBinding
 from mcp.client.stdio import stdio_client
+from mcp_types import Implementation
+from pydantic import BaseModel
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -235,6 +240,9 @@ class Agent:
         # environment is the container's own (compose.quickstart.yml), not agent_env's.
         self.command = command
         self.home = RUN / name
+        # The workspace: below the home, never the home itself (the hooks'
+        # endpoint file is keyed on it).
+        self.work = self.home / "work"
         self.env_extra = env
         self.session: ClientSession | None = None
         self._stack = contextlib.AsyncExitStack()
@@ -245,20 +253,21 @@ class Agent:
         if self.home.exists():
             shutil.rmtree(self.home)
         (self.home / "tmp").mkdir(parents=True)
-        # The workspace: below the home, never the home itself (the hooks'
-        # endpoint file is keyed on it).
-        (self.home / "work").mkdir()
+        self.work.mkdir(exist_ok=True)
         self._log = self.log_path.open("w")
         if self.command:
             params = StdioServerParameters(command=self.command[0], args=self.command[1:], env=dict(os.environ),
                                            cwd=str(HERE))
         else:
             params = StdioServerParameters(command=str(SERVER), args=[],
-                                           env=agent_env(self.home, **self.env_extra), cwd=str(self.home / "work"))
+                                           env=agent_env(self.home, **self.env_extra), cwd=str(self.work))
         read, write = await self._stack.enter_async_context(stdio_client(params, errlog=self._log))
-        self.session = await self._stack.enter_async_context(ClientSession(read, write))
-        await self.session.initialize()
+        self.session = await self._stack.enter_async_context(self.client(read, write))
+        self.started = await self.session.initialize()
         return self
+
+    def client(self, read: Any, write: Any) -> ClientSession:
+        return ClientSession(read, write)
 
     async def __aexit__(self, *exc: object) -> None:
         with contextlib.suppress(Exception):
@@ -310,8 +319,8 @@ class Agent:
         return info if isinstance(info, dict) else {"raw": info}
 
 
-async def logged_in(name: str, row: str, **env: str) -> Agent | None:
-    a = Agent(name, **env)
+async def logged_in(name: str, row: str, kind: type[Agent] = Agent, **env: str) -> Agent | None:
+    a = kind(name, **env)
     await a.__aenter__()
     if not check(row, await a.approve(), f"{name}: the login link is on stderr and alice approves it", a.log()[-400:]):
         await a.__aexit__()
@@ -2074,10 +2083,10 @@ async def row16() -> None:
         dir_cmd("agents", HOME_CH, "--ask-mode", "none", "--mandate-off", "--debug-off")
 
 
-async def _heard(row: str, name: str, **env: str) -> Agent | None:
+async def _heard(row: str, name: str, kind: type[Agent] = Agent, **env: str) -> Agent | None:
     """A logged-in session on the bus, its warning gone once the bridge is heard; None, and the
     session ended, when it does not get on the bus."""
-    a = await logged_in(name, row, **env)
+    a = await logged_in(name, row, kind, **env)
     if a is None:
         return None
     info = await a.on_bus()
@@ -2341,10 +2350,23 @@ async def row21() -> None:
         await _row21_person(row, user)
 
 
-SIGNER = "dana"  # row 22's person, and no other row's: her hosts stay pinned (seed.sh)
+SIGNER = "dana"  # the person of rows 22 and 23, and no other row's: her hosts stay pinned (seed.sh)
 WAIVED = "Your approval here is enough"
 MERGE = {"need": "Merge PR 118 into dev?", "ask_class": "effect", "action": "merge", "object": "org/app#118"}
 HOOK = {"need": "Turn off the turn-end hook?", "ask_class": "host", "action": "settings", "object": "the turn-end hook"}
+
+
+SESSION_SEC = 480  # the login service takes a signed setting within ten minutes of a login
+_dana: tuple[float, Any] = (0.0, None)  # when she logged in, and that session
+
+
+def danas_browser() -> Any:
+    """dana's console session, one for as long as it serves: the login service holds eight logins of a
+    person at once, each for 15 minutes after its session's end (`CB_AUTH_PERSON_MAX_LOGINS`)."""
+    global _dana
+    if _dana[1] is None or time.time() - _dana[0] > SESSION_SEC:
+        _dana = (time.time(), console_browser(SIGNER))
+    return _dana[1]
 
 
 class _Passkey:
@@ -2356,7 +2378,7 @@ class _Passkey:
 
     def public(self) -> dict[str, str]:
         spki = self.key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
-        return {"cred": self.cred, "pub": signedobj.b64u(spki), "alg": "ES256", "label": "smoke row 22"}
+        return {"cred": self.cred, "pub": signedobj.b64u(spki), "alg": "ES256", "label": "smoke test"}
 
     def sign(self, proof: str, obj: dict[str, Any], life: int = 600) -> bytes:
         """The envelope of `obj` (its life and nonce added) with this key's assertion as `proof`."""
@@ -2372,14 +2394,17 @@ class _Passkey:
 
 @dataclasses.dataclass
 class _Signed:
-    """Row 22: dana's agent in her home, her passkey and her anchor."""
+    """Rows 22 and 23: dana's agent in her home, her passkey and her anchor."""
     row: str
     home: str
     a: Agent
     name: str
     key: _Passkey = dataclasses.field(default_factory=_Passkey)
     anchor: str = ""
-    browser: Any = None  # her newest console session: the console keeps four of a person
+
+    @property
+    def browser(self) -> Any:
+        return danas_browser()
 
     def agents_page(self) -> dict:
         """What the console's `GET /v1/my-agents` says of the agent's approvals: the agent's own word
@@ -2401,7 +2426,6 @@ class _Signed:
 
     async def register(self) -> bool:
         """dana's first passkey, by the console's route of her keys page; it pins her running host."""
-        self.browser = console_browser(SIGNER)
         homes_list(self.browser)  # a member's anchor may come with the login service's answer to it
         me = await _until(lambda: console_fetch(self.browser, "GET", "/v1/me")[1].get("anchor"), 30)
         if not check(self.row, bool(me), "the console states dana's anchor"):
@@ -2416,6 +2440,11 @@ class _Signed:
         return check(self.row, trust.get("pinned") is True and not trust.get("problem"),
                      "her running agent's host is pinned to it", trust)
 
+    async def drop_key(self) -> None:
+        got = console_fetch(self.browser, "POST", "/v1/keys/act",
+                            {"act": "remove", "credential_id": self.key.cred})
+        check(self.row, got[0] == 200, "dana removes the passkey", got)
+
     async def set_level(self, level: str) -> int:
         """dana signs a setting for her home and sends it by the console's route; its number once the
         host and the console's list say so, 0 when they do not. Never in the second in which the host first
@@ -2426,7 +2455,6 @@ class _Signed:
         env = self.key.sign("assertion", {"kind": "chat-approvals", "signer": self.anchor, "signer_key": self.key.cred,
                                           "default": "all", "homes": [{"home": self.home, "level": level}],
                                           "until": until, "iat": iat})
-        self.browser = console_browser(SIGNER)  # the login service takes it within ten minutes of a login
         got = console_fetch(self.browser, "POST", "/v1/trust/send", {"home": self.home, "envelope": env.decode()})
         check(self.row, got == (200, {"sent": True}), f"dana signs and sends the level {level!r} (POST /v1/trust/send)", got)
         ends = datetime.fromtimestamp(until, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2554,9 +2582,24 @@ async def _row22_agent(row: str, browser: Any, home: str) -> None:
             await _row22_waived(s, iat)
             await _row22_others_and_withdrawn(s)
     finally:
-        got = console_fetch(console_browser(SIGNER), "POST", "/v1/keys/act", {"act": "remove", "credential_id": s.key.cred})
-        check(row, got[0] == 200, "dana removes the passkey", got)
+        await s.drop_key()
         await a.__aexit__()
+
+
+async def _in_danas_home(row: str, prefix: str, work: Callable[[str, Any, str], Awaitable[None]]) -> None:
+    """`work` in a home dana makes now, with its Mattermost channel; the home is retired after."""
+    home = f"{prefix}-{int(time.time())}"
+    browser = danas_browser()
+    got = homes_act(browser, {"act": "create", "name": home, "bridges": ["mattermost"], "purpose": f"smoke row {row}"})
+    if not check(row, got[0] == 201, f"dana makes ~{home}", got):
+        return
+    try:
+        cid = await _until(lambda: (_owned(browser, home).get("chat_ids") or {}).get("mattermost"), 60)
+        if check(row, bool(cid), "the bridge makes its Mattermost channel"):
+            await work(row, browser, home)
+    finally:
+        got = homes_act(danas_browser(), {"act": "retire", "home": home})
+        check(row, got[0] == 200, f"dana retires ~{home}", got)
 
 
 async def row22() -> None:
@@ -2566,24 +2609,333 @@ async def row22() -> None:
     console signs the setting yet: the row builds the record and sends it by the console's own route."""
     row = "22"
     say("\n== 22. a 👍 without a signature counts only where its owner signed that it does (#1379)")
-    home = f"waive-{int(time.time())}"
-    browser = console_browser(SIGNER)
-    got = homes_act(browser, {"act": "create", "name": home, "bridges": ["mattermost"], "purpose": "smoke row 22"})
-    if not check(row, got[0] == 201, f"dana makes ~{home}", got):
-        return
+    await _in_danas_home(row, "waive", _row22_agent)
+
+
+class _Verdict(BaseModel):
+    """A verdict as the server sends it to Claude Code: these two keys and no other."""
+    model_config = {"extra": "forbid"}
+    request_id: str
+    behavior: str
+
+
+class _Notice(BaseModel):
+    """Any notification a client sends, or a channel tag it gets."""
+    method: str = ""
+    params: dict[str, Any] = {}
+    content: str = ""
+
+
+class _ClaudeCode(Agent):
+    """An MCP client that plays Claude Code started with the plugin as a channel (RT-6.12, RT-6.13): it
+    names itself so, answers the channel check, opens permission prompts and keeps every verdict it gets."""
+
+    def __init__(self, name: str, **env: Any) -> None:
+        super().__init__(name, **env, CB_CHANNEL_PUSH="1")
+        # Not below `secrets/`: there each word of a command could name a file of a folder that holds
+        # credentials, and the host offers no signature for any call (ADR-022's amendment, point 13).
+        self.work = Path(tempfile.mkdtemp(prefix="choirbus-smoke-"))
+        self.verdicts: list[tuple[str, str]] = []  # (request id, behavior), in their order
+        self.tags: list[str] = []
+
+    def client(self, read: Any, write: Any) -> ClientSession:
+        async def verdict(v: _Verdict) -> None:
+            self.verdicts.append((v.request_id, v.behavior))
+
+        async def tag(t: _Notice) -> None:
+            self.tags.append(t.content)
+
+        return ClientSession(read, write, client_info=Implementation(name="claude-code", version="2.1.300"),
+                             notification_bindings=[
+                                 NotificationBinding(method=permission.VERDICT, params_type=_Verdict, handler=verdict),
+                                 NotificationBinding(method=channel.METHOD, params_type=_Notice, handler=tag)])
+
+    async def __aexit__(self, *exc: object) -> None:
+        await super().__aexit__(*exc)
+        shutil.rmtree(self.work, ignore_errors=True)
+
+    async def confirm(self) -> Any:
+        """The channel check answered, as the model does on its tag."""
+        code = await _until(lambda: next((m.group(1) for t in self.tags
+                                          if (m := re.search(r'channel_ok\(code="(\w+)"\)', t))), None), 30)
+        return await self.call("channel_ok", code=code) if code else None
+
+    async def asks(self, rid: str, command: str, says: str) -> None:
+        """Claude Code opens the dialog for a `Bash` call: its arguments as JSON, the description among them."""
+        assert self.session is not None
+        await self.session.send_notification(_Notice(method=permission.REQUEST, params={  # type: ignore[arg-type]
+            "request_id": rid, "tool_name": "Bash", "description": says,
+            "input_preview": json.dumps({"command": command, "description": says}, ensure_ascii=False)}))
+
+    def got(self, rid: str) -> list[str]:
+        return [b for r, b in self.verdicts if r == rid]
+
+    def relayed(self, rid: str, step: str) -> list[str]:
+        """The reasons of the relay log's lines of this prompt and step (RT-6.13 step 6): what the host made
+        of an answer that sends nothing."""
+        lines = [json.loads(ln) for f in self.home.glob(".local/state/**/permission-*.log")
+                 for ln in f.read_text().splitlines()]
+        return [ln["reason"] for ln in lines if (ln["id"], ln["step"]) == (rid, step)]
+
+
+def _dms(user: str, since: float) -> list[dict]:
+    """The posts of `user`'s direct messages since then, as this person sees them."""
+    tok = person_token(user)
+    out: list[dict] = []
+    for ch in mm("GET", "/users/me/channels", token=tok):
+        if ch["type"] == "D" and ch["last_post_at"] >= since * 1000:
+            got = mm("GET", f"/channels/{ch['id']}/posts?since={int(since * 1000)}", token=tok)
+            out += [got["posts"][i] for i in got.get("order", [])]
+    return out
+
+
+async def prompt_messages(agent: str, rid: str) -> dict[str, list[dict]]:
+    """Every message the stream PROMPTS holds of the prompt's text for the console, by the last word of its
+    subject (the part), read as the stack's local operator (`stream_counts`)."""
+    import ssl
+
+    import nats
+
+    ctx = ssl.create_default_context(cafile=str(SECRETS / "ca.pem"))
+    nc = await nats.connect(NATS_URL, tls=ctx, tls_handshake_first=True,
+                            nkeys_seed=str(SECRETS / "ops-user.seed"), allow_reconnect=False)
+    out: dict[str, list[dict]] = {}
     try:
-        cid = await _until(lambda: (_owned(browser, home).get("chat_ids") or {}).get("mattermost"), 60)
-        if check(row, bool(cid), "the bridge makes its Mattermost channel"):
-            await _row22_agent(row, browser, home)
+        js = nc.jetstream()
+        state = (await js.stream_info("PROMPTS")).state
+        for seq in range(state.first_seq, state.last_seq + 1):
+            with contextlib.suppress(nats.js.errors.NotFoundError):  # one a newer message replaced
+                m = await js.get_msg("PROMPTS", seq)
+                if (m.subject or "").split(".")[-1].startswith(f"{agent}~{rid}~"):
+                    out.setdefault(str(m.subject).rsplit("~", 1)[1], []).append(json.loads(m.data or b"{}"))
+        return out
     finally:
-        got = homes_act(console_browser(SIGNER), {"act": "retire", "home": home})
-        check(row, got[0] == 200, f"dana retires ~{home}", got)
+        await nc.close()
+
+
+@dataclasses.dataclass
+class _Prompt:
+    """One prompt of row 23: what Claude Code asked, its DM and what the console shows of it."""
+    s: _Signed
+    a: _ClaudeCode
+    command: str
+    says: str
+    id: str = dataclasses.field(default_factory=lambda: "".join(secrets.choice("abcdefghijkmnopqrstuvwxyz") for _ in range(5)))
+    since: float = dataclasses.field(default_factory=time.time)
+    dm: dict = dataclasses.field(default_factory=dict)
+
+    @property
+    def call(self) -> str:
+        """The call as the host writes it for the console: the description is no part of it."""
+        return json.dumps({"command": self.command}, ensure_ascii=False, separators=(",", ":"))
+
+    def shown(self) -> dict:
+        _status, body = console_fetch(self.s.browser, "GET", "/v1/prompts")
+        rows = body.get("prompts", []) if isinstance(body, dict) else []
+        return next((r for r in rows if (r.get("agent"), r.get("id")) == (self.s.name, self.id)), {})
+
+    async def shown_as(self, timeout: float = 30, **want: Any) -> tuple[bool, dict]:
+        """The console's row once it has these fields, or as it is when the time ends."""
+        await _until(lambda: want.items() <= self.shown().items(), timeout)
+        row = self.shown()
+        return want.items() <= row.items(), row
+
+    async def opens(self, what: str) -> bool:
+        await self.a.asks(self.id, self.command, self.says)
+        self.dm = await _until(lambda: next((p for p in _dms(SIGNER, self.since) if not p.get("root_id")
+                                             and f"id `{self.id}`" in p["message"]), None), 45) or {}
+        return check(self.s.row, bool(self.dm), f"{what}: the DM to dana is in Mattermost",
+                     self.a.relayed(self.id, "not relayed") + self.a.relayed(self.id, "posting failed"))
+
+    def line(self, text: str) -> dict | None:
+        """A line under the DM with these words."""
+        return next((p for p in _dms(SIGNER, self.since) if p.get("root_id") == self.dm.get("id") and text in p["message"]),
+                    None)
+
+    def says_yes(self) -> None:
+        """dana types `yes <id>` in the direct channel."""
+        mm("POST", "/posts", {"channel_id": self.dm["channel_id"], "message": f"yes {self.id}"}, token=person_token(SIGNER))
+
+    def signed(self, key: _Passkey | None = None, call: str | None = None) -> str:
+        """A signed allow for this prompt, as the page makes one from what `GET /v1/prompts` shows."""
+        shown, key = self.shown(), key or self.s.key
+        salt = signedobj.unb64u(shown["salt"]) if shown.get("salt") else os.urandom(16)
+        digest = signedobj.prompt_digest(salt, call or shown.get("call") or self.call, shown.get("description") or self.says)
+        return signedobj.b64u(key.sign("assertion", {
+            "kind": "signed-verdict", "home": self.s.home, "agent": self.s.name, "request": self.id, "tool": "Bash",
+            "digest": digest, "class": "host", "behavior": "allow", "signer": self.s.anchor, "key": self.s.key.cred,
+            "iat": int(time.time())}))
+
+    def answers(self, behavior: str, **more: str) -> tuple[int, Any]:
+        return console_fetch(self.s.browser, "POST", "/v1/prompts/answer",
+                             {"agent": self.s.name, "request": self.id, "behavior": behavior, **more})
+
+    def denies(self) -> tuple[int, Any]:
+        """A deny as the page sends it: no signature, but the name of the prompt it shows."""
+        salt = signedobj.unb64u(self.shown().get("salt") or signedobj.b64u(bytes(16)))
+        return self.answers("deny", prompt_ref=signedobj.prompt_ref(salt))
+
+    async def untouched(self, what: str) -> None:
+        """No verdict reached Claude Code, and the prompt is open and signable as before."""
+        await asyncio.sleep(3)
+        row = self.shown()
+        check(self.s.row, not self.a.got(self.id) and (row.get("state"), row.get("allow"), row.get("answerable")) ==
+              ("open", "signed", True), f"{what}: no verdict reaches Claude Code, the prompt stays open",
+              (self.a.verdicts, row))
+
+    async def closed(self, what: str, behavior: str, outcome: str) -> None:
+        """Claude Code got exactly this one verdict, and the prompt is closed with its text gone."""
+        await _until(lambda: self.a.got(self.id), 15)
+        await asyncio.sleep(3)  # a second one would be here
+        check(self.s.row, self.a.got(self.id) == [behavior], f"{what}: Claude Code gets {behavior!r}, exactly once",
+              self.a.verdicts)
+        there, row = await self.shown_as(state="closed", outcome=outcome, call=None, description=None, salt=None)
+        check(self.s.row, there, f"{what}: the console shows it closed, {outcome}, without call and description", row)
+        kept = await prompt_messages(self.s.name, self.id)
+        flat = [m for part in kept.values() for m in part]
+        check(self.s.row, bool(flat) and all(m.get("kind") == "closed" and m.get("outcome") == outcome
+                                             and not {"data", "salt"} & set(m) for m in flat),
+              f"{what}: every message of its text on the stream is overwritten", kept)
+
+
+async def _unsigned_yes(p: _Prompt, what: str) -> None:
+    """dana's `yes <id>` and her 👍 in the DM: the host hears both, says so once and does nothing."""
+    p.says_yes()
+    told = await _until(lambda: p.line("A yes here does not count"), 45)
+    check(p.s.row, bool(told) and "in the console by the link above" in (told or {}).get("message", ""),
+          f"{what}: the line under the DM says that a yes there does not count, and names the console", told)
+    _react(SIGNER, p.dm["id"], "+1")
+    heard = await _until(lambda: len(p.a.relayed(p.id, "verdict refused")) >= 2, 45)
+    check(p.s.row, bool(heard), f"{what}: the host refused the yes and the 👍", p.a.relayed(p.id, "verdict refused"))
+    await p.untouched(f"{what}: `yes {p.id}` and a 👍 in the DM")
+
+
+async def _row23_shown(p: _Prompt, what: str, parts: int) -> bool:
+    """The DM points to the console, and the console has the two texts as Claude Code gave them."""
+    text = p.dm["message"]
+    m = re.search(r"To allow it, sign in the console: (\S+), or answer at the terminal\. To deny it: `no (\w{5})`", text)
+    link = urllib.parse.urlsplit(m.group(1)) if m else urllib.parse.urlsplit("")
+    check(p.s.row, bool(m) and m is not None and m.group(2) == p.id and f"{link.scheme}://{link.netloc}" == CONSOLE
+          and urllib.parse.parse_qs(link.query) == {"view": ["asks"], "agent": [p.s.name], "prompt": [p.id]},
+          f"{what}: the DM ends with the bridge's line and the console's link to this prompt", text[-300:])
+    check(p.s.row, f"yes {p.id}" not in text and "👍" not in text, f"{what}: the DM does not invite a yes", text[-300:])
+    there, row = await p.shown_as(state="open", tool="Bash", call=p.call, description=p.says, allow="signed",
+                                  answerable=True, home=p.s.home)
+    check(p.s.row, there, f"{what}: GET /v1/prompts shows call and description byte for byte, allow signed", row)
+    kept = await prompt_messages(p.s.name, p.id)
+    check(p.s.row, sorted(kept) == [str(n + 1) for n in range(parts)], f"{what}: its text is {parts} message(s) on the stream",
+          sorted(kept))
+    return there
+
+
+async def _row23_allow(s: _Signed, a: _ClaudeCode) -> None:
+    what = "a Bash call"
+    p = _Prompt(s, a, 'git commit -m "Grüße @dana, see [this](https://example.org/a_b)" && echo "1 < 2"  # ✓',
+                "Commit the greeting – for @dana & co.")
+    if not await p.opens(what) or not await _row23_shown(p, what, 1):
+        return
+    await _unsigned_yes(p, what)
+    got = p.answers("allow")
+    check(s.row, got == (409, {"state": "proof"}), "an allow without a proof is refused by the console's server", got)
+    await p.untouched("an allow without a proof")
+    for how, proof in (("signed by another key", p.signed(_Passkey())), ("signed for another call", p.signed(call=p.call + " "))):
+        before = len(a.relayed(p.id, "verdict refused"))
+        got = p.answers("allow", proof=proof)
+        check(s.row, got == (200, {"state": "refused"}), f"an allow {how}: the console says that the host refused it", got)
+        why = a.relayed(p.id, "verdict refused")[before:]
+        check(s.row, len(why) == 1 and why[0].startswith("the signature: "), f"an allow {how}: the host names the signature", why)
+        there, row = await p.shown_as(last="refused")
+        check(s.row, there, f"an allow {how}: the console's row says that the last answer was refused", row)
+        await p.untouched(f"an allow {how}")
+    got = p.answers("allow", proof=p.signed())
+    check(s.row, got == (200, {"state": "confirmed", "outcome": "allowed"}), "dana's signed allow is confirmed", got)
+    await p.closed("the signed allow", "allow", "allowed")
+    check(s.row, bool(await _until(lambda: p.line("allowed by dana"), 30)), "the signed allow: the line under the DM says so")
+    got = p.answers("allow", proof=p.signed())
+    check(s.row, got == (404, {"state": "unknown"}), "a second signed allow finds no open prompt", got)
+
+
+async def _row23_deny(s: _Signed, a: _ClaudeCode) -> None:
+    what = "a long Bash call"
+    p = _Prompt(s, a, "printf '%s' '" + "Zeile für Zeile, " * 160 + "'", "Print a long text")
+    if not await p.opens(what) or not await _row23_shown(p, what, 2):
+        return
+    got = p.denies()
+    check(s.row, got == (200, {"state": "confirmed", "outcome": "denied"}), "dana's deny needs no signature", got)
+    await p.closed("the deny", "deny", "denied")
+
+
+async def _row23_terminal(s: _Signed, a: _ClaudeCode) -> None:
+    """A call that names a credential file: no text, no button; a no in the DM still counts."""
+    what = "a call that names .env"
+    p = _Prompt(s, a, "cat .env", "Show the settings")
+    if not await p.opens(what):
+        return
+    text = p.dm["message"]
+    check(s.row, "To allow it, answer at the terminal; a yes here does not count." in text and CONSOLE not in text,
+          f"{what}: the DM names the terminal alone, without a link", text[-300:])
+    there, row = await p.shown_as(state="open", allow="terminal", call=None, description=None, answerable=False)
+    check(s.row, there, f"{what}: the console has neither call nor description, allow terminal", row)
+    kept = await prompt_messages(s.name, p.id)
+    check(s.row, [(m.get("size"), m.get("data")) for part in kept.values() for m in part] == [(0, "")],
+          f"{what}: no byte of it is on the stream", kept)
+    got = p.answers("allow", proof=p.signed())
+    check(s.row, got == (409, {"state": "not_offered"}), f"{what}: a signed allow is refused", got)
+    await asyncio.sleep(3)
+    check(s.row, not a.got(p.id) and p.shown().get("state") == "open", f"{what}: no verdict, the prompt stays open", a.verdicts)
+    mm("POST", "/posts", {"channel_id": p.dm["channel_id"], "message": f"no {p.id}"}, token=person_token(SIGNER))
+    await _until(lambda: a.got(p.id), 45)
+    await p.closed(f"{what}, `no {p.id}` in the DM", "deny", "denied")
+
+
+async def _row23_levels(s: _Signed, a: _ClaudeCode) -> None:
+    """"Signed approvals" waives signatures of asks, never one of a permission prompt: at the level of row 22
+    and at the lowest."""
+    for level in ("host", "none"):
+        if not await s.set_level(level):
+            continue
+        p = _Prompt(s, a, f"echo {level}", "Say the level")
+        if not await p.opens(f"a prompt at the level {level!r}"):
+            continue
+        there, row = await p.shown_as(state="open", allow="signed", answerable=True)
+        check(s.row, there, f"a prompt at the level {level!r}: the console still offers the signature", row)
+        await _unsigned_yes(p, f"a prompt at the level {level!r}")
+        p.denies()
+        await p.closed(f"a prompt at the level {level!r}, denied", "deny", "denied")
+
+
+async def _row23_agent(row: str, browser: Any, home: str) -> None:
+    a = await _heard(row, "smoke-prompt", _ClaudeCode, approver=SIGNER, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=SIGNER)
+    if not isinstance(a, _ClaudeCode):
+        return
+    s = _Signed(row, home, a, str((await a.call("get_me")).get("username")))
+    try:
+        caps = a.started.capabilities.experimental or {}
+        check(row, {channel.CAPABILITY, permission.CAPABILITY} <= set(caps), "the server declares the channel and its prompts", caps)
+        confirmed = await a.confirm()
+        check(row, isinstance(confirmed, (dict, str)) and "_error" not in confirmed, "the channel check is answered", confirmed)
+        if await s.register():
+            await _row23_allow(s, a)
+            await _row23_deny(s, a)
+            await _row23_terminal(s, a)
+            await _row23_levels(s, a)
+    finally:
+        await s.drop_key()
+        await a.__aexit__()
+
+
+async def row23() -> None:
+    """A permission prompt answered in the console (#1380, RT-6.13 steps 10 and 11, RT-6.43 step 15): real host,
+    bridge, console server and Mattermost. Claude Code is played by an MCP client, dana's passkey is a software
+    one, and what the page would sign is made here from what `GET /v1/prompts` says."""
+    say("\n== 23. a tool permission prompt is allowed in the console by a signature and by nothing else (#1380)")
+    await _in_danas_home("23", "prompt", _row23_agent)
 
 
 ROWS: dict[str, Callable[[], Awaitable[None]]] = {
     "1": row1, "2": row2, "3": row3, "4": row4, "5": row5, "6": row6, "7": row7, "8": row8, "9": row9,
     "10": row10, "11": row11, "12": row12, "13": row13, "14": row14, "15": row15, "16": row16, "17": row17,
-    "18": row18, "19": row19, "20": row20, "21": row21, "22": row22}
+    "18": row18, "19": row19, "20": row20, "21": row21, "22": row22, "23": row23}
 
 
 # The bridge waits up to 35 s after each start for the consumers of its earlier start to go
