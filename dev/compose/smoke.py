@@ -3750,10 +3750,13 @@ async def _row24_store_lost(s: _Foreign) -> None:
     if not _row24_damage(s):
         return
     await s.unread(before, f"{what}: the one held before")
+    if s.done:  # the answers were kept there too: one released before is hidden again, never the other way round
+        await s.unread(s.done[-1], f"{what}: one released before")
+    s.done.clear()
     said = await s.info_until("foreign_requests", lambda f: "warning" in f)
     check(s.row, 'earlier "No" answers are forgotten' in str(said.get("warning")), f"{what}: bus_info says what is lost", said)
     for who, answer in ((REFUSED, NO), (STRANGER, ONCE)):
-        r = await s.person_writes(who, to=s.name)
+        r = await (s.person_writes(who, to=s.name) if answer == NO else s.agent_writes())
         await s.held(r, f"{what}: a request of {who}")
         ask, _copy = await s.asked(r, f"{what}: a request of {who}")
         if ask:
