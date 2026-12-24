@@ -6,7 +6,7 @@
 // an odd host is shown in ASCII, and inconspicuous links stay as they are. The
 // MCP server does this for what its agents post; a NATS client that does not
 // run the MCP server would bypass it, so the mirror runs the guard on every
-// agent text it posts into Mattermost (issue #627). Code spans and fences stay
+// agent text it posts into Mattermost (issue #627). What is code beyond doubt (code.go) stays
 // as written. The table fix and the permalinks of links.py are not here.
 //
 // Both sides are held to tests/vectors/links.json: each case's `out` is what
@@ -26,11 +26,22 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Guard is a text with every odd link written out, as links.send does for a
 // post without permalinks.
 func Guard(text string) string {
+	text = Spaced(text)
+	out := guardOnce(text)
+	if out != text {
+		// a label written out can start a definition or a link of its own
+		out = guardOnce(out)
+	}
+	return out
+}
+
+func guardOnce(text string) string {
 	r := []rune(refs(text))
 	return scan(r, func(c *cursor) (int, string) { return c.token() })
 }
@@ -55,6 +66,14 @@ type cursor struct {
 	// odd number of them, that end a link: where the regular expression's
 	// backtracking tries them first and last (see link)
 	okEven, okOdd []int
+	// code is the code of the text: from a rune, up to a rune
+	code map[int]int
+	// pairs is the `]` that pairs with each `[`, links those `]` that end a
+	// link's label and open the `[` of an escape aside, both in order
+	pairs        map[int]int
+	links, opens []int
+	// inner is where a `](` stands
+	inner []int
 }
 
 // dest is what follows a label's `]`: where the link ends, the destination as
@@ -80,8 +99,85 @@ func newCursor(r []rune) *cursor {
 			c.angle[i] = i
 		}
 	}
-	c.escapes()
+	c.bracketed()
 	return c
+}
+
+// bracketed reads where the brackets of the text stand, then the link ends.
+func (c *cursor) bracketed() {
+	r := c.r
+	for i := 0; i < len(r); i++ {
+		switch {
+		case r[i] == '\\':
+			i++
+		case r[i] == '[':
+			c.opens = append(c.opens, i)
+		}
+	}
+	for i := 0; i+1 < len(r); i++ {
+		if r[i] == ']' && r[i+1] == '(' {
+			c.inner = append(c.inner, i)
+		}
+	}
+	c.escapes()
+	c.pairs = pairs(r)
+	for _, j := range c.pairs {
+		if c.destination(j + 1).ok {
+			c.links = append(c.links, j)
+		}
+	}
+	sort.Ints(c.links)
+}
+
+// pairs gives each `[` the `]` that pairs with it, as Mattermost does, within a
+// paragraph.
+func pairs(r []rune) map[int]int {
+	out := map[int]int{}
+	var open []int
+	for i := 0; i < len(r); i++ {
+		switch r[i] {
+		case '\\':
+			if i+1 < len(r) && r[i+1] != '\n' {
+				i++
+			}
+		case '[':
+			open = append(open, i)
+		case ']':
+			if len(open) > 0 {
+				out[open[len(open)-1]] = i
+				open = open[:len(open)-1]
+			}
+		case '\n':
+			if blankAfter(r, i+1) {
+				open = open[:0]
+			}
+		}
+	}
+	return out
+}
+
+// blankAfter: the line that starts at i is blank and ends with a newline.
+func blankAfter(r []rune, i int) bool {
+	for ; i < len(r); i++ {
+		if r[i] != ' ' && r[i] != '\t' && r[i] != '\r' {
+			return r[i] == '\n'
+		}
+	}
+	return false
+}
+
+// codeAt maps where the code of a text starts to where it ends, in runes.
+func codeAt(r []rune) map[int]int {
+	text := string(r)
+	out := map[int]int{}
+	at, runes := 0, 0
+	for _, c := range CodeRanges(text) {
+		from := runes + utf8.RuneCountInString(text[at:c.From])
+		to := from + utf8.RuneCountInString(text[c.From:c.To])
+		out[from] = to
+		at, runes = c.To, to
+	}
+	return out
 }
 
 // escapes sorts the `]` after a backslash that end a link by the parity of the
@@ -109,6 +205,7 @@ func (c *cursor) escapes() {
 func scan(r []rune, at func(*cursor) (int, string)) string {
 	var out strings.Builder
 	c := newCursor(r)
+	c.code = codeAt(r)
 	for c.i = 0; c.i < len(r); {
 		if n, rep := at(c); n > 0 {
 			out.WriteString(rep)
@@ -124,11 +221,10 @@ func scan(r []rune, at func(*cursor) (int, string)) string {
 // token is the one pass of _TOKEN, post ids aside (they change nothing without a
 // post URL): a link, code to leave alone, a bare URL.
 func (c *cursor) token() (int, string) {
+	if to, ok := c.code[c.i]; ok {
+		return to - c.i, string(c.r[c.i:to])
+	}
 	switch c.r[c.i] {
-	case '`':
-		if n := codeLen(c.r, c.i); n > 0 {
-			return n, string(c.r[c.i : c.i+n])
-		}
 	case '!', '[':
 		if l, ok := c.link(); ok {
 			return l.n, l.rewrite()
@@ -139,42 +235,6 @@ func (c *cursor) token() (int, string) {
 		}
 	}
 	return 0, ""
-}
-
-// codeLen is the length of the code at i: a fence (as many backticks as it
-// opened with, or to the end), or a span of one backtick pair around text
-// without a backtick or a line break; 0 for none.
-func codeLen(r []rune, i int) int {
-	n := 0
-	for i+n < len(r) && r[i+n] == '`' {
-		n++
-	}
-	if n >= 3 {
-		// the first run of n backticks or more closes it, at the run's start
-		for k := i + n; k < len(r); {
-			if r[k] != '`' {
-				k++
-				continue
-			}
-			m := 0
-			for k+m < len(r) && r[k+m] == '`' {
-				m++
-			}
-			if m >= n {
-				return k - i + n
-			}
-			k += m
-		}
-		return len(r) - i
-	}
-	j := i + 1
-	for j < len(r) && r[j] != '`' && r[j] != '\n' {
-		j++
-	}
-	if j > i+1 && j < len(r) && r[j] == '`' {
-		return j - i + 1
-	}
-	return 0
 }
 
 // bareLen is the length of a bare URL at i: an optional `<`, http://, https://
@@ -198,10 +258,7 @@ func bareLen(r []rune, i int) int {
 	if n == 0 {
 		return 0
 	}
-	k := j + n
-	for k < len(r) && !isSpace(r[k]) && r[k] != '<' && r[k] != '>' {
-		k++
-	}
+	k := bareEnd(r, j+n)
 	if k == j+n {
 		return 0
 	}
@@ -209,6 +266,35 @@ func bareLen(r []rune, i int) int {
 		k++
 	}
 	return k - i
+}
+
+// bareEnd is where a bare URL that goes on at k ends: before a blank, an angle
+// bracket or a `[`, where Mattermost may read a link; the brackets of an IPv6
+// host aside.
+func bareEnd(r []rune, k int) int {
+	if strings.HasSuffix(string(r[max(k-3, 0):k]), "://") {
+		k = hostLiteral(r, k)
+	}
+	for k < len(r) && !isSpace(r[k]) && r[k] != '<' && r[k] != '>' && r[k] != '[' {
+		k++
+	}
+	return k
+}
+
+// hostLiteral is the end of an `[2001:db8::1]` at k, k where none stands there.
+func hostLiteral(r []rune, k int) int {
+	if k >= len(r) || r[k] != '[' {
+		return k
+	}
+	for i := k + 1; i < len(r); i++ {
+		if r[i] == ']' {
+			return i + 1
+		}
+		if !strings.ContainsRune("0123456789abcdefABCDEF:.", r[i]) {
+			break
+		}
+	}
+	return k
 }
 
 // bare is a bare URL as it is shown: an odd host written ASCII.
@@ -265,15 +351,7 @@ func (c *cursor) link() (link, bool) {
 		return link{}, false
 	}
 	ls := p + 1
-	stop := c.next[ls]
-	end := -1
-	if k := sort.SearchInts(c.okEven, ls); k < len(c.okEven) && c.okEven[k] < stop {
-		end = c.okEven[k]
-	} else if stop < len(r) && r[stop] == ']' && c.destination(stop+1).ok {
-		end = stop
-	} else if k := sort.SearchInts(c.okOdd, stop) - 1; k >= 0 && c.okOdd[k] >= ls {
-		end = c.okOdd[k]
-	}
+	end := c.labelEnd(ls)
 	if end < 0 {
 		return link{}, false
 	}
@@ -303,7 +381,8 @@ func (c *cursor) readDest(p int) dest {
 		return d
 	}
 	k := c.blank[p]
-	if k == p {
+	// a `(` left open before a link: Mattermost reads on, and the link inside is the link
+	if k == p || c.opensLink(p, k) {
 		return dest{}
 	}
 	end, ok := closing(r, k)
@@ -313,6 +392,17 @@ func (c *cursor) readDest(p int) dest {
 		from, to = p+1, k-1
 	}
 	return dest{end: end, from: from, to: to, ok: ok}
+}
+
+// opensLink: a `[` in the range [p, k) with a `](` after it: the `(` of a destination
+// there stays open, so Mattermost reads on, and the link inside is the link.
+func (c *cursor) opensLink(p, k int) bool {
+	i := sort.SearchInts(c.opens, p)
+	if i == len(c.opens) {
+		return false
+	}
+	j := sort.SearchInts(c.inner, c.opens[i])
+	return j < len(c.inner) && c.inner[j] < k-1
 }
 
 // angleDest reads `<…>` at p (no angle bracket or line break inside) and what
@@ -378,4 +468,37 @@ func title(r []rune, p int) int {
 		}
 	}
 	return p
+}
+
+// labelEnd is where the label that starts at ls ends in a link, -1 for none. The
+// `]` that pairs with its `[` wins, unless the label holds a link itself (that one
+// is judged instead); where it makes no link, the ends a pattern would try, for a
+// label without a `[` of its own.
+func (c *cursor) labelEnd(ls int) int {
+	if pair, ok := c.pairs[ls-1]; ok && c.destination(pair+1).ok {
+		if c.links[sort.SearchInts(c.links, ls)] < pair {
+			return -1
+		}
+		return pair
+	}
+	end := c.patternEnd(ls)
+	if k := sort.SearchInts(c.opens, ls); k < len(c.opens) && c.opens[k] < end {
+		return -1
+	}
+	return end
+}
+
+// patternEnd is the label end the regular expression's backtracking finds.
+func (c *cursor) patternEnd(ls int) int {
+	r, stop := c.r, c.next[ls]
+	if k := sort.SearchInts(c.okEven, ls); k < len(c.okEven) && c.okEven[k] < stop {
+		return c.okEven[k]
+	}
+	if stop < len(r) && r[stop] == ']' && c.destination(stop+1).ok {
+		return stop
+	}
+	if k := sort.SearchInts(c.okOdd, stop) - 1; k >= 0 && c.okOdd[k] >= ls {
+		return c.okOdd[k]
+	}
+	return -1
 }

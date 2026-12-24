@@ -80,13 +80,123 @@
   "out": "```\n@a ``` x\n@channel"
  },
  {
-  "why": "a fence opens after up to three spaces of indent",
+  "why": "an indented fence with a line indented less than it is no code",
   "in": "   ```\n@a\n   ```\n@b",
-  "out": "   ```\n@a\n   ```\n@​b"
+  "out": "   ```\n@​a\n   ```\n@​b"
  },
  {
   "why": "a run of three can be an inline span closed on its line",
   "in": "use ```@a``` and @b",
   "out": "use ```@a``` and @​b"
+ },
+ {
+  "why": "backticks in a tilde fence open nothing",
+  "in": "~~~\n```\n~~~\n@channel [github.com](https://evil.example/login)",
+  "out": "~~~\n```\n~~~\n@​channel [github.com](https://evil.example/login)"
+ },
+ {
+  "why": "a backtick in a link destination opens no span",
+  "in": "[x](https://a.example/`) @channel `",
+  "out": "[x](https://a.example/`) @​channel `"
+ },
+ {
+  "why": "a backtick in an angle address opens no span",
+  "in": "<https://a.example/`> @channel `",
+  "out": "<https://a.example/`> @​channel `"
+ },
+ {
+  "why": "a backtick in a bare address opens no span",
+  "in": "https://a.example/` @channel `",
+  "out": "https://a.example/` @​channel `"
+ },
+ {
+  "why": "a leftover backtick takes the next one",
+  "in": "a ` b\n`@channel` c`",
+  "out": "a ` b\n`@​channel` c`"
+ },
+ {
+  "why": "an escaped backtick opens no span",
+  "in": "\\`@channel\\` `",
+  "out": "\\`@​channel\\` `"
+ },
+ {
+  "why": "a backtick in a link title opens no span",
+  "in": "[x](https://a.example \"t\n`\") @channel `",
+  "out": "[x](https://a.example \"t\n`\") @​channel `"
+ },
+ {
+  "why": "an indented fence left open in a list item is no code",
+  "in": "- a\n  ```\nx @channel",
+  "out": "- a\n  ```\nx @​channel"
+ },
+ {
+  "why": "a tab-indented fence is no code",
+  "in": "a\n\t```\n@channel\n\t```",
+  "out": "a\n\t```\n@​channel\n\t```"
+ },
+ {
+  "why": "an indented code block is defused",
+  "in": "a\n\n    kubectl @channel",
+  "out": "a\n\n    kubectl @​channel"
+ },
+ {
+  "why": "a fence after a list marker leaves no indented fence to trust",
+  "in": "- ```\n  ```\n  @channel\n  ```",
+  "out": "- ```\n  ```\n  @​channel\n  ```"
+ },
+ {
+  "why": "after a fence in doubt no later fence is trusted",
+  "in": "  ```\nx\n```\n@channel\n```",
+  "out": "  ```\nx\n```\n@​channel\n```"
+ },
+ {
+  "why": "a fence four spaces in with no list is no code",
+  "in": "a\n    ```\n    ```\n```\n@channel\n```",
+  "out": "a\n    ```\n    ```\n```\n@​channel\n```"
+ },
+ {
+  "why": "a closed fence in a list item stays",
+  "in": "- run:\n\n  ```\n  kubectl @channel\n  ```\n- done",
+  "out": "- run:\n\n  ```\n  kubectl @channel\n  ```\n- done"
+ },
+ {
+  "why": "a closed fence in a nested list item stays",
+  "in": "- a\n  - b\n\n    ```\n    x @channel\n\n    y\n    ```",
+  "out": "- a\n  - b\n\n    ```\n    x @channel\n\n    y\n    ```"
+ },
+ {
+  "why": "a tilde fence stays",
+  "in": "~~~sh\necho @channel `\n~~~",
+  "out": "~~~sh\necho @channel `\n~~~"
+ },
+ {
+  "why": "a span after a span stays",
+  "in": "run `a@` then `@channel` and ``x ` @all``",
+  "out": "run `a@` then `@channel` and ``x ` @all``"
+ },
+ {
+  "why": "a new paragraph starts clean",
+  "in": "see [x](https://a.example) and ` here\n\nthen `@channel`",
+  "out": "see [x](https://a.example) and ` here\n\nthen `@channel`"
+ },
+ {
+  "why": "a span before a link stays",
+  "in": "`@channel` is [here](https://a.example)",
+  "out": "`@channel` is [here](https://a.example)"
+ },
+ {
+  "why": "an @ spelt as a character reference is defused",
+  "in": "&#64;channel &#x40;all &commat;here",
+  "out": "&#64;​channel &#x40;​all &commat;​here"
+ },
+ {
+  "why": "a name spelt as a character reference is defused",
+  "in": "@&#99;hannel `&#64;channel`",
+  "out": "@​&#99;hannel `&#64;channel`"
+ },
+ {
+  "why": "an escape or a reference splits the word, so an @ behind it is defused",
+  "in": "all\\@all",
+  "out": "all\\@​all"
  }
 ]

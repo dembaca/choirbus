@@ -547,26 +547,29 @@ func unmark(text string) string { return strings.ReplaceAll(text, SenderMark, "â
 // as one gets a zero-width space after it, which is an @ that no letter or digit stands before
 // and a letter or digit follows. Code is left as written (#827): a fenced block and a code span
 // keep every @, Mattermost takes no mention from them, so a command copied from a post (a
-// jsonpath `[?(@.name=="x")]`, `user@host`, `@choirbus/pi`) stays what it was.
+// jsonpath `[?(@.name=="x")]`, `user@host`, `@choirbus/pi`) stays what it was. Code is only what is
+// code beyond doubt (linkguard.CodeRanges, #1562): in doubt an @ is defused.
 func DefuseMentions(text string) string { return defuse(text, -1) }
 
 // defuse is DefuseMentions, but the @ at byte keep (an ask's own mention, ask.go) stays; with
-// keep < 0 none does.
+// keep < 0 none does. An @ spelt as a character reference (`&#64;channel`) is one too (#1562).
 func defuse(text string, keep int) string {
-	if !strings.Contains(text, "@") {
+	text = linkguard.Spaced(text) // byte for byte as long, so keep stays
+	if !strings.ContainsAny(text, "@&") {
 		return text
 	}
+	code := linkguard.CodeRanges(text)
 	var b strings.Builder
 	b.Grow(len(text) + 8)
 	for i := 0; i < len(text); {
-		if n := codeEnd(text, i); n > i {
-			b.WriteString(text[i:n])
-			i = n
+		if len(code) > 0 && i >= code[0].From {
+			b.WriteString(text[i:code[0].To])
+			i, code = code[0].To, code[1:]
 			continue
 		}
-		r, size := utf8.DecodeRuneInString(text[i:])
+		size, isAt := atSign(text[i:])
 		b.WriteString(text[i : i+size])
-		if r == '@' && i != keep && readAsMention(text, i) {
+		if isAt && i != keep && readAsMention(text, i, size) {
 			b.WriteRune('\u200b')
 		}
 		i += size
@@ -574,99 +577,35 @@ func defuse(text string, keep int) string {
 	return b.String()
 }
 
-// readAsMention: the @ at i starts something Mattermost reads as a mention: no letter or digit
-// stands before it (so not `a@b.example`), an ASCII letter or digit follows (a name's start).
-func readAsMention(text string, i int) bool {
+// atSign is the length of what a text starts with and whether that is an @, written as itself
+// or as a character reference.
+func atSign(text string) (int, bool) {
+	if n, read := linkguard.Reference(text); n > 0 {
+		return n, read == "@"
+	}
+	_, size := utf8.DecodeRuneInString(text)
+	return size, text[0] == '@'
+}
+
+// readAsMention: the @ of size bytes at i starts something Mattermost reads as a mention: no
+// letter or digit stands before it (so not `a@b.example`), an ASCII letter or digit follows
+// (a name's start), as itself or as a character reference.
+func readAsMention(text string, i, size int) bool {
 	if i > 0 {
 		prev, _ := utf8.DecodeLastRuneInString(text[:i])
 		if unicode.IsLetter(prev) || unicode.IsDigit(prev) {
 			return false
 		}
 	}
-	if i+1 >= len(text) {
+	rest := text[i+size:]
+	if n, read := linkguard.Reference(rest); n > 0 {
+		rest = read
+	}
+	if rest == "" {
 		return false
 	}
-	c := text[i+1]
+	c := rest[0]
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-// codeEnd: where the code that starts at byte i ends (exclusive), or i when none starts there.
-// As CommonMark and Mattermost read it, a fenced block opens only on a line of its own (at most
-// three spaces of indent, a run of three or more backticks, no backtick after it on that line)
-// and ends with a line of at least as many backticks; unclosed, it runs to the text's end. Any
-// other run of backticks, three or more too, opens a code span only when the same run closes it
-// on the same line; else it is plain text. A run that hid the rest of a text from the guard
-// would let a mention through: `x ``` @channel` is no code, and notifies the channel.
-func codeEnd(text string, i int) int {
-	if text[i] != '`' {
-		return i
-	}
-	n := 1
-	for i+n < len(text) && text[i+n] == '`' {
-		n++
-	}
-	if i > 0 && text[i-1] == '`' {
-		return i // inside a run that was read from its start
-	}
-	run := text[i : i+n]
-	if n >= 3 && lineStart(text, i) && !strings.Contains(restOfLine(text[i+n:]), "`") {
-		return fenceEnd(text, i+n, n)
-	}
-	line := restOfLine(text[i+n:])
-	for from := 0; ; {
-		j := strings.Index(line[from:], run)
-		if j < 0 {
-			return i
-		}
-		j += from
-		if j > 0 && line[j-1] != '`' && (j+n >= len(line) || line[j+n] != '`') {
-			return i + n + j + n
-		}
-		from = j + n
-	}
-}
-
-// restOfLine: text up to the next newline.
-func restOfLine(text string) string {
-	if nl := strings.IndexByte(text, '\n'); nl >= 0 {
-		return text[:nl]
-	}
-	return text
-}
-
-// lineStart: byte i is the first non-blank of its line, after at most three spaces.
-func lineStart(text string, i int) bool {
-	for back := 0; back <= 3; back++ {
-		if i-back == 0 || text[i-back-1] == '\n' {
-			return true
-		}
-		if text[i-back-1] != ' ' {
-			return false
-		}
-	}
-	return false
-}
-
-// fenceEnd: the end of a fenced block whose opening run of n backticks ends at byte from: after
-// the first later line of at least n backticks and nothing but blanks, else the text's end.
-func fenceEnd(text string, from, n int) int {
-	pos := from
-	for {
-		nl := strings.IndexByte(text[pos:], '\n')
-		if nl < 0 {
-			return len(text)
-		}
-		pos += nl + 1
-		line := restOfLine(text[pos:])
-		trimmed := strings.TrimLeft(line, " ")
-		if len(line)-len(trimmed) > 3 {
-			continue
-		}
-		ticks := len(trimmed) - len(strings.TrimLeft(trimmed, "`"))
-		if ticks >= n && strings.Trim(trimmed[ticks:], " \t") == "" {
-			return pos + len(line)
-		}
-	}
 }
 
 // Cut shortens text to MaxPost runes, with a mark when it did.

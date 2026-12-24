@@ -32,10 +32,12 @@ looks up, so `send` itself makes no request.
 from __future__ import annotations
 
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 from urllib.parse import quote, urlsplit
+
+from .mdcode import code_ranges, seen, spaced
 
 # Most characters a text may gain from writing out reference-link usages: a long
 # definition used thousands of times would otherwise grow the output
@@ -46,20 +48,22 @@ REF_GROWTH_MAX = 16384
 # Words a post id after them folds into its link's label (RT-6.15 step 2).
 FOLD = ("ask", "thread", "post", "reply", "result")
 _POST_ID = r"(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{26}"
-# One pass, the leftmost match wins: a link (before the inline code its label
-# may hold), an id, or an id alone in a code span (`tid`), each with the word
-# before it (`pre`) to fold; other code is left alone (a fence ends only at a
-# fence as long); then bare URLs. `tid` and code both start at a backtick, so
-# `tid` comes first; an id in double backticks is code.
+# One pass, the leftmost match wins: code, left alone (`mdcode.code_ranges`:
+# only what is code beyond doubt, #1562), a link, an id, or an id alone in a
+# code span (`tid`), each with the word before it (`pre`) to fold; then bare
+# URLs. What only looks like code (`_CODE`) keeps its ids, but its links and
+# odd URLs are judged like any other. A fence (`_FENCE_BODY`) is read in runs:
+# the first run of backticks as long as the opening one closes it.
 #
-# The regular expression finds all of it but the link: the backtracking of a
-# regular expression reads from every `[` to the end of a text of `[a](`
-# repeated, so `_Links` finds the links in one linear pass (#627) and `_each`
-# merges both, leftmost first.
-# A fence (`_FENCE_BODY`) is read in runs for the same reason: the first run of
-# backticks as long as the opening one closes it.
+# The regular expression finds the ids and bare URLs: its backtracking would
+# read from every `[` to the end of a text of `[a](` repeated, so `_Links`
+# finds the links in one linear pass (#627) and `_each` merges them with the
+# code, leftmost first.
 _FENCE_BODY = r"(?:[^`]++|(?!(?P=fence))`+)*+"
 _CODE = rf"(?P<code>(?P<fence>`{{3,}}){_FENCE_BODY}(?:(?P=fence)|\Z)|`[^`\n]+`)"
+# A bare URL ends before a `[`: Mattermost may read a link there.
+_BARE = r"(?P<bare><?(?<![\w.])(?:https?://(?:\[[0-9A-Fa-f:.]*\])?|www\.)[^\s<>\[]*>?)"
+_URL = re.compile(_BARE)
 _PRE = rf"(?P<pre>\b(?P<word>(?i:{'|'.join(FOLD)}))[ \t]+)"
 _NO_LINK = r"(?P<link>(?!)(?P<label>)(?P<url>)(?P<title>))"
 _REST = re.compile(
@@ -68,7 +72,7 @@ _REST = re.compile(
     rf"|(?P<id>(?<![@<#/\w-]){_POST_ID}(?![\w-]))"
     rf"|(?<!`)`(?P<tid>{_POST_ID})`(?!`))"
     rf"|{_CODE}"
-    r"|(?P<bare><?(?<![\w.])(?:https?://|www\.)[^\s<>]+>?)",
+    rf"|{_BARE}",
     re.S,
 )
 _BEFORE_LINK = re.compile(_PRE)
@@ -89,16 +93,20 @@ _NAME = re.compile(r"[\w-]+(?:\.[\w-]+)*\.[^\W\d_][\w-]*|\d{1,3}(?:\.\d{1,3}){3}
 _SAFE = "/?#[]@!$&'()*+,;=:%~"
 # What a label may wear around the host without hiding it: code and emphasis
 # (`code`, *a*, **a**, _a_, ~~a~~) and blanks (RT-6.15 step 4).
-_MARKUP = "`*_~ \t"
-_LABEL = r"(?:\\.|[^\[\]\\\n])*"
+_MARKUP = "_[] \t\r\n"
+_EMPHASIS = re.compile(r"[`*~]")
 # Reference links: a usage `[text][ref]`, `[text][]` or `[text]` (not `[x](…)`,
-# not a definition line `[x]: …`), the code spans and fences skipped; `_refs`
-# reads them with `_brackets`, one pass (the label is `(?:\\.|[^\[\]\\\n])*`).
-_REF = re.compile(rf"{_CODE}|!?\[", re.S)
+# not a definition line `[x]: …`), code skipped; `_refs` reads them with
+# `_brackets`, one pass. A definition also counts behind quote and list marks
+# and in code: Mattermost may read it there, so any of a label's may be the one.
 _DEFINITION = re.compile(
-    r"^ {0,3}\[(?P<ref>[^\]\n]+)\]:[ \t]*(?:<(?P<angle>[^<>\n]*)>|(?P<bare>\S+))"
+    r"^(?:[ \t]*(?:>|[-+*]|\d{1,9}[.)]))*[ \t]*\[(?P<ref>[^\]\n]+)\]:[ \t]*"
+    r"(?:\n(?:[ \t]*>)*[ \t]*)?(?:<(?P<angle>[^<>\n]*)>|(?P<bare>\S+))"
     r"(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$", re.M)
-_FENCED = re.compile(rf"(?P<fence>`{{3,}}){_FENCE_BODY}(?:(?P=fence)|\Z)", re.S)
+# The `>` of a quote at the start of a label's line.
+_QUOTE = re.compile(r"\n(?:[ \t]*>)+")
+# What a label's brackets are read from: an escape, a bracket, a blank line.
+_BRACKET = re.compile(r"\\.|[\[\]]|\n[ \t\r]*(?=\n)", re.S)
 
 
 def headline(text: str) -> str:
@@ -134,7 +142,7 @@ def _odd(label: str, url: str, own: str) -> bool:
         return True
     if parts.scheme.lower() not in ("", "http", "https", "mailto") or "@" in parts.netloc:
         return True
-    label = label.strip().strip(_MARKUP)
+    label = _EMPHASIS.sub("", seen(_QUOTE.sub("\n", label))[0]).strip(_MARKUP)
     if _ID.fullmatch(label):
         return url != own + label
     name = _NAME.fullmatch(label)
@@ -188,11 +196,17 @@ def _norm(ref: str) -> str:
     return " ".join(ref.split()).casefold()
 
 
-def _definitions(message: str) -> dict[str, str]:
-    """The `[ref]: url` lines outside fences; the first of a label counts."""
-    defs: dict[str, str] = {}
-    for m in _DEFINITION.finditer(_FENCED.sub("", message)):
-        defs.setdefault(_norm(m["ref"]), m["angle"] if m["angle"] is not None else m["bare"])
+def _definitions(message: str) -> dict[str, list[str]]:
+    """The URLs of the `[ref]: url` lines outside code, by label."""
+    defs: dict[str, list[str]] = {}
+    code = code_ranges(message)
+    for m in _DEFINITION.finditer(message):
+        if any(a <= m.start() < b for a, b in code):
+            continue
+        urls = defs.setdefault(_norm(m["ref"]), [])
+        url = m["angle"] if m["angle"] is not None else m["bare"]
+        if url not in urls:
+            urls.append(url)
     return defs
 
 
@@ -245,7 +259,9 @@ class _Links:
         self.text = text
         found = re.finditer
         self._label = [m.start() for m in found(r"\n|(?<!\\)\]", text)]
+        self._open = [m.end() - 1 for m in found(r"\\.|\[", text) if m[0] == "["]
         self._blank = [m.start() for m in found(r"[\s)]", text)]
+        self._inner = [m.start() for m in found(r"\]\(", text)]
         self._angle = [m.start() for m in found(r"[<>\n]", text)]
         self._seen: dict[int, tuple[int, int, int, str | None] | None] = {}
         # the `]` after backslashes that end a link, behind an even and an odd number of them
@@ -254,6 +270,9 @@ class _Links:
         for m in found(r"(\\+)\]", text):
             if self._after(m.end()):
                 (self._ok_odd if len(m[1]) % 2 else self._ok_even).append(m.end() - 1)
+        # the `]` that closes each `[` as Mattermost pairs them, and those of a link
+        self.pairs = _pairs(text)
+        self._links = sorted(j for j in self.pairs.values() if self._after(j + 1))
         self._hit: _Link | None = None
         self._done = False
 
@@ -295,23 +314,41 @@ class _Links:
             if k < len(text) and text[k] == ">" and (rest := self._closing(k + 1)):
                 return rest[0], p, k + 1, rest[1]
         k = self._next(self._blank, p)
-        if k == p or not (rest := self._closing(k)):
+        # a `(` left open before a link: Mattermost reads on, and the link inside is the link
+        if k == p or self._next(self._inner, self._next(self._open, p)) < k - 1 or not (rest := self._closing(k)):
             return None
         return rest[0], p, k, rest[1]
+
+    def _label_end(self, ls: int) -> int:
+        """Where the label that starts at ls ends in a link, -1 for none. The `]` that
+        pairs with its `[` wins, unless the label holds a link itself (that one is
+        judged instead); where it makes no link, the ends a pattern would try, for a
+        label without a `[` of its own."""
+        pair = self.pairs.get(ls - 1)
+        if pair is not None and self._after(pair + 1):
+            k = bisect_left(self._links, ls)
+            return -1 if self._links[k] < pair else pair
+        stop = self._next(self._label, ls)
+        end = -1
+        if (k := bisect_left(self._ok_even, ls)) < len(self._ok_even) and self._ok_even[k] < stop:
+            end = self._ok_even[k]
+        elif stop < len(self.text) and self.text[stop] == "]" and self._after(stop + 1):
+            end = stop
+        elif (k := bisect_left(self._ok_odd, stop) - 1) >= 0 and self._ok_odd[k] >= ls:
+            end = self._ok_odd[k]
+        k = bisect_left(self._open, ls)
+        return -1 if k < len(self._open) and self._open[k] < end else end
+
+    def inline_at(self, p: int) -> bool:
+        """An inline link's `(…)` stands at p."""
+        return self._after(p) is not None
 
     def link_at(self, q: int, pos: int) -> _Link | None:
         """The link at q (a `!` or `[`), the word before it that `pre` folds
         too when that starts at pos or later."""
         text = self.text
         ls = q + 1 + (text[q] == "!")
-        stop = self._next(self._label, ls)
-        end = -1
-        if (k := bisect_left(self._ok_even, ls)) < len(self._ok_even) and self._ok_even[k] < stop:
-            end = self._ok_even[k]
-        elif stop < len(text) and text[stop] == "]" and self._after(stop + 1):
-            end = stop
-        elif (k := bisect_left(self._ok_odd, stop) - 1) >= 0 and self._ok_odd[k] >= ls:
-            end = self._ok_odd[k]
+        end = self._label_end(ls)
         found = self._after(end + 1) if end >= 0 else None
         if not found:
             return None
@@ -346,28 +383,57 @@ class _Links:
 _OPENER = re.compile(r"!?\[")
 
 
+def _pairs(text: str) -> dict[int, int]:
+    """Each `[` with the `]` that pairs with it, within a paragraph."""
+    pairs: dict[int, int] = {}
+    opened: list[int] = []
+    for m in _BRACKET.finditer(text):
+        if m[0] == "[":
+            opened.append(m.start())
+        elif m[0] == "]" and opened:
+            pairs[opened.pop()] = m.start()
+        elif m[0][0] == "\n":
+            opened.clear()
+    return pairs
+
+
+def _token(message: str, one: Callable[[Any], str], link: _Link | None, found: re.Match[str] | None,
+           code: tuple[int, int], pos: int) -> tuple[str, int]:
+    """What stands from pos on up to the next token, that token judged, and where it ends."""
+    start, end = code
+    loose = found is not None and found["code"] is not None
+    # where the link goes first: before the next token, or inside code in doubt
+    bound = min(start, found.end() if loose else found.start()) if found else start
+    if link and link.start() < bound:
+        return message[pos:link.start()] + one(link), link.end()
+    if found and loose:
+        stop = min(found.end(), start)
+        return message[pos:found.start()] + _URL.sub(one, message[found.start():stop]), stop
+    if found:
+        return message[pos:found.start()] + one(found), found.end()
+    return message[pos:end], end
+
+
 def _each(message: str, one: Callable[[Any], str]) -> str:
-    """`one` of every token, the rest as it was: the leftmost token wins, a link
-    (from `_Links`) or what `_REST` finds."""
-    if "](" not in message:
-        return _REST.sub(lambda m: m["code"] or one(m), message)
-    links, out, pos = _Links(message), [], 0
+    """`one` of every token, the rest as it was: the leftmost token wins, code,
+    which stays, a link (from `_Links`) or what `_REST` finds."""
+    links = _Links(message) if "](" in message else None
+    code, k, out, pos = code_ranges(message), 0, [], 0
     rest = _REST.search(message, pos)
-    while True:
+    while pos < len(message):
         # The last `_REST` match is still the leftmost from `pos` while it starts at or
         # after it (search tries the starts in order), so search again only then: a
         # round that takes a link would otherwise rescan to the end every time (#627).
         if rest is not None and rest.start() < pos:
             rest = _REST.search(message, pos)
-        link = links.next(pos)
-        if link and not (rest and rest.start() < link.start()):
-            out += [message[pos:link.start()], one(link)]
-            pos = link.end()
-        elif rest:
-            out += [message[pos:rest.start()], rest["code"] or one(rest)]
-            pos = rest.end()
-        else:
-            return "".join(out) + message[pos:]
+        while k < len(code) and code[k][0] < pos:
+            k += 1
+        span = code[k] if k < len(code) else (len(message), len(message))
+        # an id alone in a code span is linked, so `tid` goes before the code it is
+        found = rest if rest and (rest.start() < span[0] or rest.start() == span[0] and rest["tid"]) else None
+        piece, pos = _token(message, one, links.next(pos) if links else None, found, span, pos)
+        out.append(piece)
+    return "".join(out)
 
 
 def _brackets(text: str) -> list[int]:
@@ -382,19 +448,32 @@ def _brackets(text: str) -> list[int]:
     return shut
 
 
-def _usage(text: str, shut: list[int], i: int) -> tuple[str, str, int] | None:
-    """The reference link `[text][ref]`, `[text][]` or `[text]` (not before `(` or
-    `:`) at i, with an optional `!`: its text, its ref and where it ends."""
+def _usage(text: str, shut: list[int], links: _Links, i: int) -> tuple[str, str, int] | None:
+    """The reference link `[text][ref]`, `[text][]` or `[text]` at i, with an optional
+    `!`: its text, its ref and where it ends. A `[text]` before an inline link's
+    destination, or before a `:` at its line's start (a definition), is none."""
     p = i + (text[i] == "!")
-    if shut[p + 1] < 0:
-        return None
-    label, end = text[p + 1:shut[p + 1]], shut[p + 1] + 1
+    close = shut[p + 1]
+    if close < 0:
+        # brackets inside the text: only before a ref, else the inner pair is the usage
+        close = links.pairs.get(p, -1)
+        if close < 0 or text[close + 1:close + 2] != "[":
+            return None
+    label, end = text[p + 1:close], close + 1
 
-    def plain(e: int) -> bool:
-        return e >= len(text) or text[e] not in "(:"
-    if end < len(text) and text[end] == "[" and shut[end + 1] >= 0 and plain(shut[end + 1] + 1):
+    if text[end:end + 1] == "[" and shut[end + 1] >= 0:
         return label, text[end + 1:shut[end + 1]], shut[end + 1] + 1
-    return (label, "", end) if plain(end) else None
+    if text[end:end + 1] == ":" and not text[text.rfind("\n", 0, i) + 1:i].strip():
+        return None
+    return None if links.inline_at(end) else (label, "", end)
+
+
+def _replaced(label: str, url: str, size: int, grown: int) -> tuple[str, int]:
+    """What stands for an odd usage of `size` characters, and the growth so far."""
+    rep = _written_out(label, url) if grown <= REF_GROWTH_MAX else ""
+    if rep and grown + len(rep) - size <= REF_GROWTH_MAX:
+        return rep, grown + len(rep) - size
+    return _removed(label), REF_GROWTH_MAX + 1
 
 
 def _refs(message: str, own: str) -> str:
@@ -404,30 +483,29 @@ def _refs(message: str, own: str) -> str:
     defs = _definitions(message)
     if not defs:
         return message
-    shut, out, pos, seen, grown = _brackets(message), [], 0, 0, 0
-    judged: dict[tuple[str, str], bool] = {}  # a long URL is judged once per usage text
-    while m := _REF.search(message, pos):
-        if m["code"]:
-            pos = m.end()
+    shut, links, code = _brackets(message), _Links(message), code_ranges(message)
+    starts = [a for a, _ in code]
+    out, pos, done, grown = [], 0, 0, 0
+    judged: dict[tuple[str, str], str | None] = {}  # a long URL is judged once per usage text
+    while m := _OPENER.search(message, pos):
+        k = bisect_right(starts, m.start()) - 1
+        if k >= 0 and m.start() < code[k][1]:
+            pos = code[k][1]
             continue
-        use = _usage(message, shut, m.start())
-        if not use:
-            pos = m.start() + 1
+        # an undefined ref makes no link: what follows the `[` is read on
+        pos = m.start() + 1
+        use = _usage(message, shut, links, m.start())
+        urls = defs.get(_norm(use[1] or use[0]), []) if use else []
+        if not use or not urls:
             continue
-        text, ref, end = use
-        url = defs.get(_norm(ref or text))
-        if url is not None and (text, ref) not in judged:
-            judged[text, ref] = _odd(text, url, own)
-        if url is not None and judged[text, ref]:
-            rep = _written_out(text, url) if grown <= REF_GROWTH_MAX else ""
-            if rep and grown + len(rep) - (end - m.start()) <= REF_GROWTH_MAX:
-                grown += len(rep) - (end - m.start())
-            else:
-                rep, grown = _removed(text), REF_GROWTH_MAX + 1
-            out += [message[seen:m.start()], rep]
-            seen = end
-        pos = end
-    return "".join(out) + message[seen:]
+        text, ref, pos = use
+        if (text, ref) not in judged:
+            judged[text, ref] = next((u for u in urls if _odd(text, u, own)), None)
+        if (url := judged[text, ref]) is not None:
+            rep, grown = _replaced(text, url, pos - m.start(), grown)
+            out += [message[done:m.start()], rep]
+            done = pos
+    return "".join(out) + message[done:]
 
 
 def _bare(text: str) -> str:
@@ -458,12 +536,27 @@ def _tables(message: str) -> str:
     return "\n".join(out)
 
 
+def _settled(message: str, own: str, one: Callable[[Any], str]) -> str:
+    """Reference links and every token judged, and once more where that changed the
+    text: a label written out can start a definition or a link of its own."""
+    def again(m: _Hit) -> str:
+        """The second look judges links and URLs only, never an id."""
+        if m["bare"]:
+            return _bare(m["bare"])
+        if m["link"] and _odd(m["label"], _dest(m), own):
+            return (m["pre"] or "") + _written_out(m["label"], _dest(m))
+        return str(m[0])
+    out = _each(_refs(message, own), one)
+    return out if out == message else _each(_refs(out, own), again)
+
+
 def send(message: str, *, post_url: str,
          ask_title: Callable[[str], str] | None = None) -> str:
     """A post as the human sees it: post ids as permalinks to `post_url` + id,
     odd links written out, a blank line before a table. `ask_title` gives an
     ask's headline by its id ('' when unknown), asked only for `ask <id>`."""
-    message = _refs(_tables(message), post_url)
+    message = _tables(spaced(message))
+
     def one(m: _Hit) -> str:
         if m["bare"]:
             return _bare(m["bare"])
@@ -483,7 +576,7 @@ def send(message: str, *, post_url: str,
                 return f'[{_label(title)}]({post_url}{pid} "{ASK}")'
             return f"[{m['word']}]({post_url}{pid})"
         return f"{pre}[{LABEL}]({post_url}{pid})"
-    return _each(message, one)
+    return _settled(message, post_url, one)
 
 
 def asks_in(message: str, *, post_url: str) -> list[str]:
@@ -521,7 +614,7 @@ def read(message: str, *, post_url: str) -> str:
                 return f"{pre}{ASK} {pid}"
         return pre + (_written_out(m["label"], url) if _odd(m["label"], url, post_url)
                       else m["link"])
-    return _each(_refs(message, post_url), one)
+    return _settled(spaced(message), post_url, one)
 
 
 def read_post(post: dict[str, Any], post_url: str) -> dict[str, Any]:

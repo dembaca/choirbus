@@ -17,6 +17,12 @@ func oddHost(url string) bool {
 }
 
 // odd is a link that is not what it shows (links.py _odd, no permalinks).
+// emphasis is what a label may wear inside a host without hiding it.
+var emphasis = strings.NewReplacer("`", "", "*", "", "~", "")
+
+// quoteRE is the `>` of a quote at the start of a label's line.
+var quoteRE = regexp.MustCompile(`\n(?:[ \t]*>)+`)
+
 func odd(label, url string) bool {
 	if hidden.MatchString(label) || oddHost(url) {
 		return true
@@ -33,7 +39,7 @@ func odd(label, url string) bool {
 	if strings.Contains(p.netloc, "@") {
 		return true
 	}
-	label = strings.Trim(trimSpace(label), "`*_~ \t")
+	label = strings.Trim(emphasis.Replace(Unescape(quoteRE.ReplaceAllString(label, "\n"))), "_[] \t\r\n")
 	if isPostID(label) {
 		return url != label
 	}
