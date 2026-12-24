@@ -270,7 +270,7 @@
         <li class="row"><h3>Keycloak</h3><p>Where people and their agents log in.</p></li>
         <li class="row"><h3>Login service, bridge and console</h3><p>Container images, and a Helm chart for the login service, the bridge, the console and NATS; from 0.124.0 the images and the chart are built from the signed release tag. Only the bridge needs Mattermost.</p></li>
       </ul>
-      <p class="note">Update the login service first, then the bridge and the console, then the hosts (Claude Code 2.1.118 or later before the plugin), and give every home an owner: since 0.123.0 a home without one has no coordinator. From 0.132.0 no lobby is assumed: if you use one, have the console serve its name (<code>console.serve.agentLobby</code> in the chart) before you update the hosts, and read the <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/guides/upgrading-guide.md">upgrading guide</a>.</p>
+      <p class="note">For 0.132.0 update the console and the bridge first, then the login service, then the hosts (Claude Code 2.1.118 or later before the plugin); the <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/guides/upgrading-guide.md">upgrading guide</a> names each release’s order. Give every home an owner: since 0.123.0 a home without one has no coordinator. From 0.132.0 no lobby is assumed: if you use one, have the console serve its name (<code>console.serve.agentLobby</code> in the chart) before you update the hosts, and read the <a class="link" href="https://github.com/dembaca/choirbus/blob/main/docs/guides/upgrading-guide.md">upgrading guide</a>.</p>
     </section>
 
     <section class="section col" aria-labelledby="start">

@@ -1,6 +1,6 @@
 # Upgrading guide
 
-For the person who runs the central services. First the order that always holds, then what a release needs on top,
+For the person who runs the central services. First what every upgrade takes, then what a release needs on top,
 newest first.
 
 From a release before 0.130.0, first follow the [upgrade notes as of 0.131.0](https://github.com/dembaca/choirbus/blob/v0.131.0/docs/operator-guide/upgrade-notes.md), then go on here.
@@ -13,7 +13,8 @@ From before 0.123.0 the bridge goes before the login service.
    them. With a NATS of your own, compare the login service's NATS user with
    [`nats-server.example.conf`](../../services/auth/nats-server.example.conf); every right is listed in
    [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
-3. Update in this order: **the login service, then the bridge (and the console), then the hosts.**
+3. Update in this order: **the login service, then the bridge (and the console), then the hosts.** This order holds
+   unless the release's section names another; 0.132.0 does.
 4. Do the chart upgrade as in [update to a new release](../operator-guide.md#update-to-a-new-release), which also
    shows how to hold one service back.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
