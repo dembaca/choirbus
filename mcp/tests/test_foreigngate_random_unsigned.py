@@ -219,9 +219,7 @@ class Walk:
         e = _event(f"hu:{person}", self.n_post)
         text = e.post.message
         verdict = _arrive(client, e)
-        if e.gated or e.held_back or e.post.message != text:
-            return False
-        return verdict in (foreigngate.PASS, foreigngate.DECIDED)
+        return all((verdict in (foreigngate.PASS, foreigngate.DECIDED), not e.gated, not e.held_back, e.post.message == text))
 
     def followed(self) -> bool:
         self.n_post = getattr(self, "n_post", 0) + 1
@@ -230,7 +228,8 @@ class Walk:
 
     def check(self) -> list[str]:
         rec, held = self.rules.setting()
-        if self.rules.never() and rec is not None and not rec.signed:
+        goes_unsigned = self.rules.never() and rec is not None and not rec.signed
+        if goes_unsigned:
             self.rules.noted = rec
         return self._check_setting(rec, held) + self._check_requests(rec, held) + self._check_follow()
 
