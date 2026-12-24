@@ -731,12 +731,13 @@ def as_read(post: Post) -> dict[str, Any]:
 
 def changed(h: Held, post: Post) -> bool:
     """The post is no longer the one held or asked about last: its digest differs, or a person's post was edited
-    since (an edit past TEXT_MAX changes no digest). An entry without a digest (an older one) compares nothing."""
+    since (an edit past TEXT_MAX changes no digest), by the chat's own times alone, never against the host's clock.
+    An entry without a digest (an older one) compares nothing."""
     if not h.digest:
         return False
     if digest(post) != h.digest:
         return True
-    return not _by_agent(post) and (post.edit_at or 0) > max(h.at * 1000, h.edit_at)
+    return not _by_agent(post) and (post.edit_at or 0) > h.edit_at
 
 
 def _by_agent(post: Post) -> bool:

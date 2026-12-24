@@ -395,9 +395,10 @@ def test_an_agent_s_text_counts_whole_a_person_s_edit_counts_by_its_time() -> No
     p = Post(id=MM_POST, channel_id="c", user_id=STRANGER, create_at=1, message=long + "a")
     assert foreignhold.digest(p) == foreignhold.digest(dataclasses.replace(p, message=long + "b"))
     at = int(time.time())
+    p = dataclasses.replace(p, edit_at=(at - 5) * 1000)                      # edited once before the hold
     h = foreignhold.Held(post=p.id, root="", channel="c", kind="mention", source="person", who="s", anchor="s",
-                         home=HOME, agent=AGENT, at=at, digest=foreignhold.digest(p))
-    assert not foreignhold.changed(h, dataclasses.replace(p, edit_at=(at - 5) * 1000))
+                         home=HOME, agent=AGENT, at=at, **foreignhold.as_read(p))
+    assert not foreignhold.changed(h, p)
     assert foreignhold.changed(h, dataclasses.replace(p, message=long + "b", edit_at=(at + 5) * 1000))
 
 

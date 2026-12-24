@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -307,6 +308,33 @@ def test_at_a_new_start_a_held_post_comes_through_when_the_person_is_now_allowed
     (judged,) = g.inbox.classified                                          # judged anew: a request ok now
     assert judged.post == original
     assert original.id not in foreignhold.held_for(AGENT) and (held.ask, "white_check_mark") in client.marked
+
+
+@pytest.mark.parametrize("ahead", [1500, -90_000])
+def test_a_post_edited_after_the_hold_is_released_by_the_next_once(gatehost: SimpleNamespace, ahead: int) -> None:
+    """The first "Once" after the edit asks anew about the post as it is now, the next one delivers it, once; whatever
+    Mattermost's clock says against the host's (`ahead`, ms)."""
+    client = Port()
+    original, held = _held(client)
+    g = _gate(client)
+    edited = dataclasses.replace(original, message=original.message + " edited",
+                                 edit_at=int(time.time() * 1000) + ahead)
+    client.memory[original.id] = edited
+    for asked, delivered in ((2, []), (2, [edited.message]), (2, [edited.message])):
+        ask = foreignhold.held_for(AGENT).get(original.id, held).ask
+        asks.add(AGENT, ask, "dembaca", kind="question")
+        asyncio.run(g.for_model(ask, OWNER_ID, "two"))
+        assert (len(gatehost.asked), [e.post.message for e in g.inbox.queued]) == (asked, delivered)
+
+
+def test_an_edit_the_digest_does_not_see_counts_by_mattermosts_clock_alone() -> None:
+    """Past TEXT_MAX only the edit's time tells: against the time kept of the last read, never the host's clock."""
+    client = Port()
+    original, _ = _held(client)
+    long = dataclasses.replace(original, message="x" * (foreignhold.TEXT_MAX + 1), edit_at=5_000)
+    held = dataclasses.replace(foreignhold.held_for(AGENT)[original.id], **foreignhold.as_read(long))
+    assert not foreignhold.changed(held, long)
+    assert foreignhold.changed(held, dataclasses.replace(long, message=long.message + "y", edit_at=5_001))
 
 
 @pytest.mark.parametrize("restarted", [True, False])
