@@ -362,13 +362,16 @@ async def _publish_record(rig: Rig, bus: NatsBus, cut_for: str) -> None:
     await rig.admin.flush()
 
 
-async def test_the_first_hello_carries_the_backlogs_start_lost_and_cuts(
+async def test_the_first_hello_carries_the_backlogs_start_and_cuts_and_no_lost(
         rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No `lost` in a new process's first hello (RT-6.65 step 1): the login service would make every consumer it
+    makes anew paused for 10 s, the session's own attestation too where presence is paused (#1401), and in those
+    seconds the host knows no owner and judges a stranger's request as today, ungated (RT-6.63 step 4)."""
     hellos = _spy_hellos(monkeypatch)
     ask = await _ask(rig)
     bus = await _away_bus(rig, tmp_path, ask, [])
     first = hellos[0]
-    assert first["since"]["@hu.home"] == ask - 1 and first["lost"] is True
+    assert first["since"]["@hu.home"] == ask - 1 and "lost" not in first
     assert natsbus.CUTS_ID_RE.fullmatch(first["cuts"]) and bus.backlog and first["cuts"] == bus.backlog.cuts_id
 
 

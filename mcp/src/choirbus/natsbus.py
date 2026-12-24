@@ -3368,7 +3368,7 @@ class NatsBus:
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
                             trusted_cut=self._s.trusted_cut, session=self._session,
                             lobby_name=self._s.lobby_channel if self._s.lobby else "",
-                            project=project_word(), lost=(self._lost & self._stood) or bool(cuts), cuts=cuts)
+                            project=project_word(), lost=self._lost & self._stood, cuts=cuts)
         del token
         refused: list[str] = []
         self._feeds_denied.clear()
