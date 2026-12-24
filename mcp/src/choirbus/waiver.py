@@ -170,7 +170,10 @@ async def at_answer(uid: str, answer: Answer) -> Verdict:
 
 
 def _owners_in_time(answer: Answer) -> bool:
-    return answer.author == _owner() and not answer.item.get("expired")
+    """The pinned owner's own answer within 24 hours. Without a usable pin there is no owner, and an answer
+    without an author is nobody's: two empty names are not one person."""
+    owner = _owner()
+    return bool(owner) and answer.author == owner and not answer.item.get("expired")
 
 
 def _refusal(posted: Waiver, now: approvallevel.Level, root: str) -> str:
