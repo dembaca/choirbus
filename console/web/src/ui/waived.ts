@@ -27,10 +27,17 @@ function couldShow(ask: Ask): boolean {
  * login service of before states no list. A stated end that has passed says nothing: a presence can be old,
  * and "All" applies then. */
 export function waivedOf(mine: readonly MyAgent[] | null | undefined, ask: Ask, now: number): Waived | null {
-  if (!couldShow(ask)) return null
-  const said = (mine ?? []).find((a) => a.name === ask.by && a.approvals?.asks?.includes(ask.id) === true)?.approvals
+  const said = couldShow(ask) ? ownWord(mine, ask) : undefined
   if (said === undefined) return null
-  if (said.until === undefined) return { until: null }
-  if (now >= said.until) return null
-  return { until: endsSoon(said.until, now) ? said.until : null }
+  return said.until === undefined ? { until: null } : withEnd(said.until, now)
+}
+
+/** What the asking agent's presence says where it names this ask. */
+function ownWord(mine: readonly MyAgent[] | null | undefined, ask: Ask): MyAgent["approvals"] {
+  return (mine ?? []).find((a) => a.name === ask.by && a.approvals?.asks?.includes(ask.id) === true)?.approvals
+}
+
+function withEnd(until: number, now: number): Waived | null {
+  if (now >= until) return null
+  return { until: endsSoon(until, now) ? until : null }
 }
