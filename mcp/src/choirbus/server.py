@@ -3769,7 +3769,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
         # RT-6.11: the alternatives as data too, so a reader need not parse the
         # Answer line (a text that is itself "yes" or holds a " · " broke that)
         props["ask_answers"] = list(answers)
-    props |= _signed_only(typed, waived) | ({"ask_request": request} if request else {})
+    props |= _signed_only(typed, waived) | _about(request)
     stats.record("post", chars=len(text), w=a2a.ASK)
     # RT-6.31 step 5: the debug card after the ask's own, about the thread it came from.
     shown = await _with_debug(client, me.id, props, channel_id="", root_id="", thread=root_id,
@@ -3994,6 +3994,12 @@ def _signed_only(typed: askclass.Typed | None, waived: waiver.Waiver | None) -> 
     if waived:
         return {}
     return {"ask_signed": True} if typed and typed.cls in ("effect", "host") and trust.pinned() else {}
+
+
+def _about(request: str) -> dict[str, str]:
+    """RT-6.63 step 6: `ask_request`, the held post a host's ask is about, for the bridge's link; nothing for any
+    other ask."""
+    return {"ask_request": request} if request else {}
 
 
 def _typed_dict(typed: askclass.Typed | None) -> dict[str, str]:

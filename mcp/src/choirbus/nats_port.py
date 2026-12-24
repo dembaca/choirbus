@@ -727,8 +727,8 @@ def read_props(wire: Mapping[str, natsbus.Prop], prefix: str, asks: bool = False
         cards = _json_list(out.pop(f"{prefix}{_ASK_CARD}"))
         if cards and all(isinstance(c, Mapping) for c in cards):
             out["attachments"] = cards
-        for note_for_people in (_ASK_SIGNED, _ASK_REQUEST):  # for the bridge, nothing a reader needs
-            out.pop(f"{prefix}{note_for_people}", None)
+        out.pop(f"{prefix}{_ASK_SIGNED}", None)  # the bridge's notes for people, nothing a reader needs
+        out.pop(f"{prefix}{_ASK_REQUEST}", None)
         answers = _json_list(out.pop(f"{prefix}{_ASK_ANSWERS}", None))
         if answers and all(isinstance(a, str) for a in answers):
             out["ask_answers"] = answers
