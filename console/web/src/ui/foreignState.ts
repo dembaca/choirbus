@@ -93,3 +93,16 @@ export function approvedAfter(s: ForeignSetting, homes: readonly string[], open:
   return [...new Set([...homes, ...Object.keys(s.people)])]
     .map((home) => ({ home, level: readLevel(foreignLevelIn(s, home), open(home)), people: s.people[home] ?? [] }))
 }
+
+/** A home row's cell: what is in force and how it looks, and the level a pick would move it to (null: none). */
+export function cellOf(
+  f: { saved: SavedForeign | null; base: ForeignSetting; draft: ForeignSetting; pending: boolean; now: number },
+  home: string, open: boolean,
+): { was: string; look: "" | " home-row__value--own" | " home-row__value--default"; to: string | null } {
+  const read = (s: ForeignSetting): ForeignLevel => readLevel(foreignLevelIn(s, home), open)
+  const level = foreignInForce(f.saved, home, f.now)
+  const to = f.pending && read(f.draft) !== read(f.base) ? FOREIGN_NAMES[read(f.draft)] : null
+  if (level === null) return { was: "—", look: "", to }
+  const look = f.base.own[home] === undefined ? " home-row__value--default" : " home-row__value--own"
+  return { was: FOREIGN_NAMES[readLevel(level, open)], look, to }
+}

@@ -3,7 +3,7 @@ import type { ForeignLevel } from "../trust/signedobj"
 import { approvalHomes } from "./approvalsSign"
 import { SignPair, type Pair } from "./ApprovalsHome"
 import {
-  anchorNames, approvedAfter, foreignInForce, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
+  anchorNames, approvedAfter, cellOf, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
 } from "./foreignState"
 import { CrossIcon } from "./icons"
 import type { Foreign } from "./useForeign"
@@ -19,19 +19,22 @@ const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en
 /** A home row's "Foreign requests": the level in force, grey where it is the default and bold where the home has
  * its own, "—" where this browser does not know it; the old value above the new one while a pick is unsigned. */
 export function ForeignCell({ f, home, open = false }: { f: Foreign; home: string; open?: boolean }) {
-  const level = foreignInForce(f.saved, home, f.now)
-  const was = level === null ? "—" : FOREIGN_NAMES[readLevel(level, open)]
-  const to = readLevel(foreignLevelIn(f.draft, home), open)
-  const moves = f.pending && to !== readLevel(foreignLevelIn(f.base, home), open)
-  const own = level !== null && f.base.own[home] !== undefined
+  const { was, look, to } = cellOf(f, home, open)
   return (
     <div className="home-row__cell">
       <span className="home-row__label">{COLUMN}</span>
-      {moves && <span className="home-row__value home-row__value--default">{was}</span>}
-      {moves
-        ? <span className="home-row__value home-row__value--own"><span className="foreign-arrow">→</span>{FOREIGN_NAMES[to]}</span>
-        : <span className={`home-row__value${level === null ? "" : own ? " home-row__value--own" : " home-row__value--default"}`}>{was}</span>}
+      {to === null ? <span className={`home-row__value${look}`}>{was}</span> : <Moves was={was} to={to} />}
     </div>
+  )
+}
+
+/** The old value above the new one. */
+function Moves({ was, to }: { was: string; to: string }) {
+  return (
+    <>
+      <span className="home-row__value home-row__value--default">{was}</span>
+      <span className="home-row__value home-row__value--own"><span className="foreign-arrow">→</span>{to}</span>
+    </>
   )
 }
 

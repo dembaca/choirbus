@@ -76,6 +76,42 @@ function useRun(setSaved: (s: SavedForeign) => void) {
   return { busy, note, setNote, run }
 }
 
+interface Acting {
+  input: ForeignIn; anchor: string; signing: ReturnType<typeof useRun>; setSaved: (s: SavedForeign | null) => void
+}
+
+/** The record signed last as storage holds it now, or false where one was signed elsewhere since. */
+function lastHere({ input, anchor, setSaved }: Acting): SavedForeign | null | false {
+  const last = loadForeign(anchor)
+  if (!foreignElsewhere(last, input.mine)) return last
+  setSaved(last)
+  return false
+}
+
+/** One gesture: the last record with `picks` applied, signed and sent. Nothing is awaited before it. */
+function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise<boolean> {
+  const { input, anchor, signing } = at
+  const last = signing.busy ? false : lastHere(at)
+  if (last === false) return Promise.resolve(false)
+  const signer = signerOr(input)
+  if (!("key" in signer)) { signing.setNote(signer); return Promise.resolve(false) }
+  const job = signForeign({
+    api: input.api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), targets: targets(input),
+    setting: foreignBox(last, picks).draft, last,
+  })
+  return signing.run(job, settled)
+}
+
+/** Sends the record signed last, as it is, to the homes that lack it. */
+function sendMissing(at: Acting): void {
+  const last = lastHere(at)
+  if (!last || nowSec() >= last.exp) return
+  const { input, anchor, signing } = at
+  void signing.run(sendRecord({
+    api: input.api, record: last, homes: lacking(last, nowSec()), required: targets(input).required, keep: keep(anchor),
+  }), () => {})
+}
+
 /** The page's foreign requests (ADR-045): what this browser signed, what is picked and not yet signed, and what
  * the buttons do. Where an agent states a newer record, nothing is shown as known and nothing is signed: the page
  * cannot show that record, so it never replaces it. */
@@ -92,27 +128,10 @@ export function useForeign(input: ForeignIn) {
   const sure = input.mine !== undefined && !newer
   const pick = (next: (was: ForeignPicks) => ForeignPicks): void => { setPicks(next); signing.setNote(null) }
 
+  const at: Acting = { input, anchor, signing, setSaved }
   /** Signs `draft`, or with "renew" what was signed last. Read from storage at the click. */
-  const sign = (wanted: "picked" | "renew"): Promise<boolean> => {
-    const last = loadForeign(anchor)
-    if (signing.busy || foreignElsewhere(last, input.mine)) { setSaved(last); return Promise.resolve(false) }
-    const signer = signerOr(input)
-    if (!("key" in signer)) { signing.setNote(signer); return Promise.resolve(false) }
-    const setting = foreignBox(last, wanted === "renew" ? NO_FOREIGN_PICKS : picks).draft
-    const job = signForeign({
-      api: input.api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), targets: targets(input), setting, last,
-    })
-    return signing.run(job, () => { setPicks(NO_FOREIGN_PICKS) })
-  }
-  /** Sends the record signed last, as it is or signed anew, to the homes that lack it. */
-  const again = (): void => {
-    const last = loadForeign(anchor)
-    if (last === null || foreignElsewhere(last, input.mine)) { setSaved(last); return }
-    if (nowSec() >= last.exp) return
-    void signing.run(sendRecord({
-      api: input.api, record: last, homes: lacking(last, nowSec()), required: targets(input).required, keep: keep(anchor),
-    }), () => {})
-  }
+  const sign = (wanted: "picked" | "renew"): Promise<boolean> =>
+    signNext(at, wanted === "renew" ? NO_FOREIGN_PICKS : picks, () => { setPicks(NO_FOREIGN_PICKS) })
   return {
     ...state, anchor, now, saved: known, newer, busy: signing.busy, note: signing.note, sign,
     renewable: sure && known !== null && now < known.until && !state.pending,
@@ -123,7 +142,7 @@ export function useForeign(input: ForeignIn) {
       pick((was) => ({ ...was, removed: { ...was.removed, [home]: [...(was.removed[home] ?? []), person] } }))
     },
     discard: () => { pick(() => NO_FOREIGN_PICKS) },
-    again,
+    again: () => { sendMissing(at) },
     reload: () => { setSaved(loadForeign(anchor)) },
   }
 }
