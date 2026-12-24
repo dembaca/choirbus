@@ -937,9 +937,12 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # The console's Manage page (0.132.0): instructions and docstrings name its key list "Your Passkeys".
 # #1379 (0.132.0): SKILL.md and a pushed tag: `signature_waived`, an approval that counts without a signature (RT-6.11 step 12).
 # The same (0.132.0): SKILL.md: `signature_waived` says that no signature is needed; a reply in words may say no.
-# #1495 part 2 (0.132.0): SKILL.md and the instructions: `request_ok` and `held_back` (RT-6.63); merged with
-# #1380: a permission prompt is answered by DM or in the console; ask for none (RT-6.13).
-_MODEL_TEXT_SHA256 = "5f607158006cf79cc83d74be28fd489a8253246bf06c8a079e088088ea3e2aeb"
+# #1495 part 2 (0.132.0): SKILL.md and the instructions: `request_ok` and `held_back` (RT-6.63).
+# #1521's review (0.132.0): SKILL.md and the instructions: `held_back`, your human "may have been asked".
+# #1380 (0.132.0): instructions and runtime-claude-code.md: a permission prompt is answered by DM or in the console; ask for none (RT-6.13).
+# Merged with dev after #1380 and #1521's review: both texts.
+# #1521's smoke run (0.132.0): turnend.py reads a mention through a2a.visible (a code line, no model text).
+_MODEL_TEXT_SHA256 = "86a2f2a3c71cdd7f46242ea95b0ab3b0a4ad32c3209827223d7306b64e9b4a46"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

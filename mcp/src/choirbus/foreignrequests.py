@@ -10,8 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from .foreignmark import (  # noqa: F401 — the names of the format, here as well
-    ANSWER_IDS, ANSWERS, FROM, MARK_PREFIX, MARK_SCOPE, MARK_V, RENEW_SEC, ApproveError, Mark, MarkError, anchor,
-    approve_here, mark_line, read_mark, shown_context, yes_here_offered)
+    ANSWER_IDS, ANSWERS, FROM, MARK_MAX, MARK_PREFIX, MARK_SCOPE, MARK_V, RENEW_SEC, TEXT_MAX, ApproveError, Mark,
+    MarkError, anchor, approve_here, mark_line, read_mark, shown_context, with_text, yes_here_offered)
 from .foreignrecord import (  # noqa: F401
     APPROVED, AS_TODAY, KIND, MEMBERS, NOBODY, PRESENCE_KEY, Setting, current, info, offer, reset)
 

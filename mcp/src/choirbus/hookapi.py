@@ -112,7 +112,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignhold, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost,
+    a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost,
     rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -1183,7 +1183,7 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
         return 200, {"channel": client.work_channel_name, "posts": [], "why": away}
     cid = await _channel(client, query.get("channel", ""))
     # RT-6.63 step 5: a post held from this agent shows only who sent it
-    raw = foreignhold.shown(await _raw_posts(client, cid, since, limit), uid)
+    raw = await foreignview.shown(client, await _raw_posts(client, cid, since, limit), uid)
     authors = {p.user_id for p in raw if p.user_id and p.intent == a2a.FYI}
     try:
         agents = await client.agents(authors) if authors else set()

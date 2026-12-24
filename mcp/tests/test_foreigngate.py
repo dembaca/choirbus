@@ -13,10 +13,10 @@ import pytest
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import HOME, ME, NOW, _offer, _record, host  # noqa: F401
 
-from choirbus import (asks, channel, foreigngate, foreignhold, foreignmark, foreignrecord, gate, hookapi, natsbus,
-                      server, trust)
+from choirbus import (asks, channel, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
+                      identity, natsbus, server, trust)
 from choirbus.foreignhold import Held
-from choirbus.model import Post, Thread
+from choirbus.model import Me, Post, Thread
 from choirbus.websocket_inbox import ClassifiedEvent
 
 AGENT = "me-agent"
@@ -59,6 +59,7 @@ class Client:
 def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:  # noqa: F811
     """The pinned host of test_foreignrequests_judge, with the gate on and everyone of another circle `other`."""
     foreignhold.reset()
+    foreignview.reset()
     asked: list[tuple[Held, str, str]] = []
     host.to = []
 
@@ -86,6 +87,16 @@ def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNa
     monkeypatch.setattr(gate, "author_classes", classes)
     monkeypatch.setattr(gate, "thread_facts", no_facts)
     monkeypatch.setattr(gate, "mark_gated", lambda *_a: None)
+
+    async def me(_c: Any) -> Me:
+        return Me(id=AGENT, username=AGENT)
+
+    async def no_channels(_c: Any) -> set[str]:
+        return set()
+    monkeypatch.setattr(identity, "self_me", me)
+    monkeypatch.setattr(identity, "own_names", lambda _c: frozenset())
+    monkeypatch.setattr(homes, "guest_ids", no_channels)
+    monkeypatch.setattr(homes, "lobby_ids", no_channels)
     from choirbus import follow, mandate
 
     monkeypatch.setattr(mandate, "judge", nothing)
@@ -94,8 +105,14 @@ def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNa
     return host
 
 
+def post_id(uid: str, n: int) -> str:
+    """A person's post comes from the bridge under a Mattermost id (26 lower-case letters and digits, the smoke run
+    of row 24), an agent's under its NATS id."""
+    return f"mm{n:04d}" + "p" * 20 if uid.startswith("hu:") else f"n1:{HOME}:{n}"
+
+
 def _event(uid: str = STRANGER, n: int = 1, *, kind: str = "mention", **kw: Any) -> Any:
-    return ClassifiedEvent(kind=kind, post=Post(id=f"n1:{HOME}:{n}", channel_id="c", user_id=uid,
+    return ClassifiedEvent(kind=kind, post=Post(id=post_id(uid, n), channel_id="c", user_id=uid,
                                                 create_at=int(time.time() * 1000), message=TEXT, **kw))
 
 
@@ -113,6 +130,12 @@ class Inbox:
 def _arrive(client: Client, event: Any, mine: bool = False) -> str:
     g = foreigngate.Gate(Inbox(client))
     return asyncio.run(foreigngate.arrive(foreigngate._Arrival(g, event, mine, None)))
+
+
+def _read(posts: list[Post], *, whole: bool = False, me: str = AGENT, client: Any = None) -> list[str]:
+    """The texts `me` reads of `posts` (foreignview, every read path's judgement)."""
+    got = asyncio.run(foreignview.shown(client or Client(), posts, me, whole=whole))
+    return [p.message for p in got]
 
 
 def _setting(level: str = "approved", people: tuple[str, ...] = ("alice",)) -> None:
@@ -160,7 +183,7 @@ def test_a_stranger_s_first_request_is_held_without_its_text_and_the_server_asks
     assert TEXT not in need + context and "stranger" in need
     mark = foreignmark._mark_of(context.rpartition("\n")[2])                  # the card's mark, the record on it
     assert (mark.source, mark.who, mark.post, mark.iat) == ("person", "stranger", e.post.id, NOW) and mark.record
-    assert foreignmark.shown_context(context, foreignmark.MARK_SCOPE).endswith("for 30 days.")
+    assert foreignmark.shown_context(context, foreignmark.MARK_SCOPE).endswith(foreignask.NO_SESSION_TEXT)
     ((reply, kw),) = client.sent                                               # one system reply in their thread
     assert "asked its person" in reply and kw["root_id"] == e.post.id
     assert foreignhold.held_for(AGENT)[e.post.id].ask == "n1:projekt-x:801"
@@ -219,7 +242,8 @@ def test_tasks_first_followed_and_mandated_pass_and_a_follow_not_settled_waits_w
     monkeypatch.setattr(follow, "judge", pending)
     e = _event(agent, 2)
     assert _arrive(Client(), e) == foreigngate.LATER                       # judged again later
-    assert not e.held_back and not gatehost.asked and not foreignhold.held_for(AGENT)
+    assert not e.held_back and not gatehost.asked
+    assert [h.later for h in foreignhold.held_for(AGENT).values()] == [True]  # kept as not judged yet, no ask
 
 
 def test_an_answer_to_the_agent_s_own_question_passes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -267,9 +291,9 @@ def test_once_releases_exactly_the_post_unchanged() -> None:
     (released,) = _answer(client, held, "two")
     assert released.post == original and released.request_ok              # exactly the post, unchanged
     assert foreignhold.held_for(AGENT)[original.id].answer == "once"
-    assert foreignhold.shown([original], AGENT) == [original]               # read as it is from now on
+    assert _read([original]) == [TEXT]                                       # read as it is from now on
     e = _event()
-    assert _arrive(client, e) == foreigngate.DECIDED and e.request_ok       # a backfill reads it released
+    assert _arrive(client, e) == foreigngate.SKIP and not e.held_back      # a backfill: handed over once only
 
 
 def test_yes_and_here_without_a_newer_record_counts_as_once() -> None:
@@ -368,49 +392,14 @@ def test_a_dm_back_to_the_agent_s_own_dm_passes_within_24_hours() -> None:
     assert "_note_dm(uid, dm_sent)" in src                                  # post_message notes its DM over NATS
 
 
-def test_an_entry_with_no_answer_lapses_after_24_hours() -> None:
-    client = Client()
-    _, held = _held_with_ask(client)
-    assert held.post in foreignhold.held_for(AGENT, now=time.time() + 23 * 3600)
-    assert held.post not in foreignhold.held_for(AGENT, now=time.time() + 25 * 3600)
-
-
-# --- the read paths ----------------------------------------------------------------------------------------
-
-def test_every_read_path_shows_only_held_back_and_from_whom(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_ask_lapses_after_24_hours_the_post_stays_held() -> None:
+    """Review finding 2: the ask lapses, the hiding does not; an answer then releases nothing."""
     client = Client()
     original, held = _held_with_ask(client)
-    other = Post(id=f"n1:{HOME}:2", message="hi", raw={"id": f"n1:{HOME}:2", "message": "hi"})
-    original = Post(id=original.id, user_id=STRANGER, message=TEXT, raw={"id": original.id, "message": TEXT})
-    assert [p.message for p in foreignhold.shown([original, other], AGENT)] == ["held back, from stranger", "hi"]
-    assert foreignhold.shown([original], "another-agent") == [original]     # other agents read it as today
-    assert [p["message"] for p in foreignhold.shown_raw([original.json(), other.json()], AGENT)] == [
-        "held back, from stranger", "hi"]
-
-    async def thread(_root: str) -> Thread:
-        return Thread(root_id=original.id, posts=(original, other))
-
-    async def recent(**_kw: Any) -> list[Post]:
-        return [original, other]
-
-    async def lean(_client: Any, posts: Any, **_kw: Any) -> list[dict[str, Any]]:
-        return [{"message": p.message} for p in posts]
-
-    async def my_id(_c: Any) -> str:
-        return AGENT
-
-    async def channel_arg(_c: Any, cid: str) -> tuple[str, str]:
-        return cid, ""
-    fake = SimpleNamespace(thread=thread, list_recent=recent)
-    monkeypatch.setattr(server, "_get_client", lambda: fake)
-    monkeypatch.setattr(server, "_my_id", my_id)
-    monkeypatch.setattr(server, "_channel_arg", channel_arg)
-    monkeypatch.setattr(server.slim, "posts", lean)
-    for raw in (False, True):
-        out = asyncio.run(server.get_thread(original.id, raw=raw)) + asyncio.run(server.list_recent("c", raw=raw))
-        assert TEXT not in out and "held back, from stranger" in out
-    src = Path(hookapi.__file__).read_text()
-    assert "foreignhold.shown(await _raw_posts(" in src                     # /v1/posts, the hooks' read
+    later = time.time() + 25 * 3600
+    assert held.post in foreignhold.held_for(AGENT, now=later)
+    assert not foreignhold.open_asks(AGENT, now=later) and foreignhold.open_asks(AGENT)
+    assert foreignhold.held_for(AGENT, now=later)[held.post].lapsed(later)
 
 
 # --- the asks queue, the presence ----------------------------------------------------------------------------

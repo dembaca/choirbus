@@ -534,6 +534,11 @@ def parse_post_id(value: str) -> tuple[str, int] | None:
     return (m["channel"], int(m["seq"])) if m else None
 
 
+def _before_process(upto: int, created_ms: int, born_ms: int) -> bool:
+    """Without a read mark (`upto` 0), a replayed post written before this process started (RT-6.63 step 7)."""
+    return upto == 0 and created_ms < born_ms
+
+
 def dm_post_id(seq: int) -> str:
     """A direct message's id (plan B piece 3): a DM has no channel, so its id says so
     (`n1:@dm:<stream sequence>`) and no channel's post can carry it."""
@@ -927,6 +932,11 @@ class NatsPort:
         self._replaying: dict[str, asyncio.Task[None]] = {}
         self._replay_seen: OrderedDict[tuple[str, ...], None] = OrderedDict()
         self._born_ms = int(time.time() * 1000)
+        # RT-6.63 step 7: after a restart the home's consumer starts at the oldest held post (foreignrewind.rewind);
+        # what it replays up to the read mark's sequence (0: what came before this process) is kept in the memory
+        # for the gate's release and handed to nobody: channel -> that sequence.
+        self._rewound: dict[str, int] = {}
+        self._rewind_done = False  # once per process: a reconnect reads nothing again
         # Events that came over NATS from a person without a fresh approver record, judged as
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -1128,6 +1138,11 @@ class NatsPort:
                 key = bot if BOT_RE.fullmatch(bot) else "" if bot else self._name_before(login, owner)
                 since = (_since_from_read_mark(key, {self._s.home, *self._asked_extra()} - {""})
                          if key else {})
+                if key and not self._rewind_done:  # RT-6.63 step 7: the held posts read again, handed to nobody
+                    from . import foreignrewind  # late: it reads the store
+
+                    self._rewind_done = True
+                    since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
                 bus = NatsBus(self._s, login, owner, self._on_event, on_fatal=self._on_fatal,
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
@@ -3239,6 +3254,12 @@ class NatsPort:
         if entry is not None and entry[0] == ch and not entry[1].done() \
                 and self._bus is not None and ev.sender == self._bus.name:
             entry[1].set_result(post)
+        self._hand_post(post, ch, ev.stream_seq)
+
+    def _hand_post(self, post: Post, ch: str, seq: int) -> None:
+        """The post to the inbox, unless the rewound consumer replays it (RT-6.63 step 7)."""
+        if self._replayed_for_gate(ch, seq, post.create_at):
+            return
         self._tell(PostEvent(post=self.with_links(post),
                              channel_type="D" if ch == DM_SINCE else None,  # a DM: no channel
                              edited=False,
@@ -4825,6 +4846,28 @@ class NatsPort:
         if people:
             posts = sorted([*posts, *people], key=lambda p: p.create_at)
         return Thread(root, order=tuple(p.id for p in posts), posts=tuple(posts))
+
+    def known_post(self, post_id: str) -> Post | None:
+        """The post `post_id` as this session's NATS memory holds it, a DM (`n1:@dm:<seq>`) too, None when it holds
+        none (RT-6.63 step 7: a held post read again for its release, without a thread)."""
+        seq = parse_dm_id(post_id)
+        got = (DM_SINCE, seq) if seq is not None else parse_post_id(post_id)
+        if got is None:
+            return None
+        held = self._posts.get(got[0])
+        post = held.get(got[1]) if held is not None else None
+        return self.with_links(post) if post is not None else None
+
+    def _replayed_for_gate(self, ch: str, seq: int, created_ms: int) -> bool:
+        """A post the rewound consumer replays (RT-6.63 step 7): kept in the memory, handed to nobody, since the
+        agent had it before (up to the read mark's sequence, or before this process without one)."""
+        upto = self._rewound.get(ch)
+        if upto is None:
+            return False
+        if seq <= upto or _before_process(upto, created_ms, self._born_ms):
+            return True
+        self._rewound.pop(ch, None)  # past the replay: from here on as always
+        return False
 
     async def post_channel_id(self, post_id: str) -> str:
         got = parse_post_id(post_id)

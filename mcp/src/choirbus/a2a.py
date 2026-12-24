@@ -354,6 +354,17 @@ def with_user(bus: dict[str, Any] | None, user: Mapping[str, Any]) -> dict[str, 
     return out or None
 
 
+# Zero-width and other format characters (Unicode Cf): the bridge writes U+200B after the @ of a mention in its
+# copies (services/bridge mirror.go defuse), so a mention check reads a text without them (visible).
+_HIDDEN = re.compile("[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+
+
+def visible(text: str) -> str:
+    """The text as a reader sees it, without zero-width and format characters, for the mention checks
+    (unread.names_me, tasks.mentions, turnend.named): a bridge's copy names whom its original names."""
+    return _HIDDEN.sub("", text) if text else text
+
+
 def system(post: Post) -> bool:
     """A post the bus wrote as a system reply (props.<prefix>system, RT-6.16 step 9).
     Anyone can write props: callers honour it only for a bus agent's post."""

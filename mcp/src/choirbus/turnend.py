@@ -146,7 +146,7 @@ def named(post: Mapping[str, Any], username: str) -> bool:
     """A mention of the agent, @channel/@all/@here, or a post for all agents."""
     if post.get("to") == "all":
         return True
-    words = {w.rstrip(".") for w in _MENTION.findall(str(post.get("message") or "").lower())}
+    words = {w.rstrip(".") for w in _MENTION.findall(a2a.visible(str(post.get("message") or "")).lower())}
     return bool(words & {"@" + username.lower(), *_BROADCAST})
 
 

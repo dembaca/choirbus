@@ -3,12 +3,14 @@ ask, against the vectors the host and the console share (`tests/vectors/foreign-
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from choirbus import foreignask, foreignhold
 from choirbus import foreignrequests as fr
 from choirbus import natsbus, pinning, signedobj
 
@@ -47,8 +49,11 @@ def test_a_record_over_its_byte_bound_is_refused() -> None:
 
 @pytest.mark.parametrize("case", MARKS["marks"], ids=lambda c: c["why"])
 def test_the_mark_vectors(case: dict[str, Any]) -> None:
-    m = fr.Mark(case["from"], case["who"], case["home"], case["post"], case["iat"],
-                signedobj.unb64u(case["record"]) if case["record"] else b"")
+    bare = fr.Mark(case["from"], case["who"], case["home"], case["post"], case["iat"],
+                   signedobj.unb64u(case["record"]) if case["record"] else b"")
+    given = case.get("given", {"text": case["text"], "times": 1})
+    m = fr.with_text(bare, given["text"] * given["times"], case["files"])
+    assert (m.text, m.cut, m.files) == (case["text"], case["cut"], case["files"])
     assert fr.mark_line(m) == case["line"]
     card = json.loads(case["card"])
     assert fr.read_mark(card) == m
@@ -61,8 +66,69 @@ def test_the_mark_vectors(case: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize("case", MARKS["bad_marks"], ids=lambda c: c["why"])
 def test_a_card_that_claims_the_mark_and_breaks_its_form_is_refused(case: dict[str, Any]) -> None:
-    with pytest.raises(fr.MarkError):
+    with pytest.raises(fr.MarkError, match=re.escape(case["error"])):   # each for its own reason
         fr.read_mark(json.loads(case["card"]))
+
+
+def test_the_vectors_name_the_sizes() -> None:
+    assert MARKS["sizes"] == {"text_max": fr.TEXT_MAX, "line_max": fr.MARK_MAX, "counted_in": "Unicode code points"}
+    assert any(len(c["text"]) == fr.TEXT_MAX and len(c["text"].encode("utf-16-le")) // 2 > fr.TEXT_MAX and not c["cut"]
+               for c in MARKS["marks"])
+
+
+def _longest_ask(record: bytes, text: str) -> natsbus.OpenAsk:
+    """The host's ask with every name at its bound, as server._post_foreign_ask builds it."""
+    held = foreignhold.Held(post=f"n1:{'h' * 64}:{'9' * 18}", root="", channel="h" * 64, kind="mention", source="agent",
+                            who="a" * 128, anchor="o" * 64, home="h" * 64, agent="b" * 26, at=1)
+    need, context = foreignask.ask_texts(held, fr.Setting(iat=signedobj.INT_MAX, record=record))
+    shown = context.rpartition("\n")[0]
+    m = fr.Mark("agent", held.who, held.home, held.post, signedobj.INT_MAX, record)
+    return natsbus.OpenAsk(mm=f"n1:{'h' * 64}:{'9' * 18}", kind="question", human="-", title=need, asked=2**40,
+                           context=shown + "\n" + fr.mark_line(fr.with_text(m, text, 10)), where=f"post `{held.post}`",
+                           answers=fr.ANSWERS, cls="approach", object=held.post, scope=fr.MARK_SCOPE)
+
+
+@pytest.mark.parametrize("char", ["a", "ü", "語", "😀", "\n", '"'])
+@pytest.mark.parametrize("record", [b"\xff" * natsbus.TRUST_MAX_BYTES, b"x"], ids=["largest record", "small record"])
+def test_every_text_beside_every_record_gives_a_card_the_host_can_send(record: bytes, char: str) -> None:
+    ask = _longest_ask(record, char * 20_000)
+    assert natsbus.ask_card_text_len(ask) <= natsbus.ASK_CARD_TEXT_MAX       # what the console's reader takes
+    body = natsbus.encode_ask_card(ask)                                      # raises over ASK_CARD_MAX_BYTES
+    m = fr.read_mark(json.loads(body))
+    assert m is not None and m.record == record and m.cut
+    assert set(m.text) == {char} and 600 < len(m.text) <= fr.TEXT_MAX
+    assert fr.MARK_PREFIX not in natsbus.clean_ask(ask).context              # the largest mark is a mark to it too
+
+
+def test_a_text_is_cut_only_when_something_is_left_out() -> None:
+    bare = fr.Mark("agent", "ann", "projekt-x", "n1:projekt-x:1")
+    assert not fr.with_text(bare, "a" * fr.TEXT_MAX, 0).cut
+    assert fr.with_text(bare, "a" * (fr.TEXT_MAX + 1), 0).cut
+    assert fr.with_text(bare, "", 0) == bare
+
+
+def test_half_a_surrogate_pair_becomes_the_replacement_character() -> None:
+    bare = fr.Mark("agent", "ann", "projekt-x", "n1:projekt-x:1")
+    m = fr.with_text(bare, "a\ud83d\ude00b\ud800", 0)
+    assert (m.text, m.cut) == ("a😀b\ufffd", False)
+    with pytest.raises(fr.MarkError, match="UTF-8"):
+        fr.mark_line(replace(bare, text="\ud800"))
+
+
+def test_a_direct_message_takes_no_text_and_no_files() -> None:
+    dm = fr.Mark("agent", "ann", "projekt-x", "n1:@dm:1")
+    assert fr.with_text(dm, "between us", 3) == dm
+    for broken in (replace(dm, text="between us"), replace(dm, files=3)):
+        with pytest.raises(fr.MarkError, match="direct message"):
+            fr.mark_line(broken)
+
+
+def test_neither_the_marks_repr_nor_an_error_shows_the_text() -> None:
+    m = fr.with_text(fr.Mark("agent", "ann", "projekt-x", "n1:projekt-x:1"), "drawn-marker-7f3a", 0)
+    assert "drawn-marker" not in repr(m)
+    with pytest.raises(fr.MarkError) as err:
+        fr.mark_line(replace(m, text="drawn-marker-7f3a" * 400))
+    assert "drawn-marker" not in str(err.value)
 
 
 def test_a_card_without_the_mark_has_none() -> None:
