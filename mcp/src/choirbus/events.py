@@ -47,6 +47,16 @@ class ReactionEvent:
 
 
 @dataclass(frozen=True)
+class RemarkEvent:
+    """A person's remark from the operator console in the thread of an own open ask, its sender
+    trusted (RT-6.11 step 13, ADR-031). Never a post or a reply: no command, approval or answer by words."""
+
+    post: Post
+    channel_id: str
+    replayed: bool = False  # read back after a restart, not live
+
+
+@dataclass(frozen=True)
 class MembershipEvent:
     """Someone was added to a channel or removed from one (RT-6.22): the
     user ids the event names, and its name (for the log)."""
@@ -55,7 +65,7 @@ class MembershipEvent:
     name: str
 
 
-ChatEvent: TypeAlias = PostEvent | ReactionEvent | MembershipEvent
+ChatEvent: TypeAlias = PostEvent | ReactionEvent | RemarkEvent | MembershipEvent
 
 
 class EventStream(Protocol):

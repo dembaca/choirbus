@@ -459,6 +459,9 @@ class FakeChat:
         self.uploads.append({"channel_id": channel_id, "name": name, "size": len(data), "id": fid})
         return FileInfo(id=fid, name=name, extension=name.rpartition(".")[2], size=len(data))
 
+    def remarks_of(self, root: str) -> list[Post]:
+        return []
+
     async def thread(self, post_id: str) -> Thread:
         return Thread(post_id, posts=tuple(p for p in self._posts() if post_id in (p.id, p.root_id)))
 

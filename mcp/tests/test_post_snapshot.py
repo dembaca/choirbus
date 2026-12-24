@@ -68,6 +68,9 @@ class _Client:
     async def get_me(self):
         return model.Me(id=ME, username="agent-x")
 
+    def remarks_of(self, root):
+        return []
+
     # Every bot read without an owner: the owner split is off (ADR-001
     # activation), not left in doubt (ADR-016, RT-6.16).
     async def bot_description(self, user_id):
