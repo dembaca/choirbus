@@ -373,3 +373,58 @@ def test_a_copy_whose_author_cannot_be_named_is_held_while_a_record_is_in_force(
     _setting()
     assert _read([copy]) == ["held back, from " + foreignview.COPY_WHO]
     assert _arrive(Client(), _copy_event(copy)) == foreigngate.SKIP
+
+
+# --- part A's review of #1521 ---------------------------------------------------------------------------------
+
+def test_an_answer_to_the_agent_s_own_question_reads_on_a_page_with_its_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point 1: after a restart the session knows no thread; the page holds the agent's root and the answer, so
+    list_recent, coordinator("tasks") and the stall check read it as the inbox delivered it."""
+    _setting("nobody")
+    now = int(time.time() * 1000)
+    agent = natsbus.agent_name("carl", "U" + "C" * 55)
+    root = _post(1, AGENT, f"TASK @{agent} which port?", create_at=now - 5000)
+    answer = _post(2, agent, "ACK 8080", root_id=root.id, create_at=now - 1000)
+    other = _post(3, "hu:bob", "me too", root_id=root.id, create_at=now)
+
+    async def name(_c: Any, p: Post) -> str:
+        return p.user_id
+    monkeypatch.setattr(gate, "author_name", name)                         # gate.thread_facts: nothing cached
+    assert _read([root, answer, other]) == [root.message, "ACK 8080", "held back, from bob"]
+    assert _read([answer]) == ["held back, from " + agent]                  # without its root: held back
+
+
+def test_a_file_is_free_again_once_its_post_reads() -> None:
+    """Point 2: list_recent hides a reply in a thread it does not know; get_thread shows it, and its file."""
+    _setting()
+    root = _post(1, "hu:dembaca", "a root of someone else")
+    reply = _post(2, root_id=root.id, files=(FileInfo(id="h" * 26),))
+    assert _read([reply]) == [HELD] and foreignview.file_held("h" * 26)
+    assert _read([root, reply], whole=True) == [root.message, TEXT]
+    assert not foreignview.file_held("h" * 26)
+
+
+def test_a_failed_judgement_holds_back_only_what_may_be_addressed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point 3: in doubt only a stranger's post that may be addressed to the agent; the owner's and their agents'
+    stay readable, and so does a post naming nobody."""
+    from test_foreignrequests_judge import ME
+    _setting()
+
+    async def broken(*_a: Any, **_kw: Any) -> list[str]:
+        raise RuntimeError("no accounts")
+    monkeypatch.setattr(gate, "author_classes", broken)
+    client = Client()
+    client.owner_of = lambda uid: ME  # type: ignore[method-assign]  # every agent here: the owner's
+    own_agent = natsbus.agent_name("mine", "U" + "M" * 55)
+    posts = [_post(1, message=f"@{AGENT} {TEXT}"), _post(2, message="no mention"),
+             _post(3, f"hu:{ME}", f"@{AGENT} from my human"), _post(4, own_agent, f"@{AGENT} from a sibling")]
+    assert _read(posts, client=client) == [HELD, "no mention", f"@{AGENT} from my human", f"@{AGENT} from a sibling"]
+
+
+def test_hold_says_no_when_the_full_store_drops_the_new_entry_at_once() -> None:
+    """Point 4: a store full of open asks drops a new entry with no ask first: no ask may go out for it."""
+    for n in range(220):
+        foreignhold.hold(_entry(n, who=f"p{n}", ask=f"n1:x:{n + 1}"))
+    assert len(_stored()) <= foreignhold.BYTES_MAX
+    assert not foreignhold.hold(_entry(999, who="late" * 300))               # larger than any slack left
+    assert mm_id(999) not in foreignhold.held_for(AGENT)

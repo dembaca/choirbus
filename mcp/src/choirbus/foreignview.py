@@ -86,15 +86,58 @@ async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = F
 
 
 def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
-    """Every post the setting judges, held back: the judgement failed."""
+    """The judgement failed: every post the setting judges that may be addressed to the agent (a mention, a DM, a
+    reply) is held back, except one certainly of its circle (its owner, or an agent of that owner)."""
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
-    return {p.id: _who(a) if (a := foreigngate.author_of(client, p)) else COPY_WHO
-            for p in posts if _judged_here(client, p, me, copies)}
+    own, names = _circle(client), _names(client)
+    out: dict[str, str] = {}
+    for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(p, me, names)):
+        author = foreigngate.author_of(client, p)
+        if not _of(own, author):
+            out[p.id] = _who(author) if author is not None else COPY_WHO
+    return out
+
+
+def _circle(client: Any) -> str:
+    """This host's owner's anchor, "" where it cannot be read."""
+    try:
+        return foreigngate.owner(client)[0]
+    except Exception:  # noqa: BLE001 — nobody is certainly of the circle then
+        return ""
+
+
+def _names(client: Any) -> frozenset[str]:
+    try:
+        return identity.own_names(client)
+    except Exception:  # noqa: BLE001 — mentioned by its id only
+        return frozenset()
+
+
+def _may_address(p: Post, me: str, names: frozenset[str]) -> bool:
+    return bool(p.root_id) or ids.dm_seq(p.id) is not None or unread.names_me(p.message, me, me, names)
+
+
+def _of(own: str, author: Any) -> bool:
+    """The author is certainly of the circle of the host's owner `own`: the owner, or one of their agents."""
+    from .foreignmark import anchor
+
+    return bool(own and author is not None and anchor(author.anchor) == own)
 
 
 def _hold_files_of(posts: Sequence[Post], got: Mapping[str, str]) -> None:
-    for p in (p for p in posts if p.id in got):
-        hold_files(p)
+    """The files of the posts held back are refused, those of the posts shown free again (the same post judged
+    by a read that knows its thread, or released)."""
+    for p in posts:
+        if p.id in got:
+            hold_files(p)
+        else:
+            _free_own(p)
+
+
+def _free_own(post: Any) -> None:
+    for f in getattr(post, "files", ()) or ():
+        if _held_files.get(getattr(f, "id", "")) == post.id:
+            del _held_files[f.id]
 
 
 @dataclass
@@ -229,7 +272,8 @@ def _mine(r: _Read, p: Post, facts: Any) -> bool:
         return not r.whole
     if r.whole:
         return bool(facts.author == r.me or facts.first.get(r.me, p.create_at) < p.create_at)
-    return bool(facts.author == r.me or r.me in facts.posters)
+    unsure = getattr(facts, "partial", False)  # a page with the root: the agent's replies may lie outside it
+    return bool(facts.author == r.me or r.me in facts.posters or unsure)
 
 
 @dataclass
@@ -241,6 +285,7 @@ class _Thread:
     posters: set[str]
     last: dict[str, int]
     first: dict[str, int]
+    partial: bool = False  # from a read that is not the whole thread, with its root
 
 
 async def _facts(r: _Read, p: Post) -> Any:
@@ -248,16 +293,18 @@ async def _facts(r: _Read, p: Post) -> Any:
     if r.whole:
         return _whole(r.page, p)
     with gate.thread_reads(0):
-        return await gate.thread_facts(r.client, p.root_id, (r.me,))
+        known = await gate.thread_facts(r.client, p.root_id, (r.me,))
+    return known if known is not None else _whole(r.page, p, partial=True)
 
 
-def _whole(page: Sequence[Post], p: Post) -> _Thread | None:
+def _whole(page: Sequence[Post], p: Post, *, partial: bool = False) -> _Thread | None:
     """The facts of p's thread as they stood when p came: the agent's posts before it."""
     root = next((q for q in page if q.id == p.root_id), None)
     if root is None:
         return None
-    before = sorted((q for q in page if q.create_at < p.create_at and q.user_id), key=lambda q: q.create_at)
+    thread = (q for q in page if root.id in (q.id, q.root_id))
+    before = sorted((q for q in thread if q.create_at < p.create_at and q.user_id), key=lambda q: q.create_at)
     last = {q.user_id: q.create_at for q in before}
     first = {q.user_id: q.create_at for q in reversed(before)}
     return _Thread(author="" if root.from_webhook else root.user_id, named=tuple(tasks.mentions(root.message)),
-                   posters=set(last), last=last, first=first)
+                   posters=set(last), last=last, first=first, partial=partial)

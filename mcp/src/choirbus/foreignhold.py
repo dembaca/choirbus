@@ -341,7 +341,7 @@ def hold(h: Held, now: float | None = None) -> bool:
             return
         s.held.setdefault(h.post, h)
         took.append(True)
-    return _change(put, now) and bool(took)
+    return _change(put, now) and bool(took) and h.post in load(now).held  # _fit may have dropped it at once
 
 
 def held_for(agent: str, now: float | None = None) -> dict[str, Held]:
