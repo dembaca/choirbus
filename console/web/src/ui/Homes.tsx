@@ -942,7 +942,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   }, [])
 
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
-  const { approvals, foreign, settings, inRow, cells, selects, memberParts } =
+  const { approvals, foreign, settings, signAll, keys, inRow, cells, selects, memberParts } =
     useHomeSettings({ api, me, data, mine, open: openHome.open })
 
   const count = agentCounts(cards)
@@ -961,7 +961,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
-          <TrustSection a={approvals} f={foreign} s={settings} api={api} me={me} cards={cards} data={data} inRow={inRow} />
+          <TrustSection a={approvals} f={foreign} s={settings} all={signAll} api={api} me={me} cards={cards} data={data} inRow={inRow} />
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
@@ -978,7 +978,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
             )} />
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent}
-            approvals={memberParts} />}
+            approvals={memberParts} keys={keys} onKeys={approvals.setView} />}
         </div>
       )}
     </>

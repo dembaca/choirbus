@@ -5386,8 +5386,8 @@ the host tells them apart.
 - **The open asks in the presence** (point 11) are at most 16, the newest, by the same judgement as the level beside them; when the
   presence gets too long they go first. A malformed list costs only itself on the way to the page, never the level or the number.
 
-**Amendment 2026-12-24 (accepted for 0.133.0, the login service's part and the host's built, the console's not yet; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
-Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; built so far: `owner_key_list` in the attestation and the host (points 2 to 5); the console sends no unsigned record yet. Decided by the owner on the way: "without a passkey"
+**Amendment 2026-12-24 (accepted for 0.133.0, built; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
+Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; built: `owner_key_list` in the attestation, the host (points 2 to 5) and the console (points 3 and 4). Decided by the owner on the way: "without a passkey"
 means that no key of the person was ever pinned at their hosts, so removing a passkey switches no signature off (2026-12-23);
 unsigned, only a person's settings for their own agents count, "Accept foreign requests from" (ADR-045) among them, each person
 deciding for themselves (2026-12-24). Decided with the acceptance: following ("Accept tasks from") counts unsigned

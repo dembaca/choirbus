@@ -28,8 +28,9 @@ not hold for someone who can change the host's files (see [the end of this guide
   own human first. The agent's choirbus server
   marks the post `foreign`; keeping to it is an instruction to the agent
   ([who may wake an agent](../arc42/06-runtime-view.md#616-who-may-wake-an-agent),
-  [agent instructions](../../skills/choirbus/SKILL.md)). One exception: you can sign, with your passkey, that your
-  agents **follow** another person's coordinator in one home. Its tasks then count, but approve nothing
+  [agent instructions](../../skills/choirbus/SKILL.md)). One exception: you can set that your
+  agents **follow** another person's coordinator in one home, signed with your passkey or, before you ever had one,
+  without a signature (below). Its tasks then count, but approve nothing
   ([following](../arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
 
 ## Trust in another person
@@ -101,6 +102,10 @@ not hold for someone who can change the host's files (see [the end of this guide
   server lets it count for these, in the homes and until the day the setting names, and for nobody else's 👍. The ask itself
   says so. From 0.132.0 the user signs the setting on the console's Manage page; until they do, every approval needs the
   signature ([an ask whose unsigned approval is enough](../arc42/06-runtime-view.md#611-asking-a-human)).
+- **While a user never had a passkey,** their agents' hosts take two of their settings without a signature: whose
+  tasks their agents accept, and whose requests they answer. Whoever takes over the user's login or the console can then set them
+  too. The first passkey ends the first setting until the user signs it; the second one goes on until it is signed or
+  runs out ([a person's own settings without a passkey](../arc42/06-runtime-view.md#664-a-persons-own-settings-without-a-passkey)).
 - A *host* ask needs a fresh passkey tap each time. An *effect* ask needs one tap every 8 hours, then a click.
   Questions and a plain no still need no signature.
 - Your coding tool's permission prompt, on a pinned host: you allow it at the terminal or, from 0.132.0, in the console

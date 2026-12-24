@@ -17,6 +17,8 @@ export interface SavedForeign {
   took: string[]
   old: Record<string, number>
   failed: string[]
+  /** Sent without a signature, since the person never had a passkey (RT-6.64). */
+  unsigned?: true
 }
 
 const KEY = (anchor: string): string => `cb.trust.foreign.${anchor}`
@@ -30,8 +32,9 @@ const isTimes = (v: unknown): boolean =>
   v !== null && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "number")
 const isSetting = (v: Partial<SavedForeign>): boolean =>
   isLevel(v.default) && Array.isArray(v.homes) && v.homes.every(isEntry) && (v.own === undefined || isNames(v.own))
+const isMark = (v: unknown): boolean => v === undefined || v === true
 const isDelivery = (v: Partial<SavedForeign>): boolean =>
-  typeof v.envelope === "string" && isNames(v.took) && isNames(v.failed) && isTimes(v.old)
+  typeof v.envelope === "string" && [isNames(v.took), isNames(v.failed), isTimes(v.old), isMark(v.unsigned)].every(Boolean)
 
 function isSaved(v: Partial<SavedForeign> | null): v is SavedForeign {
   return v !== null && [v.until, v.iat, v.exp].every((x) => typeof x === "number") && isSetting(v) && isDelivery(v)

@@ -1,17 +1,25 @@
 import type { ConsoleApi, HomesAnswer, MyAgent, Operator } from "../api/types"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
 import { ForeignCell, ForeignSelect } from "./ForeignRequests"
+import { useFollows } from "./TrustFollow"
+import { loadKey } from "./TrustParts"
 import { useApprovals } from "./useApprovals"
 import { useForeign } from "./useForeign"
 import { useSettingsSigning } from "./useSettingsSigning"
+import { useSignAll } from "./useSignAll"
+import { keyState } from "../trust/unsigned"
 
 type In = { api: ConsoleApi; me: Operator; data: HomesAnswer | null; mine: MyAgent[] | null | undefined; open: string | null }
 
-/** The two signed settings of the Manage page, signed approvals and foreign requests, and what a home's row and
- * "Edit" show of them. `open`: the own home that is open; `isPublic`: of an own home. */
+/** The two signed settings of the Manage page, signed approvals and foreign requests, what a home's row and
+ * "Edit" show of them, and the signing of what went out without a signature (RT-6.64). `open`: the own home that is open; `isPublic`: of an own home. */
 export function useHomeSettings({ api, me, data, mine, open }: In) {
   const approvals = useApprovals({ api, me, data, mine })
-  const foreign = useForeign({ api, me, data, mine, view: approvals.view })
+  const foreign = useForeign({ api, me, data, mine, view: approvals.view, onView: approvals.setView })
+  const anchor = me.anchor ?? ""
+  const keys = keyState(approvals.view, loadKey(anchor)?.cred ?? null)
+  const [follows] = useFollows(anchor)
+  const signAll = useSignAll({ api, me, data, view: approvals.view, keys, follows, foreign })
   const settings = useSettingsSigning(approvals, foreign)
   const pairAt = settings.pairAt(open)
   // a home's forms hold the pair beside the selector that changed there, the signed approvals' first
@@ -33,5 +41,5 @@ export function useHomeSettings({ api, me, data, mine, open }: In) {
       select: <>{parts.select}<ForeignSelect f={foreign} home={home} data={data} pair={foreignPair(home)} /></>,
     }
   }
-  return { approvals, foreign, settings, inRow: pairAt !== null, cells, selects, memberParts }
+  return { approvals, foreign, settings, signAll, keys, inRow: pairAt !== null, cells, selects, memberParts }
 }

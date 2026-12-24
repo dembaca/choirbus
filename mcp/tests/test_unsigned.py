@@ -100,6 +100,24 @@ def test_any_other_form_is_refused_by_every_reader(what: str) -> None:
     assert not unsigned.any_of("follow") and not unsigned.any_of("foreign-requests")
 
 
+VECTORS = json.loads((Path(__file__).resolve().parents[2] / "tests" / "vectors" / "unsigned-settings.json").read_text())
+
+
+@pytest.mark.parametrize("case", VECTORS["good"], ids=lambda c: c["why"])
+def test_the_host_takes_what_the_consoles_page_writes(case: dict[str, Any]) -> None:
+    """The same file as `unsignedVectors.test.ts` (the page) and `test_trustsend.py` (the console's server)."""
+    c = unsigned.parse(case["envelope"].encode())
+    assert (c.kind, dict(c.obj), dict(c.proofs)) == (case["object"]["kind"], case["object"], {})
+    assert w.bare(case["object"]) == case["envelope"].encode()
+
+
+@pytest.mark.parametrize("envelope", [c["envelope"] for c in VECTORS["bad"]] + [VECTORS["signed"]],
+                         ids=[c["why"] for c in VECTORS["bad"]] + ["a signed one"])
+def test_the_host_refuses_the_other_vectors(envelope: str) -> None:
+    with pytest.raises(SignedObjectError):
+        unsigned.parse(envelope.encode())
+
+
 def test_the_signed_readers_still_refuse_every_unsigned_envelope() -> None:
     for raw in (w.bare(w.follow_obj()), w.bare(w.requests_obj())):
         with pytest.raises(SignedObjectError):
