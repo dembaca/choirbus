@@ -507,7 +507,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 loaded={promptsLoaded} onClearFocus={() => { go({ view: "asks" }) }} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
-              prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} />}
+              prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} onManage={() => { go({ view: "homes" }) }} />}
             <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={readsOn} prefs={prefs} onPrefs={setPrefs} onFail={fail}
               onAddAgent={openAddAgent} follow={place.follow} />
           </div>

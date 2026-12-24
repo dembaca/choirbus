@@ -108,6 +108,7 @@ export const KeyIcon = () => <RowIcon size={14} d="M8 11a4 4 0 1 1 0 8 4 4 0 0 1
 /** A badge's "Remove", and "Cancel". */
 export const CrossIcon = () => <RowIcon size={12} d="M5 5l14 14M19 5L5 19" />
 export const RenewIcon = () => <RowIcon size={14} d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
+export const ClockIcon = () => <RowIcon size={13} d="M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3.5 2" />
 /** An approval class: a pencil where it needs a signature, struck through where it does not. */
 export const SignIcon = ({ signed }: { signed: boolean }) =>
   <RowIcon d={`M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4${signed ? "" : "M3 3l18 18"}`} />

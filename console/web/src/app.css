@@ -399,6 +399,8 @@ button, input, select { font: inherit; color: inherit; }
 .chip--pr { color: var(--task); border-color: color-mix(in srgb, var(--task) 40%, transparent); }
 /* #199: a name another agent states too: shown, never as confirmed */
 .chip--shared { border-style: dashed; color: var(--ask-text); border-color: var(--ask-fill); }
+/* a signed setting or a mandate in its last 7 days (#1493) */
+.term-soon { display: inline-flex; align-items: center; gap: 5px; width: fit-content; padding: 2px 9px; border: 1px solid var(--ask-fill); border-radius: 999px; background: var(--ask-bg); color: var(--ask-text); font-size: 12px; font-weight: 600; white-space: nowrap; text-decoration: none; }
 
 /* the context bar: a thin track, the share filled */
 .ctx { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }

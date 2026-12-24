@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type MutableRefObject, type ReactNode } from "react"
+import { useEffect, useReducer, useRef, useState, type MouseEvent, type MutableRefObject, type ReactNode } from "react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
   type MemberAnswers, type Operator } from "../api/types"
 import { loginHref, SignedOutError } from "../api/http"
@@ -8,13 +8,15 @@ import { loadThread } from "./threadPosts"
 import { answerDisabled, overNats } from "./ThreadDrawer"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
-import { SpeechBubbleIcon } from "./icons"
+import { SpeechBubbleIcon, ClockIcon } from "./icons"
 import { Markdown } from "./markdown"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
 import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./AskSign"
-import { useWaived, WAIVED_MARK } from "./waived"
+import { useWaived, WAIVED_MARK, type Waived } from "./waived"
+import { shortDay } from "./term"
+import { searchOf } from "../nav"
 import "./Asks.css"
 
 export type { Sign } from "./AskSign"
@@ -178,11 +180,13 @@ export function answeredText(ask: Ask): string {
  * answer (whyNotHere). The need is plain text, never markup. */
 export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null,
   onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {}, prefs = DEFAULT_PREFS,
-  onPrefs = () => {}, onFollow }: {
+  onPrefs = () => {}, onFollow, onManage }: {
   api: ConsoleApi
   /** Open a home's follow form on the Manage page (RT-6.54 step 9); without it no ask offers
    * "Yes, and accept tasks from <owner> here". */
   onFollow?: (home: string) => void
+  /** Show the Manage page: where the marker of a setting that ends soon leads (#1493). */
+  onManage?: () => void
   /** The grouping and the folded groups, remembered per person (#800). */
   prefs?: Prefs
   onPrefs?: (patch: Partial<Prefs>) => void
@@ -260,6 +264,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
           return (
             <AskRow key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
               waived={waived(ask)}
+              onManage={onManage}
               onThread={thread}
               total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
               <Unfolded api={api} ask={ask} fresh={fresh}
@@ -372,9 +377,10 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, state, row }: {
 }
 
 /** One ask's row and, unfolded, its detail (the children). */
-function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived }: {
+function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived, onManage }: {
   ask: Ask
-  waived: boolean
+  waived: Waived | null
+  onManage?: () => void
   /** null: no thread here (a member's read-only view, ADR-035). */
   onThread: ((ask: Ask) => void) | null
   cards: readonly AgentCard[]
@@ -408,7 +414,7 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
             {ask.human ?? "no listed human"} · {ask.kind}
             {overNats(ask) && <> · <span title="asked over NATS; answer it here where its buttons show, else on its copy in Mattermost">over NATS</span></>}
           </span>
-          <WaivedNote show={waived} />
+          <WaivedNote waived={waived} onManage={onManage} />
         </span>
         <span className="asks__age num muted">{since(ask.at)}</span>
         <span className="asks__state">
@@ -592,9 +598,24 @@ export function approvalHeading(expired: boolean): string {
   return expired ? "It asked for approval of:" : "This counts as your approval of:"
 }
 
-/** The note of an ask an approval without a signature is enough for (RT-6.52 step 1b), else nothing. */
-function WaivedNote({ show }: { show: boolean }) {
-  return show ? <span className="asks__waived"><span className="chip">{WAIVED_MARK}</span></span> : null
+/** The note of an ask an approval without a signature is enough for (RT-6.52 step 1b), else nothing. In the
+ * last 7 days of the setting it names the end, amber, and leads to the Manage page (#1493). */
+export function WaivedNote({ waived, onManage }: { waived: Waived | null; onManage?: () => void }) {
+  if (waived === null) return null
+  if (waived.until === null) return <span className="asks__waived"><span className="chip">{WAIVED_MARK}</span></span>
+  const click = (e: MouseEvent<HTMLAnchorElement>) => {
+    e.stopPropagation() // not the row's fold
+    if (!onManage || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    onManage()
+  }
+  return (
+    <span className="asks__waived">
+      <a className="term-soon" href={searchOf({ view: "homes" })} onClick={click}>
+        <ClockIcon />{WAIVED_MARK} until {shortDay(waived.until)}
+      </a>
+    </span>
+  )
 }
 
 /** The chip of an open ask whose host dropped an unsigned answer (#1265), else nothing. */
