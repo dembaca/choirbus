@@ -543,9 +543,8 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
         })}
         {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} who={who}
           login={login} onLoginStale={onLoginStale} threads={onThread !== null} remark={remark} />}
-        {answered && <RemarkAlone remark={remark} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
-        {answered && <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>}
+        {answered && <Answered ask={ask} remark={remark} />}
         <ReaderNote reads={onThread === null} mine={mine} member={memberAnswers} ask={ask} />
       </div>
       <ChatButton ask={ask} fresh={fresh} onThread={onThread} />
@@ -561,9 +560,15 @@ function remarkField(api: ConsoleApi, ask: Ask, mine: boolean, onThread: ((ask: 
     ? <RemarkBox api={api} ask={ask} who={who} /> : null
 }
 
-/** The field of an answered ask, which has no answer box: in a box of its own. */
-function RemarkAlone({ remark }: { remark: ReactNode }) {
-  return remark ? <div className="asks__box">{remark}</div> : null
+/** What stands under an answered ask: the field, which has no answer box then, in a box of
+ * its own, and where the answer is. */
+function Answered({ ask, remark }: { ask: Ask; remark: ReactNode }) {
+  return (
+    <>
+      {remark && <div className="asks__box">{remark}</div>}
+      <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>
+    </>
+  )
 }
 
 /** Whether the answer box stands under an ask: it is for the person or they may answer it,
