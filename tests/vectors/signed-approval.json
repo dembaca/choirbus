@@ -156,6 +156,30 @@
    "kind": "chat-approvals",
    "bytes": "{\"default\":\"most\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"host\"},{\"home\":\"h1\",\"level\":\"host\"},{\"home\":\"h2\",\"level\":\"host\"},{\"home\":\"h3\",\"level\":\"host\"},{\"home\":\"h4\",\"level\":\"host\"},{\"home\":\"h5\",\"level\":\"host\"},{\"home\":\"h6\",\"level\":\"host\"},{\"home\":\"h7\",\"level\":\"host\"},{\"home\":\"h8\",\"level\":\"host\"},{\"home\":\"h9\",\"level\":\"host\"},{\"home\":\"h10\",\"level\":\"host\"},{\"home\":\"h11\",\"level\":\"host\"},{\"home\":\"h12\",\"level\":\"host\"},{\"home\":\"h13\",\"level\":\"host\"},{\"home\":\"h14\",\"level\":\"host\"},{\"home\":\"h15\",\"level\":\"host\"}],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807776000,\"v\":1}",
    "digest": "3c54aa0ba82631e583f707d1814573e5612b12c401727a00030a86a3e50a0cf7"
+  },
+  {
+   "why": "a valid foreign-requests with a default only",
+   "kind": "foreign-requests",
+   "bytes": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "5c770affc7a578b7ce53d3aa175794d0c04422a0b7658825f1b8f08d78ba1685"
+  },
+  {
+   "why": "a valid foreign-requests with three homes, two persons approved in one",
+   "kind": "foreign-requests",
+   "bytes": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"approved\",\"people\":[\"alice\",\"bob.smith\"]},{\"home\":\"projekt-y\",\"level\":\"members\",\"people\":[]},{\"home\":\"projekt-z\",\"level\":\"nobody\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "de0c1e28d990f4da0e808ba5a49cb42be9185baebd17b257dc56984b04b4b600"
+  },
+  {
+   "why": "a valid foreign-requests with levels this release does not know: they read as today's rule",
+   "kind": "foreign-requests",
+   "bytes": "{\"default\":\"later\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"some\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "de1bee7d588ea54d385c72510c446c9d387da64a65b556e35f8c68f8aaba6c7b"
+  },
+  {
+   "why": "a valid foreign-requests for sixteen homes, 32 persons of 63 characters and 90 days",
+   "kind": "foreign-requests",
+   "bytes": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"p00xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p01xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h1\",\"level\":\"approved\",\"people\":[\"p02xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p03xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h2\",\"level\":\"approved\",\"people\":[\"p04xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p05xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h3\",\"level\":\"approved\",\"people\":[\"p06xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p07xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h4\",\"level\":\"approved\",\"people\":[\"p08xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p09xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h5\",\"level\":\"approved\",\"people\":[\"p10xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p11xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h6\",\"level\":\"approved\",\"people\":[\"p12xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p13xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h7\",\"level\":\"approved\",\"people\":[\"p14xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p15xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h8\",\"level\":\"approved\",\"people\":[\"p16xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h9\",\"level\":\"approved\",\"people\":[\"p18xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p19xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h10\",\"level\":\"approved\",\"people\":[\"p20xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p21xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h11\",\"level\":\"approved\",\"people\":[\"p22xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p23xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h12\",\"level\":\"approved\",\"people\":[\"p24xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p25xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h13\",\"level\":\"approved\",\"people\":[\"p26xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p27xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h14\",\"level\":\"approved\",\"people\":[\"p28xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p29xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h15\",\"level\":\"approved\",\"people\":[\"p30xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p31xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807776000,\"v\":1}",
+   "digest": "123a008d918e0ccc4baed227107357b0d272e5856667634c189ca533397032a6"
   }
  ],
  "bad_objects": [
@@ -558,6 +582,111 @@
    "why": "a chat-approvals with a level of seventeen letters",
    "rule": "schema",
    "raw": "{\"default\":\"aaaaaaaaaaaaaaaaa\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests for seventeen homes",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h1\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h2\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h3\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h4\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h5\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h6\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h7\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h8\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h9\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h10\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h11\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h12\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h13\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h14\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h15\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"h16\",\"level\":\"nobody\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests that names a home twice",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"nobody\",\"people\":[]},{\"home\":\"projekt-x\",\"level\":\"members\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with 33 approved persons in all",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"p0\",\"p1\",\"p2\",\"p3\",\"p4\",\"p5\",\"p6\",\"p7\",\"p8\",\"p9\",\"p10\",\"p11\",\"p12\",\"p13\",\"p14\",\"p15\",\"p16\"]},{\"home\":\"h1\",\"level\":\"approved\",\"people\":[\"p0\",\"p1\",\"p2\",\"p3\",\"p4\",\"p5\",\"p6\",\"p7\",\"p8\",\"p9\",\"p10\",\"p11\",\"p12\",\"p13\",\"p14\",\"p15\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with 33 approved persons in one home",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"p0\",\"p1\",\"p2\",\"p3\",\"p4\",\"p5\",\"p6\",\"p7\",\"p8\",\"p9\",\"p10\",\"p11\",\"p12\",\"p13\",\"p14\",\"p15\",\"p16\",\"p17\",\"p18\",\"p19\",\"p20\",\"p21\",\"p22\",\"p23\",\"p24\",\"p25\",\"p26\",\"p27\",\"p28\",\"p29\",\"p30\",\"p31\",\"p32\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests that approves a person twice in one home",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"alice\",\"alice\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with an anchor of 65 characters",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with an anchor in upper case",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"Alice\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with an anchor of the unbound sender",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"-\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with an anchor with a space",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"alice smith\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with an anchor with a colon",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":[\"hu:alice\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with a home entry without people",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\"}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with people as a text",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h0\",\"level\":\"approved\",\"people\":\"alice\"}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with people at the top",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"people\":[\"alice\"],\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests valid over 90 days",
+   "rule": "term",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807776001,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests whose term ends where it begins",
+   "rule": "term",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1800000000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests whose exp is more than 7 days after iat",
+   "rule": "life",
+   "raw": "{\"default\":\"approved\",\"exp\":1800604801,\"homes\":[],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests that claims to approve",
+   "rule": "schema",
+   "raw": "{\"approves\":\"yes\",\"default\":\"approved\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests without a default",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests with a level of two words",
+   "rule": "schema",
+   "raw": "{\"default\":\"home members\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests over 5 KiB: a long credential id beside sixteen full homes",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"h00xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p00xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p01xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h01xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p02xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p03xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h02xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p04xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p05xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h03xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p06xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p07xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h04xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p08xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p09xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h05xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p10xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p11xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h06xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p12xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p13xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h07xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p14xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p15xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h08xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p16xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h09xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p18xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p19xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h10xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p20xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p21xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h11xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p22xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p23xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h12xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p24xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p25xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h13xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p26xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p27xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h14xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p28xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p29xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]},{\"home\":\"h15xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"level\":\"aaaaaaaaaaaaaaaa\",\"people\":[\"p30xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"p31xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",\"signer_key\":\"QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a foreign-requests for a home's name off the directory's rule",
+   "rule": "schema",
+   "raw": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"Projekt X\",\"level\":\"nobody\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
   }
  ],
  "assertions": [
@@ -1469,6 +1598,60 @@
    "bytes": "{\"default\":\"constructor\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"chat-approvals\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
    "home": "projekt-x",
    "level": "all"
+  }
+ ],
+ "foreign_levels": [
+  {
+   "why": "a record without homes gives its default and nobody approved",
+   "bytes": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-x",
+   "level": "approved",
+   "people": []
+  },
+  {
+   "why": "a home's own entry goes before the default, with its people",
+   "bytes": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"approved\",\"people\":[\"alice\",\"bob.smith\"]},{\"home\":\"projekt-y\",\"level\":\"members\",\"people\":[]},{\"home\":\"projekt-z\",\"level\":\"nobody\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-x",
+   "level": "approved",
+   "people": [
+    "alice",
+    "bob.smith"
+   ]
+  },
+  {
+   "why": "another home's own level",
+   "bytes": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"approved\",\"people\":[\"alice\",\"bob.smith\"]},{\"home\":\"projekt-y\",\"level\":\"members\",\"people\":[]},{\"home\":\"projekt-z\",\"level\":\"nobody\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-y",
+   "level": "members",
+   "people": []
+  },
+  {
+   "why": "a home may be stricter than the default",
+   "bytes": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"approved\",\"people\":[\"alice\",\"bob.smith\"]},{\"home\":\"projekt-y\",\"level\":\"members\",\"people\":[]},{\"home\":\"projekt-z\",\"level\":\"nobody\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-z",
+   "level": "nobody",
+   "people": []
+  },
+  {
+   "why": "a home the record does not name has the default and nobody approved",
+   "bytes": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"approved\",\"people\":[\"alice\",\"bob.smith\"]},{\"home\":\"projekt-y\",\"level\":\"members\",\"people\":[]},{\"home\":\"projekt-z\",\"level\":\"nobody\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-w",
+   "level": "approved",
+   "people": []
+  },
+  {
+   "why": "a home's name is compared as a whole",
+   "bytes": "{\"default\":\"approved\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"approved\",\"people\":[\"alice\",\"bob.smith\"]},{\"home\":\"projekt-y\",\"level\":\"members\",\"people\":[]},{\"home\":\"projekt-z\",\"level\":\"nobody\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt",
+   "level": "approved",
+   "people": []
+  },
+  {
+   "why": "an unknown level is given as written",
+   "bytes": "{\"default\":\"later\",\"exp\":1800000600,\"homes\":[{\"home\":\"projekt-x\",\"level\":\"some\",\"people\":[]}],\"iat\":1800000000,\"kind\":\"foreign-requests\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "home": "projekt-x",
+   "level": "some",
+   "people": []
   }
  ]
 }

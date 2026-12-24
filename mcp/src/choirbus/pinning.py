@@ -39,6 +39,7 @@ PROOFS: dict[str, frozenset[str]] = {
     "key-removed": frozenset({"assertion"}),
     "follow": frozenset({"assertion"}),  # ADR-030 point 3
     "chat-approvals": frozenset({"assertion"}),  # ADR-025's amendment of 2026-12-23 (#1379)
+    "foreign-requests": frozenset({"assertion"}),  # ADR-045 point 2 (#1495), as a chat-approvals
 }
 
 

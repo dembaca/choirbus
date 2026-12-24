@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
-  type Bytes, type ChatApprovals, ALGS, APPROVAL_LEVELS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, chatApprovalLevel, checkSignedTimes, checkWindow,
+  type Bytes, type ChatApprovals, type ForeignRequests, ALGS, FOREIGN_LEVELS, foreignRequestLevel, APPROVAL_LEVELS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, chatApprovalLevel, checkSignedTimes, checkWindow,
   digest, encode, fromHex, ownerKeyMac, parse, unb64u, verifyAssertion, verifyOwnerKeyMac,
 } from "./signedobj"
 
@@ -84,7 +84,7 @@ describe("the objects", () => {
     expect(new Set(Object.keys(LIFE))).toEqual(new Set(KINDS))
   })
   it("knows the three kinds of a person's own key and the follow record, and none that invited another person", () => {
-    expect([...KINDS].sort()).toEqual(["chat-approvals", "follow", "key-added", "key-removed", "owner-key"])
+    expect([...KINDS].sort()).toEqual(["chat-approvals", "follow", "foreign-requests", "key-added", "key-removed", "owner-key"])
     const gone = VECTORS.bad_objects.filter((c) => String(c.why).endsWith("no kind since 0.123.0"))
     expect(gone).toHaveLength(5)
     for (const c of gone) expect(() => parse(text(c.raw))).toThrow(/kind/)
@@ -183,5 +183,19 @@ describe("the level a chat-approvals record gives a home (#1379)", () => {
   }
   it("the vectors give every level", () => {
     expect(new Set(VECTORS.approval_levels.map((c) => c.level))).toEqual(new Set(APPROVAL_LEVELS))
+  })
+})
+
+describe("the level and the people a foreign-requests record gives a home (ADR-045, #1495)", () => {
+  for (const c of VECTORS.foreign_levels) {
+    it(c.why, () => {
+      const [kind, obj] = parse(text(c.bytes))
+      expect(kind).toBe("foreign-requests")
+      expect(foreignRequestLevel(obj as unknown as ForeignRequests, c.home)).toEqual([c.level, c.people])
+    })
+  }
+  it("the vectors give every level", () => {
+    const got = new Set(VECTORS.foreign_levels.map((c) => c.level))
+    for (const level of FOREIGN_LEVELS) expect(got.has(level)).toBe(true)
   })
 })

@@ -1,0 +1,97 @@
+{
+ "about": "The mark on the server's ask for a held foreign request (ADR-045, #1495): mcp/src/choirbus/foreignrequests.py writes and reads it, the console's Asks page reads it. `line` is the card's last context line; `card` a whole card v3 (its `context` ends with the line).",
+ "marks": [
+  {
+   "why": "an agent asks, no record in force",
+   "from": "agent",
+   "who": "ann-laptop-abc23",
+   "home": "projekt-x",
+   "post": "n1:projekt-x:4711",
+   "iat": 0,
+   "record": "",
+   "line": "foreign_request: {\"from\":\"agent\",\"home\":\"projekt-x\",\"iat\":0,\"post\":\"n1:projekt-x:4711\",\"record\":\"\",\"v\":1,\"who\":\"ann-laptop-abc23\"}",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "sha256": "3185da1918ef078e5b4f87a05d42be13244f53a25334928965fa4efeef85b859"
+  },
+  {
+   "why": "a person asks in a DM, the record in force on the card",
+   "from": "person",
+   "who": "bob.smith",
+   "home": "projekt-x",
+   "post": "n1:@dm:12",
+   "iat": 1800000000,
+   "record": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ",
+   "line": "foreign_request: {\"from\":\"person\",\"home\":\"projekt-x\",\"iat\":1800000000,\"post\":\"n1:@dm:12\",\"record\":\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\",\"v\":1,\"who\":\"bob.smith\"}",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":1800000000,\\\"post\\\":\\\"n1:@dm:12\\\",\\\"record\\\":\\\"eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVhCd2NtOTJaV1FpTENKbGVIQWlPakU0TURBd01EQTJNREFzSW1odmJXVnpJanBiZXlKb2IyMWxJam9pY0hKdmFtVnJkQzE0SWl3aWJHVjJaV3dpT2lKaGNIQnliM1psWkNJc0luQmxiM0JzWlNJNld5SmhiR2xqWlNJc0ltSnZZaTV6YldsMGFDSmRmU3g3SW1odmJXVWlPaUp3Y205cVpXdDBMWGtpTENKc1pYWmxiQ0k2SW0xbGJXSmxjbk1pTENKd1pXOXdiR1VpT2x0ZGZTeDdJbWh2YldVaU9pSndjbTlxWld0MExYb2lMQ0pzWlhabGJDSTZJbTV2WW05a2VTSXNJbkJsYjNCc1pTSTZXMTE5WFN3aWFXRjBJam94T0RBd01EQXdNREF3TENKcmFXNWtJam9pWm05eVpXbG5iaTF5WlhGMVpYTjBjeUlzSW01dmJtTmxJam9pUVVGRlEwRjNVVVpDWjJOSlExRnZURVJCTUU5RWR5SXNJbk5wWjI1bGNpSTZJbWgxT21GdWJpSXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014UmxwRlVsUlJVU0lzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiQUFBQSIsImNsaWVudF9kYXRhX2pzb24iOiJlMzAiLCJzaWduYXR1cmUiOiJBQUFBIn19LCJ2IjoxfQ\\\",\\\"v\\\":1,\\\"who\\\":\\\"bob.smith\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:@dm:12\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from bob.smith\",\"v\":3,\"where\":\"~projekt-x\"}",
+   "sha256": "d3ad4830fa4441cc3b095edfcd74a0a8cbcde51759db7a7a8a68e3ddb05638ef"
+  }
+ ],
+ "bad_marks": [
+  {
+   "why": "the mark on an effect ask",
+   "card": "{\"action\":\"merge\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"effect\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "the mark on an approval",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"approval\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "the answers in another order",
+   "card": "{\"action\":\"\",\"answers\":[\"Once\",\"Yes, and here\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "two answers only",
+   "card": "{\"action\":\"\",\"answers\":[\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "no mark line at the end of the context",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone asks.\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "the mark line not last",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\\nmore\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "the object another post than the mark's",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:1\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "the requester neither an agent nor a person",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"bot\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "a person's anchor with a colon",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"hu:ann\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "the unbound sender as a person",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"person\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"-\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "a number without a record",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":5,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "a key the mark does not have",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"a\\\":1,\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "the mark of v 2",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\":\\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":2,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  },
+  {
+   "why": "the mark's JSON with a space",
+   "card": "{\"action\":\"\",\"answers\":[\"Yes, and here\",\"Once\",\"No\"],\"asked\":1800000100,\"class\":\"approach\",\"context\":\"Someone of another circle asks one of your agents.\\n\\nforeign_request: {\\\"from\\\": \\\"agent\\\",\\\"home\\\":\\\"projekt-x\\\",\\\"iat\\\":0,\\\"post\\\":\\\"n1:projekt-x:4711\\\",\\\"record\\\":\\\"\\\",\\\"v\\\":1,\\\"who\\\":\\\"ann-laptop-abc23\\\"}\",\"decision\":\"Let it answer?\",\"kind\":\"question\",\"mm\":\"n1:projekt-x:4712\",\"object\":\"n1:projekt-x:4711\",\"recommendation\":\"\",\"scope\":\"foreign_request/1\",\"title\":\"A request from ann-laptop-abc23\",\"v\":3,\"where\":\"~projekt-x\"}"
+  }
+ ],
+ "answers": [
+  "Yes, and here",
+  "Once",
+  "No"
+ ],
+ "answer_ids": [
+  "yes_here",
+  "once",
+  "no"
+ ]
+}
