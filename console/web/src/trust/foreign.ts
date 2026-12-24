@@ -12,28 +12,31 @@ export interface Requester { anchor: string; name: string }
 
 type Listed = [sub: string, anchor: string | undefined]
 
-/** The members of a home the person owns, by its own `members`; undefined where they own no such home. */
-const ownMembers = (home: string, data: HomesAnswer): Listed[] | undefined =>
-  data.owned.find((h) => h.name === home && !h.retired)
+/** The members of the asked home by its own `members`; undefined where the person owns no such home. */
+const ownMembers = (f: ForeignInfo, data: HomesAnswer): Listed[] | undefined =>
+  data.owned.find((h) => h.name === f.home && !h.retired)
     ?.members?.map((sub) => [sub, data.member_anchors?.[sub]])
 
-/** The owner of a home the person belongs to, and nobody else of it. */
-const ownerOf = (home: string, data: HomesAnswer): Listed[] =>
-  (data.member ?? []).filter((h) => h.name === home && h.state !== "retired").map((h) => [h.owner, h.owner_anchor])
+/** The owner of the asked home where the person belongs to it, and nobody else of it. */
+const homeOwner = (f: ForeignInfo, data: HomesAnswer): Listed[] =>
+  (data.member ?? []).filter((h) => h.name === f.home && h.state !== "retired").map((h) => [h.owner, h.owner_anchor])
 
 /** A member of a home the person owns, or the owner of one they belong to, by the anchor the card names. */
-function person(who: string, home: string, data: HomesAnswer): Requester | null {
-  const found = (ownMembers(home, data) ?? ownerOf(home, data)).find(([, anchor]) => normalAnchor(anchor) === who)
+function person(f: ForeignInfo, data: HomesAnswer): Requester | null {
+  const who = normalAnchor(f.who)
+  const found = (ownMembers(f, data) ?? homeOwner(f, data)).find(([, anchor]) => normalAnchor(anchor) === who)
   const name = found && data.names[found[0]]
   return name ? { anchor: who, name } : null
 }
 
+/** The person behind an agent, by the server's word from its attestation. */
+const behindAgent = (f: ForeignInfo): Requester | null =>
+  f.anchor !== undefined && f.name ? { anchor: normalAnchor(f.anchor), name: f.name } : null
+
 /** Who asks, or null where nothing but the card says so. Never the person signing. */
 export function requester(f: ForeignInfo, me: string, data: HomesAnswer | null): Requester | null {
-  const got = f.from === "agent"
-    ? f.anchor !== undefined && f.name ? { anchor: normalAnchor(f.anchor), name: f.name } : null
-    : data === null ? null : person(normalAnchor(f.who), f.home, data)
-  return got === null || got.anchor === "" || got.anchor === normalAnchor(me) ? null : got
+  const got = f.from === "agent" ? behindAgent(f) : data && person(f, data)
+  return got === null || ["", normalAnchor(me)].includes(got.anchor) ? null : got
 }
 
 export type HeldRecord = ForeignRequests & { iat: number; signer: string; signer_key: string }
