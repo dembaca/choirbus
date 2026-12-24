@@ -1866,7 +1866,9 @@ class ConsoleRemark:
 def _remark_text(v: object) -> str:
     """1 to REMARK_TEXT_MAX bytes of well-formed UTF-8, no control character but the line break
     and no direction character."""
-    if not isinstance(v, str) or not _wellformed(v) or _CARD_CONTROL.search(v.replace("\n", "")):
+    if not isinstance(v, str) or not _wellformed(v):
+        raise MessageError("text is not a remark's text")
+    if _CARD_CONTROL.search(v.replace("\n", "")):
         raise MessageError("text is not a remark's text")
     if not 0 < len(v.encode("utf-8")) <= REMARK_TEXT_MAX:
         raise MessageError("text is empty or too long")

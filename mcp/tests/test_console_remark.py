@@ -110,8 +110,9 @@ class _open:
         await self.w.inbox.close()
 
 
-async def _remark(w: World, text: str = TEXT, *, anchor: str = "dembaca", ask: int = SEQ,
-                  where: str = "home") -> str:
+async def _remark(w: World, text: str = TEXT, **at: Any) -> str:
+    """A remark by `anchor` (dembaca) under the ask `ask` (SEQ) in `where` (home); its post id."""
+    anchor, ask, where = at.get("anchor", "dembaca"), at.get("ask", SEQ), at.get("where", "home")
     w._seq += 1
     await w.port._on_console_remark(RemarkEvent(where, anchor, w._seq, time.time(), ConsoleRemark(ask, text)))
     return f"n1:{where}:{w._seq}"

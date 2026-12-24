@@ -636,7 +636,7 @@ def _approval(pid: str, ks: dict[str, str], cards: dict[str, str]) -> bool:
 def takes_remark_answer(uid: str, post_id: str) -> bool:
     """Whether a console remark ends the wait of `post_id` (RT-6.11 step 13): a question ask of class
     approach or none. An ask for an approval stays open."""
-    if kinds(uid).get(post_id) != "question":
+    if not uid or kinds(uid).get(post_id) != "question":
         return False
     return typed_of(_all_cards(uid).get(post_id, "")).get("class", "") in ("", "approach")
 

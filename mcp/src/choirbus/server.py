@@ -4615,6 +4615,11 @@ def _remark_woke(event: Any, item: dict[str, Any]) -> bool:
     return bool(event.kind == REMARK and item.get("remark_by_trusted") and not item.get("remark_held"))
 
 
+def _on_my_ask(event: Any, item: dict[str, Any]) -> bool:
+    """A trusted human's word on an open ask that wakes the agent: an answer, or a console remark."""
+    return _ask_answer(event, item) or _remark_woke(event, item)
+
+
 async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> None:
     """RT-6.2 step 2: an addressed event reached the agent — a mention or DM
     not gated, a trusted human's yes/no on its open ask, a human's plain post that
@@ -4626,7 +4631,7 @@ async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> Non
     uid = await _my_id(_get_client())
     if not uid:
         return
-    if any((e.kind in ("mention", "dm") and not e.gated) or _ask_answer(e, i) or _remark_woke(e, i)
+    if any((e.kind in ("mention", "dm") and not e.gated) or _on_my_ask(e, i)
            or (_human_task(e, i) and lease.plain_wake(uid, e.post.user_id))  # #618: the awaited taker too
            for e, i in zip(events, items, strict=False)):
         ownpost.delivered(uid)
@@ -4878,7 +4883,7 @@ def _remark_item(uid: str, event: Any, trusted: Mapping[str, str], questions: Ma
     if event.raw and event.raw["held"]:
         item["remark_held"] = True
     root = event.post.root_id
-    if uid and by_trusted and asks.takes_remark_answer(uid, root):
+    if by_trusted and asks.takes_remark_answer(uid, root):
         _note_answer(uid, root, event.post.create_at, thread=False, questions=questions)
     return item
 

@@ -133,7 +133,7 @@ from collections.abc import Set as AbstractSet
 from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
-from typing import Any, NamedTuple, Protocol, cast
+from typing import Any, NamedTuple, Protocol, TypeGuard, cast
 
 from . import (
     a2a,
@@ -1767,8 +1767,7 @@ class NatsPort:
             unread: list[PostEvent | ReactionEvent | RemarkEvent] = []
             while not q.empty():
                 ev = q.get_nowait()
-                if isinstance(ev, RemarkEvent) or (isinstance(ev, PostEvent) and is_person(ev.post.user_id)) or (
-                        isinstance(ev, ReactionEvent) and is_person(ev.reaction.user_id)):
+                if _from_person(ev):
                     unread.append(ev)
             self._unheard_people[:0] = unread
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
@@ -6172,6 +6171,15 @@ class _NatsStream:
 
     async def aclose(self) -> None:
         await self._source.close(self._queue)
+
+
+def _from_person(ev: Any) -> TypeGuard[PostEvent | ReactionEvent | RemarkEvent]:
+    """A person's event: a remark, or a post or reaction by a person over NATS."""
+    if isinstance(ev, PostEvent):
+        return is_person(ev.post.user_id)
+    if isinstance(ev, ReactionEvent):
+        return is_person(ev.reaction.user_id)
+    return isinstance(ev, RemarkEvent)
 
 
 def _event_ms(ev: PostEvent | ReactionEvent | RemarkEvent) -> int:

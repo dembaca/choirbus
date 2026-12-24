@@ -13,7 +13,6 @@ import dataclasses
 import logging
 import re
 import time
-from collections import deque
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import InitVar, dataclass, field
 from types import MappingProxyType
@@ -21,7 +20,7 @@ from typing import Any
 
 from . import (a2a, askroute, asks, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
                receipt, stats, unread, watermark, refusals)
-from .channel import broadcast
+from .channel import RemarkWakes, broadcast
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent, RemarkEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
@@ -37,8 +36,6 @@ log = logging.getLogger(__name__)
 # RT-6.11 step 13: a console remark. Like a reaction no post of the channel: it moves no read mark.
 REMARK = "remark"
 NOT_POSTS = ("reaction", REMARK)
-# How often one person's remarks wake a session per home (ADR-031 point 7); further ones are data.
-REMARK_WAKES, REMARK_WINDOW_SEC = 20, 3600.0
 OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhandover.KIND,
               refusals.KIND,
               a2a.HOME_ACCESS)  # ... the own home, a guest or the lobby came or went (RT-6.10 step 8)
@@ -163,6 +160,14 @@ def _lane(post: Post) -> str:
     return watermark.lane(post.channel_id, post.id)
 
 
+def _counts(e: ClassifiedEvent) -> bool:
+    """Whether a queued event counts as waiting: not gated, none of the server's own, and no
+    console remark over its hourly bound (RT-6.11 step 13)."""
+    if e.gated or e.kind in OWN_EVENTS:
+        return False
+    return not (e.kind == REMARK and e.raw and e.raw["held"])
+
+
 @dataclass
 class WebSocketInbox:
     client: BusClient
@@ -224,7 +229,7 @@ class WebSocketInbox:
     # moment the socket opens, so without this a message can be delivered twice.
     _seen_ids: set[str] = field(default_factory=set, repr=False, init=False)
     # RT-6.11 step 13: (person, channel) -> when their remarks woke (REMARK_WAKES).
-    _remark_wakes: dict[tuple[str, str], deque[float]] = field(default_factory=dict, repr=False, init=False)
+    _remark_wakes: RemarkWakes = field(default_factory=RemarkWakes, repr=False, init=False)
     # Epoch s of the newest post seen in the home, for the status line (RT-6.10 step 3); None: none.
     last_home_at: int | None = field(default=None, repr=False, init=False)
     # Post ids queued as a mention or DM (RT-6.12 step 3): an edit of one wakes
@@ -758,19 +763,8 @@ class WebSocketInbox:
         if post.id in self._seen_ids:
             return
         self._seen_ids.add(post.id)
-        held = {"held": not self._remark_may_wake(post)}
+        held = {"held": not self._remark_wakes.take((post.user_id, post.channel_id))}
         await self._put(ClassifiedEvent(kind=REMARK, post=post, raw=held, replayed=event.replayed))
-
-    def _remark_may_wake(self, post: Post) -> bool:
-        """At most REMARK_WAKES wakes of one person in one home within REMARK_WINDOW_SEC."""
-        now = time.monotonic()
-        woke = self._remark_wakes.setdefault((post.user_id, post.channel_id), deque())
-        while woke and now - woke[0] >= REMARK_WINDOW_SEC:
-            woke.popleft()
-        if len(woke) >= REMARK_WAKES:
-            return False
-        woke.append(now)
-        return True
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
         await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
@@ -1023,7 +1017,7 @@ class WebSocketInbox:
         threads and reactions to an open ask are all queued events."""
         found: dict[str, list[ClassifiedEvent]] = {}
         for e in self._waiting():
-            if not e.gated and e.kind not in OWN_EVENTS and not (e.kind == REMARK and e.raw and e.raw["held"]):
+            if _counts(e):
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]

@@ -37,6 +37,7 @@ import re
 import secrets
 import signal
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -269,6 +270,28 @@ def _held(item: Mapping[str, Any]) -> bool:
     a human or its link post that does not name this agent (RT-6.6 step 5, #666): the
     asking agent owns it."""
     return bool(item.get("gated")) or (bool(item.get("human_ask")) and item.get("kind") not in ("mention", "dm"))
+
+
+# How often one person's remarks wake a session per home (ADR-031 point 7); further ones are data.
+REMARK_WAKES, REMARK_WINDOW_SEC = 20, 3600.0
+
+
+class RemarkWakes:
+    """The hourly bound of a session's wakes by console remarks (RT-6.11 step 13)."""
+
+    def __init__(self) -> None:
+        self._woke: dict[tuple[str, str], deque[float]] = {}
+
+    def take(self, key: tuple[str, str]) -> bool:
+        """Whether a remark of this (person, home) may wake: at most REMARK_WAKES within REMARK_WINDOW_SEC."""
+        now = time.monotonic()
+        woke = self._woke.setdefault(key, deque())
+        while woke and now - woke[0] >= REMARK_WINDOW_SEC:
+            woke.popleft()
+        if len(woke) >= REMARK_WAKES:
+            return False
+        woke.append(now)
+        return True
 
 
 def _own_rules(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) -> str | None:
