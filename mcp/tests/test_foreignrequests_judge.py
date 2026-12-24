@@ -206,7 +206,7 @@ TODAY = Setting()
     (AT["nobody"], Sender("agent", "carl"), "", False, AS_TODAY),               # the owner cannot be read
     (TODAY, Sender("agent", "carl"), ME, False, AS_TODAY),                       # no record: as today
     (Setting(wait=True), Sender("agent", "carl"), ME, False, fr.HOLD),          # the carrier not read
-    (AT["approved"], Sender("agent", ""), ME, False, AS_TODAY),                 # the attestation unread
+    (AT["approved"], Sender("agent", ""), ME, False, fr.WAIT),                  # its attestation unread: waits
     (AT["nobody"], Sender("person", "alice"), ME, False, fr.HOLD),
     (AT["nobody"], Sender("agent", "carl", member=True), ME, False, fr.HOLD),
     (AT["approved"], Sender("person", "alice"), ME, False, fr.REQUEST_OK),

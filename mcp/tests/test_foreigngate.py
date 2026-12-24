@@ -336,13 +336,15 @@ def test_an_answer_after_a_restart_is_taken_from_the_store() -> None:
     assert [e.post.id for e in _answer(client, held, "two")] == [original.id]
 
 
-def test_without_an_attested_owner_that_is_the_pinned_one_today_s_rule_holds(gatehost: SimpleNamespace) -> None:
+def test_an_attestation_of_another_owner_keeps_today_s_rule_one_not_read_waits(gatehost: SimpleNamespace) -> None:
+    """RT-6.63 step 4: an attestation that names another owner than the pinned one: today's rule; none read while
+    a record is known: held with no ask, judged again once it is back."""
     _setting()
     client = Client()
     client.attestation = SimpleNamespace(owner_anchor="someone-else", owner_name="x", home_public=False)
     assert _arrive(client, _event()) == foreigngate.PASS and not gatehost.asked
     client.attestation = None
-    assert _arrive(client, _event(n=2)) == foreigngate.PASS
+    assert _arrive(client, _event(n=2)) == foreigngate.LATER and not gatehost.asked
 
 
 def test_on_a_host_without_pins_the_ask_goes_to_the_attested_owner(monkeypatch: pytest.MonkeyPatch) -> None:

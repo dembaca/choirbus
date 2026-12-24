@@ -31,6 +31,7 @@ from choirbus import (a2a, asks, askstate, channel, foreignask, foreigngate, for
 from choirbus.model import FileInfo, Post
 
 MARKER = "drawnmarker7f3aq9zk"
+ENTRY = foreignhold.key(AGENT, MM_POST)
 REQUEST = f"Grüße! {MARKER} 😀\nwhere is it?"
 
 
@@ -260,7 +261,7 @@ def test_after_each_restart_once_from_the_console_delivers_exactly_once(chat: _B
 def test_a_restart_after_24_hours_asks_nothing_anew(chat: _Bus) -> None:
     client, _ = _asked(chat)
     at = foreignhold.held_for(AGENT)[MM_POST].at
-    foreignhold.update(MM_POST, at=at - foreignhold.HELD_SEC)                     # the hours count from the hold
+    foreignhold.update(ENTRY, at=at - foreignhold.HELD_SEC)                     # the hours count from the hold
     _new_process()
     asyncio.run(_judging(client).connected())
     assert len(chat.posted) == 1
@@ -273,12 +274,14 @@ class _Process:
         self.name, self.g = name, _judging(client)
         self.asked: set[str] = set()
         self.whole: dict[str, str] = {}
+        self.unwritten: dict[str, tuple[str, int]] = {}
         self.swept: set[str] = set()
 
     def run(self, monkeypatch: pytest.MonkeyPatch, job: Any) -> Any:
         with monkeypatch.context() as m:
             m.setattr(foreignhold, "_process", self.name)
             m.setattr(foreignhold, "_asked_here", self.asked)
+            m.setattr(foreignhold, "_unwritten", self.unwritten)
             m.setattr(asks, "_whole", self.whole)
             m.setattr(foreigngate, "_SWEPT", self.swept)
             foreignhold._forget()
@@ -319,8 +322,8 @@ def test_an_ask_whose_slot_another_process_took_meanwhile_is_closed(
     send, sent = foreigngate.post_ask, []
 
     async def taken(*args: Any) -> str:
-        assert foreignhold.clear_ask(MM_POST, foreignhold.RESERVED, wants_ask=True)
-        foreignhold.update(MM_POST, ask=theirs, by="other")
+        assert foreignhold.clear_ask(ENTRY, foreignhold.RESERVED, wants_ask=True)
+        foreignhold.update(ENTRY, ask=theirs, by="other")
         sent.append(await send(*args))
         return sent[-1]
     monkeypatch.setattr(foreigngate, "post_ask", taken)

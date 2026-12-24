@@ -290,7 +290,7 @@ def test_when_full_entries_with_no_ask_go_first_then_answered_ones() -> None:
     for n in range(400):
         kind = ({}, {"ask": "a", "answer": "once"}, {"ask": "a"}, {"ask": "a", "answer": "no"})[n % 4]
         h = _entry(n, who=f"p{n}", **kind)
-        state.held[h.post] = h
+        state.held[h.key] = h
     foreignhold._fit(state, now)
     assert len(foreignhold._encode(state)) <= foreignhold.BYTES_MAX
     left = [foreignhold._tier(h, now) for h in state.held.values()]
@@ -304,7 +304,7 @@ def test_an_unknown_field_is_kept_and_only_a_broken_entry_is_skipped() -> None:
     text = json.dumps({"form": 1, "held": [good, broken, "junk"], "nos": {"x h": [1, 2], "y h": "?"},
                        "dms": {"a b": 3, "c d": None}})
     state = foreignhold._decode(text)
-    assert list(state.held) == [mm_id(1)] and list(state.nos) == ["x h"] and list(state.dms) == ["a b"]
+    assert list(state.held) == [foreignhold.key(AGENT, mm_id(1))] and list(state.nos) == ["x h"] and list(state.dms) == ["a b"]
     assert json.loads(foreignhold._encode(state))["held"][0]["delivered"] is False
 
 

@@ -27,13 +27,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, foreignhold, foreignrequests as fr, gate, trust
+from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignrecord, foreignrequests as fr, foreignsweep, gate, trust
 from .foreignhold import Held
-from .foreignask import ASKED_TEXT, ask_texts, owner, public, requester as _requester, showable
-from .foreignmark import Mark, anchor
-from .foreignanswer import Answer, answerable, apply, from_owner
-from .foreignpost import UNREAD, close_ask, lost, off_loop as _off_loop, original, system_reply
-from .foreignrecord import AS_TODAY, Setting, current
+from .foreignask import owner, public
+from .foreignmark import anchor
+from .foreignpost import UNREAD, close_ask, lost, off_loop as _off_loop, original
+from .foreignrecord import AS_TODAY, Setting
 from .ids import dm_seq
 from .natsbus import is_nats_user
 
@@ -41,6 +40,7 @@ if TYPE_CHECKING:
     from .port import ChatPort
 
 log = logging.getLogger(__name__)
+current = foreignrecord.current  # the setting in force; the tests set their own
 
 PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 PASS, DECIDED, LATER = "", "decided", "later"  # what `arrive` says
@@ -49,7 +49,7 @@ RETRY_SEC = 30.0  # a post whose follow (or the carrier) is not settled is judge
 RELEASE_TRIES = 10  # a released post not read is tried again this often in a process, then at the next start
 SWEEP_TRIES = 3     # ... and at a new process's start, while its consumer replays it (foreignrewind), every
 SWEEP_WAIT_SEC = 5.0  # this many seconds
-ASKED, WAITS, FAILED = "asked", "waits", "failed"  # what `_ask` did
+ASKED, WAITS, FAILED = "asked", "waits", "failed"  # what `foreignsweep.ask` did
 ADDRESSED = ("mention", "dm")
 
 
@@ -106,6 +106,9 @@ class Gate:
     inbox: Any
     _tasks: set[asyncio.Future[Any]] = field(default_factory=set, repr=False)
     _timers: dict[str, tuple[Any, Any]] = field(default_factory=dict, repr=False)  # key -> (loop, its handle)
+    _asking: set[str] = field(default_factory=set, repr=False)    # entries whose ask is being sent now
+    _handing: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # entry -> the events handing it on now
+    _unfound: dict[str, int] = field(default_factory=dict, repr=False)  # entry marked `out` -> sweeps that missed it
 
     @property
     def client(self) -> Any:
@@ -119,6 +122,8 @@ class Gate:
         """The setting first, then, where it left the post as today, RT-6.16's gate. False: not queued now (its
         follow, or the carrier, is not settled; judged again later)."""
         got = await self._foreign(event, channel_type)
+        if got in (DECIDED, LATER):
+            self.keep_sweeping()  # after each post judged: an entry may be open now (RT-6.63 step 7)
         if got == SKIP:
             self.inbox.handled(event.post)  # its NATS post is the one delivered, or held; or hidden
             return False
@@ -166,7 +171,7 @@ class Gate:
                  anchor="", home="", agent=self.me, at=int(time.time()), post_at=int(post.create_at or 0),
                  **foreignhold.as_read(post))
         try:
-            kept = await _off_loop(foreignhold.wait, h)
+            kept = await _off_loop(foreignhold.wait, h, handed_on=self.flying(h.key, event))
         except foreignhold.Busy:
             kept = False  # not written: judged straight from its timer
         if time.time() * 1000 - (post.create_at or 0) >= foreignhold.HELD_SEC * 1000:
@@ -180,7 +185,7 @@ class Gate:
         """A waiting post the store did not keep, judged from its timer: by its entry where one was written since,
         never again where this process handed it on already (`foreignhold.settled_here`), else as the inbox does."""
         pid = event.post.id
-        if foreignhold.settled_here(pid):
+        if foreignhold.settled_here(foreignhold.key(self.me, pid)):
             return
         if pid in foreignhold.held_for(self.me):
             await self.safely(pid, event=event, channel_type=channel_type)
@@ -261,11 +266,26 @@ class Gate:
             return LATER
         if not _frees(v):
             return await self._hold_again(held, post, v)
-        if await _off_loop(foreignhold.settle, held.post, later=False):
-            await close_ask(self.client, held)
-            await self.handed(post, held)  # no longer held: its gated mark and its files free
-            await self.inbox._classified(event, _lane_type(held.post))  # judged anew: a request ok, or as today
+        event = _event(kind=held.kind, post=post)
+        self.fly(held.key, event)  # before the mark, so no sweep hands it on meanwhile
+        try:
+            if await _off_loop(foreignhold.settle, held.key, later=False):
+                await close_ask(self.client, held)
+                await self._hand_on(held, post, event)  # judged anew: a request ok, or as today
+        finally:
+            self.done(event)
         return ""
+
+    async def _hand_on(self, held: Held, post: Any, event: Any = None) -> None:
+        """A post whose entry is marked `out` (`foreignhold.settle`) handed on the inbox's way, judged anew; its
+        entry goes once the agent collected it (`collected`)."""
+        event = event or _event(kind=held.kind, post=post)
+        self.fly(held.key, event)
+        try:
+            await self.handed(post, held)  # no longer held: its gated mark and its files free
+            await self.inbox._classified(event, _lane_type(held.post))
+        finally:
+            self.done(event)
 
     async def _hold_again(self, held: Held, post: Any, v: _Verdict) -> str:
         if v.got == fr.HOLD_ASK and v.setting is not None:
@@ -277,8 +297,8 @@ class Gate:
     async def _hold_quietly(self, held: Held) -> None:
         """Asked about no more; an ask an earlier process sent, which no console answer reaches now, is closed."""
         if held.wants_ask:
-            await _off_loop(foreignhold.update, held.post, wants_ask=False)
-        if held.reaskable(time.time()) and await _off_loop(foreignhold.clear_ask, held.post, held.ask):
+            await _off_loop(foreignhold.update, held.key, wants_ask=False)
+        if held.reaskable(time.time()) and await _off_loop(foreignhold.clear_ask, held.key, held.ask):
             await close_ask(self.client, held)
 
     async def _ask_again(self, held: Held, post: Any, setting: Setting) -> str:
@@ -286,11 +306,11 @@ class Gate:
         process's own: not at a start, not at a reconnect) closed and asked anew by this one, once, by the one path
         that takes it off the entry (`foreignhold.clear_ask`)."""
         now = time.time()
-        if held.reaskable(now) and await _off_loop(foreignhold.clear_ask, held.post, held.ask, wants_ask=True):
+        if held.reaskable(now) and await _off_loop(foreignhold.clear_ask, held.key, held.ask, wants_ask=True):
             await close_ask(self.client, held)
             held = replace(held, ask="", wants_ask=True)
         if held.wants_ask and held.askable(now):
-            return await _ask(self, held, post, setting)
+            return await foreignsweep.ask(self, held, post, setting)
         return ""
 
     async def release(self, held: Held, tries: int = RELEASE_TRIES, *, last: bool = False) -> bool:
@@ -298,14 +318,14 @@ class Gate:
         True when this call handed it over (`foreignhold.take`: once, whichever path comes first). Not read:
         tried again (`tries` times, then at a new process's start, where the `last` try asks the requester to
         write anew when the post is not there); changed since it was held: not released, asked anew."""
-        if foreignhold.handed_here(held.post):
+        if foreignhold.handed_here(held.key):
             return False  # this process handed it over already: once
         post = await original(self.client, held)
         if post is None or post is UNREAD:
             await self._release_later(held, post, tries, last)
             return False
         if foreignhold.changed(held, post):
-            await self.ask_anew(held, post)
+            await self.ask_anew(held)
             return False
         return bool(await self.shielded(self._hand(held, post)))
 
@@ -320,7 +340,7 @@ class Gate:
         """Taken under the store's lock (`foreignhold.take`) and queued for the agent, marked request_ok, before
         anything else; then its files and gated mark free. The store not read under its lock: tried again."""
         try:
-            taken = await _off_loop(foreignhold.take, held.post, foreignhold.digest(post))
+            taken = await _off_loop(foreignhold.take, held.key, foreignhold.digest(post))
         except foreignhold.Busy:
             log.info("foreign request %s waits for the store to hand it over", held.post)
             self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post))
@@ -357,48 +377,63 @@ class Gate:
             log.warning("foreign request %s handed over, its gated mark not taken away: %s", held.post,
                         type(exc).__name__)
 
+    def fly(self, entry: str, event: Any) -> None:
+        """`event` hands on the entry (marked `out`, or about to be): in flight until the end of its way (`done`)."""
+        self._handing.setdefault(entry, []).append(event)
+
+    def flying(self, entry: str, event: Any = None) -> bool:
+        """An event hands the entry on now (`event`: this one)."""
+        events = self._handing.get(entry, [])
+        return any(e is event for e in events) if event is not None else bool(events)
+
+    def queued(self, event: Any) -> None:
+        """The inbox puts `event` in the agent's queue: where it hands on an entry marked `out`, that entry counts
+        as handed on in this process from now (`foreignhold.queued`), never before."""
+        entry = foreignhold.key(self.me, event.post.id)
+        if self.flying(entry, event) and not event.held_back:
+            foreignhold.queued(entry)
+
+    def done(self, event: Any) -> None:
+        """`event` went the inbox's way to its end, or was cancelled: no longer in flight."""
+        entry = foreignhold.key(self.me, event.post.id)
+        events = [e for e in self._handing.get(entry, []) if e is not event]
+        if events:
+            self._handing[entry] = events
+        else:
+            self._handing.pop(entry, None)
+
     def collected(self, post: Any) -> None:
-        """The agent collected a released post this process handed over: its entry is no longer `pending`, so a
-        new process hands it over no second time."""
-        if foreignhold.handed_here(post.id):
+        """The agent collected a post this process handed over (released, or handed on the inbox's way): its entry
+        is no longer `pending`, or goes, so a new process hands it over no second time."""
+        entry = foreignhold.key(self.me, post.id)
+        if foreignhold.handed_here(entry) or foreignhold.settled_here(entry):
             task = asyncio.ensure_future(self._collected(post.id))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
 
     async def _collected(self, pid: str) -> None:
         try:
-            await _off_loop(foreignhold.collected, pid)
+            await _off_loop(foreignhold.collected, foreignhold.key(self.me, pid))
         except foreignhold.Busy:  # not written: tried again, so a new process hands it over no second time
             self.once_in(" collected " + pid, RETRY_SEC, lambda: self._collected(pid))
 
-    async def ask_anew(self, held: Held, post: Any) -> None:
+    async def ask_anew(self, held: Held) -> None:
         """The post changed since it was held: the old ask closed, the answer void, asked again about it as it
-        is now; by the one path that takes the ask the caller saw off the entry (`foreignhold.clear_ask`)."""
-        if not await _off_loop(foreignhold.clear_ask, held.post, held.ask, answer="", pending=False,
-                               wants_ask=True, **foreignhold.as_read(post)):
+        is now (`foreignsweep.ask` keeps that read with the slot); by the one path that takes the ask the caller saw
+        off the entry (`foreignhold.clear_ask`)."""
+        try:
+            if not await _off_loop(foreignhold.clear_ask, held.key, held.ask, answer="", pending=False,
+                                   wants_ask=True):
+                return
+        except foreignhold.Busy:  # not written: judged again, which comes back here
+            self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post))
             return
         await close_ask(self.client, held)
         await self.ask_waiting()
 
-    async def ask_waiting(self) -> None:
-        """The held posts that wait for an ask's slot, oldest first, judged again (`rejudge`): asked about,
-        passed, or held quietly (ADR-045 point 4)."""
-        waiting = sorted((h for h in foreignhold.held_for(self.me).values() if h.waits_for_slot),
-                         key=lambda h: h.at)
-        for held in waiting:
-            if await self.safely(held.post) == FAILED:
-                self.once_in(_ASKS, RETRY_SEC, self.ask_waiting)  # not out: tried again
-                return
-        if waiting:
-            self._at_lapse()
-
-    def _at_lapse(self) -> None:
-        """While posts wait for a slot: the waiting ones judged again RETRY_SEC after the oldest open ask lapses
-        (HELD_SEC), which frees its slot."""
-        opened = foreignhold.open_asks(self.me)
-        if opened:
-            lapse = min(h.at for h in opened) + foreignhold.HELD_SEC - time.time()
-            self.once_in(_LAPSE, max(lapse, 0.0) + RETRY_SEC, self.ask_waiting)
+    ask_waiting = foreignsweep.ask_waiting  # the posts that wait for a slot asked about
+    sweep = foreignsweep.sweep  # the one pass over this agent's open entries (RT-6.63 step 7)
+    keep_sweeping = foreignsweep.keep_sweeping  # the next sweep while an entry is open
 
     def after_connect(self) -> None:
         """`connected` in a task of its own: a connect never waits for it."""
@@ -407,27 +442,8 @@ class Gate:
         task.add_done_callback(self._tasks.discard)
 
     async def connected(self) -> None:
-        """After each connect: a release not handed over yet is handed now; at a new process's first connect every
-        held entry is judged again too (RT-6.63 step 7, `rejudge`), until none of them waits to be judged."""
-        if self.me in _SWEEPING:
-            return  # one sweep per agent at a time: two connects in a row ask nothing twice
-        _SWEEPING.add(self.me)
-        try:
-            first = self.me not in _SWEPT
-            if await self._sweep(first) and first:
-                _SWEPT.add(self.me)
-            await self.ask_waiting()
-        finally:
-            _SWEEPING.discard(self.me)
-
-    async def _sweep(self, first: bool) -> bool:
-        """Each entry released and not handed over, and at a first connect each held one, judged again; True when
-        none of them waits to be judged."""
-        stays = False
-        for held in sorted(foreignhold.held_for(self.me).values(), key=lambda h: h.at):
-            if held.pending or first:
-                stays = await self.safely(held.post, start=first) == LATER or stays
-        return not stays
+        """After each connect: the sweep (RT-6.63 step 7)."""
+        await self.sweep()
 
     async def for_model(self, ask: str, user: str, emoji: str) -> bool:
         """Whether a reaction goes on to the model: one to an open ask of the agent, never to the server's ask
@@ -437,7 +453,7 @@ class Gate:
         if not asks.is_foreign(self.me, ask) and foreignhold.entry_of_ask(self.me, ask) is None:
             return True
         try:
-            await answer(self, ask, user, emoji)
+            await foreignanswer.answer(self, ask, user, emoji)
         except Exception as exc:  # noqa: BLE001 — the server's ask all the same: never the model's
             log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
         return False
@@ -492,6 +508,7 @@ def _undecided(v: Any) -> bool:
 
 
 _ASKS = " asks"  # the timer of the asks that did not go out (no post id has a space)
+_SWEEP = " sweep"  # the timer of the next sweep
 _SWEPT: set[str] = set()  # the agents whose held entries this process judged again, none left waiting
 _SWEEPING: set[str] = set()  # the agents whose connect judges their entries again now
 _LAPSE = " lapse"  # the timer of the oldest open ask's lapse
@@ -533,25 +550,20 @@ async def arrive(a: _Arrival) -> str:
     SKIP (a bridge's copy of a kept NATS post)."""
     if copy := _copy_of(a):
         return await _copy(a, copy)
+    if foreignsweep.handed_on_here(a):
+        return SKIP  # this process handed it on already, the agent has not collected it yet: once
     kept = foreignhold.held_for(a.me).get(a.event.post.id)
     if kept is not None and not kept.later:  # judged before (a restart, a backfill, an edit): as it was decided
         return await _as_kept(a, kept)
     if kept is None and a.event.rejudged:
         return SKIP  # judged again, and another path judged it first: it acted alone
     v = await verdict(a)
-    if await _taken_first(kept, v):
+    if await foreignsweep.taken_first(a, kept, v, _passes(v)):
         return SKIP  # no longer waiting: the path that took its entry hands it on, once
     got = await _act(a, v)
     if got == LATER:
         await a.gate.wait(a.event, a.channel_type)
     return got
-
-
-async def _taken_first(kept: Held | None, v: _Verdict) -> bool:
-    """A post not judged yet that passes now, whose entry another path took first (`foreignhold.settle`)."""
-    if kept is None or not _passes(v):
-        return False
-    return not await _off_loop(foreignhold.settle, kept.post, later=True)
 
 
 def _passes(v: _Verdict) -> bool:
@@ -631,9 +643,9 @@ async def _as_kept(a: _Arrival, kept: Held) -> str:
         return DECIDED
     if foreignhold.changed(kept, post):
         _blank(a.event, kept)
-        await a.gate.ask_anew(kept, post)
+        await a.gate.ask_anew(kept)
         return DECIDED
-    if kept.pending and not foreignhold.handed_here(kept.post):
+    if kept.pending and not foreignhold.handed_here(kept.key):
         await a.gate.shielded(a.gate._hand(kept, post))  # queued there, marked request_ok, once
     return SKIP
 
@@ -666,6 +678,7 @@ class Judging:
     setting: Setting
     owner: str
     public: bool
+    owner_waits: bool = False
     _senders: dict[tuple[str, str, str], tuple[bool, int]] = field(default_factory=dict)
 
     def sender(self, author: _Author, post: Any, outside: str) -> fr.Sender:
@@ -685,7 +698,21 @@ async def in_force() -> Setting:
 
 
 def judging(client: Any, me: str, setting: Setting) -> Judging:
-    return Judging(client, me, setting, owner(client)[0], public(client))
+    return Judging(client, me, setting, owner(client)[0], public(client), _owner_waits(client, me, setting))
+
+
+_OWNER_UNREAD: dict[str, float] = {}  # agent -> since when its own attestation is not read, this process
+
+
+def _owner_waits(client: Any, me: str, setting: Setting, now: float | None = None) -> bool:
+    """This agent's own owner is not read while a record is known: its posts wait (no ask) and are judged again
+    once the attestation is back, for at most foreignrecord.WAIT_SEC, under "Nobody" without end (RT-6.63 step 4)."""
+    at = time.time() if now is None else now
+    if not foreignask.owner_unread(client) or (setting.level == foreignrecord.AS_TODAY and not setting.wait):
+        _OWNER_UNREAD.pop(me, None)
+        return False
+    since = _OWNER_UNREAD.setdefault(me, at)
+    return setting.level == foreignrecord.NOBODY or at - since < foreignrecord.WAIT_SEC
 
 
 async def verdicts(j: Judging, items: list[Item]) -> dict[str, str]:
@@ -701,8 +728,9 @@ async def verdicts(j: Judging, items: list[Item]) -> dict[str, str]:
 
 
 def _verdict(j: Judging, i: Item, outside: str) -> str:
-    got = fr.judge(j.setting, j.sender(i.author, i.post, outside), j.owner, public=j.public).verdict
-    return LATER if j.setting.wait and got == fr.HOLD else got
+    got = fr.judge(j.setting, j.sender(i.author, i.post, outside), j.owner, public=j.public,
+                   owner_waits=j.owner_waits).verdict
+    return LATER if (j.setting.wait and got == fr.HOLD) or got == fr.WAIT else got
 
 
 async def _answer_why(j: Judging, i: Item) -> str:
@@ -773,7 +801,7 @@ def _waits(got: str, setting: Setting) -> bool:
 
 
 async def _ask_or_later(g: Gate, held: Held, post: Any, setting: Setting) -> None:
-    if await _ask(g, held, post, setting) == FAILED:
+    if await foreignsweep.ask(g, held, post, setting) == FAILED:
         g.once_in(_ASKS, RETRY_SEC, g.ask_waiting)
 
 
@@ -803,54 +831,6 @@ def _blank(event: Any, held: Held) -> None:
 
 
 # --- the ask -------------------------------------------------------------------------------------------------
-
-async def _ask(g: Gate, held: Held, post: Any, setting: Setting) -> str:
-    """The server's ask, to the attested owner only (ADR-045 point 4), and once one system reply to the requester.
-    One per person, home and agent, at most three open: the slot is taken under the store's lock before the ask
-    goes out (WAITS without one, FAILED when it did not go out: tried again). `post` is the held post as read now:
-    the text on the ask's full card and what the entry compares at a release come from this one read, so a yes
-    releases what the card showed."""
-    client = g.client
-    to, send = owner(client)[1], post_ask
-    if send is None or not to:
-        return WAITS
-    if not await _off_loop(foreignhold.reserve_ask, held.post, read=foreignhold.as_read(post)):
-        return WAITS
-    try:
-        shown = showable(held, post, getattr(g.inbox, "watched_channel_ids", ()))
-        ask = await send(client, Ask(held, *ask_texts(held, setting, shown), to=to,
-                                      link=held.post if shown is not None else ""))
-    except Exception as exc:  # noqa: BLE001 — the post stays held; the ask is tried again
-        log.info("foreign requests: no ask for post %s: %s", held.post, type(exc).__name__)
-        await _off_loop(foreignhold.unreserve, held.post)
-        return FAILED
-    if not await _off_loop(foreignhold.asked, held.post, ask, setting.iat if setting.record else 0):
-        await close_ask(client, replace(held, ask=ask))  # another process asked meanwhile, or it is held no longer
-        return WAITS
-    if not foreignhold.held_for(held.agent).get(held.post, held).told:
-        await system_reply(client, held, ASKED_TEXT)
-        await _off_loop(foreignhold.update, held.post, told=True)
-    return ASKED
-
-
-# --- the answers -----------------------------------------------------------------------------------------------
-
-async def answer(g: Gate, ask: str, user: str, emoji: str) -> bool:
-    """A reaction to an ask: True when it is the server's ask for a held post (it never reaches the model). Only
-    the attested owner's keycap answers it (Yes, and here, Once, No, by position), in the chat or the console."""
-    held = foreignhold.entry_of_ask(g.me, ask)
-    if held is None:
-        return False
-    if not answerable(held) or not await from_owner(g.client, user):
-        return True
-    in_force = await current()
-    index = (asks.choice_of(emoji) or 0) - 1
-    got = fr.answered(index, Mark(held.source, _requester(held), held.home, held.post, held.iat), in_force,
-                      held.anchor)
-    if got:
-        await apply(g, Answer(held, got, in_force))
-    return True
-
 
 # --- a new process ---------------------------------------------------------------------------------------------
 

@@ -156,7 +156,8 @@ def test_the_judgement_vectors(case: dict[str, Any]) -> None:
     setting = fr.Setting(wait=True) if case["level"] == "wait" else fr.Setting(case["level"], tuple(case["people"]))
     setting = replace(setting, iat=case["iat"])
     sender = fr.Sender(case["from"], case["anchor"], case["member"], case["fyi"], case["refused_iat"])
-    assert fr.judge(setting, sender, case["owner"], public=case["public"]).verdict == case["verdict"]
+    got = fr.judge(setting, sender, case["owner"], public=case["public"], owner_waits=case.get("owner_waits", False))
+    assert got.verdict == case["verdict"]
 
 
 def test_a_person_s_mark_takes_the_dots_only() -> None:

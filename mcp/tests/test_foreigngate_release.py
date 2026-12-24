@@ -75,6 +75,8 @@ class FullInbox(Inbox):
         return False
 
     async def _classified(self, event: Any, _channel_type: str | None) -> None:
+        if (gate_ := getattr(self, "_foreign", None)) is not None:
+            gate_.queued(event)  # as websocket_inbox does, right before it queues
         self.classified.append(event)
 
     async def _gate(self, _event: Any, _channel_type: str | None) -> None:
@@ -91,7 +93,9 @@ def quick(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _gate(client: Client) -> foreigngate.Gate:
-    return foreigngate.Gate(FullInbox(client))
+    inbox = FullInbox(client)
+    inbox._foreign = foreigngate.Gate(inbox)
+    return inbox._foreign
 
 
 def _arrive(g: foreigngate.Gate, event: Any) -> str:
@@ -172,7 +176,7 @@ def test_an_answered_post_not_read_yet_is_delivered_later_and_at_the_next_start(
     asyncio.run(g.connected())
     assert [e.post for e in g.inbox.queued] == [original] and g.inbox.queued[0].request_ok
     assert foreignhold.held_for(AGENT)[original.id].pending                     # owed until the agent collects it
-    foreignhold.collected(original.id)
+    foreignhold.collected(foreignhold.key(AGENT, original.id))
     assert not foreignhold.held_for(AGENT)[original.id].pending
     asyncio.run(g.connected())                                              # a reconnect: nothing twice
     assert len(g.inbox.queued) == 1
@@ -462,7 +466,7 @@ def test_the_ask_names_the_post_as_code_so_the_bridge_links_no_text(monkeypatch:
     _setting()
     held = Held(post=MM_POST, root="", channel="c", kind="mention", source="person", who="stranger",
                 anchor="stranger", home=HOME, agent=AGENT, at=int(time.time()))
-    need, context = foreigngate.ask_texts(held, asyncio.run(foreigngate.current()))
+    need, context = foreignask.ask_texts(held, asyncio.run(foreigngate.current()))
     ask = foreigngate.Ask(held, need, context, to="dembaca")
     assert asyncio.run(server._post_foreign_ask(Port(), ask)) == "n1:projekt-x:900"
     assert sent["where"] == f"post `{MM_POST}`"

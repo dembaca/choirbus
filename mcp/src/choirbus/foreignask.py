@@ -62,6 +62,12 @@ def owner(client: Any) -> tuple[str, str]:
     return (pinned, name) if pinned and attested == pinned else ("", "")
 
 
+def owner_unread(client: Any) -> bool:
+    """This agent's attestation, or the owner it names, is not read now (not: it names another owner than the
+    pinned one)."""
+    return not anchor(getattr(_attestation(client), "owner_anchor", "") or "")
+
+
 def _attestation(client: Any) -> Any:
     """This agent's own attestation by the login service, None without one."""
     own = getattr(client, "own_attestation", None)

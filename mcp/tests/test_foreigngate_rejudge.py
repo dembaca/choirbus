@@ -32,8 +32,12 @@ class JudgingInbox(FullInbox):
     """An inbox whose `_classified` judges as the real one does, and queues what passes."""
 
     async def _classified(self, event: Any, channel_type: str | None) -> None:
-        if await self._foreign.judge(event, channel_type):
-            self.queued.append(event)
+        try:
+            if await self._foreign.judge(event, channel_type):
+                self._foreign.queued(event)  # as websocket_inbox does, right before it queues
+                self.queued.append(event)
+        finally:
+            self._foreign.done(event)
 
 
 def _judging(client: Port) -> foreigngate.Gate:
@@ -256,9 +260,9 @@ def test_drop_and_update_reach_an_entry_kept_for_this_session_only(monkeypatch: 
     monkeypatch.setattr(foreignhold, "_name", lambda: "")               # the store cannot be used
     assert not foreignhold.hold(h)
     monkeypatch.setattr(foreignhold, "_name", name)                     # and can again
-    foreignhold.update(h.post, answer=foreignhold.ONCE)
+    foreignhold.update(h.key, answer=foreignhold.ONCE)
     assert foreignhold.held_for(AGENT)[h.post].answer == foreignhold.ONCE
-    foreignhold.drop(h.post)
+    foreignhold.drop(h.key)
     assert h.post not in foreignhold.held_for(AGENT)
 
 

@@ -84,6 +84,8 @@ class Held:
     told: bool = False       # the requester got the system reply that the agent asked its person
     later: bool = False      # not judged yet (the carrier or a follow not settled): judged again
     gone: bool = False       # the post could not be read again: the requester was asked to write anew
+    out: bool = False        # judged again and handed on the inbox's way, not collected yet: a new process hands
+                             # it on again (at least once across restarts, exactly once within one process)
     # The fields a later release wrote that this one does not know, kept as they are when it writes the entry.
     extra: tuple[tuple[str, Any], ...] = field(default=(), compare=False, repr=False)
 
@@ -119,6 +121,12 @@ class Held:
         return not self.gone and (self.later or self.pending or not self.answer)
 
     @property
+    def key(self) -> str:
+        """Its key in the store: one entry per agent and post, so two agents of one owner named in one post each
+        keep their own (`key`)."""
+        return key(self.agent, self.post)
+
+    @property
     def waits_for_slot(self) -> bool:
         """Held, judged, unanswered and readable, and waiting for an ask's slot (`reserve_ask`)."""
         return self.wants_ask and not (self.ask or self.answer or self.gone or self.later)
@@ -141,11 +149,11 @@ class Held:
         """Its ask is open, an earlier process sent it (`by`), and this one never asked about it: only the process
         that asked knows the text on the card, so an answer to it counts there alone (RT-6.63 step 7). Of two
         processes alive at once each takes an ask over at most once, never back."""
-        return self.asking(now) and self.by != _process and self.post not in _asked_here
+        return self.asking(now) and self.by != _process and self.key not in _asked_here
 
     def waits_as(self, later: bool) -> bool:
         """Still held unanswered (`later` False) or not judged yet (`later` True), its post readable."""
-        return self.later == later and not self.answer and not self.gone
+        return self.later == later and not self.answer and not self.gone and not self.out
 
     def takeable(self, digest_now: str) -> bool:
         """Released, not handed over, readable and unchanged (`digest_now` its digest as read now)."""
@@ -173,9 +181,10 @@ class _State:
 _lock = threading.Lock()
 _local = _State({}, {})  # what this session holds where the store cannot be used
 _process = secrets.token_hex(8)  # this process, as an ask's `by` names it
-_asked_here: set[str] = set()  # the held posts this process asked about (`reserve_ask`)
+_asked_here: set[str] = set()  # the entries this process asked about (`reserve_ask`)
 _handed: set[str] = set()  # the released posts this process handed to its agent (`take`), not collected yet maybe
-_settled: set[str] = set()  # the posts whose entry this process dropped to hand them on (`settle`)
+_settled: set[str] = set()  # the entries marked `out` whose post this process put in its agent's queue (`queued`)
+_unwritten: dict[str, tuple[str, int]] = {}  # post -> (its ask, the record's number) sent, not written (`not_written`)
 _memo: tuple[float, _State] | None = None  # the last read of the store, for the read paths (MEMO_SEC)
 MEMO_SEC = 1.0
 
@@ -200,8 +209,14 @@ def reset() -> None:
         _asked_here.clear()
         _handed.clear()
         _settled.clear()
+        _unwritten.clear()
         _memo = None
         _process = secrets.token_hex(8)
+
+
+def key(agent: str, post: str) -> str:
+    """The store's key of the entry of `post` for `agent` (no agent name or post id has a space)."""
+    return f"{agent} {post}"
 
 
 def this_process() -> str:
@@ -246,7 +261,7 @@ _REQUIRED = {f.name for f in fields(Held) if f.default is MISSING and f.default_
 
 def _held_of(items: Any) -> dict[str, Held]:
     got = (_held_one(h) for h in (items if isinstance(items, list) else ()))
-    return {h.post: h for h in got if h is not None}
+    return {h.key: h for h in got if h is not None}
 
 
 def _held_one(raw: Any) -> Held | None:
@@ -284,7 +299,7 @@ def _time_of(raw: Any) -> int | None:
 
 # The fields release, the asks and the timers keep: written only where they differ from their default, so an entry
 # that needs none takes no more room than before (BYTES_MAX).
-_SPARSE = ("digest", "edit_at", "post_at", "fyi", "wants_ask", "pending", "told", "later", "gone", "by")
+_SPARSE = ("digest", "edit_at", "post_at", "fyi", "wants_ask", "pending", "told", "later", "gone", "by", "out")
 
 
 def _entry_json(h: Held) -> dict[str, Any]:
@@ -305,7 +320,7 @@ def _tier(h: Held, now: float) -> int:
     with an open ask or a "No"."""
     if h.answer == NO or h.asking(now):
         return 2
-    return 1 if h.ask or h.answer else 0
+    return 1 if h.ask or h.answer or h.out else 0
 
 
 def _held_order(held: Mapping[str, Held], now: float) -> list[Held]:
@@ -316,7 +331,7 @@ def _held_order(held: Mapping[str, Held], now: float) -> list[Held]:
 def _pruned(state: _State, now: float) -> _State:
     """Without what lapsed, and within the bounds."""
     kept = {p: h for p, h in state.held.items() if now - h.at < ENTRY_SEC}
-    held = {h.post: h for h in sorted(_held_order(kept, now)[-HELD_MAX:], key=lambda h: h.at)}
+    held = {h.key: h for h in sorted(_held_order(kept, now)[-HELD_MAX:], key=lambda h: h.at)}
     nos = {k: v for k, v in state.nos.items() if now - v[0] < NO_SEC}
     nos = dict(sorted(nos.items(), key=lambda kv: kv[1][0])[-NOS_MAX:])
     dms = dict(sorted(((k, v) for k, v in state.dms.items() if now - v < HELD_SEC), key=lambda kv: kv[1])[-NOS_MAX:])
@@ -328,11 +343,11 @@ def _drops(state: _State, now: float) -> Iterator[tuple[dict[str, Any], str, int
     answered ones, the DM times, held entries with an open ask or a "No", the "No"s."""
     order = _held_order(state.held, now)
     for h in (h for h in order if _tier(h, now) < 2):
-        yield state.held, h.post, len(_dumps(_entry_json(h))) + 1
+        yield state.held, h.key, len(_dumps(_entry_json(h))) + 1
     for k, v in sorted(state.dms.items(), key=lambda kv: kv[1]):
         yield state.dms, k, len(_dumps(k)) + len(_dumps(v)) + 2
     for h in (h for h in order if _tier(h, now) == 2):
-        yield state.held, h.post, len(_dumps(_entry_json(h))) + 1
+        yield state.held, h.key, len(_dumps(_entry_json(h))) + 1
     for k, n in sorted(state.nos.items(), key=lambda kv: kv[1][0]):
         yield state.nos, k, len(_dumps(k)) + len(_dumps(list(n))) + 2
 
@@ -468,56 +483,62 @@ def hold(h: Held, now: float | None = None) -> bool:
     took: list[bool] = []
 
     def put(s: _State) -> None:
-        kept = s.held.get(h.post)
-        if kept is not None and not kept.later:
+        kept = s.held.get(h.key)
+        if kept is not None and not kept.later and not kept.out:  # one handed on and held again: replaced
             took.append(True)
             return
         if _full(s, h.person()):
             return
-        s.held[h.post] = h
+        s.held[h.key] = h
         took.append(True)
-    return _change(put, now) and bool(took) and h.post in load(now).held  # _fit may have dropped it at once
+    return _change(put, now) and bool(took) and h.key in load(now).held  # _fit may have dropped it at once
 
 
-def wait(h: Held, now: float | None = None) -> bool:
+def wait(h: Held, now: float | None = None, *, handed_on: bool = False) -> bool:
     """Keep `h` as not judged yet (`later`), at most LATER_MAX per agent; True when it is kept. Busy where it was not
     written: never a copy of this session's own, which would hide the store's entry later."""
     got: list[bool] = []
 
     def put(s: _State) -> None:
-        if h.post in s.held:
-            got.append(s.held[h.post].later)
+        kept = s.held.get(h.key)
+        if kept is not None and kept.out and handed_on:  # its own hand-on judged it in doubt: it waits again
+            s.held[h.key] = replace(h, later=True)
+            _settled.discard(h.key)
+            got.append(True)
             return
-        if h.post in _settled:
+        if kept is not None:
+            got.append(kept.later and not kept.out)
+            return
+        if h.key in _settled:
             got.append(False)  # this process handed it on already: never waits again
             return
         waiting = sum(1 for e in s.held.values() if e.agent == h.agent and e.later)
         got.append(waiting < LATER_MAX)
         if got[-1]:
-            s.held[h.post] = replace(h, later=True)
+            s.held[h.key] = replace(h, later=True)
     _change(put, now, strict=True)
     return bool(got and got[-1])
 
 
-def drop(post: str) -> None:
+def drop(entry: str) -> None:
     """Forget the entry of `post` (judged again, it is no longer held), this session's own too."""
-    _change(lambda s: s.held.pop(post, None), local=True)
+    _change(lambda s: s.held.pop(entry, None), local=True)
 
 
-def update(post: str, **fields: Any) -> None:
+def update(entry: str, **fields: Any) -> None:
     """Set `fields` on the entry of `post`, if there is one, this session's own too. Busy where it was not written."""
-    _change(lambda s: _set(s, post, **fields), local=True, strict=True)
+    _change(lambda s: _set(s, entry, **fields), local=True, strict=True)
 
 
-def clear_ask(post: str, ask: str, **fields: Any) -> bool:
+def clear_ask(entry: str, ask: str, **fields: Any) -> bool:
     """The ask `ask` taken off the entry of `post` (with `fields`), only while it is still the one the caller saw: a
     second path that asked anew meanwhile keeps its own ask; True when this call took it."""
     got: list[bool] = []
 
     def clear(s: _State) -> None:
-        h = s.held.get(post)
+        h = s.held.get(entry)
         if h is not None and h.ask == ask:
-            s.held[post] = replace(h, ask="", **fields)
+            s.held[entry] = replace(h, ask="", **fields)
             got.append(True)
     _change(clear, local=True, strict=True)
     return bool(got)
@@ -525,7 +546,7 @@ def clear_ask(post: str, ask: str, **fields: Any) -> bool:
 
 # --- the hand-over: only the call that takes an entry under the lock acts ---------------------------------------
 
-def take(post: str, digest_now: str) -> Held | None:
+def take(entry: str, digest_now: str) -> Held | None:
     """A released post handed to the agent: its entry, still `pending` and unchanged (`digest_now` its digest as
     read now), taken under the entry's lock by this process once (`_handed`); None when this process handed it
     over already, it changed, or is no release (RT-6.63 step 7: "Once" delivers once, whichever path comes first).
@@ -534,84 +555,119 @@ def take(post: str, digest_now: str) -> Held | None:
     out: list[Held] = []
 
     def claim(s: _State) -> None:
-        h = s.held.get(post)
+        h = s.held.get(entry)
         if out or h is None:
             return
         if _takeable_here(h, digest_now):
-            _handed.add(post)
+            _handed.add(entry)
             out.append(h)
     try:
         _change(claim, local=True, strict=True)
     except Busy:
         if out:
-            _handed.discard(post)
+            _handed.discard(entry)
         raise
     return out[0] if out else None
 
 
 def _takeable_here(h: Held, digest_now: str) -> bool:
-    return h.takeable(digest_now) and h.post not in _handed
+    return h.takeable(digest_now) and h.key not in _handed
 
 
-def handed_here(post: str) -> bool:
+def handed_here(entry: str) -> bool:
     """This process handed the released post to its agent already (`take`)."""
-    return post in _handed
+    return entry in _handed
 
 
-def collected(post: str) -> None:
-    """The agent collected the released post this process handed over: its entry is no longer `pending`."""
+def collected(entry: str) -> None:
+    """The agent collected the post this process handed over: a released one's entry is no longer `pending`, one
+    handed on the inbox's way (`out`) goes."""
     def done(s: _State) -> None:
-        h = s.held.get(post)
-        if h is not None and h.pending:
-            s.held[post] = replace(h, pending=False)
+        h = s.held.get(entry)
+        if h is not None and h.out:
+            del s.held[entry]
+        elif h is not None and h.pending:
+            s.held[entry] = replace(h, pending=False)
     _change(done, local=True, strict=True)
 
 
-def settle(post: str, *, later: bool) -> bool:
-    """The entry of `post` dropped under the lock while it is still what the caller judged: not judged yet
-    (`later`), or held and not answered; True for the one call that dropped it, which then hands the post on."""
+def settle(entry: str, *, later: bool) -> bool:
+    """The entry marked `out` under the lock while it is still what the caller judged: not judged yet (`later`),
+    or held and not answered; True for the one call that marked it, which then hands the post on. It goes once the
+    agent collected the post (`collected`); a new process before that hands it on again."""
     got: list[bool] = []
 
     def pop(s: _State) -> None:
-        h = s.held.get(post)
+        h = s.held.get(entry)
         if h is not None and h.waits_as(later):
-            del s.held[post]
+            s.held[entry] = replace(h, out=True, later=False, ask="", wants_ask=False)
             got.append(True)
     _change(pop, local=True, strict=True)
-    if got:
-        _settled.add(post)
     return bool(got)
 
 
-def settled_here(post: str) -> bool:
-    """This process dropped the entry of `post` to hand it on (`settle`): judged, never again from a timer."""
-    return post in _settled
+def settled_here(entry: str) -> bool:
+    """The post of an entry marked `out` is in this process's agent's queue (`queued`): never handed on again here,
+    never judged again from a timer."""
+    return entry in _settled
+
+
+def queued(entry: str) -> None:
+    """The post of an entry marked `out` was put in the agent's queue by this process; only then, so a cancel
+    before leaves it to the sweep (foreignsweep.hand_on_again)."""
+    _settled.add(entry)
+
+
+def out_for(agent: str, now: float | None = None) -> list[Held]:
+    """The entries handed on for `agent` and not collected yet (`out`)."""
+    return [h for h in load(now).held.values() if h.agent == agent and h.out]
 
 
 def held_for(agent: str, now: float | None = None) -> dict[str, Held]:
-    """The posts held from `agent` and those released to it, by post id."""
-    return {p: h for p, h in load(now).held.items() if h.agent == agent}
+    """The posts held for `agent` and those released to it, by post id (the store keys them by `key`)."""
+    return {h.post: h for h in load(now).held.values() if h.agent == agent and not h.out}
 
 
 def entry_of_ask(agent: str, ask: str) -> Held | None:
-    return next((h for h in held_for(agent).values() if h.ask == ask), None)
+    """The entry whose ask is `ask`, also one whose ask went out while its write waits (`not_written`)."""
+    return next((got for h in held_for(agent).values() if (got := _as_asked(h)).ask == ask), None)
 
 
-def asked(post: str, ask: str, iat: int) -> bool:
+def asked(entry: str, ask: str, iat: int) -> bool:
     """The server's ask for the held post went out; False where the slot is no longer this process's (another
     process took it over meanwhile, or the entry is gone): the caller closes its ask."""
     got: list[bool] = []
 
     def sent(s: _State) -> None:
-        h = s.held.get(post)
+        h = s.held.get(entry)
         if h is not None and h.reserved_here:
-            s.held[post] = replace(h, ask=ask, iat=iat, wants_ask=False)
-            got.append(True)
+            s.held[entry] = replace(h, ask=ask, iat=iat, wants_ask=False)
+        got.append(entry in s.held and s.held[entry].ask == ask)  # an answer may have written it already
     _change(sent, strict=True)
-    return bool(got)
+    _unwritten.pop(entry, None)
+    return got[-1]
 
 
-def reserve_ask(post: str, now: float | None = None, *, read: Mapping[str, Any] | None = None) -> bool:
+def not_written(entry: str, ask: str, iat: int) -> None:
+    """The ask for `post` went out, but `asked` did not land (Busy): this process counts it as asked meanwhile, so
+    an answer finds its entry (`entry_of_ask`, `answer_once`), and writes it later."""
+    _unwritten[entry] = (ask, iat)
+
+
+def unwritten(entry: str) -> tuple[str, int] | None:
+    """The ask (and the record's number) this process sent for `entry` and could not write yet."""
+    return _unwritten.get(entry)
+
+
+def _as_asked(h: Held) -> Held:
+    """`h` with the ask this process sent and could not write yet (`not_written`), else as it is."""
+    late = _unwritten.get(h.key)
+    if late is None or not h.reserved_here:
+        return h
+    return replace(h, ask=late[0], iat=late[1], wants_ask=False)
+
+
+def reserve_ask(entry: str, now: float | None = None, *, read: Mapping[str, Any] | None = None) -> bool:
     """Take the slot of the server's ask for `post` under the entry's lock, before the ask goes out (ADR-045
     point 4: one per person, home and agent, at most ASKS_MAX open): True when it got one; else it waits
     (`wants_ask`) for a free slot. `read`: the post as the ask shows it (`as_read`), kept with the slot."""
@@ -620,18 +676,18 @@ def reserve_ask(post: str, now: float | None = None, *, read: Mapping[str, Any] 
     at = time.time() if now is None else now
 
     def take(s: _State) -> None:
-        h = s.held.get(post)
+        h = s.held.get(entry)
         if h is None or not h.askable(at):
             got.append(False)
             return
         free = _slot_free(s, h, at)
-        s.held[post] = replace(h, ask=RESERVED if free else "", wants_ask=True, by=_process if free else h.by,
+        s.held[entry] = replace(h, ask=RESERVED if free else "", wants_ask=True, by=_process if free else h.by,
                                **((read or {}) if free else {}))
         got.append(free)
     _change(take, now, strict=True)
-    taken = bool(got and got[-1]) and post in load(now).held  # _fit may have dropped it at once: no ask
+    taken = bool(got and got[-1]) and entry in load(now).held  # _fit may have dropped it at once: no ask
     if taken:
-        _asked_here.add(post)
+        _asked_here.add(entry)
     return taken
 
 
@@ -641,36 +697,45 @@ def _slot_free(s: _State, h: Held, at: float) -> bool:
     return len(mine) < ASKS_MAX and not any(e.anchor == h.anchor and e.home == h.home for e in mine)
 
 
-def unreserve(post: str) -> None:
-    """The ask for `post` did not go out: its slot is free again, and it waits for the next try."""
+def unreserve(entry: str) -> None:
+    """The ask for `post` did not go out: its slot, while this process still holds it, is free again, and it waits
+    for the next try. Busy when it was not written."""
     def free(s: _State) -> None:
-        if (h := s.held.get(post)) is not None and h.ask == RESERVED:
-            s.held[post] = replace(h, ask="", wants_ask=True)
-    _change(free)
+        if (h := s.held.get(entry)) is not None and h.reserved_here:
+            s.held[entry] = replace(h, ask="", wants_ask=True)
+    _change(free, strict=True)
 
 
-def answer(post: str, got: str, now: float | None = None) -> None:
-    _change(lambda s: _set(s, post, answer=got), now)
+def answer(entry: str, got: str, now: float | None = None) -> None:
+    _change(lambda s: _set(s, entry, answer=got), now)
 
 
-def answer_once(post: str, ask: str, got: str, now: float | None = None) -> Held | None:
+def answer_once(entry: str, ask: str, got: str, now: float | None = None, *,
+                no: tuple[str, str, int] | None = None) -> Held | None:
     """The answer `got` to the ask `ask` of `post`, set under the entry's lock only while none is set: the entry
     as it is now when this call set it, None when another answer came first (a release happens once). A release
-    stays `pending` until the post is handed to the agent. Busy when the lock is not free: tried again."""
+    stays `pending` until the post is handed to the agent. `no` (anchor, home, the record's number): the "No" for
+    that person and home, in the same write. Busy when the lock is not free: tried again."""
     out: list[Held] = []
+    at = int(time.time() if now is None else now)
 
     def take(s: _State) -> None:
-        h = s.held.get(post)
-        if h is not None and h.waits_for(ask):
-            s.held[post] = replace(h, answer=got, pending=got in RELEASED)
-            out.append(s.held[post])
+        h = s.held.get(entry)
+        if h is None or not (h := _as_asked(h)).waits_for(ask):
+            return
+        s.held[entry] = replace(h, answer=got, pending=got in RELEASED)
+        if no is not None:
+            s.nos[_no_key(no[0], no[1])] = (at, max(1, int(no[2])))
+        out.append(s.held[entry])
     _change(take, now, local=True, strict=True)
+    if out:
+        _unwritten.pop(entry, None)
     return out[0] if out else None
 
 
-def _set(state: _State, post: str, **fields: Any) -> None:
-    if post in state.held:
-        state.held[post] = replace(state.held[post], **fields)
+def _set(state: _State, entry: str, **fields: Any) -> None:
+    if entry in state.held:
+        state.held[entry] = replace(state.held[entry], **fields)
 
 
 def open_asks(agent: str, now: float | None = None) -> list[Held]:

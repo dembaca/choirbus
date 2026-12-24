@@ -1,12 +1,14 @@
 """RT-6.63 steps 5 to 7 as a whole, by a seeded random walk over what can happen to held foreign requests: a post
 arrives (a stranger's, or an approved person's), the carrier goes unread and comes back, the owner answers "Once" or
-"No", the agent collects what it was handed, the host reconnects, restarts, the store's lock is taken, its writes
-fail, a connect is cancelled, a held post is edited. After each walk, once everything settled:
+"No", the agent collects what it was handed, the host reconnects, restarts, the store's lock is taken (before a
+step, or after its n-th write until the step ends), its writes fail, a connect is cancelled, a held post is
+edited. After each walk, once everything settled:
 
 - a post the owner released is delivered exactly once, an approved person's post exactly once;
 - no stranger's text reaches the agent unless the owner released exactly that text;
 - at no point is more than one ask open per person, home and agent, and per process at most one ask goes out per
   entry (a new process may close the earlier one's ask and ask once anew; an edited post is asked about anew);
+- no entry is left with its ask's slot reserved (RESERVED), before the last restart nor after it;
 - an ask still open at the end is one the process that runs sent (RT-6.63 step 7);
 - no owner's answer is lost while its process runs: an answered ask keeps its answer, unless the post was edited
   after it (one still waiting for the store's lock when the process ends is asked anew).
@@ -46,7 +48,7 @@ SEEDS = [int(_ONE)] if _ONE else range(int(os.environ.get("CB_FOREIGN_SEEDS", "1
 STEPS = 24
 PEOPLE = ("hu:s1", "hu:s2", "hu:alice")  # two strangers and an approved person
 OPS = ("post", "post", "post", "answer", "answer", "collect", "reconnect", "restart", "unread", "lock", "fail",
-       "cancel", "edit")
+       "cancel", "edit", "midlock")
 
 
 class Walk:
@@ -63,6 +65,8 @@ class Walk:
         self.texts: dict[str, str] = {}         # post id -> the text the owner released ("Once")
         self.answered: dict[str, str] = {}      # post id -> the ask the owner answered
         self.edited: set[str] = set()
+        self.lock_at = 0                        # midlock: the lock is taken after this many writes of a step
+        self.held_lock: tuple[Any, Any] | None = None
         self.asks_seen: dict[tuple[str, str], set[str]] = {}  # (asking process, post id) -> its asks seen open
         self.problems: list[str] = []
         self.ops: list[str] = []
@@ -76,6 +80,9 @@ class Walk:
                 self.fails -= 1
                 raise OSError(28, "No space left on device")
             real_save(store, name, value)
+            self.lock_at -= 1
+            if self.lock_at == 0:  # this write landed, the next ones of this step find the lock taken
+                self.held_lock = (store, store.try_lock(foreignhold._name()))
         self.threads: set[asyncio.Future[Any]] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
 
@@ -86,6 +93,15 @@ class Walk:
             if loop is self.loop:  # a loop of its own (asyncio.run in a thread) ends with its own call
                 self.threads.add(fut)
             return await asyncio.shield(fut)
+        self.sent: dict[str, str] = {}          # the asks that went out to the owner's chat -> their post
+        real_post_ask = foreigngate.post_ask
+
+        async def post_ask(client: Any, ask: Any) -> str:
+            assert real_post_ask is not None
+            got = await real_post_ask(client, ask)
+            self.sent[got] = ask.held.post
+            return got
+        monkeypatch.setattr(foreigngate, "post_ask", post_ask)
         monkeypatch.setattr(foreigngate, "current", current)
         monkeypatch.setattr(keystore.HostFile, "save", save)
         monkeypatch.setattr(asyncio, "to_thread", to_thread)
@@ -101,16 +117,24 @@ class Walk:
         await self.g.inbox._classified(ClassifiedEvent(kind="mention", post=p), None)
 
     async def answer(self) -> None:
-        open_now = [h for h in foreignhold.held_for(AGENT).values() if h.asking(time.time()) and h.ask != "-"]
+        """The owner answers an ask as the chat shows it: one that went out and is not marked closed, whatever
+        the store holds of it yet."""
+        open_now = sorted(self._open_in_chat())
         if not open_now:
             return
-        h = self.rnd.choice(open_now)
+        ask, pid = self.rnd.choice(open_now)
         emoji = self.rnd.choice(("two", "two", "three"))   # Once, Once, No
-        asks.add(AGENT, h.ask, "dembaca", kind="question")
-        await self.g.for_model(h.ask, OWNER_ID, emoji)
-        self.answered[h.post] = h.ask
+        asks.add(AGENT, ask, "dembaca", kind="question")
+        await self.g.for_model(ask, OWNER_ID, emoji)
+        self.answered[pid] = ask
         if emoji == "two":
-            self.texts[h.post] = self.client.memory[h.post].message
+            self.texts[pid] = self.client.memory[pid].message
+
+    def _open_in_chat(self) -> list[tuple[str, str]]:
+        closed = {post for post, _emoji in self.client.marked}
+        held = foreignhold.held_for(AGENT)
+        return [(ask, pid) for ask, pid in self.sent.items()
+                if ask not in closed and pid in held and not held[pid].answer and ask not in self.answered.values()]
 
     async def collect(self) -> None:
         events, self.g.inbox.queued[:] = list(self.g.inbox.queued), []
@@ -161,6 +185,19 @@ class Walk:
             if handle is not None:
                 store.unlock(handle)
 
+    async def midlock(self) -> None:
+        """The lock taken by another process right after the n-th write of a step, until the step ends."""
+        self.lock_at = self.rnd.randint(1, 3)
+        try:
+            await self._one(exclude=("lock", "fail", "restart", "collect", "midlock"))
+        finally:
+            self.lock_at = 0
+            if self.held_lock is not None:
+                store, handle = self.held_lock
+                if handle is not None:
+                    store.unlock(handle)
+                self.held_lock = None
+
     async def fail(self) -> None:
         self.fails = self.rnd.randint(1, 4)
         try:
@@ -210,6 +247,8 @@ class Walk:
             await asyncio.sleep(0.15)
             await self.reconnect()
             await self.collect()
+        self.problems += [f"{pid} left with its ask's slot reserved in its process" for pid, h in
+                          foreignhold.held_for(AGENT).items() if h.ask == foreignhold.RESERVED]
         await self.restart()
         for _ in range(2):
             await asyncio.sleep(0.15)
@@ -255,7 +294,9 @@ class Walk:
                 + [f"the owner's answer to {ask} for {pid} is lost" for pid, ask in self.answered.items()
                    if self._lost(pid, ask, kept.get(pid))]
                 + [f"the ask {h.ask} for {pid} is an ended process's" for pid, h in kept.items()
-                   if h.asking(time.time()) and h.by != foreignhold.this_process()])
+                   if h.asking(time.time()) and h.by != foreignhold.this_process()]
+                + [f"{pid} left with its ask's slot reserved" for pid, h in kept.items()
+                   if h.ask == foreignhold.RESERVED])
 
     def _owed(self, pid: str, h: Held) -> bool:
         """Released with its text unchanged: delivered exactly once."""
@@ -266,10 +307,10 @@ class Walk:
         return p.user_id == "hu:alice" and self.delivered[pid] != 1
 
     def _lost(self, pid: str, ask: str, h: Held | None) -> bool:
-        """An answer to an ask still open on an unedited post that the store does not hold."""
+        """An answer to an ask the chat showed open, on an unedited post still held, that the store does not hold."""
         if pid in self.edited or h is None:
             return False
-        return h.ask == ask and not (h.answer or h.gone)
+        return not (h.answer or h.gone)
 
 
 @pytest.mark.parametrize("seed", SEEDS)

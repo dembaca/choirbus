@@ -113,12 +113,11 @@ def test_two_connects_at_once_ask_anew_once(gatehost: SimpleNamespace) -> None:
 def test_an_ask_anew_takes_off_only_the_ask_it_saw(gatehost: SimpleNamespace) -> None:
     client = Port()
     original, held = _held(client)
-    changed = dataclasses.replace(original, message=TEXT + " (edited)")
     g = _gate(client)
-    asyncio.run(g.ask_anew(held, changed))
+    asyncio.run(g.ask_anew(held))
     new = foreignhold.held_for(AGENT)[original.id].ask
     assert new and new != held.ask and len(gatehost.asked) == 2
-    asyncio.run(g.ask_anew(held, changed))                                  # a second path, with the old entry
+    asyncio.run(g.ask_anew(held))                                  # a second path, with the old entry
     assert foreignhold.held_for(AGENT)[original.id].ask == new and len(gatehost.asked) == 2
 
 
@@ -198,7 +197,7 @@ def test_a_take_whose_write_failed_hands_over_once(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(foreignhold, "take", failing)
     _react(g, held, "two")
     asyncio.run(g.connected())
-    assert len(g.inbox.queued) == 1 and foreignhold.handed_here(held.post)
+    assert len(g.inbox.queued) == 1 and foreignhold.handed_here(held.key)
 
 
 def test_a_wait_whose_write_failed_keeps_no_copy_that_hides_the_store(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -267,7 +266,7 @@ def test_a_cancel_between_taking_the_post_and_queuing_it_loses_nothing() -> None
         await asyncio.sleep(0.05)
         queued.append(event)
     g.inbox._put = slow_put  # type: ignore[method-assign]
-    claimed = foreignhold.answer_once(held.post, held.ask, foreignhold.ONCE)
+    claimed = foreignhold.answer_once(held.key, held.ask, foreignhold.ONCE)
     assert claimed is not None
 
     async def run() -> None:
@@ -335,7 +334,7 @@ def test_a_lapsed_entry_acts_no_more_at_a_start(monkeypatch: pytest.MonkeyPatch)
     original, held = _held(client)
     _offer(_record("approved", at=30, people=("alice", "stranger")))       # now allowed
     old = int(time.time()) - foreignhold.HELD_SEC - 60
-    foreignhold.update(original.id, at=old)
+    foreignhold.update(foreignhold.key(AGENT, original.id), at=old)
     _restart()
     g = _gate(client)
     asyncio.run(g.connected())
@@ -376,10 +375,10 @@ def test_a_full_slot_is_judged_again_once_the_oldest_ask_lapses() -> None:
 def test_a_release_tried_again_reads_its_entry_anew(gatehost: SimpleNamespace) -> None:
     client = Port()
     original, held = _held(client)
-    claimed = foreignhold.answer_once(held.post, held.ask, foreignhold.ONCE)
+    claimed = foreignhold.answer_once(held.key, held.ask, foreignhold.ONCE)
     assert claimed is not None
     g = _gate(client)
-    asyncio.run(g.ask_anew(claimed, dataclasses.replace(original, message=TEXT + "!")))
+    asyncio.run(g.ask_anew(claimed))
     new = foreignhold.held_for(AGENT)[held.post].ask
     asyncio.run(g._release_again(held.post, 1, False))                     # the old timer: nothing pending now
     assert foreignhold.held_for(AGENT)[held.post].ask == new

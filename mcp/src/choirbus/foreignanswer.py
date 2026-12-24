@@ -9,9 +9,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from . import asks, foreignhold
-from .foreignask import owner
+from . import foreignrequests as fr
+from .foreignask import owner, requester
 from .foreignhold import Held
-from .foreignmark import anchor
+from .foreignmark import Mark, anchor
 from .foreignpost import off_loop
 from .foreignrecord import Setting
 
@@ -60,7 +61,8 @@ async def apply(g: Any, a: Answer, tries: int = ANSWER_TRIES) -> None:
     A lock not free (foreignhold.Busy) loses no answer: it is tried again."""
     held, got, in_force = a.held, a.got, a.in_force
     try:
-        claimed = await off_loop(foreignhold.answer_once, held.post, held.ask, got)
+        no = (held.anchor, held.home, max(held.iat, in_force.iat, 1)) if got == foreignhold.NO else None
+        claimed = await off_loop(foreignhold.answer_once, held.key, held.ask, got, no=no)
     except foreignhold.Busy:
         log.info("foreign requests: the answer to %s waits for the store's lock", held.ask)
         if tries > 1:
@@ -68,9 +70,26 @@ async def apply(g: Any, a: Answer, tries: int = ANSWER_TRIES) -> None:
         return
     if claimed is None:
         return
-    if got == foreignhold.NO:
-        await off_loop(foreignhold.refuse, held.anchor, held.home, max(held.iat, in_force.iat, 1))
     asks.resolve(held.agent, held.ask)
     if got in foreignhold.RELEASED:
         await g.release(claimed)
     await g.ask_waiting()  # a slot is free
+
+
+async def answer(g: Any, ask: str, user: str, emoji: str) -> bool:
+    """A reaction to an ask: True when it is the server's ask for a held post (it never reaches the model). Only
+    the attested owner's keycap answers it (Yes, and here, Once, No, by position), in the chat or the console."""
+    from . import foreigngate as fg  # late: it imports this module
+
+    held = foreignhold.entry_of_ask(g.me, ask)
+    if held is None:
+        return False
+    if not answerable(held) or not await from_owner(g.client, user):
+        return True
+    in_force = await fg.current()
+    index = (asks.choice_of(emoji) or 0) - 1
+    got = fr.answered(index, Mark(held.source, requester(held), held.home, held.post, held.iat), in_force,
+                      held.anchor)
+    if got:
+        await apply(g, Answer(held, got, in_force))
+    return True
