@@ -103,9 +103,12 @@ not hold for someone who can change the host's files (see [the end of this guide
   signature ([an ask whose unsigned approval is enough](../arc42/06-runtime-view.md#611-asking-a-human)).
 - A *host* ask needs a fresh passkey tap each time. An *effect* ask needs one tap every 8 hours, then a click.
   Questions and a plain no still need no signature.
-- On a pinned host, a yes in the chat no longer allows your coding tool's permission prompt: you allow it at the
-  terminal. A no by Mattermost direct message still denies it. On a host that is not pinned, the responsible human can
-  answer Claude Code's prompts with yes or no by direct message
+- Your coding tool's permission prompt, on a pinned host: you allow it at the terminal or, from 0.132.0, in the console
+  with a fresh passkey tap, but only when the console shows the whole call. File content and calls that touch
+  credentials stay at the terminal. A yes by Mattermost direct message does not count, whatever "Require Signed
+  Approvals" says. A no needs no signature: in the direct message it always counts, in the console "Deny"
+  stands beside "Allow".
+- On a host that is not pinned, the responsible human answers Claude Code's prompts with yes or no by direct message
   ([permission prompts](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
 
 ## What you still have to trust
