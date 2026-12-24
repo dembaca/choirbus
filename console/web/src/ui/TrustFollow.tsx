@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react"
 import type { MemberParts } from "./ApprovalsHome"
+import { BotIcon, PencilIcon } from "./icons"
 import type { ConsoleApi, KeysView, MemberHome, MyAgent, Operator } from "../api/types"
 import { followEnvelope } from "../trust/build"
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
-import { Chip } from "./Homes"
+import { Chip, RowButton } from "./Homes"
 import { Field, failureText, loadKey, nowSec, sender } from "./TrustParts"
 
 /** What a person chose for one home of another person (ADR-030 point 3, RT-6.54): whether their agents
@@ -62,7 +63,7 @@ export const repoOf = (text: string): string => text.trim().toLowerCase()
 /** Why the choice cannot be signed, or null: the rules the record itself has (`signedobj`), said before a gesture. */
 export function followProblem(c: FollowChoice, ownerAnchor: string | undefined): string | null {
   if (!c.on) return null // the end of a follow names nobody and has no condition
-  if (c.whose === "any" && !c.sandboxed) return "Following the home's owner, whoever it is, needs \"Sandboxed only\"."
+  if (c.whose === "any" && !c.sandboxed) return "Accepting from the home's owner, whoever it is, needs \"Sandboxed only\"."
   if (c.whose === "owner" && !ownerAnchor) return "The owner's anchor is not known here (the owner has not logged in over the bus yet, or the login service is older than 0.123.0): choose the home's owner, whoever it is, or wait."
   if (repoOf(c.repo).length > FOLLOW_REPO_MAX) return `The repo pattern is longer than ${FOLLOW_REPO_MAX} characters.`
   if (!/^[a-z0-9._~/*-]*$/.test(repoOf(c.repo))) return "The repo pattern takes letters, digits and . _ ~ / - with * for any run of them, as in github.com/acme/*."
@@ -71,22 +72,22 @@ export function followProblem(c: FollowChoice, ownerAnchor: string | undefined):
   return null
 }
 
-/** One line for a row: what this browser signed for the home, as of `now` (seconds). */
-export function followText(s: SavedFollow | undefined, ownerAnchor: string | undefined, now: number): string {
-  if (s === undefined || !s.on) return "requests only"
-  if (now >= s.until) return "requests only (the follow you signed here ran out)"
+/** A row's "Tasks from": what this browser signed for the home, as of `now` (seconds). `value` is who gives
+ * tasks, `until` the last day of a follow that holds, `why` what ended one. */
+export interface FollowLook { value: "Off" | "Coordinator"; until?: string; why?: string }
+export function followLook(s: SavedFollow | undefined, ownerAnchor: string | undefined, now: number): FollowLook {
+  if (s === undefined || !s.on) return { value: "Off" }
+  const day = new Date(s.until * 1000).toISOString().slice(0, 10)
+  if (now >= s.until) return { value: "Off", why: `expired ${day}` }
   // an owner change (ADR-023's handover, an administrator's new owner) ends a follow that names a person
-  if (s.whose === "owner" && ownerAnchor !== undefined && s.owner !== ownerAnchor) return "requests only (the home has another owner than the one you follow)"
-  return `followed until ${new Date(s.until * 1000).toISOString().slice(0, 10)}`
+  if (s.whose === "owner" && ownerAnchor !== undefined && s.owner !== ownerAnchor) return { value: "Off", why: "new owner" }
+  return { value: "Coordinator", until: day }
 }
 
-export const FOLLOW_NOTE = "Counts only on hosts that hold your keys (the list on \"Your Passkeys\", or CB_OWNER_PIN where it is set), and each host checks the record itself: "
-  + "this page shows what you signed in this browser, not what a host holds. A followed crown gives your agents tasks in your name, never an approval. "
-  + "A record lasts 90 days: save again to renew it."
 export const REPO_NOTE = "The repo pattern is compared with the whole git remote as host/path (github.com/acme/* for every repo of acme, github.com/acme/app for one); * stands for any run of characters. A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
 
 /** The button's word: with the switch off, saving signs the record that ends the follow, and says so. */
-export const saveLabel = (c: FollowChoice): string => c.on ? "Save with passkey" : "End the follow with passkey"
+export const saveLabel = (c: FollowChoice): string => c.on ? "Save with passkey" : "Stop with passkey"
 
 /** The passkey a follow is signed with and its relying party id, or why none can sign. */
 export interface FollowSigner { key: string | null; rp: string; why: string | null }
@@ -150,17 +151,59 @@ function useFollowSave(api: ConsoleApi, anchor: string, home: MemberHome, onSave
     setState("Waiting for your passkey…")
     try {
       onSaved(await signFollow({ api, anchor, signerKey, home, choice: c, now: nowSec(), rp: signer?.rp ?? location.hostname }))
-      setState(c.on ? "Sent. Your hosts with your keys follow from their next look; bus_info on a host says whether it counts there."
-        : "Sent. Your hosts take the crown's tasks as requests again.")
+      setState(c.on ? "Sent. Your agents accept tasks from this coordinator from their next look."
+        : "Sent. Your agents no longer accept tasks from this coordinator.")
     } catch (e: unknown) { setState(failureText(e)) }
     setBusy(false)
   }
   return { state, busy, save, ready: signerKey !== null, why: signer?.why }
 }
 
-function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
+/** Whether a condition differs from what a new follow has: then the folded conditions stand open. */
+export const conditionsSet = (c: FollowChoice): boolean =>
+  c.whose !== FOLLOW_DEFAULT.whose || c.sandboxed !== FOLLOW_DEFAULT.sandboxed || repoOf(c.repo) !== "" || hostsOf(c.hosts).length > 0
+
+/** The conditions of a follow, folded while every one has its default (they are part of the signed record). */
+function Conditions({ h, c, set, ownerName }: { h: string; c: FollowChoice; set: (patch: Partial<FollowChoice>) => void; ownerName: string }) {
+  const [opened, setOpened] = useState(false)
+  return (
+    <details className="homes-follow" open={opened || conditionsSet(c)} onToggle={(e) => { setOpened(e.currentTarget.open) }}>
+      <summary>Conditions</summary>
+      <div className="homes-create">
+        <Field label="Whose coordinator">
+          <select aria-label={`Whose coordinator in ${h}`} value={c.whose} onChange={(e) => { set({ whose: e.target.value === "any" ? "any" : "owner" }) }}>
+            <option value="owner">{ownerName} (the owner now)</option>
+            <option value="any">Home owner (whoever it is)</option>
+          </select>
+        </Field>
+        <label className="homes-create__check">
+          <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />Sandboxed only
+        </label>
+        <Field label="Repo (pattern on the git remote, optional)">
+          <input type="text" title={REPO_NOTE} maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
+        </Field>
+        <Field label="Hosts (names, optional: all)">
+          <input type="text" aria-label={`Hosts for ${h}`} placeholder="all hosts" value={c.hosts} onChange={(e) => { set({ hosts: e.target.value }) }} />
+        </Field>
+      </div>
+    </details>
+  )
+}
+
+/** Whether there is something to sign: "This home's coordinator" is picked (a change, a changed condition or a
+ * renewal), this browser's stored follow is to be ended, or an agent of the person's there still states that it
+ * follows (a follow signed in another browser can only be ended that way). */
+export const offersSave = (c: FollowChoice, saved: SavedFollow | undefined, followed: boolean): boolean =>
+  c.on || saved?.on === true || followed
+
+/** Whether an agent of the person's own in `home` states that it follows its coordinator now. */
+export const followsIn = (agents: readonly MyAgent[] | null | undefined, home: string): boolean =>
+  (agents ?? []).some((a) => a.home === home && a.follows === true)
+
+/** "Accept tasks from" of another person's home, in one row with what stands beside it, the conditions below. */
+function FollowForm({ api, anchor, home, ownerName, saved, onSaved, now, followed }: {
   api: ConsoleApi; anchor: string; home: MemberHome; ownerName: string; saved: SavedFollow | undefined
-  onSaved: (s: SavedFollow) => void
+  onSaved: (s: SavedFollow) => void; now: number; followed: boolean
 }) {
   const [c, setC] = useState<FollowChoice>(saved ?? FOLLOW_DEFAULT)
   const set = (patch: Partial<FollowChoice>): void => { setC((was) => ({ ...was, ...patch })) }
@@ -168,44 +211,29 @@ function FollowForm({ api, anchor, home, ownerName, saved, onSaved }: {
   const problem = followProblem(c, home.owner_anchor)
   const h = home.name
   const save = async (): Promise<void> => { if (problem === null) await send(c) }
+  const offers = offersSave(c, saved, followed)
   return (
-    <div className="home-row__edit">
-      <label className="homes-create__check">
-        <input type="checkbox" role="switch" aria-label={`Follow the crown of ${h}`} checked={c.on} onChange={(e) => { set({ on: e.target.checked }) }} />
-        Follow the crown: its tasks are tasks for my agents here, in my name
-      </label>
-      {c.on && (
-        <fieldset className="homes-follow">
-          <legend>Conditions</legend>
-          <div className="homes-create">
-            <Field label="Whose crown">
-              <select aria-label={`Whose crown in ${h}`} value={c.whose} onChange={(e) => { set({ whose: e.target.value === "any" ? "any" : "owner" }) }}>
-                <option value="owner">{ownerName} (the owner now)</option>
-                <option value="any">Home owner (whoever it is)</option>
-              </select>
-            </Field>
-            <label className="homes-create__check">
-              <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />Sandboxed only
-            </label>
-            <Field label="Repo (pattern on the git remote, optional)">
-              <input type="text" maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
-            </Field>
-            <Field label="Hosts (names, optional: all)">
-              <input type="text" aria-label={`Hosts for ${h}`} placeholder="all hosts" value={c.hosts} onChange={(e) => { set({ hosts: e.target.value }) }} />
-            </Field>
-          </div>
-          <p className="homes-note">{REPO_NOTE}</p>
-        </fieldset>
-      )}
-      <div className="homes-create">
-        <button type="button" className="homes-primary" disabled={!ready || problem !== null || busy}
-          aria-label={c.on ? `Save the follow of ${h} with your passkey` : `End the follow of ${h} with your passkey`}
-          onClick={() => { void save() }}>{saveLabel(c)}</button>
+    <>
+      <div className="homes-setting">
+        <span className="homes-setting__now">Accept tasks from</span>
+        <div className="homes-field">
+          <select aria-label={`Accept tasks from in ${h}`} value={c.on ? "on" : "off"} onChange={(e) => { set({ on: e.target.value === "on" }) }}>
+            <option value="off">Off</option>
+            <option value="on">{"This home's coordinator"}</option>
+          </select>
+          {c.on && <span className="homes-setting__now">signed, until {new Date((now + TERM_MAX) * 1000).toISOString().slice(0, 10)} at most</span>}
+          {offers && (
+            <button type="button" className="homes-primary" disabled={!ready || problem !== null || busy}
+              aria-label={`${saveLabel(c)} for ${h}`}
+              onClick={() => { void save() }}>{saveLabel(c)}</button>
+          )}
+        </div>
       </div>
-      {problem !== null && <p className="homes-note" role="alert">{problem}</p>}
-      {why && <p className="homes-note" role="alert">{why}</p>}
-      {state && <p className="homes-note" role="status">{state}</p>}
-    </div>
+      {c.on && <Conditions h={h} c={c} set={set} ownerName={ownerName} />}
+      {problem !== null && <p className="homes-note homes-follow__line" role="alert">{problem}</p>}
+      {offers && why && <p className="homes-note homes-follow__line" role="alert">{why}</p>}
+      {state && <p className="homes-note homes-follow__line" role="status">{state}</p>}
+    </>
   )
 }
 
@@ -224,14 +252,14 @@ export function agentsText(agents: readonly MyAgent[] | null | undefined, home: 
   const n = known.length
   const of = (k: number): string => `${k} of ${n}`
   return `Your agents here now: ${of(known.filter((a) => a.pinned).length)} on a host with your key pinned, `
-    + `${of(known.filter((a) => a.follows).length)} following the crown.`
+    + `${of(known.filter((a) => a.follows).length)} accepting its coordinator's tasks.`
 }
 
 export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent, approvals }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
   /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
   agents?: readonly MyAgent[] | null
-  /** The home whose form is open from the start (RT-6.54 step 9: "Yes, and follow here"). */
+  /** The home whose form is open from the start (RT-6.54 step 9: "Yes, and accept tasks from <owner> here"). */
   open?: string
   /** Opens the "Add an agent" drawer with this home (RT-6.50 step 11). */
   onAddAgent?: (home: string) => void
@@ -246,54 +274,104 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
 /** The row's "Add agent": none for a retired home or where the page cannot open the drawer. */
 function AddHere({ home, onAddAgent }: { home: MemberHome; onAddAgent?: (home: string) => void }) {
   if (!onAddAgent || home.state === "retired") return null
-  return <button type="button" aria-label={`Add agent to ${home.name}`} onClick={() => { onAddAgent(home.name) }}>Add agent</button>
+  return <RowButton tip="Add agent" label={`Add agent to ${home.name}`} onClick={() => { onAddAgent(home.name) }}><BotIcon /></RowButton>
 }
 
-/** What the page puts below a row's line: nothing for a retired home, where no agent runs any more. */
-const NO_PARTS: MemberParts = { cell: null, edit: null, section: null }
+const NO_PARTS: MemberParts = { cell: <div className="home-row__cell" />, select: null, edit: () => {} }
 
+/** What the page puts into a row beside the follow: nothing for a retired home, where no agent runs any more. */
 function liveParts(home: MemberHome, approvals?: (home: string) => MemberParts): MemberParts {
   return (home.state === "retired" ? undefined : approvals?.(home.name)) ?? NO_PARTS
 }
 
-/** The row's first column: the home, its owner and, where this page can sign, what it follows. */
-function MemberName({ m, owner, follow }: { m: MemberHome; owner: string; follow: string | null }) {
+/** The row's first column: the home and its owner. */
+function MemberName({ m, owner }: { m: MemberHome; owner: string }) {
   return (
     <div className="home-row__id">
       <span className="home__name">{m.name}</span>
       <span className="home-row__sub">
         <span>Owner {owner}</span>
         {m.state !== "active" && <Chip kind="idle">{m.state}</Chip>}
-        {follow && <span>{follow}</span>}
       </span>
     </div>
   )
 }
 
-/** A home of another person, laid out like an own one: the cell of its signed approvals in the row, its
- * settings under it. `signer` is null where nothing can be signed: no follow line, no "Crown". */
-function MemberRow({ m, owner, now, signer, stated, parts, saved, open, onToggle, onAddAgent, onSaved }: {
-  m: MemberHome; owner: string; now: number; signer: { api: ConsoleApi; anchor: string } | null
-  stated: string | null; parts: MemberParts; saved?: SavedFollow; open: boolean
-  onToggle: () => void; onAddAgent?: (home: string) => void; onSaved: (s: SavedFollow) => void
+/** The row's "Tasks from", with what the person's own agents there state as its tooltip; empty where nothing can
+ * be signed, so nothing is known. */
+function FollowCell({ look, stated }: { look: FollowLook | null; stated: string | null }) {
+  if (look === null) return <div className="home-row__cell home-row__tasks" />
+  return (
+    <div className="home-row__cell home-row__tasks" title={stated ?? undefined}>
+      <span className="home-row__label">Tasks from</span>
+      <span className={`home-row__value${look.value === "Off" ? " home-row__value--default" : ""}`}>{look.value}</span>
+      {look.until && <span className="home-row__note">until {look.until}</span>}
+      {look.why && <span className="homes-mandate homes-mandate--expired">{look.why}</span>}
+    </div>
+  )
+}
+
+/** What a row needs to sign a follow: a login's anchor and the console's API. */
+interface RowFollow { api: ConsoleApi; anchor: string; saved: SavedFollow | undefined; onSaved: (s: SavedFollow) => void }
+
+/** What "Edit" opens under a row: the home's signed approvals and the follow form. */
+function MemberSettings({ m, owner, follow, select, now, followed }: {
+  m: MemberHome; owner: string; follow: RowFollow; select: ReactNode; now: number; followed: boolean
 }) {
   return (
-    <li className={`home-row${open ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
-      <div className="home-row__main">
-        <MemberName m={m} owner={owner} follow={signer && followText(saved, m.owner_anchor, now)} />
+    <div className="home-row__edit">
+      <section className="homes-section" aria-label={`Coordination Settings of ${m.name}`}>
+        <h3 className="homes-add__title">Coordination Settings</h3>
+        <div className="homes-coord">
+          {select}
+          <FollowForm api={follow.api} anchor={follow.anchor} home={m} ownerName={owner} saved={follow.saved} onSaved={follow.onSaved} now={now} followed={followed} />
+        </div>
+      </section>
+    </div>
+  )
+}
+
+/** A home of another person in the grid of the own ones: no chat mirror and no ask mode to show. `follow` is
+ * null where nothing can be signed: an empty "Tasks from", no "Edit". */
+function MemberRow({ m, owner, stated, followed, follow, now, open, onToggle, onAddAgent, parts }: {
+  m: MemberHome; owner: string; stated: string | null; follow: RowFollow | null; now: number
+  open: boolean; onToggle: () => void; onAddAgent?: (home: string) => void; parts: MemberParts; followed: boolean
+}) {
+  const shown = open && follow !== null
+  return (
+    <li className={`home-row${shown ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
+      <div className="home-row__main" data-cols="">
+        <MemberName m={m} owner={owner} />
+        <div className="home-row__cell" />
+        <div className="home-row__cell" />
         {parts.cell}
+        <FollowCell look={follow && followLook(follow.saved, m.owner_anchor, now)} stated={stated} />
         <div className="home-row__acts">
           <AddHere home={m} onAddAgent={onAddAgent} />
-          {signer && <button type="button" aria-expanded={open} aria-label={`Follow settings of ${m.name}`} onClick={onToggle}>Crown</button>}
-          {parts.edit}
+          {follow && <RowButton tip="Edit" label={`Edit ${m.name}`} aria-expanded={open} onClick={onToggle}><PencilIcon /></RowButton>}
         </div>
       </div>
-      {stated !== null && <p className="homes-note homes-follow__agents">{stated}</p>}
-      {parts.section}
-      {signer && open && (
-        <FollowForm api={signer.api} anchor={signer.anchor} home={m} ownerName={owner} saved={saved} onSaved={onSaved} />
-      )}
+      {shown && <MemberSettings m={m} owner={owner} follow={follow} select={parts.select} now={now} followed={followed} />}
     </li>
+  )
+}
+
+/** "Leave it": keeps that the notice was put away for the home's new owner; what changed, by home. */
+function leftFollow(anchor: string, m: MemberHome, was: SavedFollow | undefined): Record<string, SavedFollow> {
+  if (was === undefined || m.owner_anchor === undefined) return {}
+  const s = { ...was, left: m.owner_anchor }
+  saveFollow(anchor, m.name, s)
+  return { [m.name]: s }
+}
+
+/** The notice that a followed home has another owner now: follow the new one, or leave it. */
+function EndedNotice({ home, owner, onFollow, onLeave }: { home: string; owner: string; onFollow: () => void; onLeave: () => void }) {
+  return (
+    <div className="notice" role="alert" aria-label={`New owner: ${home}`}>
+      <span>{home} has a new owner. Your agents no longer accept its coordinator's tasks.</span>
+      <button type="button" aria-label={`Accept from ${owner} in ${home}`} onClick={onFollow}>Accept from {owner}</button>
+      <button type="button" aria-label={`Leave ${home} as it is`} onClick={onLeave}>Leave it</button>
+    </div>
   )
 }
 
@@ -309,35 +387,29 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
   const can = api !== undefined && anchor !== ""
   const sec = Math.floor(now / 1000)
   const ended = can ? member.filter((m) => followEnded(saved[m.name], m.owner_anchor, sec)) : []
+  const show = (m: MemberHome, name: string | null): void => {
+    setOpen(name)
+    liveParts(m, approvals)?.edit(name)
+  }
   const leave = (m: MemberHome): void => {
-    const was = saved[m.name]
-    if (was === undefined || m.owner_anchor === undefined) return
-    const s = { ...was, left: m.owner_anchor }
-    saveFollow(anchor, m.name, s)
-    setSaved((all) => ({ ...all, [m.name]: s }))
+    const s = leftFollow(anchor, m, saved[m.name])
+    setSaved((all) => ({ ...all, ...s }))
   }
   return (
     <section className="homes-card" aria-label="Homes of other people">
       <div className="homes-card__head">
         <div className="homes-card__title"><h2>Homes of other people</h2></div>
       </div>
-      {ended.map((m) => {
-        const owner = names[m.owner] ?? "the new owner"
-        return (
-          <div key={m.name} className="notice" role="alert" aria-label={`No longer followed: ${m.name}`}>
-            <span>Your agents in {m.name} no longer follow its crown: the home has another owner than the one you chose to follow. Its tasks are requests again.</span>
-            <button type="button" aria-label={`Also follow ${owner} in ${m.name}`} onClick={() => { setOpen(m.name) }}>Also follow {owner}</button>
-            <button type="button" aria-label={`Leave ${m.name} as it is`} onClick={() => { leave(m) }}>Leave it</button>
-          </div>
-        )
-      })}
-      {can && <p className="homes-note homes-card__note">{FOLLOW_NOTE}</p>}
+      {ended.map((m) => (
+        <EndedNotice key={m.name} home={m.name} owner={names[m.owner] ?? "the new owner"}
+          onFollow={() => { show(m, m.name) }} onLeave={() => { leave(m) }} />
+      ))}
       <ul className="homes-list">
         {member.map((m) => (
-          <MemberRow key={m.name} m={m} owner={names[m.owner] ?? "unknown"} now={sec} signer={can ? { api, anchor } : null}
-            stated={can ? agentsText(agents, m.name) : null} parts={liveParts(m, approvals)} saved={saved[m.name]}
-            open={open === m.name} onToggle={() => { setOpen(open === m.name ? null : m.name) }} onAddAgent={onAddAgent}
-            onSaved={(s) => { setSaved((was) => ({ ...was, [m.name]: s })) }} />
+          <MemberRow key={m.name} m={m} owner={names[m.owner] ?? "unknown"} stated={can ? agentsText(agents, m.name) : null} followed={followsIn(agents, m.name)}
+            now={sec} open={open === m.name} onToggle={() => { show(m, open === m.name ? null : m.name) }}
+            onAddAgent={onAddAgent} parts={liveParts(m, approvals)}
+            follow={can ? { api, anchor, saved: saved[m.name], onSaved: (s) => { setSaved((was) => ({ ...was, [m.name]: s })) } } : null} />
         ))}
       </ul>
     </section>

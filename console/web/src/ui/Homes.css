@@ -5,15 +5,15 @@
 .homes-note { margin: 0; color: var(--muted); font-size: 12px; }
 
 .homes-card {
-  background: var(--surface); box-shadow: var(--shadow); border-radius: var(--radius);
+  background: var(--surface); box-shadow: var(--shadow); border-radius: var(--radius-lg);
   display: flex; flex-direction: column; min-width: 0;
 }
 .homes-card__head {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 8px 16px; padding: 12px 16px;
 }
-.homes-card__title { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.homes-card h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.homes-card__title { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; min-height: 32px; }
+.homes-card h2 { margin: 0; font-family: "Titillium Web", var(--font-sans, sans-serif); font-size: 18px; font-weight: 600; color: var(--ink); }
 .homes-card__sub { color: var(--muted); font-size: 12px; }
 .homes-card__body { padding: 10px 16px 14px; border-top: 1px solid var(--line); }
 .homes-card__panel { padding: 12px 16px 16px; background: var(--accent-soft); border-top: 1px solid var(--line); }
@@ -33,7 +33,7 @@
 .home-row__id { flex: 2 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .home__name {
   font-weight: 600; color: var(--ink); overflow-wrap: anywhere;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: "IBM Plex Mono", ui-monospace, monospace; font-weight: 700;
 }
 .home-row__purpose { color: var(--ink); overflow-wrap: anywhere; }
 .home-row__sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; color: var(--muted); font-size: 12px; }
@@ -44,7 +44,26 @@
 .home-row__note { font-size: 12px; color: var(--muted, #667); overflow-wrap: anywhere; }
 .home-row__note--warn { color: var(--warn, #9a6700); }
 .home-row__value { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.home-row__value--default { color: var(--muted); }
+.home-row__value--own { color: var(--ink); font-weight: 600; }
 .home-row__acts { display: flex; gap: 8px; margin-left: auto; }
+/* one grid for every home row, own and others': the fixed last column keeps the columns in line */
+.home-row__main[data-cols] {
+  /* the canvas's five summary columns; the fourth, between "Signed approvals" and "Tasks from", waits for #1504 */
+  --home-cols: 5;
+  display: grid; grid-template-columns: minmax(180px, 1.7fr) repeat(var(--home-cols), minmax(0, 1fr)) 112px; align-items: start; gap: 8px 16px;
+}
+.home-row__main[data-cols] .home-row__acts { grid-column: -2 / -1; justify-content: flex-end; align-self: center; }
+.home-row__cell--wide { grid-column: 2 / -2; }
+@media (min-width: 861px) { .home-row__main[data-cols] > .home-row__tasks { grid-column: 6; } }
+.home-row__main[data-cols] > .home-row__note { grid-column: 1 / -1; }
+.homes .homes-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; }
+@media (max-width: 860px) {
+  .home-row__main[data-cols] { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .home-row__main[data-cols] .home-row__id, .home-row__main[data-cols] .home-row__cell--wide,
+  .home-row__main[data-cols] .home-row__acts { grid-column: 1 / -1; }
+  .home-row__main[data-cols] .home-row__cell:empty { display: none; }
+}
 /* #1264: a mandate that ended (red) or ends within 24 h (yellow); the record stays */
 .homes-mandate { font-size: 12px; font-weight: 500; }
 .homes-mandate--expired { color: var(--danger); }
@@ -74,12 +93,15 @@
   background: var(--surface); color: var(--ink); cursor: pointer;
 }
 .homes button:disabled { opacity: .5; cursor: default; }
+/* the canvas's controls are 32 px high */
+.homes button:not(.homes-icon, .homes-person__x, .homes-tab) { min-height: 32px; padding: 0 14px; }
+.homes select, .homes input:not([type="checkbox"]) { box-sizing: border-box; min-height: 32px; }
 .homes button:focus-visible, .homes input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .homes .homes-primary, .page-head .homes-primary {
   background: var(--btn); color: var(--on-btn); border: 1px solid var(--btn); border-radius: var(--radius);
   font-weight: 500; cursor: pointer;
 }
-.page-head .homes-primary { height: 32px; padding: 0 14px; font: inherit; }
+.page-head .homes-primary { height: 32px; padding: 0 14px; font: inherit; font-weight: 500; }
 .page-head .homes-primary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .homes .homes-danger { color: var(--danger); border-color: var(--danger); }
 .homes-create { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
@@ -102,6 +124,12 @@
 .homes-section {
   border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 10px; min-width: 0;
 }
+/* the tabs stand with "Add agent" at the right; the open row needs no line above its first form */
+.page-head .homes-tabs { margin-left: auto; }
+.home-row__edit > .homes-section:first-child { border-top: 0; padding-top: 0; }
+.homes-members .homes-people { margin: -4px 0 4px; }
+.page-head:has(+ .homes) .page-head__title { position: relative; top: 2px; }
+.approvals .homes-card__head .homes-note { font-size: 13px; }
 .homes-members { border-top: 0; padding-top: 0; align-items: flex-start; }
 .home-row__main[data-row] { cursor: pointer; }
 /* four and a half rows of 32 px chips and 8 px gaps: the half row says there is more */
@@ -119,9 +147,16 @@
   background: transparent; color: var(--muted); font-size: 16px; line-height: 1;
 }
 .homes-coord { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; }
+.homes-mandate-setting input[type="text"] { width: 140px; }
 .homes-debug { display: block; }
-.homes-debug summary { cursor: pointer; }
+.homes-debug summary { cursor: pointer; list-style: none; width: fit-content; }
+.homes-debug summary::-webkit-details-marker { display: none; }
 .homes-debug summary h3 { display: inline; }
+.homes-debug summary::after {
+  content: ""; display: inline-block; box-sizing: border-box; width: 6px; height: 6px; margin: 0 4px 1px 10px;
+  border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
+.homes-debug[open] summary::after { transform: rotate(135deg); }
 .homes-debug .homes-setting { margin-top: 10px; }
 .homes-setting { display: flex; flex-direction: column; gap: 6px; }
 .homes-setting__now { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
@@ -132,18 +167,17 @@
 
 /* The follow of another person's crown (RT-6.54): the note under the card's head and the conditions. */
 .homes-card__note { padding: 0 16px 10px; }
-.homes-follow {
-  margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius);
-  display: flex; flex-direction: column; gap: 8px; min-width: 0;
-}
-.homes-follow legend { padding: 0 4px; color: var(--muted); font-size: 12px; }
-/* "Your Passkeys": the keys row by row, each with its Remove, and the way to add one below them, in one box */
-.keys-box {
-  border: 1px solid var(--border, rgba(127, 127, 127, 0.3)); border-radius: var(--radius);
-  padding: 8px 12px; display: flex; flex-direction: column; gap: 8px;
-}
-.keys-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.keys-list__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.homes-follow, .homes-follow__line { flex-basis: 100%; min-width: 0; }
+.homes-follow summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.homes-follow .homes-create { margin-top: 8px; }
+/* "Your Passkeys": badges and "Add passkey" in one line, straight in the box */
+.keys { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.keys__label { flex-basis: 100%; }
+.keys .homes-people:empty { display: none; }
+.keys .homes-person svg { flex: none; }
+.keys-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.keys-add input { padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); width: 180px; }
+.keys .homes-pin { flex-basis: 100%; }
 /* #1264: retired homes folded under "Retired" at the end of the list */
 .homes-retired { list-style: none; padding: 8px 16px; border-top: 1px solid var(--line); }
 .homes-retired summary { cursor: pointer; color: var(--muted, #667); font-size: 13px; }
@@ -151,19 +185,30 @@
 /* #1337: the pin line takes the box's width; one long word, so it breaks anywhere */
 .homes-pin textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); font-family: var(--font-mono); word-break: break-all; }
 
-/* "Default Settings" (#1379) */
-.approvals { position: relative; }
-.approvals-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 40px; padding: 12px 16px; border-top: 1px solid var(--line); }
+/* "Default Settings" (#1379), the level selector in the canvas's colours */
+.approvals { position: relative; --seg: var(--line); --seg-on: var(--surface); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .approvals { --seg: var(--bg); --seg-on: #45556c; } }
+:root[data-theme="dark"] .approvals { --seg: var(--bg); --seg-on: #45556c; }
+.approvals-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 40px; padding: 16px; border-top: 1px solid var(--line); }
 /* a heading above what it names; the two stand side by side where they fit */
 .approvals-row { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
-.approvals-levels { display: flex; flex-wrap: wrap; gap: 2px; margin: 0; padding: 2px; border: 1px solid var(--line); border-radius: 8px; }
-.approvals-levels button { border: 0; background: transparent; }
-.approvals-levels button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
-.approvals-body > .approvals-row:last-child { flex: 1 1 380px; }
+.approvals-body > .approvals-row:first-child { flex: 0 0 420px; max-width: 100%; }
+.approvals-levels { display: inline-flex; flex-wrap: wrap; max-width: 100%; margin: 0; padding: 3px; border: 0; border-radius: 9px; background: var(--seg); }
+.homes .approvals-levels button { border: 0; background: transparent; min-height: 32px; padding: 0 20px; white-space: nowrap; font-weight: 500; }
+.homes .approvals-levels button[aria-pressed="true"] { background: var(--seg-on); box-shadow: 0 1px 3px rgba(2, 6, 24, .2); }
+.homes .approvals-renew { border: 0; background: transparent; color: var(--muted); }
 .approvals-ends { color: var(--ask-text); }
 .approvals-moves { font-weight: 600; }
-.approvals-classes { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; }
+.approvals-classes { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; padding: 0; list-style: none; }
+.approvals-classes li { display: flex; align-items: center; gap: 8px; }
 .approvals-classes li[data-signed="false"] { color: var(--muted); }
+.approvals-mark {
+  flex: none; box-sizing: border-box; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent); border: 1px solid transparent;
+}
+.approvals-classes li[data-signed="false"] .approvals-mark { background: transparent; color: var(--muted); border: 1px dashed var(--idle); }
+.approvals-class { font-weight: 500; }
+.approvals-example { color: var(--muted); }
 .approvals-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .approvals-missing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line); color: var(--ask-text); }
 .approvals-home select { font: inherit; }

@@ -19,6 +19,16 @@ From before 0.123.0 the bridge goes before the login service.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
    its old rights until its next login or reconnect, at most 15 minutes.
 
+## Upgrading to 0.133.0: the bridge first
+
+**Update the bridge before the login service** (#1494), as for 0.132.0. The login service now writes `owner_key_list`
+into an agent's attestation, and an older bridge drops every attestation that carries a key it does not know, and with
+it what it knows of the agent's owner and home. The chart updates all services at once; the new bridge reads what the
+old one dropped when it starts. Hosts need nothing: every earlier one ignores the key
+([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
+
+**Rolling back:** the login service before the bridge, for the same reason.
+
 ## Upgrading to 0.132.0: the lobby is set, not assumed
 
 **Order:** the login service before the hosts (#1395). An older login service replays nothing after a lost

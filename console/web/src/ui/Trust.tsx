@@ -25,9 +25,12 @@ export function keysHomes(cards: AgentCard[] | undefined, homes: string[], perso
   return homes.filter((h) => cards?.some((c) => c.home === h && c.for === person && versionAtLeast(c.version)) === true)
 }
 
+/** Stops nobody from adding a key or signing, so it is a tooltip on "Your Passkeys". */
+const UNREAD_TIP = `No agent of yours runs ${KEYS_FROM} or later yet`
+
 /** A person's own keys (ADR-024 as amended by ADR-038, RT-6.55): "Your Passkeys", the login service's key list that
  * the hosts of the person's agents read. Shown to everyone with a home and a known anchor; an operator, who sees
- * the agent cards, is told when no agent of theirs runs a release that reads the list yet. */
+ * the agent cards, is told in a tooltip when no agent of theirs runs a release that reads the list yet. */
 export function TrustPanel({ api, me, cards, homes, onKeys }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; homes: string[]
   /** The key list as this panel read or changed it: what the box above signs with. */
@@ -40,8 +43,7 @@ export function TrustPanel({ api, me, cards, homes, onKeys }: {
   return (
     <>
       {anchor === "" && <p className="homes-note">Your login's anchor is not known yet: your keys wait for it.</p>}
-      {anchor !== "" && <YourKeys api={api} anchor={anchor} loginStale={stale} {...(onKeys ? { onView: onKeys } : {})} {...(me.freshLogin ? { freshLogin: me.freshLogin } : {})} />}
-      {anchor !== "" && unread && <p className="homes-note">No agent of yours runs {KEYS_FROM} or later yet.</p>}
+      {anchor !== "" && <YourKeys api={api} anchor={anchor} loginStale={stale} {...(unread ? { tip: UNREAD_TIP } : {})} {...(onKeys ? { onView: onKeys } : {})} {...(me.freshLogin ? { freshLogin: me.freshLogin } : {})} />}
     </>
   )
 }
