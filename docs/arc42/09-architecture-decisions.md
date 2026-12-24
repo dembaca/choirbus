@@ -3996,7 +3996,8 @@ host asked.
       secret (`DB_PASS=`, `X-Api-Key:`, `secretKey`), such a name with its value in an object or an array, and the tokens of some
       services by their start (`glpat-`, `npm_`), in the values, the keys, the description and the whole call as it would travel. A
       page token or a `-p` of an unknown command costs the button. **It is a precaution and no complete list.** Not seen are among others the options of
-      single programs (`ldapsearch -w`, `ssh-keygen -N`, `htpasswd -b`, `sqlcmd -P`, `openssl enc -k`), `vault login`, `aws configure set`,
+      single programs (`ldapsearch -w`, `ssh-keygen -N`, `htpasswd -b`, `sqlcmd -P`, `openssl enc -k`), `vault login`, `aws configure set`, a
+      password of digits alone after the `-p` of an unknown program (it reads as a port),
       and a credential without a name or a known form (`echo hunter2 | …`).
     - **Keys that name a secret:** every string and number under a key whose last part is `password`, `passwd`, `passphrase`,
       `secret`, `token`, `api_key`, `private_key`, `credential` or `credentials` (snake case, camel case too) is shown as its size, also inside an
