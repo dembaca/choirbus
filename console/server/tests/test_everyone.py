@@ -357,7 +357,8 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
     authd.answers[("GET", "/v1/my-agents")] = (200, {"agents": [
         {"name": "agent-a", "home": "dev", "last_login": 1790000000, "owner": "pat.k", "trusted": ["x.k"],
          "alias": "pat-bus-ab12", "follows": False, "pinned": True,
-         "approvals": {"level": "host", "until": 1790500000, "iat": 1790000000, "asks": ["n1:dev:7"]}},
+         "approvals": {"level": "host", "until": 1790500000, "iat": 1790000000, "asks": ["n1:dev:7"]},
+         "foreign_requests": {"iat": 1790000001, "later": 1}},
         {"name": "agent-b", "alias": "Not A Name!", "follows": "yes", "pinned": True},
         {"name": "agent-c", "alias": 7, "pinned": True, "approvals": {"level": "later"}},
         {"home": "dev"}, "junk"]}, {})
@@ -368,7 +369,8 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
         # RT-6.54 step 8: the two follow flags pass as two booleans, both or neither
         {"name": "agent-a", "home": "dev", "last_login": 1790000000, "alias": "pat-bus-ab12",
          "follows": False, "pinned": True,
-         "approvals": {"level": "host", "until": 1790500000, "iat": 1790000000, "asks": ["n1:dev:7"]}},  # RT-6.52 step 13
+         "approvals": {"level": "host", "until": 1790500000, "iat": 1790000000, "asks": ["n1:dev:7"]},  # RT-6.52 step 13
+         "foreign_requests": {"iat": 1790000001}},  # RT-6.52 step 13, #1495
         {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}]}
     method, path, bearer, _m, _b = authd.calls[-1]
     assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")
@@ -389,6 +391,15 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
 def test_the_level_an_agent_states_passes_only_whole(said: object, want: bool) -> None:
     """RT-6.52 step 13: a statement with one malformed part is left out, never repaired."""
     assert app._approvals_field({"approvals": said}) == ({"approvals": said} if want else {})
+
+
+@pytest.mark.parametrize("said, want", [
+    ({"iat": 1}, True), ({"iat": 2**53 - 1}, True), (None, False), (True, False), (7, False), ([7], False), ({}, False),
+    ({"iat": None}, False), ({"iat": True}, False), ({"iat": "7"}, False), ({"iat": 7.0}, False), ({"iat": 0}, False),
+    ({"iat": -7}, False), ({"iat": 2**53}, False)])
+def test_the_number_of_the_foreign_requests_record_passes_only_whole(said: object, want: bool) -> None:
+    """RT-6.52 step 13, #1495: only a number of a signed object's form passes."""
+    assert app._foreign_requests_field({"foreign_requests": said}) == ({"foreign_requests": said} if want else {})
 
 
 @pytest.mark.parametrize(("asks", "want"), [
