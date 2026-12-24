@@ -87,12 +87,14 @@ func DecodeAttestation(agent string, body []byte) (Attestation, error) {
 		Home  *string `json:"home"`
 		Alias any     `json:"alias"` // #413: a non-string is ignored, never the record
 		// HomeOwner: ADR-030 part C, ignored when malformed like the alias
-		HomeOwner any             `json:"home_owner"`
-		Owner     *attestPerson   `json:"owner"`
-		Trusted   *[]attestPerson `json:"trusted"`
-		Cut       *bool           `json:"cut"`
-		Iat       *int64          `json:"iat"`
-		Exp       *int64          `json:"exp"`
+		HomeOwner any `json:"home_owner"`
+		// HomePublic: #1495, read by hosts alone; named here so the strict read keeps the record
+		HomePublic any             `json:"home_public"`
+		Owner      *attestPerson   `json:"owner"`
+		Trusted    *[]attestPerson `json:"trusted"`
+		Cut        *bool           `json:"cut"`
+		Iat        *int64          `json:"iat"`
+		Exp        *int64          `json:"exp"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()

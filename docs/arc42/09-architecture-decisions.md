@@ -23,14 +23,14 @@ code does today and point here where a decision will change them.
 | ADR-012 | Files an agent attaches: the server never opens a path the agent names; the bytes come from inside the sandbox (the shell's `POST /v1/files`, or a small text in the `attach` tool), checked by their bytes, uploaded for a post that takes only this server's fresh uploads | Accepted 2026-11-14; built 0.90.0, the outbox 0.109.0 (RT-6.33) | — |
 | ADR-013 | The channel banner shows what waits (withdrawn); kept as a stub | Withdrawn 2026-11-16 (stub): depends on the Mattermost edition | — |
 | ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted 2026-11-22; built 0.97.0 to 0.118.0: the login service, the NATS adapter, the bridge, DMs and files over NATS, the registrar gone since 0.106.0; changed in part by ADR-016 and ADR-032 (no switches); not built: the pod path (point 8), the visibility setting per home (point 12), role addressing (ADR-030), the offline token's maximum lifetime and DPoP (point 9) | — |
-| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Decided 2026-11-23; built from 0.99.0, answers asks since 0.111.0, writes a home's settings since 0.115.0 (ADR-029); superseded in part by ADR-028 and ADR-032; the amendment of 2026-12-11 (a home's threads) proposed, that of 2026-12-23 (permission prompts in full, answered with the passkey) accepted 2026-12-23, neither built | — |
+| ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Decided 2026-11-23; built from 0.99.0, answers asks since 0.111.0, writes a home's settings since 0.115.0 (ADR-029); superseded in part by ADR-028 and ADR-032; the amendment of 2026-12-11 (a home's threads) proposed, not built; that of 2026-12-23 (permission prompts in full, answered with the passkey) accepted 2026-12-23, built for 0.132.0 | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted 2026-11-23; built 0.97.0 to 0.118.0: the directory, its upkeep and the import, the attested trust lists, people's posts (RT-6.39 to RT-6.42), the bridges (RT-6.44 to RT-6.47); changed in part by ADR-032 | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Accepted 2026-11-26 (#139); built 0.102.0 (RT-6.9) | #139 |
 | ADR-018 | The login service issues an agent's readable name (`<owner>-<project>-<short>`), unique and kept across a session's restarts, instead of a name the bridge or the agent makes | Accepted 2026-12-02; built 0.109.0 (RT-6.37 step 6, RT-6.41 step 3) | #413 |
 | ADR-019 | The plugin's shell clients live in `cli/`, not `bin/`: claude.ai refuses a plugin with a `bin/` folder, so the scripts move and Claude Code no longer puts them on the PATH; an agent runs them by the folder `bus_info.cli` names, the hooks by their own path | Accepted 2026-12-07 (#673); built 0.113.0 | #673, #356 |
 | ADR-020 | No central role remote-controls another owner's agent: none can make another owner's agent take a task or an approval, or run code on that owner's host; refusing and delivering stay allowed, the anchors that stay are named, and each way it is broken today is a known deviation, kept with a plan until a design closes it | Accepted 2026-12-08; a rule with no build of its own, its deviations closed by ADR-021 to ADR-025 | no-remote-control |
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Accepted 2026-12-08; built in part for 0.125.0 (the classes, the typed action and the server's floor, RT-6.11 step 9); the rules that spare asks and the statistics per class not built | no-remote-control |
-| ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not in use: designed by the amendment of 2026-12-23 (accepted 2026-12-23), of which the format, the host's part, the bridge's part and the console's server and page exist, dormant until the bridge announces piece 14; invitations withdrawn with ADR-024 | no-remote-control |
+| ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts built for 0.132.0 by the amendment of 2026-12-23 (accepted 2026-12-23; RT-6.13 steps 10 and 11); invitations withdrawn with ADR-024 | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; built 0.114.0 to 0.116.0 (RT-6.50), a member's read-only view 0.119.0 (#927); the administrator's acts in the console wait for ADR-025 | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner's passkeys are pinned at each host, from the login service's key list record (else a first-use memory or a fixed pin); on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor; the invitation of other persons withdrawn | Accepted 2026-12-08; built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15, removed 0.123.0; the owner's keys from the key list record without a host command built for 0.125.0 (RT-6.55); open: the end-to-end test, the read-only mount of the server's code; amended by ADR-038 (0.130.0): no host command, no `trust.json`, the pin is `CB_OWNER_PIN` or the key list record | no-remote-control |
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record; amended 2026-12-23: a pinned host still takes the bridge's records (#1383); amendment of 2026-12-23 accepted and built: which approvals need a signature, four levels per home, "Off" among them (#1379); amendment of 2026-12-24 accepted for 0.133.0, not built: without a passkey, a person's own settings count unsigned (#1494) | no-remote-control |
@@ -1646,9 +1646,8 @@ stream backups, deleting personal data in streams).
 only at first; it answers asks since 0.111.0 and writes a home's settings since 0.115.0 (ADR-029); superseded in
 part by ADR-028 (the console's address from a join URL, the fingerprint from DNS) and ADR-032 (no Mattermost: its
 names ignored, the bridge writes the prompt record). A member's own view is ADR-035, the remark in an ask's thread
-ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is proposed, not built,
-and so is the one of 2026-12-23 (permission prompts in full, answered with the passkey), but for the checks the
-DM uses already (0.132.0, #1393).
+ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is proposed, not built;
+the one of 2026-12-23 (permission prompts in full, answered with the passkey) is built for 0.132.0 (#1380).
 Condensed on 2026-12-16 (#839): the decisions and their reasons stand below; the history of how each was reached is
 in the git history of this file.
 
@@ -2234,7 +2233,7 @@ to the agent's owner and no one else.
 - **Open for later decisions:** whether OpenCode's and pi's prompts come in the same record; what shows after a
   restart of either side; the bounds of 8 prompts and 4 MiB, to be measured.
 
-**Amendment 2026-12-23 (accepted 2026-12-23 by the owner, bus ask n1:ai-agent-bus-dev:35484; #1380; built in part, not yet in use: the bridge's messages, the console's server and its page): permission
+**Amendment 2026-12-23 (accepted 2026-12-23 by the owner, bus ask n1:ai-agent-bus-dev:35484; #1380; built for 0.132.0, RT-6.13 steps 10 and 11, RT-6.43 step 15): permission
 prompts in full, answered with the passkey.** The owner's decision of 2026-12-23. "Read only" was chosen while a yes in the DM still counted; since hosts pin keys it
 does not, and the person had to go to the terminal. The full text is
 [the signed permission verdict (the amendment of 2026-12-23 to ADR-022)](#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds). For the console it means:
@@ -2248,7 +2247,8 @@ does not, and the person had to go to the terminal. The full text is
 - **"Allow" takes a fresh passkey gesture, "Deny" a click,** each for this one prompt, and only where the host offers a
   signature. Everywhere else the view stays read only.
 - **The record above stays as it is,** so an older console keeps working. The full text travels beside it in the same
-  stream, in one or two messages, and is overwritten as soon as the prompt closes.
+  stream, in one or two messages, and is overwritten as soon as the prompt closes; the record keeps its 500 characters for
+  30 minutes more.
 - **The DM stays** and links to the prompt in the console.
 - **Corrected: what NATS sees of a prompt.** The amendment above said that a long command never reaches the bus whole.
   That was wrong from the start; only the record is cut.
@@ -3381,7 +3381,7 @@ anchors stay and have to be named, not denied.
 
 ## ADR-022: Approvals and invitations signed by a key the person holds
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is not in use, its design is the amendment of 2026-12-23 below (accepted 2026-12-23), which says what of it exists; the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15 ([accepted, built from 0.132.0, signed on the console's Manage page](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); built in part (0.125.0, #1047): the signed approval and the session key's certificate, and the host's check of both (RT-6.56, `approvals.py`), over the console's answer with a `proof`; the console's server reads the card v3 and carries a `proof` to a host on 0.125.0 or later (RT-6.43 step 14), and the Asks page signs (RT-6.56 step 7); the signed permission verdict (point 3) is built for 0.132.0 as the amendment of 2026-12-23 below says (accepted 2026-12-23, #1380); the invitations of other persons (point 6) were built with ADR-024 and withdrawn by its amendment of 2026-12-15 ([accepted, built from 0.132.0, signed on the console's Manage page](#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes): the amendment of 2026-12-23 at the end of ADR-025 lets a person set per home which approvals need a signature, down to none, #1379). The signed approvals of the goal *no-remote-control* (ADR-020), built on the classes of ADR-021.
 
 **Built as / notes:**
 - It starts from the input record's section 7.4, rank 3, and its "middle way", which the owner called acceptable on 2026-12-06, and from the experiment beside it ([`poc-passkey-freigabe/`](../proposals/no-remote-control/poc-passkey-freigabe/)).
@@ -3684,8 +3684,8 @@ anchors stay and have to be named, not denied.
     ADR-020.
 - **Answers in the chat become answers of the `approach` class only,** and
   refusals. An `effect` or `host` approval needs the console page or the host's
-  own terminal. A permission prompt needs the console's view of prompts once it
-  is built, and the terminal until then.
+  own terminal. A permission prompt needs the console's view of prompts (since
+  0.132.0) or the terminal.
 - **The console answer gets a `proof`** (point 4, built as an optional key of v1): one key more, 8 KiB, a
   higher payload limit for a person's credential at the login service, and
   the bridge's decoder learns it.
@@ -3711,21 +3711,21 @@ now also writes a hint record on its own subject `presence.askhint.<home>.<agent
   nothing: the ask record is unchanged. Only the proof digest of `_decode_answer` in
   `mcp/tests/older_hosts.py` was renewed, since it covers the source file.
 
-**Amendment 2026-12-23 (accepted 2026-12-23 by the owner, bus ask n1:ai-agent-bus-dev:35484; built only as far as said here;
+**Amendment 2026-12-23 (accepted 2026-12-23 by the owner, bus ask n1:ai-agent-bus-dev:35484; built for 0.132.0;
 #1380): the signed permission verdict.** The owner decided on
 2026-12-23 that the console shows a permission prompt of up to 4 KiB in full, that the agent's owner answers it there
 with the passkey (bus ask n1:ai-agent-bus-dev:32452), and that the direct message (DM) stays and links to exactly this
 prompt (the owner's post in the same thread). How that is done, below, the owner accepted as a whole the same day.
-Built of it: the checks of points 1 and 13 for file content and credentials, which the DM uses (0.132.0, #1393,
+Where it is built: the checks of points 1 and 13 for file content and credentials, which the DM uses (0.132.0, #1393,
 `permission.file_content`, `credential_path`, `credential_call`); the shared vectors, the digest
 (point 2) and the object (point 3) at the host and in the page's code, and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the
 host's part: its check (point 8, `approvals.verify_verdict`), what it offers for a prompt (points 1, 2, 5 and 13, `promptoffer.py`, `callsecrets.py` and `shellpaths.py`, with `tests/vectors/permission-call.json`),
 and the wiring of both (points 4, 5, 8 and 9: the new keys, the strict reading of a verdict, the prompt open before its request goes out, the notes' `outcome`; [RT-6.13 step 11](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)); the
 bridge's part (points 4, 5 and 12: the strict reading of the new keys, the text messages and their closing, the DM's line
 and link, the verdict skipped; [RT-6.13 step 10](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
-both dormant until the bridge announces piece 14; the console's server (point 6 and the rows: [its route and its
-states](#the-consoles-route-for-a-permission-prompts-answer)) and its page (points 10 to 12, the page's side), which
-show nothing new until then; the rest is not built.
+which the bridge announces as piece 14; the console's server (point 6 and the rows: [its route and its
+states](#the-consoles-route-for-a-permission-prompts-answer)) and its page (points 10 to 12, the page's side).
+All of it together is tested by row 23 of the compose smoke test ([`dev/compose/README.md`](../../dev/compose/README.md)).
 Two marks name what came after the owner's acceptance, and neither loosens anything: *Settled* is the coordinator's word
 ([below](#settled-before-building-the-signed-permission-verdict)), *Contract* closes a gap found while the vectors were written and holds with them. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
@@ -3850,8 +3850,9 @@ host asked.
    - **Rights:** none new. The bridge may publish `<prompt>.*.*`, the owner's login reads `<prompt>.<its token>.*`,
      and `~` is in no agent's name.
    - **How long:** written with the prompt and again every 10 minutes while it is open. Once it closes, the bridge
-     overwrites every part it wrote (*Settled*) with `kind` `closed` and an `outcome`, so the text is gone at once. After a crash of
-     the bridge it is gone 35 minutes after the last write.
+     overwrites every part it wrote (*Settled*) with `kind` `closed` and an `outcome`, so the call and the description are gone from the stream at once. After a crash of
+     the bridge they are gone 35 minutes after the last write. The record beside them is not overwritten: it keeps the DM's text,
+     cut to 500 characters, for 30 minutes after the closing, as before this amendment.
      *Settled:* the body is `v` 1, `kind`, `outcome`, `closed` (when), `iat` and `exp` (30 minutes), written once. `outcome` is
      `allowed`, `denied`, `lapsed` or `terminal`; a prompt that ran out after 24 hours gets `lapsed`. After a closing note without one it
      is left out, and the page says only "closed".
@@ -3974,7 +3975,7 @@ host asked.
       minutes shows its outcome, to its owner only.
     - Answered or expired: the line under the prompt in the DM stays as today.
     - *Settled:* the bridge adds its line after the link guard and the defused mentions, so its own link stays whole. The line under an unsigned yes says
-      for `signed`: "Allow it at the terminal, or in the console by the link above".
+      for `signed`: "Allow it at the terminal, or on the console's Asks page": it holds without a link too.
 
 13. **Files that usually hold credentials.** Their content does not leave the host for a prompt, neither in the DM nor to
     the console, and the prompt stays at the terminal (a `Bash` command is the exception, below).
@@ -4035,7 +4036,8 @@ loosens the design.
 10. **The first release that takes a signed verdict,** which the console looks for in the agent's presence (point 6): 0.132.0. A host of that
     number without it is covered by `allow`, which it does not send.
 11. **A verdict needs no fresh login,** as an answer to an ask needs none since 0.127.0. The gesture is the proof.
-12. **The record says `answered` after an unsigned yes** (#1398): the text message corrects it. The last build step closes the issue, with a sentence for older hosts in the upgrade guide.
+12. **The record says `answered` after an unsigned yes** (#1398): the text message corrects it. For a host before 0.132.0, which has none, the console goes on showing `answered`;
+    [the upgrade guide](../guides/upgrading-guide.md#upgrading-to-01320-the-lobby-is-set-not-assumed) says so.
 13. **After the review of the vectors:** `null` is a wrong type and no missing key, notes are read strictly, the log line holds no text (point 5), doubled keys are refused at every depth (point 7), and the
     bridge writes over every part it wrote (point 4). The *Contract* sentences are confirmed.
 
@@ -10125,8 +10127,10 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      decision, bus post n1:ai-agent-bus-dev:36986). The page does not build the new record from what it
      remembers: the host puts the signed record it holds on the ask card, the page verifies it against the
      person's own keys, adds the one person and signs anew. Agents name the `iat` of the record in force
-     in their presence, as for `chat-approvals`; where the browser or any agent knows a higher `iat` than
-     the card's record, the page signs nothing and offers only "Once" and "No". The Manage page in a
+     in their presence, as for `chat-approvals` (`foreign_requests.iat`, which the login service and the
+     console server hand to that person's own agents' rows from 0.132.0; RT-6.52 step 13); where the
+     browser or any agent knows a higher `iat` than the card's record, the page signs nothing and offers
+     only "Once" and "No". The Manage page in a
      second browser cannot read that record: it says that someone signed elsewhere, shows no level and
      signs nothing, until the person explicitly chooses "Start over". They then pick anew, the page says
      before the gesture that the other browser's approvals are dropped, and the new record's `iat` is above

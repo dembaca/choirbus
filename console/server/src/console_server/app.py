@@ -157,6 +157,15 @@ def _approvals_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
     return {"approvals": {"level": said["level"], **numbers, **_waived_asks(said.get("asks"))}} if whole else {}
 
 
+def _foreign_requests_field(row: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    """A `my-agents` row's `foreign_requests` (RT-6.52 step 13, #1495), the number of the record in force at the
+    agent's host: only `iat`, of a signed object's form, else nothing. The agent's own word."""
+    said = row.get("foreign_requests")
+    if not isinstance(said, dict) or not _is_number(said.get("iat")):
+        return {}
+    return {"foreign_requests": {"iat": said["iat"]}}
+
+
 def _waived_asks(said: object) -> dict[str, object]:
     """`approvals.asks`, the open asks for which an unsigned approval is enough: at most ASKS_MAX ids of a
     post on the bus, none twice, else none of them."""
@@ -974,7 +983,8 @@ class Console:
         credential now, as the login service lists them for her token: only name, readable name
         (`alias`, from 0.121.0, left out when it has none or is not of an alias's form), home,
         last credential and, from its presence, the two follow flags (RT-6.54 step 8) and the
-        level of signed approvals (RT-6.52 step 13) of each, whatever else the answer holds. The
+        level of signed approvals (RT-6.52 step 13) and the number of the foreign-requests record
+        (#1495) of each, whatever else the answer holds. The
         page is open to a person outside the operators group; the filter is the login service's, never a parameter."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
@@ -992,7 +1002,8 @@ class Console:
             rows = doc.get("agents") if isinstance(doc, dict) else None
             doc = {"agents": [
                 {"name": r["name"], "home": r.get("home", ""), "last_login": r.get("last_login", 0),
-                 **_alias_field(r.get("alias")), **_follow_fields(r), **_approvals_field(r)}
+                 **_alias_field(r.get("alias")), **_follow_fields(r), **_approvals_field(r),
+                 **_foreign_requests_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
                 if isinstance(r, dict) and isinstance(r.get("name"), str)]}
         return httpd.Response.json(doc, answer.status, API_HEADERS)
