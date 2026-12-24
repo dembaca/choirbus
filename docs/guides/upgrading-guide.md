@@ -27,6 +27,8 @@ it what it knows of the agent's owner and home. The chart updates all services a
 old one dropped when it starts. Hosts need nothing: every earlier one ignores the key
 ([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
 
+**Rolling back:** the login service before the bridge, for the same reason.
+
 ## Upgrading to 0.132.0: the lobby is set, not assumed
 
 **Order:** the login service before the hosts (#1395). An older login service replays nothing after a lost
