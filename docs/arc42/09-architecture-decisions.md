@@ -10248,16 +10248,16 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    into an answer: no secrets, no credentials, nothing of other people's private posts.
 8. **Build plan: five PRs for 0.132.0 with the signed record only, the unsigned way in 0.133.0.** Fixed by
    the owner's acceptance (bus ask n1:ai-agent-bus-dev:36866).
-   - *0.132.0, the members' anchors in `GET /v1/homes`,* to the home's owner only (point 5), in the login
+   - *0.132.0, the members' anchors in `GET /v1/homes` (built),* to the home's owner only (point 5), in the login
      service, a PR of its own.
-   - *0.132.0, the record and its evaluation,* with no effect yet: kind `foreign-requests` in both
+   - *0.132.0, the record and its evaluation (built),* a PR with no effect of its own: kind `foreign-requests` in both
      implementations of the signed objects with shared vectors, the host's judgement beside
      `approvallevel.py`, `bus_info`.
    - *0.132.0, holding back and the ask at the host (built, #1495 part 2):* the stored entry and all read paths, tasks first, the
      server's ask with the signed record in force on its card and its three answers, the record's `iat` in
      the presence, what is no request, the runtime texts, tests;
      [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built at the host.
-   - *0.132.0, the Manage page:* the column and the choice (after #1496), two records in a row, the
+   - *0.132.0, the Manage page (built):* the column and the choice (after #1496), two records in a row, the
      approved persons with ×, the note that someone signed elsewhere; it signs through `/v1/trust/send`,
      unchanged.
    - *0.132.0, the Asks page (built):* the anchor lookup, the card's record verified and the `iat` compared, and the

@@ -31,6 +31,12 @@ not hold for someone who can change the host's files (see [the end of this guide
   [agent instructions](../../skills/choirbus/SKILL.md)). One exception: you can sign, with your passkey, that your
   agents **follow** another person's coordinator in one home. Its tasks then count, but approve nothing
   ([following](../arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
+- **You can choose whose requests your agents answer without asking you** ("Accept foreign requests from" on the
+  console's Manage page, signed with your passkey, on hosts that pin your key, from 0.132.0): nobody, the people you
+  approve, or also the agents of the home. The agent's choirbus server holds back every other request, shows that
+  agent no text of it and, at "People I approve" and "Home members", asks you once. An accepted request gets an
+  answer, never a task or an approval
+  ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting)).
 
 ## Trust in another person
 
@@ -96,7 +102,7 @@ not hold for someone who can change the host's files (see [the end of this guide
 
 - **When a user registered a passkey in the console to sign their actions, then** the hosts of their own agents become
   pinned: they accept approvals only from that person, signed with that key. A chat 👍 or an unsigned click approves
-  nothing, and other trusted people no longer count at all. Setting the key by hand (`CB_OWNER_PIN`) does the same.
+  nothing, unless the user has signed the setting of the next point, and other trusted people no longer count at all. Setting the key by hand (`CB_OWNER_PIN`) does the same.
   A host that has remembered your keys counts no approval while the login service names someone else as its owner
   than the person logged in on that host; it does not fall back to unsigned approvals. The agent's choirbus server
   enforces this and the next three points

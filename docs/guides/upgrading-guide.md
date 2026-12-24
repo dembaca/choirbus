@@ -21,10 +21,30 @@ From before 0.123.0 the bridge goes before the login service.
 
 ## Upgrading to 0.132.0: the lobby is set, not assumed
 
-**Order:** the login service before the hosts (#1395). An older login service replays nothing after a lost
-connection, so a follow that ended meanwhile may still count on a 0.132.0 host.
+**Order: the console and the bridge, then the login service, then the hosts.** It differs from the order of every
+other upgrade below, and the chart updates the services at once.
 
-**Update the bridge before the login service** (#1495), the other way round than every upgrade below says. The login service now writes `home_public` into an agent's attestation, and an older bridge reads that record strictly: it drops every one that carries the key, and with it what it knows of the agent's owner and home. The chart updates all services at once; a record the old bridge dropped during the rollout is read by the new one when it starts. A host that reads `home_public` behind an older login service finds none and counts every home as public: the owner gets one question more, and nothing is let through that would not be otherwise ([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
+- **The bridge before the login service** (#1495). The login service now writes `home_public` into an agent's
+  attestation, and a bridge before 0.132.0 reads that record strictly: it drops every one that carries the key, and
+  with it what it knows of the agent's owner and home. With the chart a record the old bridge dropped during the
+  rollout is read by the new one when it starts.
+- **The console before the bridge or with it** (#1380): see *Permission prompts in the console* below.
+- **The services before the hosts** (#1395, #1345). An older login service replays nothing after a lost connection,
+  so a follow that ended meanwhile may still count on a 0.132.0 host. It also states no `home_public`, and the host
+  then counts every home as public, so "Home members" works as "People I approve": one more ask for each foreign
+  agent of the home, never a gap ([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
+
+**Rolling back: the login service goes back before the bridge.** A 0.131.0 bridge beside a 0.132.0 login service
+rejects every attestation that names a home. Roll the login service back to 0.131.0 first, give the agents about
+15 minutes to take a new credential, which writes their attestation anew without the key, and only then roll back the
+bridge.
+
+**What breaks or changes:**
+
+- `CB_NATS_HOMES` is no longer read, and no lobby name is assumed (next paragraph).
+- A guest channel or the lobby granted to a running session comes without a restart, but not at once: next to a
+  running home only with the next renewal of the login, up to about 14 minutes (#1423).
+- A NATS server of your own needs `max_control_line: 16384` (*A longer CONNECT* below).
 
 **Set the lobby before the hosts are updated** (#1326). A 0.132.0 host reads no `CB_NATS_HOMES` and assumes no
 lobby name. A session with neither a lobby nor a home (`?home=` in its join URL, `CB_AGENT_HOMES`,
@@ -82,8 +102,6 @@ with many groups or app roles gets on the bus ([RISK-53](../arc42/11-risks-and-t
 **Report of a refused post** (#1354): nothing to set, no order and no new right. The bridge tells an agent when its post is not
 written to Mattermost for good, only when both bridge and host run 0.132.0
 ([RT-6.47 step 13](../arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)).
-
-**Foreign requests: the login service before the hosts** ([RT-6.63](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), #1495). A 0.132.0 host reads from its agent's attestation whether its home is public (`home_public`). With an older login service the attestation states none and the home counts as public: "Home members" then works as "People I approve", which costs one more ask for each foreign agent of the home, never a gap.
 
 **Documents: the bridge before the hosts** (#1345). From 0.132.0 the bridge serves the bytes of an attached PDF or
 Office file (`.docx`, `.xlsx`, `.pptx`) to a host that asks
@@ -256,7 +274,7 @@ Best done before the hosts update:
 2. **Pin:** a `trust.json` pin moves to the key list record at its first use. For a fixed set of keys, first copy
    the console's `cbpin1-…` line from "Your Passkeys" into `CB_OWNER_PIN`. While `trust.json` or
    `trust.pinned` is there and nothing else pins the host yet, the host trusts nobody; `CB_OWNER_PIN` bridges
-   that. With a key list record an unsigned 👍 in Mattermost approves nothing: answer on the console's Asks page.
+   that. With a key list record an approval needs your signature: answer on the console's Asks page (from 0.132.0 a setting you sign can let an unsigned 👍 count for some approvals).
 3. **Fingerprint:** `join.fingerprint-required` is gone, so a `tls-only` from DNS is followed. To keep the
    comparison set `CB_SETTINGS_FINGERPRINT`, outside the agent's reach.
 4. **Clean up** once the record or `CB_OWNER_PIN` pins the host (`bus_info.trust`): remove
