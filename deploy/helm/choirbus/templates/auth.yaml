@@ -198,6 +198,11 @@ spec:
 {{- end }}
 {{- end }}
 {{- end }}
+{{- /* Node ports: unset, none where no NetworkPolicy guards them. */ -}}
+{{- $nodePorts := $x.allocateLoadBalancerNodePorts }}
+{{- if or (kindIs "invalid" $nodePorts) (eq (toString $nodePorts) "") }}{{ $nodePorts = $np.enabled }}
+{{- else if not (kindIs "bool" $nodePorts) }}{{ fail (printf "auth.admin.expose.allocateLoadBalancerNodePorts: true, false or empty, not %v" $nodePorts) }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -211,6 +216,9 @@ spec:
   type: LoadBalancer
   # The caller's own address reaches the pod: the network policy and the per-address limit act on it.
   externalTrafficPolicy: Local
+  {{- if not $nodePorts }}
+  allocateLoadBalancerNodePorts: false
+  {{- end }}
   {{- with $ranges }}
   loadBalancerSourceRanges: {{- toYaml . | nindent 4 }}
   {{- end }}

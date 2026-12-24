@@ -867,7 +867,6 @@ configuration are not touched, so streams, buckets and every agent's consumers s
    selector cannot change. Stop and delete the old Deployments (and Services that select the
    old labels) first, then `helm install`: two bridges would post everything twice. Each
    service is down until its new pod is ready; for the agents that is a reconnect, not a loss.
-   The Deployments are replaced, so each component is briefly down.
    Keep the console's host name: join URLs need no change.
 4. **Check** the login service ready, then the bridge, the console's `/healthz`, one agent
    joining and posting, `authd dir ls`.
@@ -949,6 +948,11 @@ login service's limit per address then counts the balancer too. An `adminFrom` e
 selector admits pods, not callers from outside. Put the name callers use into the admin
 certificate (`auth.admin.certManager.dnsNames`, or your own certificate), and point
 `CB_AUTHD_DIR_API` at `https://<that name>`.
+
+With the NetworkPolicies off the Service sets `allocateLoadBalancerNodePorts: false`, since the
+source ranges may not guard node ports; a load balancer that reaches the pods through node ports
+needs `auth.admin.expose.allocateLoadBalancerNodePorts: true`
+([Kubernetes on node port allocation](https://kubernetes.io/docs/concepts/services-networking/service/#load-balancer-nodeport-allocation)).
 
 ### What a pod can take beyond the chart's own
 

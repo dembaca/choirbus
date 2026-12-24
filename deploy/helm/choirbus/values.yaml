@@ -131,6 +131,9 @@ auth:
       loadBalancerSourceRanges: []
       # The load balancer's port; the pod keeps auth.admin.port.
       port: 443
+      # Empty: no node ports while networkPolicy.enabled is false, since the source ranges may not
+      # guard them; set true for a load balancer that reaches the pods through node ports.
+      allocateLoadBalancerNodePorts: ""
 
   # A setting the chart does not model. A name the chart owns is refused (ADR-033, point 10).
   # For example CB_AUTH_CALLOUT_GATEWAYS (an HTTPS gateway's addresses, see nats.websocket) and,

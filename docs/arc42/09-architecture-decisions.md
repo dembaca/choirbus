@@ -7866,6 +7866,12 @@ again; the amendment of 2026-12-17 stands.
   installation's own addresses only, never a shared NAT of others. Who may set the variable is who may
   configure the login service (the chart's `auth.extraEnv`), as for every setting of the watch.
 
+**Amendment (proposed, not accepted; #1075): the admin API from outside the cluster.** Point 1 keeps
+the login service's admin API to the VPN's range; `auth.admin.expose.type: LoadBalancer`, off by
+default, would let an operator put the admin port alone on a Service of its own. The chart refuses it
+unless `networkPolicy.adminFrom` or, with the policies off, `loadBalancerSourceRanges` restricts the
+sources ([the risk register](11-risks-and-technical-debt.md#111-risk-register), RISK-55).
+
 ## ADR-034: A person's own agents steered by ACP through NATS
 
 **Status:** Proposed 2026-12-15; not built. The owner's word of that day ("passt für mich. ADR

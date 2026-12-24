@@ -1425,3 +1425,17 @@ def test_admin_expose_refuses_the_charts_labels(label: str, tmp_path: Path):
     p = tmp_path / "labels.yaml"
     p.write_text(yaml.safe_dump({"auth": {"admin": {"expose": {"labels": {label: "x"}}}}}))
     assert f"auth.admin.expose.labels: {label} is set by the chart" in fails(*EXPOSE, "-f", str(p))
+
+
+def test_admin_expose_node_ports_only_behind_the_policies():
+    key = "auth.admin.expose.allocateLoadBalancerNodePorts"
+    ranges = ["--set", f"{RANGES}=192.0.2.0/24"]
+    assert "allocateLoadBalancerNodePorts" not in admin_service(render(*EXPOSE))["spec"]
+    off = admin_service(render(*NO_POLICY, *ranges))["spec"]
+    assert off["allocateLoadBalancerNodePorts"] is False
+    # A load balancer that needs node ports says so.
+    on = admin_service(render(*NO_POLICY, *ranges, "--set", f"{key}=true"))["spec"]
+    assert "allocateLoadBalancerNodePorts" not in on
+    none = admin_service(render(*EXPOSE, "--set", f"{key}=false"))["spec"]
+    assert none["allocateLoadBalancerNodePorts"] is False
+    assert "true, false or empty" in fails(*EXPOSE, "--set-string", f"{key}=false")
