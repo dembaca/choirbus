@@ -53,7 +53,7 @@ code does today and point here where a decision will change them.
 | ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
 | ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23 | #1328 |
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Proposed 2026-12-23, targeted at 0.133.0 | #1406, #190 |
-| ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; not built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
+| ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part (holding back, the ask, its answers) and the console's Manage page built, the Asks page's part not yet; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -10054,7 +10054,7 @@ instance. The exporter's metric names are to be checked against the pinned versi
 
 ## ADR-045: Foreign requests per person: who may ask a person's agents for an answer
 
-**Status:** Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; not built (#1495).
+**Status:** Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part is built (#1495 part 2: the hold, the stored entry and every read path, tasks first, the server's ask and its three answers, the record's `iat` in the presence) and so is the Manage page (RT-6.52 step 1e); the Asks page's part is not.
 The name, the three levels, the ask once per person and "one answer per request" are the owner's
 (2026-12-23 and 2026-12-24); the rest is proposed here, reworked the same day after two review rounds of
 the coordinator. The owner decided the preselected level (bus ask n1:ai-agent-bus-dev:36638, point 1) and
@@ -10159,8 +10159,10 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    agents of the home read the post as today.
    - **A stored entry:** per held post its id, the requester's anchor, the agent and the ask, in the
      host's login store, which all sessions of the owner on the host share; every read path above checks
-     it. A restart keeps it. An answer that comes after the agent's session ended is applied by the next
-     session of that agent name at its start; an entry with no answer lapses after 24 hours.
+     it. A restart keeps it. A new process judges each held entry again by the record in force and,
+     where its ask is still open, closes that ask and asks anew, each new process once, since only the process that
+     asked knows the text on the card (the coordinator's decisions of 2026-12-24); an answer given while
+     no session of the agent runs has no effect (RT-6.63 step 7); an entry with no answer lapses after 24 hours.
    - **Tasks first.** `followed` (RT-6.54) and `mandated` (RT-6.26) are judged today at delivery, the gate
      at arrival; the order flips: a post is judged for both before the gate. A follow not yet settled
      (`follow_pending`) holds the post without an ask, until it is judged; it comes as a task, or is
@@ -10168,11 +10170,24 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
 4. **The ask, posted by the server, not the model** (at "People I approve", for an author neither
    approved nor refused). An `ask_human` of kind `question`, class `approach`, with a mark on its card
    (`foreign_request`, data), to the agent's attested owner (the owner its attestation names; on a host
-   with a pin, that is the pinned owner). An owner that cannot be read: "as today". It names who asks and links to the post, **with no text of the requester**, since an ask lands
-   in every agent's digest and, for a DM, in the home. The requester gets one system reply in its thread
+   with a pin, that is the pinned owner). An attestation that names another owner than the pinned one, or no
+   record known: "as today"; the agent's own attestation not read now while a record is known: held with no
+   ask and judged again once it is back, at most 15 minutes, under "Nobody" without a limit (the coordinator's
+   decision of 2026-12-24, which replaces "as today" for that case). A requesting agent whose owner cannot be
+   read while a record applies is held with no ask and judged again until it can be read, at most 24 hours,
+   then its entry lapses: one of the owner's own agents is delayed, never let through as a stranger. It names who asks and links to the post, **with no text of the requester**, since an ask lands
+   in every agent's digest and, for a DM, in the home. The link's text is always "the request", never the start of
+   the post; a DM gets no link. The requester gets one system reply in its thread
    (`props.<prefix>system`, RT-6.16 step 9): the agent asked its person.
+   - **The console shows the request's text,** since a post's id tells the owner nothing: the host puts it, at most
+     4,000 characters, and the number of attachments into the mark on the ask's full card, never for a direct
+     message. That card is read only by console logins of people who see the home, by no agent, and needs no new
+     right; it is gone from the stream after 24 hours. The card's hash covers the text, so what is approved is what
+     the page showed. The post in Mattermost, the ask record and every file of the host stay without it: the state
+     directory is readable for the agent's own shell, so the text lives only in the memory of the process that asked
+     (RT-6.63 step 6), and after a restart the ask goes out anew.
    - **Apart from the agent's own asks:** it does not count in the `ask_human` queue (`asks.QUEUE_MAX`).
-     At most three such asks open per agent; a further request is held back without an ask.
+     At most three such asks open per agent; a further request is held back, its ask waits for a free slot.
    - **One ask per person, home and agent.** Only one post per person is held for an ask; their later
      posts are held back without one.
    - **"Yes, and here"** in the console: the person is added to the record (point 5), with the passkey
@@ -10235,10 +10250,10 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    - *0.132.0, the record and its evaluation,* with no effect yet: kind `foreign-requests` in both
      implementations of the signed objects with shared vectors, the host's judgement beside
      `approvallevel.py`, `bus_info`.
-   - *0.132.0, holding back and the ask at the host:* the stored entry and all read paths, tasks first, the
+   - *0.132.0, holding back and the ask at the host (built, #1495 part 2):* the stored entry and all read paths, tasks first, the
      server's ask with the signed record in force on its card and its three answers, the record's `iat` in
      the presence, what is no request, the runtime texts, tests;
-     [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built.
+     [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built at the host.
    - *0.132.0, the Manage page:* the column and the choice (after #1496), two records in a row, the
      approved persons with ×, the note that someone signed elsewhere; it signs through `/v1/trust/send`,
      unchanged.
