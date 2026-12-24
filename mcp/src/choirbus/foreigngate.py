@@ -784,7 +784,8 @@ _OWNER_UNREAD: dict[str, float] = {}  # agent -> since when its own attestation 
 
 def _owner_waits(client: Any, me: str, setting: Setting, now: float | None = None) -> bool:
     """This agent's own owner is not read while a record is known: its posts wait (no ask) and are judged again
-    once the attestation and the owner's key list are read, for at most foreignrecord.WAIT_SEC, under "Nobody" without end (RT-6.63 step 4)."""
+    once the attestation and the owner's key list are read, for at most foreignrecord.WAIT_SEC, under "Nobody"
+    without end (RT-6.63 step 4)."""
     at = time.time() if now is None else now
     if not foreignask.owner_unread(client) or (setting.level == foreignrecord.AS_TODAY and not setting.wait):
         _OWNER_UNREAD.pop(me, None)
