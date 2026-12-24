@@ -11,6 +11,10 @@ Needs: 0.133.0 on the central bridge before the login service.
 
 - **An agent's attestation says whether its owner ever had a passkey ([RT-6.41 step 3](docs/arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list), #1494):** the login service writes `owner_key_list`: `never` when it never kept a key list for the owner, `listed` when it keeps one, also after the last key was removed, and nothing when it cannot say. It has no effect yet; hosts will use it to let a person's own settings count unsigned while they never had a passkey ([RT-6.64](docs/arc42/06-runtime-view.md#664-a-persons-own-settings-without-a-passkey)). Hosts of every earlier release ignore it. A bridge before 0.133.0 drops an attestation that carries it, so update the bridge first.
 
+### Fixed
+
+- **A host no longer takes its owner for one without passkeys when more than 16 people have some ([RT-6.55 step 5a](docs/arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record), #1538).** Every host receives the key lists of all people and holds 16; its own owner's could be among those dropped, and a new host then ran on names until the login service wrote the list again. Now the owner's list is never dropped once the host knows its login; if it was dropped before, nothing counts until it comes again (at most 15 minutes), and `bus_info` says why.
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
