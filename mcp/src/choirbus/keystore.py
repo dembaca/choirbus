@@ -137,23 +137,6 @@ def foreign_requests_entry(issuer: str, client_id: str, owner: str) -> str:
     return "foreign_requests_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
 
 
-def ever_pinned_prefix(owner: str) -> str:
-    """The start of the name of each installation's note that `owner` has or had a key list."""
-    return "ever_pinned_" + _letters(owner, 13) + "_"
-
-
-def ever_pinned_entry(issuer: str, client_id: str, owner: str) -> str:
-    """The note that a key of the owner was pinned once (everpinned.py, #1494, RT-6.55 step 7b): a hash of the
-    owner's anchor, byte for byte, then one of the issuer and the client. A name of its own, never one that
-    starts as a memory of the owner's keys does: a host before 0.133.0 takes each such file for a memory."""
-    return ever_pinned_prefix(owner) + _letters("\0".join((issuer.rstrip("/"), client_id)), 13)
-
-
-def _letters(raw: str, count: int) -> str:
-    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:count]
-    return "".join(chr(ord("a") + int(c, 16)) for c in digest)
-
-
 def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make: Callable[[], str]) -> str:
     """The installation's seed from its own entry (#1266, RT-6.34 step 4), under that entry's lock.
     An entry never written takes the shared `NKEY_SEED` over once, so an installation keeps the

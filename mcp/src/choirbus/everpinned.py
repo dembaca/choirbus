@@ -6,7 +6,7 @@ it, `NEVER` stands only when none does and the session's own valid attestation s
 owner, and a check that fails is a doubt. What says "once" (a fixed pin, a memory, a key list record of
 any kind, the note) wins over a doubt and over the attestation. It pins nothing and changes no pin.
 
-**The note** (`keystore.ever_pinned_entry`, one small file per installation and owner in the login
+**The note** (`ever_pinned_entry`, one small file per installation and owner in the login
 store) keeps "once" over a restart, for this host's own login alone: at the first sight of any record on
 their key list subject, an empty or broken one too (`seen`: such a record leaves no memory and may be
 withheld later), when the attestation says `listed`, and when this host pins them without a record (`heed`):
@@ -20,6 +20,7 @@ that cannot be written at all is a doubt of its own.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import logging
 import os
 import threading
@@ -110,12 +111,16 @@ def heed() -> None:
     while the attestation names another owner. Never raises: what cannot be looked at is the question's doubt."""
     try:
         login = ownerkeys._login()
-        if login and login not in _pinned and ownerkeys._owner() == login and _pins(login):
+        if _is_owner(login) and _pins(login):
             with _lock:
                 _pinned.add(login)
     except Exception as exc:  # noqa: BLE001
         log.debug("whether a pin is there was not looked at (%s)", _text(exc))
     _keep_note()
+
+
+def _is_owner(login: str) -> bool:
+    return bool(login) and ownerkeys._owner() == login
 
 
 def _pins(login: str) -> bool:
@@ -126,6 +131,24 @@ def _pins(login: str) -> bool:
     return mine or _old_file(login, 0.0) is not None
 
 
+def ever_pinned_prefix(owner: str) -> str:
+    """The start of the name of each installation's note on `owner`."""
+    return "ever_pinned_" + _letters(owner) + "_"
+
+
+def ever_pinned_entry(issuer: str, client_id: str, owner: str) -> str:
+    """The note's name in the login store: a hash of the owner's anchor, byte for byte, then one of the issuer
+    and the client. Never one that starts as a memory of the owner's keys does: a host before 0.133.0 takes
+    each such file for a memory."""
+    return ever_pinned_prefix(owner) + _letters("\0".join((issuer.rstrip("/"), client_id)))
+
+
+def _letters(raw: str) -> str:
+    """A hash in the letters an entry's name may have; two of them and the prefix fit its 40."""
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:13]
+    return "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
 def _keep_note() -> None:
     """Writes the note for this host's own login once a key list or a pin of theirs is known and no note is there."""
     global _failed
@@ -134,7 +157,7 @@ def _keep_note() -> None:
         if login not in _known | _pinned or installation is None:
             return
         store = keystore.HostFile(keystore.store_directory())
-        name = keystore.ever_pinned_entry(*installation, login)
+        name = ever_pinned_entry(*installation, login)
         if not os.path.lexists(store.directory / name):
             store.save(name, signedobj.canonical({"form": FORM, "owner": login, "at": int(time.time())}).decode())
     except Exception as exc:  # noqa: BLE001 — it holds for this process, and is tried again
@@ -163,9 +186,14 @@ def _record_seen(owner: str, now: float) -> Said | None:
         return ONCE, "the owner has or had a key list"
     if owner in _pinned:
         return ONCE, NOTED
-    if dropped or (_spared is not None and owner not in _spared):
+    if dropped or _passed_over(owner):
         return UNSURE, "the owner's key list may have been among those this host dropped"
     return None
+
+
+def _passed_over(owner: str) -> bool:
+    """Whether a record of `owner` may have been seen when `_known` had no room for it."""
+    return _spared is not None and owner not in _spared
 
 
 def _old_file(owner: str, now: float) -> Said | None:
@@ -193,8 +221,9 @@ def _locks(owner: str, now: float) -> Said | None:
     the memories are read, so that one written meanwhile is read."""
     folder = keystore.store_directory()
     end = time.monotonic() + LOCK_SEC
-    for name in _names(folder):
-        if name.startswith(ownerkeys.ENTRY) and name.endswith(".lock") and _held(folder / name, end):
+    locks = [n for n in _names(folder) if n.startswith(ownerkeys.ENTRY) and n.endswith(".lock")]
+    for name in locks:
+        if _held(folder / name, end):
             return UNSURE, f"another process holds the lock of {name.removesuffix('.lock')}"
     return None
 
@@ -238,7 +267,7 @@ def _writable(owner: str, now: float) -> Said | None:
 
 
 def _entry(store: keystore.HostFile, name: str, owner: str) -> Said | None:
-    if name.startswith(keystore.ever_pinned_prefix(owner)):
+    if name.startswith(ever_pinned_prefix(owner)):
         return ONCE, NOTED
     if not ownerkeys.is_memory(name):
         return None

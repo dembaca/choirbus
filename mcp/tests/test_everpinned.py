@@ -29,7 +29,7 @@ AT = NOW + 120
 HERE = ("https://kc.example.test/realms/bus", "agent-bus")   # conftest's TEST_INSTALLATION
 ELSEWHERE = ("https://sso.other.test/realms/team", "choirbus")
 MEM_ELSEWHERE = keystore.owner_keys_entry(*ELSEWHERE)
-NOTE = keystore.ever_pinned_entry(*HERE, ALICE)
+NOTE = everpinned.ever_pinned_entry(*HERE, ALICE)
 EMPTY = _rec(anchor=ALICE)
 FULL = _rec(_entry(OWN), anchor=ALICE)
 
@@ -95,9 +95,9 @@ def _settings(name: str = "") -> Path:
     return folder
 
 
-def _deliver(bus: NatsBus, raw: bytes, anchor: str = ALICE, seq: int = 1, reply: str | None = "") -> None:
+def _deliver(bus: NatsBus, raw: bytes, anchor: str = ALICE, reply: str | None = "") -> None:
     """A message on `anchor`'s key list subject through the server's own handler."""
-    reply = f"$JS.ACK.KEYS.{bus.name}_keys.1.{seq}.{seq}.{NOW * 10**9}.0" if reply == "" else reply
+    reply = f"$JS.ACK.KEYS.{bus.name}_keys.1.1.1.{NOW * 10**9}.0" if reply == "" else reply
     asyncio.run(bus._on_keys_msg(SimpleNamespace(reply=reply, data=raw, subject=f"{bus._s.presence}_keys.{anchor}.v1")))
 
 
@@ -134,7 +134,7 @@ ONCE_ROWS: dict[str, Callable[[Path, pytest.MonkeyPatch], Any]] = {
     "listed": lambda h, m: _says("listed"),
     "the note": lambda h, m: _file(h, NOTE, "x"),
     "an empty note": lambda h, m: _file(h, NOTE, ""),
-    "another installation's note": lambda h, m: _file(h, keystore.ever_pinned_entry(*ELSEWHERE, ALICE), "x"),
+    "another installation's note": lambda h, m: _file(h, everpinned.ever_pinned_entry(*ELSEWHERE, ALICE), "x"),
 }
 
 
@@ -381,10 +381,10 @@ PINS: dict[str, Callable[[Path, pytest.MonkeyPatch], Any]] = {
     row: ONCE_ROWS[row] for row in ("a fixed pin", "a broken fixed pin", "a pin file that is not there", "trust.json", "trust.pinned")}
 
 
-def _own_attestation(bus: NatsBus, seq: int = 1, owner: str = ALICE, word: str = "never", agent: str = "") -> None:
+def _own_attestation(bus: NatsBus, seq: int = 1, word: str = "never", agent: str = "") -> None:
     """The login service's attestation through the server's own handler."""
     agent = agent or bus.name
-    body = {"v": 1, "agent": agent, "owner": {"anchor": owner, "name": "x"}, "trusted": [], "cut": False,
+    body = {"v": 1, "agent": agent, "owner": {"anchor": ALICE, "name": "alice"}, "trusted": [], "cut": False,
             "iat": NOW, "exp": NOW + 900, "owner_key_list": word}
     asyncio.run(bus._on_presence_msg(FakeMsg(f"{bus._s.presence}.attest.{agent}.v1",
                                              _presence_reply(bus, seq, seq, NOW + seq), json.dumps(body).encode())))
@@ -526,6 +526,7 @@ def test_a_note_waits_for_the_installation(host: Path) -> None:
     assert _now().kind == ONCE and not host.exists()
     ownerkeys.bind_installation(lambda: HERE)
     assert _now().kind == ONCE and (host / NOTE).exists()
+    assert everpinned.ever_pinned_entry(*ELSEWHERE, ALICE) != NOTE           # each installation has its own
 
 
 def test_each_owner_of_an_installation_has_a_note_of_their_own(host: Path) -> None:
@@ -628,33 +629,42 @@ INPUTS: list[list[Input]] = [
 ]
 
 
+RANK = (NEVER, UNSURE, ONCE)
+
+
 def _expected(kinds: list[str], owner: str) -> str:
-    if ONCE in kinds or (OWNERS_ONLY in kinds and owner == ALICE):
-        return ONCE
-    return UNSURE if kinds else NEVER
+    """The strongest of what the inputs say; what speaks only of alice says nothing of another owner."""
+    of_alice = ONCE if owner == ALICE else NEVER
+    return max((of_alice if kind == OWNERS_ONLY else kind for kind in (NEVER, *kinds)), key=RANK.index)
+
+
+def _asked_with(host: Path, picked: list[Input]) -> str:
+    """What the host says with these inputs, checked against the oracle; where it is "never", it pins nobody."""
+    with pytest.MonkeyPatch.context() as m:
+        ownerkeys.reset()
+        _certain()
+        did = [do(host, m) for _kind, do in picked]
+        got = _now()
+        assert got.kind == _expected([kind for kind, _do in picked], ownerkeys._owner()), (got, picked)
+        assert got.kind != NEVER or trust.load() == trust.UNPINNED
+    for fd in (d for d in did if type(d) is int):  # a lock's
+        os.close(fd)
+    return got.kind
+
+
+def _wipe(folder: Path) -> None:
+    for path in folder.glob("*"):
+        path.unlink()
 
 
 @pytest.mark.parametrize("seed", range(6))
 def test_never_only_if_every_input_is_certain(host: Path, seed: int) -> None:
-    """Random combinations against an oracle that knows only what each input says. Where it is "never",
-    the host pins nobody either."""
-    rng, counts = random.Random(seed), {NEVER: 0, UNSURE: 0, ONCE: 0}
+    """Random combinations against an oracle that knows only what each input says."""
+    rng, kinds = random.Random(seed), []
     for _ in range(120):
         picked = [rng.choice(rows) for rows in INPUTS if rng.random() < 0.1]
         rng.shuffle(picked)
-        with pytest.MonkeyPatch.context() as m:
-            ownerkeys.reset()
-            _certain()
-            fds = [f for f in (do(host, m) for _kind, do in picked) if isinstance(f, int) and not isinstance(f, bool)]
-            got, want = _now(), _expected([kind for kind, _do in picked], ownerkeys._owner())
-            assert got.kind == want, (got, picked)
-            if got.kind == NEVER:
-                assert trust.load() == trust.UNPINNED
-            for fd in fds:
-                os.close(fd)
-        m.undo()
-        for folder in (host, joinfile.directory()):
-            for path in folder.iterdir() if folder.exists() else ():
-                path.unlink()
-        counts[got.kind] += 1
-    assert min(counts.values()) > 10
+        kinds.append(_asked_with(host, picked))
+        _wipe(host)
+        _wipe(joinfile.directory())
+    assert min(kinds.count(kind) for kind in RANK) > 10
