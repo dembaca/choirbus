@@ -31,9 +31,10 @@ func TestEntriesKeepEachKeysLastValue(t *testing.T) {
 		t.Fatalf("entries %v, err %v", es, err)
 	}
 	got := []string{es[0].Key() + "=" + string(es[0].Value()), es[1].Key() + "=" + string(es[1].Value())}
-	if !slices.Equal(got, []string{"a=2", "b=3"}) || !w.stopped || !slices.Equal(kv.filters, []string{"x.>"}) {
-		t.Fatalf("got %v, stopped %v, filters %v", got, w.stopped, kv.filters)
+	if !slices.Equal(got, []string{"a=2", "b=3"}) {
+		t.Fatalf("got %v", got)
 	}
+	wantStopped(t, w, kv, "x.>")
 }
 
 // #579 for Entries: a watcher that closes before its marker is a short listing, no entries.
@@ -41,12 +42,24 @@ func TestEntriesOfAClosedWatcherAreAShortListing(t *testing.T) {
 	w := watcherWith("a")
 	close(w.ch)
 	es, err := Entries(context.Background(), &fakeKV{w: w})
-	if !errors.Is(err, ErrShortListing) || es != nil || !w.stopped {
-		t.Fatalf("entries %v, err %v, stopped %v", es, err, w.stopped)
+	if !errors.Is(err, ErrShortListing) || es != nil {
+		t.Fatalf("entries %v, err %v", es, err)
 	}
+	wantStopped(t, w, nil)
 	w = watcherWith()
 	w.ch <- nil
 	if _, err := Entries(context.Background(), &fakeKV{w: w}); !errors.Is(err, jetstream.ErrNoKeysFound) {
 		t.Fatalf("empty: %v", err)
+	}
+}
+
+// wantStopped fails unless the watcher was stopped and, with kv, watched filters.
+func wantStopped(t *testing.T, w *fakeWatcher, kv *fakeKV, filters ...string) {
+	t.Helper()
+	if !w.stopped {
+		t.Fatal("the watcher was not stopped")
+	}
+	if kv != nil && !slices.Equal(kv.filters, filters) {
+		t.Fatalf("filters %v", kv.filters)
 	}
 }
