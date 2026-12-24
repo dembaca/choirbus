@@ -1795,3 +1795,14 @@ async def test_a_session_without_a_crown_mirror_does_not_wait(w: World, monkeypa
     monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 30.0, raising=False)
     w.fake.synced = False
     assert not await asyncio.wait_for(lease.crown_here(w.port, NAME_ME), 1)  # type: ignore[arg-type]
+
+
+async def test_bus_info_does_not_wait_for_an_unknown_view(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A diagnosis answers at once, also on a broken connection (#1577)."""
+    monkeypatch.setattr(server, "_get_client", lambda: w.port)
+    _file_crown()
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 30.0)
+    w.fake.connected = w.fake.synced = False
+    out = await asyncio.wait_for(server.bus_info(), 5)
+    assert json.loads(out)["crown"] is False

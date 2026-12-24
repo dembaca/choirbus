@@ -995,16 +995,18 @@ async def _view_back(user_id: str) -> None:
 
 
 async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",
-                     root_id: str = "") -> bool:
+                     root_id: str = "", *, wait: bool = True) -> bool:
     """Whether a post of this agent in channel_id, or in root_id's thread,
     shows the 👑 (prefix and props.a2a.crown; RT-6.6 step 5, ADR-002): it
     holds the crown, and the post goes to its home (no channel: the home), a
     DM or a group message. Never in another team channel: there the agent is
     a guest, and that channel has its own crown. Unsure: no crown, after a
-    bounded wait for the view (_view_back)."""
+    bounded wait for the view (_view_back); wait=False for a diagnosis that
+    must not wait (bus_info)."""
     if not user_id:
         return False
-    await _view_back(user_id)
+    if wait:
+        await _view_back(user_id)
     if not crown_held(user_id):
         return False
     try:
