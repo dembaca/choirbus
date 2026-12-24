@@ -29,6 +29,9 @@ In a home over NATS with plan B piece 10 on (RT-6.13 step 7) the session makes n
 Mattermost call for a prompt: the bridge DMs it to the responsible human and carries
 their answer back on `<bus>.hu.dm.<agent>.<anchor>`; a verdict counts only from that
 very person (`Pending.to`), one of the session's attested trusted anchors who approves.
+
+Where the bridge names piece 14 (none does yet) the console answers too (RT-6.13 step 11, #1380): a
+no by a click, a yes only signed, checked by `approvals.verify_verdict` in `in_thread`.
 """
 
 from __future__ import annotations
@@ -44,19 +47,27 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 from urllib.parse import unquote, urlsplit
 
 from . import a2a, asks, attach, config, owners, secret_scan, session_file, stats
 from .model import Answer, Mark
+
+if TYPE_CHECKING:
+    from .promptoffer import Offer  # it imports this module
+
+T = TypeVar("T")
 
 log = logging.getLogger(__name__)
 
 CAPABILITY = "claude/channel/permission"
 REQUEST = "notifications/claude/channel/permission_request"
 VERDICT = "notifications/claude/channel/permission"
+# What became of a prompt, as a line under it tells the bridge: the prompt closes with each but the last.
+ALLOWED, DENIED, LAPSED, TERMINAL, REFUSED = "allowed", "denied", "lapsed", "terminal", "refused"
+OUTCOMES = {"allow": ALLOWED, "deny": DENIED}
 # Claude Code's ids: five letters a-z without l. /i for phone autocorrect.
 REPLY = re.compile(r"^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$", re.I)
 # A verdict counts as long as a yes on an ask (RT-6.11); and Claude Code says
@@ -114,6 +125,9 @@ _NO_PLAIN_PATH = re.compile(r"[$`*?\[\]{}⋯\x00-\x1f]|%\w+%|\(value unserializa
 CHECK_SEC = 1.0
 CHECKS_MAX = 4
 _checks = threading.BoundedSemaphore(CHECKS_MAX)
+# The same for the check of a signed verdict, which may wait 2 s for the lock of the used nonces.
+VERDICT_SEC = 5.0
+verdict_checks = threading.BoundedSemaphore(CHECKS_MAX)
 
 
 # The relay log (RT-6.13 step 6): past LOG_LINES it is cut to the newest LOG_KEEP,
@@ -530,40 +544,61 @@ async def credential_prompt(params: Mapping[str, Any]) -> bool:
 
 
 async def in_time(check: Callable[[], bool]) -> bool:
-    """`check` in a thread of its own, True when it fails or takes longer than CHECK_SEC. A thread
-    that hangs is left behind: a daemon, so it holds up no exit, and at most CHECKS_MAX of them;
-    past that the answer is True at once."""
-    if not _checks.acquire(blocking=False):
-        log.warning("permission check: %d still hang, the answer is yes", CHECKS_MAX)
-        return True
-    loop = asyncio.get_running_loop()
-    answer: asyncio.Future[bool] = loop.create_future()
+    """`check` by `in_thread`, True when it fails or takes longer than CHECK_SEC."""
+    try:
+        return await in_thread(check, CHECK_SEC, _checks)
+    except NoAnswer as exc:
+        log.warning("permission check: %s, the answer is yes", exc)
+    except Exception as exc:  # noqa: BLE001 — in doubt yes
+        log.warning("permission check failed: %s", type(exc).__name__)
+    return True
 
-    def settle(found: bool) -> None:
-        if not answer.done():
-            answer.set_result(found)
 
-    def run() -> None:
-        found = True
-        try:
-            found = check()
-        except Exception as exc:  # noqa: BLE001 — in doubt yes
-            log.warning("permission check failed: %s", type(exc).__name__)
-        finally:
-            _checks.release()
-        with contextlib.suppress(RuntimeError):  # the loop has ended meanwhile
-            loop.call_soon_threadsafe(settle, found)
+class NoAnswer(Exception):
+    """A check that gave no answer in its time or got no thread; its text is this module's own."""
 
+
+def _settle(answer: asyncio.Future[Any], put: Callable[[Any], None], value: Any) -> None:
+    """The thread's word, unless nobody waits for it any more."""
+    if not answer.done():
+        put(value)
+
+
+def _spawn(run: Callable[[], None], slots: threading.Semaphore) -> None:
+    """A thread that gives its slot back itself; without one the slot is given back here."""
     try:
         threading.Thread(target=run, name="permission-check", daemon=True).start()
-    except RuntimeError:  # no thread to be had
-        _checks.release()
-        return True
+    except RuntimeError:
+        slots.release()
+        raise NoAnswer("no thread to be had") from None
+
+
+async def in_thread(check: Callable[[], T], sec: float, slots: threading.Semaphore) -> T:
+    """What `check` returns or raises, run in a thread of its own; NoAnswer after `sec`. A thread that
+    hangs is left behind: a daemon, so it holds up no exit, and at most as many as `slots` has; past
+    that NoAnswer at once."""
+    if not slots.acquire(blocking=False):
+        raise NoAnswer("too many still hang")
+    loop = asyncio.get_running_loop()
+    answer: asyncio.Future[T] = loop.create_future()
+
+    def run() -> None:
+        put: Callable[[Any], None] = answer.set_result
+        value: Any = None
+        try:
+            value = check()
+        except Exception as exc:  # noqa: BLE001 — the caller's to judge
+            put, value = answer.set_exception, exc
+        finally:
+            slots.release()
+        with contextlib.suppress(RuntimeError):  # the loop has ended meanwhile
+            loop.call_soon_threadsafe(_settle, answer, put, value)
+
+    _spawn(run, slots)
     try:
-        return await asyncio.wait_for(answer, CHECK_SEC)
+        return await asyncio.wait_for(answer, sec)
     except asyncio.TimeoutError:
-        log.warning("permission check: no answer in %g s, the answer is yes", CHECK_SEC)
-        return True
+        raise NoAnswer(f"no answer in {sec:g} s") from None
 
 
 def _how_to_answer(rid: str, pinned: bool) -> str:
@@ -577,19 +612,23 @@ def _how_to_answer(rid: str, pinned: bool) -> str:
             "The terminal can answer too; the first answer wins.")
 
 
-def unsigned_yes(rid: str, *, pinned: bool = True) -> str:
+def unsigned_yes(rid: str, *, pinned: bool = True, signed: bool = False) -> str:
     """The line under a prompt whose yes did not count on a host that pins keys (RT-6.13 step 10), or
-    that pinned them when the prompt went out and no longer does (`pinned` false, #1397)."""
+    that pinned them when the prompt went out and no longer does (`pinned` false, #1397). `signed`:
+    the prompt offers a signature, so the console can allow it too (step 11)."""
     # a new message: the bridge carries a post once, so an edited `yes` is not read again
     why = "this host pins your key" if pinned else "this host pinned keys when it sent this prompt"
-    return (f"A yes here does not count: {why}. Allow it at the terminal, or deny it by "
+    where = "at the terminal, or in the console by the link above" if signed and pinned else "at the terminal"
+    return (f"A yes here does not count: {why}. Allow it {where}, or deny it by "
             f"sending `no {rid}` as a new message; it applies unless the terminal answered first.")
 
 
-def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool | None = None) -> str:
+def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool | None = None,
+           how: bool = True) -> str:
     """The DM to the human: what wants to run, and how to answer (`pinned`: whether this host
-    pins keys, `credential`: credential_prompt's answer). Both texts come from the model's tool
-    call: shown as code, never as markdown."""
+    pins keys, `credential`: credential_prompt's answer; `how` false: without that last line, which
+    the bridge writes then, step 11). Both texts come from the model's tool call: shown as code,
+    never as markdown."""
     rid, description = str(params.get("request_id", "")), str(params.get("description", ""))
     tool = re.sub(r"[^\w.:-]", "", str(params.get("tool_name", ""))) or "?"
     args = preview(tool, str(params.get("input_preview", "")), credential)
@@ -600,7 +639,7 @@ def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool 
             f"{a2a.symbol(Mark.LOCK)} **Permission for `{_start(tool, most)}`?** · id `{rid}`",
             _fenced(_start(description, most)),
             _fenced(_start(args, min(most, PREVIEW_CHARS))),
-            _how_to_answer(rid, pinned),
+            *([_how_to_answer(rid, pinned)] if how else []),
         ])
 
     whole = text(max(PREVIEW_CHARS, len(description), len(tool)))
@@ -621,9 +660,12 @@ def _deliverable(text: str) -> bool:
     return len(text) <= TEXT_CHARS and size <= TEXT_BYTES
 
 
-@dataclass
+@dataclass(eq=False)
 class Pending:
-    post_id: str
+    """One open prompt, known before the request for it goes to the bridge (RT-6.13 step 11): an answer
+    may be here before the bridge's own, or that one be lost."""
+
+    post_id: str  # "" until the bridge names the post, for good when its answer is lost
     tool: str
     at: float
     # Plan B piece 10 (RT-6.13 step 7): the anchor of the person the bridge DMed the prompt
@@ -632,6 +674,18 @@ class Pending:
     name: str = ""
     told: bool = False  # the line that an unsigned yes does not count is out (RT-6.13 step 10)
     pinned: bool = False  # the host pinned keys when the prompt went out: no unsigned yes ever counts (#1397)
+    offer: Offer | None = None  # what the request offered the console, as it went out; None: today's request
+    out: bool = False  # the request was written to the bus: from here on the bridge may have it
+    asked: asyncio.Event = field(default_factory=asyncio.Event)  # the request is over, answered or not
+    again: tuple[str, str] | None = None  # a closing line (text, outcome) to send once more after it
+    checking: asyncio.Lock = field(default_factory=asyncio.Lock)  # one signature at a time
+
+    def went_out(self) -> None:
+        self.out = True
+
+    def awaited_by(self, sender: str) -> bool:
+        """Whether the bridge's word on this prompt's post is on its way, and `sender` is the one asked."""
+        return self.out and self.to == sender and not self.asked.is_set()
 
 
 class Relay:
@@ -639,16 +693,21 @@ class Relay:
 
     def __init__(self) -> None:
         self.pending: dict[str, Pending] = {}
+        self.lapsed: set[str] = set()  # the ids that ran out after MAX_AGE_SEC in this turn
 
     def _expire(self) -> None:
         now = time.time()
         for rid in [r for r, p in self.pending.items() if now - p.at > MAX_AGE_SEC]:
             del self.pending[rid]
+            self.lapsed.add(rid)
 
-    def add(self, request_id: str, post_id: str, tool: str, *, to: str = "", name: str = "",
-            pinned: bool = False) -> None:
+    def add(self, request_id: str, tool: str, *, to: str = "", name: str = "", pinned: bool = False,
+            offer: Offer | None = None) -> Pending:
+        """A prompt that is about to go out; its post is not known yet."""
         self._expire()
-        self.pending[request_id] = Pending(post_id, tool, time.time(), to, name, pinned=pinned)
+        self.lapsed.discard(request_id)
+        made = self.pending[request_id] = Pending("", tool, time.time(), to, name, pinned=pinned, offer=offer)
+        return made
 
     def get(self, request_id: str) -> Pending | None:
         self._expire()
@@ -660,14 +719,33 @@ class Relay:
 
     def for_post(self, post_id: str) -> str | None:
         self._expire()
-        return next((r for r, p in self.pending.items() if p.post_id == post_id), None)
+        return next((r for r, p in self.pending.items() if post_id and p.post_id == post_id), None)
 
-    def take(self, request_id: str) -> Pending | None:
-        self._expire()
-        return self.pending.pop(request_id, None)
+    def take(self, request_id: str, prompt: Pending) -> bool:
+        """Takes this very prompt out: False when it is open no more, also when another prompt has its
+        id by now, since Claude Code's five letters can come again."""
+        if self.get(request_id) is not prompt:
+            return False
+        del self.pending[request_id]
+        return True
+
+    def drop(self, request_id: str) -> None:
+        """Claude Code asks under this id anew: an answer to the prompt before it must not reach this one."""
+        self.pending.pop(request_id, None)
+
+    async def settled(self, post_id: str, sender: str, request_id: str = "") -> None:
+        """Waits until a prompt of this post is known or no request is out that could name it: one for a
+        prompt to `sender`, with this id when the answer names one. The people's other messages wait
+        meanwhile, so not at all for a post that is known already."""
+        for rid, pending in list(self.pending.items()):
+            if self.for_post(post_id) is not None:
+                return
+            if request_id in ("", rid) and pending.awaited_by(sender):
+                await pending.asked.wait()
 
     def take_all(self) -> dict[str, Pending]:
         """Every open prompt, now closed: the turn ended (RT-6.13 step 5)."""
         self._expire()
         taken, self.pending = self.pending, {}
+        self.lapsed.clear()
         return taken
