@@ -21,7 +21,7 @@ from test_nats_port import _settings
 from test_planb_piece6 import Recording
 from fakes import WORK, FakeRegistrar
 
-from choirbus import approvals, channel, keystore, natsbus, ownerkeys, permission, requests, server, signedobj, trust
+from choirbus import approvals, channel, keystore, natsbus, ownerkeys, permission, requests, promptrelay, server, signedobj, trust
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import Attestation, PersonMessage
 from choirbus.signedobj import b64u, unb64u
@@ -147,9 +147,9 @@ class Host:
         pusher.connection = self.conn  # type: ignore[assignment]
         monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
         monkeypatch.setattr(server, "_get_client", lambda: self.port)
-        monkeypatch.setattr(server, "_relay", permission.Relay())
-        monkeypatch.setattr(server, "_pusher", pusher)
-        monkeypatch.setattr(server, "_verdict_tasks", {"allow": set(), "deny": set()})
+        monkeypatch.setattr(promptrelay, "_relay", permission.Relay())
+        monkeypatch.setattr(promptrelay, "_pusher", pusher)
+        monkeypatch.setattr(promptrelay, "_verdict_tasks", {"allow": set(), "deny": set()})
         monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: self.pins)
         monkeypatch.setattr(requests, "request", self.bridge.request)
         monkeypatch.setattr(permission, "note",
@@ -160,7 +160,7 @@ class Host:
 
     async def asks(self, params: Obj | None = None) -> Obj:
         """Claude Code opens a prompt; the request the bridge got for it."""
-        await within(server._permission_request(dict(params or BASH)), 20)
+        await within(promptrelay._permission_request(dict(params or BASH)), 20)
         return self.bridge.prompts[-1]
 
     async def hears(self, body: Obj | bytes, *, sender: str = TOKEN, home: str = HOME) -> None:
@@ -172,7 +172,7 @@ class Host:
         await self.bus._on_person_deliver(home, f"bus.ans.{home}.{sender}", reply, raw)
 
     async def settle(self) -> None:
-        while tasks := [t for some in server._verdict_tasks.values() for t in some]:
+        while tasks := [t for some in promptrelay._verdict_tasks.values() for t in some]:
             await within(asyncio.gather(*tasks))
 
     async def answered(self, body: Obj | bytes, **kw: Any) -> None:
@@ -197,7 +197,7 @@ class Host:
         return [p["behavior"] for p in self.conn.sent]
 
     def is_open(self) -> bool:
-        return server._relay.get(ID) is not None
+        return promptrelay._relay.get(ID) is not None
 
     def spent(self) -> int:
         """How many nonces this host has kept as used, since `from_here`."""
