@@ -219,7 +219,8 @@ class Walk:
         e = _event(f"hu:{person}", self.n_post)
         text = e.post.message
         verdict = _arrive(client, e)
-        return verdict in (foreigngate.PASS, foreigngate.DECIDED) and not e.gated and not e.held_back and e.post.message == text
+        whole = not (e.gated or e.held_back) and e.post.message == text
+        return whole and verdict in (foreigngate.PASS, foreigngate.DECIDED)
 
     def followed(self) -> bool:
         self.n_post = getattr(self, "n_post", 0) + 1

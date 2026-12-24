@@ -142,9 +142,7 @@ def _certain(got: Standing, signed: Setting, look: _Look) -> None:
         raise _Doubt(fr.NO_HOME)
     if got.owner != ownerkeys._login():
         raise _Doubt("the attested owner is not this host's own login, or not known now")
-    if why := follow.carrier_unread():
-        raise _Doubt(why)
-    if why := _signed_unchecked():
+    if why := follow.carrier_unread() or _signed_unchecked():
         raise _Doubt(why)
 
 
@@ -176,10 +174,8 @@ def _newest(look: _Look) -> Setting:
 def _noted_one(look: _Look) -> Setting:
     """After the first key: the noted record alone, whatever came since."""
     held = _load(look)
-    c = unsigned.request(held.digest) if held is not None else None
-    if held is None or c is None or held.until <= look.now:
-        return _not_here(held, look)
-    return _counts(c, look, AFTER_KEY)
+    c = unsigned.request(held.digest) if held is not None and held.until > look.now else None
+    return _not_here(held, look) if c is None else _counts(c, look, AFTER_KEY)
 
 
 def _counts(c: pinning.Checked, look: _Look, note: str) -> Setting:

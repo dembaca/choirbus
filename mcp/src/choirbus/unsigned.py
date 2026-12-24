@@ -50,14 +50,18 @@ def parse(raw: bytes) -> pinning.Checked:
         raise SignedObjectError("envelope", "not an envelope of v 1 with empty proofs")
     body = signedobj.unb64u(env["object"])
     obj = signedobj.loads(body)
-    if not isinstance(obj, dict) or obj.get("kind") not in KINDS:
-        raise SignedObjectError("kind", "only a person's own settings come unsigned")
-    if obj.get("signer_key") != NO_KEY:
-        raise SignedObjectError("signer-key", "an unsigned record names no key")
+    _of_no_key(obj)
     signedobj.check_object({**obj, "signer_key": _STAND_IN})
     if signedobj.canonical(obj) != body:
         raise SignedObjectError("not-canonical", "the bytes are not the canonical ones")
     return pinning.Checked(obj["kind"], MappingProxyType(obj), body, MappingProxyType({}))
+
+
+def _of_no_key(obj: Any) -> None:
+    if not isinstance(obj, dict) or obj.get("kind") not in KINDS:
+        raise SignedObjectError("kind", "only a person's own settings come unsigned")
+    if obj.get("signer_key") != NO_KEY:
+        raise SignedObjectError("signer-key", "an unsigned record names no key")
 
 
 def _proofless(env: Any) -> bool:
