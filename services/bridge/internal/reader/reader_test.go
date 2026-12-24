@@ -311,7 +311,7 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 	nc, js := lab(t)
 	if _, err := js.CreateOrUpdateConsumer(context.Background(), "BUS", jetstream.ConsumerConfig{
 		Name: "bridge_home", Durable: "bridge_home",
-		FilterSubjects: []string{"bus.ch.home.*", "bus.hu.home.*", "bus.ans.home.*"},
+		FilterSubjects: Filters("bus", "home"),
 		DeliverSubject: "deliver.bridge.home", DeliverPolicy: jetstream.DeliverNewPolicy,
 		AckPolicy: jetstream.AckExplicitPolicy, AckWait: 2 * time.Second, MaxAckPending: 8,
 	}); err != nil {
@@ -349,6 +349,15 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 	if !strings.HasPrefix(note[0], "answered in the console by `alice.k`: no at ") || note[1] != person {
 		t.Fatalf("the note after a reaction taken back: %+v", note)
 	}
+	// the fourth filter delivers a person's text: copied into the ask's thread,
+	// and the mark of it kept (ADR-031)
+	mustPublish(t, nc, "bus.remark.home.alice~k",
+		`{"v":1,"kind":"remark","ask":1,"text":"not before Monday","name":"Mallory"}`)
+	note = until(t, s, "")
+	if !strings.HasPrefix(note[0], "`alice.k` wrote in the console at ") ||
+		!strings.HasSuffix(note[0], " UTC:\n> not before Monday") || note[1] != "mm-n1:home:1" {
+		t.Fatalf("the copy: %+v", note)
+	}
 	select {
 	case again := <-s.got:
 		t.Fatalf("one note too many: %+v", again)
@@ -357,6 +366,18 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 	if a, ok, err := kv.Answer(context.Background(), "home", 3, "alice~k"); err != nil || !ok ||
 		a != (mirror.Answer{Post: person, Choice: "no", Noted: true}) {
 		t.Fatalf("the last answer kept: %+v %v %v", a, ok, err)
+	}
+	// the mark follows the post: wait for the home's position to pass it
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		r, ok, err := kv.Remark(context.Background(), "home", 1, "alice~k")
+		if err == nil && ok && r == (mirror.RemarkMark{Post: "mm-n1:home:1", Noted: true}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the copy's mark: %+v %v %v", r, ok, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

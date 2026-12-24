@@ -12,7 +12,9 @@
 // agent's bot (#525, RT-6.44 steps 3 and 8), and `ans.<home>.<ask>.<token>`
 // a person's last answer to an ask, from the console or the chat, and
 // `fold.<home>` the answers counted beyond a person's notes of a minute
-// (RT-6.42 step 14). The keys of people's events it
+// (RT-6.42 step 14) and the console texts beyond their copies, and
+// `rem.<home>.<ask>.<token>` the mark of a person's copied console texts on an
+// ask (ADR-031). The keys of people's events it
 // carried live in a bucket of their own with an age limit (Seen).
 package store
 
@@ -25,6 +27,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
@@ -458,6 +461,37 @@ func (s *KV) SetAnswer(ctx context.Context, home string, ask uint64, token strin
 	}
 	_, err = s.kv.Put(ctx, answerKey(home, ask, token), raw)
 	return err
+}
+
+// Remark is what the bridge keeps of one person's copied console texts on an
+// ask of a home (rem.<home>.<ask>.<token>, ADR-031), false when none is kept.
+func (s *KV) Remark(ctx context.Context, home string, ask uint64, token string) (mirror.RemarkMark, bool, error) {
+	e, err := s.kv.Get(ctx, remarkMarkKey(home, ask, token))
+	if errors.Is(err, jetstream.ErrKeyNotFound) {
+		return mirror.RemarkMark{}, false, nil
+	}
+	if err != nil {
+		return mirror.RemarkMark{}, false, err
+	}
+	var r mirror.RemarkMark
+	if err := json.Unmarshal(e.Value(), &r); err != nil {
+		return mirror.RemarkMark{}, false, fmt.Errorf("store: %s: %w", e.Key(), err)
+	}
+	return r, true, nil
+}
+
+// SetRemark keeps a person's mark of an ask, over the one before.
+func (s *KV) SetRemark(ctx context.Context, home string, ask uint64, token string, r mirror.RemarkMark) error {
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	_, err = s.kv.Put(ctx, remarkMarkKey(home, ask, token), raw)
+	return err
+}
+
+func remarkMarkKey(home string, ask uint64, token string) string {
+	return "rem." + strings.TrimPrefix(answerKey(home, ask, token), "ans.")
 }
 
 // Folds is the home's console answers counted beyond a person's notes of a

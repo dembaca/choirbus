@@ -23,7 +23,7 @@ func TestTheCheckAndTheReaderAgreeOnTheAnswersSubject(t *testing.T) {
 	if got := FilterSubject("bus", KindAnswer, "payments-dev"); got != "bus.ans.payments-dev.*" {
 		t.Fatalf("the answers' filter %q", got)
 	}
-	kinds := []string{KindChat, KindPerson, KindAnswer}
+	kinds := []string{KindChat, KindPerson, KindAnswer, KindRemark}
 	for i, f := range Filters("bus", "payments-dev") {
 		subject := strings.TrimSuffix(f, "*") + "alice~example"
 		if got := r.kind(strings.Split(subject, ".")); got != kinds[i] {
@@ -34,7 +34,8 @@ func TestTheCheckAndTheReaderAgreeOnTheAnswersSubject(t *testing.T) {
 		t.Errorf("another home's answer is read as %q", got)
 	}
 	want := "nats consumer edit BUS bridge_payments-dev --filter 'bus.ch.payments-dev.*' " +
-		"--filter 'bus.hu.payments-dev.*' --filter 'bus.ans.payments-dev.*'"
+		"--filter 'bus.hu.payments-dev.*' --filter 'bus.ans.payments-dev.*' " +
+		"--filter 'bus.remark.payments-dev.*'"
 	if got := EditCommand("BUS", "bus", "payments-dev"); got != want {
 		t.Errorf("the command %q, want the setup guide's %q", got, want)
 	}
@@ -170,7 +171,7 @@ func TestAConsumerWithAllThreeFiltersLogsNothing(t *testing.T) {
 // alters the consumer.
 func TestAConsumerWithoutTheAnswersIsAnErrorUntilFixed(t *testing.T) {
 	admin, bridge, js := filterLab(t, true)
-	homeConsumer(t, js, "bus.ch.home.*", "bus.hu.home.*")
+	homeConsumer(t, js, "bus.ch.home.*", "bus.hu.home.*", "bus.remark.home.*")
 	l, verdicts, tick := &logs{}, make(chan bool, 4), make(chan time.Time)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -188,7 +189,7 @@ func TestAConsumerWithoutTheAnswersIsAnErrorUntilFixed(t *testing.T) {
 	if n := strings.Count(out, "\n"); n != 1 {
 		t.Fatalf("%d lines, want one: %s", n, out)
 	}
-	if fs, err := checkOn(&logs{}, nil, nil).filters(context.Background(), admin); err != nil || len(fs) != 2 {
+	if fs, err := checkOn(&logs{}, nil, nil).filters(context.Background(), admin); err != nil || len(fs) != 3 {
 		t.Fatalf("the check altered the consumer: %v %v", fs, err)
 	}
 
@@ -208,6 +209,25 @@ func TestAConsumerWithoutTheAnswersIsAnErrorUntilFixed(t *testing.T) {
 
 // Without the info right the check cannot read the filters: a warning names
 // the right, and nothing is said to /healthz.
+// A consumer without the texts' filter (ADR-031) is the same: an error with
+// the command, and MissingTexts tells /healthz; the answers' stay noted.
+func TestAConsumerWithoutTheTextsIsAnError(t *testing.T) {
+	_, bridge, js := filterLab(t, true)
+	homeConsumer(t, js, "bus.ch.home.*", "bus.hu.home.*", "bus.ans.home.*")
+	l, answers, texts := &logs{}, make(chan bool, 1), make(chan bool, 1)
+	c := checkOn(l, answers, nil)
+	c.MissingTexts = func(_ string, missing bool) { texts <- missing }
+	c.Once(context.Background(), bridge)
+	if verdict(t, answers) || !verdict(t, texts) {
+		t.Fatal("want the texts' filter alone missing")
+	}
+	out := l.String()
+	if strings.Count(out, "level=ERROR") != 1 || !strings.Contains(out, "bus.remark.home.*") ||
+		!strings.Contains(out, EditCommand("BUS", "bus", "home")) {
+		t.Fatalf("the error line: %s", out)
+	}
+}
+
 func TestAMissingInfoRightIsAWarningNamingIt(t *testing.T) {
 	_, bridge, js := filterLab(t, false)
 	homeConsumer(t, js, "bus.ch.home.*", "bus.hu.home.*")

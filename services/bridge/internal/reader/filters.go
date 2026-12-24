@@ -13,12 +13,14 @@ import (
 )
 
 // The kinds of a home's subjects the reader takes, each one filter of the
-// home's consumer: an agent's post, a person's event the bridge carried, and a
-// person's answer from the console (RT-6.42 steps 6 and 14).
+// home's consumer: an agent's post, a person's event the bridge carried, a
+// person's answer from the console (RT-6.42 steps 6 and 14) and their text in
+// an ask's thread (ADR-031).
 const (
 	KindChat   = "ch"
 	KindPerson = "hu"
 	KindAnswer = "ans"
+	KindRemark = "remark"
 )
 
 // homeSubject is a subject of one home, <prefix>.<kind>.<home>.<last>: the
@@ -34,15 +36,15 @@ func FilterSubject(prefix, kind, home string) string {
 	return homeSubject(prefix, kind, home, "*")
 }
 
-// Filters are the three filters of a home's consumer, in the setup guide's
+// Filters are the four filters of a home's consumer, in the setup guide's
 // order.
 func Filters(prefix, home string) []string {
 	return []string{FilterSubject(prefix, KindChat, home), FilterSubject(prefix, KindPerson, home),
-		FilterSubject(prefix, KindAnswer, home)}
+		FilterSubject(prefix, KindAnswer, home), FilterSubject(prefix, KindRemark, home)}
 }
 
 // EditCommand is the setup guide's command that gives a home's consumer
-// all three filters; the edit replaces the list, so it names each.
+// all four filters; the edit replaces the list, so it names each.
 func EditCommand(stream, prefix, home string) string {
 	var b strings.Builder
 	b.WriteString("nats consumer edit " + stream + " " + ConsumerName(home))
@@ -61,8 +63,9 @@ func InfoRight(stream, home string) string {
 
 // FilterCheck reads the filters of a home's consumer at the reader's start
 // and then every Every (an hour): one that does not deliver the console's
-// answers leaves them unnoted in Mattermost (RT-6.42 step 14, RISK-12), so it
-// logs an error with the command that fixes it, and Missing tells /healthz.
+// answers or texts leaves them out of Mattermost (RT-6.42 step 14, ADR-031,
+// RISK-12), so it logs an error with the command that fixes it, and Missing and
+// MissingTexts tell /healthz.
 // It never stops the bridge or the home, and never alters the consumer.
 type FilterCheck struct {
 	Home    string
@@ -78,6 +81,8 @@ type FilterCheck struct {
 	// answers' filter is missing; a check that could not read them tells
 	// nothing, so the last known state stays.
 	Missing func(home string, missing bool)
+	// MissingTexts is Missing for the texts' filter.
+	MissingTexts func(home string, missing bool)
 }
 
 // Run checks once now and then at every tick until ctx ends.
@@ -117,16 +122,24 @@ func (c *FilterCheck) Once(ctx context.Context, nc *nats.Conn) {
 		c.refused(err)
 		return
 	}
-	answers := FilterSubject(c.Prefix, KindAnswer, c.Home)
-	missing := !anyCovers(filters, answers)
+	c.check(filters, KindAnswer, "bridge: the home's consumer misses the console answers' filter, no answer is "+
+		"noted in Mattermost", c.Missing)
+	c.check(filters, KindRemark, "bridge: the home's consumer misses the console texts' filter, no text is "+
+		"copied into Mattermost", c.MissingTexts)
+}
+
+// check logs a filter of the kind that no filter of the consumer covers and
+// tells what it found.
+func (c *FilterCheck) check(filters []string, kind, said string, tell func(string, bool)) {
+	want := FilterSubject(c.Prefix, kind, c.Home)
+	missing := !anyCovers(filters, want)
 	if missing {
-		c.Log.Error("bridge: the home's consumer misses the console answers' filter, no answer is noted in "+
-			"Mattermost; add it with the command, which names all three filters since the edit replaces the list",
-			"home", c.Home, "consumer", ConsumerName(c.Home), "filter", answers,
+		c.Log.Error(said+"; add it with the command, which names all four filters since the edit replaces the list",
+			"home", c.Home, "consumer", ConsumerName(c.Home), "filter", want,
 			"command", EditCommand(c.Stream, c.Prefix, c.Home))
 	}
-	if c.Missing != nil {
-		c.Missing(c.Home, missing)
+	if tell != nil {
+		tell(c.Home, missing)
 	}
 }
 

@@ -171,7 +171,7 @@ func run(log *slog.Logger) error {
 		kv.WatchSize(ctx, log)
 	}()
 	// Each carried home's reader, started and stopped as the set changes (#318).
-	car := &carrier{set: set, log: log, stuck: h.stuckOn, unnoted: h.answersMissing, reconnected: woke, held: renew.holds, pipeline: func(home string) (*reader.Reader, *reader.FilterCheck) {
+	car := &carrier{set: set, log: log, stuck: h.stuckOn, unnoted: h.consoleMissing, reconnected: woke, held: renew.holds, pipeline: func(home string) (*reader.Reader, *reader.FilterCheck) {
 		cid := func(ctx context.Context) (string, error) { return set.ChannelID(ctx, home) }
 		lk := &links.Resolver{Presence: snapshot, Roster: roster{client: client, cid: cid},
 			Window: 90 * time.Second, TTL: 30 * time.Second}
@@ -187,9 +187,9 @@ func run(log *slog.Logger) error {
 		r := &reader.Reader{Home: home, Deliver: cfg.Deliver + "." + home, Stream: cfg.NATSStream,
 			Log: log, Store: kv, Prefix: cfg.BusPrefix, PropsPrefix: cfg.Prefix, Mirror: mr}
 		// RT-6.42 step 14: whether the home's consumer carries the console's
-		// answers, at the start and hourly; it only logs and names it on /healthz.
+		// answers and texts, at the start and hourly; it only logs and names it on /healthz.
 		fc := &reader.FilterCheck{Home: home, Stream: cfg.NATSStream, Prefix: cfg.BusPrefix, Log: log,
-			Missing: h.answersMissing}
+			Missing: h.answersMissing, MissingTexts: h.textsMissing}
 		return r, fc
 	}}
 	wg.Add(1)

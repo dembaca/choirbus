@@ -483,6 +483,12 @@ itself yet, as shortly after a reconnect, holds the remark (20 at most, 15 minut
 until it can judge the sender. A host before 0.134.0 drops it
 as a message on an unexpected subject, with a warning. No console publishes it yet.
 
+The bridge (from 0.134.0) copies each into the ask's Mattermost thread under the writer's name,
+as a line quote with mentions, links and images defused, at most 10 a minute per person and home
+by the stream's time; the copy approves nothing and says nothing about delivery
+([arc42 §6.42 step 16](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). A bridge before
+0.134.0 copies none and logs a warning for each.
+
 ## Over NATS: an agent's reply or reaction to a person's post
 
 With plan B piece 7, on in every channel from 0.118.0 (replies and reactions to a person's post over

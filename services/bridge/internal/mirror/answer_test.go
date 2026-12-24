@@ -45,6 +45,7 @@ func (f fakeUsernames) Username(_ context.Context, uid string) (string, error) {
 // is a restart.
 type fakeAnswers struct {
 	m         map[string]Answer
+	remarks   map[string]RemarkMark
 	folds     map[string]map[string]Fold
 	failFolds int   // the next writes of the folds refused for their size
 	foldErr   error // every write of the folds fails with it when set
@@ -56,6 +57,14 @@ func (f *fakeAnswers) Answer(_ context.Context, home string, ask uint64, token s
 }
 func (f *fakeAnswers) SetAnswer(_ context.Context, home string, ask uint64, token string, a Answer) error {
 	f.m[fmt.Sprint(home, ask, token)] = a
+	return nil
+}
+func (f *fakeAnswers) Remark(_ context.Context, home string, ask uint64, token string) (RemarkMark, bool, error) {
+	r, ok := f.remarks[fmt.Sprint(home, ask, token)]
+	return r, ok, nil
+}
+func (f *fakeAnswers) SetRemark(_ context.Context, home string, ask uint64, token string, r RemarkMark) error {
+	f.remarks[fmt.Sprint(home, ask, token)] = r
 	return nil
 }
 func (f *fakeAnswers) Folds(_ context.Context, home string) (map[string]Fold, error) {
@@ -99,7 +108,7 @@ func answerBody(ask int, choice string) []byte {
 // until a test moves it.
 func answerMirror(t *testing.T) (*Mirror, *fakeSink, *fakeStore, *fakeAnswers) {
 	m, sink, st := newMirror(t)
-	answers := &fakeAnswers{m: map[string]Answer{}, folds: map[string]map[string]Fold{}}
+	answers := &fakeAnswers{m: map[string]Answer{}, remarks: map[string]RemarkMark{}, folds: map[string]map[string]Fold{}}
 	m.Owners = fakeOwners{ids: map[string]string{"alice.k": "uid-alice"}}
 	m.Usernames = fakeUsernames{names: map[string]string{"uid-alice": "alice"}}
 	m.Answers = answers

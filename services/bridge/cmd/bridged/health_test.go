@@ -110,4 +110,15 @@ func TestHealthzNamesTheHomesWhoseAnswersAreNotNoted(t *testing.T) {
 	if code, body := probe(); code != http.StatusOK || body != "ok\nanswers not noted: ~payments-dev\n" {
 		t.Fatalf("one home fixed: %d %q", code, body)
 	}
+	// the texts' filter (ADR-031) has its own lines, and a home no longer read loses both
+	h.textsMissing("lobby", true)
+	want = "ok\nanswers not noted: ~payments-dev\ntexts not copied: ~lobby\n"
+	if code, body := probe(); code != http.StatusOK || body != want {
+		t.Fatalf("a home without the texts' filter: %d %q", code, body)
+	}
+	h.consoleMissing("lobby", false)
+	h.consoleMissing("payments-dev", false)
+	if _, body := probe(); body != "ok\n" {
+		t.Fatalf("homes no longer read: %q", body)
+	}
 }
