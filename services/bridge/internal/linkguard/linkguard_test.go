@@ -1,8 +1,8 @@
 package linkguard
 
 import (
-	"fmt"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
