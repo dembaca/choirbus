@@ -96,7 +96,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
               <CrownIcon size={12} /> coordinator of {card.home}
             </span>
           )}
-          {!card && ask?.agentGone && <span className="pill pill--offline">agent gone</span>}
+          {!card && ask?.agentGone && <span className="pill pill--offline">away</span>}
         </div>
         {card && (
           <span className="detail__sub">
@@ -286,7 +286,7 @@ function AskBlock({ ask, by, onShow }: {
         {ask.forMe && <span className="chip chip--for-me">for you</span>}
         {!ask.forMe && ask.mayAnswer && <span className="chip chip--may-answer">may answer</span>}
         {ask.end === "expired" && <span className="chip chip--expired">expired</span>}
-        {ask.agentGone && <span className="chip chip--expired">agent gone</span>}
+        {ask.agentGone && <span className="chip chip--away">away</span>}
       </span>
       <span className="detail__ask-note">
         {ask.forMe === null

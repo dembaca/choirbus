@@ -1201,6 +1201,7 @@ async def test_an_aged_card_reaches_the_stream_on_the_beat() -> None:
         c.fleet._presence_seq["agent-a"] = (1, 2000.0)
         c.fleet.last_server_now_wall = (2000.0, _t.monotonic() - 85.0)
         c.fleet.synced = True
+        c.fleet.last_sync_at = _t.monotonic()   # the first complete read (#1547)
         token = c.sessions.issue(auth.Operator(operator=True, username="d", display="d",
                                                groups=()), 3600)
         cookie = f"choirbus_session={token}"

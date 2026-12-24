@@ -393,6 +393,9 @@ button, input, select { font: inherit; color: inherit; }
 .chip--expired,
 .chip--danger { border-color: var(--gone); color: var(--gone); }
 .chip--open { border-color: var(--done); color: var(--done); }
+/* #1547: the asking agent's session ended; an answer from here went out to it */
+.chip--away { background: var(--idle-bg); }
+.chip--sent { border-color: var(--task); color: var(--task); background: var(--task-bg); }
 /* #1265: an unsigned answer in the chat: a note, drawn like the asks' own marks, never like a go */
 .chip--unsigned { border-style: dashed; color: var(--ask-text); border-color: var(--ask-fill); }
 .asks__unsigned { margin: 0 0 8px; padding: 6px 10px; border: 1px dashed var(--ask-fill); border-radius: 6px; color: var(--ask-text); font-size: 13px; }

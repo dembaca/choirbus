@@ -1,0 +1,63 @@
+// #1547: an answer to the ask of an agent whose session ended, as the canvas page `answer-ended`
+// draws it: the chips "open" or "sent" beside "away", the buttons while the server offers them, and
+// after sending the sent answer pressed, with no "Sent as …" line and no waiting text.
+import { describe, expect, it } from "vitest"
+import { renderToStaticMarkup } from "react-dom/server"
+import { mockApi } from "../api/mock"
+import type { Ask } from "../api/types"
+import { ANSWER_START, AnswerView, Asks, canAnswer, Unfolded } from "./Asks"
+
+const noop = () => {}
+
+const away: Ask = {
+  id: "n1:dev:7", by: "agent-x", displayName: "x", home: "dev", kind: "approval", human: "dion",
+  need: "Deploy build 42?", at: Date.now() - 2 * 3600_000, end: "open", forMe: true, mayAnswer: true,
+  agentGone: true, threadId: "n1:dev:7", answers: ["Yes", "No"], chosen: null, decision: "Deploy build 42 to staging",
+  cardSha256: "a".repeat(64), consoleAnswer: true,
+}
+
+const row = (ask: Ask) => renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onThread={noop} />)
+const unfolded = (ask: Ask) => renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={noop} />)
+
+describe("an ask of an agent whose session ended (#1547)", () => {
+  it("the row says only away beside open, no agent gone", () => {
+    const html = row(away)
+    expect(html).toContain('<span class="chip chip--open">open</span><span class="chip chip--away">away</span>')
+    expect(html).not.toContain("agent gone")
+  })
+
+  it("the buttons send while the server offers them", () => {
+    expect(canAnswer(away)).toBe(true)
+    const html = unfolded(away)
+    expect(html).toMatch(/<button type="button" aria-pressed="false">.*Yes/)
+    expect(html).not.toContain("Disabled:")
+  })
+
+  it("no answer right, no button: the server's word turns them off", () => {
+    const off = { ...away, consoleAnswer: false }
+    expect(canAnswer(off)).toBe(false)
+    expect(unfolded(off)).toMatch(/<button type="button" disabled=""[^>]*>Yes/)
+  })
+
+  it("once sent: the chips sent and away, the sent answer pressed, nothing to click, no text", () => {
+    const sent: Ask = { ...away, sent: "go" }
+    expect(row(sent)).toContain('<span class="chip chip--sent">sent</span><span class="chip chip--away">away</span>')
+    expect(row(sent)).not.toContain("chip--open")
+    const html = unfolded(sent)
+    expect(html).toContain('<button type="button" disabled="" aria-pressed="true"><span>Yes</span></button>')
+    expect(html).toContain('<button type="button" disabled="" aria-pressed="false"><span>No</span></button>')
+    expect(html).not.toContain("Sent as")
+    expect(html).not.toContain("waiting")
+    expect(html).not.toContain("Disabled:")
+  })
+
+  it("a send to an ended agent leaves no Sent as line under the buttons", () => {
+    const state = { ...ANSWER_START, outcome: { kind: "sent" as const } }
+    const html = renderToStaticMarkup(<AnswerView answers={["Yes", "No"]} who="ann" away
+      state={state} onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(html).not.toContain("Sent as")
+    const live = renderToStaticMarkup(<AnswerView answers={["Yes", "No"]} who="ann"
+      state={state} onPick={noop} onSend={noop} onCancel={noop} />)
+    expect(live).toContain("Sent as ann.")
+  })
+})
