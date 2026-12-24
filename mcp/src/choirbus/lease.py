@@ -993,14 +993,14 @@ def _view_needed(user_id: str, anyone: bool) -> bool:
     return mirror and not crown_held(user_id)
 
 
-async def view_back(user_id: str, *, anyone: bool = False) -> None:
+async def view_back(user_id: str, *, anyone: bool = False, wait: bool = True) -> None:
     """Wait, at most VIEW_WAIT_SEC, while the NATS view is unknown (the planned renewal of the
     connection takes seconds, #1577), so that the crown is judged by a view, not by none. Only a
     holder waits, unless `anyone`: what a person's post or `@crown-<home>` depends on, which every
     session reads from the view. A view that stays unknown, or a NATS side that is down, leaves
-    the answer as without a view, with a line in the log."""
+    the answer as without a view, with a line in the log. wait=False does nothing."""
     global _view_gave_up
-    if not _view_needed(user_id, anyone):
+    if not (wait and _view_needed(user_id, anyone)):
         return
     end = time.monotonic() + (0.0 if _view_gave_up else VIEW_WAIT_SEC)
     while nats_state().kind == "unknown" and time.monotonic() < end:
@@ -1018,13 +1018,10 @@ async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",
     holds the crown, and the post goes to its home (no channel: the home), a
     DM or a group message. Never in another team channel: there the agent is
     a guest, and that channel has its own crown. Unsure: no crown, after a
-    bounded wait for the view (_view_back); wait=False for a diagnosis that
+    bounded wait for the view (view_back); wait=False for a diagnosis that
     must not wait (bus_info)."""
-    if not user_id:
-        return False
-    if wait:
-        await view_back(user_id)
-    if not crown_held(user_id):
+    await view_back(user_id, wait=wait)
+    if not user_id or not crown_held(user_id):
         return False
     try:
         home = await home_id(client)
