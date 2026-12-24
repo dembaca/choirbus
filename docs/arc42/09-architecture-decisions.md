@@ -10175,7 +10175,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    with a pin, that is the pinned owner). An attestation that names another owner than the pinned one, or no
    record known: "as today"; the agent's own attestation, or the key list of the owner it names, not read now
    while a record is known: held with no ask and judged again once both are read, at most 15 minutes, under
-   "Nobody" without a limit (the coordinator's decisions of 2026-12-24, which replace "as today" for these cases). A requesting agent whose owner cannot be
+   "Nobody" without a limit (the coordinator's decisions of 2026-12-24, which replace "as today" for these cases).
+   Each such wait is a term of its own: a doubt that begins after a quiet time gets the full 15 minutes (RT-6.63
+   step 4). The owner's own messages do not wait (point 6). A requesting agent whose owner cannot be
    read while a record applies is held with no ask and judged again until it can be read, at most 24 hours,
    then its entry lapses: one of the owner's own agents is delayed, never let through as a stranger. It names who asks and links to the post, **with no text of the requester**, since an ask lands
    in every agent's digest and, for a DM, in the home. The link's text is always "the request", never the start of
@@ -10225,7 +10227,8 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
 6. **Who counts, and what is no request.**
    - **Own agents are never foreign:** an author with this host's owner's anchor is outside the setting.
      An owner that cannot be read: "as today", except while the attestation or the owner's key list is
-     only not read yet (point 4).
+     only not read yet (point 4). Then a person's post whose anchor is the host's own login still goes on
+     "as today": nothing is trusted, approved or freed by it. The owner's other agents wait.
    - **Accounts without an anchor** (`-`) are always refused, never asked about.
    - **Persons as home members** need the bridge to say so on the post (its members of the home are read
      already, RT-6.61), as a field only the bridge can set: one change in the bridge and one in the host,

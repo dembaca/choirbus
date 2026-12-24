@@ -260,9 +260,9 @@ async def names_in_doubt(client: ChatPort) -> tuple[AbstractSet[str], str]:
     ones, or with ids alone configured NOBODY, which no owner matches.
     (set(), '') only when none are configured. With trust closed (plan B
     piece 4 without a fresh own attestation, or a pinned host of which no
-    key counts now, ChatPort.trust_closed) none read is NOBODY, neither the last names nor the host's variables. Never
-    raises: the crown (NATS prime, NatsPort.crown_view) and `mine` read
-    them here."""
+    key counts now, ChatPort.trust_closed) none read is NOBODY, neither the
+    last names nor the host's variables. Never raises: the crown (NATS prime,
+    NatsPort.crown_view) and `mine` read them here."""
     global _mine
     now = monotonic()
     names: AbstractSet[str]

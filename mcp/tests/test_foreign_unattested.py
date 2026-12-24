@@ -20,8 +20,8 @@ from test_natsbus import FakeLogin, FakeMsg, _presence_reply, _reply, _settings,
 from test_ownerkeys import _entry, _rec, make_host
 from test_pinning import DAY, OWN, _times
 
-from choirbus import (asks, compose, follow, foreignask, foreigngate, foreignhold, foreignrecord, foreignview, nats_port,
-                      ownerkeys, ownerpin, trust)
+from choirbus import (asks, compose, follow, foreigngate, foreignhold, foreignrecord, foreignterm, foreignview, gate,
+                      nats_port, ownerkeys, ownerpin, trust)
 from choirbus.natsbus import DM_SINCE, Message, NatsBus, encode, encode_presence
 from choirbus.nats_port import NatsEvents, NatsPort
 from choirbus.websocket_inbox import WebSocketInbox
@@ -153,8 +153,16 @@ async def _settled() -> None:
 def _clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """The monotonic clock the record's waits go by."""
     clock = [1000.0]
-    monkeypatch.setattr(foreignrecord, "time", SimpleNamespace(time=time.time, monotonic=lambda: clock[0]))
+    monkeypatch.setattr(foreignterm, "time", SimpleNamespace(time=time.time, monotonic=lambda: clock[0]))
     return clock
+
+
+async def _lasts(clock: list[float], sec: float) -> None:
+    """The doubt lasts `sec`, looked at all the while, as a held post's timer does."""
+    until_ = clock[0] + sec
+    while clock[0] < until_:
+        clock[0] = min(clock[0] + 60, until_)
+        await foreignrecord.current()
 
 
 async def _earlier(start: Callable[[], Process], asked: list[str], at: float) -> tuple[bytes, str]:
@@ -201,7 +209,7 @@ async def test_a_running_process_keeps_a_checked_nobody_without_a_limit(
     await p.inbox.ensure_connected()
     await p.mention(5, now + LIFE + 60)
     await _settled()
-    clock[0] += foreignrecord.WAIT_SEC + 1
+    await _lasts(clock, foreignrecord.WAIT_SEC + 1)
     await p.mention(6, now + LIFE + 62)
     await _settled()
     assert p.port.own_attestation() is None and (await foreignrecord.current()).level == "nobody"
@@ -238,9 +246,9 @@ async def test_past_the_wait_today_s_rule_holds_for_a_new_request(
     await p.inbox.ensure_connected()
     first = await foreignrecord.current()
     assert first.wait and first.level == foreignrecord.AS_TODAY
-    clock[0] += foreignrecord.WAIT_SEC - 1
+    await _lasts(clock, foreignrecord.WAIT_SEC - 1)
     assert (await foreignrecord.current()).wait
-    clock[0] += 2
+    await _lasts(clock, 2)
     got = await foreignrecord.current()
     assert not got.wait and not got.sure and "15 minutes" in got.why
     post = await p.dm(7, now + 1)
@@ -276,7 +284,7 @@ async def test_a_first_sweep_past_the_wait_is_not_done_either(
     raw, post = await _earlier(start, asked, now)
     p = start()
     assert (await foreignrecord.current()).wait
-    clock[0] += foreignrecord.WAIT_SEC + 1
+    await _lasts(clock, foreignrecord.WAIT_SEC + 1)
     assert not (await foreignrecord.current()).wait
     await p.dm(7, now + 1)
     await p.inbox.ensure_connected()
@@ -318,7 +326,7 @@ async def test_a_host_that_knows_no_setting_holds_nothing(start: Callable[[], Pr
                                             "nothing counts until its attestation is read")
     post = await p.dm(7, now + 1)
     await until(lambda: p.reached() == [post], what="the post, as today")
-    assert p.kept(post) is None and foreignrecord._doubt_since is None and not asked
+    assert p.kept(post) is None and foreignrecord._doubt._since is None and not asked
 
 
 async def test_an_attestation_of_another_person_keeps_today_s_rule(
@@ -393,7 +401,7 @@ async def test_a_host_that_knows_no_setting_waits_for_no_key_list(start: Callabl
                                             "nothing counts")
     post = await p.dm(7, now + 2)
     await until(lambda: p.reached() == [post], what="the post, as today")
-    assert p.kept(post) is None and foreignrecord._doubt_since is None and not asked
+    assert p.kept(post) is None and foreignrecord._doubt._since is None and not asked
 
 
 # --- the attestation is read, the owner's key list is not ---------------------------------------------------------
@@ -422,7 +430,7 @@ async def test_the_read_paths_hide_a_request_while_the_key_list_is_not_read(
     p, _raw_ = await _with_keys(start, now, ())
     post = SimpleNamespace(id="n1:home:9", user_id=STRANGER, from_webhook=False, message=f"@{p.me} {TEXT}", files=[],
                            root_id="", create_at=int(now * 1000), type="", props={}, channel_id=WORK, intent="")
-    assert await foreignask.gate_on(p.inbox.client)
+    assert await gate.active(p.inbox.client)
     assert (await foreignview._in_force(p.inbox.client)).wait
     assert await foreigngate._stranger(p.inbox.client, post)
     ownerkeys.offer(_keys()[1], ME, 99)
@@ -442,12 +450,28 @@ async def test_an_own_agent_s_message_is_only_delayed(start: Callable[[], Proces
     assert not asked
 
 
+async def test_a_held_request_waits_no_longer_for_those_that_come_after_it(
+        start: Callable[[], Process], asked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    clock, now = _clock(monkeypatch), time.time()
+    p, _raw_ = await _with_keys(start, now, ())
+    posts = [await p.dm(7, now + 2)]
+    await _settled()  # judged: its wait begins
+    for n in range(1, 3):
+        await _lasts(clock, foreignrecord.WAIT_SEC / 3)
+        posts.append(await p.dm(7 + n, now + 2 + n))
+        await _settled()
+        assert p.reached() == []
+    await _lasts(clock, foreignrecord.WAIT_SEC / 3)
+    await until(lambda: sorted(p.reached()) == posts, what="the posts, as today")
+    assert not asked
+
+
 async def test_past_the_wait_for_the_key_list_today_s_rule_holds(
         start: Callable[[], Process], asked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     clock, now = _clock(monkeypatch), time.time()
     p, _raw_ = await _with_keys(start, now, ())
     assert (await foreignrecord.current()).wait
-    clock[0] += foreignrecord.WAIT_SEC + 1
+    await _lasts(clock, foreignrecord.WAIT_SEC + 1)
     got = await foreignrecord.current()
     assert not got.wait and not got.sure and "15 minutes" in got.why
     post = await p.dm(7, now + 2)
@@ -464,7 +488,7 @@ async def test_the_first_sweep_is_done_only_once_the_key_list_is_read(
     p.keys = ()
     await p.replayed(now + 2, raw)
     assert (await foreignrecord.current()).wait
-    clock[0] += late
+    await _lasts(clock, late)
     await p.dm(7, now + 1)
     await p.inbox.ensure_connected()
     await _settled()
@@ -488,7 +512,7 @@ async def test_a_running_process_that_lost_the_key_list_keeps_a_checked_nobody(
     for seq, (anchor, raw) in enumerate(OTHERS, 2):
         ownerkeys.offer(raw, anchor, seq)
     assert ownerkeys.record_of(ME) is None
-    clock[0] += foreignrecord.WAIT_SEC + 1
+    await _lasts(clock, foreignrecord.WAIT_SEC + 1)
     await p.dm(7, now + 1)
     await _settled()
     assert (await foreignrecord.current()).level == "nobody" and p.reached() == [] and not asked

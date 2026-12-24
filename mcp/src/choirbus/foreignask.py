@@ -4,16 +4,17 @@ ask's full card; and who gets the ask."""
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from typing import Any
 
-from . import approvallevel, foreignrequests as fr, gate, trust
+from . import approvallevel, foreignrequests as fr, gate, ownerkeys, trust
 from .foreignhold import Held
 from .foreignmark import ANSWERS, Mark, anchor, mark_line, with_text
 from .foreignrecord import Setting
 from .ids import dm_seq
 from .model import Post
 
+PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 ASKED_TEXT = "This agent asked its person about this request."
 WRITE_AGAIN_TEXT = "This agent could not read your request again after a restart: please write it again."
 ONCE_TEXT = "Released once."  # after "Yes, and here" that counted as "Once" (Mattermost, no newer record)
@@ -77,10 +78,23 @@ def owner_unread(client: Any) -> bool:
     return not anchor(getattr(_attestation(client), "owner_anchor", "") or "") or trust.load().unread
 
 
-async def gate_on(client: Any) -> bool:
-    """The gate is on (RT-6.16), also while the attestation or the owner's key list is not read: nobody is trusted
-    then, which on a host that names no trusted humans itself reads as a gate that is off."""
-    return trust.load().unread or await gate.active(client)
+async def strangers(client: Any, posts: Sequence[Post]) -> list[bool]:
+    """Per post, whether someone of another circle wrote it: whom the setting judges, for the push and every read
+    path alike. While the attestation or the owner's key list is not read nobody is trusted, so nobody is known to be
+    of this circle but the owner, whose own messages go on as today."""
+    if trust.load().unread:
+        me = anchor(ownerkeys.own_login())
+        return [not _by_person(p, me) for p in posts]
+    return [c in (gate.OTHER, gate.FOREIGN) for c in await gate.author_classes(client, posts)]
+
+
+def _by_person(post: Post, who: str) -> bool:
+    """A person's own post, by the anchor the bridge publishes it under (never an agent's, by its owner's); nobody's
+    for an empty `who`. It says who wrote it and no more: that they count for anything, their keys say."""
+    uid = str(post.user_id or "")
+    if post.from_webhook or not uid.startswith(PERSON):
+        return False
+    return bool(who) and anchor(uid.removeprefix(PERSON)) == who
 
 
 def _attestation(client: Any) -> Any:
