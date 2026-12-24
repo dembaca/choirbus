@@ -300,11 +300,16 @@ func Spaced(text string) string {
 	}
 	b := []byte(text)
 	for i := range b {
-		if b[i] == '\r' && (i+1 == len(b) || b[i+1] != '\n') {
+		if bareReturn(b, i) {
 			b[i] = '\n'
 		}
 	}
 	return string(b)
+}
+
+// bareReturn: a carriage return without a line feed stands at i.
+func bareReturn(b []byte, i int) bool {
+	return b[i] == '\r' && (i+1 == len(b) || b[i+1] != '\n')
 }
 
 // Unescape is a text with its references and escapes read.
