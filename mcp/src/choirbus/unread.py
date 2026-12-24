@@ -199,6 +199,10 @@ async def channels(client: ChatPort, watched: Collection[str], guests: Collectio
         else:
             mine = [p for p in posts if not _passed(p, uid, gated) and _for_me(p, ch, name, also)
                     and _deliverable(p, ch, uid, name, watched, also)]
+        from . import foreignview  # late: it reads unread.names_me
+
+        if mine and (held := await foreignview.hidden(client, mine, uid)):
+            mine = [p for p in mine if p.id not in held]  # RT-6.63 step 5: held back, it waits for nobody
         if mine:
             out.append(Pending(ch, len(mine), mine))
     return out

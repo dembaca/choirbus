@@ -18,7 +18,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from . import a2a, approvallevel, asks, foreignhold, foreignrequests as fr, gate, stats, trust
@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 PASS, DECIDED, LATER = "", "decided", "later"  # what `arrive` says
+SKIP = "skip"  # a bridge's copy of a NATS post kept or held: never delivered (no second delivery, no text)
 RETRY_SEC = 30.0  # a post whose follow (or the carrier) is not settled is judged again this often
 ADDRESSED = ("mention", "dm")
 
@@ -118,6 +119,9 @@ class Gate:
         """The setting first, then, where it left the post as today, RT-6.16's gate. False: not queued now (its
         follow, or the carrier, is not settled; judged again later)."""
         got = await self._foreign(event, channel_type)
+        if got == SKIP:
+            self.inbox.handled(event.post)  # its NATS post is the one delivered, or held
+            return False
         if got == LATER:
             return False
         if got != DECIDED:
@@ -147,6 +151,9 @@ class Gate:
             return
         from .websocket_inbox import ClassifiedEvent
 
+        from . import foreignview  # late: it reads this module
+
+        foreignview.free_files(post)
         await self.inbox._put(ClassifiedEvent(kind=held.kind, post=post, request_ok=True))
 
     async def for_model(self, ask: str, user: str, emoji: str) -> bool:
@@ -185,6 +192,8 @@ class _Arrival:
 async def arrive(a: _Arrival) -> str:
     """RT-6.63 for one post: PASS (the gate of RT-6.16 judges it as today), DECIDED (held back: event.gated, the
     post blanked; or a request ok: event.request_ok), LATER (judged again in RETRY_SEC)."""
+    if copy := _copy_of(a):
+        return await _copy(a, copy)
     kept = foreignhold.held_for(a.me).get(a.event.post.id)
     if kept is not None:  # judged before (a restart, a backfill, an edit): as it was decided
         return _as_kept(a.event, kept)
@@ -194,12 +203,32 @@ async def arrive(a: _Arrival) -> str:
     setting = await current()
     if setting.level == AS_TODAY and not setting.wait:
         return PASS  # without a record, and in doubt: today's rule, with no wait
-    outside = await _outside(a, author)
-    got = LATER if outside == LATER else await _judged(a, author, setting, outside)
+    item = Item(a.event.post, author, dm=a.event.kind == "dm")
+    got = (await verdicts(judging(a.client, a.me, setting), [item]))[item.post.id]
+    log.info("foreign requests: post %s judged %s", a.event.post.id, got)
     if got == LATER:
         loop = asyncio.get_running_loop()
         loop.call_later(RETRY_SEC, lambda: asyncio.ensure_future(a.gate.later(a.event, a.channel_type)))
-    return got
+        return LATER
+    return await _act(a, author, setting, got)
+
+
+def _copy_of(a: _Arrival) -> str:
+    from . import foreignview  # late: it reads this module
+
+    return foreignview.mirrored(a.client, a.event.post)
+
+
+async def _copy(a: _Arrival, nats_post: str) -> str:
+    """A bridge's copy whose author the setting cannot map (foreignview.mirrored): SKIP where its NATS post is
+    kept (released: delivered once, by the release; held: held), and while a record is in force for one addressed
+    to the agent; else as today."""
+    if nats_post in foreignhold.held_for(a.me):
+        return SKIP
+    if a.event.kind not in ADDRESSED and not a.mine:
+        return PASS
+    setting = await current()
+    return PASS if setting.level == AS_TODAY and not setting.wait else SKIP
 
 
 async def _in_scope(a: _Arrival) -> bool:
@@ -220,35 +249,105 @@ def _as_kept(event: Any, kept: Held) -> str:
     return DECIDED
 
 
-async def _outside(a: _Arrival, author: _Author) -> str:
-    """Why the setting does not apply ("" when it does), or LATER for a follow not settled: tasks first (a followed
-    or mandated post of an agent), then an answer to the agent's own question."""
-    if author.source == fr.AGENT and (task := await _task(a.client, a.event.post)):
-        return task
-    if await answers_own_question(a.client, a.event.post, a.me, a.event.kind == "dm"):
+# --- the judgement the inbox and the read paths share (foreignview) -----------------------------------------------
+
+SHOWN = (AS_TODAY, fr.OUTSIDE, fr.REQUEST_OK)  # the verdicts whose post the agent reads as it is
+_READ = object()  # answers_own_question: read the thread's facts (gate.thread_facts)
+
+
+@dataclass(frozen=True)
+class Item:
+    """A post the setting judges: in scope (addressed to the agent, by someone of another circle, in the home), no
+    kept entry. `facts`: the thread's facts the read already has (foreignview), None for none known; _READ: read
+    them."""
+
+    post: Any
+    author: _Author
+    dm: bool
+    facts: Any = _READ
+
+
+@dataclass
+class Judging:
+    """One judging pass: the setting in force, this host's owner, whether the home is public, and per author what
+    the setting reads of them (`_senders`), so a page of posts costs one look-up per author."""
+
+    client: Any
+    me: str
+    setting: Setting
+    owner: str
+    public: bool
+    _senders: dict[tuple[str, str, str], tuple[bool, int]] = field(default_factory=dict)
+
+    def sender(self, author: _Author, post: Any, outside: str) -> fr.Sender:
+        key = (author.source, author.who, author.anchor)
+        if key not in self._senders:
+            self._senders[key] = (_member(self.client, self.setting.home, author),
+                                  foreignhold.refused_iat(anchor(author.anchor), self.setting.home))
+        member, refused = self._senders[key]
+        who = author.anchor or ("" if author.source == fr.AGENT else author.who)
+        return fr.Sender(author.source, who, member=member, fyi=post.intent == a2a.FYI, refused_iat=refused,
+                         outside=outside)
+
+
+async def in_force() -> Setting:
+    """The setting in force now (foreignrecord.current), for the read paths."""
+    return await current()
+
+
+def judging(client: Any, me: str, setting: Setting) -> Judging:
+    return Judging(client, me, setting, owner(client)[0], public(client))
+
+
+async def verdicts(j: Judging, items: list[Item]) -> dict[str, str]:
+    """Post id -> verdict for each item, the inbox's and the read paths' alike (RT-6.63 steps 2 to 5): tasks first
+    (a followed or mandated post of an agent; LATER for a follow not settled), then an answer to the agent's own
+    question, then the setting; a hold while the carrier is not read is LATER."""
+    tasks = await tasks_of(j.client, [i.post for i in items if i.author.source == fr.AGENT])
+    out: dict[str, str] = {}
+    for i in items:
+        outside = tasks.get(i.post.id) or await _answer_why(j, i)
+        out[i.post.id] = LATER if outside == LATER else _verdict(j, i, outside)
+    return out
+
+
+def _verdict(j: Judging, i: Item, outside: str) -> str:
+    got = fr.judge(j.setting, j.sender(i.author, i.post, outside), j.owner, public=j.public).verdict
+    return LATER if j.setting.wait and got == fr.HOLD else got
+
+
+async def _answer_why(j: Judging, i: Item) -> str:
+    if await answers_own_question(j.client, i.post, j.me, i.dm, i.facts):
         return "an answer to the agent's own question"
     return ""
 
 
-async def _task(client: ChatPort, post: Any) -> str:
+async def tasks_of(client: ChatPort, posts: list[Any]) -> dict[str, str]:
+    """Post id -> why it is a task (the home's mandate, a followed crown), LATER for one whose follow is not
+    settled; one batch for all `posts` (agents' posts)."""
+    if not posts:
+        return {}
     from . import follow, mandate  # late: they import the crown's view
 
-    if await mandate.judge(client, [post]):
-        return "a task by the home's mandate"
+    out = dict.fromkeys(await mandate.judge(client, posts), "a task by the home's mandate")
+    rest = [p for p in posts if p.id not in out]
     unsure: dict[str, dict[str, str]] = {}
-    if await follow.judge(client, [post], unsure=unsure):
-        return "a task of a followed crown"
-    return LATER if "follow_pending" in unsure.get(post.id, {}) else ""
+    out.update(dict.fromkeys(await follow.judge(client, rest, unsure=unsure) if rest else {},
+                             "a task of a followed crown"))
+    out.update({p.id: LATER for p in rest if p.id not in out and "follow_pending" in unsure.get(p.id, {})})
+    return out
 
 
-async def answers_own_question(client: ChatPort, post: Any, me: str, dm: bool) -> bool:
+async def answers_own_question(client: ChatPort, post: Any, me: str, dm: bool, facts: Any = _READ) -> bool:
     """ADR-045 point 6: a DM from the one the agent's own last DM went to, within HELD_SEC of it; or a reply in a
-    thread the agent started that named its author, within HELD_SEC of the agent's own last post there."""
+    thread the agent started that named its author, within HELD_SEC of the agent's own last post there. `facts`:
+    the thread's, where the caller has them (None: unknown, no answer)."""
     if dm:
         return foreignhold.dm_answered(me, post.user_id, post.create_at / 1000)
     if not post.root_id:
         return False
-    facts = await gate.thread_facts(client, post.root_id, (me,))
+    if facts is _READ:
+        facts = await gate.thread_facts(client, post.root_id, (me,))
     if facts is None or facts.author != me:
         return False
     if post.create_at - facts.last.get(me, 0) > foreignhold.HELD_SEC * 1000:
@@ -258,24 +357,12 @@ async def answers_own_question(client: ChatPort, post: Any, me: str, dm: bool) -
     return bool(names & {who, post.user_id.lower(), post.user_id.removeprefix(PERSON).lower()})
 
 
-async def _judged(a: _Arrival, author: _Author, setting: Setting, outside: str) -> str:
-    who = author.anchor or ("" if author.source == fr.AGENT else author.who)
-    sender = fr.Sender(author.source, who, member=_member(a.client, setting.home, author),
-                       fyi=a.event.post.intent == a2a.FYI,
-                       refused_iat=foreignhold.refused_iat(anchor(author.anchor), setting.home), outside=outside)
-    verdict = fr.judge(setting, sender, owner(a.client)[0], public=public(a.client)).verdict
-    log.info("foreign requests: post %s judged %s", a.event.post.id, verdict)
-    return await _act(a, author, setting, verdict)
-
-
 async def _act(a: _Arrival, author: _Author, setting: Setting, verdict: str) -> str:
     if verdict in (AS_TODAY, fr.OUTSIDE):
         return PASS
     if verdict == fr.REQUEST_OK:
         a.event.request_ok = True
         return DECIDED
-    if setting.wait and verdict == fr.HOLD:
-        return LATER  # the carrier not read yet: judged again once it is, nothing stored, no ask
     held = _entry(a, author, setting.home)
     ask = foreignhold.hold(held) and verdict == fr.HOLD_ASK  # an entry kept only for this session: no ask
     _blank(a.event, held)
@@ -298,6 +385,9 @@ def _entry(a: _Arrival, author: _Author, home: str) -> Held:
 
 
 def _blank(event: Any, held: Held) -> None:
+    from . import foreignview  # late: it reads this module
+
+    foreignview.hold_files(event.post)  # get_file refuses the held post's files
     event.post = foreignhold.blank(event.post, held)
     event.gated = foreignhold.held_text(held.who)
     event.held_back = True
@@ -360,7 +450,7 @@ async def answer(g: Gate, ask: str, user: str, emoji: str) -> bool:
     held = foreignhold.entry_of_ask(g.me, ask)
     if held is None:
         return False
-    if not held.answer and await _from_owner(g.client, user):
+    if not held.answer and not held.lapsed(time.time()) and await _from_owner(g.client, user):
         in_force = await current()
         index = (asks.choice_of(emoji) or 0) - 1
         got = fr.answered(index, Mark(held.source, _requester(held), held.home, held.post, held.iat), in_force,
