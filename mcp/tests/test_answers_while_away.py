@@ -1,0 +1,354 @@
+"""RT-6.65 (#1524): answers to open asks are read back after a restart, whole or not at all.
+
+The pure evaluation (`backlog`), the hello's start, `lost` and `cuts`, the record's `cut`, the crash rule, the
+24 h, the signature on a pinned host, and, for a held foreign request (RT-6.63 step 7), the backlog read before
+the old ask is closed and asked anew. Three cases run against a real nats-server (CB_TEST_NATS=1)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from test_lost_posts import PAUSE_SEC, Start, _make_people, _spy_hellos
+from test_natsbus import FakeLogin, Rig, _login_service, until
+
+from choirbus import asks, backlog, foreigngate, foreignhold, nats_port, natsbus, ownerkeys, server, trust
+from choirbus.backlog import ANSWER, POST, REACTION, UNREACTION, Backlog, Item, Marks
+from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent
+
+YES, NO = "+1", "-1"
+ASK = 40
+
+
+def _r(seq: int, emoji: str = YES, kind: str = REACTION, anchor: str = "dembaca", target: int = ASK) -> Item:
+    return Item(seq, anchor, kind, target, emoji)
+
+
+def _seqs(items: list[Item]) -> list[int]:
+    return [i.seq for i in items]
+
+
+# --- the latest state per person -------------------------------------------------------------------
+
+def test_a_yes_taken_back_is_no_answer_and_the_latest_answer_counts_alone() -> None:
+    asks_ = frozenset({ASK})
+    assert backlog.survivors([_r(41), _r(42, kind=UNREACTION)], asks_, 0, False) == []
+    assert _seqs(backlog.survivors([_r(41), _r(42, NO)], asks_, 0, False)) == [42]
+    console = Item(43, "dembaca", ANSWER, ASK, "no")
+    assert _seqs(backlog.survivors([_r(41), console], asks_, 0, False)) == [43]
+    # each person's own state: another person's yes stands
+    assert _seqs(backlog.survivors([_r(41), _r(42, anchor="bob"), _r(43, kind=UNREACTION)], asks_, 0, False)) == [42]
+    # a remark and a reply stand beside the answer
+    reply = Item(44, "dembaca", POST, ASK)
+    assert _seqs(backlog.survivors([_r(41, "eyes"), _r(42), reply], asks_, 0, False)) == [41, 42, 44]
+
+
+def test_a_withdrawal_of_an_answer_already_handed_on_is_told() -> None:
+    """The yes at 41 was handled before the crash (the mark at 41): its withdrawal at 42 goes on, the yes not."""
+    got = backlog.survivors([_r(41), _r(42, kind=UNREACTION)], frozenset({ASK}), 41, False)
+    assert _seqs(got) == [42]
+
+
+def test_more_than_two_hundred_events_are_all_held_and_evaluated(tmp_path: Path) -> None:
+    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=1000.0)
+    for n in range(300):
+        b.add("home", _r(ASK + 1 + n, anchor=f"p{n}"), pending=299 - n)
+    b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
+    [(ch, keep, dropped)] = b.due(1001.0, ready=True)
+    assert ch == "home" and len(keep) == 300 and dropped == []
+    b.finish()
+    assert b.settled.is_set() and b.whole and b.take_answered("home", ASK) and not b.take_answered("home", ASK)
+
+
+# --- whole or lapsed -----------------------------------------------------------------------------
+
+def _held(tmp_path: Path, cut: tuple[str, frozenset[str]] | None, cuts_id: str = "a" * 32) -> Backlog:
+    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=1000.0)
+    b.cuts_id = cuts_id
+    b.add("home", _r(ASK + 1), pending=0)
+    b.cut = cut
+    return b
+
+
+@pytest.mark.parametrize("cut", [
+    ("a" * 32, frozenset({"home"})),   # the stream no longer held the start
+    None,                              # a login service before 0.133.0: no `cut`
+    ("b" * 32, frozenset()),           # another login's record
+])
+def test_a_backlog_not_known_to_be_whole_lets_its_answers_lapse(tmp_path: Path,
+                                                                cut: tuple[str, frozenset[str]] | None) -> None:
+    b = _held(tmp_path, cut)
+    assert b.due(1000.0 + backlog.SETTLE_SEC - 1, ready=True) == []  # held, not dropped, while it may still come
+    [(_ch, keep, dropped)] = b.due(1000.0 + backlog.SETTLE_SEC, ready=True)
+    assert keep == [] and _seqs(dropped) == [ASK + 1]
+    b.finish()
+    assert b.settled.is_set() and not b.whole and not b.take_answered("home", ASK)
+
+
+def test_a_start_of_zero_is_never_whole(tmp_path: Path) -> None:
+    """An ask at the stream's first message starts at 0, which the login service ignores (`startsOf`)."""
+    b = Backlog(tmp_path / "m.json", {"home": [1]}, now=1000.0)
+    b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
+    b.add("home", _r(2, target=1), pending=0)
+    assert b.due(1001.0, ready=True) == []
+    [(_ch, keep, _dropped)] = b.due(1000.0 + backlog.SETTLE_SEC, ready=True)
+    assert keep == []
+
+
+def test_nothing_is_evaluated_before_the_attestation_and_presences_are_read(tmp_path: Path) -> None:
+    b = _held(tmp_path, ("a" * 32, frozenset()))
+    assert b.due(1001.0, ready=False) == []
+    assert [len(k) for _c, k, _d in b.due(1002.0, ready=True)] == [1]
+
+
+def test_a_start_by_time_delivers_more_and_what_lies_before_the_start_is_no_part(tmp_path: Path) -> None:
+    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=1000.0)
+    b.add("home", _r(ASK - 5, target=ASK - 5), pending=1)
+    b.add("home", _r(ASK + 1), pending=0)
+    b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
+    [(_ch, keep, dropped)] = b.due(1001.0, ready=True)
+    assert _seqs(keep) == [ASK + 1] and dropped == []
+
+
+# --- the crash rule ------------------------------------------------------------------------------
+
+def _marks(path: Path, seq: int, at: float, clean: bool) -> None:
+    backlog.save_marks(path, Marks({"home": seq}, at, clean))
+
+
+def test_the_start_is_the_older_of_the_oldest_ask_and_the_handled_position(tmp_path: Path) -> None:
+    path = tmp_path / "m.json"
+    _marks(path, 30, 1000.0 - 60, clean=False)
+    assert Backlog(path, {"home": [ASK, ASK + 9]}, now=1000.0).starts() == {"home": 30}
+    _marks(path, 50, 1000.0 - 60, clean=True)
+    assert Backlog(path, {"home": [ASK]}, now=1000.0).starts() == {"home": ASK - 1}
+    _marks(path, 50, 1000.0 - 60, clean=True)
+    assert Backlog(path, {}, now=1000.0).starts() == {}            # a clean end, no ask: nothing read back
+    _marks(path, 50, 1000.0 - 60, clean=False)
+    assert Backlog(path, {}, now=1000.0).starts() == {"home": 50}  # a fresh crash: what came after it
+    _marks(path, 50, 1000.0 - backlog.CRASH_SEC - 1, clean=False)
+    assert Backlog(path, {}, now=1000.0).starts() == {}            # past the consumer's hour
+
+
+@pytest.mark.parametrize(("ago", "clean", "others"), [
+    (60.0, False, True),                       # a crash within the hour: everything past the mark, as today
+    (backlog.CRASH_SEC + 1, False, False),     # later: answers to open asks alone
+    (60.0, True, False),                       # after a clean bye: answers to open asks alone
+])
+def test_the_crash_rule(tmp_path: Path, ago: float, clean: bool, others: bool) -> None:
+    path = tmp_path / "m.json"
+    _marks(path, 30, 1000.0 - ago, clean)
+    b = Backlog(path, {"home": [ASK]}, now=1000.0)
+    post = Item(ASK + 2, "dembaca", POST, 0)
+    for i, item in enumerate([Item(25, "dembaca", POST, 0), _r(ASK + 1), post]):
+        b.add("home", item, pending=2 - i)
+    b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
+    [(_ch, keep, _dropped)] = b.due(1001.0, ready=True)
+    assert _seqs(keep) == ([ASK + 1, ASK + 2] if others else [ASK + 1])
+
+
+def test_the_marks_follow_the_handled_events_and_a_bye_is_a_clean_end(tmp_path: Path) -> None:
+    path = tmp_path / "m.json"
+    b = Backlog(path, {}, now=1000.0)
+    assert not backlog.load_marks(path).clean   # running: a crash unless it says bye
+    b.handled("home", 77)
+    assert backlog.load_marks(path).seq == {"home": 77}
+    b.bye()
+    assert backlog.load_marks(path).clean
+
+
+# --- the 24 h and the signature --------------------------------------------------------------------
+
+def _event(kind: str, create_at_s: float, replayed: bool) -> Any:
+    return SimpleNamespace(kind=kind, replayed=replayed, post=SimpleNamespace(create_at=int(create_at_s * 1000)))
+
+
+def test_an_answer_read_back_after_the_asks_24_hours_is_expired() -> None:
+    now = time.time()
+    asks.add("bot1", "n1:home:40", "alice", "n1:home:40", at=now - 25 * 3600)
+    given = now - 24 * 3600 + 600  # within its 24 h, read back after them
+    assert server._too_late("bot1", "n1:home:40", _event("reaction", given, replayed=True))
+    assert not server._too_late("bot1", "n1:home:40", _event("reaction", given, replayed=False))
+    assert nats_port._open_ask_seqs("bot1", now) == {}  # an ask over 24 h starts no backlog
+
+
+@pytest.mark.parametrize("cls", ["effect", "host"])
+def test_an_unsigned_answer_read_back_on_a_pinned_host_approves_nothing(monkeypatch: pytest.MonkeyPatch,
+                                                                        cls: str) -> None:
+    monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: trust.State(True, (), problem="pinned"))
+    asks.add("bot1", "n1:home:40", "alice", "n1:home:40", typed={"class": cls})
+    [kept] = backlog.survivors([_r(41)], frozenset({ASK}), 0, False)
+    assert kept.answer
+    assert server._unsigned_approval("bot1", "n1:home:40", "reaction", {"answer": "yes"})
+
+
+# --- a held foreign request: the backlog before a new ask (RT-6.63 step 7) --------------------------
+
+def _held_request() -> foreignhold.Held:
+    return foreignhold.Held(post="p1", root="", channel="home", kind="mention", source="person", who="erin",
+                            anchor="erin", home="home", agent="bot1", at=int(time.time()), ask="n1:home:40",
+                            by="an earlier process")
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_a_held_requests_old_ask_is_asked_anew_only_when_the_backlog_holds_no_answer(
+        monkeypatch: pytest.MonkeyPatch, answered: bool) -> None:
+    cleared: list[str] = []
+    asked: list[str] = []
+
+    async def backlog_answered(ask: str) -> bool:
+        return answered
+
+    async def close_ask(client: Any, held: Any) -> None:
+        pass
+
+    async def ask(g: Any, held: Any, post: Any, setting: Any) -> str:
+        asked.append(held.post)
+        return ""
+
+    monkeypatch.setattr(foreignhold, "clear_ask", lambda key, ask, **kw: cleared.append(ask) or True)
+    monkeypatch.setattr(foreigngate, "close_ask", close_ask)
+    monkeypatch.setattr(foreigngate.foreignsweep, "ask", ask)
+    client = SimpleNamespace(backlog_answered=backlog_answered)
+    g = foreigngate.Gate(inbox=SimpleNamespace(client=client, _bot_user_id="bot1"))
+    await g._ask_again(_held_request(), SimpleNamespace(), SimpleNamespace())
+    assert (cleared, asked) == (([], []) if answered else (["n1:home:40"], ["p1"]))
+
+
+async def test_the_port_waits_for_the_verdict_and_tells_an_answer_once(tmp_path: Path) -> None:
+    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=time.time())
+    b.answered.add(("home", ASK))
+    port = SimpleNamespace(_bus=SimpleNamespace(backlog=b))
+    waiting = asyncio.ensure_future(nats_port.NatsPort.backlog_answered(port, f"n1:home:{ASK}"))  # type: ignore[arg-type]
+    await asyncio.sleep(0.05)
+    assert not waiting.done()  # no verdict yet: it waits
+    b.settled.set()
+    assert await waiting
+    assert not await nats_port.NatsPort.backlog_answered(port, f"n1:home:{ASK}")  # type: ignore[arg-type]
+
+
+# --- the record's `cut` and the hello --------------------------------------------------------------
+
+def _record(agent: str, cut: object = None) -> bytes:
+    body: dict[str, Any] = {"v": 1, "agent": agent, "channels": {"home": ""}, "iat": 1, "exp": 2**40}
+    if cut is not None:
+        body["cut"] = cut
+    return json.dumps(body).encode()
+
+
+def test_the_record_decodes_its_cut_strictly() -> None:
+    good = {"for": "a" * 32, "channels": ["home"]}
+    assert natsbus.decode_channel_record_full(_record("x", good), "x")[0] == {"home": ""}
+    assert natsbus.decode_channel_cut(_record("x", good)) == ("a" * 32, frozenset({"home"}))
+    assert natsbus.decode_channel_cut(_record("x")) is None
+    for bad in ([], {"for": "short", "channels": []}, {"for": "a" * 32}, {"for": "a" * 32, "channels": ["a b"]}):
+        with pytest.raises(natsbus.MessageError):
+            natsbus.decode_channel_record_full(_record("x", bad), "x")
+
+
+def test_the_hello_carries_cuts() -> None:
+    hello = json.loads(natsbus.build_hello("t", "home", (), False, {"@hu.home": 39}, lost=True, cuts="c" * 32))
+    assert hello["cuts"] == "c" * 32 and hello["since"] == {"@hu.home": 39} and hello["lost"] is True
+    assert "cuts" not in json.loads(natsbus.build_hello("t", "home", (), False, {}))
+
+
+async def test_every_login_gets_a_fresh_cuts_id_and_an_earlier_logins_record_matches_no_more(tmp_path: Path) -> None:
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None)
+    bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK]})
+    first = bus._backlog_cuts()
+    bus._stood = True  # the first connection stood; then it was lost and logs in again
+    second = bus._backlog_cuts()
+    assert first != second and all(natsbus.CUTS_ID_RE.fullmatch(c) for c in (first, second))
+    assert bus._backlog_since() == {"@hu.home": (ASK - 1, 0)}  # the start again, in the reconnect's hello
+    b.add("home", _r(ASK + 1), pending=0)
+    b.add("home", _r(ASK + 1), pending=0)  # the reconnect's repeat
+    b.cut = (first, frozenset())
+    assert b.due(time.time(), ready=True) == []  # the first login's record: not this login's
+    b.cut = (second, frozenset())
+    [(_ch, keep, _d)] = b.due(time.time(), ready=True)
+    assert _seqs(keep) == [ASK + 1]
+    assert bus._backlog_task is not None
+    bus._backlog_task.cancel()
+
+
+# --- against a real nats-server ---------------------------------------------------------------------
+
+async def _seq_of(rig: Rig, subject: str, body: bytes) -> int:
+    """Published, and its stream sequence: BUS takes no acks (`no_ack`), so the stream's last one."""
+    await rig.admin.publish(subject, body)
+    await rig.admin.flush()
+    r = await rig.admin.request("$JS.API.STREAM.INFO.BUS", b"", timeout=5)
+    return int(json.loads(r.data)["state"]["last_seq"])
+
+
+async def _ask(rig: Rig) -> int:
+    """An ask's place in BUS, after one message: a start of 0 would be ignored (`startsOf`)."""
+    await _seq_of(rig, "bus.ch.home.someone", b"{}")
+    return await _seq_of(rig, "bus.ch.home.someone", b"{}")
+
+
+async def _react(rig: Rig, kind: str, ref: int, emoji: str = YES) -> int:
+    body = {"v": 1, "name": "dembaca", "kind": kind, "mm": "a" * 26, "emoji": emoji, "ref": ref}
+    return await _seq_of(rig, "bus.hu.home.dembaca", json.dumps(body).encode())
+
+
+async def _away_bus(rig: Rig, tmp_path: Path, ask: int, people: list[PersonEvent]) -> NatsBus:
+    """A new process with an open ask at `ask`: its backlog, its people consumer where the hello asks."""
+    bus = NatsBus(NatsSettings(servers=(rig.url,), home="home"), rig.logins["alice"], "alice", lambda e: None,
+                  heartbeat_sec=0.2, on_person=people.append)
+    bus.backlog = Backlog(tmp_path / "marks.json", {"home": [ask]})
+    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    await _login_service(rig.admin, bus.name, ["home"], {})
+    await _make_people(rig, bus.name, "home", Start(ask - 1, PAUSE_SEC))
+    await bus.start()
+    rig.buses.append(bus)
+    return bus
+
+
+async def _publish_record(rig: Rig, bus: NatsBus, cut_for: str) -> None:
+    cut = {"for": cut_for, "channels": []}
+    await rig.admin.publish(f"presence.directory.{bus.name}.v1", _record(bus.name, cut))
+    await rig.admin.flush()
+
+
+async def test_the_first_hello_carries_the_backlogs_start_lost_and_cuts(
+        rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hellos = _spy_hellos(monkeypatch)
+    ask = await _ask(rig)
+    bus = await _away_bus(rig, tmp_path, ask, [])
+    first = hellos[0]
+    assert first["since"]["@hu.home"] == ask - 1 and first["lost"] is True
+    assert natsbus.CUTS_ID_RE.fullmatch(first["cuts"]) and bus.backlog and first["cuts"] == bus.backlog.cuts_id
+
+
+async def test_a_yes_then_withdrawn_approves_nothing(rig: Rig, tmp_path: Path) -> None:
+    people: list[PersonEvent] = []
+    ask = await _ask(rig)
+    await _react(rig, "reaction", ask)
+    last = await _react(rig, "unreaction", ask)
+    bus = await _away_bus(rig, tmp_path, ask, people)
+    assert bus.backlog is not None
+    await _publish_record(rig, bus, bus.backlog.cuts_id)
+    await until(lambda: bus.backlog is not None and bus.backlog.settled.is_set(), timeout=PAUSE_SEC + 10,
+                what="the verdict")
+    assert bus.backlog.whole and people == [] and bus._last_seq.get("hu.home") == last
+
+
+async def test_a_backlog_that_comes_before_the_channel_record_is_held_not_dropped(rig: Rig, tmp_path: Path) -> None:
+    people: list[PersonEvent] = []
+    ask = await _ask(rig)
+    yes = await _react(rig, "reaction", ask)
+    bus = await _away_bus(rig, tmp_path, ask, people)
+    assert bus.backlog is not None
+    await asyncio.sleep(PAUSE_SEC + 1.5)  # delivered by now, and held: no record yet
+    assert people == [] and not bus.backlog.settled.is_set()
+    await _publish_record(rig, bus, bus.backlog.cuts_id)
+    await until(lambda: len(people) == 1, timeout=5, what="the held answer")
+    assert people[0].stream_seq == yes and people[0].replayed and bus.backlog.whole
+    assert bus.backlog.take_answered("home", ask)
+

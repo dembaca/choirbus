@@ -331,12 +331,20 @@ class Gate:
         process's own: not at a start, not at a reconnect) closed and asked anew by this one, once, by the one path
         that takes it off the entry (`foreignhold.clear_ask`)."""
         now = time.time()
+        if held.reaskable(now) and await self._answered_meanwhile(held):
+            return ""  # RT-6.65: its answer came while no process ran, and goes the answer's way
         if held.reaskable(now) and await _off_loop(foreignhold.clear_ask, held.key, held.ask, wants_ask=True):
             await close_ask(self.client, held)
             held = replace(held, ask="", wants_ask=True)
         if held.wants_ask and held.askable(now):
             return await foreignsweep.ask(self, held, post, setting)
         return ""
+
+    async def _answered_meanwhile(self, held: Held) -> bool:
+        """Whether the people's backlog, read back whole before the old ask is closed, holds an answer to it
+        (RT-6.65): then no new ask. Not whole, or no such port: asked anew as before."""
+        answered = getattr(self.client, "backlog_answered", None)
+        return callable(answered) and bool(await answered(held.ask))
 
     async def release(self, held: Held, tries: int = RELEASE_TRIES, *, last: bool = False) -> bool:
         """"Once" (or "Yes, and here") releases exactly the held post, read again unchanged, marked request_ok;
