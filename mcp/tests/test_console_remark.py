@@ -325,11 +325,12 @@ async def test_a_held_remark_of_a_sender_not_trusted_then_is_dropped(
     assert "the sender is not trusted" in caplog.text and "secret" not in caplog.text
 
 
-@pytest.mark.parametrize(("bound", "value", "told"), [("REMARK_HOLD", 2, ["two", "three"]),
-                                                      ("REMARK_HOLD_SEC", 0.0, [])])
+@pytest.mark.parametrize("case", [("REMARK_HOLD", 2, ["two", "three"]), ("REMARK_HOLD_SEC", 0.0, [])],
+                         ids=["too many", "too old"])
 async def test_held_remarks_are_bounded_and_dropped_without_their_text(
         world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
-        bound: str, value: float, told: list[str]) -> None:
+        case: tuple[str, float, list[str]]) -> None:
+    bound, value, told = case
     monkeypatch.setattr(nats_port, bound, value)
     att = world.fake.attestations.pop(ME)
     for text in ("one", "two", "three"):
@@ -337,7 +338,7 @@ async def test_held_remarks_are_bounded_and_dropped_without_their_text(
     world.fake.attestations[ME] = att
     await world.port.check_people()
     assert [i["post"]["message"] for _e, i in await world.items(timeout=0.5)] == told
-    assert "dropped a console remark" in caplog.text 
+    assert "dropped a console remark" in caplog.text
     assert not any(t in r.getMessage() for r in caplog.records for t in ("two", "three"))
 
 

@@ -98,15 +98,18 @@ def save_marks(path: Path, marks: Marks) -> None:
 def starts(open_asks: Mapping[str, Iterable[int]], marks: Marks, now: float) -> dict[str, int]:
     """Channel -> the people position the first hello sends (`@hu.<channel>`): one before the oldest open
     ask, or the last handled position, the older; after a fresh crash the handled position alone too."""
-    out: dict[str, int] = {}
-    for ch, seqs in open_asks.items():
-        firsts = [s - 1 for s in seqs]
-        if firsts:
-            out[ch] = min([*firsts, marks.seq.get(ch, firsts[0])])
+    out = {ch: s for ch, seqs in open_asks.items() if (s := _first_start(seqs, marks.seq.get(ch))) is not None}
     if marks.fresh_crash(now):
-        for ch, seq in marks.seq.items():
-            out.setdefault(ch, seq)
+        out.update({ch: seq for ch, seq in marks.seq.items() if ch not in out})
     return out
+
+
+def _first_start(seqs: Iterable[int], handled: int | None) -> int | None:
+    """One before the oldest open ask, or the handled position, the older; None without an open ask."""
+    firsts = [s - 1 for s in seqs]
+    if not firsts:
+        return None
+    return min([*firsts, firsts[0] if handled is None else handled])
 
 
 # --- the evaluation ---------------------------------------------------------------------------------
@@ -146,11 +149,16 @@ def survivors(items: Iterable[Item], asks: frozenset[int], processed: int, fresh
     for i in items:
         if i.target in asks and i.kind != OTHER:
             groups.setdefault((i.anchor, i.target), []).append(i)
-        elif i.live or (fresh and i.seq > processed):
+        elif _goes_on(i, processed, fresh):
             out.append(i)
     for group in groups.values():
         out.extend(_settled(group, processed))
     return sorted(out, key=lambda i: i.seq)
+
+
+def _goes_on(i: Item, processed: int, fresh: bool) -> bool:
+    """An event on no open ask goes on when it is `live`, or after a fresh crash when it came past `processed`."""
+    return i.live or (fresh and i.seq > processed)
 
 
 def lapsed(items: Iterable[Item], processed: int, fresh: bool) -> list[Item]:

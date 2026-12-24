@@ -3232,7 +3232,9 @@ class NatsBus:
         """Hands on what the evaluation keeps of each channel now due, and moves the cursor past the rest
         (RT-6.65 step 3): only once the record, the attestation and the presences are read."""
         b = self.backlog
-        if b is None or b.settled.is_set() or self._backlog_busy:
+        if b is None or b.settled.is_set():
+            return
+        if self._backlog_busy:
             return  # a running tick hands on what a delivery adds meanwhile (`_backlog_hand`)
         self._backlog_busy = True
         try:
