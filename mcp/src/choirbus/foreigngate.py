@@ -27,9 +27,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignrecord, foreignrequests as fr, foreignsweep, gate, trust
+from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignrecord, foreignrequests as fr, foreignsweep, foreignterm, gate, trust
 from .foreignhold import Held
-from .foreignask import owner, public
+from .foreignask import PERSON, owner, public
 from .foreignmark import anchor
 from .foreignpost import UNREAD, close_ask, lost, off_loop as _off_loop, original
 from .foreignrecord import AS_TODAY, Setting
@@ -42,7 +42,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 current = foreignrecord.current  # the setting in force; the tests set their own
 
-PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 PASS, DECIDED, LATER = "", "decided", "later"  # what `arrive` says
 SKIP = "skip"  # a bridge's copy of a NATS post kept or held: never delivered (no second delivery, no text)
 RETRY_SEC = 30.0  # a post whose follow (or the carrier) is not settled is judged again this often
@@ -287,8 +286,10 @@ class Gate:
         a slot (anew at a new process's start), else held quietly: after a "No" no new ask."""
         event = _event(kind=held.kind, post=post)
         mine = await self.inbox._in_own_thread(post, held.kind, copies_unsure=True)
+        unread = foreignask.owner_unread(self.client)  # before the verdict: what comes meanwhile is no gap
         v = await verdict(_Arrival(self, event, mine is not False, _lane_type(held.post)))
-        if _undecided(v):
+        too_early = unread and not _frees(v)
+        if _undecided(v) or too_early:  # not judged: a first sweep is not done with it
             self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post, start=start))
             return LATER
         if not _frees(v):
@@ -548,9 +549,7 @@ def _system_here(event: Any, me: str) -> bool:
 async def _stranger(client: Any, post: Any) -> bool:
     """By someone of another circle, the gate on; in doubt (a record is in force) yes."""
     try:
-        if not await gate.active(client):
-            return False
-        return (await gate.author_classes(client, [post]))[0] in (gate.OTHER, gate.FOREIGN)
+        return await foreignask.gate_on(client) and (await foreignask.strangers(client, [post]))[0]
     except Exception as exc:  # noqa: BLE001 — a record is in force: in doubt hidden
         log.info("foreign requests: a system reply's author not read: %s", type(exc).__name__)
         return True
@@ -691,9 +690,9 @@ async def _in_scope(a: _Arrival) -> bool:
     by someone of another circle."""
     if a.event.kind not in ADDRESSED and not a.mine:
         return False
-    if not trust.pinned() or not await gate.active(a.client):
+    if not trust.pinned() or not await foreignask.gate_on(a.client):
         return False
-    return (await gate.author_classes(a.client, [a.event.post]))[0] in (gate.OTHER, gate.FOREIGN)
+    return (await foreignask.strangers(a.client, [a.event.post]))[0]
 
 
 async def _as_kept(a: _Arrival, kept: Held) -> str:
@@ -767,18 +766,18 @@ def judging(client: Any, me: str, setting: Setting) -> Judging:
                    foreignhold.nos_lost())
 
 
-_OWNER_UNREAD: dict[str, float] = {}  # agent -> since when its own attestation is not read, this process
+_OWNER_UNREAD: dict[str, foreignterm.Term] = {}  # agent -> how long its own owner is not read, this process
 
 
-def _owner_waits(client: Any, me: str, setting: Setting, now: float | None = None) -> bool:
+def _owner_waits(client: Any, me: str, setting: Setting) -> bool:
     """This agent's own owner is not read while a record is known: its posts wait (no ask) and are judged again
-    once the attestation is back, for at most foreignrecord.WAIT_SEC, under "Nobody" without end (RT-6.63 step 4)."""
-    at = time.time() if now is None else now
+    once the attestation and the owner's key list are read, for at most foreignrecord.WAIT_SEC, under "Nobody"
+    without end (RT-6.63 step 4)."""
     if not foreignask.owner_unread(client) or (setting.level == foreignrecord.AS_TODAY and not setting.wait):
         _OWNER_UNREAD.pop(me, None)
         return False
-    since = _OWNER_UNREAD.setdefault(me, at)
-    return setting.level == foreignrecord.NOBODY or at - since < foreignrecord.WAIT_SEC
+    waited = _OWNER_UNREAD.setdefault(me, foreignterm.Term()).waited()
+    return setting.level == foreignrecord.NOBODY or waited < foreignrecord.WAIT_SEC
 
 
 async def verdicts(j: Judging, items: list[Item]) -> dict[str, str]:
