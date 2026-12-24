@@ -13,9 +13,9 @@ answer then. Two places carry the rest. One hand-over: every delivery takes its 
 (`foreignhold.take`, `foreignhold.settle`); taken already, or changed, nothing happens. One way to judge again
 (`Gate.rejudge`): a new process's first connect, the RETRY_SEC timer (at most one per post) and an ask's freed
 slot judge a kept post, then hand it over, ask, or hold it quietly; only a sure verdict frees a held post, never
-one in doubt. The home's consumer starts at the oldest entry that may still come through (`rewind`) so the post can
-be read again, handed to the agent no second time (RT-6.63 step 7). The store's calls run in a thread
-(`_off_loop`): its lock may wait.
+one in doubt. The home's consumer starts at the oldest entry that may still come through
+(`foreignrewind.rewind`) so the post can be read again, handed to the agent no second time (RT-6.63 step 7). The
+store's calls run in a thread (`_off_loop`): its lock may wait.
 """
 
 from __future__ import annotations
@@ -27,11 +27,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, approvallevel, asks, foreignhold, foreignrequests as fr, gate, stats, trust
+from . import a2a, asks, foreignhold, foreignrequests as fr, gate, stats, trust
 from .foreignhold import Held
-from .foreignmark import ANSWERS, Mark, anchor, mark_line
+from .foreignask import ASKED_TEXT, WRITE_AGAIN_TEXT, ask_texts, owner, public, requester as _requester
+from .foreignmark import Mark, anchor
 from .foreignrecord import AS_TODAY, Setting, current
-from .ids import NATS_POST, dm_seq
+from .ids import dm_seq
 from .natsbus import is_nats_user
 
 if TYPE_CHECKING:
@@ -44,7 +45,7 @@ PASS, DECIDED, LATER = "", "decided", "later"  # what `arrive` says
 SKIP = "skip"  # a bridge's copy of a NATS post kept or held: never delivered (no second delivery, no text)
 RETRY_SEC = 30.0  # a post whose follow (or the carrier) is not settled is judged again this often
 RELEASE_TRIES = 10  # a released post not read is tried again this often in a process, then at the next start
-SWEEP_TRIES = 3     # ... and at a new process's start, while its consumer replays it (`rewind`), every
+SWEEP_TRIES = 3     # ... and at a new process's start, while its consumer replays it (foreignrewind), every
 SWEEP_WAIT_SEC = 5.0  # this many seconds
 ASKED, WAITS, FAILED = "asked", "waits", "failed"  # what `_ask` did
 ADDRESSED = ("mention", "dm")
@@ -93,31 +94,6 @@ def author_of(client: Any, post: Any) -> _Author | None:
         owner_of = getattr(client, "owner_of", None)
         return _Author(fr.AGENT, uid, str(owner_of(uid) or "") if callable(owner_of) else "")
     return None
-
-
-def owner(client: Any) -> tuple[str, str]:
-    """(anchor, username) of the ask's recipient, the only person whose answer counts (ADR-045 point 4): on a host
-    that pins, the pinned owner where this agent's attestation names them; on a host without pins, the owner the
-    attestation names. ("", "") where it cannot be read: then no ask goes out and nobody answers."""
-    state = trust.load()
-    att = _attestation(client)
-    attested, name = anchor(getattr(att, "owner_anchor", "")), str(getattr(att, "owner_name", ""))
-    if not state.pinned:
-        return (attested, name) if attested and name else ("", "")
-    pinned = anchor(approvallevel._owner(state))
-    return (pinned, name) if pinned and attested == pinned else ("", "")
-
-
-def _attestation(client: Any) -> Any:
-    """This agent's own attestation by the login service, None without one."""
-    own = getattr(client, "own_attestation", None)
-    return own() if callable(own) else None
-
-
-def public(client: Any) -> bool:
-    """Whether this agent's home is public by its own attestation's `home_public`; missing or broken: public, so
-    "Home members" reads as "People I approve" (RT-6.63 step 4)."""
-    return getattr(_attestation(client), "home_public", True) is not False
 
 
 @dataclass
@@ -721,24 +697,6 @@ def _blank(event: Any, held: Held) -> None:
 
 # --- the ask -------------------------------------------------------------------------------------------------
 
-def ask_texts(held: Held, setting: Setting) -> tuple[str, str]:
-    """The ask's need and context from the fixed template: who asks and the held post, never its text (ADR-045
-    point 4, also as a link's label); the context's last line the mark (foreignmark.mark_line)."""
-    who = f"the agent {held.who} of {held.anchor or 'an unknown owner'}" if held.source == fr.AGENT else held.who
-    need = f"May I answer a request from {who}?"
-    iat = setting.iat if setting.record else 0
-    mark = mark_line(Mark(held.source, _requester(held), held.home, held.post, iat, setting.record))
-    # the post's id as code: the bridge links a bare id with the start of its text (postlinks), never one in code
-    context = (f"Held back: post `{held.post}` in {held.home}. Its text reaches nobody before your answer.\n"
-               f"{ANSWERS[0]}: this post and later ones of theirs here. {ANSWERS[1]}: this post only. "
-               f"{ANSWERS[2]}: none, for 30 days.\n{mark}")
-    return need, context
-
-
-def _requester(held: Held) -> str:
-    return held.who if held.source == fr.AGENT else held.anchor
-
-
 async def _ask(client: ChatPort, held: Held, setting: Setting) -> str:
     """The server's ask, to the attested owner only (ADR-045 point 4), and once one system reply to the requester.
     One per person, home and agent, at most three open: the slot is taken under the store's lock before the ask
@@ -761,8 +719,6 @@ async def _ask(client: ChatPort, held: Held, setting: Setting) -> str:
     return ASKED
 
 
-ASKED_TEXT = "This agent asked its person about this request."
-WRITE_AGAIN_TEXT = "This agent could not read your request again after a restart: please write it again."
 
 
 async def system_reply(client: ChatPort, held: Held, text: str) -> None:
@@ -889,7 +845,7 @@ async def original(client: ChatPort, held: Held) -> Any:
 # --- a new process ---------------------------------------------------------------------------------------------
 
 async def _read_again(g: Gate, held: Held, tries: int) -> Any:
-    """The held post, while a new process's rewound consumer replays it (`rewind`): tried `tries` times; the last
+    """The held post, while a new process's rewound consumer replays it (`foreignrewind.rewind`): tried `tries` times; the last
     try's answer otherwise (None: not there, UNREAD: the read failed)."""
     post = None
     for n in range(tries):
@@ -898,28 +854,3 @@ async def _read_again(g: Gate, held: Held, tries: int) -> Any:
         if n + 1 < tries:
             await asyncio.sleep(SWEEP_WAIT_SEC)
     return post
-
-
-def rewind(since: dict[str, tuple[int, int]], agent: str, home: str) -> tuple[dict[str, tuple[int, int]],
-                                                                                dict[str, int]]:
-    """RT-6.63 step 7: the home's consumer of a new process starts at the oldest held post of `agent` that is still
-    able to come through (`Held.releasable`), when the read mark (`since`) lies past it; returns the cursors and, per channel rewound, the sequence up to which the replay is handed to nobody (the
-    read mark's, 0 without one: what came before the process). People's messages are never read again."""
-    seqs = [(seq, h.post_at) for h in foreignhold.held_for(agent).values() if (seq := _open_in(h, home))]
-    if not seqs:
-        return since, {}
-    seq, at = min(seqs)
-    mark = since.get(home)
-    upto = mark[0] if mark is not None else 0
-    if seq <= 1 or 0 < upto < seq:
-        return since, {}  # the consumer reads it anyway
-    return {**since, home: (seq - 1, max(1, at))}, {home: upto}
-
-
-def _open_in(h: Held, home: str) -> int:
-    """The sequence of `h`'s post in the home's channel while it may still come through (`Held.releasable`),
-    0 otherwise."""
-    m = NATS_POST.fullmatch(h.post)
-    if m is None or m["channel"] != home:
-        return 0
-    return int(m["seq"]) if h.releasable(time.time()) else 0

@@ -17,7 +17,7 @@ from test_foreigngate_release import MM_POST, FullInbox, Port, _gate, _held, _pe
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import a2a, asks, foreigngate, foreignhold, foreignrecord, foreignview
+from choirbus import a2a, asks, foreigngate, foreignhold, foreignrecord, foreignrewind, foreignview
 from choirbus.foreignhold import Held
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
@@ -264,7 +264,7 @@ def test_drop_and_update_reach_an_entry_kept_for_this_session_only(monkeypatch: 
 def test_the_consumer_is_not_rewound_for_an_entry_that_can_no_longer_come_through() -> None:
     foreignhold.hold(_entry(4, at=int(time.time()) - 29 * 86400, post_at=4))
     since = {HOME: (90000, 1)}
-    assert foreigngate.rewind(since, AGENT, HOME) == (since, {})
+    assert foreignrewind.rewind(since, AGENT, HOME) == (since, {})
 
 
 def test_write_again_only_where_it_was_asked_about() -> None:

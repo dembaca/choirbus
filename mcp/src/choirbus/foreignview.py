@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import a2a, foreigngate, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, trust, unread
+from . import a2a, foreignask, foreigngate, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, trust, unread
 from .foreignrecord import AS_TODAY
 from .model import Post
 
@@ -104,7 +104,7 @@ def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
 def _circle(client: Any) -> str:
     """This host's owner's anchor, "" where it cannot be read."""
     try:
-        return foreigngate.owner(client)[0]
+        return foreignask.owner(client)[0]
     except Exception:  # noqa: BLE001 — nobody is certainly of the circle then
         return ""
 

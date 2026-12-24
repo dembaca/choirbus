@@ -932,7 +932,7 @@ class NatsPort:
         self._replaying: dict[str, asyncio.Task[None]] = {}
         self._replay_seen: OrderedDict[tuple[str, ...], None] = OrderedDict()
         self._born_ms = int(time.time() * 1000)
-        # RT-6.63 step 7: after a restart the home's consumer starts at the oldest held post (foreigngate.rewind);
+        # RT-6.63 step 7: after a restart the home's consumer starts at the oldest held post (foreignrewind.rewind);
         # what it replays up to the read mark's sequence (0: what came before this process) is kept in the memory
         # for the gate's release and handed to nobody: channel -> that sequence.
         self._rewound: dict[str, int] = {}
@@ -1139,10 +1139,10 @@ class NatsPort:
                 since = (_since_from_read_mark(key, {self._s.home, *self._asked_extra()} - {""})
                          if key else {})
                 if key and not self._rewind_done:  # RT-6.63 step 7: the held posts read again, handed to nobody
-                    from . import foreigngate  # late: it reads the gate and the crown's view
+                    from . import foreignrewind  # late: it reads the store
 
                     self._rewind_done = True
-                    since, self._rewound = foreigngate.rewind(since, key, self._s.home)
+                    since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
                 bus = NatsBus(self._s, login, owner, self._on_event, on_fatal=self._on_fatal,
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)

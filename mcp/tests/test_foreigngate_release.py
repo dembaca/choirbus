@@ -15,7 +15,7 @@ from test_foreigngate import (AGENT, HOME, OWNER_ID, STRANGER, TEXT, Client, Inb
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import asks, foreigngate, foreignhold, foreignmark, gate, nats_port, server
+from choirbus import asks, foreigngate, foreignhold, foreignmark, foreignrewind, gate, nats_port, server
 from choirbus.foreignhold import Held
 from choirbus.model import Post, Thread
 from choirbus.websocket_inbox import ClassifiedEvent
@@ -337,17 +337,17 @@ def test_a_held_post_that_cannot_be_read_again_asks_the_requester_to_write_anew(
 
 def test_the_home_s_consumer_starts_at_the_oldest_open_entry_and_hands_over_nothing_twice() -> None:
     since = {HOME: (40, 1_000), "other": (9, 1)}
-    assert foreigngate.rewind(since, AGENT, HOME) == (since, {})            # nothing held: as always
+    assert foreignrewind.rewind(since, AGENT, HOME) == (since, {})            # nothing held: as always
     for n, answer in ((12, ""), (7, "no"), (20, "once")):
         foreignhold.hold(Held(post=f"n1:{HOME}:{n}", root="", channel="c", kind="mention", source="person",
                               who="x", anchor="x", home=HOME, agent=AGENT, at=int(time.time()), post_at=500 + n,
                               answer=answer))
     foreignhold.hold(Held(post="n1:@dm:3", root="", channel="", kind="dm", source="agent", who="a", anchor="",
                           home=HOME, agent=AGENT, at=int(time.time())))   # a DM: its lane is never rewound
-    got, upto = foreigngate.rewind(since, AGENT, HOME)
+    got, upto = foreignrewind.rewind(since, AGENT, HOME)
     assert got == {HOME: (11, 512), "other": (9, 1)} and upto == {HOME: 40}
-    assert foreigngate.rewind({}, AGENT, HOME)[1] == {HOME: 0}             # no read mark: before the process
-    assert foreigngate.rewind({HOME: (5, 1)}, AGENT, HOME) == ({HOME: (5, 1)}, {})  # the mark is before it
+    assert foreignrewind.rewind({}, AGENT, HOME)[1] == {HOME: 0}             # no read mark: before the process
+    assert foreignrewind.rewind({HOME: (5, 1)}, AGENT, HOME) == ({HOME: (5, 1)}, {})  # the mark is before it
     port = SimpleNamespace(_rewound={HOME: 40}, _born_ms=10_000)
     seen = nats_port.NatsPort._replayed_for_gate
     assert seen(port, HOME, 12, 0) and seen(port, HOME, 40, 0)              # kept in memory, handed to nobody

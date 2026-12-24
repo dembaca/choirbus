@@ -135,7 +135,9 @@ class Held:
 
     def takeable(self, digest_now: str) -> bool:
         """Released, not handed over, readable and unchanged (`digest_now` its digest as read now)."""
-        if self.gone or not (self.pending and self.released):
+        if self.gone or not self.pending:
+            return False
+        if not self.released:
             return False
         return not self.digest or self.digest == digest_now
 
