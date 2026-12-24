@@ -135,7 +135,7 @@ CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")  # Go checkToken
 AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")  # Go consumers.agentRE
 # plan B's highest piece (1 to 15): a bridge signal's `pieces` and an older login service's plan B
 # record name pieces up to it (ADR-032). 14 is the signed answer to a permission prompt
-# (nats_port.SIGNED_PROMPT_PIECE, #1380), which no bridge names yet.
+# (nats_port.SIGNED_PROMPT_PIECE, #1380), which a bridge names since 0.132.0.
 MAX_PIECE = 15
 # #274: an agent's name is its hash alone (no prefix by default), 25 characters: never 26,
 # the length of a Mattermost id, so a NATS name and a Mattermost id never read alike

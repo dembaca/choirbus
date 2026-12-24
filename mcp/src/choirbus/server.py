@@ -665,7 +665,7 @@ SANDBOX = corral_sandbox()
 # events are pushed into the session instead of waited for.
 PUSH = channel.enabled()
 # Its tool permission prompts go by DM to the responsible human as well, who
-# may answer there instead of in the terminal (RT-6.13).
+# may answer there or in the console instead of in the terminal (RT-6.13).
 RELAY = PUSH and permission.relayed()
 
 def _instructions() -> str:
@@ -717,8 +717,8 @@ def _instructions() -> str:
            "the others as one digest every CB_LISTEN_DIGEST_SEC: answer in the thread with "
            "reply_in_thread; no listener, no polling. After channel_ok, end the turn after ask_human: "
            "its answer is a tag, no polling (RT-6.11). "
-           + ("Your tool permission prompts also go by DM to your responsible human, who may "
-              "answer there; their verdict goes to Claude Code, not to you. " if RELAY else "")
+           + ("Your human also gets your tool permission prompts, by DM and in the console; "
+              "the verdict goes to Claude Code, not to you: ask for none. " if RELAY else "")
            if PUSH else
            "Check wait_for_events(timeout_sec=1) at the start of each turn and before each "
            "new activity: without turn hooks (Cursor, OpenCode without its bus plugin) nothing else delivers "
