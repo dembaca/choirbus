@@ -409,7 +409,7 @@ async def test_a_backlog_that_comes_before_the_channel_record_is_held_not_droppe
 
 def _delivery(seq: int, kind: str, emoji: str = YES, anchor: str = "dembaca") -> natsbus._Delivery:
     body = {"v": 1, "name": anchor, "kind": kind, "mm": "a" * 26, "emoji": emoji, "ref": ASK}
-    ack = natsbus.Ack(seq, seq, time.time(), 0)
+    ack = natsbus.Ack(seq, 1, time.time(), 0)  # a consumer's first delivery: number 1
     return natsbus._Delivery("home", "hu.home", anchor, ack, json.dumps(body).encode(), False)
 
 
@@ -552,7 +552,7 @@ async def test_a_new_post_of_a_channel_judged_with_another_follows_its_empty_ver
     b.logged_in(now - backlog.SETTLE_SEC - 1)
     bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
     bus._presence_read = True
-    assert bus._backlog_holds(_delivery(45, "reaction", anchor="bob")._replace(ack=natsbus.Ack(45, 45, now - 99, 0)))
+    assert bus._backlog_holds(_delivery(45, "reaction", anchor="bob")._replace(ack=natsbus.Ack(45, 1, now - 99, 0)))
     b.cut = (b.cuts_id, frozenset())
     await bus._backlog_tick()
     assert done == [45, 61] and b.settled.is_set()
@@ -619,3 +619,29 @@ def test_a_quick_restart_hands_on_nothing_the_previous_process_handled(tmp_path:
     assert _seqs(keep) == [ASK + 5] and _seqs(dropped) == [ASK + 3, ASK + 4]
     b.finish()
     assert not b.take_answered("home", ASK, ANY)
+
+
+# --- the fourth review of #1553 -----------------------------------------------------------------------
+
+@pytest.mark.parametrize(("firsts", "whole"), [
+    ([1], True),      # the consumer's beginning came here
+    ([3], False),     # 1 and 2 went to the old connection the server still counted alive
+    ([1, 2], False),  # after a second login the consumer made anew began elsewhere
+])
+def test_a_backlog_is_whole_only_where_each_logins_consumer_begins_at_number_1(tmp_path: Path, firsts: list[int],
+                                                                              whole: bool) -> None:
+    """The first hello sends no `lost`, so the new consumer is not paused: what it delivers before the new process
+    subscribes may go to the dead socket of the old one. A first delivery past number 1 makes the backlog not
+    whole: its answers lapse, and the agent asks anew (RT-6.65 step 1)."""
+    now = time.time()
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None)
+    bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=now)
+    b.next_cuts(now)
+    for n, cseq in enumerate(firsts):
+        b.logged_in(now)
+        d = _delivery(ASK + 1 + n, "reaction")
+        assert bus._backlog_holds(d._replace(ack=natsbus.Ack(ASK + 1 + n, cseq, now - 99, 0)))
+    b.cut = (b.cuts_id, frozenset())
+    assert len(b.due(now + backlog.SETTLE_SEC, ready=True)) == 1
+    b.finish()
+    assert b.whole == whole and b.take_answered("home", ASK, ANY) == whole

@@ -3206,6 +3206,7 @@ class NatsBus:
         b = self.backlog
         if b is None or not b.holds(d.channel):
             return False
+        b.delivered(d.channel, d.ack.consumer_seq)  # a consumer begun past number 1 is no whole backlog
         item = _backlog_item(d)
         if item is None:
             return False  # does not decode: dropped the way it always was

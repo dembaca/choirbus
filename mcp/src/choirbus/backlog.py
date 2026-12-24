@@ -9,10 +9,11 @@ What the consumers deliver until a delivery says nothing more is pending is held
 of it, beyond the 200 events a closed inbox keeps; only once the record for this very id, the attestation and
 the presences are read is it evaluated (`Backlog.due`):
 
-- whole (the record names this login's id and not the channel, the start was no 0, the consumer caught up):
+- whole (the record names this login's id and not the channel, the start was no 0, the consumer's first
+  delivery after each login was its number 1, the consumer caught up):
   per person and ask only the latest state counts, a withdrawn yes is no answer (`survivors`);
-- not whole (a cut, no `cut` at all from an older login service, another login's id, a start of 0, nothing
-  that caught up within SETTLE_SEC): every answer of it lapses, and the agent asks anew.
+- not whole (a cut, no `cut` at all from an older login service, another login's id, a start of 0, a first
+  delivery past number 1, nothing that caught up within SETTLE_SEC): every answer of it lapses, and the agent asks anew.
 
 The crash rule: after a crash (no clean `bye`) whose last sign of life is under CRASH_SEC old, what came past
 the last handled position counts as it would have today, every post and reaction; after a clean `bye`, or
@@ -233,6 +234,8 @@ class _Channel:
     seen: set[int] = field(default_factory=set)
     handled: int = 0      # the previous process's handled position: SKEW_SEC applies only past it
     whole: bool = False   # a delivery said nothing more was pending
+    first: bool = True    # the next delivery is the first of this login's consumer (`delivered`)
+    missed: bool = False  # a consumer's first delivery was not its number 1: its beginning went elsewhere
     judged: bool = False  # its verdict is out: what comes now goes on after the verdict's events (`more`)
     done: bool = False    # handed on: its deliveries go the usual way
 
@@ -276,6 +279,18 @@ class Backlog:
         """A login succeeded: SETTLE_SEC runs from now; the first one's begin divides the backlog from live."""
         self.login_at = now
         self.live_from = self.live_from or self._attempt or now
+        for c in self._chans.values():
+            c.first = True  # its hello asked for the start again: the consumer is made anew
+
+    def delivered(self, ch: str, consumer_seq: int) -> None:
+        """A delivery of the people consumer of `ch`, by its consumer sequence: the first one after a login must
+        be number 1, else what the consumer delivered before went to a connection that is gone (a dead socket the
+        server still counted alive) and the backlog is not whole (`_whole`)."""
+        c = self._chans.get(ch)
+        if c is None or not c.first:
+            return
+        c.first = False
+        c.missed = c.missed or consumer_seq != 1
 
     def _open(self) -> list[str]:
         return [ch for ch, c in self._chans.items() if not c.done]
@@ -330,10 +345,10 @@ class Backlog:
         return out
 
     def _whole(self, ch: str) -> bool:
-        """Caught up from a start the login service took (a 0 it ignores), and the record of this very
-        login says the stream still held it."""
+        """Caught up from a start the login service took (a 0 it ignores), every consumer's first delivery its
+        number 1, and the record of this very login says the stream still held it."""
         c = self._chans[ch]
-        return c.whole and c.start > 0 and self._not_cut(ch)
+        return c.whole and not c.missed and c.start > 0 and self._not_cut(ch)
 
     def _not_cut(self, ch: str) -> bool:
         if self.cut is None or not self.cuts_id:
