@@ -243,6 +243,13 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     ["link, format characters in the label", "[a᠋\u{1d173}b\u{e0100}￹](https://a.example/)",
       "[]᠋\u{1d173}\u{e0100}￹"],
     ["link, white space around label and target", "[ ok ](  https://a.example/x  )", "[] "],
+    ["italics", "an *italic `a*` word* and (*more*).", "*`"],
+    ["strikethrough", "~~old [x](https://a.example/~~y) text~~ now", "~[]"],
+    ["not emphasis", "*.py, src/*/x/*, count(*), \"*\" and \"*\", a * b, ~~ x ~~, __init__", ""],
+    ["quote", "> a\n>\n>> b **c**\nd", ">* \n"],
+    ["empty quote", ">\n> ", " \n"],
+    ["comparison", ">= 3 and\n>>= x", ""],
+    ["cut fence in a quote", "> ```sh\n> rm -rf", ">` \n"],
     ["html", "<script>alert(1)</script> <img src=x onerror=y>", ""],
   ]
   const shownText = (html: string) => html.replace(/<br\/>/g, "\n").replace(/<[^>]*>/g, "")
@@ -331,6 +338,13 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     ["nested items", nested, 250, 2_000],
     ["table rows", shortRows, 500, 4_000],
     ["pipes", pipes, 4_000, 32_000],
+    ["openers without a close", (n: number) => "*a ~~b **c ".repeat(n), 2_000, 16_000],
+    ["closers without an opener", (n: number) => "a* b~~ c** ".repeat(n), 2_000, 16_000],
+    ["openers, then code and links", (n: number) => "*a " + "`x` [y](z) ".repeat(n) + "~~b", 2_000, 16_000],
+    ["pairs", (n: number) => "*a* ~~b~~ **c** ".repeat(n), 2_000, 16_000],
+    ["links never closed", (n: number) => "**a ~~b *c " + "[".repeat(n) + "](".repeat(n), 4_000, 32_000],
+    ["quote lines", (n: number) => "> > - x\n".repeat(n), 1_000, 8_000],
+    ["a run of >", (n: number) => ">".repeat(n) + " x\n" + "> ".repeat(n), 10_000, 80_000],
   ])("stays linear on long hostile input: %s", (_name, make, small, large) => {
     perChar(make(small)) // warm-up: the first run compiles
     const ratio = perChar(make(large)) / perChar(make(small))
@@ -339,6 +353,59 @@ describe("the ask's Markdown (#519, RT-6.43 step 6)", () => {
     // the CI runner is several times slower than a laptop (the nested case takes about 1.5 s here and
     // timed out at vitest's default 5 s there): the claim is the ratio, so the time only has to be ample
   }, 30_000)
+})
+
+// #1464: what a thread's posts need, shared with the asks.
+describe("italics, strikethrough and block quotes (#1464)", () => {
+  it("renders italics and strikethrough, nested with bold and code", () => {
+    expect(one("an *italic* word")).toBe("an <em>italic</em> word")
+    expect(one("(*a*), *Done.* and „*b*“")).toBe("(<em>a</em>), <em>Done.</em> and „<em>b</em>“")
+    expect(one("~~old~~ new")).toBe("<del>old</del> new")
+    expect(one("**bold *and* ~~gone~~**")).toBe("<strong>bold <em>and</em> <del>gone</del></strong>")
+    expect(one("*all **of** `it*`*")).toBe("<em>all <strong>of</strong> <code>it*</code></em>")
+  })
+
+  it("leaves globs, pointers, arithmetic, underscores and paths as they are", () => {
+    for (const text of [
+      "*.py and *.ts files", "rm src/*/build/*", "*/ and /*", "internal/*_test.go and */testdata/*",
+      "count(*) and SELECT *, x", "a * b * c", "char *a, *b;", "'*' or '*'", "f(*args, **kwargs)",
+      "__init__.py, _x_ and snake_case_name", "~/a and ~/b", "~~ x ~~", "~~~x~~~ y", "arr[0](x)",
+    ]) expect(one(text)).toBe(text.replace(/'/g, "&#x27;"))
+    expect(one("def f(*args, **kwargs) and **more**")).toBe("def f(*args, **kwargs) and <strong>more</strong>")
+  })
+
+  it("never cuts a link's target or a code span with a mark", () => {
+    const href = "https://a.example/x*"
+    for (const [mark, tag] of [["*", "em"], ["**", "strong"], ["~~", "del"]]) {
+      const url = `${href}${mark})`.slice(0, -1)
+      expect(one(`${mark}see [l](${url}) now${mark}`)).toBe(`<${tag}>see ${a(url, "l")}${tgt(url)} now</${tag}>`)
+      expect(one(`${mark}see [l](${url}) now`)).toContain(tgt(url))
+    }
+    expect(one("*a [l](javascript:x*) b*")).toBe("<em>a [l](javascript:x*) b</em>")
+    expect(one("~~a `b~~` c~~")).toBe("<del>a <code>b~~</code> c</del>")
+  })
+
+  it("keeps malicious text inert inside every new mark", () => {
+    const html = md("> <script>alert(1)</script> *<img src=x onerror=y>* ~~[x](javascript:alert(1))~~\n> ![i](https://e.example/t.png)")
+    expect(html).not.toMatch(/<(script|img|a)[\s>]/)
+    expect(html).toContain("<em>&lt;img src=x onerror=y&gt;</em>")
+    expect(html).toContain("<del>[x](javascript:alert(1))</del>")
+  })
+
+  it("renders block quotes with the blocks inside, nested, ended by a line without the marker", () => {
+    expect(md("Said:\n> one\n> - a\n>\n> > deeper\nafter")).toBe('<div class="md"><p>Said:</p><blockquote><p>one</p>' +
+      "<ul><li><p>a</p></li></ul><blockquote><p>deeper</p></blockquote></blockquote><p>after</p></div>")
+    expect(md("- item\n> q")).toBe('<div class="md"><ul><li><p>item</p></li></ul><blockquote><p>q</p></blockquote></div>')
+    expect(md("> a | b\n> --|--\n> 1 | 2")).toContain('<blockquote><div class="md__table"')
+  })
+
+  it("keeps >= and an empty quote as text, and shows quotes nested too deep as text", () => {
+    expect(md(">= 3 agents")).toBe('<div class="md"><p>&gt;= 3 agents</p></div>')
+    expect(md(">")).toBe('<div class="md"><p>&gt;</p></div>')
+    const deep = md("> ".repeat(12) + "x")
+    expect(deep.match(/<blockquote>/g)).toHaveLength(8)
+    expect(deep).toContain("&gt; &gt; &gt; &gt; x")
+  })
 })
 
 describe("the ask's tables (#1463, RT-6.43 step 6)", () => {
