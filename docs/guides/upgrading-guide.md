@@ -24,6 +24,8 @@ From before 0.123.0 the bridge goes before the login service.
 **Order:** the login service before the hosts (#1395). An older login service replays nothing after a lost
 connection, so a follow that ended meanwhile may still count on a 0.132.0 host.
 
+**Update the bridge before the login service** (#1495), the other way round than every upgrade below says. The login service now writes `home_public` into an agent's attestation, and an older bridge reads that record strictly: it drops every one that carries the key, and with it what it knows of the agent's owner and home. The chart updates all services at once; a record the old bridge dropped during the rollout is read by the new one when it starts. A host that reads `home_public` behind an older login service finds none and counts every home as public: the owner gets one question more, and nothing is let through that would not be otherwise ([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
+
 **Set the lobby before the hosts are updated** (#1326). A 0.132.0 host reads no `CB_NATS_HOMES` and assumes no
 lobby name. A session with neither a lobby nor a home (`?home=` in its join URL, `CB_AGENT_HOMES`,
 `CB_AGENT_LOBBY`) stays off the bus with `the session has no home`, for example one that had only
@@ -108,6 +110,20 @@ Office file (`.docx`, `.xlsx`, `.pptx`) to a host that asks
   before, and an older host sees no difference with a new bridge.
 - Give a memory limit on the bridge room for two documents of at most 8 MB on their way at once, about 30 MB each.
   No right, stream or NATS limit changes.
+
+**Permission prompts in the console** (#1380,
+[RT-6.13](../arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). No new right.
+**Order:** the console before the bridge or together with it, then the hosts. With a new bridge and host but an older
+console, the direct message on a host that pins keys sends the person to a page without the buttons "Allow" and "Deny";
+the terminal, and a no in the direct message, still answer. A person can allow a prompt in the console once host,
+bridge and console all run 0.132.0.
+
+- Set the console's address on the bridge (`CB_BRIDGE_CONSOLE_URL`; the chart does it while the console is enabled).
+  Without it the direct message names only the terminal for a yes.
+- An older host or an older bridge changes nothing: a no in the direct message, a yes there on a host that pins no key,
+  and the terminal answer as before.
+- For a host before 0.132.0 the console still shows a prompt as `answered` after an unsigned yes that did not count
+  (#1398). It is still open: answer at the terminal, or with a no in the direct message.
 
 **At its start the bridge may log harmless warnings**, as in
 [0.131.0](#upgrading-to-01310-a-console-of-01180-or-later) (*Harmless at the bridge's start*).

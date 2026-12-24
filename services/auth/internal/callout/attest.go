@@ -44,11 +44,14 @@ type Attestation struct {
 	Owner directory.Trusted `json:"owner"`
 	// HomeOwner is the anchor of the home's owner (ADR-030 part C), omitted when the hello's
 	// home was not granted or its owner cannot be read: the home's word, read by every host.
-	HomeOwner string              `json:"home_owner,omitempty"`
-	Trusted   []directory.Trusted `json:"trusted"`
-	Cut       bool                `json:"cut"`
-	Iat       int64               `json:"iat"`
-	Exp       int64               `json:"exp"`
+	HomeOwner string `json:"home_owner,omitempty"`
+	// HomePublic says whether that home is public (#1495), omitted when the record names no home or
+	// the directory could not say: a host counts a missing value as public.
+	HomePublic *bool               `json:"home_public,omitempty"`
+	Trusted    []directory.Trusted `json:"trusted"`
+	Cut        bool                `json:"cut"`
+	Iat        int64               `json:"iat"`
+	Exp        int64               `json:"exp"`
 }
 
 // encode is the compact JSON of a, with entries dropped from the end of
@@ -163,7 +166,7 @@ func (s *Service) indexTrust(ctx context.Context, ix TrustIndex, a Attestation, 
 
 // attest resolves the host's names and publishes the attestation; it
 // returns the attestation as published (Trusted cut to fit).
-func (s *Service) attest(ctx context.Context, a Attester, t Trust, agent, home, alias, homeOwner string, owner directory.Trusted, names []string, hostCut bool, iat, exp int64) (Attestation, error) {
+func (s *Service) attest(ctx context.Context, a Attester, t Trust, agent, home, alias string, facts directory.HomeFacts, owner directory.Trusted, names []string, hostCut bool, iat, exp int64) (Attestation, error) {
 	var (
 		list []directory.Trusted
 		cut  bool
@@ -178,7 +181,7 @@ func (s *Service) attest(ctx context.Context, a Attester, t Trust, agent, home, 
 	if err != nil {
 		return Attestation{}, err
 	}
-	body, att, err := Attestation{V: 1, Agent: agent, Home: home, Alias: alias, HomeOwner: homeOwner, Owner: owner, Trusted: list, Cut: cut || hostCut, Iat: iat, Exp: exp}.fit()
+	body, att, err := Attestation{V: 1, Agent: agent, Home: home, Alias: alias, HomeOwner: facts.Owner, HomePublic: facts.Public, Owner: owner, Trusted: list, Cut: cut || hostCut, Iat: iat, Exp: exp}.fit()
 	if err != nil {
 		return Attestation{}, err
 	}

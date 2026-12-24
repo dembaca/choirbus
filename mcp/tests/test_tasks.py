@@ -937,8 +937,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # The console's Manage page (0.132.0): instructions and docstrings name its key list "Your Passkeys".
 # #1379 (0.132.0): SKILL.md and a pushed tag: `signature_waived`, an approval that counts without a signature (RT-6.11 step 12).
 # The same (0.132.0): SKILL.md: `signature_waived` says that no signature is needed; a reply in words may say no.
-# #1495 part 2 (0.132.0): SKILL.md and the instructions: `request_ok` and `held_back` (RT-6.63).
-_MODEL_TEXT_SHA256 = "d50f7e21d4712b6d69aad71ca3c56ca95e3516cc859a4b63bd666e66022fa2d2"
+# #1495 part 2 (0.132.0): SKILL.md and the instructions: `request_ok` and `held_back` (RT-6.63); merged with
+# #1380: a permission prompt is answered by DM or in the console; ask for none (RT-6.13).
+_MODEL_TEXT_SHA256 = "5f607158006cf79cc83d74be28fd489a8253246bf06c8a079e088088ea3e2aeb"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
