@@ -15,7 +15,7 @@ function person(who: string, home: string, data: HomesAnswer): Requester | null 
   const owned = data.owned.find((h) => h.name === home && !h.retired)
   const member = (data.member ?? []).find((h) => h.name === home && h.state !== "retired")
   const listed: [string, string | undefined][] = owned
-    ? Object.entries(owned.member_anchors ?? {})
+    ? (owned.members ?? []).map((sub): [string, string | undefined] => [sub, data.member_anchors?.[sub]])
     : member ? [[member.owner, member.owner_anchor]] : []
   const sub = listed.find(([, anchor]) => normalAnchor(anchor) === who)?.[0]
   const name = sub === undefined ? undefined : data.names[sub]
@@ -61,8 +61,7 @@ export async function heldRecord(f: ForeignInfo, me: string, keys: KeysView, now
 /** The names the login service gives for the anchors it names. */
 export function namesByAnchor(data: HomesAnswer | null): Map<string, string> {
   const listed: [string | undefined, string][] = [
-    ...(data?.owned ?? []).flatMap((h) => Object.entries(h.member_anchors ?? {}).map(
-      ([sub, anchor]): [string, string] => [anchor, sub])),
+    ...Object.entries(data?.member_anchors ?? {}).map(([sub, anchor]): [string, string] => [anchor, sub]),
     ...(data?.member ?? []).map((h): [string | undefined, string] => [h.owner_anchor, h.owner]),
   ]
   return new Map(listed.flatMap(([anchor, sub]) => {
