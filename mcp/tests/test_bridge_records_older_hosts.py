@@ -178,8 +178,10 @@ PROVEN = {
         # CodeScene's read of #1521: the gate's calls out and the owner's answer moved to foreignpost and
         # foreignanswer, no reader's behaviour: the tags pass again;
         # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
-        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
-        "38eff688f302de4c80fc4439179cc6d9a3ee483d54259e69e2d672e078c0d5dc",
+        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again;
+        # #1494 (0.133.0): decode_attestation reads the optional `owner_key_list` (absent or unknown: says nothing)
+        # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        "9c017b065fa8a30cf5164ee02cbb6bb85eab7c9b99ea860f87356d8a6e1a1e85",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

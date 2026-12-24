@@ -143,7 +143,9 @@ warns when the newest record is over two days old. The memory is the file
 `owner_keys_<hash>` in the host's login store, one per installation (its login's issuer and
 client, from 0.131.0; before, the one file `owner_keys` served every installation): delete
 this installation's file to start anew after the console's origin changed on purpose
-(`bus_info.trust.problem` names it).
+(`bus_info.trust.problem` names it). Beside it `ever_pinned_<hash>_<hash>` only notes that you have or
+had a key list ([RT-6.55 step 7b](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record));
+it pins nothing and can stay.
 
 **The key list alone pins your host** (from 0.130.0, when the host has no `CB_OWNER_PIN`): once
 it has read your record, a 👍 or a "yes" in Mattermost approves nothing there; answer an ask on

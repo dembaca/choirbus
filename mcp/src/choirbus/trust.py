@@ -122,8 +122,9 @@ def info(now: float | None = None) -> dict[str, Any]:
         out["problem"] = f"{st.problem}: nobody is trusted on this host until the owner's keys are read from the console (RT-6.55)"
     if not st.pinned:
         out["warning"] = UNPINNED_WARNING
-    from . import ownerkeys  # it imports this module
+    from . import everpinned, ownerkeys  # they import this module
 
+    out["ever_pinned"] = everpinned.shown(at)  # #1494: whether a key of the owner was ever pinned here
     if keys := ownerkeys.info(at):
         out["keys"] = keys  # where the owner's keys come from and which count (RT-6.55), never a key's bytes
     return out
