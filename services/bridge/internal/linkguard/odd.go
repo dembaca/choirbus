@@ -51,10 +51,20 @@ func odd(label, url string) bool {
 	if strings.Contains(p.netloc, "@") {
 		return true
 	}
-	label = strings.TrimFunc(emphasis.Replace(Unescape(imageRE.ReplaceAllString(quoteRE.ReplaceAllString(label, "\n"), ""))), aroundHost)
+	label = labelText(Unescape(imageRE.ReplaceAllString(quoteRE.ReplaceAllString(label, "\n"), "")))
 	if isPostID(label) {
 		return url != label
 	}
+	return misnames(label, url, p.path)
+}
+
+// labelText is a label without what it may wear around a host.
+func labelText(label string) string {
+	return strings.TrimFunc(emphasis.Replace(label), aroundHost)
+}
+
+// misnames: the label names another host than url, with the path `path`, goes to.
+func misnames(label, url, path string) bool {
 	name := isName(label)
 	if !name && !isAddress(label) {
 		return false
@@ -64,7 +74,20 @@ func odd(label, url string) bool {
 		return false
 	}
 	// `README.md` is a file name, not a host, where the link ends in it.
-	return !(name && strings.HasSuffix(p.path, label))
+	return !(name && isFile(label) && strings.HasSuffix(path, label))
+}
+
+// fileExtensions are those a file name in a post really has (links.py _FILE_EXTENSIONS),
+// never `com` or `zip`. `md`, `py` and `sh` are top-level domains too: accepted (RT-6.15).
+var fileExtensions = map[string]bool{
+	"conf": true, "css": true, "go": true, "html": true, "js": true, "json": true, "lock": true,
+	"log": true, "md": true, "mjs": true, "mod": true, "png": true, "py": true, "sh": true,
+	"sum": true, "svg": true, "toml": true, "ts": true, "tsx": true, "txt": true, "yaml": true,
+	"yml": true,
+}
+
+func isFile(name string) bool {
+	return fileExtensions[strings.ToLower(name[strings.LastIndexByte(name, '.')+1:])]
 }
 
 // writtenOut is the label plus the full ASCII URL.

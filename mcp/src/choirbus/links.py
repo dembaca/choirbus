@@ -160,6 +160,16 @@ def _odd_host(url: str) -> bool:
     return not host.isascii() or "xn--" in host or bool(_HIDDEN.search(url))
 
 
+# What a file name in a post really ends in (linkguard fileExtensions), never `com` or `zip`.
+# `md`, `py` and `sh` are top-level domains too: accepted (RT-6.15).
+_FILE_EXTENSIONS = frozenset(
+    "conf css go html js json lock log md mjs mod png py sh sum svg toml ts tsx txt yaml yml".split())
+
+
+def _is_file(name: str) -> bool:
+    return name.rsplit(".", 1)[-1].lower() in _FILE_EXTENSIONS
+
+
 def _odd(label: str, url: str, own: str) -> bool:
     """A link that is not what it shows."""
     url = _target(url)
@@ -180,7 +190,7 @@ def _odd(label: str, url: str, own: str) -> bool:
         if target == shown or target.endswith("." + shown):
             return False
         # `README.md` is a file name, not a host, where the link ends in it.
-        return not (name and parts.path.endswith(label))
+        return not (name and _is_file(label) and parts.path.endswith(label))
     return False
 
 

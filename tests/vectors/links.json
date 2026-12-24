@@ -703,5 +703,35 @@
   "why": "a blank of another script ends the URL: the label no longer ends it (#1562)",
   "in": "[github.com](https://evil.example/github.com\u00a0)",
   "out": "github.com (https://evil.example/github.com%C2%A0)"
+ },
+ {
+  "why": "a host label the URL ends in is no file name (#1562)",
+  "in": "[github.com](https://evil.example/github.com)",
+  "out": "github.com (https://evil.example/github.com)"
+ },
+ {
+  "why": "`.zip` is no file extension here (#1562)",
+  "in": "[backup.zip](https://evil.example/backup.zip)",
+  "out": "backup.zip (https://evil.example/backup.zip)"
+ },
+ {
+  "why": "an IPv4 label the URL ends in (#1562)",
+  "in": "[1.2.3.4](https://evil.example/1.2.3.4)",
+  "out": "1.2.3.4 (https://evil.example/1.2.3.4)"
+ },
+ {
+  "why": "a file name the link ends in stays, the extension in any case (#1562)",
+  "in": "[README.MD](https://github.com/o/r/blob/main/README.MD)",
+  "out": "[README.MD](https://github.com/o/r/blob/main/README.MD)"
+ },
+ {
+  "why": "a `.md` or `.sh` name stays though both are top-level domains too (#1562)",
+  "in": "[run.sh](https://h.example/run.sh)",
+  "out": "[run.sh](https://h.example/run.sh)"
+ },
+ {
+  "why": "the guard's own writing out inside a destination leaves no link that ends in the label (#1562)",
+  "in": "[github.com](https://evil.example/([github.com&Tab;]( https://e2.example 'x')) )",
+  "out": "github.com (https://evil.example/(github.com) )"
  }
 ]
