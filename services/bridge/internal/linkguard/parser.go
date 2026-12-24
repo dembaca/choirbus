@@ -58,17 +58,23 @@ func misnamedNode(node any) bool {
 	return false
 }
 
-// misnamedLink judges a link as the parser read it: label and URL are decoded already.
+// misnamedLink judges a link as the parser read it: label and URL are decoded already. As
+// the guard does, it reads a label with an image without it and with its text in its place.
 func misnamedLink(label []markdown.Inline, url string) bool {
-	var b strings.Builder
-	shownText(&b, label)
 	url = strings.TrimLeft(url, " \t\r\n\f\v")
 	p, _ := split(url)
-	return misnames(labelText(hidden.ReplaceAllString(b.String(), "")), url, p.path)
+	for _, images := range []bool{false, true} {
+		var b strings.Builder
+		shownText(&b, label, images)
+		if misnames(labelText(hidden.ReplaceAllString(b.String(), "")), url, p.path) {
+			return true
+		}
+	}
+	return false
 }
 
-// shownText writes what a label shows; an image in it is no text of it.
-func shownText(b *strings.Builder, label []markdown.Inline) {
+// shownText writes what a label shows; with images, an image's text too.
+func shownText(b *strings.Builder, label []markdown.Inline, images bool) {
 	for _, inline := range label {
 		switch v := inline.(type) {
 		case *markdown.Text:
@@ -79,12 +85,29 @@ func shownText(b *strings.Builder, label []markdown.Inline) {
 			b.WriteString(":" + v.Name + ":")
 		case *markdown.SoftLineBreak, *markdown.HardLineBreak:
 			b.WriteByte('\n')
-		case *markdown.Autolink:
-			shownText(b, v.Children)
-		case *markdown.InlineLink:
-			shownText(b, v.Children)
-		case *markdown.ReferenceLink:
-			shownText(b, v.Children)
+		default:
+			shownText(b, inner(inline, images), images)
 		}
 	}
+}
+
+// inner are the inlines a link, or with images an image, holds.
+func inner(inline markdown.Inline, images bool) []markdown.Inline {
+	switch v := inline.(type) {
+	case *markdown.Autolink:
+		return v.Children
+	case *markdown.InlineLink:
+		return v.Children
+	case *markdown.ReferenceLink:
+		return v.Children
+	case *markdown.InlineImage:
+		if images {
+			return v.Children
+		}
+	case *markdown.ReferenceImage:
+		if images {
+			return v.Children
+		}
+	}
+	return nil
 }

@@ -733,5 +733,45 @@
   "why": "the guard's own writing out inside a destination leaves no link that ends in the label (#1562)",
   "in": "[github.com](https://evil.example/([github.com&Tab;]( https://e2.example 'x')) )",
   "out": "github.com (https://evil.example/(github.com) )"
+ },
+ {
+  "why": "a badge of Crates.io stays: the image's text is read against the link's target (#1562)",
+  "in": "[![Crates.io](https://img.shields.io/Crates.io/v/x.svg)](https://Crates.io/crates/x)",
+  "out": "[![Crates.io](https://img.shields.io/Crates.io/v/x.svg)](https://Crates.io/crates/x)"
+ },
+ {
+  "why": "a badge of docs.rs stays: the image's text is read against the link's target (#1562)",
+  "in": "[![docs.rs](https://img.shields.io/docs.rs/v/x.svg)](https://docs.rs/crates/x)",
+  "out": "[![docs.rs](https://img.shields.io/docs.rs/v/x.svg)](https://docs.rs/crates/x)"
+ },
+ {
+  "why": "a badge of pypi.org stays: the image's text is read against the link's target (#1562)",
+  "in": "[![pypi.org](https://img.shields.io/pypi.org/v/x.svg)](https://pypi.org/crates/x)",
+  "out": "[![pypi.org](https://img.shields.io/pypi.org/v/x.svg)](https://pypi.org/crates/x)"
+ },
+ {
+  "why": "a badge as a reference stays (#1562)",
+  "in": "[![Crates.io][b]][c]\n\n[b]: https://img.shields.io/crates/v/x.svg\n[c]: https://crates.io/crates/x",
+  "out": "[![Crates.io][b]][c]\n\n[b]: https://img.shields.io/crates/v/x.svg\n[c]: https://crates.io/crates/x"
+ },
+ {
+  "why": "an image whose text names another host than the link's target (#1562)",
+  "in": "[![github.com](pic.png)](https://evil.example)",
+  "out": "github.com (pic.png) (https://evil.example)"
+ },
+ {
+  "why": "a link title is not read across a code block (#1562)",
+  "in": "[github.com](https://evil.example \"\n```\nf[0](1)\n```\n\") x",
+  "out": "[github.com](https://evil.example \"\n```\nf[0](1)\n```\n\") x"
+ },
+ {
+  "why": "a link title is not read across a tilde block (#1562)",
+  "in": "[github.com](https://evil.example \"\n~~~\nf[0](1)\n~~~\n\") x",
+  "out": "[github.com](https://evil.example \"\n~~~\nf[0](1)\n~~~\n\") x"
+ },
+ {
+  "why": "an escaped mark makes no image of a link in a label (#1562)",
+  "in": "[\\![github.com](](https://evil.example))",
+  "out": "[\\!github.com (](https://evil.example))"
  }
 ]
