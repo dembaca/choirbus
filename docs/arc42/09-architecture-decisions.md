@@ -53,7 +53,7 @@ code does today and point here where a decision will change them.
 | ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
 | ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23 | #1328 |
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Proposed 2026-12-23, targeted at 0.133.0 | #1406, #190 |
-| ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Proposed 2026-12-24 for 0.132.0; not built; the preselected level and the signature decided by the owner 2026-12-24 (unsigned without a passkey, #1507) | #1495 |
+| ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; not built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -9983,7 +9983,7 @@ instance. The exporter's metric names are to be checked against the pinned versi
 
 ## ADR-045: Foreign requests per person: who may ask a person's agents for an answer
 
-**Status:** Proposed 2026-12-24 for 0.132.0 (#1495); not built. Nothing is built until the owner accepts it.
+**Status:** Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; not built (#1495).
 The name, the three levels, the ask once per person and "one answer per request" are the owner's
 (2026-12-23 and 2026-12-24); the rest is proposed here, reworked the same day after two review rounds of
 the coordinator. The owner decided the preselected level (bus ask n1:ai-agent-bus-dev:36638, point 1) and
@@ -10130,20 +10130,22 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    server enforces who reaches the agent, the hold, the ask and that the post is no task in `tasks` and
    the `ASSIGNMENTS` table and approves nothing. Only `SKILL.md` and the MCP `instructions` hold what goes
    into an answer: no secrets, no credentials, nothing of other people's private posts.
-8. **Build plan: three PRs for 0.132.0, signed first, the rest after.** Recommended: these three with the
-   signed record only, and the unsigned way (#1507) in its two PRs directly after. The alternative, all
-   together, makes ADR-045's PRs about a third larger.
-   - *The record and its judgement,* with no effect yet: the kind in both implementations of the signed
-     objects with shared vectors, the host's judgement beside `approvallevel.py`, `bus_info`.
-   - *Holding back and the ask:* the stored entry and every read path, tasks first, the server's ask and
-     its three answers, what is no request, the runtime texts, tests; [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built.
-   - *The console:* the column and the selector on the Manage page (after #1496), two records in a row, the
-     approved persons with remove, the lookup and the three buttons on the Asks page; it signs through
-     `/v1/trust/send`, unchanged.
-   - *After 0.132.0:* several requests in one ask; a limit per hour; the second system reply after a no;
+8. **Build plan: four PRs for 0.132.0 with the signed record only, the unsigned way in 0.133.0.** Fixed by
+   the owner's acceptance (bus ask n1:ai-agent-bus-dev:36866).
+   - *0.132.0, the record and its evaluation,* with no effect yet: kind `foreign-requests` in both
+     implementations of the signed objects with shared vectors, the host's judgement beside
+     `approvallevel.py`, `bus_info`.
+   - *0.132.0, holding back and the ask at the host:* the stored entry and all read paths, tasks first, the
+     server's ask and its three answers, what is no request, the runtime texts, tests;
+     [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built.
+   - *0.132.0, the Manage page:* the column and the choice (after #1496), two records in a row, the
+     approved persons with ×; it signs through `/v1/trust/send`, unchanged.
+   - *0.132.0, the Asks page:* the anchor lookup and the buttons "Once", "Yes, and here" and "No".
+   - *0.133.0, the unsigned way (#1507)* in its two PRs, the host and the console: the scenario "a person's
+     own settings without a passkey" (#1507, with ADR-025's amendment of 2026-12-24).
+   - *Later:* several requests in one ask; a limit per hour; the second system reply after a no;
      the level in the presence; the bridge's member mark; the name lookup for another person's home; "What
-     others get" (answers yes, tasks no, approvals no, proposed by the canvas); a signed "No, everywhere";
-     an unsigned variant, should #1494 be decided.
+     others get" (answers yes, tasks no, approvals no, proposed by the canvas); a signed "No, everywhere".
 
 **Alternatives:** the model asks at the first request (the stranger's text would reach it before any
 yes); a standing rule that answers the ask (rules add up and answer with nobody asked, ADR-025's

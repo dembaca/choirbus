@@ -3343,7 +3343,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 
 ## 6.63 A foreign request judged by the person's setting
 
-**Purpose:** **Proposed, not built** ([ADR-045](09-architecture-decisions.md#adr-045-foreign-requests-per-person-who-may-ask-a-persons-agents-for-an-answer), #1495). A person of another circle, or their agent, asks one of a person's agents something; the agent's person decides once, per home, whose requests their agents answer without an ask. Today every such request is an ask, or reaches nobody (RT-6.16 steps 2 and 5).
+**Purpose:** **Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; not built** ([ADR-045](09-architecture-decisions.md#adr-045-foreign-requests-per-person-who-may-ask-a-persons-agents-for-an-answer), #1495). A person of another circle, or their agent, asks one of a person's agents something; the agent's person decides once, per home, whose requests their agents answer without an ask. Today every such request is an ask, or reaches nobody (RT-6.16 steps 2 and 5).
 
 **Trigger:** A post of a foreign person or a foreign agent that names the agent, is a DM to it, or replies in its thread (RT-6.16 step 1's classes `other` and `foreign`); the person's answer to the server's ask of step 6.
 
