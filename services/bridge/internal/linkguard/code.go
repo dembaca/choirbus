@@ -171,10 +171,19 @@ func (s *codeScan) itemText(j int) int {
 	if m == nil || blankAt(line, len(m[0])) {
 		return 0
 	}
-	if interrupts := m[1] == "" || m[1] == "1"; !interrupts && s.inParagraph(j) {
+	if s.inParagraph(j) && !interrupts(m[1]) {
 		return 0
 	}
 	return len(m[0])
+}
+
+// interrupts: a list item of this number may start right after a paragraph.
+func interrupts(number string) bool {
+	switch number {
+	case "", "1":
+		return true
+	}
+	return false
 }
 
 // inParagraph: line j follows a line that is not blank.
@@ -239,10 +248,19 @@ func Reference(text string) (int, string) {
 	}
 	ref := referenceRE.FindString(text)
 	read := html.UnescapeString(ref)
-	if ref == "" || read == ref || onlyPrefix(ref, read) {
+	if !stands(ref, read) {
 		return 0, ""
 	}
 	return len(ref), read
+}
+
+// stands: ref is a reference that read stands for as a whole.
+func stands(ref, read string) bool {
+	switch {
+	case ref == "", read == ref, onlyPrefix(ref, read):
+		return false
+	}
+	return true
 }
 
 // onlyPrefix: UnescapeString also reads a name's prefix (`&ampx;`), which Mattermost

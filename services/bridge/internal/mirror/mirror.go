@@ -601,10 +601,15 @@ func readAsMention(text string, i, size int) bool {
 	if n, read := linkguard.Reference(rest); n > 0 {
 		rest = read
 	}
-	if rest == "" {
+	return startsName(rest)
+}
+
+// startsName: an ASCII letter or digit is first.
+func startsName(text string) bool {
+	if text == "" {
 		return false
 	}
-	c := rest[0]
+	c := text[0]
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
