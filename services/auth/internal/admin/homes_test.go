@@ -877,8 +877,11 @@ func TestHomeListNamesThePeople(t *testing.T) {
 // member's, carol's anchor as the owner's.
 func carolsMemberRow(t *testing.T, m map[string]any, anchor string) {
 	t.Helper()
-	if len(m) != 6 || m["direct"] != true || m["public"] != false {
-		t.Fatalf("a member row carries more or is no direct one: %v", m)
+	if len(m) != 6 {
+		t.Fatalf("a member row carries more: %v", m)
+	}
+	if m["direct"] != true || m["public"] != false {
+		t.Fatalf("a member row is no direct one of a private home: %v", m)
 	}
 	if m["owner"] != "sub-carol" || m["owner_anchor"] != anchor {
 		t.Fatalf("a member row has another owner or anchor: %v", m)
