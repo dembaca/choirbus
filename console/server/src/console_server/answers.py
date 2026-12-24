@@ -55,9 +55,8 @@ FULL_CARD_RELEASE = (0, 113, 0)
 VERDICT_RELEASE = (0, 132, 0)
 # The first release whose host keeps its open asks at a clean bye and reads answers to them back after
 # its session ended (#1547, RT-6.65): the console keeps such an agent's last ask record, and takes
-# answers to it, until each ask is AWAY_SEC old.
+# answers to it, until each ask is 24 h old, as long as the login's own record grants an `answer_grace`.
 AWAY_RELEASE = (0, 134, 0)
-AWAY_SEC = 24 * 3600
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _CARD_HASH = re.compile(r"[0-9a-f]{64}")
 _KEYS = {"ask", "choice", "card"}

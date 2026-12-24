@@ -170,6 +170,10 @@ class Fleet:
     # /healthz reads them; None says "never synced" and reads red
     last_sync_at: float | None = None
     last_delivery_at: float = 0.0
+    # #1547: the login's own record's `answer_grace`, the seconds past an agent's credential its
+    # person may still answer it; 0 (none named, a login service before 0.134.0): no answer to an
+    # ended agent
+    answer_grace: int = 0
 
     @property
     def server_now(self) -> float:
@@ -334,11 +338,12 @@ class Fleet:
 
     def _offline(self, agent: str) -> bool:
         """No sign that it runs: no presence, a `bye`, one older than PRESENCE_FRESH_SEC, or
-        any while a replay runs (#1547): until the consumer delivered all it holds, the newest
-        stamp seen may be the agent's own last presence, so an ended agent alone would show
-        as running; the replay ends with the login's own record, stored at the connect."""
+        any before the first complete read (#1547): until the consumer delivered all it holds,
+        the newest stamp seen may be the agent's own last presence, so an ended agent alone would
+        show as running; the read ends with the login's own record, stored at the connect. A later
+        replay (a new consumer, a renewal) changes nothing: the server's clock runs on."""
         seen = self._presence.get(agent)
-        return (seen is None or seen[1] == "bye" or not self.synced
+        return (seen is None or seen[1] == "bye" or self.last_sync_at is None
                 or self.server_now - seen[0] >= natsbus.PRESENCE_FRESH_SEC)
 
     def away(self, agent: str) -> bool:
@@ -659,7 +664,7 @@ class Fleet:
         if not row[3].asks or not self.away(agent):
             return live
         newest = max(ask.asked for ask in row[3].asks)
-        return max(live, min(float(newest), row[1]) + answers.AWAY_SEC)
+        return max(live, min(float(newest), row[1]) + ASK_EXPIRED_SEC)
 
     def _shown_asks(self, agent: str, row: tuple[int, float, str, AskRecord]
                     ) -> tuple[natsbus.OpenAsk, ...]:
@@ -676,14 +681,14 @@ class Fleet:
 
     def _answer_attestation(self, agent: str) -> Attestation | None:
         """Who may answer `agent`'s asks: its fresh attestation; for an agent `away` (#1547) its
-        last one from before the end, until a newer one comes and at most 24 h past its `exp`
-        (the login service's answer grace). The host judges trust again when it reads the
+        last one from before the end, until a newer one comes and at most `answer_grace` past its
+        `exp` (the login's own record's word). The host judges trust again when it reads the
         answer back (RT-6.65)."""
         att = self._fresh_attestation(agent)
         if att is not None or not self.away(agent):
             return att
         row = self._attests.get(agent)
-        return row[2] if row and row[2].exp + answers.AWAY_SEC > self.server_now else None
+        return row[2] if row and row[2].exp + self.answer_grace > self.server_now else None
 
     def _may_answer(self, agent: str, anchor: str | None) -> bool:
         """`anchor` is the owner or a trusted person by `_answer_attestation`."""
@@ -694,10 +699,11 @@ class Fleet:
 
     def reachable(self, agent: str, ask: natsbus.OpenAsk) -> bool:
         """An answer to `ask` reaches `agent`: it runs, or it is `away` (#1547) and the ask takes
-        a choice, never free text (answers.free_text)."""
+        a choice, never free text (answers.free_text), and the login's own record grants an
+        `answer_grace` (none or 0: no answer to an ended agent)."""
         if not self._offline(agent):
             return True
-        return self.away(agent) and not answers.free_text(ask)
+        return self.answer_grace > 0 and self.away(agent) and not answers.free_text(ask)
 
     def own(self, anchor: str | None) -> set[str]:
         """The agents whose fresh attestation names `anchor` as owner: the "Mine" of the

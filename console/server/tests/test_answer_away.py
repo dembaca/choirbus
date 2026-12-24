@@ -17,7 +17,7 @@ from choirbus.natsbus import (OpenAsk, PresenceCard, agent_name, ask_card_sha256
 from console_server import prompt_answer
 from console_server.answers import Request, decode_request
 from console_server.fleet import Fleet
-from console_server.nats_read import View
+from console_server.nats_read import View, decode_record
 
 NOW = time.time()
 NKEY = "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4"
@@ -25,6 +25,7 @@ A = agent_name("dion", NKEY)     # owner dion, trusts carol; home dev
 GO = "n1:dev:2105"
 OTHER = "n1:dev:2107"
 ENDED = NOW - 3600               # the session ended an hour ago: past the record's 30 min
+DAY = 24 * 3600                  # the login service's answer grace these tests assume (`answer_grace`)
 
 
 def ack(seq: int, ts: float, pending: int = 0) -> str:
@@ -55,10 +56,11 @@ class Feed:
 
 
 def ended(release: str = "v0.134.0 unchecked", asks: list[OpenAsk] | None = None,
-          presence: bool = True) -> tuple[Fleet, Feed]:
+          presence: bool = True, grace: int = DAY) -> tuple[Fleet, Feed]:
     """A whose session ended an hour ago with a clean bye, its last record holding `asks`; another
-    agent's presence now keeps the server's clock current."""
+    agent's presence now keeps the server's clock current. `grace`: the login's `answer_grace`."""
     f = Fleet()
+    f.answer_grace = grace
     feed = Feed(f)
     feed(f"presence.attest.{A}.v1", attestation(["carol"], ENDED + 300), ENDED - 600)
     feed(f"presence.ask.dev.{A}", encode_ask_record(asks if asks is not None else [go_ask()],
@@ -165,22 +167,76 @@ def test_an_ended_agent_alone_is_never_shown_running_while_the_replay_runs() -> 
     assert f.state_of(A) == "working"
 
 
+# --- point 4a: a re-read after the first complete one shows no running agent as ended -------------
+
+def test_a_re_read_after_the_first_sync_keeps_a_running_agent_running() -> None:
+    f = Fleet()
+    feed = Feed(f)
+    live = go_ask(asked=int(NOW) - 120)
+    feed(f"presence.attest.{A}.v1", attestation(["carol"], NOW + 300), NOW - 60)
+    feed(f"presence.ask.dev.{A}", encode_ask_record([live], int(NOW) - 60, home="dev"), NOW - 60)
+    feed(f"presence.dion.{A}", encode_presence("online", "", "agent-a", PresenceCard(release="v0.133.0 unchecked")), NOW)
+    feed("presence.person.x.v1", b"{}", NOW)          # the first complete read
+    assert f.state_of(A) != "offline"
+    feed.seq = 0                                      # the consumer begins anew (a renewal, a reconnect)
+    feed(f"presence.ask.dev.{A}", encode_ask_record([live], int(NOW) - 60, home="dev"), NOW - 60, pending=3)
+    assert not f.synced
+    assert f.state_of(A) != "offline"
+    (row,) = f.asks("dion")
+    assert row["agent_gone"] is False and row["card"]["console_answer"] is True
+    assert view_of(f)[0].answer_check(req(of=live))[0] == "ok"   # never agent_gone for 0.133.0
+
+
 # --- point 5: no answer right, no button --------------------------------------------------------------
 
-async def test_a_refused_answer_to_an_ended_agent_takes_the_buttons_of_its_home_away() -> None:
+async def test_a_refused_answer_to_an_ended_agent_keeps_the_buttons() -> None:
     f, _ = ended()
     view, reader = view_of(f)
-    reader.refused = True                  # an older login service: no answer right past the agent's exp
+    reader.refused = True                  # NATS refused this one send: its error shows on the button
     state, target = view.answer_check(req())
     assert state == "ok" and target is not None
     assert await view.answer_ask(req(), target, "dion", wait=0.05) == "refused"
     (row,) = view.asks()
-    assert row["card"]["console_answer"] is False and "sent" not in row
+    assert row["card"]["console_answer"] is True and "sent" not in row
+    reader.refused = False                 # the next credential brings the right: the next send goes
+    assert await view.answer_ask(req(), target, "dion", wait=0.05) == "sent"
+
+
+def test_without_an_answer_grace_an_ended_agent_has_no_buttons() -> None:
+    for missing in (False, True):
+        f, _ = ended(grace=0)
+        if missing:
+            del f.answer_grace             # a login service before 0.134.0 names none: the default
+        (row,) = f.asks("dion")
+        assert row["agent_gone"] is True
+        assert row.get("card", {}).get("console_answer") is not True
+        assert view_of(f)[0].answer_check(req())[0] != "ok"
+
+
+def test_an_answer_grace_of_an_hour_holds_the_buttons_an_hour_past_the_credential() -> None:
+    f, _ = ended(grace=3600)
+    f._see(ENDED + 300 + 3599)             # the last attestation's exp plus 59 min 59 s
+    (row,) = f.asks("dion")
+    assert row["card"]["console_answer"] is True
+    assert view_of(f)[0].answer_check(req())[0] == "ok"
+    f._see(ENDED + 300 + 3601)             # past the hour
+    assert all(r.get("card", {}).get("console_answer") is not True for r in f.asks("dion"))
+    assert view_of(f)[0].answer_check(req())[0] != "ok"
+
+
+def test_the_record_takes_a_non_negative_answer_grace() -> None:
+    base = {"v": 1, "name": "person-dion", "anchor": "dion", "iat": int(NOW) - 60, "exp": int(NOW) + 600}
+    rec = decode_record(json.dumps(base).encode(), NOW)
+    assert rec is not None and rec.answer_grace == 0
+    rec = decode_record(json.dumps(base | {"answer_grace": 3600}).encode(), NOW)
+    assert rec is not None and rec.answer_grace == 3600
+    for bad in (-1, 1.5, True, "3600", None):
+        assert decode_record(json.dumps(base | {"answer_grace": bad}).encode(), NOW) is None
 
 
 def test_past_the_grace_no_one_may_answer() -> None:
     f, _ = ended()
-    f._see(ENDED + 300 + 24 * 3600 + 1)    # 24 h past the agent's last credential
+    f._see(ENDED + 300 + DAY + 1)          # the grace past the agent's last credential
     assert f.answer_target("dion", GO) is None
     assert all(r.get("card", {}).get("console_answer") is not True for r in f.asks("dion"))
 
