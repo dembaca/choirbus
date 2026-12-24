@@ -232,6 +232,7 @@ async def current(now: float | None = None) -> Setting:
 def _look(now: float | None, wait: float) -> Setting:
     at = int(time.time() if now is None else now)
     state: trust.State | None = None
+    attested = ownerkeys.attested()  # before the pins are read as well as after: one that comes meanwhile is no gap
     try:
         state = trust.load()
         got = _judge(state, at, wait)
@@ -240,13 +241,20 @@ def _look(now: float | None, wait: float) -> Setting:
     except Exception as exc:  # noqa: BLE001 — in doubt: held where a record is known, else today's rule
         log.warning("foreign requests: not judged: %s", type(exc).__name__)
         return _in_doubt(Setting(why=f"it could not be judged ({type(exc).__name__})"), state, at)
-    if got.why == NO_HOME:
+    if got.why == NO_HOME or _unattested(state, attested):
         return _in_doubt(got, state, at)
     _checked_now(got)
     return got
 
 
 NO_HOME = "the login service attests no home for this session now"
+
+
+def _unattested(state: trust.State, before: bool) -> bool:
+    """This host pins, and no owner could be judged for because this session's own attestation was not read (`before`:
+    it was as the pins were about to be read): at a new process's start, or once it ran out. Not: it names another
+    person than the host's own login."""
+    return state.pinned and not approvallevel._owner(state) and not (before and ownerkeys.attested())
 
 
 def _checked_now(got: Setting) -> None:
@@ -261,7 +269,8 @@ def _checked_now(got: Setting) -> None:
 
 
 def _in_doubt(doubt: Setting, state: trust.State | None, now: int) -> Setting:
-    """The setting while it cannot be judged (no home attested, as at every disconnect; the record's entry locked):
+    """The setting while it cannot be judged (no home attested, as at every disconnect; this session's own attestation
+    not read; the record's entry locked):
     a checked Nobody counts on for the home this process last judged it for; where a record of the owner is known
     (checked in this process, or noted in the login store's entry, read without its lock), held back with no ask
     (`wait`) for at most WAIT_SEC; with none known, today's rule."""
@@ -303,8 +312,10 @@ def _verified(state: trust.State | None, now: int) -> bool:
 
 
 def _noted(state: trust.State | None) -> bool:
-    """The login store's entry of the owner notes a record (its digest), read without the lock."""
-    owner = approvallevel._owner(state) if state is not None else ""
+    """The login store's entry of the owner notes a record (its digest), read without the lock. While the owner is
+    not attested (`_unattested`), the entry of the host's own login, whom the attested owner must equal: it only
+    tells that a record is known, so requests wait; nothing counts, passes or is freed by it."""
+    owner = (approvallevel._owner(state) or ownerkeys.own_login()) if state is not None else ""
     if not owner:
         return False
     try:

@@ -203,6 +203,17 @@ def memory_name() -> str:
     return keystore.owner_keys_entry(*got) if got else ""
 
 
+def attested() -> bool:
+    """Whether this session's own attestation is read now and names an owner, whoever that is."""
+    return bool(_owner())
+
+
+def own_login() -> str:
+    """The username of this host's own login, which the attested owner must equal (#1397); "" while not known.
+    It says whose the host is, never that an owner is attested: no key and no record counts by it."""
+    return _login()
+
+
 def bind(owner: Callable[[], str], login: Callable[[], str]) -> None:
     """The server's way to the owner's anchor (the attestation record names it) and to the username of
     this host's own Keycloak login, which that anchor must equal (#1397); each "" while not known."""

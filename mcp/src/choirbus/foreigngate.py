@@ -288,7 +288,7 @@ class Gate:
         event = _event(kind=held.kind, post=post)
         mine = await self.inbox._in_own_thread(post, held.kind, copies_unsure=True)
         v = await verdict(_Arrival(self, event, mine is not False, _lane_type(held.post)))
-        if _undecided(v):
+        if _undecided(v) or _unattested(self.client, v):
             self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post, start=start))
             return LATER
         if not _frees(v):
@@ -566,6 +566,12 @@ def _undecided(v: Any) -> bool:
     if v.got == LATER:
         return True
     return v.setting is not None and _waits(v.got, v.setting)
+
+
+def _unattested(client: Any, v: _Verdict) -> bool:
+    """A verdict that does not free, given while this agent's own attestation is not read: no judgement of a held
+    post, so a new process's first sweep is not done with it (RT-6.63 step 7)."""
+    return not _frees(v) and foreignask.owner_unread(client)
 
 
 _ASKS = " asks"  # the timer of the asks that did not go out (no post id has a space)
