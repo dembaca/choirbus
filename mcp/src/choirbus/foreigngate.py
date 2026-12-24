@@ -62,12 +62,14 @@ def _event(**kw: Any) -> Any:
 
 @dataclass(frozen=True)
 class Ask:
-    """The server's ask for `held`: its need and context from the fixed template, to the username `to`."""
+    """The server's ask for `held`: its need and context from the fixed template, to the username `to`; `link` the
+    held post's id where the bridge may link it, "" for a direct message (`showable`)."""
 
     held: Held
     need: str
     context: str
     to: str
+    link: str = ""
 
 
 # The server's own ask (server._post_foreign_ask): (client, ask) -> the ask's post id.
@@ -828,7 +830,8 @@ async def _ask(g: Gate, held: Held, post: Any, setting: Setting) -> str:
         return WAITS
     try:
         shown = showable(held, post, getattr(g.inbox, "watched_channel_ids", ()))
-        ask = await send(client, Ask(held, *ask_texts(held, setting, shown), to=to))
+        ask = await send(client, Ask(held, *ask_texts(held, setting, shown), to=to,
+                                      link=held.post if shown is not None else ""))
     except Exception as exc:  # noqa: BLE001 — the post stays held; the ask is tried again
         log.info("foreign requests: no ask for post %s: %s", held.post, type(exc).__name__)
         await _off_loop(foreignhold.unreserve, held.post)

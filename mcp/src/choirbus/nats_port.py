@@ -201,6 +201,10 @@ _NATS_ID = MIRROR_PROP  # after the props prefix: the NATS post the bridge's cop
 _ASK_CARD = "ask_card"  # the ask's attachments (its card, a debug card after it) as JSON text
 _DEBUG_CARD = "debug_card"  # a post's debug card (RT-6.31 step 5), when it is no ask, as JSON text
 _ASK_SIGNED = "ask_signed"  # "1": only a signed answer releases the ask (#1312); the bridge adds a console line
+# The held post a host's ask is about (RT-6.63 step 6): the bridge links it, where the card has it as code. Never
+# a DM's id.
+_ASK_REQUEST = "ask_request"
+_REQUEST_ID = re.compile(r"n1:[a-z0-9][a-z0-9_-]{0,63}:[0-9]{1,18}|[a-z0-9]{26}")
 _ASK_ANSWERS = "ask_answers"  # the alternatives by position as JSON text (props.ask_answers)
 _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the one mention kept
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
@@ -688,7 +692,14 @@ def ask_wire(props: Mapping[str, Any] | None, message: str, prefix: str) -> dict
         out[f"{prefix}{_ASK_TO}"] = m.group(1)
     if (props or {}).get("ask_signed") is True:
         out[f"{prefix}{_ASK_SIGNED}"] = "1"
-    return out
+    return out | _request_wire(props, prefix)
+
+
+def _request_wire(props: Mapping[str, Any] | None, prefix: str) -> dict[str, natsbus.Prop]:
+    """The held post a host's ask names (`ask_request`), {} for any other ask or a text that is no post's id."""
+    request = (props or {}).get("ask_request")
+    named = isinstance(request, str) and _REQUEST_ID.fullmatch(request)
+    return {f"{prefix}{_ASK_REQUEST}": request} if named else {}
 
 
 def _json_list(value: object) -> list[Any] | None:
@@ -715,7 +726,8 @@ def read_props(wire: Mapping[str, natsbus.Prop], prefix: str, asks: bool = False
         cards = _json_list(out.pop(f"{prefix}{_ASK_CARD}"))
         if cards and all(isinstance(c, Mapping) for c in cards):
             out["attachments"] = cards
-        out.pop(f"{prefix}{_ASK_SIGNED}", None)  # the bridge's note for people, nothing a reader needs
+        for note_for_people in (_ASK_SIGNED, _ASK_REQUEST):  # for the bridge, nothing a reader needs
+            out.pop(f"{prefix}{note_for_people}", None)
         answers = _json_list(out.pop(f"{prefix}{_ASK_ANSWERS}", None))
         if answers and all(isinstance(a, str) for a in answers):
             out["ask_answers"] = answers

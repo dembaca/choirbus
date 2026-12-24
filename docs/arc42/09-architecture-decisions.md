@@ -10163,7 +10163,8 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    approved nor refused). An `ask_human` of kind `question`, class `approach`, with a mark on its card
    (`foreign_request`, data), to the agent's attested owner (the owner its attestation names; on a host
    with a pin, that is the pinned owner). An owner that cannot be read: "as today". It names who asks and links to the post, **with no text of the requester**, since an ask lands
-   in every agent's digest and, for a DM, in the home. The requester gets one system reply in its thread
+   in every agent's digest and, for a DM, in the home. The link's text is always "the request", never the start of
+   the post; a DM gets no link. The requester gets one system reply in its thread
    (`props.<prefix>system`, RT-6.16 step 9): the agent asked its person.
    - **The console shows the request's text,** since a post's id tells the owner nothing: the host puts it, at most
      4,000 characters, and the number of attachments into the mark on the ask's full card, never for a direct

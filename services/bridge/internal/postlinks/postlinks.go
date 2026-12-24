@@ -57,6 +57,9 @@ const (
 // 26-character Mattermost id.
 var idPattern = regexp.MustCompile(`n1:[a-z0-9_-]+:[0-9]+|[a-z0-9]{26}`)
 
+// requestID is a whole id, as the held post of an ask is named.
+var requestID = regexp.MustCompile(`^(?:` + idPattern.String() + `)$`)
+
 // protected finds what an id inside must not be linked: a link or an image with
 // its text, title and target, an autolink, a URL, and a reference definition.
 var protected = regexp.MustCompile(`(?mi)!?\[[^\]\n]*\]\([^)\n]*\)|<[a-z][a-z0-9+.-]*:[^>\s]*>|(?:https?|ftp)://[^\s<>]+|www\.[^\s<>]+|^ {0,3}\[[^\]\n]+\]:[^\n]*`)
@@ -137,25 +140,80 @@ type entry struct {
 // quota bounds the work for one post: the links made and the uncached lookups.
 type quota struct{ links, lookups int }
 
+// requestText is the text of the link to the held post of a host's ask (RT-6.63
+// step 6): always these words, never the start of the post.
+const requestText = "the request"
+
 // Rewrite returns text, a post of the channel dest, with its post ids linked
 // where it can; text it cannot improve comes back as it was.
 func (l *Linker) Rewrite(ctx context.Context, dest, text string) string {
-	rewrite, done := l.Session(ctx, dest)
+	rewrite, _, done := l.Session(ctx, dest, "")
 	defer done()
 	return rewrite(text)
 }
 
 // Session links the texts of one post of the channel dest, its text and its
 // ask's card (#723), under one quota (maxLinks, maxLookups) and one budget, so
-// a card adds no work beyond a post's bound. Each call of rewrite returns its
-// text linked where it can; done ends the budget.
-func (l *Linker) Session(ctx context.Context, dest string) (rewrite func(string) string, done func()) {
+// a card adds no work beyond a post's bound. Each call of text or card returns its
+// text linked where it can; card also names the held post request (named), which
+// text never does; done ends the budget.
+func (l *Linker) Session(ctx context.Context, dest, request string) (text, card func(string) string, done func()) {
 	if l == nil || l.Reader == nil || l.Channels == nil || l.isPaused() {
-		return func(text string) string { return text }, func() {}
+		same := func(text string) string { return text }
+		return same, same, func() {}
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	q := &quota{links: maxLinks, lookups: maxLookups}
-	return func(text string) string { return l.rewrite(ctx, dest, text, q) }, cancel
+	text = func(s string) string { return l.rewrite(ctx, dest, s, q) }
+	return text, func(s string) string { return l.named(ctx, dest, text(s), request, q) }, cancel
+}
+
+// named is text with the held post request, where it stands as code of its own
+// (`<id>`, exactly that id), as a link called requestText; as it was when request
+// is no post of the channel dest or was not looked up in time.
+func (l *Linker) named(ctx context.Context, dest, text, request string, q *quota) string {
+	code := "`" + request + "`"
+	if !requestID.MatchString(request) || !strings.Contains(text, code) {
+		return text
+	}
+	id, ok := l.requestPost(ctx, dest, request, q)
+	if !ok {
+		return text
+	}
+	var b strings.Builder
+	at := 0
+	for _, seg := range segments(text) {
+		end := at + len(seg.text)
+		if q.links > 0 && seg.code && seg.text == code && alone(text, at, end) {
+			q.links--
+			b.WriteString(l.permalink(requestText, id))
+		} else {
+			b.WriteString(seg.text)
+		}
+		at = end
+	}
+	return b.String()
+}
+
+// alone says whether the code span at s[i:j] is a word of its own (standalone)
+// and its first backtick is not escaped.
+func alone(s string, i, j int) bool {
+	return standalone(s, i, j) && !strings.HasSuffix(s[:i], `\`)
+}
+
+// requestPost is the Mattermost post of the held post request: only an ordinary
+// post of the channel dest itself.
+func (l *Linker) requestPost(ctx context.Context, dest, request string, q *quota) (string, bool) {
+	id, ok := l.postOf(ctx, request, q)
+	if !ok {
+		return "", false
+	}
+	i, ok := l.known(ctx, id, q)
+	return id, ok && i.channelID == dest
+}
+
+func (l *Linker) permalink(text, id string) string {
+	return "[" + text + "](/" + l.Team + "/pl/" + id + ")"
 }
 
 // rewrite links the ids of one text under the session's quota.
@@ -210,18 +268,23 @@ func within(ranges [][]int, i int) bool {
 
 // link is the markdown link for one id, or false: it stays text.
 func (l *Linker) link(ctx context.Context, dest, tok string, q *quota) (string, bool) {
-	id := tok
-	if strings.HasPrefix(tok, "n1:") {
-		var ok bool
-		if id, ok = l.copyOf(ctx, tok, q); !ok {
-			return "", false
-		}
-	}
-	text, ok := l.text(ctx, dest, id, q)
+	id, ok := l.postOf(ctx, tok, q)
 	if !ok {
 		return "", false
 	}
-	return "[" + text + "](/" + l.Team + "/pl/" + id + ")", true
+	i, ok := l.known(ctx, id, q)
+	if !ok {
+		return "", false
+	}
+	return l.permalink(i.text(dest), id), true
+}
+
+// postOf is the Mattermost post of an id of either kind: a NATS id's copy.
+func (l *Linker) postOf(ctx context.Context, tok string, q *quota) (string, bool) {
+	if strings.HasPrefix(tok, "n1:") {
+		return l.copyOf(ctx, tok, q)
+	}
+	return tok, true
 }
 
 // copyOf is the Mattermost copy of a NATS id of the bridge's map.
@@ -249,21 +312,17 @@ func (l *Linker) copyOf(ctx context.Context, nats string, q *quota) (string, boo
 	return id, ok
 }
 
-// text is the link's text for a post in the channel dest, false for a post
-// that is not to be linked.
-func (l *Linker) text(ctx context.Context, dest, id string, q *quota) (string, bool) {
+// known is what a link needs of a post, false for a post that is not to be linked.
+func (l *Linker) known(ctx context.Context, id string, q *quota) (info, bool) {
 	e, hit := l.cached(id)
 	if !hit {
 		if q.lookups == 0 {
-			return "", false
+			return info{}, false
 		}
 		q.lookups--
 		e = l.fetch(ctx, id)
 	}
-	if !e.ok {
-		return "", false
-	}
-	return e.info.text(dest), true
+	return e.info, e.ok
 }
 
 // fetch reads a post and judges it. A lookup that was cut short (the post's own
