@@ -119,6 +119,8 @@ def _event(uid: str = STRANGER, n: int = 1, *, kind: str = "mention", **kw: Any)
 class Inbox:
     """What foreigngate.Gate reads of its inbox."""
 
+    watched_channel_ids = frozenset({"c"})  # the home's channel, never a DM or a group
+
     def __init__(self, client: Client) -> None:
         self.client, self._bot_user_id = client, AGENT
         self.queued: list[Any] = []

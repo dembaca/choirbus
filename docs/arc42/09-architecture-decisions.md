@@ -10164,6 +10164,13 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    with a pin, that is the pinned owner). An owner that cannot be read: "as today". It names who asks and links to the post, **with no text of the requester**, since an ask lands
    in every agent's digest and, for a DM, in the home. The requester gets one system reply in its thread
    (`props.<prefix>system`, RT-6.16 step 9): the agent asked its person.
+   - **The console shows the request's text,** since a post's id tells the owner nothing: the host puts it, at most
+     4,000 characters, and the number of attachments into the mark on the ask's full card, never for a direct
+     message. That card is read only by console logins of people who see the home, by no agent, and needs no new
+     right; it is gone from the stream after 24 hours. The card's hash covers the text, so what is approved is what
+     the page showed. The post in Mattermost, the ask record and every file of the host stay without it: the state
+     directory is readable for the agent's own shell, so the text lives only in the memory of the process that asked
+     (RT-6.63 step 6), and after a restart the ask goes out anew.
    - **Apart from the agent's own asks:** it does not count in the `ask_human` queue (`asks.QUEUE_MAX`).
      At most three such asks open per agent; a further request is held back, its ask waits for a free slot.
    - **One ask per person, home and agent.** Only one post per person is held for an ask; their later

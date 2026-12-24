@@ -175,7 +175,7 @@ PROVEN = {
         # foreignrecord), which this walk reaches; no reader of a bridge record changed: the tags pass again;
         # the mark carries the held post's text (foreignmark, #1495), which this walk reaches; no reader of a
         # bridge record changed: the tags pass again
-        "d52c772916becc2c00a2b8c175e7bf3087749ade73662baa1fff8dfd091fcf95",
+        "3423d5d0edf7ab0306d058e89719d5f09ac750b31b119f184ccd51024dd1fcc8",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

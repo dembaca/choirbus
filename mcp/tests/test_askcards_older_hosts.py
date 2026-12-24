@@ -32,8 +32,8 @@ PROVEN = {
     # which no ask of an older host carries: the tags pass again; #1495 part 2 (RT-6.63): only a card of scope
     # foreign_request/1 whose last line reads as a mark loses it, an older host's never: the tags pass again;
     # #1521's review: the mark also names a Mattermost id, which no older host's card carries: the tags pass again;
-    # the mark also carries the held post's text (#1495), which no older host's card has: the tags pass again
-    "natsbus.py clean_ask+ask_card_sha256": "6d328f4e185c5eb59f580d9807cae4e2f59011baf45ab246f41bb00e79f42b3c",
+    # the mark also carries the held post's text (#1495), which no older host's card has, and such an ask always counts as cut: the tags pass again
+    "natsbus.py clean_ask+ask_card_sha256": "56bc7bbc6c3f42e9bea6c7064decddc2ac27182fdcf4b9f22fce0ba976bcedf9",
 }
 
 

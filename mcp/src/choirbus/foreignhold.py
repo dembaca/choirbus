@@ -74,7 +74,8 @@ class Held:
     iat: int = 0
     answer: str = ""
     # What release, the asks and the timers keep (RT-6.63 steps 5 to 7); an older entry reads each as its default.
-    digest: str = ""         # the post's text as it was held (`digest`): one changed since is not released
+    digest: str = ""         # the post as it was held or asked about last (`as_read`): one changed since is not released
+    edit_at: int = 0         # ... and its edit time then, ms
     post_at: int = 0         # the post's create_at, ms: where the home's consumer starts after a restart
     fyi: bool = False        # the post's kind was an fyi one, for judging it again after a restart
     wants_ask: bool = False  # the server asks about it once a slot is free (`reserve_ask`)
@@ -584,10 +585,10 @@ def asked(post: str, ask: str, iat: int) -> None:
     _change(lambda s: _set(s, post, ask=ask, iat=iat, wants_ask=False, by=_process), strict=True)
 
 
-def reserve_ask(post: str, now: float | None = None) -> bool:
+def reserve_ask(post: str, now: float | None = None, *, read: Mapping[str, Any] | None = None) -> bool:
     """Take the slot of the server's ask for `post` under the entry's lock, before the ask goes out (ADR-045
     point 4: one per person, home and agent, at most ASKS_MAX open): True when it got one; else it waits
-    (`wants_ask`) for a free slot."""
+    (`wants_ask`) for a free slot. `read`: the post as the ask shows it (`as_read`), kept with the slot."""
     got: list[bool] = []
 
     at = time.time() if now is None else now
@@ -598,7 +599,8 @@ def reserve_ask(post: str, now: float | None = None) -> bool:
             got.append(False)
             return
         free = _slot_free(s, h, at)
-        s.held[post] = replace(h, ask=RESERVED if free else "", wants_ask=True, by=_process if free else h.by)
+        s.held[post] = replace(h, ask=RESERVED if free else "", wants_ask=True, by=_process if free else h.by,
+                               **((read or {}) if free else {}))
         got.append(free)
     _change(take, now, strict=True)
     return bool(got and got[-1]) and post in load(now).held  # _fit may have dropped it at once: no ask
@@ -693,14 +695,19 @@ def digest(post: Post) -> str:
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()[:24]
 
 
+def as_read(post: Post) -> dict[str, Any]:
+    """What an entry keeps of the post as it is read now, for `changed`."""
+    return {"digest": digest(post), "edit_at": int(post.edit_at or 0)}
+
+
 def changed(h: Held, post: Post) -> bool:
-    """The post is no longer the one held: its digest differs, or a person's post was edited after the hold (an
-    edit past TEXT_MAX changes no digest). An entry without a digest (an older one) compares nothing."""
+    """The post is no longer the one held or asked about last: its digest differs, or a person's post was edited
+    since (an edit past TEXT_MAX changes no digest). An entry without a digest (an older one) compares nothing."""
     if not h.digest:
         return False
     if digest(post) != h.digest:
         return True
-    return not _by_agent(post) and (post.edit_at or 0) > h.at * 1000
+    return not _by_agent(post) and (post.edit_at or 0) > max(h.at * 1000, h.edit_at)
 
 
 def _by_agent(post: Post) -> bool:
