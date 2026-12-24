@@ -146,7 +146,8 @@ PROVEN = {
         # changed: the tags pass again
         # #1416 (0.132.0): natsbus's renewal rule became the function `renewal_place`, which the console and
         # the bridge apply too; the rule is unchanged and no reader of a bridge record changed: the tags pass again
-        "98cf599a6fe5020d1131d0fb26cbe189c70e5409a75569d17ba81d14fed7f249",
+        # #1573 (0.133.0): natsbus reads a crown claim's withdrawal (`_on_withdrawal`), no reader of a bridge record changed: the tags pass again
+        "763e12c69932725ad8e2589f758d6006b7fbb0401966ae58260dc1552b613766",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
