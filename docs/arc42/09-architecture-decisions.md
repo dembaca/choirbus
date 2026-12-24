@@ -5352,6 +5352,8 @@ the host tells them apart.
    hands this out with the person's own agents, like the follow flags (RT-6.54 step 8). Agents of one home that differ, a new host
    still at "All" for example (point 2), show as each level they state ("Host only, All"), and "Renew" brings the new host in. An
    older agent, or one silent for 90 seconds, states nothing; a home where none states a level shows a dash.
+   In the browser that signed last, a home that took the record shows the level signed at once, and a clock names the level an
+   agent there still works with until each has taken the record over (from 0.133.0, #1567; RT-6.52 step 1c).
    **What gets signed never comes from the agents:** a steered one can state anything about itself. It comes from what this browser
    signed last, or "All" for every home where it signed nothing or an agent states a newer number. A row whose level would change
    shows both, old and new, before the gesture. "Renew" is there only in a browser that knows the last signed setting.
