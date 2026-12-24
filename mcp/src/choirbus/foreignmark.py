@@ -1,10 +1,24 @@
-"""The line that ends the context of a host's ask for a held foreign request (ADR-045, #1495): what marks it,
-and the context without it. Apart from `foreignrequests` so that natsbus and the ask's post can drop the line
-without importing the record's judgement. The line holds the record in force (up to about 11,000 characters):
-it goes only into the full card (ASKCARDS) the console reads, never into the post, its CARD line, the ask
-record or what other agents read."""
+"""The mark on the host's ask for a held foreign request and its answers (ADR-045, #1495): what the card says, the
+one spelling of an anchor, and the record "Yes, and here" signs.
+
+An ask card v3 of kind `question` and class `approach`, its `scope` MARK_SCOPE, its `object` the held post's id,
+its answers exactly ANSWERS in that order, and the last line of its `context` MARK_PREFIX and the mark's canonical
+JSON. Only existing fields: a console that predates the mark reads such a card as any other approach question
+(`askcards.decode_card`). The line holds the record in force (up to about 11,000 characters): it goes only into the
+full card (ASKCARDS) the console reads, never into the post, the ask record or what other agents read
+(`shown_context`). Apart from `foreignrequests` so that natsbus and the ask's post can drop the line without
+importing the record's judgement. `tests/vectors/foreign-requests.json` is the file the host and the console share.
+"""
 
 from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from . import signedobj
 
 MARK_PREFIX = "foreign_request: "  # the card's last `context` line, before the mark's JSON
 
@@ -15,3 +29,209 @@ def shown_context(context: str) -> str:
     if last.startswith(MARK_PREFIX):
         return head.rstrip()
     return "" if context.startswith(MARK_PREFIX) else context
+
+
+# --- the mark on the server's ask ---------------------------------------------------------------------
+
+MARK_V = 1
+MARK_SCOPE = "foreign_request/1"          # the card's `scope`: the mark and its form
+# The answers in this order; a reader goes by the position (ANSWER_IDS), never by the text.
+ANSWERS = ("Yes, and here", "Once", "No")
+ANSWER_IDS = ("yes_here", "once", "no")
+FROM = ("agent", "person")
+MARK_MAX = signedobj.MAX_OBJECT_BYTES * 2  # characters of the mark's line: the record's envelope, base64url
+_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # natsbus.AGENT_RE
+_ANCHOR_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")      # natsbus.OWNER_RE: an anchor as the bus names it
+_HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")        # natsbus.CHANNEL_RE
+_POST_RE = re.compile(r"n1:(?:@dm|[a-z0-9][a-z0-9_-]{0,63}):[0-9]{1,18}")
+
+
+def anchor(given: str) -> str:
+    """A person's anchor in the one spelling the record stores and every comparison uses: dots, as an agent's
+    attestation (`owner_anchor`), the login service's `member_anchors` and `natsbus.owner_of_token` give it. A
+    NATS subject's token writes `~` for each `.`; this turns it back, wherever an anchor comes from. "" for anything that is no anchor
+    then (the unbound sender `-` among them). The console's `normalAnchor` is its twin."""
+    if not isinstance(given, str):
+        return ""
+    got = given.replace("~", ".")
+    return got if _ANCHOR_RE.fullmatch(got) else ""
+
+
+class MarkError(ValueError):
+    """A card that claims the mark and breaks its form: a reader shows it as a plain question, no button."""
+
+
+@dataclass(frozen=True)
+class Mark:
+    """What the server's ask says of the held post, data and never proof (ADR-045 point 5).
+
+    `who` is the requester, `source` says what it is: "agent", its NATS name, or "person", its anchor as
+    the bridge's subject names it (OWNER_RE's form, dots and all, `natsbus.owner_of_token`). `home`: the
+    home "here" means, the one whose entry "Yes, and here" adds the person to; `post`: the held post's id,
+    also the card's `object`. `iat`: the number of the record in force at the host as it asked, 0 for none;
+    `record`: that record's envelope as the carrier brought it, b"" for none. A page that adds the person
+    builds on exactly that record after checking its signature with the person's own keys."""
+
+    source: str
+    who: str
+    home: str
+    post: str
+    iat: int = 0
+    record: bytes = b""
+
+
+def _check(m: Mark) -> None:
+    _check_who(m)
+    _check_where(m)
+    _check_record(m)
+
+
+def _check_who(m: Mark) -> None:
+    if m.source not in FROM:
+        raise MarkError("the requester is an agent or a person")
+    ok = _fits(_NAME_RE, m.who) if m.source == "agent" else anchor(m.who) == m.who
+    if not ok:
+        raise MarkError("an agent's name or a person's anchor, spelt with dots, is needed")
+
+
+def _check_where(m: Mark) -> None:
+    if not _fits(_HOME_RE, m.home):
+        raise MarkError("a home's name is needed")
+    if not _fits(_POST_RE, m.post):
+        raise MarkError("a post id is needed")
+
+
+def _check_record(m: Mark) -> None:
+    if not _is_number(m.iat):
+        raise MarkError("iat is a number")
+    if (m.iat == 0) != (m.record == b""):
+        raise MarkError("a record and its number go together")
+
+
+def _fits(pattern: re.Pattern[str], v: object) -> bool:
+    return isinstance(v, str) and pattern.fullmatch(v) is not None
+
+
+def _is_number(v: object) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= signedobj.INT_MAX
+
+
+def mark_line(m: Mark) -> str:
+    """The card's last `context` line for `m`: MARK_PREFIX and canonical JSON with sorted keys, `v`, `from`,
+    `who`, `home`, `post`, `iat`, `record` (base64url without padding, "" for none). No space, so the card's
+    normalisation (natsbus.card_block) leaves it as it is."""
+    _check(m)
+    body = {"v": MARK_V, "from": m.source, "who": m.who, "home": m.home, "post": m.post, "iat": m.iat,
+            "record": signedobj.b64u(m.record) if m.record else ""}
+    line = MARK_PREFIX + signedobj.canonical(body).decode()
+    if len(line) > MARK_MAX:
+        raise MarkError("the mark is over its bound")
+    return line
+
+
+_MARK_KEYS = {"v", "from", "who", "home", "post", "iat", "record"}
+
+
+def read_mark(card: dict[str, Any]) -> Mark | None:
+    """The mark of a decoded card v3 (a dict of its keys), None for a card without it; MarkError for one that
+    claims it (its `scope`) and breaks the form: the kind, the class, the answers, the object, the line."""
+    if card.get("scope") != MARK_SCOPE:
+        return None
+    _card_form(card)
+    m = _mark_of(str(card.get("context") or "").rpartition("\n")[2])
+    if card.get("object") != m.post:
+        raise MarkError("the card's object is the held post")
+    return m
+
+
+def _card_form(card: dict[str, Any]) -> None:
+    if (card.get("kind"), card.get("class"), card.get("action")) != ("question", "approach", ""):
+        raise MarkError("the mark is on an approach question only")
+    if tuple(card.get("answers") or ()) != ANSWERS:
+        raise MarkError("the answers are exactly the three, in their order")
+
+
+def _mark_of(line: str) -> Mark:
+    """The mark of the context's last line, checked."""
+    body = _mark_body(line)
+    try:
+        record = signedobj.unb64u(body["record"]) if body["record"] else b""
+    except signedobj.SignedObjectError as exc:
+        raise MarkError(f"the mark's record cannot be read: {exc}") from None
+    m = Mark(body["from"], body["who"], body["home"], body["post"], body["iat"], record)
+    _check(m)
+    return m
+
+
+def _mark_body(line: str) -> dict[str, Any]:
+    """The mark's JSON: exactly its keys, `v` MARK_V, canonical, `record` a text."""
+    if not line.startswith(MARK_PREFIX) or len(line) > MARK_MAX:
+        raise MarkError("the context's last line is no mark")
+    body = _canonical_json(line[len(MARK_PREFIX):].encode())
+    if not isinstance(body, dict) or set(body) != _MARK_KEYS:
+        raise MarkError("the mark's keys")
+    if body["v"] != MARK_V or not isinstance(body["record"], str):
+        raise MarkError("the mark's version or its record")
+    return body
+
+
+def _canonical_json(raw: bytes) -> Any:
+    try:
+        body = signedobj.loads(raw)
+        same = signedobj.canonical(body) == raw
+    except (signedobj.SignedObjectError, json.JSONDecodeError, TypeError) as exc:
+        raise MarkError(f"the mark cannot be read: {exc}") from None
+    if not same:
+        raise MarkError("the mark is not in its canonical form")
+    return body
+
+
+# --- "Yes, and here", "Once" and "No" -------------------------------------------------------------------------
+
+RENEW_SEC = 30 * 24 * 3600  # a record the page signs holds 30 days from its `iat`, as "Renew" (APPROVALS_TERM)
+
+
+class ApproveError(ValueError):
+    """No record can add the person: the page offers "Once" and "No" only."""
+
+
+def yes_here_offered(m: Mark, known_iat: int = 0) -> bool:
+    """Whether a page may offer "Yes, and here" on a card with mark `m`: only with the record in force on the card
+    (`iat` above 0), and only when neither the browser nor any agent knows a higher number than the card's
+    (`known_iat`, the highest of both)."""
+    return m.iat > 0 and bool(m.record) and known_iat <= m.iat
+
+
+def approve_here(record: Mapping[str, Any], home: str, person: str, now: int) -> dict[str, Any]:
+    """The `default`, `homes`, `until` and `iat` of the record that adds `person` (any spelling) to `home`, built
+    on `record` (the card's, verified by the page): every other entry unchanged; a home without an entry of its
+    own gets one with the default's level, so a yes changes no level. `iat` is the next number (at least `now`),
+    `until` RENEW_SEC after it. ApproveError where the record would pass its bounds or `person` is no anchor."""
+    who = anchor(person)
+    if not who:
+        raise ApproveError("no anchor")
+    homes = [{"home": e["home"], "level": e["level"], "people": list(e["people"])} for e in record["homes"]]
+    entry = _entry_of(homes, home, record["default"])
+    if who not in entry["people"]:
+        entry["people"].append(who)
+    _within_bounds(homes)
+    iat = max(now, int(record["iat"]) + 1)
+    return {"default": record["default"], "homes": homes, "until": iat + RENEW_SEC, "iat": iat}
+
+
+def _entry_of(homes: list[dict[str, Any]], home: str, default: str) -> dict[str, Any]:
+    """The home's entry; a new one with the default's level where it has none."""
+    entry = next((e for e in homes if e["home"] == home), None)
+    if entry is None:
+        entry = {"home": home, "level": default, "people": []}
+        homes.append(entry)
+    return entry
+
+
+def _within_bounds(homes: list[dict[str, Any]]) -> None:
+    if len(homes) > signedobj.FOREIGN_HOMES_MAX:
+        raise ApproveError("the record has no room for another home")
+    if sum(len(e["people"]) for e in homes) > signedobj.FOREIGN_PEOPLE_MAX:
+        raise ApproveError("the record has no room for another person")
+
+

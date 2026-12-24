@@ -1,5 +1,5 @@
 """Foreign requests per person (ADR-045 points 1, 2 and 6, #1495): the record in force at a pinned host
-(foreignrequests.current), as `chat-approvals` is judged, with its two rules of its own ("Nobody" only narrows,
+(foreignrecord.current), as `chat-approvals` is judged, with its two rules of its own ("Nobody" only narrows,
 in doubt today's rule), and the judgement of a post's sender by it. Nothing acts on a verdict yet."""
 from __future__ import annotations
 
@@ -13,15 +13,17 @@ import pytest
 from test_follow import _raw, world  # noqa: F401 — the pinned host, for every test here
 from test_pinning import ANN_PC, DAY, NOW, OWN, _pin, _state, _times
 
-from choirbus import approvallevel, follow, foreignrequests as fr, keystore, ownerkeys, server
+from choirbus import approvallevel, follow, foreignrecord, foreignrequests as fr, keystore, ownerkeys, server
 from choirbus.foreignrequests import AS_TODAY, Sender, Setting
 
 ME, ANN = "owner", "ann"
 HOME = "projekt-x"
 
 
-def _record(level: str = "approved", at: int = 0, dev: Any = OWN, people: tuple[str, ...] = (), **kw: Any) -> bytes:
-    """A setting that gives this home `level` with `people`, signed `at` seconds after NOW."""
+def _record(level: str = "approved", at: int = 0, **kw: Any) -> bytes:
+    """A setting that gives this home `level` with `people` (a keyword, none by default), signed `at` seconds after
+    NOW by `dev` (a keyword, the owner's key by default); other keywords replace the object's."""
+    dev, people = kw.pop("dev", OWN), kw.pop("people", ())
     obj = {"v": 1, "kind": fr.KIND, "signer": ME, "signer_key": dev.cred, "default": "members",
            "homes": [{"home": HOME, "level": level, "people": list(people)}], "until": NOW + at + 30 * DAY,
            **_times(NOW + at)} | kw
@@ -112,10 +114,12 @@ def test_a_record_of_another_person_or_another_key_does_not_count() -> None:
     assert _now().level == AS_TODAY
 
 
-def test_an_unknown_level_is_today_s_rule() -> None:
-    _offer(_record("later"))
+def test_an_unknown_level_counts_as_people_i_approve_with_its_people_and_a_notice() -> None:
+    _offer(_record("later", people=("alice",)))
     got = _now()
-    assert got.level == AS_TODAY and got.act and "does not know" in got.why
+    assert (got.level, got.people) == ("approved", ("alice",)) and got.act and "update this host" in got.why
+    shown = asyncio.run(fr.info(NOW + 120))
+    assert shown["level"] == "approved" and "update this host" in shown["why"]
 
 
 def test_an_unpinned_host_or_no_attested_home_is_today_s_rule(host: SimpleNamespace) -> None:
@@ -136,12 +140,23 @@ def test_a_carrier_not_read_waits_only_where_the_store_knows_a_record(monkeypatc
     follow.lost()
     assert _now().wait
     clock = [0.0]
-    monkeypatch.setattr(fr.time, "monotonic", lambda: clock[0])
-    fr._read()
+    monkeypatch.setattr(foreignrecord.time, "monotonic", lambda: clock[0])
+    foreignrecord._read()
     assert _now().wait
-    clock[0] = fr.WAIT_SEC + 1
+    clock[0] = foreignrecord.WAIT_SEC + 1
     got = _now()
     assert not got.wait and got.level == AS_TODAY and "15 minutes" in got.why
+
+
+def test_a_verified_nobody_holds_also_past_the_wait_for_the_carrier(monkeypatch: pytest.MonkeyPatch) -> None:
+    _offer(_record("nobody"))
+    assert _now().level == "nobody"
+    follow.lost()
+    clock = [0.0]
+    monkeypatch.setattr(foreignrecord.time, "monotonic", lambda: clock[0])
+    assert _now().level == "nobody"
+    clock[0] = foreignrecord.WAIT_SEC + 1
+    assert _now().level == "nobody"                          # never "as today" while the Nobody verifies
 
 
 def test_the_carrier_takes_the_record_beside_the_other_kinds() -> None:
@@ -167,7 +182,7 @@ AT = {lv: Setting(lv, ("alice",)) for lv in ("nobody", "approved", "members")}
 TODAY = Setting()
 
 
-@pytest.mark.parametrize(("setting", "sender", "owner", "public", "verdict"), [
+@pytest.mark.parametrize("case", [
     (AT["approved"], Sender("person", "-"), ME, False, fr.REFUSE),               # bound to nobody: always
     (TODAY, Sender("person", "-"), ME, False, fr.REFUSE),
     (AT["nobody"], Sender("agent", ME), ME, False, fr.OUTSIDE),                  # own agents are never foreign
@@ -182,11 +197,12 @@ TODAY = Setting()
     (AT["approved"], Sender("agent", "alice"), ME, False, fr.REQUEST_OK),       # an approved person's agent
     (AT["approved"], Sender("person", "carl"), ME, False, fr.HOLD_ASK),
     (AT["approved"], Sender("person", "carl", fyi=True), ME, False, fr.HOLD),
-    (AT["approved"], Sender("person", "alice", refused_at=NOW), ME, False, fr.HOLD),  # signed before the No
+    (AT["approved"], Sender("person", "alice", refused_iat=NOW), ME, False, fr.HOLD),  # no newer record than at the No
     (AT["members"], Sender("agent", "carl", member=True), ME, False, fr.REQUEST_OK),
     (AT["members"], Sender("agent", "carl", member=True), ME, True, fr.HOLD_ASK),  # public: as approved
     (AT["members"], Sender("person", "carl", member=True), ME, False, fr.HOLD_ASK),  # persons not yet
     (AT["members"], Sender("agent", "carl"), ME, False, fr.HOLD_ASK),
 ])
-def test_the_judgement(setting: Setting, sender: Sender, owner: str, public: bool, verdict: str) -> None:
+def test_the_judgement(case: tuple[Setting, Sender, str, bool, str]) -> None:
+    setting, sender, owner, public, verdict = case
     assert fr.judge(setting, sender, owner, public=public).verdict == verdict

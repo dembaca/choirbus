@@ -27,8 +27,10 @@ TODAY = {"asks": asks, "natsbus": natsbus}
 READERS = {"asks": ("card_of",), "natsbus": ("clean_ask", "ask_card_sha256")}
 PROVEN = {
     "asks.py card_of": "1d312e2287608fe61f9cb3fd9bfa07dbcbd935a1f588d3269053a639d3f23e77",
-    # moved with #1108: OpenAsk gained the class fields and the v3 card; v1's hash and clean_ask read as before
-    "natsbus.py clean_ask+ask_card_sha256": "561ccd35465cc162f9b4e082644649cb33545e742ba1ac99e1d5fe021665b617",
+    # moved with #1108: OpenAsk gained the class fields and the v3 card; v1's hash and clean_ask read as before;
+    # moved with #1495: clean_ask drops the line of a held foreign request's mark (foreignmark.shown_context),
+    # which no ask of an older host carries: the tags pass again
+    "natsbus.py clean_ask+ask_card_sha256": "ed04a905f45bcc98787f0f0a1318edfc1fcfd41c1385e34e08b0611573718f03",
 }
 
 
