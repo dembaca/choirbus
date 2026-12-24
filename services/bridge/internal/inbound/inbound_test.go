@@ -1471,8 +1471,9 @@ func TestARenewedIdentityRecordWakesNoSweep(t *testing.T) {
 
 // RT-6.11 step 7, RT-6.42 step 13, RT-6.33, RT-6.13: the signal names pieces 6
 // and 7 (asks, replies and reactions) always, piece 8 only while the file
-// handler is wired (FileCopies) and piece 10 only while the permission handler
-// is wired (PermissionDMs), so a host before 0.118.0 still sees them.
+// handler is wired (FileCopies) and pieces 10 and 14 (the prompt's text for the
+// console, #1380) only while the permission handler is wired (PermissionDMs), so a
+// host before 0.118.0 still sees them.
 func TestTheSignalNamesThePiecesTheBridgeRuns(t *testing.T) {
 	for _, tc := range []struct {
 		files, permission bool
@@ -1480,8 +1481,8 @@ func TestTheSignalNamesThePiecesTheBridgeRuns(t *testing.T) {
 	}{
 		{false, false, []any{float64(6), float64(7)}},
 		{true, false, []any{float64(6), float64(7), float64(8)}},
-		{false, true, []any{float64(6), float64(7), float64(10)}},
-		{true, true, []any{float64(6), float64(7), float64(8), float64(10)}},
+		{false, true, []any{float64(6), float64(7), float64(10), float64(14)}},
+		{true, true, []any{float64(6), float64(7), float64(8), float64(10), float64(14)}},
 	} {
 		r := newRigWith(t, nil, func(b *Bridge) { b.FileCopies, b.PermissionDMs = tc.files, tc.permission })
 		r.connect(1)

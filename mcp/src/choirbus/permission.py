@@ -30,7 +30,7 @@ Mattermost call for a prompt: the bridge DMs it to the responsible human and car
 their answer back on `<bus>.hu.dm.<agent>.<anchor>`; a verdict counts only from that
 very person (`Pending.to`), one of the session's attested trusted anchors who approves.
 
-Where the bridge names piece 14 (none does yet) the console answers too (RT-6.13 step 11, #1380): a
+Where the bridge names piece 14 (since 0.132.0) the console answers too (RT-6.13 step 11, #1380): a
 no by a click, a yes only signed, checked by `approvals.verify_verdict` in `in_thread`.
 """
 
