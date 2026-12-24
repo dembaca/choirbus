@@ -2407,6 +2407,12 @@ _AT_NAME = re.compile(r"@+([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
 _AT_EVERYONE = re.compile(rf"@+({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
 
 
+def _joined(part: str, start: int, end: int) -> bool:
+    """The @s from start to end, written as themselves, stand right after a letter or digit."""
+    before = part[start - 1] if start else ""
+    return not part[start:end].strip("@") and before.isascii() and before.isalnum()
+
+
 def _found(part: str, pattern: re.Pattern[str]) -> list[tuple[int, int, str]]:
     """Where the @ of each mention stands in `part`, and the name. An @ right after a letter
     or digit is none (`a@b.example`), unless a backslash or a reference spells it: that
@@ -2416,8 +2422,7 @@ def _found(part: str, pattern: re.Pattern[str]) -> list[tuple[int, int, str]]:
     for m in pattern.finditer(read):
         start = at[m.start()]
         end = at[m.start(1)]
-        before = part[start - 1] if start else ""
-        if part[start:end].strip("@") == "" and before.isascii() and before.isalnum():
+        if _joined(part, start, end):
             continue
         found.append((start, end, m.group(1)))
     return found

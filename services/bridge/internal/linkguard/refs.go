@@ -58,18 +58,9 @@ func refs(text string) string {
 // `[text][ref]`, `[text][]`, `[text]` (not before `(` or `:`) with the label of
 // an odd definition.
 func usage(c *cursor, shut []int, i int, defs map[string][]string, st *refState) (int, string) {
-	r, p := c.r, i
-	if r[p] == '!' {
-		p++
-	}
-	text, end, ok := bracket(r, shut, p)
+	text, end, ok := usageText(c, shut, i)
 	if !ok {
-		// brackets inside the text: only before a ref, else the inner pair is the usage
-		k, found := c.pairs[p]
-		if !found || k+1 >= len(r) || r[k+1] != '[' {
-			return 0, ""
-		}
-		text, end = string(r[p+1:k]), k+1
+		return 0, ""
 	}
 	ref, refEnd, ok := reference(c, shut, i, end)
 	if !ok {
@@ -78,24 +69,48 @@ func usage(c *cursor, shut []int, i int, defs map[string][]string, st *refState)
 	if ref == "" {
 		ref = text
 	}
-	if url := st.oddURL(text, ref, defs[norm(ref)]); url != "" {
-		if st.grown > refGrowthMax {
-			return refEnd - i, removed(text)
-		}
-		rep := writtenOut(text, url)
-		d := utf8.RuneCountInString(rep) - (refEnd - i)
-		if st.grown+d > refGrowthMax {
-			st.grown = refGrowthMax + 1
-			return refEnd - i, removed(text)
-		}
-		st.grown += d
-		return refEnd - i, rep
-	}
-	if len(defs[norm(ref)]) == 0 {
+	urls := defs[norm(ref)]
+	if len(urls) == 0 {
 		// an undefined ref makes no link: what follows the `[` is read on
 		return 0, ""
 	}
-	return refEnd - i, string(r[i:refEnd])
+	if url := st.oddURL(text, ref, urls); url != "" {
+		return refEnd - i, st.replaced(text, url, refEnd-i)
+	}
+	return refEnd - i, string(c.r[i:refEnd])
+}
+
+// usageText is the `[text]` of a usage at i and where it ends. Brackets inside the text
+// count only before a ref, else the inner pair is the usage.
+func usageText(c *cursor, shut []int, i int) (string, int, bool) {
+	r, p := c.r, i
+	if r[p] == '!' {
+		p++
+	}
+	if text, end, ok := bracket(r, shut, p); ok {
+		return text, end, true
+	}
+	k, found := c.pairs[p]
+	if !found || k+1 >= len(r) || r[k+1] != '[' {
+		return "", 0, false
+	}
+	return string(r[p+1 : k]), k + 1, true
+}
+
+// replaced is what stands for an odd usage of size runes: written out, or past the growth
+// bound the label alone.
+func (st *refState) replaced(text, url string, size int) string {
+	if st.grown > refGrowthMax {
+		return removed(text)
+	}
+	rep := writtenOut(text, url)
+	d := utf8.RuneCountInString(rep) - size
+	if st.grown+d > refGrowthMax {
+		st.grown = refGrowthMax + 1
+		return removed(text)
+	}
+	st.grown += d
+	return rep
 }
 
 // reference reads what follows the text of a usage at i that ends at end: a `[ref]`,

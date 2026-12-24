@@ -105,28 +105,40 @@ func newCursor(r []rune) *cursor {
 
 // bracketed reads where the brackets of the text stand, then the link ends.
 func (c *cursor) bracketed() {
-	r := c.r
-	for i := 0; i < len(r); i++ {
-		switch {
-		case r[i] == '\\':
-			i++
-		case r[i] == '[':
-			c.opens = append(c.opens, i)
-		}
-	}
-	for i := 0; i+1 < len(r); i++ {
-		if r[i] == ']' && r[i+1] == '(' {
-			c.inner = append(c.inner, i)
-		}
-	}
+	c.opens, c.inner = opens(c.r), inner(c.r)
 	c.escapes()
-	c.pairs = pairs(r)
+	c.pairs = pairs(c.r)
 	for _, j := range c.pairs {
 		if c.destination(j + 1).ok {
 			c.links = append(c.links, j)
 		}
 	}
 	sort.Ints(c.links)
+}
+
+// opens are the `[` of a text, escaped ones aside.
+func opens(r []rune) []int {
+	var out []int
+	for i := 0; i < len(r); i++ {
+		switch r[i] {
+		case '\\':
+			i++
+		case '[':
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// inner is where a `](` stands.
+func inner(r []rune) []int {
+	var out []int
+	for i := 0; i+1 < len(r); i++ {
+		if r[i] == ']' && r[i+1] == '(' {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // pairs gives each `[` the `]` that pairs with it, as Mattermost does, within a

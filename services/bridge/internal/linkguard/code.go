@@ -73,16 +73,24 @@ func (s *codeScan) line(i int) int {
 	if line[0] != ' ' && line[0] != '\t' {
 		s.inItem = false
 	}
-	if m := openRE.FindStringSubmatch(line); m != nil && !s.noFence {
-		if last, ok := s.closing(i, m[1], m[2]); ok {
-			return s.fence(i, last)
-		}
-		s.noFence = true
-	} else if inItemRE.MatchString(line) {
-		s.inItem = true
+	if last, ok := s.opened(i); ok {
+		return s.fence(i, last)
 	}
 	s.spans(s.starts[i], line)
 	return i + 1
+}
+
+// opened is the closing line of a fence that opens on line i, false where none does. It
+// notes a fence line in doubt and a fence behind a list marker.
+func (s *codeScan) opened(i int) (int, bool) {
+	m := openRE.FindStringSubmatch(s.lines[i])
+	if m == nil || s.noFence {
+		s.inItem = s.inItem || m == nil && inItemRE.MatchString(s.lines[i])
+		return 0, false
+	}
+	last, ok := s.closing(i, m[1], m[2])
+	s.noFence = !ok
+	return last, ok
 }
 
 func (s *codeScan) fence(first, last int) int {
@@ -111,7 +119,7 @@ func (s *codeScan) closing(i int, head, run string) (int, bool) {
 
 func (s *codeScan) indented(i int, head, run string) (int, bool) {
 	width := len(head)
-	if s.inItem || strings.Contains(head, "\t") || width > 3 && !s.itemHolds(i, width) {
+	if s.inDoubt(i, head) {
 		return 0, false
 	}
 	for j := i + 1; j < len(s.lines); j++ {
@@ -127,6 +135,14 @@ func (s *codeScan) indented(i int, head, run string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// inDoubt: an indented fence on line i that is not trusted whatever follows.
+func (s *codeScan) inDoubt(i int, head string) bool {
+	if s.inItem || strings.Contains(head, "\t") {
+		return true
+	}
+	return len(head) > 3 && !s.itemHolds(i, len(head))
 }
 
 // itemHolds: a list item above holds line i, its text at most three spaces left of width.
@@ -152,21 +168,27 @@ func (s *codeScan) itemHolds(i, width int) bool {
 func (s *codeScan) itemText(j int) int {
 	line := s.lines[j]
 	m := itemRE.FindStringSubmatch(line)
-	if m == nil || len(m[0]) >= len(line) || line[len(m[0])] == ' ' || line[len(m[0])] == '\t' {
+	if m == nil || blankAt(line, len(m[0])) {
 		return 0
 	}
-	if m[1] != "" && m[1] != "1" && j > 0 && !blankLine(s.lines[j-1]) {
+	if interrupts := m[1] == "" || m[1] == "1"; !interrupts && s.inParagraph(j) {
 		return 0
 	}
 	return len(m[0])
 }
+
+// inParagraph: line j follows a line that is not blank.
+func (s *codeScan) inParagraph(j int) bool { return j > 0 && !blankLine(s.lines[j-1]) }
+
+// blankAt: line has nothing, a space or a tab at i.
+func blankAt(line string, i int) bool { return i >= len(line) || line[i] == ' ' || line[i] == '\t' }
 
 const escapable = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
 func (s *codeScan) spans(start int, line string) {
 	for j := 0; j < len(line); {
 		switch {
-		case line[j] == '\\' && j+1 < len(line) && strings.IndexByte(escapable, line[j+1]) >= 0:
+		case escapes(line, j):
 			s.tainted = s.tainted || line[j+1] == '`'
 			j += 2
 		case line[j] == '`':
@@ -176,6 +198,11 @@ func (s *codeScan) spans(start int, line string) {
 			j++
 		}
 	}
+}
+
+// escapes: the backslash at i takes the byte after it.
+func escapes(text string, i int) bool {
+	return text[i] == '\\' && i+1 < len(text) && strings.IndexByte(escapable, text[i+1]) >= 0
 }
 
 func ticks(line string, j int) int { return len(line) - j - len(strings.TrimLeft(line[j:], "`")) }
@@ -212,11 +239,16 @@ func Reference(text string) (int, string) {
 	}
 	ref := referenceRE.FindString(text)
 	read := html.UnescapeString(ref)
-	// UnescapeString also reads a name's prefix (`&ampx;`), which Mattermost does not
-	if ref == "" || read == ref || len(read) > 1 && strings.HasSuffix(read, ";") && ref != "&semi;" {
+	if ref == "" || read == ref || onlyPrefix(ref, read) {
 		return 0, ""
 	}
 	return len(ref), read
+}
+
+// onlyPrefix: UnescapeString also reads a name's prefix (`&ampx;`), which Mattermost
+// does not: the rest of the name and its `;` stay.
+func onlyPrefix(ref, read string) bool {
+	return len(read) > 1 && strings.HasSuffix(read, ";") && ref != "&semi;"
 }
 
 var cuts = strings.NewReplacer("\v", " ", "\f", " ")
@@ -230,7 +262,7 @@ func Spaced(text string) string { return cuts.Replace(text) }
 func Unescape(text string) string {
 	var b strings.Builder
 	for i := 0; i < len(text); {
-		if text[i] == '\\' && i+1 < len(text) && strings.IndexByte(escapable, text[i+1]) >= 0 {
+		if escapes(text, i) {
 			b.WriteByte(text[i+1])
 			i += 2
 			continue

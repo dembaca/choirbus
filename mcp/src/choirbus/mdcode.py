@@ -45,6 +45,11 @@ def _closes(line: str, run: str) -> bool:
     return not line[len(run):].strip().strip(run[0])
 
 
+def _escapes(text: str, i: int) -> bool:
+    """The backslash at i takes the character after it."""
+    return text[i] == "\\" and i + 1 < len(text) and text[i + 1] in _ESCAPABLE
+
+
 class _Scan:
     def __init__(self, text: str) -> None:
         self.text = text
@@ -96,7 +101,7 @@ class _Scan:
     def _indented(self, i: int, head: str, run: str) -> int | None:
         """The closing line of an indented fence, None where it is in doubt."""
         width = len(head)
-        if self.in_item or "\t" in head or (width > 3 and not self._item_holds(i, width)):
+        if self._in_doubt(i, head):
             return None
         for j in range(i + 1, len(self.lines)):
             if not self.lines[j].strip(" \t"):
@@ -107,6 +112,12 @@ class _Scan:
             if at <= width + 3 and _closes(self.lines[j].lstrip(" \t"), run):
                 return j if at == width else None
         return None
+
+    def _in_doubt(self, i: int, head: str) -> bool:
+        """An indented fence on line i that is not trusted whatever follows."""
+        if self.in_item or "\t" in head:
+            return True
+        return len(head) > 3 and not self._item_holds(i, len(head))
 
     def _item_holds(self, i: int, width: int) -> bool:
         """A list item above holds line i, its text at most three spaces left of `width`."""
@@ -127,14 +138,15 @@ class _Scan:
         """Where the text of the list item on line j starts, 0 where none starts there.
         "2." does not interrupt a paragraph, so it may be one of its lines."""
         m = _ITEM.match(self.lines[j])
-        if not m or (m[1] not in (None, "1") and j and self.lines[j - 1].strip(" \t")):
+        if not m:
             return 0
-        return m.end()
+        in_paragraph = bool(j and self.lines[j - 1].strip(" \t"))
+        return 0 if m[1] not in (None, "1") and in_paragraph else m.end()
 
     def _spans(self, start: int, line: str) -> None:
         j = 0
         while j < len(line):
-            if line[j] == "\\" and line[j + 1:j + 2] in _ESCAPABLE and j + 1 < len(line):
+            if _escapes(line, j):
                 self.tainted = self.tainted or line[j + 1] == "`"
                 j += 2
             elif line[j] == "`":
@@ -183,7 +195,7 @@ def seen(text: str) -> tuple[str, list[int]]:
     i = 0
     while i < len(text):
         char, size = text[i], 1
-        if char == "\\" and i + 1 < len(text) and text[i + 1] in _ESCAPABLE:
+        if _escapes(text, i):
             char, size = text[i + 1], 2
         elif char == "&" and (m := REFERENCE.match(text, i)) and (read := reference(m[0])) != m[0]:
             char, size = read, len(m[0])

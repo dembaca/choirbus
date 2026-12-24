@@ -267,14 +267,17 @@ class _Links:
         # the `]` after backslashes that end a link, behind an even and an odd number of them
         self._ok_even: list[int] = []
         self._ok_odd: list[int] = []
-        for m in found(r"(\\+)\]", text):
-            if self._after(m.end()):
-                (self._ok_odd if len(m[1]) % 2 else self._ok_even).append(m.end() - 1)
+        self._escaped_ends()
         # the `]` that closes each `[` as Mattermost pairs them, and those of a link
         self.pairs = _pairs(text)
         self._links = sorted(j for j in self.pairs.values() if self._after(j + 1))
         self._hit: _Link | None = None
         self._done = False
+
+    def _escaped_ends(self) -> None:
+        for m in re.finditer(r"(\\+)\]", self.text):
+            if self._after(m.end()):
+                (self._ok_odd if len(m[1]) % 2 else self._ok_even).append(m.end() - 1)
 
     def _next(self, stops: list[int], i: int) -> int:
         k = bisect_left(stops, i)
@@ -304,6 +307,12 @@ class _Links:
         self._seen[p] = found = self._read(p)
         return found
 
+    def _dest_end(self, p: int) -> int:
+        """Where a plain destination from p stops, p where there is none: also with a
+        `(` left open before a link, which Mattermost reads on, so the link inside is it."""
+        k = self._next(self._blank, p)
+        return p if self._next(self._inner, self._next(self._open, p)) < k - 1 else k
+
     def _read(self, p: int) -> tuple[int, int, int, str | None] | None:
         text = self.text
         if p >= len(text) or text[p] != "(":
@@ -313,9 +322,8 @@ class _Links:
             k = self._next(self._angle, p + 1)
             if k < len(text) and text[k] == ">" and (rest := self._closing(k + 1)):
                 return rest[0], p, k + 1, rest[1]
-        k = self._next(self._blank, p)
-        # a `(` left open before a link: Mattermost reads on, and the link inside is the link
-        if k == p or self._next(self._inner, self._next(self._open, p)) < k - 1 or not (rest := self._closing(k)):
+        k = self._dest_end(p)
+        if k == p or not (rest := self._closing(k)):
             return None
         return rest[0], p, k, rest[1]
 
@@ -328,16 +336,20 @@ class _Links:
         if pair is not None and self._after(pair + 1):
             k = bisect_left(self._links, ls)
             return -1 if self._links[k] < pair else pair
-        stop = self._next(self._label, ls)
-        end = -1
-        if (k := bisect_left(self._ok_even, ls)) < len(self._ok_even) and self._ok_even[k] < stop:
-            end = self._ok_even[k]
-        elif stop < len(self.text) and self.text[stop] == "]" and self._after(stop + 1):
-            end = stop
-        elif (k := bisect_left(self._ok_odd, stop) - 1) >= 0 and self._ok_odd[k] >= ls:
-            end = self._ok_odd[k]
+        end = self._pattern_end(ls)
         k = bisect_left(self._open, ls)
         return -1 if k < len(self._open) and self._open[k] < end else end
+
+    def _pattern_end(self, ls: int) -> int:
+        """The label end the pattern's backtracking finds."""
+        stop = self._next(self._label, ls)
+        if (k := bisect_left(self._ok_even, ls)) < len(self._ok_even) and self._ok_even[k] < stop:
+            return self._ok_even[k]
+        if stop < len(self.text) and self.text[stop] == "]" and self._after(stop + 1):
+            return stop
+        if (k := bisect_left(self._ok_odd, stop) - 1) >= 0 and self._ok_odd[k] >= ls:
+            return self._ok_odd[k]
+        return -1
 
     def inline_at(self, p: int) -> bool:
         """An inline link's `(…)` stands at p."""
