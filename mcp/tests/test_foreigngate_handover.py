@@ -210,7 +210,7 @@ def test_a_wait_whose_write_failed_keeps_no_copy_that_hides_the_store(monkeypatc
     g = _judging(client)
     asyncio.run(g.inbox._classified(e, None))
     assert not foreignhold._local.held and e.post.id not in foreignhold.held_for(AGENT)
-    assert e.post.id in g._timers                                           # judged again from its timer
+    assert e.post.id in g._unkept and foreigngate._UNKEPT in g._timers          # judged again from the shared timer
 
 
 # --- the hand-over: queued first, owed until collected, never cancelled half ------------------------------------
@@ -312,6 +312,41 @@ def test_more_than_the_store_keeps_waiting_are_judged_from_their_timers(monkeypa
         await asyncio.sleep(1.5)
     asyncio.run(run())
     assert len(g.inbox.queued) == 7
+
+
+def test_past_the_bound_of_posts_waiting_unkept_the_oldest_is_judged_no_more_and_stays_hidden(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.63 step 5: posts that wait with no entry share one timer, at most UNKEPT_MAX per agent; the oldest past
+    it has no entry and no timer, is never handed on, and every read path holds it back while its verdict does."""
+    from test_foreignview import _read as _view
+
+    client = Port()
+    _setting("approved", ("alice", "stranger"))
+    real, waits = foreigngate.current, [True]
+
+    async def setting(now: float | None = None) -> foreignrecord.Setting:
+        return _wait_setting() if waits[0] else await real(now)
+    monkeypatch.setattr(foreigngate, "current", setting)
+    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.3)
+    monkeypatch.setattr(foreignhold, "LATER_MAX", 0)
+    monkeypatch.setattr(foreigngate, "UNKEPT_MAX", 3)
+    g = _judging(client)
+    posts = []
+
+    async def run() -> None:
+        for n in range(5):
+            e = _person_post(f"mm{n:04d}" + "p" * 20)
+            e = dataclasses.replace(e, post=dataclasses.replace(e.post, message=f"@{AGENT} {TEXT}"))
+            client.memory[e.post.id] = e.post
+            posts.append(e.post)
+            await g.inbox._classified(e, None)
+        assert list(g._unkept) == [p.id for p in posts[2:]]
+        assert [k for k in g._timers if k.startswith("mm")] == []             # one timer for all of them
+        assert await asyncio.to_thread(_view, posts[:1]) == ["held back, from stranger"]  # judged no more
+        waits[0] = False
+        await asyncio.sleep(1.0)
+    asyncio.run(run())
+    assert sorted(e.post.id for e in g.inbox.queued) == [p.id for p in posts[2:]]
 
 
 def test_an_error_while_judging_again_keeps_the_timer_and_the_next_entry(monkeypatch: pytest.MonkeyPatch) -> None:

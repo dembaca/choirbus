@@ -755,7 +755,10 @@ class WebSocketInbox:
         pid, user, emoji = reaction.post_id, reaction.user_id, reaction.emoji_name
         if not pid or not emoji or user == self._bot_user_id:
             return
-        if not await self._foreign.for_model(pid, user, emoji):
+        def again() -> Any:
+            return self._queue_reaction(reaction, channel_id, replayed=replayed, via=via, answer_seq=answer_seq,
+                                        signed=signed)
+        if not await self._foreign.for_model(pid, user, emoji, again):
             return  # not an open ask of the agent's; RT-6.63 step 7: the server's own ask takes its answers
         key = asks.seen_key(pid, user, emoji)
         if via and answer_seq:

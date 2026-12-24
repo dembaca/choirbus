@@ -454,6 +454,8 @@ async def info(now: float | None = None) -> Mapping[str, Any]:
 NOS_LOST = ("this host's store of held requests could not be read and was started anew: earlier \"No\" answers "
             "are forgotten, and approved people and home members are asked about, not let through, until the "
             "setting is signed again on the console's Manage page")
+STORE_UNREADABLE = ("this host's store of held requests cannot be read: held requests stay held, and answers to "
+                    "the agent's own asks wait until it can be read")
 
 
 def _lost_warning(got: Setting) -> dict[str, str]:
@@ -463,7 +465,7 @@ def _lost_warning(got: Setting) -> dict[str, str]:
     try:
         lost = foreignhold.nos_lost()
     except foreignhold.Busy:
-        return {}
+        return {"warning": STORE_UNREADABLE}
     return {"warning": NOS_LOST} if lost and got.iat <= lost else {}
 
 

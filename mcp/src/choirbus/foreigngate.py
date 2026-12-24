@@ -46,6 +46,7 @@ PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 PASS, DECIDED, LATER = "", "decided", "later"  # what `arrive` says
 SKIP = "skip"  # a bridge's copy of a NATS post kept or held: never delivered (no second delivery, no text)
 RETRY_SEC = 30.0  # a post whose follow (or the carrier) is not settled is judged again this often
+UNKEPT_MAX = 256  # posts waiting with no entry in the store (beyond LATER_MAX, or not written) per agent
 RELEASE_TRIES = 10  # a released post not read is tried again this often in a process, then at the next start
 SWEEP_TRIES = 3     # ... and at a new process's start, while its consumer replays it (foreignrewind), every
 SWEEP_WAIT_SEC = 5.0  # this many seconds
@@ -109,6 +110,7 @@ class Gate:
     _asking: set[str] = field(default_factory=set, repr=False)    # entries whose ask is being sent now
     _handing: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # entry -> the events handing it on now
     _unfound: dict[str, int] = field(default_factory=dict, repr=False)  # entry marked `out` -> sweeps that missed it
+    _unkept: dict[str, tuple[Any, str | None]] = field(default_factory=dict, repr=False)  # waits, no entry (wait)
 
     @property
     def client(self) -> Any:
@@ -178,8 +180,28 @@ class Gate:
             return  # past 24 h: never released
         if kept:
             self.once_in(post.id, RETRY_SEC, lambda: self.safely(post.id, event=event, channel_type=channel_type))
-        else:  # beyond LATER_MAX, or not written: no entry, so the timer judges the post itself, as the inbox does
-            self.once_in(post.id, RETRY_SEC, lambda: self._judge_again(event, channel_type))
+        else:  # beyond LATER_MAX, or not written: no entry, so one timer judges these posts, as the inbox does
+            self._wait_unkept(event, channel_type)
+
+    def _wait_unkept(self, event: Any, channel_type: str | None) -> None:
+        """At most UNKEPT_MAX such posts per agent, judged again by one timer; past it the oldest is judged no more:
+        no entry, no timer, never handed on, and held back on every read path while its verdict holds it."""
+        self._unkept.pop(event.post.id, None)
+        self._unkept[event.post.id] = (event, channel_type)
+        while len(self._unkept) > UNKEPT_MAX:
+            gone = next(iter(self._unkept))
+            del self._unkept[gone]
+            log.info("foreign requests: post %s is judged no more: more than %d wait unkept", gone, UNKEPT_MAX)
+        self.once_in(_UNKEPT, RETRY_SEC, self._judge_unkept)
+
+    async def _judge_unkept(self) -> None:
+        waiting, self._unkept = self._unkept, {}
+        for event, channel_type in waiting.values():
+            try:
+                await self._judge_again(event, channel_type)
+            except Exception as exc:  # noqa: BLE001 — the next ones are judged; this one waits again
+                log.info("foreign requests: post %s not judged again: %s", event.post.id, type(exc).__name__)
+                self._wait_unkept(event, channel_type)
 
     async def _judge_again(self, event: Any, channel_type: str | None) -> None:
         """A waiting post the store did not keep, judged from its timer: by its entry where one was written since,
@@ -439,15 +461,22 @@ class Gate:
         if self.me:
             _ENDED.add(self.me)
 
-    async def for_model(self, ask: str, user: str, emoji: str) -> bool:
+    async def for_model(self, ask: str, user: str, emoji: str,
+                        again: Callable[[], Awaitable[Any]] | None = None) -> bool:
         """Whether a reaction goes on to the model: one to an open ask of the agent, never to the server's ask
-        for a held post, which this takes (RT-6.63 step 7), also where no entry names that ask."""
+        for a held post, which this takes (RT-6.63 step 7), also where no entry names that ask. Where the store
+        cannot tell (Busy), `again` takes the reaction anew in RETRY_SEC, so an answer to the agent's own ask is
+        never lost."""
         if not asks.is_open(self.me, ask):
             return False
         try:
             if not asks.is_foreign(self.me, ask) and foreignhold.entry_of_ask(self.me, ask) is None:
                 return True
             await foreignanswer.answer(self, ask, user, emoji)
+        except foreignhold.Busy:
+            if again is not None and not asks.is_foreign(self.me, ask):
+                self.once_in(f"{_AGAIN}{ask} {user} {emoji}", RETRY_SEC, again)
+            log.info("answer to ask %s not judged: the store is busy; taken anew in %ss", ask, RETRY_SEC)
         except Exception as exc:  # noqa: BLE001 — the server's ask all the same: never the model's
             log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
         return False
@@ -502,6 +531,7 @@ def _undecided(v: Any) -> bool:
 
 
 _ASKS = " asks"  # the timer of the asks that did not go out (no post id has a space)
+_UNKEPT = " unkept"  # the timer of the posts that wait with no entry (Gate._wait_unkept)
 _SWEEP = " sweep"  # the timer of the next sweep
 _SWEPT: set[str] = set()  # the agents whose held entries this process judged again, none left waiting
 _ENDED: set[str] = set()  # the agents whose session ended in this process, before their next one connected
@@ -648,6 +678,7 @@ async def _as_kept(a: _Arrival, kept: Held) -> str:
 # --- the judgement the inbox and the read paths share (foreignview) -----------------------------------------------
 
 SHOWN = (AS_TODAY, fr.OUTSIDE, fr.REQUEST_OK)  # the verdicts whose post the agent reads as it is
+_AGAIN = "again "  # once_in's key of a reaction taken anew (for_model)
 _READ = object()  # answers_own_question: read the thread's facts (gate.thread_facts)
 
 
@@ -767,12 +798,13 @@ async def answers_own_question(client: ChatPort, me: str, i: Item) -> bool:
         return False
     if post.create_at - facts.last.get(me, 0) > foreignhold.HELD_SEC * 1000:
         return False
-    person = post.user_id.startswith(PERSON)
-    # a person by the root's person mentions alone, an agent by its agent mentions: `hu:alice` is never the agent
-    # `alice` the root named, so no person's reply passes a "Nobody" or a kept "No" by an agent's name
-    names = {n.lower() for n in (facts.people if person else facts.named)}
+    if post.user_id.startswith(PERSON):
+        # a person by the root's person mentions alone, by the id (`hu:<anchor>`), never by a name shown: `hu:alice`
+        # is never the agent `alice` the root named, so no person's reply passes a "Nobody" or a kept "No" so
+        return post.user_id[len(PERSON):].lower() in {n.lower() for n in facts.people}
+    names = {n.lower() for n in facts.named}
     who = (await gate.author_name(client, post)).lower().lstrip("@")
-    return bool(names & {who, post.user_id.removeprefix(PERSON).lower()})
+    return bool(names & {who, post.user_id.lower()})
 
 
 async def _act(a: _Arrival, v: _Verdict) -> str:

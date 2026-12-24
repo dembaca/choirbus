@@ -204,6 +204,21 @@ def test_a_record_of_the_future_hides_no_nobody_from_before_it(monkeypatch: pyte
     assert _now().level == "nobody"
 
 
+def test_beside_a_record_of_the_future_an_older_one_only_narrows() -> None:
+    """An older "approved" beside it releases nothing (today's rule, as for the future record alone); two older
+    records of one second of which only one says Nobody are no Nobody, as without the future one."""
+    future = foreignrecord.signedobj.SKEW_SEC + 3600
+    _offer(_record("approved", at=5))
+    _offer(_record("approved", at=future))
+    got = _now()
+    assert got.level != "approved" and "future" in got.why
+    _offer(_record("nobody", at=7))
+    _offer(_record("approved", people=("bob",), at=7))
+    assert _now().level != "nobody"
+    _offer(_record("nobody", at=9))
+    assert _now().level == "nobody"
+
+
 def test_a_read_carrier_starts_the_next_wait_anew_also_while_nobody_holds(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [0.0]
     monkeypatch.setattr(foreignrecord.time, "monotonic", lambda: clock[0])

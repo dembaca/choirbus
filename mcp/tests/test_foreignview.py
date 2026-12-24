@@ -509,7 +509,6 @@ def test_in_doubt_a_root_naming_the_agent_by_another_own_name_is_held(monkeypatc
     assert _names_doubt(monkeypatch, lambda _c: frozenset({AGENT, "carl-readable"})) == [HELD]
 
 
-@pytest.mark.xfail(strict=True, reason="#1521 question a: own names unreadable in doubt, a mention by one shows")
 def test_in_doubt_with_the_own_names_unreadable_a_root_naming_the_agent_is_held(
         monkeypatch: pytest.MonkeyPatch) -> None:
     _setting("nobody")
@@ -526,3 +525,42 @@ def test_every_dm_a_session_reads_has_a_dm_id() -> None:
 
     assert ids.dm_seq(nats_port.post_id(natsbus.DM_SINCE, 7)) == 7
     assert ids.dm_seq(nats_port.post_id(HOME, 7)) is None
+
+
+def test_a_person_answers_only_the_agent_s_own_root_that_mentions_their_id_in_that_thread(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-045 point 6's limits for a person: the root is the agent's own post (by its NATS author, not its text),
+    the mention is in the root (not in a later reply by a third party), by the person's id (`hu:<anchor>`), never
+    by the name the bridge shows, and the answer is a reply in exactly that thread."""
+    _setting("nobody")
+    now = int(time.time() * 1000)
+
+    async def shown(_c: Any, p: Post) -> str:
+        return "Bob Shown" if p.user_id == "hu:bob" else p.user_id
+    monkeypatch.setattr(gate, "author_name", shown)
+    held = "held back, from bob"
+    mine = _post(1, AGENT, "@bob which port?", create_at=now - 5000)
+    reply = _post(2, "hu:bob", "8080", root_id=mine.id, create_at=now - 1000)
+    assert _thread_of(mine, reply) == [mine.message, "8080"]
+    other = _post(3, natsbus.agent_name("carl", "U" + "D" * 55), "@bob which port?", create_at=now - 5000)
+    named = dataclasses.replace(reply, root_id=other.id, message=f"@{AGENT} 8080")         # addressed by a mention
+    assert _thread_of(other, named)[1] == held                                                # not the agent's root
+    plain = _post(4, AGENT, "which port?", create_at=now - 5000)
+    third = _post(5, FRIEND, "@bob do tell", root_id=plain.id, create_at=now - 3000)
+    assert _thread_of(plain, third, dataclasses.replace(reply, root_id=plain.id))[2] == held  # a reply's mention
+    by_name = _post(6, AGENT, "@Bob.Shown which port?", create_at=now - 5000)
+    assert _thread_of(by_name, dataclasses.replace(reply, root_id=by_name.id))[1] == held     # by a name shown
+    elsewhere = _post(7, "hu:bob", f"@{AGENT} 8080", create_at=now - 500)
+    assert _read([mine, reply, elsewhere]) == [mine.message, "8080", held]                    # not in that thread
+
+
+def test_in_doubt_what_the_store_holds_stays_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The judgement failed: a post the store holds that `_may_address` would not hit (a root that names the
+    agent by no name of its own) stays held."""
+    _setting("nobody")
+    foreignhold.hold(_entry(1, ask="n1:x:801"))
+
+    async def failed(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("judgement failed")
+    monkeypatch.setattr(foreignview, "_hidden", failed)
+    assert _read([_post(1, message=TEXT), _post(2, message=TEXT)]) == [HELD, TEXT]
