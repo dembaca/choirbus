@@ -97,6 +97,22 @@ def test_the_homes_owner_is_read_from_the_record_and_a_malformed_one_is_ignored(
         assert decoded(home_owner=bad).home_owner == ""
 
 
+@pytest.mark.parametrize("extra", [
+    {"not_yet_known": "x"}, {"not_yet_known": {"a": [1]}},
+    {"home_public": True}, {"home_public": False}, {"home_public": None}, {"home_public": "no"},
+])
+def test_a_key_the_reader_does_not_know_drops_no_record_and_changes_no_field(extra: dict[str, Any]) -> None:
+    """RT-6.41: a newer login service may add keys, so this reader (the console server's too) must not
+    become strict about them. `home_public` is left out of the comparison: a reader may come to read it."""
+    def read(record: dict[str, Any]) -> dict[str, Any]:
+        fields = dataclasses.asdict(decode_attestation(json.dumps(record).encode(), AGENT))
+        fields.pop("home_public", None)
+        return fields
+
+    record = json.loads(body(home="home", home_owner="u7"))
+    assert read(record | extra) == read(record)
+
+
 @pytest.mark.parametrize("bad", [
     body(v=2), body(v=None), body(v=True), body(v="1"), body(v=1.0), body(agent="agent-someone-else"), body(owner=("Bad Anchor", "alice")),
     body(owner=("u1", "Not A Name")), body(trusted=tuple((f"u{i}", f"n{i}") for i in range(33))),
