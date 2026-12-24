@@ -86,20 +86,29 @@ func newSessionAfter(t *testing.T, c *cl, frozen bool) (string, chan *nats.Msg) 
 	return a.name, c.listen(b, sessionSubs(a.name)...)
 }
 
-// sessionState says what of the current state msgs bring agent: its own attestation, the key
-// list and the trust object.
-func sessionState(msgs []*nats.Msg, agent string) (attestation, keys, trust bool) {
+// state is what of the current state a new session got: its own attestation, the key list and
+// the trust object.
+type state struct{ attestation, keys, trust bool }
+
+var (
+	allThere  = state{true, true, true}
+	noneThere = state{}
+)
+
+// sessionState says what of the current state msgs bring agent.
+func sessionState(msgs []*nats.Msg, agent string) state {
+	var got state
 	for _, m := range msgs {
 		switch m.Sub.Subject {
 		case "deliver." + agent + ".presence":
-			attestation = attestation || m.Subject == "presence.attest."+agent+".v1"
+			got.attestation = got.attestation || m.Subject == "presence.attest."+agent+".v1"
 		case "deliver." + agent + ".keys":
-			keys = keys || m.Subject == keysSubjectOfAnn
+			got.keys = got.keys || m.Subject == keysSubjectOfAnn
 		case "deliver." + agent + ".trust":
-			trust = trust || string(m.Data) == "r1"
+			got.trust = got.trust || string(m.Data) == "r1"
 		}
 	}
-	return attestation, keys, trust
+	return got
 }
 
 // pausedCount is how many of agent's three consumers are paused.
@@ -124,12 +133,11 @@ func TestANewSessionAfterADeadStillBoundConnectionGetsItsStateAfterThePause1401(
 		t.Errorf("%d of the %d consumers paused while the old connection is still bound", n, len(boundConsumers))
 	}
 	early := take(bch, lostPause/2)
-	if at, k, tr := sessionState(early, agent); at || k || tr {
-		t.Fatalf("within the pause: attestation %v, key list %v, trust %v", at, k, tr)
+	if got := sessionState(early, agent); got != noneThere {
+		t.Fatalf("within the pause the new session has %+v, want none of it", got)
 	}
-	at, k, tr := sessionState(take(bch, lostPause+2*time.Second), agent)
-	if !at || !k || !tr {
-		t.Fatalf("after the pause the new session has: attestation %v, key list %v, trust %v", at, k, tr)
+	if got := sessionState(take(bch, lostPause+2*time.Second), agent); got != allThere {
+		t.Fatalf("after the pause the new session has %+v, want all of it", got)
 	}
 }
 
@@ -141,8 +149,7 @@ func TestANewSessionWithNothingBoundIsNotPaused1401(t *testing.T) {
 	if n := c.pausedCount(agent); n != 0 {
 		t.Errorf("%d consumers paused although nothing was bound", n)
 	}
-	at, k, tr := sessionState(take(bch, lostPause/2), agent)
-	if !at || !k || !tr {
-		t.Fatalf("at once the new session has: attestation %v, key list %v, trust %v", at, k, tr)
+	if got := sessionState(take(bch, lostPause/2), agent); got != allThere {
+		t.Fatalf("at once the new session has %+v, want all of it", got)
 	}
 }

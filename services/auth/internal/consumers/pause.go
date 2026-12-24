@@ -46,11 +46,16 @@ func AfterLoss(ctx context.Context, lost bool) context.Context {
 // alone, before the new process has subscribed (RT-6.35 step 3a). Else ctx itself: a new session
 // whose old connection was closed, a first login and a scheduled renewal make no consumer paused.
 func (m *Manager) pausedIfBound(ctx context.Context, ci *consumerInfo, freshSession bool) context.Context {
-	if !freshSession || ci == nil || !ci.PushBound || lostOf(ctx) {
+	if !freshSession || lostOf(ctx) || !stillBound(ci) {
 		return ctx
 	}
 	m.log.Info("consumers", "event", "still bound at a new session, made anew paused", "consumer", ci.Name)
 	return AfterLoss(ctx, true)
+}
+
+// stillBound says whether ci, a consumer that exists, still has a push subscriber.
+func stillBound(ci *consumerInfo) bool {
+	return ci != nil && ci.PushBound
 }
 
 func lostOf(ctx context.Context) bool {
