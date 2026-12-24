@@ -1,0 +1,330 @@
+// The server's ask about a foreign request (ADR-045, RT-6.63 step 7): the box open on the owner's row, with
+// "Yes, and here", "Once" and "No". Everything the passkey needs is looked up before the click: the browser
+// asks for the gesture only right after one.
+import { useEffect, useRef, useState } from "react"
+import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
+import { loginHref } from "../api/http"
+import { foreignRequestsEnvelope } from "../trust/build"
+import {
+  heldRecord, namesByAnchor, requester, type HeldRecord, type Requester,
+} from "../trust/foreign"
+import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
+import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
+import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
+import { approvalHomes, held, sendRecord } from "./approvalsSign"
+import { Markdown } from "./markdown"
+import type { ShownName } from "./agents"
+import { approvedAfter, FOREIGN_NAMES } from "./foreignState"
+import { followSignerOf } from "./TrustFollow"
+import { failureText, loadKey } from "./TrustParts"
+import type { Outcome } from "./Asks"
+
+/** What the page read to judge foreign requests: null where the login service gave none. */
+export interface ForeignData { homes: HomesAnswer | null; keys: KeysView | null }
+
+/** Reads the homes and the person's keys while such an ask is on the page, anew when the asks or their
+ * records change. Null until read. */
+export function useForeignData(api: ConsoleApi, asks: readonly Ask[]): ForeignData | null {
+  const [data, setData] = useState<ForeignData | null>(null)
+  const wanted = asks.flatMap((a) => a.foreign ? [`${a.id} ${a.foreign.iat}`] : []).sort().join(",")
+  useEffect(() => {
+    if (wanted === "") return
+    let gone = false
+    void Promise.all([api.homes().catch(() => null), api.keysList().catch(() => null)])
+      .then(([homes, keys]) => { if (!gone) setData({ homes, keys }) })
+    return () => { gone = true }
+  }, [api, wanted])
+  return data
+}
+
+/** The row's title: only a person the page looked up, never the ask's word. A requesting agent stands with the
+ * name the console shows for it (`from`), its person behind. */
+export function foreignTitle(f: ForeignInfo, who: Requester | null, agent: string, from: ShownName): string {
+  if (who === null) return `A request to ${agent}`
+  const shown = from.shared ? `${from.text} · ${from.id}` : from.text
+  return `${f.from === "agent" ? `${shown} (${who.name})` : who.name} asks ${agent}`
+}
+
+export const foreignWho = (f: ForeignInfo, me: Operator | null, data: ForeignData | null): Requester | null =>
+  requester(f, me?.anchor ?? "", data?.homes ?? null)
+
+export const WHY = {
+  homes: "Homes not read: answer Once or No",
+  unconfirmed: "Not confirmed by the bus: answer Once or No",
+  none: "Nothing signed yet: answer Once or No",
+  passkey: "No passkey: answer Once or No",
+  record: "The record does not verify: answer Once or No",
+  newer: "Signed elsewhere since: answer Once or No",
+  full: "The record is full: answer Once or No",
+} as const
+
+export interface PreviewLine { home: string; level: ForeignLevel; people: { name: string; added: boolean }[] }
+
+/** Who is approved once the record is signed, as the Manage page reads it (`approvedAfter`): one line a home of
+ * the person or of the record, the asked home first, and one for the default where no line shows its level. A
+ * person without a name here stands with their anchor. */
+export function preview(next: Pick<ForeignRequests, "default" | "homes">, here: string, who: Requester,
+                        data: HomesAnswer): PreviewLine[] {
+  const names = namesByAnchor(data).set(who.anchor, who.name)
+  const setting = {
+    def: next.default as ForeignLevel,
+    own: Object.fromEntries(next.homes.map((e) => [e.home, e.level as ForeignLevel])),
+    people: Object.fromEntries(next.homes.map((e) => [e.home, e.people])),
+  }
+  const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
+  const lines = approvedAfter(setting, approvalHomes(data), open)
+    .sort((a, b) => Number(b.home === here) - Number(a.home === here) || a.home.localeCompare(b.home))
+    .map((l) => ({
+      home: `~${l.home}`, level: l.level,
+      people: l.level === "nobody" ? [] : l.people.map((p) => ({
+        name: names.get(normalAnchor(p)) ?? p, added: l.home === here && normalAnchor(p) === who.anchor })),
+    }))
+  return lines.some((l) => l.level === setting.def)
+    ? lines : [...lines, { home: "Other homes", level: setting.def, people: [] }]
+}
+
+export interface Plan {
+  old: HeldRecord; home: string; person: string; signerKey: string; rp: string; lines: PreviewLine[]
+}
+
+/** The number of the record this browser signed last, 0 for none. */
+const signedHere = (me: Operator): number => loadForeign(me.anchor ?? "")?.iat ?? 0
+
+/** The passkey to sign with and the key list it stands on, null where either is missing. */
+function passkey(me: Operator, keys: KeysView | null): { key: string; rp: string; keys: KeysView } | null {
+  if (keys === null) return null
+  const { key, rp } = followSignerOf(keys, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
+  return key === null ? null : { key, rp, keys }
+}
+
+/** What "Yes, and here" would sign, or why it signs nothing. */
+export async function prepare(f: ForeignInfo, me: Operator, data: ForeignData, now: number): Promise<Plan | string> {
+  if (data.homes === null) return WHY.homes
+  const who = requester(f, me.anchor ?? "", data.homes)
+  if (who === null) return WHY.unconfirmed
+  if (!f.record || !f.iat) return WHY.none
+  const signer = passkey(me, data.keys)
+  if (signer === null) return WHY.passkey
+  const old = await heldRecord(f, me.anchor ?? "", signer.keys, now)
+  if (old === null) return WHY.record
+  if (!yesHereOffered(f.iat, true, Math.max(f.known, signedHere(me)))) return WHY.newer
+  const next = approveHere(old, f.home, who.anchor, now)
+  if (next === null) return WHY.full
+  return {
+    old, home: f.home, person: who.anchor, signerKey: signer.key, rp: signer.rp,
+    lines: preview(next, f.home, who, data.homes),
+  }
+}
+
+function usePlan(f: ForeignInfo, me: Operator, data: ForeignData | null): Plan | string | null {
+  const [plan, setPlan] = useState<Plan | string | null>(null)
+  useEffect(() => {
+    if (data === null) return
+    let gone = false
+    void prepare(f, me, data, Math.floor(Date.now() / 1000)).then((p) => { if (!gone) setPlan(p) })
+    return () => { gone = true }
+  }, [f, me, data])
+  return plan
+}
+
+export interface Note { text: string; login?: string | null }
+const STALE = { text: "Your login is older than 10 minutes: sign in again." }
+
+export interface ForeignBoxProps {
+  api: ConsoleApi
+  ask: Ask & { foreign: ForeignInfo }
+  me: Operator
+  data: ForeignData | null
+  /** Sends the answer at a position: 0 "Yes, and here", 1 "Once", 2 "No". */
+  answer: (at: number) => Promise<Outcome>
+  onAnswered: () => void
+}
+
+/** The record as this browser keeps it (`foreignStore.ts`, which the Manage page reads). `own`, the homes whose
+ * level the person picked, is carried over as it was: a yes picks no level. */
+async function record(raw: Promise<Uint8Array>, next: Approved, last: SavedForeign | null, now: number): Promise<SavedForeign> {
+  const envelope = new TextDecoder().decode(await raw)
+  return {
+    default: next.default as ForeignLevel, homes: next.homes as SavedForeign["homes"],
+    ...(last?.own ? { own: last.own } : {}), until: next.until, iat: next.iat, envelope,
+    exp: next.iat + LIFE["foreign-requests"], took: [], old: held(last, now), failed: [],
+  }
+}
+
+/** Asks for the passkey over the next record, or says why not. Nothing is awaited before the envelope: the
+ * browser allows the gesture only right after a click. */
+export function signRecord(plan: Plan, me: Operator, nowMs: number): Note | { record: Promise<SavedForeign>; iat: number } {
+  const anchor = me.anchor ?? ""
+  if (me.loginFreshUntil !== undefined && nowMs >= me.loginFreshUntil) {
+    return { text: STALE.text, login: me.freshLogin ?? null }
+  }
+  const last = loadForeign(anchor)
+  if ((last?.iat ?? 0) > plan.old.iat) return { text: WHY.newer }
+  const now = Math.floor(nowMs / 1000)
+  const next = approveHere(plan.old, plan.home, plan.person, now)
+  if (next === null) return { text: WHY.full }
+  const raw = foreignRequestsEnvelope({
+    signer: anchor, signerKey: plan.signerKey, rp: plan.rp, default: next.default, homes: next.homes,
+    now: next.iat, until: next.until,
+  })
+  return { iat: next.iat, record: record(raw, next, last, now) }
+}
+
+/** Sends the record to the asked agent's home first, then to the person's other homes, and keeps it for the
+ * Manage page. */
+export function deliverRecord(api: ConsoleApi, { rec, here, others, anchor }: {
+  rec: SavedForeign; here: string; others: string[]; anchor: string
+}) {
+  const homes = [...new Set([here, ...others, ...Object.keys(rec.old)])].filter((h) => !rec.took.includes(h))
+  return sendRecord({
+    api, record: rec, homes, required: [here], keep: (r) => { saveForeign(anchor, r) },
+  })
+}
+
+/** The three buttons' state: one send at a time, and one signature, sent again without a new gesture. */
+function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBoxProps) {
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+  const [note, setNote] = useState<Note | null>(null)
+  const signed = useRef<SavedForeign | null>(null)
+  const anchor = me.anchor ?? ""
+
+  const send = async (at: number, before: string[] = []): Promise<void> => {
+    const got = await answer(at)
+    const lacks = before.length ? `Not sent to ${before.map((h) => `~${h}`).join(", ")}. ` : ""
+    if (got.kind === "refused") setNote({ text: lacks + got.text, login: got.login })
+    else if (got.kind === "unsure") setNote({ text: lacks + got.text })
+    else {
+      setDone(true)
+      setNote({ text: lacks + (got.kind === "confirmed" ? "Answered." : "Sent.") })
+    }
+    if (got.kind !== "refused") onAnswered()
+  }
+  const run = (job: () => Promise<void>): void => {
+    setBusy(true)
+    setNote(null)
+    job().catch((e: unknown) => { setNote({ text: failureText(e) }) }).finally(() => { setBusy(false) })
+  }
+  /** Answers only once the asked agent's home has the record. */
+  const deliver = async (rec: SavedForeign): Promise<void> => {
+    if (!rec.took.includes(ask.home)) {
+      const others = data?.homes ? approvalHomes(data.homes) : []
+      const got = await deliverRecord(api, { rec, here: ask.home, others, anchor })
+      signed.current = got.saved ?? rec
+      if (!got.saved?.took.includes(ask.home)) { setNote({ text: got.problem ?? "Nothing was sent.", login: got.login }); return }
+    }
+    await send(0, signed.current?.failed.filter((h) => h !== ask.home) ?? [])
+  }
+  const sign = (plan: Plan): void => {
+    const kept = signed.current
+    if (kept && signedHere(me) <= kept.iat) { run(() => deliver(kept)); return }
+    const got = signRecord(plan, me, Date.now())
+    if ("text" in got) { setNote(got); return }
+    run(async () => {
+      signed.current = await got.record
+      await deliver(signed.current)
+    })
+  }
+  return { busy, done, note, sign, plain: (at: number) => { run(() => send(at)) } }
+}
+
+const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+
+/** A home's line: the level where the names do not say it, and the persons with a yes. */
+function Line({ line }: { line: PreviewLine }) {
+  const level = line.level === "approved" ? null : FOREIGN_NAMES[line.level]
+  const none = level === null && line.people.length === 0
+  return (
+    <span>{line.home}: {level}{none && (line.home === "Other homes" ? FOREIGN_NAMES.approved : "—")}
+      {line.people.map((p, i) => (
+        <span key={i}>{(i > 0 || level !== null) && ", "}{p.added ? <strong>+{p.name}</strong> : p.name}</span>
+      ))}</span>
+  )
+}
+
+function Preview({ lines }: { lines: PreviewLine[] }) {
+  return (
+    <div className="asks__approved small">
+      <span className="muted">Approved after “Yes, and here”, until {day(Date.now() / 1000 + RENEW_SEC)}:</span>
+      {lines.map((l) => <Line key={l.home} line={l} />)}
+    </div>
+  )
+}
+
+/** What the console itself says about the request's text, outside the quote so the text cannot forge it. A
+ * direct message comes with no text. */
+export function requestNote(f: ForeignInfo): string {
+  if (f.text === undefined) return ""
+  if (f.files) return `${f.files} file${f.files > 1 ? "s" : ""}`
+  return f.text === "" ? "direct message, text not shown" : ""
+}
+
+/** What an agent reads and a person does not see, or sees reordered: control characters, every format
+ * character (bidi controls, zero width, soft hyphen, tags) and every default-ignorable one (variation selectors,
+ * Hangul fillers). The first group is what emojis are made of, kept only where it makes one: U+200D between two
+ * pictographs, U+FE0F right after one or in a keycap. Anywhere else, so also in a run of them, which could
+ * carry data, both are shown like the rest. */
+const HIDDEN = /((?<=\p{Extended_Pictographic}\p{Emoji_Modifier}?\uFE0F?)\u200D(?=\p{Extended_Pictographic})|(?<=\p{Extended_Pictographic})\uFE0F|(?<=[#*0-9])\uFE0F(?=\u20E3))|[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
+
+/** `text` with each hidden character shown as U+FFFD. */
+export const revealed = (text: string): string => text.replace(HIDDEN, (_, emoji?: string) => emoji ?? "\uFFFD")
+
+/** The request as its sender wrote it: foreign text, quoted, rendered inert (`Markdown`: no HTML, no images,
+ * a link's target printed) and painted inside its box only. */
+function Quote({ text, cut }: { text: string; cut?: boolean }) {
+  return (
+    <blockquote className={cut ? "asks__quote asks__quote--cut" : "asks__quote"} aria-label="The request">
+      <Markdown text={revealed(text)} />
+      {cut && <span className="chip chip--for-me asks__cut">cut</span>}
+    </blockquote>
+  )
+}
+
+function Request({ f }: { f: ForeignInfo }) {
+  const note = requestNote(f)
+  if (!f.text && !note) return null
+  return (
+    <div className="asks__request">
+      {f.text && <Quote text={f.text} cut={f.cut} />}
+      {note && <p className="small muted">{note}</p>}
+    </div>
+  )
+}
+
+/** A held Enter must not answer twice. */
+const noRepeat = (e: { repeat: boolean; preventDefault: () => void }): void => { if (e.repeat) e.preventDefault() }
+
+function Status({ note }: { note: Note | null }) {
+  return (
+    <div role="status">
+      {note && <p className="small asks__why">{note.text}
+        {note.login && <> <a className="link" href={loginHref(note.login)}>Log in again</a></>}</p>}
+    </div>
+  )
+}
+
+export function ForeignBox(props: ForeignBoxProps) {
+  const { ask, me, data } = props
+  const plan = usePlan(ask.foreign, me, data)
+  const state = useForeignAnswer(props)
+  const off = state.busy || state.done
+  const context = ask.context?.trim()
+  const ready = typeof plan === "object" ? plan : null
+  return (
+    <div className="asks__foreign" aria-label="Answer the request">
+      <div className="asks__foreign-text">
+        <Request f={ask.foreign} />
+        {ready ? <Preview lines={ready.lines} /> : <p className="small muted">{plan as string | null}</p>}
+        <Status note={state.note} />
+        {context && <details className="small"><summary>Ask</summary>
+          <Markdown className="asks__text" text={context} /></details>}
+      </div>
+      <div className="asks__foreign-buttons">
+        {ready && <button type="button" className="asks__foreign-yes" disabled={off} onKeyDown={noRepeat}
+          onClick={() => { state.sign(ready) }}>Yes, and here</button>}
+        <button type="button" disabled={off} onKeyDown={noRepeat} onClick={() => { state.plain(1) }}>Once</button>
+        <button type="button" disabled={off} onKeyDown={noRepeat} onClick={() => { state.plain(2) }}>No</button>
+      </div>
+    </div>
+  )
+}
