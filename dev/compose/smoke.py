@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -2904,8 +2904,77 @@ async def _row23_levels(s: _Signed, a: _ClaudeCode) -> None:
         await p.closed(f"a prompt at the level {level!r}, denied", "deny", "denied")
 
 
+@contextlib.asynccontextmanager
+async def _all_of_nats() -> AsyncIterator[list[tuple[str, bytes]]]:
+    """Every message on NATS while it is open, (subject, body), read as the stack's local operator; the bytes a
+    prompt's text message carries as base64url stand beside its body."""
+    import ssl
+
+    import nats
+
+    ctx = ssl.create_default_context(cafile=str(SECRETS / "ca.pem"))
+    nc = await nats.connect(NATS_URL, tls=ctx, tls_handshake_first=True,
+                            nkeys_seed=str(SECRETS / "ops-user.seed"), allow_reconnect=False)
+    seen: list[tuple[str, bytes]] = []
+
+    async def take(m: Any) -> None:
+        seen.append((m.subject, m.data))
+        with contextlib.suppress(ValueError, TypeError, KeyError, signedobj.SignedObjectError):
+            seen.append((m.subject, signedobj.unb64u(json.loads(m.data)["data"])))
+
+    try:
+        await nc.subscribe(">", cb=take)
+        await nc.flush()
+        yield seen
+    finally:
+        await nc.close()
+
+
+async def _row23_variable(s: _Signed, a: _ClaudeCode) -> None:
+    """A command that names a variable of the server's own environment, which the host puts in to judge the words
+    by (`shellpaths._readings`): the value leaves the process nowhere, the command stays as written."""
+    value, name = a.env_extra[SECRET_VAR], f"${SECRET_VAR}"
+    (a.work / ".env").write_text("MADE=up\n")
+    (a.work / f"{value}-link").symlink_to(a.work / ".env")
+    what = f"a call that names {name}"
+    p = _Prompt(s, a, f'cat "./{name}_UNSET-link"; printf %s "{name}"', "Print a variable")
+    q = _Prompt(s, a, f"cat ./{name}-link", "Read a file")
+    async with _all_of_nats() as seen:
+        if not await p.opens(what) or not await _row23_shown(p, what, 1) or not await q.opens(f"{what} for a file"):
+            return
+        there, row = await q.shown_as(state="open", allow="terminal", call=None, answerable=False)
+        check(s.row, there, f"{what} for a file: with its value it leads to .env, so the server has the variable: terminal", row)
+        page = json.dumps(console_fetch(s.browser, "GET", "/v1/prompts"), ensure_ascii=False)
+        got = p.answers("allow", proof=p.signed())
+        check(s.row, got == (200, {"state": "confirmed", "outcome": "allowed"}), f"{what}: a signed allow is confirmed", got)
+        await p.closed(what, "allow", "allowed")
+        mm("POST", "/posts", {"channel_id": q.dm["channel_id"], "message": f"no {q.id}"}, token=person_token(SIGNER))
+        await _until(lambda: a.got(q.id), 45)
+        await asyncio.sleep(3)
+    asked = [d for subject, d in seen if subject.startswith("req.permission.") and b'"prompt"' in d]
+    log = "".join(f.read_text() for f in a.home.glob(".local/state/**/permission-*.log"))
+    places = {  # each with a word that must be there, so that an empty place is no pass
+        "the requests to the bridge": (b"\n".join(asked).decode(), (p.id, q.id, name)),
+        "any message on NATS": (b"\n".join(d for _subject, d in seen).decode("utf-8", "replace"), (p.call, q.id)),
+        "the DMs and the lines under them": (json.dumps(_dms(SIGNER, p.since), ensure_ascii=False), (p.id, q.id, name)),
+        "GET /v1/prompts": (page, (p.id, q.id, name)),
+        "the relay log": (log, (p.id, q.id)),
+        "the server's stderr": (a.log(), ("login: ready",)),
+    }
+    for place, (text, words) in places.items():
+        missing = [w for w in words if w not in text]
+        check(s.row, not missing and value not in text, f"{what}: its value is not in {place}",
+              f"not found there: {missing}" if missing else "the value is there")
+    kept = [str(f.relative_to(a.home)) for f in a.home.rglob("*") if f.is_file() and value.encode() in f.read_bytes()]
+    check(s.row, not kept, f"{what}: its value is in no file the server wrote", kept)
+
+
+SECRET_VAR = "CB_SMOKE_SECRET"
+
+
 async def _row23_agent(row: str, browser: Any, home: str) -> None:
-    a = await _heard(row, "smoke-prompt", _ClaudeCode, approver=SIGNER, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=SIGNER)
+    a = await _heard(row, "smoke-prompt", _ClaudeCode, approver=SIGNER, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=SIGNER,
+                     **{SECRET_VAR: f"v{secrets.token_hex(12)}"})
     if not isinstance(a, _ClaudeCode):
         return
     s = _Signed(row, home, a, str((await a.call("get_me")).get("username")))
@@ -2919,6 +2988,7 @@ async def _row23_agent(row: str, browser: Any, home: str) -> None:
             await _row23_deny(s, a)
             await _row23_terminal(s, a)
             await _row23_levels(s, a)
+            await _row23_variable(s, a)
     finally:
         await s.drop_key()
         await a.__aexit__()
