@@ -3818,11 +3818,12 @@ async def _post_foreign_ask(client: ChatPort, ask: foreigngate.Ask) -> str:
     """RT-6.63 step 6: the server's ask for a held foreign request, from foreigngate's fixed template, to the
     agent's attested owner (`ask.to`): a question of class approach whose card carries the mark (scope
     foreign_request/1, object the held post). Posted directly, never queued: it counts in no ask_human queue
-    (asks.open_to leaves it out)."""
+    (asks.open_to leaves it out). The post's id stands as code, so the bridge never links it with the start of
+    its text (ADR-045 point 4)."""
     me = await identity.self_me(client)
     typed = askclass.Typed("approach", "", ask.held.post, foreignmark.MARK_SCOPE)
     out = await _post_ask(client, me, to=ask.to, head=ask.need, need=ask.need, context=ask.context,
-                          recommendation="", decision="", where=f"post {ask.held.post}", blocking=False,
+                          recommendation="", decision="", where=f"post `{ask.held.post}`", blocking=False,
                           answers=list(foreignmark.ANSWERS), root_id="", kind=askroute.QUESTION, typed=typed)
     return str(out["ask"])
 

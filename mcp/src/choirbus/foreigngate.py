@@ -439,12 +439,13 @@ def _blank(event: Any, held: Held) -> None:
 
 def ask_texts(held: Held, setting: Setting) -> tuple[str, str]:
     """The ask's need and context from the fixed template: who asks and the held post, never its text (ADR-045
-    point 4); the context's last line the mark (foreignmark.mark_line)."""
+    point 4, also as a link's label); the context's last line the mark (foreignmark.mark_line)."""
     who = f"the agent {held.who} of {held.anchor or 'an unknown owner'}" if held.source == fr.AGENT else held.who
     need = f"May I answer a request from {who}?"
     iat = setting.iat if setting.record else 0
     mark = mark_line(Mark(held.source, _requester(held), held.home, held.post, iat, setting.record))
-    context = (f"Held back: post {held.post} in {held.home}. Its text reaches nobody before your answer.\n"
+    # the post's id as code: the bridge links a bare id with the start of its text (postlinks), never one in code
+    context = (f"Held back: post `{held.post}` in {held.home}. Its text reaches nobody before your answer.\n"
                f"{ANSWERS[0]}: this post and later ones of theirs here. {ANSWERS[1]}: this post only. "
                f"{ANSWERS[2]}: none, for 30 days.\n{mark}")
     return need, context

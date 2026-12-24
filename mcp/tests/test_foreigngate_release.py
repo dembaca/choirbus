@@ -22,6 +22,13 @@ from choirbus.websocket_inbox import ClassifiedEvent
 
 REAL_MARK_GATED = gate.mark_gated  # gatehost silences it; one case here reads the real marks
 
+MM_POST = "k3mbd1xq7jfr5e8ytg9wa2zcnh"  # a person's post the bridge carries: a Mattermost id, no n1: id
+
+
+def _person_post(pid: str = MM_POST) -> Any:
+    return ClassifiedEvent(kind="mention", post=Post(id=pid, channel_id="c", user_id=STRANGER,
+                                                     create_at=int(time.time() * 1000), message=TEXT))
+
 
 class Port(Client):
     """A client that reads a post again from its memory (NatsPort.known_post), a DM too, and marks and DMs."""
@@ -89,9 +96,10 @@ def _arrive(g: foreigngate.Gate, event: Any) -> str:
 
 
 def _held(client: Port, event: Any | None = None) -> tuple[Post, Held]:
-    """A stranger's request held with the server's ask, its post in the client's memory."""
+    """A stranger's request held with the server's ask, its post in the client's memory: a person's post, so a
+    Mattermost id (the bridge carries it)."""
     _setting()
-    e = event or _event()
+    e = event or _person_post()
     original = e.post
     client.memory[original.id] = original
     assert _arrive(_gate(client), e) == foreigngate.DECIDED and e.held_back
@@ -363,3 +371,48 @@ def test_the_agent_cannot_resolve_the_server_s_ask_and_its_card_offers_no_reply(
     assert asks.answer_line(list(foreignmark.ANSWERS), False, reply=False).endswith("= No")
     assert "or reply in this thread" in asks.answer_line(["A", "B"], False)
     assert "may have been asked" in server._FOREIGN_LINE
+
+
+# --- a person's post in Mattermost, and the ask's text (the smoke run of row 24) --------------------------------
+
+def test_a_person_s_mattermost_post_gets_the_ask_and_once_releases_it(gatehost: SimpleNamespace) -> None:
+    client = Port()
+    e = _person_post()
+    original, held = _held(client, e)
+    ((asked, need, context),) = gatehost.asked                               # the mark takes a Mattermost id
+    mark = foreignmark._mark_of(context.rpartition("\n")[2])
+    assert (mark.post, mark.who) == (MM_POST, "stranger") and held.ask
+    assert f"`{MM_POST}`" in context and TEXT not in need + context
+    assert client.known_post(MM_POST) is original and nats_port.parse_post_id(MM_POST) is None
+    client.memory.clear()                                                    # read by its thread, as the port
+    client.memory[MM_POST] = original                                        # asks the bridge for a person's
+    client.known_post = lambda _pid: None                                    # type: ignore[method-assign]
+    g = _gate(client)
+    assert _react(g, held, "two") is False
+    (released,) = g.inbox.queued
+    assert released.post == original and released.request_ok
+
+
+def test_the_ask_names_the_post_as_code_so_the_bridge_links_no_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bridge links a bare post id with up to 48 characters of the post (postlinks, labelRunes), never one in
+    a code span: the ask's context and its Where field write the id as code (ADR-045 point 4)."""
+    sent: dict[str, Any] = {}
+
+    async def post_ask(_client: Any, _me: Any, **kw: Any) -> dict[str, Any]:
+        sent.update(kw)
+        return {"ask": "n1:projekt-x:900"}
+
+    async def me(_c: Any) -> Any:
+        return SimpleNamespace(id=AGENT)
+
+    monkeypatch.setattr(server, "_post_ask", post_ask)
+    monkeypatch.setattr(server.identity, "self_me", me)
+    _setting()
+    held = Held(post=MM_POST, root="", channel="c", kind="mention", source="person", who="stranger",
+                anchor="stranger", home=HOME, agent=AGENT, at=int(time.time()))
+    need, context = foreigngate.ask_texts(held, asyncio.run(foreigngate.current()))
+    ask = foreigngate.Ask(held, need, context, to="dembaca")
+    assert asyncio.run(server._post_foreign_ask(Port(), ask)) == "n1:projekt-x:900"
+    assert sent["where"] == f"post `{MM_POST}`"
+    shown = foreignmark.shown_context(sent["context"], foreignmark.MARK_SCOPE)
+    assert f"`{MM_POST}`" in shown and shown.replace(f"`{MM_POST}`", "").count(MM_POST) == 0
