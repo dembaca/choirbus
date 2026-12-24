@@ -1,5 +1,5 @@
 """The judgement of a foreign post's sender by the person's setting, and what an answer to the host's ask does
-(ADR-045 points 4 to 6, #1495). Nothing acts on a verdict yet: the next step of #1495 holds back and asks.
+(ADR-045 points 4 to 6, #1495). `foreigngate` acts on a verdict (RT-6.63).
 
 The format is `foreignmark.py`'s, the record in force `foreignrecord.py`'s; their names stand here as well.
 """

@@ -167,7 +167,12 @@ PROVEN = {
         # (foreignmark.py), which no ask before it carries: the tags pass again;
         # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
         # the merge of the Manage page's branch (#1515) into the Asks page (#1495): the tags pass again
-        "0d8a5dfd6e30a205dfe9db8e5c01663883c35c03394e945dc2d76154b7ebece2",
+        # #1495 part 2 (RT-6.63):
+        # the presence body gained `foreign_requests` (encode_presence) and foreignmark.shown_context reads the
+        # card's scope, which this walk reaches; an older reader ignores the key: the tags pass again; the same
+        # (RT-6.63 step 4): decode_attestation reads the optional `home_public` (absent: public), which this walk
+        # reaches; an older reader ignores the key: the tags pass again
+        "0eaa075c809a9d602f6fb12d42faaf85ab38eda4858cfc123c854863c85ad652",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

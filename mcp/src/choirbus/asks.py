@@ -517,10 +517,18 @@ def question_settled(uid: str, post_id: str) -> None:
     _write(uid, asks, seen, question={post_id: f"- {blocking}"})
 
 
+FOREIGN_SCOPE = "foreign_request/1"  # foreignmark.MARK_SCOPE: the server's ask for a held foreign request
+
+
 def open_to(uid: str, human: str) -> list[str]:
-    """Open asks of this bot to that human: one at a time (RT-6.11)."""
+    """Open asks of this bot to that human: one at a time (RT-6.11). The server's asks for held foreign requests
+    stand apart (RT-6.63 step 6): they hold no ask of the agent back."""
     asks, _, whom = _read_all(uid)
-    return [pid for pid in asks if whom.get(pid, "").split(" ")[0] == human.lower()]
+    to = [pid for pid in asks if whom.get(pid, "").split(" ")[0] == human.lower()]
+    if not to:
+        return to
+    cards = _all_cards(uid)
+    return [pid for pid in to if typed_of(cards.get(pid, "")).get("scope") != FOREIGN_SCOPE]
 
 
 def expired(uid: str, post_id: str, at: float = 0, *, thread: bool = False) -> bool:

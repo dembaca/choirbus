@@ -18,8 +18,8 @@ from dataclasses import InitVar, dataclass, field
 from types import MappingProxyType
 from typing import Any
 
-from . import (a2a, askroute, asks, compose, ctxhandover, departed, gate, identity, lease, mandate, ownpost, receipt,
-               stats, unread, watermark, refusals)
+from . import (a2a, askroute, asks, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
+               receipt, stats, unread, watermark, refusals)
 from .channel import broadcast
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
@@ -70,6 +70,10 @@ class ClassifiedEvent:
     replayed: bool = False
     # RT-6.47 step 13: the lines of a mirror_refused event, by post id.
     lines: dict[str, str] = field(default_factory=dict)
+    # RT-6.63: a foreign request the person's setting accepts (an answer, information only) ...
+    request_ok: bool = False
+    # ... or one held back: its post is blanked to "held back, from <who>", and it is gated.
+    held_back: bool = False
 
 
 # RT-6.12 step 3: an edited post (PostEvent.edited) wakes the bot only when
@@ -241,6 +245,8 @@ class WebSocketInbox:
     # poll checks again at once (hookapi.ring, ADR-009 phase 1); None: nothing.
     on_queue: Callable[[], None] | None = None
     _gate_tasks: set[asyncio.Task[None]] = field(default_factory=set, repr=False, init=False)
+    # RT-6.63: the person's setting for foreign requests, judged before the wake gate (foreigngate.Gate).
+    _foreign: foreigngate.Gate = field(init=False, repr=False)
     # Where the live events come from (events.py); None: the chat's own,
     # compose.event_source(client), built at the first connect.
     source: InitVar[EventSource | None] = None
@@ -248,6 +254,7 @@ class WebSocketInbox:
 
     def __post_init__(self, source: EventSource | None) -> None:
         self._source = source
+        self._foreign = foreigngate.Gate(self)
 
     def _events(self) -> EventSource:
         """The event source: the one handed in, else the chat's own, built
@@ -503,9 +510,7 @@ class WebSocketInbox:
         event = ClassifiedEvent(kind=kind, post=post,
                                 guest=post.channel_id in self.guest_channel_ids,
                                 lobby=post.channel_id in self.lobby_channel_ids)
-        await self._gate(event, channel_type)
-        await self._departed(event)
-        await self._put(event)
+        await self._classified(event, channel_type)
 
     def _seedable(self, lane: str) -> bool:
         """The lane's snapshot was really read: a backfill that raised, or that
@@ -673,13 +678,20 @@ class WebSocketInbox:
                                  channel_type=event.channel_type, edited=edited,
                                  guest=cid in self.guest_channel_ids,
                                  lobby=cid in self.lobby_channel_ids, replayed=event.replayed)
-        await self._gate(queued, channel_type)
-        await self._departed(queued)
-        # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
-        # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
-        # like a new post (#892).
-        await self._receipt(queued, kind, channel_type)
-        await self._put(queued)
+        await self._classified(queued, channel_type, kind)
+
+    async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
+        """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
+        (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge)."""
+        if not await self._foreign.judge(event, channel_type):
+            return
+        await self._departed(event)
+        if kind:
+            # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
+            # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
+            # like a new post (#892).
+            await self._receipt(event, kind, channel_type)
+        await self._put(event)
 
     def _saw(self, event: PostEvent) -> None:
         """A new post in the home (a watched channel, not a guest channel or the lobby) moves
@@ -731,8 +743,8 @@ class WebSocketInbox:
         pid, user, emoji = reaction.post_id, reaction.user_id, reaction.emoji_name
         if not pid or not emoji or user == self._bot_user_id:
             return
-        if not asks.is_open(self._bot_user_id, pid):
-            return
+        if not await self._foreign.for_model(pid, user, emoji):
+            return  # not an open ask of the agent's; RT-6.63 step 7: the server's own ask takes its answers
         key = asks.seen_key(pid, user, emoji)
         if via and answer_seq:
             # a console answer is one message of its own (RT-6.11 step 8): keyed by its stream

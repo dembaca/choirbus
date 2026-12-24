@@ -3,7 +3,7 @@ brings (`offer`), what holds now for this session's home (`current`), and `bus_i
 
 The record is kind `foreign-requests` of `signedobj.py`, sent and checked as `chat-approvals` is (RT-6.52 steps 1a,
 1d and 12). The levels: `nobody`, `approved` ("People I approve"), `members` ("Home members"), and AS_TODAY, which no
-record names: without a record, or one that cannot count, the rule of today holds. Nothing acts on it yet.
+record names: without a record, or one that cannot count, the rule of today holds. `foreigngate` acts on it (RT-6.63).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import approvallevel, follow, keystore, ownerkeys, pinning, signedobj, trust
@@ -54,7 +54,8 @@ class Setting:
     """What holds now for this session's home: `level` one of FOREIGN_LEVELS or AS_TODAY, `people` the anchors
     approved in the home, `why` why it is AS_TODAY (or why it waits), `act`: a person can do something about it,
     `wait`: foreign requests are held back until the carrier is read (no ask), `until` and `iat` those of the
-    record in force, 0 without one."""
+    record in force, 0 without one; `record` its envelope as the carrier brought it, b"" without one: the host's
+    ask carries it on its card (ADR-045 point 2)."""
 
     level: str = AS_TODAY
     people: tuple[str, ...] = ()
@@ -64,6 +65,7 @@ class Setting:
     home: str = ""
     until: int = 0
     iat: int = 0
+    record: bytes = field(default=b"", compare=False, repr=False)
 
 
 def reset() -> None:
@@ -303,7 +305,13 @@ def _nobody(top: list[pinning.Checked], home: str) -> Setting | None:
     if levels != {NOBODY}:
         return None
     c = top[0]
-    return Setting(NOBODY, (), "", False, False, home, int(c.obj["until"]), int(c.obj["iat"]))
+    return Setting(NOBODY, (), "", False, False, home, int(c.obj["until"]), int(c.obj["iat"]), _envelope(c))
+
+
+def _envelope(c: pinning.Checked) -> bytes:
+    """The record's envelope, byte for byte as it was sent: its parts are canonical."""
+    return signedobj.canonical({"v": signedobj.V, "kind": "envelope", "object": signedobj.b64u(c.raw),
+                                "proofs": dict(c.proofs)})
 
 
 def _in_force(top: list[pinning.Checked], home: str, now: int) -> Setting:
@@ -316,7 +324,7 @@ def _in_force(top: list[pinning.Checked], home: str, now: int) -> Setting:
         return Setting(why=f"the signed setting ended on {approvallevel._utc(c.obj['until'])}: sign it again",
                        act=True, home=home)
     level, people = signedobj.foreign_request_level(c.obj, home)
-    got = Setting(level, people, "", False, False, home, int(c.obj["until"]), int(c.obj["iat"]))
+    got = Setting(level, people, "", False, False, home, int(c.obj["until"]), int(c.obj["iat"]), _envelope(c))
     if level in signedobj.FOREIGN_LEVELS:
         return got
     # a level of a later release: "People I approve" with the record's people (the coordinator's decision)
@@ -338,12 +346,18 @@ NOTES = {
 async def info(now: float | None = None) -> Mapping[str, Any]:
     """bus_info's `foreign_requests`: the level for this session's home, until when, how many persons are approved
     there, why it is today's rule where a person can act, whether requests wait for the carrier, and what the level
-    means. No caller acts on it yet (#1495)."""
+    means (RT-6.63)."""
     got = await current(now)
     if got.wait:
         got = replace(got, act=True)
     return {"level": got.level, **({"until": approvallevel._utc(got.until)} if got.until else {}),
             **({"approved": len(got.people)} if got.people else {}), **({"wait": True} if got.wait else {}),
-            **({"why": got.why} if got.act else {}), "note": NOTES.get(got.level, NOTES[AS_TODAY]),
-            "effect": "none yet"}
+            **({"why": got.why} if got.act else {}), "note": NOTES.get(got.level, NOTES[AS_TODAY])}
+
+
+async def stated(now: float | None = None) -> dict[str, int] | None:
+    """The presence's `foreign_requests` (PRESENCE_KEY, RT-6.52 step 13): `iat`, the number of the record in force
+    at this host, None without one. A page that knows a higher number signs no "Yes, and here" on an older card."""
+    got = await current(now)
+    return {"iat": got.iat} if got.iat else None
 

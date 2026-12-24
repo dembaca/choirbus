@@ -23,12 +23,18 @@ from . import signedobj
 MARK_PREFIX = "foreign_request: "  # the card's last `context` line, before the mark's JSON
 
 
-def shown_context(context: str) -> str:
-    """The context without the mark's line: what a post, the ask record and a page show as text."""
+def shown_context(context: str, scope: str = "") -> str:
+    """The context without the mark's line: what a post, the ask record and a page show as text. Only a card whose
+    `scope` is MARK_SCOPE has one, and only a last line that reads as a mark is it (RT-6.63 step 6): any other
+    context, also one an agent wrote with a line of that prefix, stays whole."""
+    if scope != MARK_SCOPE:
+        return context
     head, _, last = context.rpartition("\n")
-    if last.startswith(MARK_PREFIX):
-        return head.rstrip()
-    return "" if context.startswith(MARK_PREFIX) else context
+    try:
+        _mark_of(last)
+    except MarkError:
+        return context
+    return head.rstrip()
 
 
 # --- the mark on the server's ask ---------------------------------------------------------------------

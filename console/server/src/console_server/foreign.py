@@ -26,7 +26,8 @@ def shown(ask: natsbus.OpenAsk) -> natsbus.OpenAsk:
     """The ask as a page may read it: without the mark's line."""
     if not is_marked(ask):
         return ask
-    return replace(ask, context=foreignmark.shown_context(ask.context))
+    # the scope is_marked stands for: a record's wording carries none
+    return replace(ask, context=foreignmark.shown_context(ask.context, foreignmark.MARK_SCOPE))
 
 
 def stated_iat(data: bytes) -> int:

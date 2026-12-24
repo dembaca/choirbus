@@ -93,10 +93,20 @@ def test_a_trusted_person_gets_no_button_and_cannot_send_one() -> None:
         assert view.answer_check(asked)[0] == want
 
 
-def test_a_broken_mark_is_a_plain_question() -> None:
-    f, _ = fleet_with(marked(context="foreign_request: {}"))
+def test_no_card_text_of_a_foreign_request_ask_holds_the_mark() -> None:
+    """Whoever reads it, from the full card or from the record's wording without a scope."""
+    for card in (marked(), marked("person", "erin.x", iat=0), None):
+        for anchor in ("dion", "carol"):
+            f, _ = fleet_with(card)
+            row = row_for(f, anchor)
+            assert foreignmark.MARK_PREFIX not in json.dumps(row), (card, anchor)
+
+
+def test_a_line_that_reads_as_no_mark_stays_as_the_agent_wrote_it() -> None:
+    """Nothing of an ask is hidden from who answers it (RT-6.63 step 6)."""
+    f, _ = fleet_with(marked(context="See this.\nforeign_request: {}"))
     row = row_for(f, "dion")
-    assert "foreign" not in row and "foreign_request" not in row["card"]["context"]
+    assert "foreign" not in row and row["card"]["context"] == "See this.\nforeign_request: {}"
 
 
 def test_a_stated_number_is_a_positive_integer_or_nothing() -> None:
