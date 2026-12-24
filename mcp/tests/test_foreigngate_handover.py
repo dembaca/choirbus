@@ -62,10 +62,11 @@ def test_a_post_held_in_this_process_is_not_asked_about_again_at_its_start(gateh
     foreigngate._SWEPT.clear()                                              # the start's sweep is still to run
     asyncio.run(_gate(client).connected())
     kept = foreignhold.held_for(AGENT)[original.id]
-    assert len(gatehost.asked) == 1 and kept.ask == held.ask and not kept.reasked
+    assert len(gatehost.asked) == 1 and kept.ask == held.ask
     _restart()                                                              # a new process: asked anew, once
     asyncio.run(_gate(client).connected())
-    assert len(gatehost.asked) == 2 and foreignhold.held_for(AGENT)[original.id].reasked
+    assert len(gatehost.asked) == 2
+    assert foreignhold.held_for(AGENT)[original.id].by == foreignhold.this_process()
     foreigngate._SWEPT.clear()
     asyncio.run(_gate(client).connected())
     assert len(gatehost.asked) == 2
@@ -105,18 +106,18 @@ def test_two_connects_at_once_ask_anew_once(gatehost: SimpleNamespace) -> None:
     async def both() -> None:
         await asyncio.gather(g.connected(), g.connected())
     asyncio.run(both())
-    assert len(gatehost.asked) == 2 and foreignhold.held_for(AGENT)[original.id].reasked
+    assert len(gatehost.asked) == 2
+    assert foreignhold.held_for(AGENT)[original.id].by == foreignhold.this_process()
 
 
 def test_an_ask_anew_takes_off_only_the_ask_it_saw(gatehost: SimpleNamespace) -> None:
     client = Port()
     original, held = _held(client)
-    changed = dataclasses.replace(original, message=TEXT + " (edited)")
     g = _gate(client)
-    asyncio.run(g.ask_anew(held, changed))
+    asyncio.run(g.ask_anew(held))
     new = foreignhold.held_for(AGENT)[original.id].ask
     assert new and new != held.ask and len(gatehost.asked) == 2
-    asyncio.run(g.ask_anew(held, changed))                                  # a second path, with the old entry
+    asyncio.run(g.ask_anew(held))                                  # a second path, with the old entry
     assert foreignhold.held_for(AGENT)[original.id].ask == new and len(gatehost.asked) == 2
 
 
@@ -377,7 +378,7 @@ def test_a_release_tried_again_reads_its_entry_anew(gatehost: SimpleNamespace) -
     claimed = foreignhold.answer_once(held.key, held.ask, foreignhold.ONCE)
     assert claimed is not None
     g = _gate(client)
-    asyncio.run(g.ask_anew(claimed, dataclasses.replace(original, message=TEXT + "!")))
+    asyncio.run(g.ask_anew(claimed))
     new = foreignhold.held_for(AGENT)[held.post].ask
     asyncio.run(g._release_again(held.post, 1, False))                     # the old timer: nothing pending now
     assert foreignhold.held_for(AGENT)[held.post].ask == new
@@ -393,9 +394,10 @@ def test_an_agent_s_text_counts_whole_a_person_s_edit_counts_by_its_time() -> No
     p = Post(id=MM_POST, channel_id="c", user_id=STRANGER, create_at=1, message=long + "a")
     assert foreignhold.digest(p) == foreignhold.digest(dataclasses.replace(p, message=long + "b"))
     at = int(time.time())
+    p = dataclasses.replace(p, edit_at=(at - 5) * 1000)                      # edited once before the hold
     h = foreignhold.Held(post=p.id, root="", channel="c", kind="mention", source="person", who="s", anchor="s",
-                         home=HOME, agent=AGENT, at=at, digest=foreignhold.digest(p))
-    assert not foreignhold.changed(h, dataclasses.replace(p, edit_at=(at - 5) * 1000))
+                         home=HOME, agent=AGENT, at=at, **foreignhold.as_read(p))
+    assert not foreignhold.changed(h, p)
     assert foreignhold.changed(h, dataclasses.replace(p, message=long + "b", edit_at=(at + 5) * 1000))
 
 

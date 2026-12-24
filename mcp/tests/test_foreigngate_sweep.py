@@ -18,7 +18,7 @@ from test_foreigngate_rejudge import MM_SECOND, _judging, _wait_setting
 from test_foreigngate_release import Port, _gate, _held, _person_post, _restart
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import approvallevel, asks, foreignask, foreigngate, foreignhold, foreignpost, foreignrewind
+from choirbus import approvallevel, foreignask, foreigngate, foreignhold, foreignpost, foreignrewind
 from choirbus.foreignhold import Held
 
 
@@ -60,20 +60,6 @@ def test_two_agents_of_one_owner_named_in_one_post_each_keep_their_entry(monkeyp
         await g2.connected()
     asyncio.run(run())
     assert (len(g1.inbox.queued), len(g2.inbox.queued)) == (1, 1)
-
-
-@pytest.mark.xfail(reason="#1536 keeps the post's edit time as it was held (Held.edit_at); passes once merged")
-def test_an_edited_post_is_released_by_the_next_once(monkeypatch: pytest.MonkeyPatch, gatehost: Any) -> None:
-    """Asked anew after an edit, the next "Once" releases the post as it is now, not a new ask after each."""
-    c = Port()
-    p, _h = _held(c)
-    g = _gate(c)
-    c.memory[p.id] = dataclasses.replace(p, message=p.message + " edited", edit_at=int(time.time() * 1000) + 1500)
-    for _ in range(3):
-        cur = foreignhold.held_for(AGENT)[p.id]
-        asks.add(AGENT, cur.ask, "dembaca", kind="question")
-        asyncio.run(g.for_model(cur.ask, OWNER_ID, "two"))
-    assert len(g.inbox.queued) == 1, len(gatehost.asked)
 
 
 def test_a_doubt_while_the_old_ask_is_closed_loses_nothing(monkeypatch: pytest.MonkeyPatch) -> None:

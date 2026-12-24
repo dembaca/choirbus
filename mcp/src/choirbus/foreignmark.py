@@ -4,9 +4,9 @@ one spelling of an anchor, and the record "Yes, and here" signs.
 An ask card v3 of kind `question` and class `approach`, its `scope` MARK_SCOPE, its `object` the held post's id,
 its answers exactly ANSWERS in that order, and the last line of its `context` MARK_PREFIX and the mark's canonical
 JSON. Only existing fields: a console that predates the mark reads such a card as any other approach question
-(`askcards.decode_card`). The line holds the record in force (up to about 11,000 characters): it goes only into the
-full card (ASKCARDS) the console reads, never into the post, the ask record or what other agents read
-(`shown_context`). Apart from `foreignrequests` so that natsbus and the ask's post can drop the line without
+(`askcards.decode_card`). The line holds the record in force (up to about 11,000 characters) and the held post's text,
+as much as fits beside it (`with_text`), so the console can show what is asked about: it goes only into the full card
+(ASKCARDS) the console reads, never into the post, the ask record or what other agents read (`shown_context`). Apart from `foreignrequests` so that natsbus and the ask's post can drop the line without
 importing the record's judgement. `tests/vectors/foreign-requests.json` is the file the host and the console share.
 """
 
@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import signedobj
@@ -37,6 +37,20 @@ def shown_context(context: str, scope: str = "") -> str:
     return head.rstrip()
 
 
+def stored_context(context: str) -> str:
+    """The context of an ask of scope MARK_SCOPE as a file of this host may keep it: its mark without the held
+    post's text (`text` "", `cut` false). The agent's own shell reads the state directory, and the text reaches the
+    agent on no way before a yes (RT-6.63 step 6). A line with the prefix that does not read as a mark goes too."""
+    head, _, last = context.rpartition("\n")
+    if not last.startswith(MARK_PREFIX):
+        return context
+    try:
+        bare = mark_line(replace(_mark_of(last), text="", cut=False))
+    except MarkError:
+        return head.rstrip()
+    return f"{head}\n{bare}"
+
+
 # --- the mark on the server's ask ---------------------------------------------------------------------
 
 MARK_V = 1
@@ -45,7 +59,11 @@ MARK_SCOPE = "foreign_request/1"          # the card's `scope`: the mark and its
 ANSWERS = ("Yes, and here", "Once", "No")
 ANSWER_IDS = ("yes_here", "once", "no")
 FROM = ("agent", "person")
-MARK_MAX = signedobj.MAX_OBJECT_BYTES * 2  # characters of the mark's line: the record's envelope, base64url
+# Characters of the mark's line, all ASCII: the card's texts together hold natsbus.ASK_CARD_TEXT_MAX (16,000), the
+# ask's template beside the line stays under 1,024.
+MARK_MAX = 14_976
+TEXT_MAX = 4_000  # characters of the held post's text on the card, counted as Unicode code points
+DM_PREFIX = "n1:@dm:"  # a direct message's NATS id
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # natsbus.AGENT_RE
 _ANCHOR_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")      # natsbus.OWNER_RE: an anchor as the bus names it
 _HOME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")        # natsbus.CHANNEL_RE
@@ -78,7 +96,10 @@ class Mark:
     home "here" means, the one whose entry "Yes, and here" adds the person to; `post`: the held post's id,
     also the card's `object`. `iat`: the number of the record in force at the host as it asked, 0 for none;
     `record`: that record's envelope as the carrier brought it, b"" for none. A page that adds the person
-    builds on exactly that record after checking its signature with the person's own keys."""
+    builds on exactly that record after checking its signature with the person's own keys. `text`: the held post's
+    text, a stranger's, to be shown as plain text; `cut`: it was shortened; `files`: the number of its attachments
+    (`with_text` sets the three). A direct message has none of them: others of the home can read the card. The text
+    stays out of the repr, so no log line shows it."""
 
     source: str
     who: str
@@ -86,12 +107,33 @@ class Mark:
     post: str
     iat: int = 0
     record: bytes = b""
+    text: str = field(default="", repr=False)
+    cut: bool = False
+    files: int = 0
+
+
+def with_text(m: Mark, text: str, files: int) -> Mark:
+    """`m` with the held post's `text` and the number of its `files`: at most TEXT_MAX characters, and only as many
+    as fit beside the record in the line's bound, cut between two characters. Half a surrogate pair, which UTF-8
+    cannot carry, becomes U+FFFD. A direct message keeps none of them."""
+    if _is_dm(m):
+        return replace(m, text="", cut=False, files=0)
+    whole = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    room = max(0, MARK_MAX - len(_line_of(replace(m, text="", cut=False, files=files))))
+    kept = whole[:TEXT_MAX].encode()[:room * 3 // 4].decode("utf-8", "ignore")  # drops a character cut in two
+    return replace(m, text=kept, cut=len(kept) < len(whole), files=files)
+
+
+def _is_dm(m: Mark) -> bool:
+    return m.post.startswith(DM_PREFIX)
 
 
 def _check(m: Mark) -> None:
     _check_who(m)
     _check_where(m)
     _check_record(m)
+    _check_text(m)
+    _check_files(m)
 
 
 def _check_who(m: Mark) -> None:
@@ -116,6 +158,25 @@ def _check_record(m: Mark) -> None:
         raise MarkError("a record and its number go together")
 
 
+def _check_text(m: Mark) -> None:
+    if len(m.text) > TEXT_MAX:
+        raise MarkError(f"the text is over {TEXT_MAX} characters")
+    if m.cut and not m.text:
+        raise MarkError("a cut text is not empty")
+
+
+def _check_files(m: Mark) -> None:
+    if not _is_number(m.files):
+        raise MarkError("files is a number")
+    if _is_dm(m):
+        _check_bare(m)
+
+
+def _check_bare(m: Mark) -> None:
+    if m.text or m.files:
+        raise MarkError("a direct message carries no text and no files")
+
+
 def _fits(pattern: re.Pattern[str], v: object) -> bool:
     return isinstance(v, str) and pattern.fullmatch(v) is not None
 
@@ -126,18 +187,27 @@ def _is_number(v: object) -> bool:
 
 def mark_line(m: Mark) -> str:
     """The card's last `context` line for `m`: MARK_PREFIX and canonical JSON with sorted keys, `v`, `from`,
-    `who`, `home`, `post`, `iat`, `record` (base64url without padding, "" for none). No space, so the card's
-    normalisation (natsbus.card_block) leaves it as it is."""
+    `who`, `home`, `post`, `iat`, `record`, `text` (both base64url without padding, "" for none), `cut`, `files`.
+    No space, so the card's normalisation (natsbus.card_block) leaves it as it is."""
     _check(m)
-    body = {"v": MARK_V, "from": m.source, "who": m.who, "home": m.home, "post": m.post, "iat": m.iat,
-            "record": signedobj.b64u(m.record) if m.record else ""}
-    line = MARK_PREFIX + signedobj.canonical(body).decode()
+    line = _line_of(m)
     if len(line) > MARK_MAX:
         raise MarkError("the mark is over its bound")
     return line
 
 
-_MARK_KEYS = {"v", "from", "who", "home", "post", "iat", "record"}
+def _line_of(m: Mark) -> str:
+    try:
+        text = m.text.encode()
+    except UnicodeEncodeError:
+        raise MarkError("the text is no UTF-8") from None
+    body = {"v": MARK_V, "from": m.source, "who": m.who, "home": m.home, "post": m.post, "iat": m.iat,
+            "record": signedobj.b64u(m.record), "text": signedobj.b64u(text), "cut": m.cut, "files": m.files}
+    return MARK_PREFIX + signedobj.canonical(body).decode()
+
+
+_MARK_KEYS = {"v", "from", "who", "home", "post", "iat", "record", "text", "cut", "files"}
+_TYPES = {"v": int, "record": str, "text": str, "cut": bool}  # exactly these; `_check` judges the other keys
 
 
 def read_mark(card: dict[str, Any]) -> Mark | None:
@@ -162,24 +232,35 @@ def _card_form(card: dict[str, Any]) -> None:
 def _mark_of(line: str) -> Mark:
     """The mark of the context's last line, checked."""
     body = _mark_body(line)
-    try:
-        record = signedobj.unb64u(body["record"]) if body["record"] else b""
-    except signedobj.SignedObjectError as exc:
-        raise MarkError(f"the mark's record cannot be read: {exc}") from None
-    m = Mark(body["from"], body["who"], body["home"], body["post"], body["iat"], record)
+    m = Mark(body["from"], body["who"], body["home"], body["post"], body["iat"], _bytes_of(body, "record"),
+             _text_of(body), body["cut"], body["files"])
     _check(m)
     return m
 
 
+def _bytes_of(body: Mapping[str, Any], key: str) -> bytes:
+    try:
+        return signedobj.unb64u(body[key]) if body[key] else b""
+    except signedobj.SignedObjectError as exc:
+        raise MarkError(f"the mark's {key} cannot be read: {exc}") from None
+
+
+def _text_of(body: Mapping[str, Any]) -> str:
+    try:
+        return _bytes_of(body, "text").decode("utf-8")
+    except UnicodeDecodeError:
+        raise MarkError("the mark's text is no UTF-8") from None
+
+
 def _mark_body(line: str) -> dict[str, Any]:
-    """The mark's JSON: exactly its keys, `v` MARK_V, canonical, `record` a text."""
+    """The mark's JSON: exactly its keys, canonical, `v` MARK_V, each of _TYPES of its type."""
     if not _is_mark_line(line):
         raise MarkError("the context's last line is no mark")
     body = _canonical_json(line[len(MARK_PREFIX):].encode())
     if not _has_mark_keys(body):
         raise MarkError("the mark's keys")
     if not _of_this_form(body):
-        raise MarkError("the mark's version or its record")
+        raise MarkError("the mark's version or a value's type")
     return dict(body)
 
 
@@ -192,12 +273,12 @@ def _has_mark_keys(body: Any) -> bool:
 
 
 def _of_this_form(body: Mapping[str, Any]) -> bool:
-    return body["v"] == MARK_V and isinstance(body["record"], str)
+    return all(type(body[k]) is t for k, t in _TYPES.items()) and body["v"] == MARK_V
 
 
 def _canonical_json(raw: bytes) -> Any:
     try:
-        body = signedobj.loads(raw)
+        body = signedobj.loads(raw, MARK_MAX)
         same = signedobj.canonical(body) == raw
     except (signedobj.SignedObjectError, json.JSONDecodeError, TypeError) as exc:
         raise MarkError(f"the mark cannot be read: {exc}") from None

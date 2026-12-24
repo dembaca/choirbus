@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -313,7 +314,53 @@ def test_at_a_new_start_a_held_post_comes_through_when_the_person_is_now_allowed
     assert original.id not in foreignhold.held_for(AGENT) and (held.ask, "white_check_mark") in client.marked
 
 
-def test_at_a_new_start_an_open_ask_is_asked_anew_once(gatehost: SimpleNamespace) -> None:
+@pytest.mark.parametrize("ahead", [1500, -90_000])
+def test_a_post_edited_after_the_hold_is_released_by_the_next_once(gatehost: SimpleNamespace, ahead: int) -> None:
+    """The first "Once" after the edit asks anew about the post as it is now, the next one delivers it, once; whatever
+    Mattermost's clock says against the host's (`ahead`, ms)."""
+    client = Port()
+    original, held = _held(client)
+    g = _gate(client)
+    edited = dataclasses.replace(original, message=original.message + " edited",
+                                 edit_at=int(time.time() * 1000) + ahead)
+    client.memory[original.id] = edited
+    for asked, delivered in ((2, []), (2, [edited.message]), (2, [edited.message])):
+        ask = foreignhold.held_for(AGENT).get(original.id, held).ask
+        asks.add(AGENT, ask, "dembaca", kind="question")
+        asyncio.run(g.for_model(ask, OWNER_ID, "two"))
+        assert (len(gatehost.asked), [e.post.message for e in g.inbox.queued]) == (asked, delivered)
+
+
+def test_an_edit_the_digest_does_not_see_counts_by_mattermosts_clock_alone() -> None:
+    """Past TEXT_MAX only the edit's time tells: against the time kept of the last read, never the host's clock."""
+    client = Port()
+    original, _ = _held(client)
+    long = dataclasses.replace(original, message="x" * (foreignhold.TEXT_MAX + 1), edit_at=5_000)
+    held = dataclasses.replace(foreignhold.held_for(AGENT)[original.id], **foreignhold.as_read(long))
+    assert not foreignhold.changed(held, long)
+    assert foreignhold.changed(held, dataclasses.replace(long, message=long.message + "y", edit_at=5_001))
+
+
+@pytest.mark.parametrize("restarted", [True, False])
+def test_an_ended_processs_ask_about_a_person_refused_since_is_closed(gatehost: SimpleNamespace,
+                                                                      restarted: bool) -> None:
+    """The person got a "No" for another post while this ask went out: after a restart nobody could answer it from
+    the console, so it is closed, and the post stays held quietly; the running process's own ask stays open."""
+    client = Port()
+    original, held = _held(client)
+    foreignhold.refuse(held.anchor, held.home, 1 << 40)
+    if restarted:
+        _restart()
+    else:
+        foreigngate._SWEPT.clear()
+    asyncio.run(_gate(client).connected())
+    kept = foreignhold.held_for(AGENT)[original.id]
+    assert len(gatehost.asked) == 1 and not kept.answer                      # no new ask, still held
+    assert ((held.ask, "white_check_mark") in client.marked) is restarted
+    assert (kept.ask, kept.wants_ask) == (("", False) if restarted else (held.ask, False))
+
+
+def test_at_each_new_start_an_open_ask_is_asked_anew_once(gatehost: SimpleNamespace) -> None:
     client = Port()
     original, held = _held(client)
     _restart()
@@ -321,12 +368,13 @@ def test_at_a_new_start_an_open_ask_is_asked_anew_once(gatehost: SimpleNamespace
     asyncio.run(g.connected())
     assert (held.ask, "white_check_mark") in client.marked and len(gatehost.asked) == 2
     kept = foreignhold.held_for(AGENT)[original.id]
-    assert kept.reasked and kept.ask == "n1:projekt-x:802" and kept.at == held.at   # the 24 h from the hold
+    assert kept.by == foreignhold.this_process() and kept.ask == "n1:projekt-x:802" and kept.at == held.at   # the 24 h from the hold
     assert len(client.sent) == 1                                            # the requester was told once
     asyncio.run(g.connected())                                              # a reconnect: no new ask
     _restart()
-    asyncio.run(_gate(client).connected())                                  # another start: once per entry
-    assert len(gatehost.asked) == 2
+    asyncio.run(_gate(client).connected())                                  # another start asks anew again
+    assert len(gatehost.asked) == 3 and (kept.ask, "white_check_mark") in client.marked
+    assert foreignhold.held_for(AGENT)[original.id].at == held.at
 
 
 def test_a_held_post_that_cannot_be_read_again_asks_the_requester_to_write_anew() -> None:

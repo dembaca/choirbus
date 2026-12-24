@@ -173,9 +173,11 @@ PROVEN = {
         # which this walk reaches; no reader of a bridge record changed: the tags pass again; #1521's smoke run
         # and reviews: a2a.visible, the hand-over's process marks and the setting in doubt (foreignhold,
         # foreignrecord), which this walk reaches; no reader of a bridge record changed: the tags pass again;
+        # the mark carries the held post's text (foreignmark, #1495), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again;
         # CodeScene's read of #1521: the gate's calls out and the owner's answer moved to foreignpost and
         # foreignanswer, no reader's behaviour: the tags pass again
-        "69ba05961cfdff8370acc550c7dcf047cbaec236394a678decc0eda50a9a7f86",
+        "b746099b3733afd047d81f246c6100b2125c77739792a0468cc8d2efe00cc423",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
