@@ -140,14 +140,14 @@ def _for_me(post: Post, channel: UnreadChannel, name: str, also: Collection[str]
     @all, @here)."""
     if _direct(channel) or post.to == a2a.ALL:
         return True
-    names = {m.removesuffix(".") for m in _MENTION.findall(post.message.lower())}
+    names = {m.removesuffix(".") for m in _MENTION.findall(a2a.visible(post.message).lower())}
     return (any(f"@{n.lower()}" in names for n in (name, *also) if n)
             or any(e in names for e in _EVERYONE))
 
 
 def everyone(message: str) -> bool:
     """The text names everyone: @channel, @all or @here, as the count reads it."""
-    names = {m.removesuffix(".") for m in _MENTION.findall(message.lower())}
+    names = {m.removesuffix(".") for m in _MENTION.findall(a2a.visible(message).lower())}
     return any(e in names for e in _EVERYONE)
 
 
@@ -155,7 +155,9 @@ def names_me(message: str, uid: str, username: str, also: Collection[str] = ()) 
     """The text names this agent: <@uid>, @username or @ one of `also`, the
     session's other own names (identity.own_names: its NATS name and the
     bridge's bot of it, #402, RT-6.36 step 8), the way the inbox reads a
-    mention (websocket_inbox.classify_post) and the count."""
+    mention (websocket_inbox.classify_post) and the count; read without
+    zero-width characters (a2a.visible: a bridge's copy has U+200B after the @)."""
+    message = a2a.visible(message)
     if uid and f"<@{uid}>" in message:
         return True
     for each in (username, *also):
@@ -199,9 +201,18 @@ async def channels(client: ChatPort, watched: Collection[str], guests: Collectio
         else:
             mine = [p for p in posts if not _passed(p, uid, gated) and _for_me(p, ch, name, also)
                     and _deliverable(p, ch, uid, name, watched, also)]
+        mine = await _not_held(client, mine, uid)
         if mine:
             out.append(Pending(ch, len(mine), mine))
     return out
+
+
+async def _not_held(client: ChatPort, posts: list[Post], uid: str) -> list[Post]:
+    """RT-6.63 step 5: a post held back from the agent waits for nobody."""
+    from . import foreignview  # late: it reads unread.names_me
+
+    held = await foreignview.hidden(client, posts, uid)
+    return [p for p in posts if p.id not in held]
 
 
 async def detail(client: ChatPort, rows: list[Pending]) -> list[dict[str, Any]]:

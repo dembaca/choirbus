@@ -14,7 +14,8 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        for the record on NATS (RT-6.43); kept like TITLE
     CARD=<post_id> <base64 of json>    the ask's context, recommendation, decision and
                                        where as posted, for the record on NATS (RT-6.43);
-                                       kept like TITLE
+                                       kept like TITLE; never the text of a held foreign
+                                       request (RT-6.63 step 6): that stays in the process
     TITLE=<post_id> <headline>         the ask's bold title: its links show it
                                        (RT-6.15 step 2); kept after resolve for
                                        the newest TITLES asks, open or not
@@ -117,16 +118,17 @@ def marks(count: int) -> list[str]:
     return a2a.answer_marks(count)
 
 
-def answer_line(answers: list[str], decision: bool) -> str:
+def answer_line(answers: list[str], decision: bool, *, reply: bool = True) -> str:
     """The `Answer` field's text: every answer with its own emoji, by position,
-    none twice; none given, 👍 yes (to the decision) and 👎 no."""
+    none twice; none given, 👍 yes (to the decision) and 👎 no. `reply` False: no "or reply in this
+    thread", for a card whose keycap alone counts (the server's ask of RT-6.63 step 6)."""
     alts = answers if 2 <= len(answers) <= MAX_CHOICES else []
     if alts:
         parts = [f"{m} = {a}" for m, a in zip(marks(len(alts)), alts, strict=True)]
     else:
         yes, no = a2a.answer_symbol(Answer.YES), a2a.answer_symbol(Answer.NO)
         parts = [f"{yes} = yes to the decision" if decision else f"{yes} = yes", f"{no} = no"]
-    return " · ".join(parts) + " · or reply in this thread"
+    return " · ".join(parts) + (" · or reply in this thread" if reply else "")
 
 
 def _path(uid: str) -> Path:
@@ -277,6 +279,28 @@ def _all_cards(uid: str) -> dict[str, str]:
 # (#667 part 2's review): an entry of an earlier release kept each part cut at 2000 characters, so
 # its full card is none. A reader before 0.113.0 reads CARD_PARTS alone and skips it.
 FULL_MARK = "full"
+
+
+# The contexts of the server's asks for held foreign requests that carry the request's text, by the ask's id: in this
+# process alone, since the agent's shell can read the file (RT-6.63 step 6). Another process, or this session's next,
+# finds the CARD line without FULL_MARK, so it publishes no full card and takes no hash from the shortened one.
+_whole: dict[str, str] = {}
+WHOLE_MAX = 16  # at most three such asks are open per agent (foreignhold.ASKS_MAX)
+
+
+def _kept_card(post_id: str, parts: dict[str, str]) -> dict[str, str]:
+    """The CARD line's fields: `parts` and FULL_MARK, or for an ask whose mark carries a held request's text the parts
+    without it, unmarked, the whole context kept in `_whole`."""
+    if parts.get("scope") == FOREIGN_SCOPE and (whole := parts.get("context", "")):
+        from . import foreignmark  # late: a hook reads this module without the signatures' library
+
+        stored = foreignmark.stored_context(whole)
+        if stored != whole:
+            _whole[post_id] = whole
+            while len(_whole) > WHOLE_MAX:
+                _whole.pop(next(iter(_whole)))
+            return parts | {"context": stored}
+    return parts | {FULL_MARK: "1"}
 
 
 def card_full(blob: str) -> bool:
@@ -466,7 +490,7 @@ def add(uid: str, post_id: str, human: str = "", root_id: str = "", title: str =
            # UTF-8 before base64, not \u escapes (#667 part 2): a 16 000-character part in CJK
            # would be some 96 KB escaped; every reader since 0.103.0 json-loads the decoded bytes
            # FULL_MARK: written by a release that keeps the whole wording (#667 part 2)
-           card={post_id: base64.b64encode(json.dumps(parts | {FULL_MARK: "1"}, ensure_ascii=False)
+           card={post_id: base64.b64encode(json.dumps(_kept_card(post_id, parts), ensure_ascii=False)
                                            .encode()).decode()}
            if parts else None,
            pinned=post_id if pinned or trust.pinned() else "", unsigned={post_id: unsigned})
@@ -493,6 +517,8 @@ def records(uid: str) -> list[tuple[str, int, str, str, str, bool, dict[str, Any
         # whole: a card this release wrote, or none at all (the ask had no parts to cut)
         card |= {"answers": answers_of(uid, pid), "chosen": picks.get(pid, ""),
                  "full": pid not in cards or card_full(cards[pid])}
+        if pid in _whole:
+            card |= {"context": _whole[pid], "full": True}
         out.append((pid, int(at), "" if human == "-" else human, heads.get(pid, ""),
                     ks.get(pid) or "approval", pid in done, card))
     return out
@@ -517,10 +543,24 @@ def question_settled(uid: str, post_id: str) -> None:
     _write(uid, asks, seen, question={post_id: f"- {blocking}"})
 
 
+FOREIGN_SCOPE = "foreign_request/1"  # foreignmark.MARK_SCOPE: the server's ask for a held foreign request
+
+
+def is_foreign(uid: str, post_id: str) -> bool:
+    """Whether `post_id` is the server's ask for a held foreign request (RT-6.63 step 6), by its card's scope:
+    its answers are the server's, never the agent's (they never reach the model, `resolve_ask` refuses it)."""
+    return typed_of(_all_cards(uid).get(post_id, "")).get("scope") == FOREIGN_SCOPE
+
+
 def open_to(uid: str, human: str) -> list[str]:
-    """Open asks of this bot to that human: one at a time (RT-6.11)."""
+    """Open asks of this bot to that human: one at a time (RT-6.11). The server's asks for held foreign requests
+    stand apart (RT-6.63 step 6): they hold no ask of the agent back."""
     asks, _, whom = _read_all(uid)
-    return [pid for pid in asks if whom.get(pid, "").split(" ")[0] == human.lower()]
+    to = [pid for pid in asks if whom.get(pid, "").split(" ")[0] == human.lower()]
+    if not to:
+        return to
+    cards = _all_cards(uid)
+    return [pid for pid in to if typed_of(cards.get(pid, "")).get("scope") != FOREIGN_SCOPE]
 
 
 def expired(uid: str, post_id: str, at: float = 0, *, thread: bool = False) -> bool:
@@ -633,6 +673,7 @@ def mark_seen(uid: str, key: str) -> None:
 
 
 def resolve(uid: str, post_id: str) -> bool:
+    _whole.pop(post_id, None)
     asks, seen = _read(uid)
     if asks.pop(post_id, None) is None:
         return False

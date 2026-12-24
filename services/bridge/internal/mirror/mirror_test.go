@@ -433,16 +433,25 @@ func TestTheOwnBotsCopyNeutralisesTheSenderMark(t *testing.T) {
 
 type fakePostLinks struct {
 	seen, channels []string
+	requests       []string // the held post each session was given, "" for none
 	sessions       int
 }
 
-func (f *fakePostLinks) Session(_ context.Context, channelID string) (func(string) string, func()) {
+func (f *fakePostLinks) Session(_ context.Context, channelID, request string) (_, _ func(string) string, _ func()) {
 	f.sessions++
-	return func(text string) string {
+	f.requests = append(f.requests, request)
+	text := func(text string) string {
 		f.seen = append(f.seen, text)
 		f.channels = append(f.channels, channelID)
 		return strings.ReplaceAll(text, "ID", "[post](/team/pl/ID)")
-	}, func() {}
+	}
+	card := func(s string) string {
+		if s = text(s); request != "" {
+			s = strings.ReplaceAll(s, "`"+request+"`", "[the request](/team/pl/copy)")
+		}
+		return s
+	}
+	return text, card, func() {}
 }
 
 func TestPostIdsAreLinkedInTheBridgeBotsTextAndTheOwnBotsAlike(t *testing.T) {

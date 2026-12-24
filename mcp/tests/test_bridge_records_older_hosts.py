@@ -164,8 +164,23 @@ PROVEN = {
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # #1380 (0.132.0, RT-6.13 step 11, review): natsbus's `_publish` says when a body is on the connection
         # (`written`), which this walk reaches; no reader of a bridge record changed: the tags pass again;
-        # merged with #1495's foreignrecord and foreignmark above: the tags pass again
-        "0d8a5dfd6e30a205dfe9db8e5c01663883c35c03394e945dc2d76154b7ebece2",
+        # merged with #1495's foreignrecord and foreignmark above: the tags pass again; #1495 part 2 (RT-6.63):
+        # the presence body gained `foreign_requests` (encode_presence) and foreignmark.shown_context reads the
+        # card's scope, which this walk reaches; an older reader ignores the key: the tags pass again; the same
+        # (RT-6.63 step 4): decode_attestation reads the optional `home_public` (absent: public), which this walk
+        # reaches; an older reader ignores the key: the tags pass again; #1495 (review of #1521): keystore's
+        # HostFile.set_aside and the inverted read paths, the foreign gate's release and the mark's Mattermost ids,
+        # which this walk reaches; no reader of a bridge record changed: the tags pass again; #1521's smoke run
+        # and reviews: a2a.visible, the hand-over's process marks and the setting in doubt (foreignhold,
+        # foreignrecord), which this walk reaches; no reader of a bridge record changed: the tags pass again;
+        # the mark carries the held post's text (foreignmark, #1495), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again;
+        # CodeScene's read of #1521: the gate's calls out and the owner's answer moved to foreignpost and
+        # foreignanswer, no reader's behaviour: the tags pass again; the reads of #1521 by 57wv (the store
+        # that cannot be read, the lost "No"s, the owner's anchor alone, the Manage note), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again; the read of bc277002a (the lost-No
+        # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again
+        "1e0d41761152ecbfb86d09a2488f44fb06913a2ec201d316fbbd0e939987a3f8",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
