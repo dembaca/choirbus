@@ -1899,3 +1899,41 @@ async def test_the_holders_inbox_does_not_gate_as_a_worker_during_the_renewal(w:
     back = _renewing(w)
     assert await lease.coordinates_in(w.port, NAME_ME, WORK)  # type: ignore[arg-type]
     await back
+
+
+async def test_a_wait_for_events_cancelled_while_it_waits_for_the_view_loses_nothing(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2, RT-6.6 step 5 (#1577): Esc during the wait for the view: the post was not handed
+    over, and the next call gets it, marked for_crown."""
+    from choirbus.mmjson import post_of
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    await _holder_and_peer(w)
+    _file_crown()
+    monkeypatch.setattr(server, "_get_client", lambda: w.port)
+    monkeypatch.setattr(server, "_inbox", None)
+    inbox = server._get_inbox()
+
+    async def connected(**_: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(inbox, "ensure_connected", connected)
+    handed: list[str] = []
+    monkeypatch.setattr(inbox, "handled", lambda post: handed.append(post.id))
+    post = post_of({"id": "p" * 26, "user_id": "hu:bob", "channel_id": WORK, "message": "deploy now?",
+                    "create_at": int(time.time() * 1000)})
+    inbox._queue.put_nowait(ClassifiedEvent(kind="watched_channel", post=post))
+    w.fake.synced = False  # the renewal
+
+    call = asyncio.create_task(server.wait_for_events(timeout_sec=1))
+    await asyncio.sleep(0.3)
+    assert not call.done() and inbox._queue.empty()  # taken, and waiting for the view
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert not handed and inbox._queue.qsize() == 1 and not inbox._out
+
+    w.fake.synced = True
+    out = json.loads(await server.wait_for_events(timeout_sec=1))
+    assert [(i["post"]["message"], i.get("for_crown")) for i in out if "post" in i] == [("deploy now?", True)]
+    assert handed == ["p" * 26]

@@ -977,6 +977,7 @@ def _get_inbox() -> WebSocketInbox:
     if _inbox is None or _inbox.client is not client:
         _inbox = WebSocketInbox(client=client, typing_sec=_typing_sec(), in_my_thread=_in_my_thread,
                                 before_backfill=_crown_before_backfill,
+                                before_deliver=_view_before_judging,  # cancelled, nothing is lost
                                 on_queue=hookapi.ring)  # the wake long poll (ADR-009)
     return _inbox
 
@@ -4435,7 +4436,6 @@ async def wait_for_events(
         _tool_idle.set()
     receipt.delivered(e.post.id for e in events)  # RT-6.12 step 7: the 👑's 👀 with the return
     payload = await _event_items(events, raw)
-    await _view_before_judging(events)
     for e in events:
         debug.delivered_via(e.post.id, "returned by wait_for_events")  # RT-6.31
     await _typing_for_task(events, payload)
