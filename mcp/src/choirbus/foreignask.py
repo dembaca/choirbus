@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import Any
 
-from . import approvallevel, foreignrequests as fr, trust
+from . import approvallevel, foreignrequests as fr, gate, trust
 from .foreignhold import Held
 from .foreignmark import ANSWERS, Mark, anchor, mark_line, with_text
 from .foreignrecord import Setting
@@ -75,6 +75,12 @@ def owner_unread(client: Any) -> bool:
     """This agent's attestation, the owner it names or that owner's key list is not read now (not: it names another
     owner than the pinned one, or none of the listed keys counts)."""
     return not anchor(getattr(_attestation(client), "owner_anchor", "") or "") or trust.load().unread
+
+
+async def gate_on(client: Any) -> bool:
+    """The gate is on (RT-6.16), also while the attestation or the owner's key list is not read: nobody is trusted
+    then, which on a host that names no trusted humans itself reads as a gate that is off."""
+    return trust.load().unread or await gate.active(client)
 
 
 def _attestation(client: Any) -> Any:

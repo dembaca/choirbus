@@ -289,7 +289,8 @@ class Gate:
         mine = await self.inbox._in_own_thread(post, held.kind, copies_unsure=True)
         unread = foreignask.owner_unread(self.client)  # before the verdict: what comes meanwhile is no gap
         v = await verdict(_Arrival(self, event, mine is not False, _lane_type(held.post)))
-        if _undecided(v) or (unread and not _frees(v)):  # not judged: a first sweep is not done with it
+        too_early = unread and not _frees(v)
+        if _undecided(v) or too_early:  # not judged: a first sweep is not done with it
             self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post, start=start))
             return LATER
         if not _frees(v):
@@ -546,12 +547,6 @@ def _system_here(event: Any, me: str) -> bool:
     return not any((event.guest, event.lobby, not me, event.kind == "reaction"))
 
 
-async def gate_on(client: Any) -> bool:
-    """The gate is on (RT-6.16), also while the attestation or the owner's key list is not read: nobody is trusted
-    then, which on a host that names no trusted humans itself reads as a gate that is off."""
-    return trust.load().unread or await gate.active(client)
-
-
 async def _of_another_circle(client: Any, post: Any) -> bool:
     """While the owner is not read nobody is known to be of this circle."""
     if trust.load().unread:
@@ -562,7 +557,7 @@ async def _of_another_circle(client: Any, post: Any) -> bool:
 async def _stranger(client: Any, post: Any) -> bool:
     """By someone of another circle, the gate on; in doubt (a record is in force) yes."""
     try:
-        return await gate_on(client) and await _of_another_circle(client, post)
+        return await foreignask.gate_on(client) and await _of_another_circle(client, post)
     except Exception as exc:  # noqa: BLE001 — a record is in force: in doubt hidden
         log.info("foreign requests: a system reply's author not read: %s", type(exc).__name__)
         return True
@@ -703,7 +698,7 @@ async def _in_scope(a: _Arrival) -> bool:
     by someone of another circle."""
     if a.event.kind not in ADDRESSED and not a.mine:
         return False
-    if not trust.pinned() or not await gate_on(a.client):
+    if not trust.pinned() or not await foreignask.gate_on(a.client):
         return False
     return await _of_another_circle(a.client, a.event.post)
 

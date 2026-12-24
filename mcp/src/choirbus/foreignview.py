@@ -217,7 +217,7 @@ async def _in_force(client: Any) -> Any:
     setting = await foreigngate.in_force()
     if setting.level == AS_TODAY and not setting.wait:
         return None
-    return setting if trust.pinned() and await foreigngate.gate_on(client) else None
+    return setting if trust.pinned() and await foreignask.gate_on(client) else None
 
 
 async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> dict[str, str]:
