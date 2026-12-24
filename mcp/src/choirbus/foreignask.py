@@ -16,6 +16,8 @@ from .model import Post
 
 ASKED_TEXT = "This agent asked its person about this request."
 WRITE_AGAIN_TEXT = "This agent could not read your request again after a restart: please write it again."
+ONCE_TEXT = "Released once."  # after "Yes, and here" that counted as "Once" (Mattermost, no newer record)
+ONCE_MANAGE_TEXT = "Released once. To approve this person for good: Manage {url}"
 NO_SESSION_TEXT = "An answer given while no session runs may be lost; the agent then asks anew."
 
 
@@ -28,11 +30,13 @@ def showable(held: Held, post: Post, watched: Collection[str]) -> Post | None:
     return post if post.channel_id in watched else None
 
 
-def ask_texts(held: Held, setting: Setting, shown: Post | None = None) -> tuple[str, str]:
+def ask_texts(held: Held, setting: Setting, shown: Post | None = None, name: str = "") -> tuple[str, str]:
     """The ask's need and context from the fixed template: who asks and the held post, never its text (ADR-045
     point 4, also as a link's label); the context's last line the mark (foreignmark.mark_line), which alone carries
-    the text of `shown` (`showable`), for the console."""
-    who = f"the agent {held.who} of {held.anchor or 'an unknown owner'}" if held.source == fr.AGENT else held.who
+    the text of `shown` (`showable`), for the console. A person by `name` (as the host's records show them) with
+    their id, "Name (id)": only the id is checked."""
+    who = f"the agent {held.who} of {held.anchor or 'an unknown owner'}" if held.source == fr.AGENT else \
+        _named(held.who, name)
     need = f"May I answer a request from {who}?"
     iat = setting.iat if setting.record else 0
     mark = Mark(held.source, requester(held), held.home, held.post, iat, setting.record)
@@ -43,6 +47,11 @@ def ask_texts(held: Held, setting: Setting, shown: Post | None = None) -> tuple[
                f"{ANSWERS[0]}: this post and later ones of theirs here. {ANSWERS[1]}: this post only. "
                f"{ANSWERS[2]}: none, for 30 days.\n{NO_SESSION_TEXT}\n{mark_line(mark)}")
     return need, context
+
+
+def _named(who: str, name: str) -> str:
+    name = " ".join(name.split())
+    return f"{name} ({who})" if name and name.lower() != who.lower() else who
 
 
 def requester(held: Held) -> str:

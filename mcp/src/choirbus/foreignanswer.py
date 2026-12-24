@@ -13,7 +13,7 @@ from . import foreignrequests as fr
 from .foreignask import owner, requester
 from .foreignhold import Held
 from .foreignmark import Mark, anchor
-from .foreignpost import off_loop
+from .foreignpost import off_loop, once_note
 from .foreignrecord import Setting
 
 if TYPE_CHECKING:
@@ -31,6 +31,7 @@ class Answer:
     held: Held
     got: str
     in_force: Setting
+    as_once: bool = False  # "Yes, and here" counted as "Once" (from Mattermost): the owner is told so (once_note)
 
 
 def answerable(held: Held) -> bool:
@@ -65,6 +66,8 @@ async def apply(g: Any, a: Answer, tries: int = ANSWER_TRIES) -> None:
     if claimed is None:
         return
     asks.resolve(held.agent, held.ask)
+    if a.as_once:
+        await once_note(g.client, held)  # the record is the console's to write, never the host's
     if got in foreignhold.RELEASED:
         await g.release(claimed)
     await g.ask_waiting()  # a slot is free
@@ -85,5 +88,5 @@ async def answer(g: Any, ask: str, user: str, emoji: str) -> bool:
     got = fr.answered(index, Mark(held.source, requester(held), held.home, held.post, held.iat), in_force,
                       held.anchor)
     if got:
-        await apply(g, Answer(held, got, in_force))
+        await apply(g, Answer(held, got, in_force, as_once=index == 0 and got == foreignhold.ONCE))
     return True

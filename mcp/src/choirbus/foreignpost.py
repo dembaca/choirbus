@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from . import a2a, asks, foreignhold, stats
-from .foreignask import WRITE_AGAIN_TEXT
+from .foreignask import ONCE_MANAGE_TEXT, ONCE_TEXT, WRITE_AGAIN_TEXT
 from .foreignhold import Held
 from .ids import dm_seq
 
@@ -54,6 +54,29 @@ async def system_reply(client: ChatPort, held: Held, text: str) -> None:
         await client.post(text, channel_id=held.channel or None, root_id=held.root or held.post, props=props)
     except Exception as exc:  # noqa: BLE001 — the ask is out all the same
         log.info("foreign requests: no system reply for %s: %s", held.post, type(exc).__name__)
+
+
+def manage_url() -> str:
+    """The console's Manage page, from the console address this host follows (its join URL, else
+    CB_SETTINGS_URL), never from a post; "" without one."""
+    from urllib.parse import urlsplit
+
+    from . import hostsettings  # late: it reads the settings
+
+    got = urlsplit(hostsettings.console_address())
+    return f"{got.scheme}://{got.netloc}/?view=homes" if got.scheme in ("https", "http") and got.netloc else ""
+
+
+async def once_note(client: ChatPort, held: Held) -> None:
+    """The owner's "Yes, and here" counted as "Once" (from Mattermost, ADR-045 point 4): said in the ask's thread,
+    with the link to the console's Manage page where the record is written; without a console, the note alone."""
+    url = manage_url()
+    text = ONCE_MANAGE_TEXT.format(url=url) if url else ONCE_TEXT
+    stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
+    try:
+        await client.post(text, root_id=held.ask, props={a2a.system_key(): True})
+    except Exception as exc:  # noqa: BLE001 — released all the same
+        log.info("foreign requests: no note on the ask %s: %s", held.ask, type(exc).__name__)
 
 
 async def close_ask(client: ChatPort, held: Held) -> None:
