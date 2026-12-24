@@ -3176,6 +3176,7 @@ class _Foreign(_Signed):
     done: list[_Request] = dataclasses.field(default_factory=list)  # released by an answer of dana's
     own: str = ""  # the asked agent's own thread in Mattermost
     iat: int = 0
+    sent: dict[str, Any] = dataclasses.field(default_factory=dict)  # the record sent last
     _seen_by: Any = None  # the console session last used
 
     @property
@@ -3203,7 +3204,7 @@ class _Foreign(_Signed):
         env = self.key.sign("assertion", {"kind": "foreign-requests", "signer": self.anchor,
                                           "signer_key": self.key.cred, **setting})
         got = console_fetch(self.browser, "POST", "/v1/trust/send", {"home": self.home, "envelope": env.decode()})
-        self.iat = setting["iat"]
+        self.iat, self.sent = setting["iat"], setting
         return check(self.row, got == (200, {"sent": True}), "dana signs and sends a foreign-requests record", got)
 
     async def holds(self, level: str) -> bool:
@@ -3730,6 +3731,45 @@ async def _row24_yes_here(s: _Foreign) -> None:
         await s.unasked(r, f"{what}: the next one, of {r.who}")
 
 
+def _row24_damage(s: _Foreign) -> bool:
+    """The asked agent's store of held requests, overwritten with what cannot be read."""
+    files = [f for f in s.a.home.rglob("foreign_held_*") if not f.name.endswith(("_broken", ".lock"))]
+    for f in files:
+        f.write_text("no JSON at all")
+    return check(s.row, len(files) == 1, "the asked agent's host has one store of held requests, now damaged",
+                 [f.name for f in files])
+
+
+async def _row24_store_lost(s: _Foreign) -> None:
+    """The store cannot be read any more: a "No" kept in it is forgotten, which leads to a new question and never to a
+    release, also for a person the record approves, until dana signs again."""
+    what = "after the store of held requests was damaged"
+    before = await s.person_writes(REFUSED, to=s.name)
+    await s.held(before, "a request of someone refused")
+    await s.unasked(before, "a request of someone refused")
+    if not _row24_damage(s):
+        return
+    await s.unread(before, f"{what}: the one held before")
+    said = await s.info_until("foreign_requests", lambda f: "warning" in f)
+    check(s.row, 'earlier "No" answers are forgotten' in str(said.get("warning")), f"{what}: bus_info says what is lost", said)
+    for who, answer in ((REFUSED, NO), (STRANGER, ONCE)):
+        r = await s.person_writes(who, to=s.name)
+        await s.held(r, f"{what}: a request of {who}")
+        ask, _copy = await s.asked(r, f"{what}: a request of {who}")
+        if ask:
+            s.dana_says(ask, answer, f"{what}: a request of {who}")
+            await (s.silent if answer == NO else s.released)(r, f"{what}: a request of {who}, after dana's answer")
+    await asyncio.sleep(1.5)
+    iat = int(time.time())
+    if not s.send({**s.sent, "iat": iat, "until": iat + foreignmark.RENEW_SEC}) or not await s.holds("approved"):
+        return
+    said = await s.info_until("foreign_requests", lambda f: "warning" not in f)
+    check(s.row, "warning" not in said, f"{what}: once dana signed again, bus_info warns no more", said)
+    r = await s.person_writes(STRANGER, to=s.name)
+    await s.released(r, f"{what}, signed again: the approved person's request", by_setting=True)
+    await s.unasked(r, f"{what}, signed again: the approved person's request")
+
+
 async def _row24_nobody(s: _Foreign) -> None:
     if not await s.choose("nobody"):
         return
@@ -4099,6 +4139,7 @@ async def _row24_cases(s: _Foreign, pushed: _Signed) -> None:
     await _row24_both(s, pushed, by_agent=False)
     await _row24_no(s, by_agent=False)
     await _row24_yes_here(s)
+    await _row24_store_lost(s)
     await _row24_nobody(s)
     if await s.choose("approved"):  # nobody is approved any more
         await _row24_away(s, "the console")
