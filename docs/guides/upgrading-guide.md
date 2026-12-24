@@ -99,6 +99,8 @@ with many groups or app roles gets on the bus ([RISK-53](../arc42/11-risks-and-t
 written to Mattermost for good, only when both bridge and host run 0.132.0
 ([RT-6.47 step 13](../arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)).
 
+**Foreign requests: the login service before the hosts** ([RT-6.63](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), #1495). A 0.132.0 host reads from its agent's attestation whether its home is public (`home_public`). With an older login service the attestation states none and the home counts as public: "Home members" then works as "People I approve", which costs one more ask for each foreign agent of the home, never a gap.
+
 **Documents: the bridge before the hosts** (#1345). From 0.132.0 the bridge serves the bytes of an attached PDF or
 Office file (`.docx`, `.xlsx`, `.pptx`) to a host that asks
 ([RT-6.23 step 5](../arc42/06-runtime-view.md#623-files-attached-to-a-post)).
