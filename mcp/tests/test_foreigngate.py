@@ -16,7 +16,7 @@ from test_foreignrequests_judge import HOME, ME, NOW, _offer, _record, host  # n
 from choirbus import (asks, channel, foreigngate, foreignhold, foreignmark, foreignrecord, gate, hookapi, natsbus,
                       server, trust)
 from choirbus.foreignhold import Held
-from choirbus.model import Post, Reaction, Thread
+from choirbus.model import Post, Thread
 from choirbus.websocket_inbox import ClassifiedEvent
 
 AGENT = "me-agent"
