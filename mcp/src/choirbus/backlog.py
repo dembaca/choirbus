@@ -16,8 +16,8 @@ the presences are read is it evaluated (`Backlog.due`):
 
 The crash rule: after a crash (no clean `bye`) whose last sign of life is under CRASH_SEC old, what came past
 the last handled position counts as it would have today, every post and reaction; after a clean `bye`, or
-later, only answers to open asks count. What the server stored after the process's first login began (less
-SKEW_SEC) is live and goes on whatever the verdict, on an open ask by the latest state per person; SETTLE_SEC runs from the last login that succeeded. What is held is never
+later, only answers to open asks count. What the server stored after the process's first login began (up to
+SKEW_SEC before it only past the handled position) is live and goes on whatever the verdict, on an open ask by the latest state per person; SETTLE_SEC runs from the last login that succeeded. What is held is never
 handed out before the verdict, and a verdict goes on in stream order; the server judges each released event as
 every other, the 24 h by its delivery too (RT-6.11).
 
@@ -223,6 +223,7 @@ class _Channel:
     asks: frozenset[int]
     items: list[Item] = field(default_factory=list)
     seen: set[int] = field(default_factory=set)
+    handled: int = 0      # the previous process's handled position: SKEW_SEC applies only past it
     whole: bool = False   # a delivery said nothing more was pending
     judged: bool = False  # its verdict is out: what comes now goes on after the verdict's events (`more`)
     done: bool = False    # handed on: its deliveries go the usual way
@@ -240,7 +241,7 @@ class Backlog:
         self.prior, self.marks = _marks_of(kept.path, kept.prior, self.now)
         self.fresh = self.prior.fresh_crash(self.now)
         asks = {ch: frozenset(s) for ch, s in open_asks.items()}
-        self._chans = {ch: _Channel(start, asks.get(ch, frozenset()))
+        self._chans = {ch: _Channel(start, asks.get(ch, frozenset()), handled=self.prior.seq.get(ch, 0))
                        for ch, start in starts(asks, self.prior, self.now).items()}
         self.cuts_id = ""  # the id of the login the record must name; "" once no hello asks any more
         self.cut: tuple[str, frozenset[str]] | None = None  # the record's `cut` as read last
@@ -279,17 +280,20 @@ class Backlog:
 
     def _live(self, c: _Channel, item: Item) -> bool:
         """After the backlog was in, or new (`_new`)."""
-        return c.whole or self._new(item)
+        return c.whole or self._new(c, item)
 
-    def _new(self, item: Item) -> bool:
+    def _new(self, c: _Channel, item: Item) -> bool:
         """Stored by the server once this process's first login began, or up to SKEW_SEC before it (a local
-        clock ahead): in doubt delivered. By time alone, so a repeat of an old event is never new."""
+        clock ahead) and past the previous process's handled position, so what it handled never comes twice
+        after a quick restart. By the server's time, so a repeat of an old event is never new."""
         since = self.live_from or self._attempt
-        return since > 0 and item.at >= since - SKEW_SEC
+        if since <= 0:
+            return False
+        return item.at >= since or (item.at >= since - SKEW_SEC and item.seq > c.handled)
 
     def _before(self, c: _Channel, item: Item) -> bool:
         """At or before the start (a start by time, a stream made anew) and not new: no part of the backlog."""
-        return item.seq <= c.start and not self._new(item)
+        return item.seq <= c.start and not self._new(c, item)
 
     def holds(self, ch: str) -> bool:
         c = self._chans.get(ch)

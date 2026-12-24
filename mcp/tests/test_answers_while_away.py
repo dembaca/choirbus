@@ -558,3 +558,25 @@ def test_a_local_clock_three_seconds_ahead_still_delivers_the_first_post(tmp_pat
     b.add("home", Item(ASK + 3, "bob", POST, 0, at=997.5), pending=0)
     [(_ch, keep, _dropped)] = b.due(1001.0, ready=True)
     assert _seqs(keep) == [ASK + 3]
+
+
+@pytest.mark.parametrize("clean", [True, False])
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_quick_restart_hands_on_nothing_the_previous_process_handled(tmp_path: Path, clean: bool,
+                                                                         whole: bool) -> None:
+    """The previous process handled the yes 43 and the post 44 (mark 44) and ended 3 s ago; both were stored
+    within SKEW_SEC before the login: neither comes again, after a clean end or a crash, whole or not. The post
+    45 of the same seconds, past the mark, is new."""
+    path = tmp_path / "m.json"
+    _marks(path, ASK + 4, 997.0, clean)
+    b = Backlog(path, {"home": [ASK]}, now=1000.0)
+    b.next_cuts(1000.0)
+    b.logged_in(1000.5)
+    b.cut = (b.cuts_id, frozenset()) if whole else None
+    b.add("home", Item(ASK + 3, "dembaca", REACTION, ASK, YES, at=996.0), pending=2)
+    b.add("home", Item(ASK + 4, "bob", POST, 0, at=996.5), pending=1)
+    b.add("home", Item(ASK + 5, "bob", POST, 0, at=997.0), pending=0)
+    [(_ch, keep, dropped)] = b.due(1001.0 if whole else 1000.5 + backlog.SETTLE_SEC, ready=True)
+    assert _seqs(keep) == [ASK + 5] and _seqs(dropped) == [ASK + 3, ASK + 4]
+    b.finish()
+    assert not b.take_answered("home", ASK, ANY)
