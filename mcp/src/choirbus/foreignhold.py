@@ -176,7 +176,7 @@ _lock = threading.Lock()
 _local = _State({}, {})  # what this session holds where the store cannot be used
 _process = secrets.token_hex(8)  # this process, as an ask's `by` names it
 _handed: set[str] = set()  # the released posts this process handed to its agent (`take`), not collected yet maybe
-_settled: set[str] = set()  # the posts whose entry this process dropped to hand them on (`settle`)
+_settled: set[str] = set()  # the entries marked `out` whose post this process put in its agent's queue (`queued`)
 _unwritten: dict[str, tuple[str, int]] = {}  # post -> (its ask, the record's number) sent, not written (`not_written`)
 _memo: tuple[float, _State] | None = None  # the last read of the store, for the read paths (MEMO_SEC)
 MEMO_SEC = 1.0
@@ -595,18 +595,18 @@ def settle(entry: str, *, later: bool) -> bool:
             s.held[entry] = replace(h, out=True, later=False, ask="", wants_ask=False)
             got.append(True)
     _change(pop, local=True, strict=True)
-    if got:
-        _settled.add(entry)
     return bool(got)
 
 
 def settled_here(entry: str) -> bool:
-    """This process handed the post on (`settle`, `handing_on`): judged, never again from a timer."""
+    """The post of an entry marked `out` is in this process's agent's queue (`queued`): never handed on again here,
+    never judged again from a timer."""
     return entry in _settled
 
 
-def handing_on(entry: str) -> None:
-    """This process hands on an entry marked `out` (a new process's sweep, or a replay that came first)."""
+def queued(entry: str) -> None:
+    """The post of an entry marked `out` was put in the agent's queue by this process; only then, so a cancel
+    before leaves it to the sweep (foreignsweep.hand_on_again)."""
     _settled.add(entry)
 
 

@@ -686,15 +686,19 @@ class WebSocketInbox:
     async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
         """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
         (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge)."""
-        if not await self._foreign.judge(event, channel_type):
-            return
-        await self._departed(event)
-        if kind:
-            # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
-            # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
-            # like a new post (#892).
-            await self._receipt(event, kind, channel_type)
-        await self._put(event)
+        try:
+            if not await self._foreign.judge(event, channel_type):
+                return
+            await self._departed(event)
+            if kind:
+                # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
+                # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
+                # like a new post (#892).
+                await self._receipt(event, kind, channel_type)
+            self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
+            await self._put(event)
+        finally:
+            self._foreign.done(event)
 
     def _saw(self, event: PostEvent) -> None:
         """A new post in the home (a watched channel, not a guest channel or the lobby) moves

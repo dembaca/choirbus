@@ -74,6 +74,8 @@ class FullInbox(Inbox):
         return False
 
     async def _classified(self, event: Any, _channel_type: str | None) -> None:
+        if (gate_ := getattr(self, "_foreign", None)) is not None:
+            gate_.queued(event)  # as websocket_inbox does, right before it queues
         self.classified.append(event)
 
     async def _gate(self, _event: Any, _channel_type: str | None) -> None:
@@ -90,7 +92,9 @@ def quick(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _gate(client: Client) -> foreigngate.Gate:
-    return foreigngate.Gate(FullInbox(client))
+    inbox = FullInbox(client)
+    inbox._foreign = foreigngate.Gate(inbox)
+    return inbox._foreign
 
 
 def _arrive(g: foreigngate.Gate, event: Any) -> str:

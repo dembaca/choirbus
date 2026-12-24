@@ -10,11 +10,11 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from . import foreigngate as fg, foreignhold
+from . import foreignhold
 from .foreignask import ASKED_TEXT, ask_texts, owner
 from .foreignhold import Held
 from .foreignrecord import Setting
-from .foreignpost import UNREAD, off_loop, original, system_reply
+from .foreignpost import UNREAD, lost, off_loop, original, system_reply
 
 log = logging.getLogger(__name__)
 
@@ -98,21 +98,34 @@ async def make_up(g: Any, held: Held) -> None:
 
 
 async def hand_on_again(g: Any, out: Held) -> None:
-    """An entry handed on by an earlier process and not collected: handed on again, once in this process
-    (a replay of its post that came first hands it on instead, `arrive`)."""
-    if foreignhold.settled_here(out.key):
+    """An entry handed on and not collected whose post is neither in the agent's queue (`foreignhold.settled_here`)
+    nor on its way there (`Gate.flying`: a hand-on, or a replay that came first): handed on again, once in this
+    process. Past HELD_SEC from the hold it lapses; a post not there to read goes after RELEASE_TRIES sweeps, as a
+    release does (the requester asked to write anew)."""
+    if foreignhold.settled_here(out.key) or g.flying(out.key):
         return
     try:
+        if not out.releasable(time.time()):
+            await off_loop(foreignhold.collected, out.key)  # lapsed: never handed on after 24 hours
+            return
         post = await original(g.client, out)
-        if post is UNREAD:
+        if post is UNREAD or (post is None and not _given_up(g, out)):
             return  # tried again at the next sweep
         if post is None:
-            await off_loop(foreignhold.collected, out.key)  # gone: nothing left to hand on
+            await off_loop(foreignhold.collected, out.key)
+            await lost(g.client, out)
             return
-        foreignhold.handing_on(out.key)
-        await g._hand_on(out, post)
+        g._unfound.pop(out.key, None)
+        if not (foreignhold.settled_here(out.key) or g.flying(out.key)):  # none came first while it was read
+            await g._hand_on(out, post)
     except Exception as exc:  # noqa: BLE001 — at the next sweep
         log.info("foreign request %s not handed on again: %s", out.post, type(exc).__name__)
+
+
+def _given_up(g: Any, out: Held) -> bool:
+    """Not there to read for the RELEASE_TRIES-th sweep (the rewound consumer may still bring it)."""
+    misses = g._unfound[out.key] = g._unfound.get(out.key, 0) + 1
+    return bool(misses >= fg.RELEASE_TRIES)
 
 
 async def write_asked(g: Any, held: Held, ask: str, iat: int) -> None:
@@ -183,3 +196,43 @@ async def _send_ask(g: Any, held: Held, setting: Setting, send: Any, to: str) ->
         await system_reply(client, held, ASKED_TEXT)
         await write_later(g, held.key, foreignhold.update, told=True)
     return fg.ASKED
+
+
+# --- the hand-on of an entry marked `out`, in flight until its post is queued -----------------------------------
+
+def _handed_on(a: Any) -> Held | None:
+    entry = foreignhold.key(a.me, a.event.post.id)
+    return next((h for h in foreignhold.out_for(a.me) if h.key == entry), None)
+
+
+def handed_on_here(a: Any) -> bool:
+    """An entry handed on and not collected (`out`): this very hand-on judges it as today; one whose post is in the
+    agent's queue already, or that another path hands on now, is not handed on twice; else this arrival (a replay)
+    hands it on, in flight until the end of its way (`Gate.done`), and the sweep leaves it alone meanwhile."""
+    out = _handed_on(a)
+    if out is None:
+        return False
+    if a.gate.flying(out.key, a.event):
+        return False
+    if a.gate.flying(out.key) or foreignhold.settled_here(out.key):
+        return True
+    a.gate.fly(out.key, a.event)
+    return False
+
+
+async def taken_first(a: Any, kept: Held | None, v: Any, passes: bool) -> bool:
+    """A post not judged yet that passes now, whose entry another path took first (`foreignhold.settle`); this
+    arrival hands it on otherwise, in flight from before the mark (`Gate.fly`) to the end of its way."""
+    if kept is None or not passes:
+        return False
+    a.gate.fly(kept.key, a.event)
+    took = False
+    try:
+        took = await off_loop(foreignhold.settle, kept.key, later=True)
+    finally:
+        if not took:
+            a.gate.done(a.event)  # not marked (another path's, or not written): not in flight
+    return not took
+
+
+from . import foreigngate as fg  # noqa: E402 — last: foreigngate.Gate takes this module's functions as its methods

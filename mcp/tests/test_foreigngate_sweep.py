@@ -13,12 +13,13 @@ from typing import Any
 
 import pytest
 from test_follow import world  # noqa: F401 — the pinned host
-from test_foreigngate import AGENT, OWNER_ID, TEXT, _setting, gatehost  # noqa: F401
+from test_foreigngate import AGENT, HOME, OWNER_ID, TEXT, _setting, gatehost  # noqa: F401
 from test_foreigngate_rejudge import _judging, _wait_setting
 from test_foreigngate_release import Port, _gate, _held, _person_post, _restart
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import approvallevel, asks, foreigngate, foreignhold, foreignpost
+from choirbus import approvallevel, asks, foreignask, foreigngate, foreignhold, foreignpost, foreignrewind
+from choirbus.foreignhold import Held
 
 
 @pytest.fixture(autouse=True)
@@ -140,3 +141,118 @@ def test_an_entry_handed_on_stays_until_collected_and_a_new_process_hands_it_on_
         await asyncio.sleep(0.05)
     asyncio.run(collect())
     assert not foreignhold.out_for(AGENT) and p.id not in foreignhold.held_for(AGENT)
+
+
+# --- the second read of part 1 (60494111a): in flight, queued, and the sweep after each post judged ---------------
+
+def test_the_sweep_runs_for_an_entry_that_came_after_the_connect() -> None:
+    """Nothing open at the connect, a post held later: its sweep runs every RETRY_SEC from then (after each post
+    judged)."""
+    _setting("approved", ("alice",))
+    c = Port()
+    g = _judging(c)
+    e = _person_post()
+    c.memory[e.post.id] = e.post
+
+    async def run() -> None:
+        await g.connected()                                            # nothing held yet: no next sweep
+        await g.inbox._classified(e, None)
+        assert foreignhold.held_for(AGENT)
+        assert foreigngate._SWEEP in g._timers, list(g._timers)
+    asyncio.run(run())
+
+
+def test_a_cancel_between_marking_the_entry_and_queueing_its_post_leaves_it_to_the_sweep() -> None:
+    """The reader task is cancelled (close, a failed connect) while the old ask is closed, after the entry was
+    marked `out`: it counts as handed on only once its post is in the queue, so the next sweep hands it on."""
+    c = Port()
+    p, _h = _held(c)
+    _offer(_record("approved", at=30, people=("alice", "stranger")))
+    _restart()
+    g = _judging(c)
+    task: dict[str, Any] = {}
+
+    async def react(*_a: Any, **_k: Any) -> None:
+        if "t" in task:
+            task.pop("t").cancel()
+            await asyncio.sleep(0)
+    c.add_reaction = react  # type: ignore[method-assign]
+
+    async def run() -> None:
+        task["t"] = t = asyncio.ensure_future(g.safely(p.id, start=True))
+        with pytest.raises(asyncio.CancelledError):
+            await t
+        await asyncio.sleep(0.2)
+        await g.connected()
+        await asyncio.sleep(0.3)
+    asyncio.run(run())
+    assert len(g.inbox.queued) == 1, foreignhold.out_for(AGENT)
+
+
+def test_a_replay_in_doubt_of_a_post_an_earlier_process_handed_on_comes_through(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Handed on, not collected, a restart; the rewound consumer replays it while the carrier is not read yet: it
+    waits, and comes through once the carrier is read, not skipped by its timer and the sweep."""
+    c = Port()
+    p, _h = _held(c)
+    _offer(_record("approved", at=30, people=("alice", "stranger")))
+    _restart()
+    flag = _flagged(monkeypatch, on=False)
+    g = _judging(c)
+    asyncio.run(g.connected())
+    assert len(g.inbox.queued) == 1 and foreignhold.out_for(AGENT)     # queued, never collected
+    _restart()
+    flag[0] = True
+    g2 = _judging(c)
+    e = dataclasses.replace(_person_post(p.id), post=c.memory[p.id])
+
+    async def run() -> None:
+        await g2.inbox._classified(e, None)                            # the replay comes first, in doubt
+        await asyncio.sleep(0.1)
+        flag[0] = False
+        await g2.connected()
+        await asyncio.sleep(0.4)
+    asyncio.run(run())
+    assert len(g2.inbox.queued) == 1, foreignhold.out_for(AGENT)
+
+
+def test_the_home_s_consumer_starts_at_an_entry_handed_on_and_not_collected() -> None:
+    """A new process reads the post of an entry marked `out` again (foreignrewind.rewind counts it)."""
+    entry = Held(post=f"n1:{HOME}:12", root="", channel="c", kind="mention", source="person", who="x", anchor="x",
+                 home=HOME, agent=AGENT, at=int(time.time()), post_at=512, later=True)
+    assert foreignhold.wait(entry)
+    assert foreignhold.settle(entry.key, later=True) and foreignhold.out_for(AGENT)
+    got, upto = foreignrewind.rewind({HOME: (40, 1_000)}, AGENT, HOME)
+    assert got == {HOME: (11, 512)} and upto == {HOME: 40}
+
+
+def test_an_entry_handed_on_whose_post_is_not_there_goes_only_after_the_release_s_tries(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not there at a sweep (a DM after a restart, the rewound consumer not there yet): kept and tried again; gone
+    after RELEASE_TRIES sweeps, the requester asked to write anew, as a release does."""
+    monkeypatch.setattr(foreigngate, "RELEASE_TRIES", 3)
+    c = Port()
+    p, h = _held(c)
+    assert foreignhold.settle(h.key, later=False)
+    del c.memory[p.id]
+    _restart()
+    g = _judging(c)
+    sent = len(c.sent)
+    for _ in range(2):
+        asyncio.run(g.sweep())
+        assert foreignhold.out_for(AGENT) and len(c.sent) == sent
+    asyncio.run(g.sweep())
+    assert not foreignhold.out_for(AGENT) and c.sent[-1][0] == foreignask.WRITE_AGAIN_TEXT
+
+
+def test_an_entry_handed_on_lapses_after_24_hours() -> None:
+    """An entry marked `out` past HELD_SEC from its hold is never handed on again."""
+    c = Port()
+    p, h = _held(c)
+    assert foreignhold.settle(h.key, later=False)
+    old = dataclasses.replace(foreignhold.out_for(AGENT)[0], at=int(time.time()) - foreignhold.HELD_SEC - 10)
+    foreignhold._change(lambda s: s.held.__setitem__(old.key, old))
+    _restart()
+    g = _judging(c)
+    asyncio.run(g.sweep())
+    assert not g.inbox.queued and not foreignhold.out_for(AGENT), p.id

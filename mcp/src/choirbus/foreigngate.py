@@ -105,7 +105,8 @@ class Gate:
     _tasks: set[asyncio.Future[Any]] = field(default_factory=set, repr=False)
     _timers: dict[str, tuple[Any, Any]] = field(default_factory=dict, repr=False)  # key -> (loop, its handle)
     _asking: set[str] = field(default_factory=set, repr=False)    # entries whose ask is being sent now
-    _handing: dict[str, Any] = field(default_factory=dict, repr=False)  # entry marked `out` -> the event handing it on
+    _handing: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # entry -> the events handing it on now
+    _unfound: dict[str, int] = field(default_factory=dict, repr=False)  # entry marked `out` -> sweeps that missed it
 
     @property
     def client(self) -> Any:
@@ -119,6 +120,8 @@ class Gate:
         """The setting first, then, where it left the post as today, RT-6.16's gate. False: not queued now (its
         follow, or the carrier, is not settled; judged again later)."""
         got = await self._foreign(event, channel_type)
+        if got in (DECIDED, LATER):
+            self.keep_sweeping()  # after each post judged: an entry may be open now (RT-6.63 step 7)
         if got == SKIP:
             self.inbox.handled(event.post)  # its NATS post is the one delivered, or held; or hidden
             return False
@@ -166,7 +169,7 @@ class Gate:
                  anchor="", home="", agent=self.me, at=int(time.time()), post_at=int(post.create_at or 0),
                  digest=foreignhold.digest(post))
         try:
-            kept = await _off_loop(foreignhold.wait, h, handed_on=self._handing.get(h.key) is event)
+            kept = await _off_loop(foreignhold.wait, h, handed_on=self.flying(h.key, event))
         except foreignhold.Busy:
             kept = False  # not written: judged straight from its timer
         if time.time() * 1000 - (post.create_at or 0) >= foreignhold.HELD_SEC * 1000:
@@ -261,20 +264,26 @@ class Gate:
             return LATER
         if not _frees(v):
             return await self._hold_again(held, v)
-        if await _off_loop(foreignhold.settle, held.key, later=False):
-            await close_ask(self.client, held)
-            await self._hand_on(held, post)  # judged anew: a request ok, or as today
+        event = _event(kind=held.kind, post=post)
+        self.fly(held.key, event)  # before the mark, so no sweep hands it on meanwhile
+        try:
+            if await _off_loop(foreignhold.settle, held.key, later=False):
+                await close_ask(self.client, held)
+                await self._hand_on(held, post, event)  # judged anew: a request ok, or as today
+        finally:
+            self.done(event)
         return ""
 
-    async def _hand_on(self, held: Held, post: Any) -> None:
+    async def _hand_on(self, held: Held, post: Any, event: Any = None) -> None:
         """A post whose entry is marked `out` (`foreignhold.settle`) handed on the inbox's way, judged anew; its
         entry goes once the agent collected it (`collected`)."""
-        event = self._handing[held.key] = _event(kind=held.kind, post=post)
+        event = event or _event(kind=held.kind, post=post)
+        self.fly(held.key, event)
         try:
             await self.handed(post, held)  # no longer held: its gated mark and its files free
             await self.inbox._classified(event, _lane_type(held.post))
         finally:
-            self._handing.pop(held.key, None)
+            self.done(event)
 
     async def _hold_again(self, held: Held, v: _Verdict) -> str:
         if v.got == fr.HOLD_ASK and v.setting is not None:
@@ -360,6 +369,31 @@ class Gate:
             log.warning("foreign request %s handed over, its gated mark not taken away: %s", held.post,
                         type(exc).__name__)
 
+    def fly(self, entry: str, event: Any) -> None:
+        """`event` hands on the entry (marked `out`, or about to be): in flight until the end of its way (`done`)."""
+        self._handing.setdefault(entry, []).append(event)
+
+    def flying(self, entry: str, event: Any = None) -> bool:
+        """An event hands the entry on now (`event`: this one)."""
+        events = self._handing.get(entry, [])
+        return any(e is event for e in events) if event is not None else bool(events)
+
+    def queued(self, event: Any) -> None:
+        """The inbox puts `event` in the agent's queue: where it hands on an entry marked `out`, that entry counts
+        as handed on in this process from now (`foreignhold.queued`), never before."""
+        entry = foreignhold.key(self.me, event.post.id)
+        if self.flying(entry, event) and not event.held_back:
+            foreignhold.queued(entry)
+
+    def done(self, event: Any) -> None:
+        """`event` went the inbox's way to its end, or was cancelled: no longer in flight."""
+        entry = foreignhold.key(self.me, event.post.id)
+        events = [e for e in self._handing.get(entry, []) if e is not event]
+        if events:
+            self._handing[entry] = events
+        else:
+            self._handing.pop(entry, None)
+
     def collected(self, post: Any) -> None:
         """The agent collected a post this process handed over (released, or handed on the inbox's way): its entry
         is no longer `pending`, or goes, so a new process hands it over no second time."""
@@ -388,14 +422,9 @@ class Gate:
         await close_ask(self.client, held)
         await self.ask_waiting()
 
-    async def ask_waiting(self) -> None:
-        await foreignsweep.ask_waiting(self)
-
-    async def sweep(self) -> None:
-        await foreignsweep.sweep(self)
-
-    def keep_sweeping(self) -> None:
-        foreignsweep.keep_sweeping(self)
+    ask_waiting = foreignsweep.ask_waiting  # the posts that wait for a slot asked about
+    sweep = foreignsweep.sweep  # the one pass over this agent's open entries (RT-6.63 step 7)
+    keep_sweeping = foreignsweep.keep_sweeping  # the next sweep while an entry is open
 
     def after_connect(self) -> None:
         """`connected` in a task of its own: a connect never waits for it."""
@@ -512,7 +541,7 @@ async def arrive(a: _Arrival) -> str:
     SKIP (a bridge's copy of a kept NATS post)."""
     if copy := _copy_of(a):
         return await _copy(a, copy)
-    if _handed_on_here(a):
+    if foreignsweep.handed_on_here(a):
         return SKIP  # this process handed it on already, the agent has not collected it yet: once
     kept = foreignhold.held_for(a.me).get(a.event.post.id)
     if kept is not None and not kept.later:  # judged before (a restart, a backfill, an edit): as it was decided
@@ -520,37 +549,12 @@ async def arrive(a: _Arrival) -> str:
     if kept is None and a.event.rejudged:
         return SKIP  # judged again, and another path judged it first: it acted alone
     v = await verdict(a)
-    if await _taken_first(kept, v):
+    if await foreignsweep.taken_first(a, kept, v, _passes(v)):
         return SKIP  # no longer waiting: the path that took its entry hands it on, once
     got = await _act(a, v)
     if got == LATER:
         await a.gate.wait(a.event, a.channel_type)
     return got
-
-
-def _handed_on(a: _Arrival) -> Held | None:
-    entry = foreignhold.key(a.me, a.event.post.id)
-    return next((h for h in foreignhold.out_for(a.me) if h.key == entry), None)
-
-
-def _handed_on_here(a: _Arrival) -> bool:
-    """An entry handed on and not collected (`out`): this very hand-on judges it as today; one this process handed
-    on already is not handed on twice; one an earlier process handed on is handed on by this arrival (a replay),
-    which the sweep then leaves alone."""
-    out = _handed_on(a)
-    if out is None or a.gate._handing.get(out.key) is a.event:
-        return False
-    if foreignhold.settled_here(out.key) and not a.event.rejudged:
-        return True
-    foreignhold.handing_on(out.key)
-    return False
-
-
-async def _taken_first(kept: Held | None, v: _Verdict) -> bool:
-    """A post not judged yet that passes now, whose entry another path took first (`foreignhold.settle`)."""
-    if kept is None or not _passes(v):
-        return False
-    return not await _off_loop(foreignhold.settle, kept.key, later=True)
 
 
 def _passes(v: _Verdict) -> bool:

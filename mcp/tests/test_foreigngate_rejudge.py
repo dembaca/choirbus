@@ -32,8 +32,12 @@ class JudgingInbox(FullInbox):
     """An inbox whose `_classified` judges as the real one does, and queues what passes."""
 
     async def _classified(self, event: Any, channel_type: str | None) -> None:
-        if await self._foreign.judge(event, channel_type):
-            self.queued.append(event)
+        try:
+            if await self._foreign.judge(event, channel_type):
+                self._foreign.queued(event)  # as websocket_inbox does, right before it queues
+                self.queued.append(event)
+        finally:
+            self._foreign.done(event)
 
 
 def _judging(client: Port) -> foreigngate.Gate:
