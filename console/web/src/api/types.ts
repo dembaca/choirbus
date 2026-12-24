@@ -455,6 +455,11 @@ export interface ForeignInfo {
   known: number
   anchor?: string
   name?: string
+  /** The held request's text, another person's words: "" for a direct message or a post of files only, absent
+   * where the card carries none or an unreadable one. `cut`: shortened. `files`: its attachments. */
+  text?: string
+  cut?: boolean
+  files?: number
 }
 
 export interface Ask {

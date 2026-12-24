@@ -251,6 +251,31 @@ function Preview({ lines }: { lines: PreviewLine[] }) {
   )
 }
 
+/** What the console itself says about the request's text, outside the quote so the text cannot forge it. A
+ * direct message comes with no text. */
+export function requestNote(f: ForeignInfo): string {
+  if (f.text === undefined) return ""
+  const files = f.files ?? 0
+  if (f.text === "" && (files === 0 || f.post.startsWith("n1:@dm:"))) return "direct message, text not shown"
+  return files > 0 ? `${files} file${files > 1 ? "s" : ""}` : ""
+}
+
+/** The request as its sender wrote it: foreign text, quoted, rendered inert (`Markdown`: no HTML, no images,
+ * a link's target printed) and painted inside its box only. */
+function Request({ f }: { f: ForeignInfo }) {
+  const note = requestNote(f)
+  if (!f.text && !note) return null
+  return (
+    <div className="asks__request">
+      {f.text && <blockquote className={f.cut ? "asks__quote asks__quote--cut" : "asks__quote"} aria-label="The request">
+        <Markdown text={f.text} />
+        {f.cut && <span className="chip chip--for-me asks__cut">cut</span>}
+      </blockquote>}
+      {note && <p className="small muted">{note}</p>}
+    </div>
+  )
+}
+
 /** A held Enter must not answer twice. */
 const noRepeat = (e: { repeat: boolean; preventDefault: () => void }): void => { if (e.repeat) e.preventDefault() }
 
@@ -273,8 +298,8 @@ export function ForeignBox(props: ForeignBoxProps) {
   return (
     <div className="asks__foreign" aria-label="Answer the request">
       <div className="asks__foreign-text">
+        <Request f={ask.foreign} />
         {ready ? <Preview lines={ready.lines} /> : <p className="small muted">{plan as string | null}</p>}
-        <p className="small muted">Request <code>{ask.foreign.post}</code></p>
         <Status note={state.note} />
         {context && <details className="small"><summary>Ask</summary>
           <Markdown className="asks__text" text={context} /></details>}

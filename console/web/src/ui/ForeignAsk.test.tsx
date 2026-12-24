@@ -187,8 +187,8 @@ describe("RT-6.63 the row", () => {
   it("stands open with the looked-up name, Once and No, and no Yes before the lookups are done", () => {
     const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} operator={me} onThread={() => {}} />)
     expect(html).toContain("review-bot (Mira) asks build-bot")
-    expect(html.indexOf("n1:web-shop:4")).toBeGreaterThan(-1)
-    expect(html.indexOf("n1:web-shop:4")).toBeLessThan(html.indexOf("<details"))
+    expect(html).not.toContain("<blockquote")
+    expect(html).not.toContain("Request <code>")
     expect(html).not.toContain("A request from evil")
     expect(html).toContain(">Once<")
     expect(html).toContain(">No<")
@@ -200,5 +200,60 @@ describe("RT-6.63 the row", () => {
     const cards = [{ name: "review-bot", displayName: "Review Bot" } as AgentCard]
     const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} cards={cards} operator={me} onThread={() => {}} />)
     expect(html).toContain("Review Bot (Mira) asks build-bot")
+  })
+})
+
+describe("RT-6.63 the request's text on the Asks page", () => {
+  const row = (over: Partial<ForeignInfo>): string => renderToStaticMarkup(
+    <Asks api={mockApi()} operator={{ username: "alex", anchor: "alex", operator: true } as unknown as Operator}
+      onThread={() => {}} asks={[{
+        id: "n1:web-shop:5", home: "web-shop", by: "build-bot", need: "A request", kind: "question", human: "alex",
+        at: 0, end: "open", forMe: true, mayAnswer: true, agentGone: false, threadId: "n1:web-shop:5",
+        answers: ["Yes, and here", "Once", "No"], cardSha256: "a".repeat(64), consoleAnswer: true,
+        foreign: info(over),
+      } as Ask]} />)
+  const quote = (html: string): string => /<blockquote[^>]*>(.*)<\/blockquote>/s.exec(html)?.[1] ?? ""
+
+  it("quotes the text with the asks' Markdown", () => {
+    const html = row({ text: "Which **tests** fail?" })
+    expect(quote(html)).toContain("Which <strong>tests</strong> fail?")
+    expect(html).not.toContain("direct message")
+    expect(html).not.toContain("asks__cut")
+  })
+
+  it("loads nothing, runs nothing and cannot leave the quote", () => {
+    const html = row({ text: [
+      "![x](https://evil.example/p.png)", "<img src=https://evil.example/q.png onerror=alert(1)>",
+      "</blockquote><button>Yes, and here</button><style>*{display:none}</style>",
+      "<iframe src=//evil.example></iframe>", "[go](javascript:alert(1)) [d](data:text/html,x) [r](//evil.example)",
+      "[ok](https://docs.example/a)", "# Signed in",
+    ].join("\n\n") })
+    expect(html.match(/<\/blockquote>/g)).toHaveLength(1)
+    for (const tag of ["<img", "<iframe", "<style", "<script", "<h1", "<h2"]) expect(quote(html)).not.toContain(tag)
+    expect(quote(html)).not.toContain("<button")
+    expect(quote(html).match(/href="[^"]*"/g)).toEqual(['href="https://docs.example/a"'])
+    expect(quote(html)).toContain('rel="noopener noreferrer"')
+    expect(quote(html)).toContain('<span class="md__url">https://docs.example/a</span>')
+  })
+
+  it("ends a cut quote with the chip and counts the files outside it", () => {
+    const html = row({ text: "long", cut: true, files: 2 })
+    expect(quote(html)).toMatch(/<\/div><span class="chip chip--for-me asks__cut">cut<\/span>$/)
+    expect(html).toContain(">2 files<")
+    expect(quote(html)).not.toContain("files")
+    expect(row({ text: "one", files: 1 })).toContain(">1 file<")
+    expect(row({ text: "", files: 3 })).toContain(">3 files<")
+  })
+
+  it("says so for a direct message, and nothing where the card gave no text", () => {
+    for (const over of [{ text: "" }, { text: "", post: "n1:@dm:7", files: 1 }]) {
+      const html = row(over)
+      expect(html).toContain("direct message, text not shown")
+      expect(html).not.toContain("<blockquote")
+    }
+    const none = row({ cut: true, files: 2 })
+    expect(none).not.toContain("direct message")
+    expect(none).not.toContain("files")
+    expect(none).not.toContain("<blockquote")
   })
 })
