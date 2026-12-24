@@ -263,6 +263,26 @@ async def test_another_trusted_persons_yes_counts_at_no_level(host: Host, author
     assert (await _judged(ident, person_id(OWNER)))["signature_waived"]
 
 
+@pytest.mark.parametrize("kind", ["reaction", "watched_channel"])
+async def test_without_a_usable_owner_an_answer_without_an_author_never_counts(
+        host: Host, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """`_owner()` is "" then, as the author is; the level alone, were it still read as loose, must not let it through."""
+    host.setting("none")
+    ident = await host.ask(**IMPACT)
+    level = await approvallevel.current()
+
+    async def loose(*_a: Any, **_k: Any) -> approvallevel.Level:
+        return level
+
+    monkeypatch.setattr(approvallevel, "current", loose)
+    monkeypatch.setattr(trust, "trusted", lambda now=None: {})
+    assert level.level == "none" and waiver._owner() == ""
+    answer = waiver.Answer(ident, "", kind, {"answer": "yes"})
+    assert await waiver.at_answer(ME, answer) == waiver.NO_WAIVER
+    got = await _judged(ident, "", kind)
+    assert got["unsigned"] is True and got["not_approver"] is True and "signature_waived" not in got
+
+
 async def test_strangers_agents_and_a_person_who_may_not_approve_stay_what_they_are(host: Host) -> None:
     host.setting("none")
     ident = await host.ask(**IMPACT)

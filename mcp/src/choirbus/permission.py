@@ -34,6 +34,7 @@ very person (`Pending.to`), one of the session's attested trusted anchors who ap
 from __future__ import annotations
 
 import asyncio
+import bisect
 import contextlib
 import fnmatch
 import json
@@ -63,6 +64,11 @@ REPLY = re.compile(r"^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$", re.I)
 MAX_AGE_SEC = float(asks.APPROVAL_SEC)
 # A post holds 16383 characters; Claude Code caps each field at 3,500.
 PREVIEW_CHARS = 12000
+CUT = " ⋯ cut"
+# The bridge refuses a longer text (permission.go MaxPromptText) and a request over 64 KiB, of which
+# 2 KiB stay for all but the text.
+TEXT_CHARS = 16000
+TEXT_BYTES = 62 * 1024
 # Tools whose input carries file content: the DM names the path and sizes only.
 CONTENT_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 # A key that names a text to apply to files: content also where the call names no path.
@@ -83,7 +89,7 @@ PATH_LIKE = re.compile(r"~?/|\.\.?[\\/]|file:|[a-z]:[\\/]", re.I)
 # Any other tool's string longer than this, or spanning lines, shows as its size.
 SHORT_CHARS = 200
 # Claude Code relays a longer value as its start and end around this marker.
-ELIDED = re.compile(r"\s*⋯ (\d+) code points elided ⋯\s*")
+ELIDED = re.compile(r"⋯ (\d+) code points elided ⋯")
 # A key and, when it is a string, the start of its value and its closing quote, in a preview
 # that Claude Code cut so that it no longer parses.
 PAIR = re.compile(r'"((?:[^"\\]|\\.)*)"\s*:\s*(?:"((?:[^"\\]|\\.)*)("?))?')
@@ -174,8 +180,13 @@ def _fenced(text: str) -> str:
 
 
 def _chars(text: str) -> int:
-    """The length of the value Claude Code relayed, elided part included."""
-    return len(ELIDED.sub("", text)) + sum(int(n) for n in ELIDED.findall(text))
+    """The length of the value Claude Code relayed, elided part included, the blanks around the marker not. Of a
+    number of absurd length its start is enough: `int` refuses one of more than 4300 digits."""
+    first, *rest = ELIDED.split(text)  # text, number, text, …
+    if not rest:
+        return len(text)
+    between = sum(len(part.strip()) for part in rest[1:-1:2])
+    return len(first.rstrip()) + between + len(rest[-1].lstrip()) + sum(int(n[:15]) for n in rest[::2])
 
 
 def _size(text: str) -> str:
@@ -247,16 +258,22 @@ def _is_number(value: Any) -> bool:
 def _is_path(node: _Node) -> bool:
     """A value under a key that names a path, or one that starts like a path under a key that
     names no content. An array's items are judged, not it."""
+    if isinstance(node.value, dict):
+        return _names_path(node.key) and not any(_may_be_path(n) for c in node.children() for n in _nodes(c))
+    return _may_be_path(node)
+
+
+def _may_be_path(node: _Node) -> bool:
+    """_is_path, but an object under a key that names a path always is one: it is, or it holds one. So a look
+    into an object never looks into the objects in it again: nested ones took twice as long with each level."""
     if _names_path(node.key):
-        return isinstance(node.value, str) or _path_in_doubt(node)
+        return isinstance(node.value, (str, dict)) or _path_number(node)
     return isinstance(node.value, str) and not node.content and bool(PATH_LIKE.match(node.value))
 
 
-def _path_in_doubt(node: _Node) -> bool:
-    """Under a key that names a path a number (but a count: `max_files`), or an object that names
-    no path of its own, may be one that cannot be read."""
-    if isinstance(node.value, dict):
-        return not any(_is_path(n) for c in node.children() for n in _nodes(c))
+def _path_number(node: _Node) -> bool:
+    """Under a key that names a path a number (but a count: `max_files`) may be one that cannot be read; so may
+    an object that names no path of its own (_is_path)."""
     return _is_number(node.value) and not _snake(node.key).endswith(PATH_LISTS)
 
 
@@ -297,6 +314,11 @@ def file_content(tool: str, args: dict[str, Any]) -> bool:
     """Whether a call holds file content (RT-6.13 step 2): always for the four file tools, never
     for Bash; for any other tool a path and a long value anywhere in its arguments, or a patch."""
     return _file_content(tool, list(_nodes(_Node("", args))))
+
+
+def without_content(tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a call that holds file content as the DM shows them: the content as its size."""
+    return _View(tool, content=True, credential=False)._object(_Node("", args))
 
 
 def _file_content(tool: str, nodes: list[_Node]) -> bool:
@@ -460,7 +482,8 @@ def _read(text: str) -> _Call:
         args = None
     if isinstance(args, dict):
         return _Call(args, list(_nodes(_Node("", args))), [])
-    top, pairs = _Node("", text), PAIR.findall(text)
+    # Each escaped quote may start a search to the end; a longer text shows only as its size (_cut_preview).
+    top, pairs = _Node("", text), PAIR.findall(text) if len(text) <= PREVIEW_CHARS else []
     return _Call(None, [top, *(top.child(k, v) for k, v, _ in pairs)], pairs)
 
 
@@ -486,7 +509,8 @@ def _dump(view: _View, args: dict[str, Any]) -> str:
 
 def _cut_preview(view: _View, text: str, call: _Call) -> str:
     """A preview that is no JSON object, judged by the keys and values found in it."""
-    hidden = (view.content, view.credential, _chars(text) > SHORT_CHARS,
+    hidden = (len(text) > PREVIEW_CHARS,  # no key was looked for (_read), and _chars leaves blanks out
+              view.content, view.credential, _chars(text) > SHORT_CHARS,
               any(n.secret for n in call.nodes), _credential_value(call.nodes, doubt=False))
     if not any(hidden):
         return text
@@ -566,17 +590,35 @@ def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool 
     """The DM to the human: what wants to run, and how to answer (`pinned`: whether this host
     pins keys, `credential`: credential_prompt's answer). Both texts come from the model's tool
     call: shown as code, never as markdown."""
-    rid = str(params.get("request_id", ""))
+    rid, description = str(params.get("request_id", "")), str(params.get("description", ""))
     tool = re.sub(r"[^\w.:-]", "", str(params.get("tool_name", ""))) or "?"
     args = preview(tool, str(params.get("input_preview", "")), credential)
-    if len(args) > PREVIEW_CHARS:
-        args = args[:PREVIEW_CHARS] + " ⋯ cut"
-    return "\n".join([
-        f"{a2a.symbol(Mark.LOCK)} **Permission for `{tool}`?** · id `{rid}`",
-        _fenced(str(params.get("description", ""))),
-        _fenced(args),
-        _how_to_answer(rid, pinned),
-    ])
+
+    def text(most: int) -> str:
+        """The DM with none of its three parts longer than `most`."""
+        return "\n".join([
+            f"{a2a.symbol(Mark.LOCK)} **Permission for `{_start(tool, most)}`?** · id `{rid}`",
+            _fenced(_start(description, most)),
+            _fenced(_start(args, min(most, PREVIEW_CHARS))),
+            _how_to_answer(rid, pinned),
+        ])
+
+    whole = text(max(PREVIEW_CHARS, len(description), len(tool)))
+    if _deliverable(whole):
+        return whole
+    too_long = bisect.bisect_left(range(PREVIEW_CHARS), True, key=lambda n: not _deliverable(text(n)))
+    return text(max(too_long - 1, 0))
+
+
+def _start(text: str, most: int) -> str:
+    """At most `most` characters of a text, and where any are missing the word that it is cut."""
+    return text if len(text) <= most else text[:most] + CUT
+
+
+def _deliverable(text: str) -> bool:
+    """Whether the bridge takes a prompt of this text: it refuses a longer one, and no DM would go out."""
+    size = len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass"))
+    return len(text) <= TEXT_CHARS and size <= TEXT_BYTES
 
 
 @dataclass

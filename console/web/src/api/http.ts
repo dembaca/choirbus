@@ -255,9 +255,13 @@ const json = async <T>(base: string, path: string): Promise<T> => {
 
 /** Wire → app: the ask rows and pages keep the shapes the server sends;
  * the marked fields get their app names here, so no cast goes unchecked. */
-/** The unsigned answer a pinned host dropped (#1265), only where the server names one. */
-function unsignedOf(row: WireAsk): Pick<Ask, "unsignedReaction"> {
-  return row.unsigned_reaction === undefined ? {} : { unsignedReaction: row.unsigned_reaction }
+/** What a row names only sometimes: the unsigned answer a pinned host dropped (#1265) and the foreign block
+ * (ADR-045). */
+function sometimesOf(row: WireAsk): Pick<Ask, "unsignedReaction" | "foreign"> {
+  return {
+    ...(row.unsigned_reaction === undefined ? {} : { unsignedReaction: row.unsigned_reaction }),
+    ...(row.foreign === undefined ? {} : { foreign: row.foreign }),
+  }
 }
 
 function askOf(row: WireAsk): Ask {
@@ -278,8 +282,7 @@ function askOf(row: WireAsk): Ask {
     mayAnswer: row.may_answer,
     agentGone: row.agent_gone,
     threadId: row.thread_id,
-    ...unsignedOf(row),
-    ...(row.foreign === undefined ? {} : { foreign: row.foreign }),
+    ...sometimesOf(row),
     ...(row.card === undefined ? {} : {
       context: row.card.context,
       recommendation: row.card.recommendation,

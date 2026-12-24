@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type MutableRefObject, type ReactNode } from "react"
+import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
   type MemberAnswers, type Operator } from "../api/types"
 import { loginHref, SignedOutError } from "../api/http"
@@ -395,6 +395,32 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, state, row }: {
   )
 }
 
+/** What makes a row unfold its ask: a click, Enter or the space bar. */
+function toggling(open: boolean, onToggle: () => void) {
+  return {
+    role: "button", tabIndex: 0, "aria-expanded": open, onClick: onToggle,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault()
+        onToggle()
+      }
+    },
+  }
+}
+
+/** Whose the ask is to answer, and whether it is a foreign request's (ADR-045). */
+function RowChips({ ask }: { ask: Ask }) {
+  return (
+    <span className="asks__chip">
+      {ask.foreign && <span className="chip">request</span>}
+      {ask.forMe === null && <span className="muted" title="no operator anchor until the login's own record has arrived">n/a</span>}
+      {ask.forMe && <span className="chip chip--for-me" title="asked human: you">for you</span>}
+      {!ask.forMe && ask.mayAnswer &&
+        <span className="chip chip--may-answer" title="an agent whose owner or trusts name you">may answer</span>}
+    </span>
+  )
+}
+
 /** One ask's row and, unfolded, its detail (the children). */
 function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived, title, box }: {
   ask: Ask
@@ -415,21 +441,8 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
 }) {
   return (
     <li {...item}>
-      <div className="asks__row" {...(box ? {} : { role: "button", tabIndex: 0, "aria-expanded": open })}
-        onClick={box ? undefined : onToggle}
-        onKeyDown={box ? undefined : (e) => {
-          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault()
-            onToggle()
-          }
-        }}>
-        <span className="asks__chip">
-          {ask.foreign && <span className="chip">request</span>}
-          {ask.forMe === null && <span className="muted" title="no operator anchor until the login's own record has arrived">n/a</span>}
-          {ask.forMe && <span className="chip chip--for-me" title="asked human: you">for you</span>}
-          {!ask.forMe && ask.mayAnswer &&
-            <span className="chip chip--may-answer" title="an agent whose owner or trusts name you">may answer</span>}
-        </span>
+      <div className="asks__row" {...(box ? {} : toggling(open, onToggle))}>
+        <RowChips ask={ask} />
         <span className="asks__main">
           <span className="asks__need">{title ?? ask.need}</span>
           <span className="asks__meta small muted">
