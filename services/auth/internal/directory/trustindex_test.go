@@ -378,39 +378,52 @@ func TestAnEndedAgentsHomeTakesAnswersForADayAndOpensNothingElse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, err := p.Answerable(ctx(t), "sub-ann"); err != nil || !slices.Equal(got, []string{"annhome", "bobhome"}) {
-		t.Fatalf("an hour past expiry ann answers in %v, %v", got, err)
-	}
-	if got, err := p.Visible(ctx(t), "sub-ann"); err != nil || len(got) != 0 {
-		t.Fatalf("an hour past expiry ann sees %v, %v", got, err)
-	}
-	if got, err := p.TrustHomes(ctx(t), "sub-ann"); err != nil || len(got) != 0 {
-		t.Fatalf("an hour past expiry ann sends trust objects to %v, %v", got, err)
-	}
+	got, err := p.Answerable(ctx(t), "sub-ann")
+	wantSame(t, "an hour past expiry ann answers in", got, err, "annhome", "bobhome")
+	got, err = p.Visible(ctx(t), "sub-ann")
+	wantSame(t, "an hour past expiry ann sees", got, err)
+	got, err = p.TrustHomes(ctx(t), "sub-ann")
+	wantSame(t, "an hour past expiry ann sends trust objects to", got, err)
 	own, err := s.AgentsOf(ctx(t), "ann.k", now)
-	in, err2 := s.AgentsIn(ctx(t), []string{"annhome", "bobhome"}, now)
-	if len(own)+len(in) != 0 || err != nil || err2 != nil {
-		t.Fatalf("running agents %v %v, %v %v", own, in, err, err2)
-	}
-	count := func() int {
-		t.Helper()
-		if err := s.PruneAgentTrust(ctx(t), now); err != nil {
-			t.Fatal(err)
-		}
-		keys, err := s.keysWith(ctx(t), agentTrustPrefix)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return len(keys)
-	}
-	if n := count(); n != 2 {
+	wantNoAgents(t, "her running agents", own, err)
+	in, err := s.AgentsIn(ctx(t), []string{"annhome", "bobhome"}, now)
+	wantNoAgents(t, "the homes' running agents", in, err)
+	if n := pruneAndCount(t, s, now); n != 2 {
 		t.Fatalf("the prune left %d records an hour past expiry", n)
 	}
 	now = time.Unix(exp, 0).Add(24 * time.Hour)
-	if got, err := p.Answerable(ctx(t), "sub-ann"); err != nil || len(got) != 0 {
-		t.Fatalf("a day past expiry ann answers in %v, %v", got, err)
-	}
-	if n := count(); n != 0 {
+	got, err = p.Answerable(ctx(t), "sub-ann")
+	wantSame(t, "a day past expiry ann answers in", got, err)
+	if n := pruneAndCount(t, s, now); n != 0 {
 		t.Fatalf("the prune left %d records a day past expiry", n)
 	}
+}
+
+// wantSame fails when err is set or got is not want.
+func wantSame(t *testing.T, what string, got []string, err error, want ...string) {
+	t.Helper()
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("%s %v, %v; want %v", what, got, err, want)
+	}
+}
+
+// wantNoAgents fails when err is set or got lists an agent.
+func wantNoAgents(t *testing.T, what string, got []AgentTrust, err error) {
+	t.Helper()
+	if err != nil || len(got) != 0 {
+		t.Fatalf("%s: %v, %v", what, got, err)
+	}
+}
+
+// pruneAndCount prunes the trust index at now and counts the records left.
+func pruneAndCount(t *testing.T, s *Store, now time.Time) int {
+	t.Helper()
+	if err := s.PruneAgentTrust(ctx(t), now); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := s.keysWith(ctx(t), agentTrustPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(keys)
 }

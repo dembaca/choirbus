@@ -247,52 +247,59 @@ func TestAMembersSphereKeepsEndedAgentsAfterTheRunningOnes(t *testing.T) {
 	if _, err := s.PutChannel(ctx(t), Channel{Name: "big", Owner: "sub-x", Members: []string{"sub-ann"}}, 0); err != nil {
 		t.Fatal(err)
 	}
-	put := func(name, owner string, exp time.Time, iat int) {
-		t.Helper()
-		r := AgentTrust{Agent: name, Owner: owner, Channels: []string{"big"}, Home: "big", Exp: exp.Unix(), Iat: int64(iat)}
-		if err := s.PutAgentTrust(ctx(t), r); err != nil {
-			t.Fatal(err)
-		}
-	}
 	ended, running := now.Add(-time.Hour), now.Add(time.Hour)
-	put("a-ann", "ann.k", ended, 1)              // her own, ended an hour ago
-	put("a-far", "x", now.Add(-25*time.Hour), 2) // a day past: in nothing
+	putBig(t, s, "a-ann", "ann.k", ended, 1)              // her own, ended an hour ago
+	putBig(t, s, "a-far", "x", now.Add(-25*time.Hour), 2) // a day past: in nothing
 	for i := range 5 {
-		put("e-"+strconv.Itoa(i), "x", ended, i+10)
+		putBig(t, s, "e-"+strconv.Itoa(i), "x", ended, i+10)
 	}
 	for i := range SphereAgentsMax - 3 {
-		put("r-"+strconv.Itoa(i), "x", running, i+10)
+		putBig(t, s, "r-"+strconv.Itoa(i), "x", running, i+10)
 	}
 	if got, err := p.Answerable(ctx(t), "sub-ann"); err != nil || !slices.Equal(got, []string{"big"}) {
 		t.Fatalf("answerable %v, %v", got, err)
 	}
+	sp := wantSphere(t, p, SphereAgentsMax-3, 3, false)
+	wantNames(t, "a day past its expiry", slices.Concat(sp.Agents, sp.Ended), func(n string) bool { return n != "a-far" })
+	wantNames(t, "running", sp.Agents, func(n string) bool { return n[0] == 'r' })
+	// three more running agents: the ended ones make room, nothing is cut
+	for i := range 3 {
+		putBig(t, s, "r-more"+strconv.Itoa(i), "x", running, i+1000)
+	}
+	wantSphere(t, p, SphereAgentsMax, 0, false)
+	// one more: the running ones are cut at the bound
+	putBig(t, s, "r-last", "x", running, 2000)
+	wantSphere(t, p, SphereAgentsMax, 0, true)
+}
+
+// putBig writes the trust record of agent name of owner, at home in big, with its exp and iat.
+func putBig(t *testing.T, s *Store, name, owner string, exp time.Time, iat int) {
+	t.Helper()
+	r := AgentTrust{Agent: name, Owner: owner, Channels: []string{"big"}, Home: "big", Exp: exp.Unix(), Iat: int64(iat)}
+	if err := s.PutAgentTrust(ctx(t), r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wantSphere reads ann's sphere and fails unless it has that many running and ended agents and
+// that cut.
+func wantSphere(t *testing.T, p Persons, running, ended int, cut bool) Sphere {
+	t.Helper()
 	sp, err := p.Sphere(ctx(t), "sub-ann")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sp.Agents) != SphereAgentsMax-3 || len(sp.Ended) != 3 || sp.Cut {
-		t.Fatalf("%d running, %d ended, cut %v", len(sp.Agents), len(sp.Ended), sp.Cut)
+	got := []int{len(sp.Agents), len(sp.Ended)}
+	if !slices.Equal(got, []int{running, ended}) || sp.Cut != cut {
+		t.Fatalf("%d running, %d ended, cut %v; want %d, %d, %v", got[0], got[1], sp.Cut, running, ended, cut)
 	}
-	for _, a := range slices.Concat(sp.Agents, sp.Ended) {
-		if a.Name == "a-far" {
-			t.Fatal("an agent a day past its expiry is in the sphere")
-		}
-	}
-	for _, a := range sp.Agents {
-		if a.Name[0] != 'r' {
-			t.Fatalf("an ended agent among the running: %v", a)
-		}
-	}
-	// three more running agents: the ended ones make room, nothing is cut
-	for i := range 3 {
-		put("r-more"+strconv.Itoa(i), "x", running, i+1000)
-	}
-	if sp, err = p.Sphere(ctx(t), "sub-ann"); err != nil || len(sp.Agents) != SphereAgentsMax || len(sp.Ended) != 0 || sp.Cut {
-		t.Fatalf("%d running, %d ended, cut %v, %v", len(sp.Agents), len(sp.Ended), sp.Cut, err)
-	}
-	// one more: the running ones are cut at the bound
-	put("r-last", "x", running, 2000)
-	if sp, err = p.Sphere(ctx(t), "sub-ann"); err != nil || len(sp.Agents) != SphereAgentsMax || len(sp.Ended) != 0 || !sp.Cut {
-		t.Fatalf("%d running, %d ended, cut %v, %v", len(sp.Agents), len(sp.Ended), sp.Cut, err)
+	return sp
+}
+
+// wantNames fails for the first agent whose name ok refuses.
+func wantNames(t *testing.T, what string, agents []SphereAgent, ok func(string) bool) {
+	t.Helper()
+	if i := slices.IndexFunc(agents, func(a SphereAgent) bool { return !ok(a.Name) }); i >= 0 {
+		t.Fatalf("%s: %v", what, agents[i])
 	}
 }
