@@ -159,7 +159,8 @@ PROVEN = {
         # (`decode_console_verdict`, `on_verdict`) and `RequestError` says whether the bridge refused, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # #1380 (0.132.0, RT-6.13 step 11, review): natsbus's `_publish` says when a body is on the connection
-        # (`written`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # (`written`), which this walk reaches; no reader of a bridge record changed: the tags pass again;
+        # merged with #1495's foreignrecord and foreignmark above: the tags pass again
         # #1495 (0.132.0): signedobj gained the `foreign-requests` kind and the trust handler hands such a
         # record to foreignrecord.py, which this walk reaches through natsbus; no reader of a bridge record
         # changed: the tags pass again; #1495: `clean_ask` drops the line of a held foreign request's mark

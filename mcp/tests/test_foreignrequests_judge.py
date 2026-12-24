@@ -159,6 +159,21 @@ def test_a_verified_nobody_holds_also_past_the_wait_for_the_carrier(monkeypatch:
     assert _now().level == "nobody"                          # never "as today" while the Nobody verifies
 
 
+def test_a_read_carrier_starts_the_next_wait_anew_also_while_nobody_holds(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [0.0]
+    monkeypatch.setattr(foreignrecord.time, "monotonic", lambda: clock[0])
+    _offer(_record("approved"))
+    follow.lost()
+    assert _now().wait                                       # the wait starts at 0
+    follow.delivered(0, first=True)
+    _offer(_record("nobody", at=10))
+    assert _now().level == "nobody"                          # read to its end, on the Nobody path
+    _offer(_record("approved", at=20))
+    clock[0] = foreignrecord.WAIT_SEC + 5
+    follow.lost()
+    assert _now().wait                                       # a new wait, not one over at once
+
+
 def test_the_carrier_takes_the_record_beside_the_other_kinds() -> None:
     from choirbus import natsbus
 
