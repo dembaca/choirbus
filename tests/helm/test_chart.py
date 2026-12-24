@@ -1326,8 +1326,8 @@ def test_nats_readiness_can_go_back_to_tcp_for_an_image_without_wget():
 
 
 # The admin API from outside the cluster (auth.admin.expose, #1075).
-ADMIN = [*CM_ADMIN, "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=192.0.2.0/24"]
-EXPOSE = [*ADMIN, "--set", "auth.admin.expose.type=LoadBalancer"]
+PEERED = [*CM_ADMIN, "--set", "networkPolicy.adminFrom[0].ipBlock.cidr=192.0.2.0/24"]
+EXPOSE = [*PEERED, "--set", "auth.admin.expose.type=LoadBalancer"]
 RANGES = "auth.admin.expose.loadBalancerSourceRanges[0]"
 NO_POLICY = [*CM_ADMIN, "--set", "networkPolicy.enabled=false",
              "--set", "auth.admin.expose.type=LoadBalancer"]
@@ -1343,7 +1343,7 @@ def test_admin_expose_none_is_the_render_without_the_value():
         cmd = ["helm", "template", "t", str(CHART), "-f", str(LINT_VALUES), *extra]
         return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
 
-    for base in ([], ADMIN):
+    for base in ([], PEERED):
         plain = text(*base)
         assert "-auth-admin\n" not in plain.replace("-auth-admin-tls", "")
         assert text(*base, "--set", "auth.admin.expose.type=None") == plain
@@ -1351,7 +1351,7 @@ def test_admin_expose_none_is_the_render_without_the_value():
 
 
 def test_admin_expose_only_adds_a_service_with_the_admin_port():
-    before, after = render(*ADMIN), render(*EXPOSE)
+    before, after = render(*PEERED), render(*EXPOSE)
     svc = admin_service(after)
     assert [d for d in after if d != svc] == before
     spec = svc["spec"]
@@ -1399,7 +1399,7 @@ def test_admin_expose_with_policies_needs_admin_from():
 
 @pytest.mark.parametrize("kind", ["ExternalName", "NodePort", "ClusterIP", "loadbalancer"])
 def test_admin_expose_refuses_other_types(kind: str):
-    assert "None or LoadBalancer" in fails(*ADMIN, "--set", f"auth.admin.expose.type={kind}")
+    assert "None or LoadBalancer" in fails(*PEERED, "--set", f"auth.admin.expose.type={kind}")
 
 
 @pytest.mark.parametrize("port", ["0", "65536", "-1", "https"])
