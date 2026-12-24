@@ -524,6 +524,14 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
     - **What stays open:** no word found proves nothing. An agent that calls an act on the machine a merge, in harmless words, gets the yes to a merge, and one that puts such an act beside a comment on an issue gets the yes to the comment (RISK-54); the test names the made-up acts the lists miss, 10 of 68 for both.
 
     Tests: `mcp/tests/test_approvalclass.py`, `mcp/tests/test_waiver.py` (RT-6.11 step 12).
+13. **A console remark (0.134.0, #770, [ADR-031](09-architecture-decisions.md#adr-031-the-consoles-free-text-answer-to-a-question-ask-and-a-remark-in-an-asks-thread)). The agent's side is built; the console's box and the bridge's copy are not, so nothing publishes a remark yet.** A free text in an open ask's thread, published on `<bus>.remark.<home>.<anchor>` under the person's own credential (body in [the protocol](../protocol.md#over-nats-a-persons-remark-from-the-operator-console)). The people consumer of the home carries it, decoded strictly (`natsbus.decode_console_remark`); the person is the subject's anchor, never the body.
+    - **Who takes it:** the asking session alone, in its home, under an ask it holds open (`_own_open_ask`), from a person it trusts (its own attestation, on a host that pins keys the pinned anchors). Anything else is dropped, logged once a minute without the text. An ask the server posted itself (a held foreign request, RT-6.63; a login approval) takes none, and a permission prompt is no open ask of a person.
+    - **What the agent gets:** an event of `kind` `remark` in the ask's thread, `from_trusted_human` and `from_agent` false, `remark_by_trusted` true, no `via`, `answer` or `choice`. No rule of a post applies to it: no command (`ask-mode`, a mandate), no bus word, no receipt, no read mark. `get_thread` returns it in `remarks`, beside the posts, while the session holds it in memory; no other read does, so no answered check takes it for a reply.
+    - **What it marks:** a question ask (`kind="question"`, class `approach` or none) is answered. Any other ask stays open, unanswered and reminded: the text reaches the agent and approves nothing, whatever it says.
+    - **Wake:** at once as a channel tag or for the listener, at most 20 times an hour per person and home; further ones come as data in the digest (`remark_held`). It takes no part in the crown's or a circle's routing.
+    - **Read back after a restart** as a thread reply to its ask (RT-6.65): handed on as `replayed`, lapsing where the backlog is not known whole, and only where the backlog reaches the ask (an ask under 24 h starts it).
+
+    Tests: `mcp/tests/test_console_remark.py`, the vectors `tests/vectors/console-remark.json`.
 
 
 ### Error Handling
@@ -3457,7 +3465,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 
 **Purpose:** **Built for 0.133.0 (#1524), the login service first.** A person's answer to an ask that arrived while the asking session did not run (a clean end, a crash, a restart) is not lost: the next process of the same NATS name and state directory reads the people's events back from the oldest open ask and evaluates them whole, or lets the answer lapse and asks anew. Never a partial state.
 
-**Trigger:** The first login of a new process whose host still holds open asks.
+**Trigger:** The first login of a new process whose host still holds open asks. A console remark (RT-6.11 step 13) is read back and judged here as a thread reply to its ask.
 
 **Participants:** MCP server, Login service; NATS server (`BUS`)
 

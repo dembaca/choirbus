@@ -143,10 +143,12 @@ from . import (
     backlog,
     files,
     foreign_answers,
+    foreignmark,
     hostsettings,
     identity,
     lease,
     links,
+    login_notice,
     natsbus,
     natsfiles,
     owners,
@@ -163,7 +165,7 @@ from . import (
 )
 from . import requests as bridge_requests
 from .buserror import BusError, BusRuntimeError
-from .events import ChatEvent, EventStream, MembershipEvent, PostEvent, ReactionEvent
+from .events import ChatEvent, EventStream, MembershipEvent, PostEvent, ReactionEvent, RemarkEvent
 from .ids import _ID, MIRROR_PROP, NATS_POST, dm_seq
 from .natsbus import is_nats_user as is_nats_user  # natsbus's since #599, as before here too
 from .model import BusNotFound, Channel, ChannelUser, FileInfo, Me, Post, Reaction, Refused, Thread, UnreadChannel
@@ -585,6 +587,12 @@ def parse_dm_id(value: str) -> int | None:
 
 
 
+def _host_ask(ask: natsbus.OpenAsk) -> bool:
+    """An ask the server posted itself, which takes no remark (RT-6.11 step 13): for a held foreign
+    request (ADR-045), or a login approval."""
+    return ask.scope == foreignmark.MARK_SCOPE or ask.title == login_notice.ASK_TITLE
+
+
 def person_id(anchor: str) -> str:
     """The author id of a person over NATS (RT-6.42): never a Mattermost id or an agent name."""
     return PERSON + anchor
@@ -932,6 +940,9 @@ class NatsPort:
         self._mm_post_channel: OrderedDict[str, str] = OrderedDict()  # Mattermost post id -> channel name
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
+        # RT-6.11 step 13: console remarks, for get_thread alone. Never among the replies, which
+        # the answered checks count.
+        self._remarks: OrderedDict[str, Post] = OrderedDict()
         # Plan B piece 7: the channel of a Mattermost post the session saw (a person's post over
         # NATS, or any post from Mattermost), "" for a channel not over NATS; and per channel the
         # NATS senders of reactions on Mattermost posts, whose own bots' copies are the bridge's
@@ -957,7 +968,7 @@ class NatsPort:
         # wait_for_events, or after one closed without reading them): handed to the next
         # subscriber. The backfill cannot be relied on for them, its read goes to the bridge's
         # history, which may refuse it (#450).
-        self._unheard_people: list[PostEvent | ReactionEvent] = []
+        self._unheard_people: list[PostEvent | ReactionEvent | RemarkEvent] = []
         self._catching_up: set[asyncio.Task[None]] = set()
         self._owed: dict[str, int] = {}  # channel -> start of a catch-up that failed: tried again
         self._no_catch_up: set[str] = set()  # channels a bot-less session skipped the catch-up of, logged
@@ -1197,6 +1208,7 @@ class NatsPort:
                 refusals.reports.keyed(key)
                 bus.on_mirror_refused = refusals.reports.report  # RT-6.47 step 13
                 bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
+                bus.on_remark = self._on_console_remark  # and their remark (RT-6.11 step 13)
                 bus.on_verdict = self._on_console_verdict  # and one to a permission prompt (RT-6.13 step 11)
                 bus.card_source = self._card
                 bus.dm_source = self._dm_on  # plan B piece 3: stated in every presence
@@ -1752,17 +1764,17 @@ class NatsPort:
             # stream read them) wait for the next one (#450). Only when the last one closes: the
             # port has one subscriber at a time (NatsEvents),
             # so with two the first one's unread events would go with its queue.
-            unread: list[PostEvent | ReactionEvent] = []
+            unread: list[PostEvent | ReactionEvent | RemarkEvent] = []
             while not q.empty():
                 ev = q.get_nowait()
-                if (isinstance(ev, PostEvent) and is_person(ev.post.user_id)) or (
+                if isinstance(ev, RemarkEvent) or (isinstance(ev, PostEvent) and is_person(ev.post.user_id)) or (
                         isinstance(ev, ReactionEvent) and is_person(ev.reaction.user_id)):
                     unread.append(ev)
             self._unheard_people[:0] = unread
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._lost(_put_last(q, None))
 
-    def _tell_person(self, event: PostEvent | ReactionEvent) -> None:
+    def _tell_person(self, event: PostEvent | ReactionEvent | RemarkEvent) -> None:
         """A person's event: to the subscribers, or kept for the next one while none listens."""
         if not self._subs:
             self._unheard_people.append(event)
@@ -4015,6 +4027,53 @@ class NatsPort:
                                         signed=signed))
         return ""
 
+    async def _on_console_remark(self, ev: natsbus.RemarkEvent) -> None:
+        """A person's remark from the console (RT-6.11 step 13, ADR-031): told to the asking session
+        alone. Anything else is dropped, logged with the reason and the home alone, once a minute."""
+        why = await self._console_remark(ev)
+        if why:
+            level = logging.DEBUG if why == NOT_OWN_ASK else logging.INFO
+            self._answer_drops.warn(f"remark: {why}", ev.where, "nats: dropped a console remark in ~%s: %s",
+                                    ev.where, why, level=level)
+
+    async def _console_remark(self, ev: natsbus.RemarkEvent) -> str:
+        """_on_console_remark's checks and its event; the reason it was dropped, "" when told."""
+        ch, got = ev.where, ev.remark
+        cid = (await self._people_map()).get(ch)
+        if cid is None:
+            return "the channel is not known"
+        if ch != self._s.home:
+            return "not in this session's home"
+        try:
+            ask = self._own_open_ask(ch, got.ask)
+        except Exception as exc:  # noqa: BLE001 — unknown: no remark
+            return f"the open asks were not read ({type(exc).__name__})"
+        if ask is None:
+            return NOT_OWN_ASK
+        if _host_ask(ask):
+            return "the ask is this server's own, not the agent's"
+        uid = person_id(ev.anchor)
+        if uid not in await self.trusted_humans():
+            return "the sender is not trusted by this session"
+        target, root = post_id(ch, ev.stream_seq), post_id(ch, got.ask)
+        ms = int(ev.time * 1000)
+        raw = {"id": target, "channel_id": cid, "root_id": root, "user_id": uid, "create_at": ms,
+               "message": got.text, "props": {}}
+        post = Post(id=target, channel_id=cid, root_id=root, user_id=uid, create_at=ms, message=got.text,
+                    raw=MappingProxyType(raw))
+        # the message's links as any post's (RT-6.15), but no kind, PR or branch read out of the text:
+        # a remark is no post of the a2a protocol
+        post = dataclasses.replace(post, message=self.with_links(post).message)
+        self._remarks[target] = post
+        while len(self._remarks) > self._memory:
+            self._remarks.popitem(last=False)
+        self._tell_person(RemarkEvent(post, cid, replayed=ev.replayed))
+        return ""
+
+    def remarks_of(self, root: str) -> list[Post]:
+        """The console remarks held for the thread `root`, oldest first (RT-6.11 step 13)."""
+        return sorted((p for p in self._remarks.values() if p.root_id == root), key=lambda p: p.create_at)
+
     def _keep_foreign(self, ev: natsbus.AnswerEvent) -> None:
         """RT-6.11 step 8, #1405: a console answer to another session's ask, kept for the reads
         alone: the ask is a post in the memory and the answer is not older than it."""
@@ -6115,8 +6174,8 @@ class _NatsStream:
         await self._source.close(self._queue)
 
 
-def _event_ms(ev: PostEvent | ReactionEvent) -> int:
-    return ev.post.create_at if isinstance(ev, PostEvent) else ev.reaction.create_at
+def _event_ms(ev: PostEvent | ReactionEvent | RemarkEvent) -> int:
+    return ev.reaction.create_at if isinstance(ev, ReactionEvent) else ev.post.create_at
 
 
 def _put_last(q: asyncio.Queue[Any], item: Any) -> int:

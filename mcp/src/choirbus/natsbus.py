@@ -1847,6 +1847,50 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
     return ConsoleAnswer(ask, choice, card, raw)
 
 
+# --- a person's remark from the operator console (RT-6.11 step 13, #770, ADR-031) ------------
+# `<bus>.remark.<home>.<anchor>`, under the person's own credential: a free text in the thread of
+# an open ask. Never an answer: no choice and no card. The person is the subject's, never the body's.
+REMARK_MAX = 8 * 1024  # bytes of a remark's body: the person's payload limit (callout.MaxPersonPayload)
+REMARK_TEXT_MAX = 3000  # bytes of its text in UTF-8
+_REMARK_KEYS = {"v", "kind", "ask", "text", "name"}
+
+
+@dataclass(frozen=True)
+class ConsoleRemark:
+    """A person's remark from the console (format v1); the body's `name` is checked and dropped."""
+
+    ask: int  # the ask's stream sequence, the thread's root: n1:<home>:<ask>
+    text: str
+
+
+def _remark_text(v: object) -> str:
+    """1 to REMARK_TEXT_MAX bytes of well-formed UTF-8, no control character but the line break
+    and no direction character."""
+    if not isinstance(v, str) or not _wellformed(v) or _CARD_CONTROL.search(v.replace("\n", "")):
+        raise MessageError("text is not a remark's text")
+    if not 0 < len(v.encode("utf-8")) <= REMARK_TEXT_MAX:
+        raise MessageError("text is empty or too long")
+    return v
+
+
+def decode_console_remark(data: bytes) -> ConsoleRemark:
+    """Strict (ADR-031 point 2): a `<bus>.remark` body of at most REMARK_MAX bytes with exactly its
+    fields, each of its type and bound; anything else raises MessageError, whose text holds none of
+    the body."""
+    if len(data) > REMARK_MAX:
+        raise MessageError("remark too big")
+    obj = _obj(data)
+    _exact(obj, _REMARK_KEYS)
+    if obj["kind"] != "remark":
+        raise MessageError("unknown kind")
+    ask = obj["ask"]
+    if not _seq(ask) or ask > ASK_SEQ_MAX:
+        raise MessageError("ask is not a sequence")
+    if not _card_line(obj["name"], ANSWER_NAME_MAX) or not _wellformed(obj["name"]):
+        raise MessageError("name is not one line of display text")
+    return ConsoleRemark(ask, _remark_text(obj["text"]))
+
+
 # --- a person's answer to a permission prompt from the console (RT-6.13 step 11, #1380) -------
 # On the same subject, `<bus>.ans.<home>.<anchor>`, with a kind of its own.
 _VERDICT_KEYS = {"v", "kind", "agent", "request", "behavior"}
@@ -2732,6 +2776,18 @@ class AnswerEvent:
 
 
 @dataclass(frozen=True)
+class RemarkEvent:
+    """A person's remark from the console, from `<bus>.remark.<where>.<anchor>` (RT-6.11 step 13)."""
+
+    where: str  # the channel name
+    anchor: str  # the subject's last token as a person: always an anchor, never UNBOUND
+    stream_seq: int
+    time: float
+    remark: ConsoleRemark
+    replayed: bool = False
+
+
+@dataclass(frozen=True)
 class VerdictEvent:
     """A person's answer to a permission prompt, on an AnswerEvent's subject and never one (RT-6.13 step 11)."""
 
@@ -2825,6 +2881,7 @@ class _Delivery(NamedTuple):
     ack: Ack
     data: bytes
     answer: bool  # a console answer (`<bus>.ans`), not a person's event
+    remark: bool = False  # a console remark (`<bus>.remark`)
 
     @property
     def at(self) -> int:
@@ -2838,6 +2895,9 @@ def _backlog_item(d: _Delivery) -> backlog.Item | None:
     try:
         if d.answer:
             return _answer_item(d)
+        if d.remark:  # judged as a thread reply to its ask (RT-6.65)
+            return backlog.Item(seq, d.anchor, backlog.POST, decode_console_remark(d.data).ask, payload=d,
+                                at=d.ack.time)
         m = decode_person(d.data)
     except MessageError:
         return None
@@ -2900,6 +2960,7 @@ class NatsBus:
         self.on_mirror_refused: Callable[[refusals.Refusal], None] | None = None
         # A person's answer from the console on the people consumer (RT-6.11 step 8).
         self.on_answer: AnswerCallback | None = None
+        self.on_remark: Callable[[RemarkEvent], Awaitable[None]] | None = None  # RT-6.11 step 13
         # A person's answer to a permission prompt, on the same subject (RT-6.13 step 11).
         self.on_verdict: VerdictCallback | None = None
         self._drops = DropLog(log)  # console answers' drops: once a minute per reason and home
@@ -5162,7 +5223,7 @@ class NatsBus:
         sender = self._person_sender(channel, subject)
         if sender is None:
             return
-        anchor, answer = sender
+        anchor, kind = sender
         if gap:
             # A new session's consumer starts with new messages; within the process a reconnect
             # restarts it from the people's cursor (HU_SINCE, #1363), but a gap on this connection
@@ -5182,14 +5243,17 @@ class NatsBus:
                 self._forget_cursor(key)
             else:
                 return  # a repeat
-        d = _Delivery(channel, key, anchor, ack, data, answer)
+        d = _Delivery(channel, key, anchor, ack, data, kind == "ans", kind == "remark")
         if self._backlog_holds(d):
             await self._backlog_tick()
             return
         await self._hand_person(d, replayed=self._late(ack.time))
 
     async def _hand_person(self, d: _Delivery, *, replayed: bool) -> None:
-        """A person's event or console answer past the checks of _on_person_deliver, handed on."""
+        """A person's event, console answer or remark past the checks of _on_person_deliver, handed on."""
+        if d.remark:
+            await self._on_remark_deliver(d, replayed)
+            return
         if d.answer:
             await self._on_answer_deliver(d.channel, d.key, d.anchor, d.ack, d.at, d.data)
             return
@@ -5217,22 +5281,41 @@ class NatsBus:
         """Whether a person's event of `server_time` is a late one (PEOPLE_LATE_SEC, #1363)."""
         return server_time < self._open_wall - PEOPLE_LATE_SEC
 
-    def _person_sender(self, channel: str, subject: str) -> tuple[str, bool] | None:
-        """The sender of a message on the people consumer of `channel` and whether it is a
-        console answer: `<bus>.hu.<channel>.<anchor>` (or UNBOUND, an account bound to nobody)
-        or `<bus>.ans.<channel>.<anchor>` (RT-6.11 step 8, under the person's own credential:
-        an anchor, never UNBOUND). None, logged, for any other subject."""
+    def _person_sender(self, channel: str, subject: str) -> tuple[str, str] | None:
+        """The sender of a message on the people consumer of `channel` and its kind of subject:
+        `<bus>.hu.<channel>.<anchor>` (`hu`, or UNBOUND, an account bound to nobody),
+        `<bus>.ans.<channel>.<anchor>` (`ans`, RT-6.11 step 8) or `<bus>.remark.<channel>.<anchor>`
+        (`remark`, step 14), the last two under the person's own credential: an anchor, never
+        UNBOUND. None, logged, for any other subject."""
         tokens = subject.split(".")
-        answer = len(tokens) == 4 and tokens[:3] == [self._s.bus, "ans", channel]
-        if not answer and (len(tokens) != 4 or tokens[:3] != [self._s.bus, "hu", channel]):
+        kind = tokens[1] if len(tokens) == 4 else ""
+        if kind not in ("hu", "ans", "remark") or tokens[0] != self._s.bus or tokens[2] != channel:
             log.warning("nats bus: dropped a person's message on %s with an unexpected subject", channel)
             return None
-        anchor = tokens[3] if tokens[3] == UNBOUND and not answer else owner_of_token(tokens[3])
+        anchor = tokens[3] if tokens[3] == UNBOUND and kind == "hu" else owner_of_token(tokens[3])
         if not anchor:
             self._drops.warn("anchor", channel, "nats bus: dropped a person's message on %s: the sender is no anchor",
                              channel)
             return None
-        return anchor, answer
+        return anchor, kind
+
+    async def _on_remark_deliver(self, d: _Delivery, replayed: bool) -> None:
+        """A console remark (RT-6.11 step 13): decoded strictly and handed to `on_remark`; a body that
+        does not decode is dropped with its reason and the home, never its content, once a minute."""
+        try:
+            got = decode_console_remark(d.data)
+        except MessageError as exc:
+            self._drops.warn(f"remark: {exc}", d.channel, "nats bus: dropped a malformed console remark on %s: %s",
+                             d.channel, exc)
+            self._handed(d.key, d.ack.stream_seq, d.at)
+            return
+        if self.on_remark is not None:
+            try:
+                await self.on_remark(RemarkEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, got, replayed))
+            except Exception as exc:
+                log.warning("nats bus: console remark callback failed: %s", type(exc).__name__)
+                return  # not handed: a repeat is handed again
+        self._handed(d.key, d.ack.stream_seq, d.at)
 
     async def _on_answer_deliver(self, channel: str, key: str, anchor: str, ack: Any, at: int,
                                  data: bytes) -> None:

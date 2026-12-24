@@ -95,6 +95,7 @@ def test_get_thread_and_list_recent_hide_a_post_never_stored(monkeypatch: pytest
         return cid, ""
     fake = Client()
     fake.thread, fake.list_recent = thread, recent  # type: ignore[method-assign,attr-defined]
+    fake.remarks_of = lambda _root: []  # type: ignore[attr-defined]
     monkeypatch.setattr(server, "_get_client", lambda: fake)
     monkeypatch.setattr(server, "_my_id", my_id)
     monkeypatch.setattr(server, "_channel_arg", channel_arg)

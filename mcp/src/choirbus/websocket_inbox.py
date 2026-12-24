@@ -13,6 +13,7 @@ import dataclasses
 import logging
 import re
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import InitVar, dataclass, field
 from types import MappingProxyType
@@ -22,7 +23,7 @@ from . import (a2a, askroute, asks, compose, ctxhandover, departed, foreigngate,
                receipt, stats, unread, watermark, refusals)
 from .channel import broadcast
 from .compose import BusClient
-from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
+from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent, RemarkEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
 from .model import Channel, Post, Reaction, UnreadChannel
 
@@ -33,6 +34,11 @@ log = logging.getLogger(__name__)
 # a question passed on to the human (RT-6.25 step 6), a queued ask posted (RT-6.11), the
 # crown moved to or from this agent by its server's own view (ADR-007 amendment 2 point 2,
 # crownmove.py; never a post's: a crown_moved post is QUIET).
+# RT-6.11 step 13: a console remark. Like a reaction no post of the channel: it moves no read mark.
+REMARK = "remark"
+NOT_POSTS = ("reaction", REMARK)
+# How often one person's remarks wake a session per home (ADR-031 point 7); further ones are data.
+REMARK_WAKES, REMARK_WINDOW_SEC = 20, 3600.0
 OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhandover.KIND,
               refusals.KIND,
               a2a.HOME_ACCESS)  # ... the own home, a guest or the lobby came or went (RT-6.10 step 8)
@@ -42,7 +48,7 @@ FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND)
 
 @dataclass
 class ClassifiedEvent:
-    kind: str  # mention | dm | watched_channel | reaction (to an open ask) | OWN_EVENTS
+    kind: str  # mention | dm | watched_channel | reaction (to an open ask) | remark (REMARK) | OWN_EVENTS
     post: Post
     channel: Channel | None = None
     # A reaction's emoji and ask (RT-6.11); None for a post.
@@ -217,6 +223,8 @@ class WebSocketInbox:
     # Post ids already queued. Backfill and the live stream overlap around the
     # moment the socket opens, so without this a message can be delivered twice.
     _seen_ids: set[str] = field(default_factory=set, repr=False, init=False)
+    # RT-6.11 step 13: (person, channel) -> when their remarks woke (REMARK_WAKES).
+    _remark_wakes: dict[tuple[str, str], deque[float]] = field(default_factory=dict, repr=False, init=False)
     # Epoch s of the newest post seen in the home, for the status line (RT-6.10 step 3); None: none.
     last_home_at: int | None = field(default=None, repr=False, init=False)
     # Post ids queued as a mention or DM (RT-6.12 step 3): an edit of one wakes
@@ -532,7 +540,7 @@ class WebSocketInbox:
         # handed over, or a kill before anything follows loses it (#238).
         seeded: set[str] = set()
         for e in list(self._waiting()):
-            if e.gated or e.edited or e.kind == "reaction" or not e.post.channel_id:
+            if e.gated or e.edited or e.kind in NOT_POSTS or not e.post.channel_id:
                 continue
             lane = _lane(e.post)
             if (lane in seeded or not lane.endswith(watermark.NATS_LANE)
@@ -633,6 +641,8 @@ class WebSocketInbox:
     async def _on_event(self, event: ChatEvent) -> None:
         if isinstance(event, ReactionEvent):
             await self._on_reaction(event)
+        elif isinstance(event, RemarkEvent):
+            await self._on_remark(event)
         elif isinstance(event, MembershipEvent):
             await self._on_membership(event)
         else:
@@ -740,6 +750,27 @@ class WebSocketInbox:
         a new server remembers none of them."""
         return bool(post.id and post.edit_at and post.id not in self._addressed
                     and post.create_at > time.time() * 1000 - unread.DAY_MS)
+
+    async def _on_remark(self, event: RemarkEvent) -> None:
+        """Queue a console remark (RT-6.11 step 13): none of a post's rules apply to it (no command,
+        gate, receipt or departed check). Its sender the port checked."""
+        post = event.post
+        if post.id in self._seen_ids:
+            return
+        self._seen_ids.add(post.id)
+        held = {"held": not self._remark_may_wake(post)}
+        await self._put(ClassifiedEvent(kind=REMARK, post=post, raw=held, replayed=event.replayed))
+
+    def _remark_may_wake(self, post: Post) -> bool:
+        """At most REMARK_WAKES wakes of one person in one home within REMARK_WINDOW_SEC."""
+        now = time.monotonic()
+        woke = self._remark_wakes.setdefault((post.user_id, post.channel_id), deque())
+        while woke and now - woke[0] >= REMARK_WINDOW_SEC:
+            woke.popleft()
+        if len(woke) >= REMARK_WAKES:
+            return False
+        woke.append(now)
+        return True
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
         await self._queue_reaction(event.reaction, event.channel_id, replayed=event.replayed, via=event.via,
@@ -883,7 +914,7 @@ class WebSocketInbox:
                 log.info("no answer to the gated post in thread %s: %s", root, exc)
                 with contextlib.suppress(OSError):
                     gate.forget_reply(self._bot_user_id, root)
-        if event.kind != "reaction":  # a reaction is no post: it moves no mark
+        if event.kind not in NOT_POSTS:  # a reaction or remark is no post: it moves no mark
             self.handled(event.post)
 
     async def _receipted_here(self, event: ClassifiedEvent) -> bool:
@@ -992,7 +1023,7 @@ class WebSocketInbox:
         threads and reactions to an open ask are all queued events."""
         found: dict[str, list[ClassifiedEvent]] = {}
         for e in self._waiting():
-            if not e.gated and e.kind not in OWN_EVENTS:
+            if not e.gated and e.kind not in OWN_EVENTS and not (e.kind == REMARK and e.raw and e.raw["held"]):
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]
@@ -1003,7 +1034,7 @@ class WebSocketInbox:
         best = (post.create_at, post.id)
         for e in self._waiting():
             other = e.post
-            if _lane(other) != lane or e.gated or e.kind == "reaction":
+            if _lane(other) != lane or e.gated or e.kind in NOT_POSTS:
                 continue
             if other.create_at < best[0]:
                 best = (other.create_at, other.id)
@@ -1024,7 +1055,7 @@ class WebSocketInbox:
         mark: int | None = None
         for e in self._waiting():
             post = e.post
-            if _lane(post) != key or e.gated or e.kind == "reaction":
+            if _lane(post) != key or e.gated or e.kind in NOT_POSTS:
                 continue
             if e.edited:
                 if post.id in behind:
@@ -1092,7 +1123,7 @@ class WebSocketInbox:
         holds nothing: its post is behind the mark, and pulling the mark back
         would count again what was handed over after it."""
         post = event.post
-        if not event.gated and not event.edited and event.kind != "reaction" and post.channel_id:
+        if not event.gated and not event.edited and event.kind not in NOT_POSTS and post.channel_id:
             lane = _lane(post)
             try:
                 if lane.endswith(watermark.NATS_LANE) and lane not in watermark.read(
@@ -1231,7 +1262,7 @@ class WebSocketInbox:
         # Mentions and DMs first: a backlog of channel posts must never push the
         # one message that wants an answer past max_events. Gated posts, data
         # only, come last (RT-6.16).
-        queued.sort(key=lambda e: (bool(e.gated), e.kind not in ("mention", "dm", "reaction", "stall")))
+        queued.sort(key=lambda e: (bool(e.gated), e.kind not in ("mention", "dm", "reaction", "stall", REMARK)))
         events, rest = queued[:max(1, max_events)], queued[max(1, max_events):]
         for e in rest:
             self._queue.put_nowait(e)
@@ -1262,5 +1293,5 @@ class WebSocketInbox:
         hook and the listener then leaves out."""
         for event in sorted(events, key=lambda e: e.post.create_at):
             self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
-            if event.kind != "reaction" and event.kind not in OWN_EVENTS:
+            if event.kind not in (*NOT_POSTS, *OWN_EVENTS):
                 self.handled(event.post)

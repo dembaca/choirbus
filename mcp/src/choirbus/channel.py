@@ -271,6 +271,20 @@ def _held(item: Mapping[str, Any]) -> bool:
     return bool(item.get("gated")) or (bool(item.get("human_ask")) and item.get("kind") not in ("mention", "dm"))
 
 
+def _own_rules(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) -> str | None:
+    """wake_reason's verdict for an item with rules of its own, None for every other: one held
+    back, a console remark, a post in a guest channel."""
+    if _held(item):
+        return ""
+    if item.get("kind") == "remark":  # RT-6.11 step 13: a trusted person's, within the hourly bound
+        return ADDRESSED if item.get("remark_by_trusted") and not item.get("remark_held") else ""
+    if not item.get("guest"):
+        return None
+    if item.get("kind") in ("mention", "dm", "reaction", "stall"):
+        return ADDRESSED
+    return ADDRESSED if in_my_thread and (my_root or item.get("intent") != a2a.FYI) else ""
+
+
 def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: bool,
                 my_root: bool = False, routes: Collection[str] | None = None,
                 agent_thread: bool = False) -> str:
@@ -305,12 +319,8 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     human and its link post (item human_ask, #666) wake nobody, the coordinator and
     the task thread's starter included, unless they name this agent: the
     asking agent owns them, and they reach the others in the digest."""
-    if _held(item):
-        return ""
-    if item.get("guest"):
-        if item.get("kind") in ("mention", "dm", "reaction", "stall"):
-            return ADDRESSED
-        return ADDRESSED if in_my_thread and (my_root or item.get("intent") != a2a.FYI) else ""
+    if (own := _own_rules(item, in_my_thread, my_root)) is not None:
+        return own
     if (item.get("kind") in ("mention", "dm", "reaction", "stall", a2a.HOME_ACCESS) or item.get("to") == a2a.ALL
             or item.get("departed") or item.get("not_here")
             or broadcast(str((item.get("post") or {}).get("message", "")))):
@@ -360,6 +370,7 @@ def digest(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
         text = inert(" ".join(tasks.compact(str(post.get("message", ""))).split()))
         where = f"post {post.get('id', '')}" + (f", thread {post['root_id']}" if post.get("root_id") else "")
         mark = "(not trusted) " if item.get("gated") else ""
+        mark = "(remark) " if item.get("kind") == "remark" else mark  # RT-6.11 step 13
         line = (f"- {item.get('kind')}: {text[:300]}" if not post.get("id") else  # the server's own (RT-6.25)
                 f"- {mark}[{post.get('at', '')}] {post.get('author', '')} ({where}): {text[:300]}")
         if attached := files.attribute(post.get("files")):
@@ -396,6 +407,7 @@ _FLAGS = (
     "replayed",  # RT-6.42 step 12: read back after an outage, late
     "for_crown",  # RT-6.6 step 5: the crown holder's to answer or route
     "for_circle",  # RT-6.53 step 6: the first agent of the author's circle answers
+    "remark_by_trusted",  # RT-6.11 step 13: a console remark's writer is trusted; it approves nothing
 )
 
 
