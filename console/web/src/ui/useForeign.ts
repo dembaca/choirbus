@@ -118,12 +118,13 @@ function shownFrom(last: SavedForeign | null, picks: ForeignPicks, mine: Foreign
   const newer = foreignElsewhere(last, mine)
   const saved = newer ? null : last
   const state = foreignBox(saved, newer ? NO_FOREIGN_PICKS : picks)
-  const sure = mine !== undefined && saved !== null ? saved : null
-  return {
-    ...state, saved, newer,
-    renewable: sure !== null && now < sure.until && !state.pending,
-    missing: sure !== null && now < sure.exp ? lacking(sure, now) : [],
-  }
+  return { ...state, saved, newer, ...offers(mine === undefined ? null : saved, state.pending, now) }
+}
+
+/** What may be done with the record without a new pick. */
+function offers(sure: SavedForeign | null, pending: boolean, now: number): { renewable: boolean; missing: string[] } {
+  if (sure === null) return { renewable: false, missing: [] }
+  return { renewable: now < sure.until && !pending, missing: now < sure.exp ? lacking(sure, now) : [] }
 }
 
 /** The page's foreign requests (ADR-045): what this browser signed, what is picked and not yet signed, and what
