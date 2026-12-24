@@ -465,8 +465,8 @@ class Gate:
                         again: Callable[[], Awaitable[Any]] | None = None) -> bool:
         """Whether a reaction goes on to the model: one to an open ask of the agent, never to the server's ask
         for a held post, which this takes (RT-6.63 step 7), also where no entry names that ask. Where the store
-        cannot tell (Busy), `again` takes the reaction anew in RETRY_SEC, so an answer to the agent's own ask is
-        never lost."""
+        cannot tell (Busy), `again` takes the reaction anew in RETRY_SEC, so no answer is lost, to the agent's own
+        ask or to the server's."""
         if not asks.is_open(self.me, ask):
             return False
         try:
@@ -474,7 +474,7 @@ class Gate:
                 return True
             await foreignanswer.answer(self, ask, user, emoji)
         except foreignhold.Busy:
-            if again is not None and not asks.is_foreign(self.me, ask):
+            if again is not None:
                 self.once_in(f"{_AGAIN}{ask} {user} {emoji}", RETRY_SEC, again)
             log.info("answer to ask %s not judged: the store is busy; taken anew in %ss", ask, RETRY_SEC)
         except Exception as exc:  # noqa: BLE001 — the server's ask all the same: never the model's

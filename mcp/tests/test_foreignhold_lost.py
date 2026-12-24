@@ -239,3 +239,12 @@ def test_bus_info_names_a_store_that_cannot_be_read(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(type(foreignhold._store()), "load", unreadable)
     foreignhold._forget()
     assert asyncio.run(foreignrecord.info(NOW + 120))["warning"] == foreignrecord.STORE_UNREADABLE
+
+
+def test_an_entry_cut_to_its_size_limit_keeps_the_lost_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1545: the mark is the oldest of the "No"s, so it was the first to go."""
+    monkeypatch.setattr(foreignhold, "BYTES_MAX", 300)
+    mark = foreignhold.LOST
+    state = foreignhold._State({}, {mark: (1, 1)} | {f"stranger{n} {HOME}": (2 + n, 1) for n in range(20)})
+    foreignhold._fit(state, time.time())
+    assert mark in state.nos and len(state.nos) < 21 and len(foreignhold._encode(state)) <= 300

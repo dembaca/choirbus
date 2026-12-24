@@ -500,3 +500,33 @@ def test_the_ask_names_the_post_as_code_so_the_bridge_links_no_text(monkeypatch:
     assert sent["where"] == f"post `{MM_POST}`"
     shown = foreignmark.shown_context(sent["context"], foreignmark.MARK_SCOPE)
     assert f"`{MM_POST}`" in shown and shown.replace(f"`{MM_POST}`", "").count(MM_POST) == 0
+
+
+def test_the_owner_s_answer_to_the_server_s_ask_while_the_store_is_busy_is_taken_anew(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1545: the store is Busy as the owner reacts to the ask for a held post: the reaction is taken anew, as for
+    the agent's own asks, and the post is released once the store reads."""
+    client = Port()
+    _, held = _held(client)
+    asks.add(AGENT, held.ask, "dembaca", kind="question",                  # as the host's ask is recorded
+             typed={"class": "approach", "object": held.post, "scope": foreignmark.MARK_SCOPE})
+    real, busy = foreignhold.entry_of_ask, [True]
+
+    def entry(*a: Any) -> Any:
+        if busy[0]:
+            raise foreignhold.Busy("not read")
+        return real(*a)
+    monkeypatch.setattr(foreignhold, "entry_of_ask", entry)
+    monkeypatch.setattr(foreigngate, "RETRY_SEC", 0.01)
+    g = _gate(client)
+    got: list[bool] = []
+
+    async def run() -> None:
+        async def again() -> None:
+            got.append(await g.for_model(held.ask, OWNER_ID, "two", again))
+        await again()
+        busy[0] = False
+        await asyncio.sleep(0.2)
+    asyncio.run(run())
+    assert got == [False, False]                                          # never the model's
+    assert len(g.inbox.queued) == 1 and foreignhold.held_for(AGENT)[held.post].answer == foreignhold.ONCE
