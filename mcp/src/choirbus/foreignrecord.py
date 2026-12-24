@@ -330,17 +330,29 @@ def _judge(state: trust.State, now: int, wait: float) -> Setting:
     top = _newest(state, now)
     ahead = bool(top) and top[0].obj["iat"] > now + signedobj.SKEW_SEC
     seen = None if ahead else approvallevel._mark(top)
-    mark = _remember(owner, seen, now, wait)
-    # a verified Nobody only narrows: it counts before anything that says "as today", an unread carrier too
+    # a verified Nobody only narrows: it counts before anything that says "as today", an unread carrier and a
+    # login store that cannot be used (`_remember` in doubt) too
     nobody = None if ahead else _nobody(top, home)
+    mark = _remembered(owner, seen, now, wait, nobody is not None)
     unread = follow.carrier_unread()
     if not unread:
         _read()  # read to its end: the next wait starts anew, also where Nobody holds
     if nobody is not None:
         return nobody
+    assert mark is not None  # None only where a Nobody holds
     if unread:
         return _unread(unread, home, bool(mark.digest))
     return _checked(top, home, now, (ahead, seen, mark))
+
+
+def _remembered(owner: str, seen: Entry | None, now: int, wait: float, nobody: bool) -> Entry | None:
+    """`_remember`; in doubt None where a verified Nobody holds, which needs no entry, else the doubt."""
+    try:
+        return _remember(owner, seen, now, wait)
+    except approvallevel._Doubt:
+        if not nobody:
+            raise
+        return None
 
 
 def _checked(top: list[pinning.Checked], home: str, now: int, look: tuple[bool, Entry | None, Entry]) -> Setting:
