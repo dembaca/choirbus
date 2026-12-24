@@ -1901,10 +1901,9 @@ async def test_the_holders_inbox_does_not_gate_as_a_worker_during_the_renewal(w:
     await back
 
 
-async def test_a_wait_for_events_cancelled_while_it_waits_for_the_view_loses_nothing(
-        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.2, RT-6.6 step 5 (#1577): Esc during the wait for the view: the post was not handed
-    over, and the next call gets it, marked for_crown."""
+async def _inbox_with_a_persons_post(w: World, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list[str]]:
+    """The holder's own inbox (server._get_inbox) with a person's plain post queued, and the posts
+    it handed over."""
     from choirbus.mmjson import post_of
     from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -1923,6 +1922,14 @@ async def test_a_wait_for_events_cancelled_while_it_waits_for_the_view_loses_not
     post = post_of({"id": "p" * 26, "user_id": "hu:bob", "channel_id": WORK, "message": "deploy now?",
                     "create_at": int(time.time() * 1000)})
     inbox._queue.put_nowait(ClassifiedEvent(kind="watched_channel", post=post))
+    return inbox, handed
+
+
+async def test_a_wait_for_events_cancelled_while_it_waits_for_the_view_loses_nothing(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2, RT-6.6 step 5 (#1577): Esc during the wait for the view: the post was not handed
+    over, and the next call gets it, marked for_crown."""
+    inbox, handed = await _inbox_with_a_persons_post(w, monkeypatch)
     w.fake.synced = False  # the renewal
 
     call = asyncio.create_task(server.wait_for_events(timeout_sec=1))
@@ -1937,3 +1944,18 @@ async def test_a_wait_for_events_cancelled_while_it_waits_for_the_view_loses_not
     out = json.loads(await server.wait_for_events(timeout_sec=1))
     assert [(i["post"]["message"], i.get("for_crown")) for i in out if "post" in i] == [("deploy now?", True)]
     assert handed == ["p" * 26]
+
+
+async def test_a_failing_wait_before_the_hand_over_does_not_keep_the_events_back(
+        w: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.2 (#1577): an error while waiting for the view is logged and the post is handed over;
+    put back, it would fail every later call."""
+    inbox, handed = await _inbox_with_a_persons_post(w, monkeypatch)
+
+    async def broken(_events: list[Any]) -> None:
+        raise RuntimeError("no NATS name")
+
+    monkeypatch.setattr(inbox, "before_deliver", broken)
+    out = json.loads(await server.wait_for_events(timeout_sec=1))
+    assert [i["post"]["message"] for i in out if "post" in i] == ["deploy now?"]
+    assert handed == ["p" * 26] and not inbox._out and "no NATS name" in caplog.text

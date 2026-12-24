@@ -1139,13 +1139,16 @@ class WebSocketInbox:
 
     async def _held_while(self, wait: Awaitable[None], events: list[ClassifiedEvent]) -> None:
         """`wait` with the taken events not yet handed over: a call cancelled meanwhile puts them
-        back, unhandled, and the next one gets them."""
+        back, unhandled, and the next one gets them. A wait that fails is logged and the events go
+        on without it: put back, the same one would fail every later call."""
         self._out.extend(events)
         try:
             await wait
-        except BaseException:
+        except asyncio.CancelledError:
             self.nack(events)
             raise
+        except Exception as exc:  # noqa: BLE001 — the events are handed over all the same
+            log.warning("the wait before the hand-over failed: %s", exc)
         self._release(events)
 
     async def take(self, *, timeout_sec: float = 60.0, max_events: int = 10) -> list[ClassifiedEvent]:
