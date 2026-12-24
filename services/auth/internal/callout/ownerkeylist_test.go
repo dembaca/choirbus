@@ -178,3 +178,26 @@ func TestTheAttestationIsTheHostFixture(t *testing.T) {
 	}
 	checkLoginRecord(t, "attestation.json", f.got[0].body)
 }
+
+// The question needs no right beyond the ones the example configuration gives the service's
+// JetStream user: refused, it would leave the field out at every login, seen in the log only.
+func TestTheKeyListQuestionRunsWithTheExamplesRights(t *testing.T) {
+	opts, k := exampleConfig(t)
+	nc, denied := startExample(t, opts, k)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := directory.Open(ctx5(t), js, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ann, err := dir.Login(ctx5(t), "sub-ann", "ann", "ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := dir.KeyListKept(ctx5(t), ann); err != nil || kept {
+		t.Fatalf("a person who never had a key list: %v, %v", kept, err)
+	}
+	noViolation(t, nc, denied, 100*time.Millisecond)
+}

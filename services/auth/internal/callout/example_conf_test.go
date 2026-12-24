@@ -842,10 +842,6 @@ func TestTheExampleServerConfiguration(t *testing.T) {
 		if id, err := (directory.Anchors{Store: dir}).Anchor(ctx5(t), "0b6f3c1e-sub", "alice"); err != nil || id != "alice" {
 			t.Fatalf("anchor %q, %v", id, err)
 		}
-		// Whether a key list was ever kept (RT-6.41 step 3) needs no right beyond them.
-		if kept, err := dir.KeyListKept(ctx5(t), directory.Identity{Sub: "0b6f3c1e-sub", Anchor: "alice"}); err != nil || kept {
-			t.Fatalf("a person who never had a key list: %v, %v", kept, err)
-		}
 	}
 	// The theft notices for the console (RT-6.34): the same user makes their
 	// bucket, finds it again, keeps notices (the cap's listing included), makes
