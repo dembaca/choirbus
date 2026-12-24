@@ -108,7 +108,9 @@ describe("sending a remark", () => {
     expect(written(box(api))).not.toContain("Sent")
     confirm()
     await under
-    expect(written(box(api))).toContain("Sent as dion")
+    const under_text = elements(box(api)).filter((e) => e.type === "p").map((e) => [e.props.children].flat().join(""))
+    expect(under_text).toHaveLength(2)   // the text, and one line with the name and the time
+    expect(under_text[1]).toMatch(/^Sent as dion · \d{1,2}[:.]\d{2}/)
   })
 
   it("keeps the text and says no Sent when it did not go out", async () => {

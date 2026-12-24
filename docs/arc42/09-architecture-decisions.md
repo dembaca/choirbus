@@ -7319,7 +7319,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
       `console_answer`; no fresh login since 0.127.0, the addition to point 1). The label is the
       whole wording: beside Send on an approval ask alone stands "approves nothing". The bytes left
       show near the limit, the bytes too many beyond it, and then Send is off.
-    - "Sent as <username>" shows under the text only once the stream acknowledged the publish.
+    - "Sent as <username>" and the time stand under the text only once the server says `sent` (point 7).
     - Elsewhere the card has no field and no extra line: where the console cannot answer either,
       the answer buttons' own line already says why. No field looks like an input and takes nothing.
     - That the copy shows in Mattermost stands in the
@@ -7530,11 +7530,9 @@ step 14).** They differ from the decision above in these points:
 
 - **On the ask's card** (point 10 as amended). Point 8's line "the agent's reply shows in
   Mattermost" is not on the card either.
-- **`sent` is the stream's ack.** An answer is `sent` once NATS refused nothing by the flush; a
-  remark only once `BUS` acknowledged it. The ack comes back on
-  `deliver.person.<login>.ack.<random>`, below the login's own deliver subjects, so no credential
-  changes. Without one the person reads "May not have been sent.", and a second try may store the
-  text twice.
+- **`sent` is as an answer's:** NATS refused nothing by the flush. There is no ack to wait for,
+  since the streams are made with `no_ack`. Where a refusal cannot be told apart or the flush
+  fails, the person reads "May not have been sent.", and a second try may store the text twice.
 - **The text is cleaned, not refused.** The console makes every line break a line feed and a tab a
   space, and removes control, zero-width and direction characters, which the host refuses; that
   also splits joined emoji. The page counts the bytes of the cleaned text.

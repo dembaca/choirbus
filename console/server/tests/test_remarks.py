@@ -1,7 +1,7 @@
 """A person's free text on an agent's open ask from the console (RT-6.43 step 14, RT-6.11 step 13,
 ADR-031 point 7, #770): `POST /v1/asks/remark`, its checks, bounds and log, the body the MCP
-server decodes, and, against a real nats-server (CB_TEST_NATS=1), `sent` only with the stream's
-ack. A remark approves nothing: no body of one is an answer or a verdict."""
+server decodes, and, against a real nats-server (CB_TEST_NATS=1), `sent` on the BUS stream as the
+login service makes it. A remark approves nothing: no body of one is an answer or a verdict."""
 from __future__ import annotations
 
 import asyncio
@@ -152,7 +152,7 @@ async def test_thirty_an_hour() -> None:
 
 
 @pytest.mark.parametrize("case", [("unavailable", 503, "unavailable"), ("refused", 403, "no_right")])
-async def test_nothing_acknowledged_is_never_sent(console: Any, monkeypatch: Any,
+async def test_nothing_sent_is_never_sent(console: Any, monkeypatch: Any,
                                                   case: tuple[str, int, str]) -> None:
     outcome, status, state = case
     monkeypatch.setattr(answers, "PER_ASK_SEC", 0.0)
@@ -165,7 +165,13 @@ async def test_nothing_acknowledged_is_never_sent(console: Any, monkeypatch: Any
 
 # --- against a real nats-server -------------------------------------------------------------
 
-BUS_STREAM = {"name": "BUS", "subjects": ["bus.>"], "retention": "limits", "max_msg_size": 8192}
+# the BUS stream as the login service makes it (consumers.BusStreamJSON, streams.go): no_ack, so
+# nothing ever acknowledges a publish
+BUS_STREAM = {"name": "BUS", "subjects": ["bus.>"], "retention": "limits", "storage": "file",
+              "discard": "old", "max_age": 30 * 24 * 3600 * 1_000_000_000, "max_bytes": 1 << 26,
+              "max_msg_size": 65536, "num_replicas": 1, "no_ack": True,
+              "duplicate_window": 100 * 1_000_000, "allow_direct": False, "mirror_direct": False,
+              "deny_delete": True, "deny_purge": True, "allow_rollup_hdrs": False}
 
 
 def remark_user(public_key: str, grant: str, anchor: str = "dion") -> str:
@@ -180,10 +186,9 @@ def remark_right(monkeypatch: Any) -> None:
 
 
 @live.pytestmark
-async def test_sent_is_the_streams_ack(remark_right: None, rig: Any, monkeypatch: Any) -> None:
-    """The remark reaches `bus.remark.<home>.<anchor>` and is `sent` once the stream holds it;
-    a home without the right is `refused`; with no stream to acknowledge it, `unavailable`."""
-    monkeypatch.setattr(remark_send, "ACK_WAIT_SEC", 1.0)
+async def test_sent_on_the_real_stream(remark_right: None, rig: Any) -> None:
+    """With the stream as the login service makes it (no_ack): the remark reaches
+    `bus.remark.<home>.<anchor>`, is stored and is `sent`; a home without the right is `refused`."""
     admin, r = rig["admin"], rig["good"]
     await live.make_consumers(admin, r)
     await live.publish_record(admin, r)
@@ -203,13 +208,10 @@ async def test_sent_is_the_streams_ack(remark_right: None, rig: Any, monkeypatch
     assert await remark_send.send(r.view, decoded("APPROVE"), "Dion") == "sent"
     stored = await admin.request("$JS.API.STREAM.MSG.GET.BUS", b'{"last_by_subj":"bus.>"}',
                                  timeout=5.0)
-    message = json.loads(stored.data)["message"]
-    assert message["subject"] == "bus.remark.dev.dion"
+    assert json.loads(stored.data)["message"]["subject"] == "bus.remark.dev.dion"
     assert await remark_send.send(r.view, decoded(ask="n1:ops:7"), "Dion") == "refused"
-    await admin.request("$JS.API.STREAM.DELETE.BUS", b"", timeout=5.0)
-    assert await remark_send.send(r.view, decoded("again"), "Dion") == "unavailable"
     await asyncio.sleep(0.1)
-    assert got == ["bus.remark.dev.dion"] * 2     # nothing ever on bus.ans
+    assert got == ["bus.remark.dev.dion"]     # nothing on bus.ans, nothing refused arrives
 
 
 rig = live.rig

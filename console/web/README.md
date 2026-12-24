@@ -24,7 +24,7 @@ image.
   browser of that owner, and nothing about it is kept in the browser. The Asks view lists the asks, a click unfolds a row
   (the answer box, "Chat with agent"), the thread opens as a drawer with its
   posts. Where the server says `console_remark`, the card also has the field "Write to the
-  agent" (RT-6.43 step 14, ADR-031): "Sent" shows only once the stream acknowledged the text.
+  agent" (RT-6.43 step 14, ADR-031): "Sent" shows only once the server says so, as for an answer.
   Where the server says `console_answer` for an ask's card (an ask over NATS,
   plan B piece 6, of an agent on 0.111.0 or later, whole, open), the answer buttons
   send (RT-6.43 step 14, `POST /v1/asks/answer` with the ask, the choice and the card

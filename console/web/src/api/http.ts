@@ -462,7 +462,7 @@ export function httpApi(base: string): ConsoleApi {
         body: JSON.stringify({ ask: askId, text }),
       })
       const body = await res.json().catch(() => ({})) as { state?: unknown; login?: unknown }
-      // only a 200 that says so is sent: the server answers it once the stream acknowledged it
+      // only a 200 that says so is sent: the server answers it when NATS refused nothing
       if (res.status === 200 && body.state === "sent") return
       const login = typeof body.login === "string" && body.login.startsWith("/login") ? body.login : null
       throw new AnswerRefused(typeof body.state === "string" ? body.state : "unavailable", res.status, login)

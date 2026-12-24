@@ -63,9 +63,8 @@ function useRemark(api: ConsoleApi, askId: string) {
 function SentTexts({ sent, who }: { sent: Sent[]; who: string | null }) {
   return sent.map((s) => (
     <div key={s.at} className="asks__remark-sent" role="status">
-      <p className="small muted">{clock(s.at)} {who}</p>
       <p className="asks__text">{s.text}</p>
-      <p className="small muted">{who ? `Sent as ${who}` : "Sent"}</p>
+      <p className="small muted">{who ? `Sent as ${who}` : "Sent"} · {clock(s.at)}</p>
     </div>
   ))
 }
@@ -80,8 +79,8 @@ function Failed({ failed }: { failed: RemarkFailure | null }) {
 }
 
 /** The free-text field on an ask's card (RT-6.43 step 14, ADR-031 point 10): a remark to the
- * asking agent, which approves nothing. "Sent" shows only once the server said the stream
- * holds it; until then the text stays in the field. */
+ * asking agent, which approves nothing. "Sent" shows only once the server said so;
+ * until then the text stays in the field. */
 export function RemarkBox({ api, ask, who }: { api: ConsoleApi; ask: Ask; who: string | null }) {
   const remark = useRemark(api, ask.id)
   return (

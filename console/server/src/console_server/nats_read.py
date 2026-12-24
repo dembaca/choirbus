@@ -796,15 +796,14 @@ class _Publisher:
         return "unclear" if "" in seen else ""
 
     async def _publish(self, nc: Conn, subject: str, body: Callable[[], bytes],
-                       who: str, what: str, reply: str = "") -> str:
-        """Publish `what` on `nc` and hear what NATS says of it (there is no ack but a remark's,
-        asked on `reply`): ``sent``;
+                       who: str, what: str) -> str:
+        """Publish `what` on `nc` and hear what NATS says of it (there is no ack): ``sent``;
         ``refused`` when NATS refused that subject; ``unavailable`` when the publish or a flush
         failed, data was still pending, or a refusal cannot be told apart. The caller holds
         ``_answering``."""
         mark = self._denial_seq
         try:
-            await nc.publish(subject, body(), **({"reply": reply} if reply else {}))
+            await nc.publish(subject, body())
             left = await self._flush_out(nc)
         except Exception as exc:  # noqa: BLE001 - the connection went; the caller says so
             log.warning("console: %s: %s was not sent (%s)", who, what, connect_reason(exc))

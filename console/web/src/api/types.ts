@@ -902,7 +902,7 @@ export interface ConsoleApi {
   /** `proof`: base64url of a signed approval's envelope (RT-6.56), only for a classed ask. */
   answerAsk(ask: Ask, choice: AnswerChoice, proof?: string | null): Promise<AnswerSent>
   /** `POST /v1/asks/remark` (RT-6.43 step 14): a free text on an open ask, which approves
-   * nothing. Resolves only once the stream holds it; throws AnswerRefused otherwise. */
+   * nothing. Resolves only once the server answered `sent`; throws AnswerRefused otherwise. */
   sendRemark(askId: string, text: string): Promise<void>
   /** `GET /v1/groups`: the groups of the list and the panel's numbers (#283). */
   groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer>

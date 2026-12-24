@@ -672,7 +672,7 @@ class Console:
         text on an agent's open ask, published under that person's own NATS credential on
         `<bus>.remark.<home>.<anchor>`. The checks of `_answer`, in its order, without what only an
         answer has (24 h, the card, the choice); its own bounds (remarks.Bounds). 200 `sent` only
-        once the stream acknowledged the publish, else 503. It approves nothing."""
+        when NATS refused nothing by the flush, as an answer. It approves nothing."""
         got = self._remark_request(headers)
         if isinstance(got, httpd.Response):
             return got

@@ -2401,9 +2401,9 @@ The rule that an operator reads the guest channels of agents that trust them onl
     person may answer, its agent reachable and on 0.134.0 or later, not an ask the agent's
     server posted itself, the credential's answer right. Its own bounds per person: six a minute,
     thirty an hour, one per ask in 10 s; the same text on the same ask within a minute returns
-    the first result. It goes out on `<bus>.remark.<home>.<anchor>` with a reply subject below
-    the login's deliver prefix, and is `sent` (200) only once `BUS` acknowledged it; a refusal
-    is the answer's, no ack is 503. `/v1/asks` says `console_remark` where the card shows the
+    the first result. It goes out on `<bus>.remark.<home>.<anchor>` and is `sent` (200) as an
+    answer is: NATS refused nothing by the flush (no ack: the streams are made with `no_ack`); a
+    refusal is the answer's, an unclear outcome 503. `/v1/asks` says `console_remark` where the card shows the
     field. A remark approves nothing (RT-6.11 step 13). The log names home, ask, the text's
     length and the anchor, never the text.
 
