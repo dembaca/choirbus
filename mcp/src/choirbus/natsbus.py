@@ -226,10 +226,10 @@ _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 def _take_trust_object(data: bytes, sender: str) -> bool:
     """A record of the trust carrier to the module of its kind; False when neither takes it."""
-    from . import approvallevel, follow, foreignrecord  # as in NatsBus._on_trust_msg
+    from . import approvallevel, follow, foreignrecord, unsigned  # as in NatsBus._on_trust_msg
 
     return (follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
-            or foreignrecord.offer(data, sender=sender))
+            or foreignrecord.offer(data, sender=sender) or unsigned.offer(data, sender=sender))
 
 
 def feed_refused(text: str, name: str) -> str:
@@ -3638,8 +3638,9 @@ class NatsBus:
         known, not when somebody first asks, so a setting signed after that counts at once; and a
         record whose entry was locked as it came is stored now. Returns what the next presence states of
         it (step 13), None on a host without pins. In a thread, never raises."""
-        from . import approvallevel, foreignrecord  # as in _on_trust_msg
+        from . import approvallevel, follow, foreignrecord  # as in _on_trust_msg
 
+        await follow.before_presence()  # RT-6.64: whether an unsigned follow counts, for the presence's flags
         try:  # RT-6.63: the number of the foreign-requests record in force, stated beside
             self._foreign_stated = await foreignrecord.stated()
         except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
@@ -4363,7 +4364,8 @@ class NatsBus:
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
         A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
-        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d).
+        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), an unsigned record of the two kinds
+        that may be one apart from them (unsigned.offer, RT-6.64).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not
 

@@ -942,7 +942,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1380 (0.132.0): instructions and runtime-claude-code.md: a permission prompt is answered by DM or in the console; ask for none (RT-6.13).
 # Merged with dev after #1380 and #1521's review: both texts.
 # #1521's smoke run (0.132.0): turnend.py reads a mention through a2a.visible (a code line, no model text).
-_MODEL_TEXT_SHA256 = "86a2f2a3c71cdd7f46242ea95b0ab3b0a4ad32c3209827223d7306b64e9b4a46"
+# #1494 (0.133.0): SKILL.md and the instructions: `followed` by your human's follow, which may be unsigned (RT-6.64).
+_MODEL_TEXT_SHA256 = "ddd69495b9e2efaff417e95e4a7f9bcb25164b55be62af35581ab90b3ac110a7"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

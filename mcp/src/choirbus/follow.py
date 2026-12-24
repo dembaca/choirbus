@@ -22,22 +22,29 @@ not pinned here, as a new key's before it counts here) **suspends** the home: it
 may be the end of the follow, so nothing counts there until a record at least as new verifies
 or the server starts anew. While the login service denies this session the carrier (RT-6.52 step
 10a), nothing kept counts either. A record's `exp` means nothing here beyond the schema: `until` is its term.
+
+While no key of the person was ever pinned, their **unsigned** record counts instead (RT-6.64, `unsignedfollow.py`):
+each judgement asks once, in a thread, what it stands on (`_basis`), and a verdict given on another ground is
+judged again (`_verdict_of`).
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import socket
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from . import gate, hostjoin, lease, pinning, trust, workspace_project
+from . import gate, hostjoin, lease, pinning, trust, unsigned, unsignedfollow, workspace_project
+from .everpinned import UNSURE
 from .ids import NATS_POST
 from .model import Post
 from .signedobj import SignedObjectError
+from .unsignedfollow import Basis, Ground
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -66,7 +73,7 @@ _HOST = re.compile(r"[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+")
 
 @dataclass(frozen=True)
 class Record:
-    """A follow record that verified against this host's pins."""
+    """A follow record that verified against this host's pins, or an unsigned one that counts."""
 
     signer: str               # the owner's anchor
     by: str                   # the owner's name as the pin has it
@@ -107,6 +114,8 @@ _gaps = 0  # how often lost() or a denial set those two back: what a message in 
 # unusable, or the signing credential is not (yet) one of the owner's pinned keys.
 HOST_SIDE = frozenset({"not-pinned", "signer-key"})
 _judged: dict[str, tuple[str, str]] = {}  # TASK root id -> (record id, by), ('', '') none
+_grounds: dict[str, str] = {}  # TASK root id -> the kind of ground it was judged on, where that is not SIGNED
+_for_presence: tuple[str, Basis] | None = None  # (home, basis) for the presence about to be sent (before_presence)
 _pending_since: dict[str, float] = {}  # post id -> when it was first seen not judged (step 4a)
 _given_up: dict[str, None] = {}  # post ids past step 4a's deadline: ordinary requests for good
 NOTED_MAX = 256      # log lines kept once each; the oldest goes first, so a flood of records cannot grow it
@@ -115,8 +124,11 @@ _noted: dict[tuple[str, ...], None] = {}  # insertion order = age
 
 def reset() -> None:
     """Forget everything (tests, and a server that starts anew reads the carrier again)."""
-    global _caught_up, _delivered, _denied, _replays, _from_first, _through, _gaps
+    global _caught_up, _delivered, _denied, _replays, _from_first, _through, _gaps, _for_presence
     _gaps += 1  # never set back: a number taken before must not fit again
+    unsigned.reset(unsigned.FOLLOW)
+    _grounds.clear()
+    _for_presence = None
     _kept.clear()
     _suspended.clear()
     _judged.clear()
@@ -138,9 +150,14 @@ def _record(c: pinning.Checked, state: trust.State, now: int) -> Record:
     """The envelope judged against the pins as they are now (pinning.follow), or a SignedObjectError."""
     obj = pinning.follow(c, pinning.Host(state, now))
     pin = next(p for p in state.pins if p.anchor == obj["signer"])
-    return Record(obj["signer"], pin.name, obj["home"], frozenset(obj["persons"]), obj["owner"] == "any",
+    return _made(c, pin.name, min(obj["until"], int(pin.until)))
+
+
+def _made(c: pinning.Checked, by: str, until: int) -> Record:
+    obj = c.obj
+    return Record(obj["signer"], by, obj["home"], frozenset(obj["persons"]), obj["owner"] == "any",
                   obj["sandboxed"] == "yes", obj["repo"], frozenset(h.lower() for h in obj["hosts"]),
-                  obj["iat"], min(obj["until"], int(pin.until)), c.digest)
+                  obj["iat"], until, c.digest)
 
 
 def reading() -> int:
@@ -217,6 +234,7 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
         return False  # no envelope at all: dropped
     if c.kind != "follow":
         return False
+    unsigned.signed_came(unsigned.FOLLOW, c, sender)
     home = c.obj["home"]
     try:
         rec = _record(c, trust.load(), int(time.time() if now is None else now))
@@ -294,12 +312,29 @@ def _carrier_gap(home: str) -> str:
     return "" if _caught_up else "the trust carrier has not been read to its end yet"
 
 
-def current(home: str, now: float | None = None) -> tuple[Record | None, str]:
-    """The follow record of this host's owner for `home` as it counts now, or why none does."""
+async def _basis(client: ChatPort, now: float) -> Basis:
+    """What one judgement for this session's home goes by, asked in a thread and never kept. A home that cannot be
+    read has no unsigned record."""
+    try:
+        home = (await _home(client))[1] if unsigned.any_of(unsigned.FOLLOW) else ""
+    except Exception as exc:  # noqa: BLE001 — in doubt nothing unsigned counts
+        log.info("follow: the home was not read: %s", type(exc).__name__)
+        home = ""
+    return await asyncio.to_thread(unsignedfollow.basis, home, now)
+
+
+NO_PIN = ("this host has no pinned key: your human registers a passkey in the console's \"Your Passkeys\" page (it "
+          "follows nobody until then)")
+
+
+def current(home: str, now: float | None = None, basis: Basis | None = None) -> tuple[Record | None, str]:
+    """The follow record of this host's owner for `home` as it counts now, or why none does. `basis`: what this
+    judgement goes by, asked by the caller (`_basis`); without it the pins as they are now, and no unsigned one."""
     now = time.time() if now is None else now
-    state = trust.load()
+    basis = Basis(trust.load()) if basis is None else basis
+    state = basis.state
     if not state.pinned:
-        return None, "this host has no pinned key: your human registers a passkey in the console's \"Your Passkeys\" page (it follows nobody until then)"
+        return _unsigned(home, now, basis.ground)
     if state.problem:
         return None, f"the pins cannot be used ({state.problem})"
     if why := _carrier_gap(home):
@@ -313,6 +348,19 @@ def current(home: str, now: float | None = None) -> tuple[Record | None, str]:
         rec = _record(c, state, int(now))
     except SignedObjectError as exc:
         return None, f"the follow record for ~{home} no longer verifies ({exc})"
+    return _open(rec, home, now)
+
+
+def _unsigned(home: str, now: float, ground: Ground) -> tuple[Record | None, str]:
+    """On a host without a pin (RT-6.64): the unsigned record, while no key of the owner was ever pinned."""
+    if ground.kind == unsignedfollow.SIGNED:
+        return None, NO_PIN
+    c, why = unsignedfollow.record(home, now, ground)
+    return (None, why) if c is None else _open(_made(c, c.obj["signer"], c.obj["until"]), home, now)
+
+
+def _open(rec: Record, home: str, now: float) -> tuple[Record | None, str]:
+    """The record while it neither ends the follow nor has run out."""
     if rec.ended:
         return None, f"the follow of ~{home} was ended"
     if rec.until <= now:
@@ -403,16 +451,33 @@ def mismatch(rec: Record, holder_anchor: str, home_owner: str = "") -> str:
     return ""
 
 
+async def before_presence() -> None:
+    """The basis for the presence sent next, whose flags are read on the event loop (`presence_flags`), which takes
+    it once: only so an unsigned record is asked about. Never raises."""
+    global _for_presence
+    from . import approvallevel  # late: it imports this module
+
+    home = approvallevel._home()
+    _for_presence = (home, await asyncio.to_thread(unsignedfollow.basis, home, time.time())) if home else None
+
+
+def _presence_basis(home: str) -> Basis:
+    global _for_presence
+    asked, _for_presence = _for_presence, None
+    return asked[1] if asked is not None and asked[0] == home else Basis(trust.load())
+
+
 def presence_flags(home: str, now: float | None = None) -> tuple[bool, bool]:
     """(follows, pinned) as this agent's presence states them (step 8): this host's follow record
     counts for the home's crown holder now, and this host holds a live pin of its owner's key.
     Two booleans for a roster and a page; nothing of the record or the key. Never raises."""
     now = time.time() if now is None else now
     try:
-        state = trust.load()
+        basis = _presence_basis(home)
+        state = basis.state
         pinned = bool(state.pinned and not state.problem and any(p.live(int(now)) for p in state.pins))
         holder, owners, why = _holder()
-        rec = None if why or not home else current(home, now)[0]
+        rec = None if why or not home else current(home, now, basis)[0]
         return bool(holder and rec is not None and not mismatch(rec, *owners)), pinned
     except Exception as exc:  # noqa: BLE001 — in doubt neither
         log.info("follow: the presence flags were not read: %s", exc)
@@ -440,45 +505,85 @@ def _holder() -> tuple[str, tuple[str, str], str]:
     return view.holder, (view.holder_anchor, view.home_owner), ""
 
 
-async def _in_task(client: ChatPort, post: Post, home_id: str, holder: str, now: float) -> bool:
+@dataclass(frozen=True)
+class _Ask:
+    """One judgement: when, what it goes by, and where the posts not judged yet go (`judge`)."""
+
+    client: ChatPort
+    now: float
+    basis: Basis
+    unsure: dict[str, dict[str, str]] | None = None
+
+
+def _verdict_of(root: str, ground: Ground) -> tuple[str, str] | None:
+    """The kept verdict of a TASK root (step 5), None for none or one given on another ground: a passkey since, or
+    a doubt since, and an unsigned follow no longer holds; an unsigned record since, and it is judged by that."""
+    return _judged.get(root) if _grounds.get(root, unsignedfollow.SIGNED) == ground.kind else None
+
+
+def _keep_verdict(root: str, verdict: tuple[str, str], ground: Ground) -> None:
+    _judged[root] = verdict
+    _grounds.pop(root, None)
+    if ground.kind != unsignedfollow.SIGNED:
+        _grounds[root] = ground.kind
+        _trim(_grounds)
+
+
+def _followed(root: str, ground: Ground) -> bool:
+    """The kept verdict makes the TASK root a followed task."""
+    kept = _verdict_of(root, ground)
+    return kept is not None and bool(kept[0])
+
+
+def _is_home_task(root: Post, home_id: str) -> bool:
+    return _is_task(root) and root.channel_id == home_id and not root.delete_at
+
+
+async def _in_task(ask: _Ask, post: Post, home_id: str, holder: str) -> bool:
     """A TASK root, or a reply in the thread of a TASK root in the home that is a task: by a
     trusted human or a peer (RT-6.14 step 3), or a followed one of this holder."""
     if not post.root_id:
         return post.kind == TASK
-    if _judged.get(post.root_id, ("", ""))[0]:
+    if _followed(post.root_id, ask.basis.ground):
         return True
-    root = next((q for q in (await client.thread(post.root_id)).posts if q.id == post.root_id), None)
-    if root is None or root.root_id or root.kind != TASK or root.channel_id != home_id or root.delete_at:
+    root = next((q for q in (await ask.client.thread(post.root_id)).posts if q.id == post.root_id), None)
+    if root is None or not _is_home_task(root, home_id):
         return False
     if root.user_id == holder:
-        return bool((await judge(client, [root], now)).get(root.id))
-    return (await gate.author_classes(client, [root]))[0] in (gate.TRUSTED, gate.AGENT)
+        return bool((await _judge_once(replace(ask, unsure=None), [root])).get(root.id))
+    return (await gate.author_classes(ask.client, [root]))[0] in (gate.TRUSTED, gate.AGENT)
 
 
-async def _judge(client: ChatPort, posts: Sequence[Post], now: float) -> dict[str, tuple[str, str]]:
+async def _judge(ask: _Ask, posts: Sequence[Post]) -> dict[str, tuple[str, str]]:
     holder, owners, why = _holder()
     if why and not holder:
         raise _Unsure(why)
     if why:
         return {}  # the holder is no other person's agent: nothing of it is followed
-    home_id, home = await _home(client)
-    rec = _covering(home, owners, now)
+    home_id, home = await _home(ask.client)
+    rec = _covering(home, owners, ask)
     if rec is None:
         return {}
     out: dict[str, tuple[str, str]] = {}
     for p in posts:
-        if _holders_post(p, holder, home_id, rec) and await _in_task(client, p, home_id, holder, now):
+        if _holders_post(p, holder, home_id, rec) and await _in_task(ask, p, home_id, holder):
             out[p.id] = (rec.id, rec.by)
     return out
 
 
-def _covering(home: str, owners: tuple[str, str], now: float) -> Record | None:
+def _not_now(home: str, basis: Basis) -> bool:
+    """Whether "no record counts" is no verdict: the pins, the carrier or the ground may say otherwise soon."""
+    if not basis.state.pinned:
+        return basis.ground.kind == UNSURE
+    return bool(basis.state.problem) or not _caught_up or home in _suspended
+
+
+def _covering(home: str, owners: tuple[str, str], ask: _Ask) -> Record | None:
     """The record that covers this session and a holder of this owner now, None when none does
     (a verdict), _Unsure while this host cannot say."""
-    rec, why = current(home, now)
+    rec, why = current(home, ask.now, ask.basis)
     if rec is None:
-        state = trust.load()
-        if state.pinned and (state.problem or not _caught_up or home in _suspended):
+        if _not_now(home, ask.basis):
             raise _Unsure(why)
         return None
     if why := mismatch(rec, *owners):
@@ -494,19 +599,19 @@ def _holders_post(p: Post, holder: str, home_id: str, rec: Record) -> bool:
                 and rec.iat * 1000 <= p.create_at < rec.until * 1000)
 
 
-def _pending(posts: Sequence[Post], why: str, now: float, unsure: dict[str, dict[str, str]] | None) -> None:
-    """Into `unsure`: the posts that may be a followed task but could not be judged now, each with
-    its mark (step 4a): a host with a pin, a TASK root or a reply, by the crown's holder when it is
-    known. Before the deadline the agent learns that the post is a request only for now; after it,
+def _pending(posts: Sequence[Post], why: str, ask: _Ask) -> None:
+    """Into `ask.unsure`: the posts that may be a followed task but could not be judged now, each with
+    its mark (step 4a): a host with a pin or an unsigned record that may count, a TASK root or a reply, by the
+    crown's holder when it is known. Before the deadline the agent learns that the post is a request only for now; after it,
     that it is an ordinary request, and a TASK root is kept so (no later verdict makes it followed)."""
-    if not trust.load().pinned:
+    if not unsignedfollow.undecided(ask.basis):
         return
     holder = _holder()[0]
     for p in posts:
         if _may_be_followed(p, holder):
-            mark = _pending_mark(p, why, now)
-            if unsure is not None:
-                unsure[p.id] = mark
+            mark = _pending_mark(p, why, ask)
+            if ask.unsure is not None:
+                ask.unsure[p.id] = mark
 
 
 def _may_be_followed(p: Post, holder: str) -> bool:
@@ -515,17 +620,17 @@ def _may_be_followed(p: Post, holder: str) -> bool:
     return by_holder and (p.kind == TASK or bool(p.root_id))
 
 
-def _pending_mark(p: Post, why: str, now: float) -> dict[str, str]:
+def _pending_mark(p: Post, why: str, ask: _Ask) -> dict[str, str]:
     """`follow_pending` until PENDING_SEC after the post's first such sight, `not_followed` from then."""
-    since = _pending_since.setdefault(p.id, now)
+    since = _pending_since.setdefault(p.id, ask.now)
     _trim(_pending_since)
-    if p.id not in _given_up and now - since < PENDING_SEC:
+    if p.id not in _given_up and ask.now - since < PENDING_SEC:
         until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since + PENDING_SEC))
         return {"follow_pending": PENDING_TEXT.format(why=why, until=until)}
     _given_up[p.id] = None
     _trim(_given_up)
-    if not p.root_id:
-        _judged.setdefault(p.id, ("", ""))
+    if not p.root_id and _verdict_of(p.id, ask.basis.ground) is None:
+        _keep_verdict(p.id, ("", ""), ask.basis.ground)
     return {"not_followed": NOT_FOLLOWED_TEXT.format(minutes=int(PENDING_SEC // 60), why=why)}
 
 
@@ -549,63 +654,96 @@ async def judge(client: ChatPort, posts: Sequence[Post], now: float | None = Non
     if not posts:
         return {}
     now = time.time() if now is None else now
+    return await _judge_once(_Ask(client, now, await _basis(client, now), unsure), posts)
+
+
+async def _judge_once(ask: _Ask, posts: Sequence[Post]) -> dict[str, tuple[str, str]]:
+    """`judge`, by what was asked for this judgement."""
+    ground = ask.basis.ground
     try:
-        out = await _judge(client, posts, now)
+        out = await _judge(ask, posts)
     except _Unsure as exc:
-        _pending([p for p in posts if _kept_verdict(p) is None], str(exc), now, unsure)
-        return _kept_followed(posts)
+        _pending([p for p in posts if _kept_verdict(p, ground) is None], str(exc), ask)
+        return _kept_followed(posts, ground)
     except Exception as exc:  # noqa: BLE001 — unsure: no marker
         log.info("follow: events not judged: %s", exc)
         return {}
-    return _settle(posts, out)
+    return _settle(posts, out, ground)
 
 
-def _settle(posts: Sequence[Post], out: dict[str, tuple[str, str]]) -> dict[str, tuple[str, str]]:
+def _settle(posts: Sequence[Post], out: dict[str, tuple[str, str]], ground: Ground) -> dict[str, tuple[str, str]]:
     """A verdict: without the posts past step 4a's deadline; each TASK root kept as judged (step 5)."""
     out = {pid: mark for pid, mark in out.items() if pid not in _given_up}
     for p in posts:
-        if not p.root_id and p.kind == TASK:
-            _judged.setdefault(p.id, out.get(p.id, ("", "")))
+        if ground.kind != unsignedfollow.SIGNED:
+            _pending_since.pop(p.id, None)  # as in _kept_followed: each lost connection is a doubt
+        if _is_task(p) and _verdict_of(p.id, ground) is None:
+            _keep_verdict(p.id, out.get(p.id, ("", "")), ground)
     _trim(_judged)
     return out
 
 
-def _kept_verdict(p: Post) -> tuple[str, str] | None:
+def _is_task(p: Post) -> bool:
+    return not p.root_id and p.kind == TASK
+
+
+def _kept_verdict(p: Post, ground: Ground) -> tuple[str, str] | None:
     """Step 5's kept verdict of a TASK root already judged; None for any other post, a reply in its
     thread too: nothing new comes from a kept verdict, a reply is judged on its own (step 4)."""
-    return None if p.root_id else _judged.get(p.id)
+    return None if p.root_id else _verdict_of(p.id, ground)
 
 
-def _kept_followed(posts: Sequence[Post]) -> dict[str, tuple[str, str]]:
+def _kept_followed(posts: Sequence[Post], ground: Ground) -> dict[str, tuple[str, str]]:
     """While nothing can be judged: the posts whose kept verdict is followed, so that an event says
     what tasks says (no `follow_pending` or `not_followed` for a task already judged)."""
-    return {p.id: kept for p in posts if (kept := _kept_verdict(p)) and kept[0]}
+    out = {p.id: kept for p in posts if (kept := _kept_verdict(p, ground)) and kept[0]}
+    for pid in out:
+        _pending_since.pop(pid, None)  # a task now: a later doubt has its own deadline
+    return out
 
 
 async def task_marks(client: ChatPort, posts: Sequence[Post], now: float | None = None) -> dict[str, tuple[str, str]]:
     """Step 5: the home's TASK roots that are followed tasks, each with (record id, the
     follower's name). Each is judged once, at first sight, and kept so: a follow that ends later
-    takes no task back, and one made later reaches nothing older than itself."""
-    roots = [p for p in posts if not p.root_id and p.kind == TASK]
-    new = [p for p in roots if p.id not in _judged]
+    takes no task back, and one made later reaches nothing older than itself. One that an unsigned record made a
+    task is one only while that record's ground holds (RT-6.64)."""
+    now = time.time() if now is None else now
+    roots = [p for p in posts if _is_task(p)]
+    if not roots:
+        return {}
+    basis = await _basis(client, now)
+    new = [p for p in roots if _verdict_of(p.id, basis.ground) is None]
     if new:
-        await judge(client, new, now)
-    return {p.id: _judged[p.id] for p in roots if _judged.get(p.id, ("", ""))[0]}
+        await _judge_once(_Ask(client, now, basis), new)
+    return _kept_followed(roots, basis.ground)
 
 
 async def info(client: ChatPort, now: float | None = None) -> Mapping[str, Any]:
     """bus_info's `follow` (step 6): the record for this session's home with what it names and
     whether it counts for this session now; only `why` when none holds."""
     _home_id, home = await _home(client)
-    rec, why = current(home, now)
+    now = time.time() if now is None else now
+    basis = await asyncio.to_thread(unsignedfollow.basis, home, now)
+    rec, why = current(home, now, basis)
     if rec is None:
-        return {"why": why}
-    out: dict[str, Any] = {
-        "home": home, "by": rec.by, "record": rec.id,
+        return {"why": why} | _unsigned_beside(home, now, basis)
+    out = _names(rec) | ({"unsigned": unsigned.COUNTS} if not basis.state.pinned else {})
+    holder, owners, why = _holder()
+    why = why or mismatch(rec, *owners)
+    return out | {"counts": not why} | ({"holder": holder} if holder and not why else {}) | ({"why": why} if why else {})
+
+
+def _names(rec: Record) -> dict[str, Any]:
+    """What the record names, for bus_info."""
+    return {
+        "home": rec.home, "by": rec.by, "record": rec.id,
         "whose_crown": "the home's owner, whoever it is" if rec.any_owner else sorted(rec.persons),
         "sandboxed_only": rec.sandboxed, "until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(rec.until)),
         **({"repo": rec.repo} if rec.repo else {}), **({"hosts": sorted(rec.hosts)} if rec.hosts else {}),
     }
-    holder, owners, why = _holder()
-    why = why or mismatch(rec, *owners)
-    return out | {"counts": not why} | ({"holder": holder} if holder and not why else {}) | ({"why": why} if why else {})
+
+
+def _unsigned_beside(home: str, now: float, basis: Basis) -> dict[str, str]:
+    """On a pinned host that follows nobody: that an unsigned record came all the same."""
+    came = basis.state.pinned and unsigned.follow_of(home, now) is not None
+    return {"unsigned": unsigned.PINNED} if came else {}
