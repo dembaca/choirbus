@@ -1,5 +1,6 @@
 import type { AgentCard, ConsoleApi, HomesAnswer, Operator } from "../api/types"
 import { APPROVAL_LEVELS, type ApprovalLevel } from "../trust/signedobj"
+import { RenewIcon, SignIcon } from "./icons"
 import { SignPair } from "./ApprovalsHome"
 import { approvalHomes } from "./approvalsSign"
 import { LEVEL_NAMES } from "./approvalsState"
@@ -55,7 +56,9 @@ function Head({ a, inRow }: { a: Approvals; inRow: boolean }) {
       {a.anchor !== "" && (
         <div className="approvals-buttons">
           {loose && !a.pending && a.held && <Term until={a.held.until} now={a.now} />}
-          {a.renewable && <button type="button" disabled={a.busy} onClick={a.renew}>Renew</button>}
+          {a.renewable && (
+            <button type="button" className="homes-icon approvals-renew" title="Renew" aria-label="Renew" disabled={a.busy} onClick={a.renew}><RenewIcon /></button>
+          )}
           {a.pending && !inRow && <SignPair a={a} />}
         </div>
       )}
@@ -82,7 +85,8 @@ function Setting({ a }: { a: Approvals }) {
             const signed = c.signed.includes(a.draft.def)
             return (
               <li key={c.name} aria-label={`${c.name}: ${signed ? "signature needed" : "no signature"}`} data-signed={signed}>
-                <span aria-hidden="true">{signed ? "✔" : "–"}</span> {c.name}: <span className="homes-note">e.g. {c.example}</span>
+                <span className="approvals-mark" aria-hidden="true"><SignIcon signed={signed} /></span>
+                <span><span className="approvals-class">{c.name}:</span> <span className="approvals-example">e.g. {c.example}</span></span>
               </li>
             )
           })}

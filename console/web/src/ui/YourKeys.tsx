@@ -4,7 +4,8 @@ import { firstKeyEnvelope, keyAddedEnvelope } from "../trust/build"
 import { b64u } from "../trust/signedobj"
 import { createKey, type PinKey } from "../trust/passkey"
 import { pinLine } from "../trust/pinline"
-import { Field, failureText, loadKey, nowSec, Step } from "./TrustParts"
+import { CrossIcon, KeyIcon } from "./icons"
+import { Field, failureText, loadKey, nowSec } from "./TrustParts"
 
 /** What the person is told of a refusal of the keys routes: the login service's word, with the one
  * rule that has a way out of its own. */
@@ -28,17 +29,16 @@ const day = (t: number): string => (t > 0 ? new Date(t * 1000).toISOString().sli
 /** In place of the add button while the login is older than 10 minutes: adding or removing a key needs a fresh one. */
 export const FRESH_TEXT = "Adding or removing a key needs a recent sign-in (within the last 10 minutes)."
 
-/** The keys, one row each with its Remove, and the way to add one below them: one box. */
-function KeyRows({ keys, onRemove, stale }: { keys: PersonKey[]; onRemove: (k: PersonKey) => void; stale: boolean }) {
-  if (keys.length === 0) return null
-  return (
-    <ul className="keys-list" aria-label="Your Passkeys">
-      {keys.map((k) => (
-        <li key={k.credential_id} className="keys-list__row">
-          <span title={`${k.alg}, ${short(k.credential_id)}${k.added > 0 ? `, added ${day(k.added)}` : ""}`}>{k.label}</span>
-          <button type="button" disabled={stale} onClick={() => { onRemove(k) }}>Remove</button></li>))}
-    </ul>
-  )
+/** The keys as badges, each with its Remove. */
+function KeyBadges({ keys, onRemove, stale }: { keys: PersonKey[]; onRemove: (k: PersonKey) => void; stale: boolean }) {
+  return keys.map((k) => (
+    <li key={k.credential_id} className="homes-person">
+      <KeyIcon />
+      <span title={`${k.alg}, ${short(k.credential_id)}${k.added > 0 ? `, added ${day(k.added)}` : ""}`}>{k.label}</span>
+      <button type="button" className="homes-person__x" title="Remove" aria-label={`Remove ${k.label}`} disabled={stale}
+        onClick={() => { onRemove(k) }}><CrossIcon /></button>
+    </li>
+  ))
 }
 
 /** The fresh-login hint, where the add button would be. */
@@ -46,19 +46,26 @@ function FreshLogin({ freshLogin }: { freshLogin: string | undefined }) {
   return <p className="homes-note" role="note">{FRESH_TEXT} {freshLogin !== undefined && <a href={freshLogin}>Sign in again</a>}</p>
 }
 
+/** "Add passkey"; the device name (and who signs the further key in) is asked only after it was clicked. */
 function AddKey({ keys, signer, setSigner, label, setLabel, loaded, onAdd }: {
   keys: PersonKey[]; signer: string; setSigner: (v: string) => void; label: string; setLabel: (v: string) => void
   loaded: boolean; onAdd: () => void
 }) {
+  const [asking, setAsking] = useState(false)
+  const full = keys.length >= 8
+  if (!asking) {
+    return <button type="button" disabled={full} onClick={() => { setAsking(true) }}>Add passkey</button>
+  }
   return (
-    <div className="homes-create">
-      <input type="text" maxLength={64} aria-label="Device name" placeholder="device name" value={label} onChange={(e) => { setLabel(e.target.value) }} />
+    <form className="keys-add" onSubmit={(e) => { e.preventDefault(); setAsking(false); onAdd() }}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setAsking(false) } }}>
+      <input type="text" autoFocus maxLength={64} aria-label="Device name" placeholder="device name" value={label} onChange={(e) => { setLabel(e.target.value) }} />
       {keys.length > 1 && (
         <Field label="Signed in by"><select value={signer} onChange={(e) => { setSigner(e.target.value) }}>
           {keys.map((k) => <option key={k.credential_id} value={k.credential_id}>{k.label}</option>)}</select></Field>)}
-      <button type="button" className="homes-primary" disabled={label.trim() === "" || !loaded || keys.length >= 8} onClick={onAdd}>
-        Add passkey</button>
-    </div>
+      <button type="submit" className="homes-primary" disabled={label.trim() === "" || !loaded || full}>Add passkey</button>
+      <button type="button" className="homes-icon" title="Cancel" aria-label="Cancel" onClick={() => { setAsking(false) }}><CrossIcon /></button>
+    </form>
   )
 }
 
@@ -101,8 +108,10 @@ function useReported(view: KeysView | null, onView: ((view: KeysView) => void) |
   useEffect(() => { if (view !== null) onView?.(view) }, [view, onView])
 }
 
-export function YourKeys({ api, anchor, freshLogin, loginStale = false, onView }: {
+export function YourKeys({ api, anchor, freshLogin, loginStale = false, onView, tip }: {
   api: ConsoleApi; anchor: string; freshLogin?: string; loginStale?: boolean; onView?: (view: KeysView) => void
+  /** The tooltip of "Your Passkeys". */
+  tip?: string
 }) {
   const [view, setView] = useState<KeysView | null>(null)
   useReported(view, onView)
@@ -132,17 +141,18 @@ export function YourKeys({ api, anchor, freshLogin, loginStale = false, onView }
     run(() => api.keysRemove(k.credential_id), "Key removed.")()
   }
   return (
-    <Step title="Your Passkeys">
-      <div className="keys-box">
-        <KeyRows keys={keys} onRemove={remove} stale={stale} />
-        {stale
-          ? <FreshLogin freshLogin={freshLogin} />
-          : <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} />}
-      </div>
+    <section className="keys" aria-label="Your Passkeys">
+      <span className="home-row__label keys__label" title={tip}>Your Passkeys</span>
+      <ul className="homes-people" aria-label="Your Passkeys">
+        <KeyBadges keys={keys} onRemove={remove} stale={stale} />
+      </ul>
+      {stale
+        ? <FreshLogin freshLogin={freshLogin} />
+        : <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} />}
       {movable && stored !== null && !stale && (
         <button type="button" onClick={move}>Add "{stored.label}" from this browser</button>)}
       {keys.length > 0 && <PinLine anchor={anchor} view={view} />}
       {state && <p className="homes-note" role="status">{state}</p>}
-    </Step>
+    </section>
   )
 }

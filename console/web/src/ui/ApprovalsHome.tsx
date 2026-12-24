@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { APPROVAL_LEVELS } from "../trust/signedobj"
-import { LEVEL_NAMES, levelIn, statedText } from "./approvalsState"
+import { LEVEL_NAMES, levelIn, levelShown, statedText } from "./approvalsState"
 import type { Approvals } from "./useApprovals"
 
 const COLUMN = "Signed approvals"
@@ -15,16 +15,27 @@ export function SignPair({ a }: { a: Approvals }) {
   )
 }
 
-/** A home row's "Signed approvals": what the person's agents there state, and old → new where the unsigned
- * pick would change the home's level (RT-6.52 step 1c). */
+const UNKNOWN_TIP = "Unknown here: no agent of yours there states a level"
+
+/** Grey for the default, bold for the home's own level, neither where this browser does not know which. */
+const LOOK = (own: boolean | null | undefined): string =>
+  own === true ? " home-row__value--own" : own === false ? " home-row__value--default" : ""
+
+/** A home row's "Signed approvals": the level in force, grey where it is the default and bold where the home has
+ * its own, "—" where the console does not know it; old → new where the unsigned pick would change it (RT-6.52
+ * step 1c). */
 export function ApprovalsCell({ a, home }: { a: Approvals; home: string }) {
   const to = levelIn(a.draft, home)
   const moves = a.pending && to !== levelIn(a.base, home)
-  const stated = statedText(a.mine, home, a.now)
+  const shown = levelShown(statedText(a.mine, home, a.now), home, a.held, a.base)
+  const text = shown?.text ?? "—"
   return (
     <div className="home-row__cell">
       <span className="home-row__label">{COLUMN}</span>
-      <span className="home-row__value">{moves ? <strong>{stated} → {LEVEL_NAMES[to]}</strong> : stated}</span>
+      {moves
+        ? <span className="home-row__value"><strong>{text} → {LEVEL_NAMES[to]}</strong></span>
+        : <span className={`home-row__value${LOOK(shown?.own)}`}
+            title={shown ? undefined : UNKNOWN_TIP}>{text}</span>}
     </div>
   )
 }
@@ -47,22 +58,10 @@ export function ApprovalsSelect({ a, home, pair }: { a: Approvals; home: string;
   )
 }
 
-/** The same for a row of another person's home, which has no other settings: the cell for the row, its "Edit"
- * for the row's actions and, while open, the section under the row. */
+/** The same for a row of another person's home, which has no other settings of its own: the cell for the row
+ * and the select its "Edit" shows; `edit` tells the signed approvals which row is open. */
 export function memberApprovals(a: Approvals, home: string, pair: boolean): MemberParts {
-  const open = a.editing === home && a.anchor !== ""
-  return {
-    cell: <ApprovalsCell a={a} home={home} />,
-    edit: a.anchor !== "" && <button type="button" aria-expanded={open} aria-label={`Edit ${home}`} onClick={() => { a.edit(open ? null : home) }}>Edit</button>,
-    section: open && (
-      <div className="home-row__edit">
-        <section aria-label={`Coordination Settings of ${home}`}>
-          <h3 className="homes-add__title">Coordination Settings</h3>
-          <ApprovalsSelect a={a} home={home} pair={pair} />
-        </section>
-      </div>
-    ),
-  }
+  return { cell: <ApprovalsCell a={a} home={home} />, select: <ApprovalsSelect a={a} home={home} pair={pair} />, edit: a.edit }
 }
 
-export interface MemberParts { cell: ReactNode; edit: ReactNode; section: ReactNode }
+export interface MemberParts { cell: ReactNode; select: ReactNode; edit: (home: string | null) => void }
