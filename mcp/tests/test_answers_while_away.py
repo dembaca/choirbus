@@ -7,6 +7,7 @@ the old ask is closed and asked anew. Three cases run against a real nats-server
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import time
 from pathlib import Path
@@ -31,8 +32,13 @@ def ANY(who: str, emoji: str) -> bool:
     return True
 
 
-def _r(seq: int, emoji: str = YES, kind: str = REACTION, anchor: str = "dembaca", target: int = ASK) -> Item:
-    return Item(seq, anchor, kind, target, emoji)
+def _r(seq: int, emoji: str = YES, kind: str = REACTION, anchor: str = "dembaca") -> Item:
+    return Item(seq, anchor, kind, ASK, emoji)
+
+
+def _on(seq: int, target: int) -> Item:
+    """A yes on another ask than ASK."""
+    return dataclasses.replace(_r(seq), target=target)
 
 
 def _seqs(items: list[Item]) -> list[int]:
@@ -102,7 +108,7 @@ def test_a_start_of_zero_is_never_whole(tmp_path: Path) -> None:
     b = Backlog(tmp_path / "m.json", {"home": [1]}, now=1000.0)
     b.logged_in(1000.0)
     b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
-    b.add("home", _r(2, target=1), pending=0)
+    b.add("home", _on(2, 1), pending=0)
     assert b.due(1001.0, ready=True) == []
     [(_ch, keep, _dropped)] = b.due(1000.0 + backlog.SETTLE_SEC, ready=True)
     assert keep == []
@@ -116,7 +122,7 @@ def test_nothing_is_evaluated_before_the_attestation_and_presences_are_read(tmp_
 
 def test_a_start_by_time_delivers_more_and_what_lies_before_the_start_is_no_part(tmp_path: Path) -> None:
     b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=1000.0)
-    b.add("home", _r(ASK - 5, target=ASK - 5), pending=1)
+    b.add("home", _on(ASK - 5, ASK - 5), pending=1)
     b.add("home", _r(ASK + 1), pending=0)
     b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
     [(_ch, keep, dropped)] = b.due(1001.0, ready=True)
@@ -225,15 +231,16 @@ def _held_request() -> foreignhold.Held:
                             by="an earlier process")
 
 
-@pytest.mark.parametrize(("who", "emoji", "answered"), [
+@pytest.mark.parametrize("case", [
     ("dembaca", "two", True),     # the owner's keycap: no new ask
     ("bob", "two", False),        # another person's: the owner is asked anew
     ("dembaca", YES, False),      # no answer of the server's ask
     ("dembaca", "four", False),   # a keycap the ask does not offer
 ])
 async def test_a_held_requests_old_ask_is_asked_anew_only_when_the_backlog_holds_no_answer(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, who: str, emoji: str, answered: bool) -> None:
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: tuple[str, str, bool]) -> None:
     """Only the owner's valid answer counts (RT-6.63 step 7): `take_answered` hears who and what."""
+    who, emoji, answered = case
     cleared: list[str] = []
     asked: list[str] = []
     b = Backlog(tmp_path / "m.json", {}, now=1000.0)
@@ -397,10 +404,15 @@ async def test_a_backlog_that_comes_before_the_channel_record_is_held_not_droppe
 
 # --- the review of #1553 ------------------------------------------------------------------------------
 
-def _delivery(seq: int, kind: str, emoji: str = YES, anchor: str = "dembaca", pending: int = 0) -> natsbus._Delivery:
+def _delivery(seq: int, kind: str, emoji: str = YES, anchor: str = "dembaca") -> natsbus._Delivery:
     body = {"v": 1, "name": anchor, "kind": kind, "mm": "a" * 26, "emoji": emoji, "ref": ASK}
-    ack = natsbus.Ack(seq, seq, time.time(), pending)
+    ack = natsbus.Ack(seq, seq, time.time(), 0)
     return natsbus._Delivery("home", "hu.home", anchor, ack, json.dumps(body).encode(), False)
+
+
+def _pending(d: natsbus._Delivery, pending: int) -> natsbus._Delivery:
+    """The delivery with `pending` more behind it on its consumer."""
+    return d._replace(ack=dataclasses.replace(d.ack, pending=pending))
 
 
 def test_what_the_server_took_after_the_login_is_live_whole_or_not(tmp_path: Path) -> None:
@@ -434,7 +446,7 @@ async def test_the_backlog_goes_on_in_stream_order_and_nothing_overtakes_it(tmp_
     bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=time.time())
     bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
     bus._presence_read = True
-    for d in (_delivery(45, "reaction", anchor="bob", pending=2), _delivery(50, "reaction", pending=1),
+    for d in (_pending(_delivery(45, "reaction", anchor="bob"), 2), _pending(_delivery(50, "reaction"), 1),
               _delivery(51, "unreaction")):
         assert bus._backlog_holds(d)
     b.cuts_id = "a" * 32
@@ -484,7 +496,7 @@ async def test_a_stream_made_anew_resets_the_people_mark(tmp_path: Path) -> None
     assert backlog.load_marks(path).seq == {"home": 12}
     # the next process after a crash: an ask at 11 of the new stream, a yes at 13 counts
     nxt = Backlog(path, {"home": [11]}, now=time.time() + 1)
-    nxt.add("home", _r(13, target=11), pending=0)
+    nxt.add("home", _on(13, 11), pending=0)
     nxt.cuts_id, nxt.cut = "a" * 32, ("a" * 32, frozenset())
     [(_ch, keep, _d)] = nxt.due(time.time(), ready=True)
     assert _seqs(keep) == [13]

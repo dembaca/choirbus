@@ -184,8 +184,8 @@ PROVEN = {
         # held until it is whole; an older reader ignores both, no reader of a bridge record changed: again;
         # the review of #1553 (the backlog in stream order, live after the login, the mark reset): the same, again;
         # its second round (`more` asked once, live events on an ask by the latest state, 5 s skew): again;
-        # its third round (the 5 s only past the handled position): again
-        "aedbf24f4045e120cd33c0096ee116c15db6dad5abdfbf73a171d1432e94a40b",
+        # its third round (the 5 s only past the handled position): again; CodeScene's six findings (no behaviour): again
+        "f0b72a0be39b4c09ba0fe4a2b43aa2c7e792e69c8bc8160c1bbef2baf11d00d5",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
