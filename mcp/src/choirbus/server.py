@@ -30,7 +30,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, gate,
+    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, crownmove, ctxhandover, debug, departed, documents, files, foreignrequests, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, rebind,
@@ -1819,7 +1819,8 @@ async def _home_records(client: BusClient, uid: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
     reads = (("ask_mode", lambda: askroute.info(client, uid)), ("mandate", lambda: mandate.info(client)),
              ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)),
-             ("signed_approvals", approvallevel.info))  # RT-6.52 step 12: None on a host without pins
+             ("signed_approvals", approvallevel.info),  # RT-6.52 step 12: None on a host without pins
+             ("foreign_requests", foreignrequests.info))  # RT-6.52 step 1d: shown, not acted on yet
     for key, read in reads:
         try:
             if (got := await read()) is not None:

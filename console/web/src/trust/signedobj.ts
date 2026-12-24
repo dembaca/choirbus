@@ -19,7 +19,7 @@ export const MAX_OBJECT_BYTES = 8 * 1024
 export const ALGS = ["ES256", "EdDSA", "RS256"] as const
 export type Alg = (typeof ALGS)[number]
 export const CLASSES = ["approach", "effect", "host"] as const
-export const KINDS = ["owner-key", "key-added", "key-removed", "follow", "chat-approvals"] as const
+export const KINDS = ["owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests"] as const
 export type Kind = (typeof KINDS)[number]
 
 // Longest lives, in seconds (ADR-024 points 3, 5 and 6).
@@ -355,6 +355,19 @@ export const APPROVAL_HOMES_MAX = 16 // homes with a level of their own in one r
 const LEVEL: Check = (v) => {
   if (typeof v !== "string" || !/^[a-z]{1,16}$/.test(v)) throw bad("a level is needed: one word of 1 to 16 lower case letters")
 }
+// Whose requests a person's agents answer without an ask (ADR-045 points 1 and 2; #1495): nobody's, the persons
+// the person approved, the home's members. Without a record the host keeps today's rule. Read by shape (LEVEL).
+export const FOREIGN_LEVELS = ["nobody", "approved", "members"] as const
+export type ForeignLevel = (typeof FOREIGN_LEVELS)[number]
+export const FOREIGN_HOMES_MAX = APPROVAL_HOMES_MAX
+export const FOREIGN_PEOPLE_MAX = 32 // approved persons in all homes of one record together
+export const FOREIGN_OBJECT_MAX = 5 * 1024 // its canonical bytes: with base64url and a passkey's proof under 8 KiB
+// An approved person's anchor as the bus names it (natsbus.OWNER_RE).
+const PERSON: Check = (v) => {
+  if (typeof v !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(v)) {
+    throw bad("an anchor is needed: lower case letters, digits and ._-, at most 64")
+  }
+}
 // A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI, the
 // algorithm and the device label.
 const KEY = isObj({ cred: isBytes(undefined, 1024), pub: isBytes(undefined, 1024),
@@ -377,12 +390,18 @@ export const SCHEMAS: Record<Kind, Schema> = {
   // `default`: the level of every home `homes` does not name. A newer record replaces the whole one before.
   "chat-approvals": { signer: ANCHOR, signer_key: SIGNER_KEY, default: LEVEL,
     homes: isList(isObj({ home: HOME, level: LEVEL }), 0, APPROVAL_HOMES_MAX), until: isInt(), ...TIMES },
+  // ADR-045 point 2 (#1495): whose foreign requests the person's agents answer without an ask. `default`: the
+  // level of every home `homes` does not name; each home's `people`: the anchors approved there. A newer record
+  // replaces the whole one before.
+  "foreign-requests": { signer: ANCHOR, signer_key: SIGNER_KEY, default: LEVEL,
+    homes: isList(isObj({ home: HOME, level: LEVEL, people: isList(PERSON, 0, FOREIGN_PEOPLE_MAX) }), 0,
+      FOREIGN_HOMES_MAX), until: isInt(), ...TIMES },
 }
 
 /** The longest life of each kind's `exp` after its `iat` (points 3 and 5). */
 export const LIFE: Record<Kind, number> = {
   "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
-  follow: KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE,
+  follow: KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE, "foreign-requests": KEY_ADDED_LIFE,
 }
 
 export type SignedObject = { v: 1; kind: Kind; iat: number; exp: number; nonce: string } & Record<string, Json>
@@ -404,11 +423,19 @@ const KIND_RULES: Partial<Record<Kind, (o: Record<string, unknown>) => void>> = 
       throw bad("the home's owner, whoever it is, is followed by sandboxed agents only, and names no person")
     }
   },
-  "chat-approvals": (o) => {
-    checkTerm(o)
-    const homes = (o.homes as { home: string }[]).map((e) => e.home)
-    if (new Set(homes).size !== homes.length) throw bad("a home twice")
+  "chat-approvals": (o) => checkHomes(o),
+  "foreign-requests": (o) => {
+    checkHomes(o)
+    const people = (o.homes as { people: unknown[] }[]).reduce((n, e) => n + e.people.length, 0)
+    if (people > FOREIGN_PEOPLE_MAX) throw bad(`more than ${FOREIGN_PEOPLE_MAX} approved persons`)
+    if (bytesOf(write(o as Json)).length > FOREIGN_OBJECT_MAX) throw bad(`a record over ${FOREIGN_OBJECT_MAX} bytes`)
   },
+}
+
+function checkHomes(o: Record<string, unknown>): void {
+  checkTerm(o)
+  const homes = (o.homes as { home: string }[]).map((e) => e.home)
+  if (new Set(homes).size !== homes.length) throw bad("a home twice")
 }
 
 /** The kind of an object that has the shape of one of `KINDS`: `v` 1, a known `kind` and
@@ -439,6 +466,27 @@ export type ChatApprovals = { default: string; homes: { home: string; level: str
 export function chatApprovalLevel(record: ChatApprovals, home: string): ApprovalLevel {
   const level = record.homes.find((e) => e.home === home)?.level ?? record.default
   return APPROVAL_LEVELS.find((known) => known === level) ?? "all"
+}
+
+/** A person's anchor in the one spelling a `foreign-requests` record stores and every comparison uses: dots, as an
+ * agent's attestation (`owner_anchor`) and the login service's `member_anchors` give it. A NATS subject's token
+ * writes `~` for each `.`; this turns it back, wherever an anchor comes from. "" for anything that is no anchor then. The host's twin is
+ * `foreignrequests.anchor`. */
+export function normalAnchor(given: unknown): string {
+  if (typeof given !== "string") return ""
+  const got = given.replaceAll("~", ".")
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/.test(got) ? got : ""
+}
+
+/** What `foreignRequestLevel` reads of a parsed `foreign-requests` record. */
+export type ForeignRequests = { default: string; homes: { home: string; level: string; people: string[] }[] }
+
+/** [level, people] a parsed `foreign-requests` record gives `home`: the home's own entry, else `default` with
+ * nobody approved. The level as written; one that is none of FOREIGN_LEVELS the host reads as today's rule.
+ * It judges neither the time, nor who signed, nor whether a newer record exists. */
+export function foreignRequestLevel(record: ForeignRequests, home: string): [string, string[]] {
+  const entry = record.homes.find((e) => e.home === home)
+  return entry === undefined ? [record.default, []] : [entry.level, [...entry.people]]
 }
 
 /** The canonical bytes of an object of a known kind, checked as `parse` checks. */

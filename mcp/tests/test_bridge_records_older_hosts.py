@@ -154,8 +154,10 @@ PROVEN = {
         # `_shed_presence`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1379 (0.132.0, RT-6.52 step 12): approvallevel remembers a setting that came while the pins could not be
         # read (`_missed`), which this walk reaches; no reader of a bridge record changed: the tags pass again
-        # #1380: a request goes out as UTF-8 (_encoded), which the walk reaches from here; the reader is as it was.
-        "43675df8a7b041f0afa63e2a4441f0590e86f6c0d1e156645313dc061d07ab69",
+        # #1495 (0.132.0): signedobj gained the `foreign-requests` kind and the trust handler hands such a
+        # record to foreignrequests.py, which this walk reaches through natsbus; no reader of a bridge record
+        # changed: the tags pass again
+        "ac95dd7dc1233c58520e83e8c8dc2fe0bd84de2e23e6b6d276656440b905e170",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

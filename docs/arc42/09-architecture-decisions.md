@@ -5260,6 +5260,8 @@ the host tells them apart.
    but routine"), `host` ("Host only"), `none` ("Off").
 2. **One small record per person,** kind `chat-approvals`: `default`, one value; `homes`, up to 16 homes with a value of their
    own; `until`; `iat`, its running number. No record, one that ran out or cannot be read, a value the host does not know: `all`.
+   The person's setting whose foreign requests their agents answer (`foreign-requests`, #1495) takes this shape with the
+   approved persons per home; its format is RT-6.52 step 1d.
    Form, carrier and fresh passkey gesture are the follow record's (RT-6.54), but only a key that counts for **approvals** signs
    it: one the login service merely lists counts for following (RT-6.55 step 7). *Not a standing rule with one more proof level:*
    rules add up and approve with nobody asked, so a host that misread the level would approve alone.
