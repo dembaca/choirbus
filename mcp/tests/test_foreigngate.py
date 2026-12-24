@@ -325,7 +325,11 @@ def test_only_the_attested_owner_answers_never_another_trusted_human(gatehost: S
         assert _answer(client, held, emoji, user=OTHER_TRUSTED) == []
     assert not foreignhold.held_for(AGENT)[original.id].answer and not foreignhold.refused_iat("stranger", HOME)
     assert _answer(client, held, "two", user="mm-carol") == []               # a Mattermost account by its name
-    assert [e.post.id for e in _answer(client, held, "two", user="mm-dembaca")] == [original.id]
+    # an id that is no person's, named like the owner (an agent's NATS id, a relayed bot's stated name): nothing;
+    # a person's answer comes as `hu:<anchor>`, the bridge's subject for them, a Mattermost reaction too
+    assert _answer(client, held, "two", user="mm-dembaca") == []
+    assert _answer(client, held, "two", user="dembaca") == []
+    assert [e.post.id for e in _answer(client, held, "two", user=OWNER_ID)] == [original.id]
 
 
 def test_an_answer_after_a_restart_is_taken_from_the_store() -> None:

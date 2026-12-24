@@ -217,7 +217,7 @@ def test_two_answers_at_once_release_once() -> None:
     asks.add(AGENT, held.ask, "dembaca", kind="question")
 
     async def both() -> None:
-        await asyncio.gather(g.for_model(held.ask, "mm-dembaca", "two"), g.for_model(held.ask, "mm-dembaca", "one"))
+        await asyncio.gather(g.for_model(held.ask, OWNER_ID, "two"), g.for_model(held.ask, OWNER_ID, "one"))
 
     asyncio.run(both())
     assert len(g.inbox.queued) == 1
