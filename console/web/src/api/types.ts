@@ -201,8 +201,9 @@ export interface MyAgent {
   /** The level of signed approvals that same presence states for its home (RT-6.52 step 13, 0.132.0).
    * Absent while the presence is not known, on a host without pins and from an older host or login service. */
   approvals?: AgentApprovals
-  /** The number (`iat`) of the `foreign-requests` record in force at the agent's host, by its presence
-   * (ADR-045). Not yet passed on by the login service and the console server: absent until it is. */
+  /** The number (`iat`) of the person's foreign-requests record in force at the agent's host, by that same
+   * presence (RT-6.52 step 13, 0.132.0; #1495). Absent for none, while the presence is not known and from an older
+   * host or login service. The agent's own word: a page that knows a lower number only becomes stricter. */
   foreign_requests?: { iat: number }
 }
 

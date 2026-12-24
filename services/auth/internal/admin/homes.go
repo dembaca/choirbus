@@ -443,6 +443,9 @@ type myAgentRow struct {
 	// The level of signed approvals in the agent's home by the same presence (RT-6.52 step 13, since
 	// 0.132.0); left out too for a host without pins, an older one and a malformed statement.
 	Approvals *directory.AgentApprovals `json:"approvals,omitempty"`
+	// The number of the person's foreign-requests record in force at the agent's host, by the same
+	// presence (RT-6.52 step 13, since 0.132.0; #1495); left out too for none and a malformed statement.
+	ForeignRequests *directory.AgentForeignRequests `json:"foreign_requests,omitempty"`
 }
 
 // flagsWait bounds the presence reads of one `GET /v1/my-agents`: the list never waits longer
@@ -468,6 +471,7 @@ func (h *handler) withFlags(ctx context.Context, anchor string, rows []myAgentRo
 		}
 		if ok {
 			rows[i].Follows, rows[i].Pinned, rows[i].Approvals = &said.Follows, &said.Pinned, said.Approvals
+			rows[i].ForeignRequests = said.ForeignRequests
 		}
 	}
 }
