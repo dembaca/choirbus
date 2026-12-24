@@ -187,7 +187,7 @@ PROVEN = {
         # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again
         # #1494 part 2 (0.133.0): the trust handler hands an unsigned setting to unsigned.py, and follow.py and
         # foreignrecord.py ask what it stands on, which this walk reaches; no reader of a bridge record changed: again
-        "f3fb3e5880e7a9661b5cdde7194c6134af7dab22c2dc9da1b924f8cd728cd7a9",
+        "f3685e86315aa239f27aaab0925f5a42ced09363da4526d5cc17437cc0ea0972",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
