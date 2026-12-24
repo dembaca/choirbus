@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+### Changed
+
+- **Docs: the goal record has an error table of its own ([RT-6.46](docs/arc42/06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus), #599):** its rows sat at the top of RT-6.47's table. The refusals are quoted as the tool and the bridge word them today.
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
