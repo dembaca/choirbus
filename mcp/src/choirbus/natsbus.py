@@ -1051,6 +1051,9 @@ class Attestation:
     # The anchor of the granted home's owner (ADR-030 part C, RT-6.41): the login service's word,
     # '' when the record states none (an older service, an ownerless home, a malformed value).
     home_owner: str = ""
+    # Whether the granted home is public (RT-6.63 step 4, ADR-045 point 6): the login service's word; True when
+    # the record states none or a malformed one, so "Home members" reads as "People I approve" there.
+    home_public: bool = True
 
 
 def _person(obj: Any, what: str) -> tuple[str, str]:
@@ -1087,6 +1090,11 @@ def _attested_home_owner(obj: dict[str, Any]) -> str:
     return raw if isinstance(raw, str) and OWNER_RE.fullmatch(raw) else ""
 
 
+def _attested_home_public(obj: dict[str, Any]) -> bool:
+    """RT-6.63 step 4: `home_public`, public unless the record says false (absent or malformed: public)."""
+    return obj.get("home_public") is not False
+
+
 def decode_attestation(data: bytes, agent: str) -> Attestation:
     """Strict: anything that is not a well-formed v1 attestation of `agent` raises MessageError."""
     obj = _obj(data)  # refuses any `v` but 1, as for every message
@@ -1108,7 +1116,7 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
     return Attestation(owner_anchor=owner[0], owner_name=owner[1],
                        trusted=tuple(_person(t, "a trusted entry") for t in trusted),
                        cut=cut, exp=float(_int(obj, "exp")), home=home, alias=_attested_alias(obj),
-                       home_owner=_attested_home_owner(obj))
+                       home_owner=_attested_home_owner(obj), home_public=_attested_home_public(obj))
 
 
 # An agent's readable name as the service issues it (#413): lower-case, a
