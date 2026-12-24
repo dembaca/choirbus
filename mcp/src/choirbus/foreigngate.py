@@ -486,10 +486,14 @@ class Gate:
         """True: the agent's own ask, no entry names it. Busy where the store cannot tell."""
         if r.own and foreignhold.entry_of_ask(self.me, r.ask) is None:
             return True
-        await foreignanswer.answer(self, r.ask, r.user, r.emoji)
+        await foreignanswer.answer(self, r)
         if self._reacted.get(r.ask) is r:
             del self._reacted[r.ask]  # judged: nothing of it is left to take anew
         return False
+
+    def newest(self, r: foreignanswer.Reaction) -> bool:
+        """The reaction may still answer: the agent's own ask, or on the server's ask no newer answer came since."""
+        return r.own or self._reacted.get(r.ask) is r
 
     async def _newest(self, r: foreignanswer.Reaction) -> None:
         """The owner's answer to the server's ask (one of its three) is the newest: an older one waiting for the
