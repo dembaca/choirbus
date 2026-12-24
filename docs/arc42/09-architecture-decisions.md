@@ -10151,8 +10151,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    agents of the home read the post as today.
    - **A stored entry:** per held post its id, the requester's anchor, the agent and the ask, in the
      host's login store, which all sessions of the owner on the host share; every read path above checks
-     it. A restart keeps it. A new process judges each held entry again by the record in force and asks
-     anew, once, where its ask is still open (the coordinator's decision of 2026-12-24); an answer given while
+     it. A restart keeps it. A new process judges each held entry again by the record in force and,
+     where its ask is still open, closes that ask and asks anew, each new process once, since only the process that
+     asked knows the text on the card (the coordinator's decisions of 2026-12-24); an answer given while
      no session of the agent runs has no effect (RT-6.63 step 7); an entry with no answer lapses after 24 hours.
    - **Tasks first.** `followed` (RT-6.54) and `mandated` (RT-6.26) are judged today at delivery, the gate
      at arrival; the order flips: a post is judged for both before the gate. A follow not yet settled

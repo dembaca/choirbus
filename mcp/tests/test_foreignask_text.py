@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import dataclasses
+import hashlib
 import json
 import logging
 import re
@@ -26,7 +27,7 @@ from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 from test_natsbus import _unit_bus
 
 from choirbus import (a2a, asks, askstate, channel, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord,
-                      foreignview, natsbus, server, slim, stats)
+                      foreignview, nats_port, natsbus, server, slim, stats)
 from choirbus.model import FileInfo, Post
 
 MARKER = "drawnmarker7f3aq9zk"
@@ -217,6 +218,126 @@ def test_after_a_restart_the_old_ask_gives_no_card_and_no_hash_and_a_new_one_sho
     asyncio.run(_judging(client).connected())
     (anew,) = server._open_asks()                                                # the old ask closed
     assert anew.mm != first.mm and _mark(anew).text == REQUEST and natsbus.card_whole(anew)
+
+
+def _console(ask: natsbus.OpenAsk) -> str:
+    """The hash a console answers with, from the full card the asking process published."""
+    return hashlib.sha256(natsbus.encode_ask_card(ask)).hexdigest()
+
+
+def _counts(card: str, ask: natsbus.OpenAsk) -> bool:
+    """Whether an answer with that hash counts for the ask as this process knows it (NatsPort._card_mismatch)."""
+    port = SimpleNamespace(_live=lambda: None)
+    got = nats_port.NatsPort._card_mismatch(port, ask, card, natsbus.clean_ask(ask).cut,  # type: ignore[arg-type]
+                                            natsbus.ask_card_sha256(ask), natsbus.ask_card_sha256_v3(ask))
+    return got == ""
+
+
+@pytest.mark.parametrize("restarts", [1, 2, 3])
+def test_after_each_restart_once_from_the_console_delivers_exactly_once(chat: _Bus, restarts: int) -> None:
+    """Every new process asks anew: only the one that asked knows the text, so only its card's hash counts."""
+    client, ask = _asked(chat)
+    g = _gate(client)
+    for _ in range(restarts):
+        old = _console(ask)
+        _new_process()
+        g = _judging(client)
+        asyncio.run(g.connected())
+        (ask,) = server._open_asks()
+        assert not _counts(old, ask)                                             # the earlier card's answer is void
+    assert len(chat.posted) == 1 + restarts and _mark(ask).text == REQUEST and _counts(_console(ask), ask)
+    for _ in range(2):                                                           # a reconnect asks nothing anew
+        asyncio.run(g.connected())
+    assert len(chat.posted) == 1 + restarts
+    _answer_once(g, ask.mm)
+    _answer_once(g, ask.mm)
+    assert [e.post.message for e in g.inbox.queued] == [REQUEST] and not server._open_asks()
+    g.inbox.queued.clear()
+    asyncio.run(g.connected())
+    assert not g.inbox.queued
+
+
+def test_a_restart_after_24_hours_asks_nothing_anew(chat: _Bus) -> None:
+    client, _ = _asked(chat)
+    at = foreignhold.held_for(AGENT)[MM_POST].at
+    foreignhold.update(MM_POST, at=at - foreignhold.HELD_SEC)                     # the hours count from the hold
+    _new_process()
+    asyncio.run(_judging(client).connected())
+    assert len(chat.posted) == 1
+
+
+class _Process:
+    """One of two processes of the same agent alive at once: its own mark, memory and sweep, the store shared."""
+
+    def __init__(self, client: Port, name: str) -> None:
+        self.name, self.g = name, _judging(client)
+        self.asked: set[str] = set()
+        self.whole: dict[str, str] = {}
+        self.swept: set[str] = set()
+
+    def run(self, monkeypatch: pytest.MonkeyPatch, job: Any) -> Any:
+        with monkeypatch.context() as m:
+            m.setattr(foreignhold, "_process", self.name)
+            m.setattr(foreignhold, "_asked_here", self.asked)
+            m.setattr(asks, "_whole", self.whole)
+            m.setattr(foreigngate, "_SWEPT", self.swept)
+            foreignhold._forget()
+            return job()
+
+
+def test_two_processes_of_one_agent_do_not_close_each_others_asks_in_turn(
+        chat: _Bus, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The one that starts later takes the ask over, once; the earlier one never takes it back. An answer from the
+    console counts in the process that asked last alone, so it is delivered once."""
+    _setting()
+    client, e = Port(), _request()
+    client.memory[MM_POST] = e.post
+    a, b = _Process(client, "a"), _Process(client, "b")
+    arrival = foreigngate._Arrival(a.g, e, False, None)
+    a.run(monkeypatch, lambda: asyncio.run(foreigngate.arrive(arrival)))
+    b.run(monkeypatch, lambda: asyncio.run(b.g.connected()))
+    assert len(chat.posted) == 2 and foreignhold.held_for(AGENT)[MM_POST].by == "b"
+    for _ in range(3):
+        for p in (a, b):
+            p.swept.clear()                                                      # even where its sweep runs again
+            p.run(monkeypatch, lambda p=p: asyncio.run(p.g.connected()))
+            p.run(monkeypatch, lambda p=p: asyncio.run(p.g.rejudge(MM_POST, start=True)))
+    assert len(chat.posted) == 2 and foreignhold.held_for(AGENT)[MM_POST].by == "b"
+    (seen_by_b,) = b.run(monkeypatch, server._open_asks)
+    (seen_by_a,) = a.run(monkeypatch, server._open_asks)
+    card = b.run(monkeypatch, lambda: _console(seen_by_b))
+    assert _counts(card, seen_by_b) and not _counts(card, seen_by_a)
+
+
+@pytest.mark.parametrize("theirs", ["n1:x:other", foreignhold.RESERVED])
+def test_an_ask_whose_slot_another_process_took_meanwhile_is_closed(
+        chat: _Bus, monkeypatch: pytest.MonkeyPatch, theirs: str) -> None:
+    """Two processes that start at once: the later one's ask stays, the earlier one closes its own."""
+    _setting()
+    client, e = Port(), _request()
+    client.memory[MM_POST] = e.post
+    send, sent = foreigngate.post_ask, []
+
+    async def taken(*args: Any) -> str:
+        assert foreignhold.clear_ask(MM_POST, foreignhold.RESERVED, wants_ask=True)
+        foreignhold.update(MM_POST, ask=theirs, by="other")
+        sent.append(await send(*args))
+        return sent[-1]
+    monkeypatch.setattr(foreigngate, "post_ask", taken)
+    asyncio.run(foreigngate.arrive(foreigngate._Arrival(_judging(client), e, False, None)))
+    kept = foreignhold.held_for(AGENT)[MM_POST]
+    assert (kept.ask, kept.by) == (theirs, "other")
+    assert not server._open_asks() and (sent[0], "white_check_mark") in client.marked
+
+
+def test_an_entry_an_earlier_build_marked_asked_anew_is_read_and_asked_anew() -> None:
+    raw = {**foreignhold._entry_json(foreignhold.Held(post=MM_POST, root="", channel="c", kind="mention",
+                                                      source="person", who="s", anchor="s", home=HOME, agent=AGENT,
+                                                      at=int(time.time()), ask="n1:x:1", by="earlier")),
+           "reasked": True}
+    held = foreignhold._held_one(raw)
+    assert held is not None and held.reaskable(time.time())
+    assert not dataclasses.replace(held, by=foreignhold.this_process()).reaskable(time.time())
 
 
 def test_only_the_process_that_asked_publishes_the_full_card(chat: _Bus) -> None:

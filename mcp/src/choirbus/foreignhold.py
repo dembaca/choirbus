@@ -80,7 +80,6 @@ class Held:
     fyi: bool = False        # the post's kind was an fyi one, for judging it again after a restart
     wants_ask: bool = False  # the server asks about it once a slot is free (`reserve_ask`)
     pending: bool = False    # answered "Once" or "Yes, and here", not handed to the agent yet
-    reasked: bool = False    # asked anew once after a restart (RT-6.63 step 7)
     by: str = ""             # the process that asked (this_process): only an earlier process's ask is asked anew
     told: bool = False       # the requester got the system reply that the agent asked its person
     later: bool = False      # not judged yet (the carrier or a follow not settled): judged again
@@ -129,9 +128,10 @@ class Held:
         return self.told or self.ask not in ("", RESERVED)
 
     def reaskable(self, now: float) -> bool:
-        """Its ask is open, an earlier process sent it (`by`, never this one's), and it was not asked anew after a
-        restart yet."""
-        return self.asking(now) and not self.reasked and self.by != _process
+        """Its ask is open, an earlier process sent it (`by`), and this one never asked about it: only the process
+        that asked knows the text on the card, so an answer to it counts there alone (RT-6.63 step 7). Of two
+        processes alive at once each takes an ask over at most once, never back."""
+        return self.asking(now) and self.by != _process and self.post not in _asked_here
 
     def waits_as(self, later: bool) -> bool:
         """Still held unanswered (`later` False) or not judged yet (`later` True), its post readable."""
@@ -163,6 +163,7 @@ class _State:
 _lock = threading.Lock()
 _local = _State({}, {})  # what this session holds where the store cannot be used
 _process = secrets.token_hex(8)  # this process, as an ask's `by` names it
+_asked_here: set[str] = set()  # the held posts this process asked about (`reserve_ask`)
 _handed: set[str] = set()  # the released posts this process handed to its agent (`take`), not collected yet maybe
 _settled: set[str] = set()  # the posts whose entry this process dropped to hand them on (`settle`)
 _memo: tuple[float, _State] | None = None  # the last read of the store, for the read paths (MEMO_SEC)
@@ -186,6 +187,7 @@ def reset() -> None:
         _local.held.clear()
         _local.nos.clear()
         _local.dms.clear()
+        _asked_here.clear()
         _handed.clear()
         _settled.clear()
         _memo = None
@@ -272,7 +274,7 @@ def _time_of(raw: Any) -> int | None:
 
 # The fields release, the asks and the timers keep: written only where they differ from their default, so an entry
 # that needs none takes no more room than before (BYTES_MAX).
-_SPARSE = ("digest", "post_at", "fyi", "wants_ask", "pending", "reasked", "told", "later", "gone", "by")
+_SPARSE = ("digest", "post_at", "fyi", "wants_ask", "pending", "told", "later", "gone", "by")
 
 
 def _entry_json(h: Held) -> dict[str, Any]:
@@ -580,9 +582,18 @@ def entry_of_ask(agent: str, ask: str) -> Held | None:
     return next((h for h in held_for(agent).values() if h.ask == ask), None)
 
 
-def asked(post: str, ask: str, iat: int) -> None:
-    """The server's ask for the held post went out."""
-    _change(lambda s: _set(s, post, ask=ask, iat=iat, wants_ask=False, by=_process), strict=True)
+def asked(post: str, ask: str, iat: int) -> bool:
+    """The server's ask for the held post went out; False where the slot is no longer this process's (another
+    process took it over meanwhile, or the entry is gone): the caller closes its ask."""
+    got: list[bool] = []
+
+    def sent(s: _State) -> None:
+        h = s.held.get(post)
+        if h is not None and h.ask == RESERVED and h.by == _process:
+            s.held[post] = replace(h, ask=ask, iat=iat, wants_ask=False)
+            got.append(True)
+    _change(sent, strict=True)
+    return bool(got)
 
 
 def reserve_ask(post: str, now: float | None = None, *, read: Mapping[str, Any] | None = None) -> bool:
@@ -603,7 +614,10 @@ def reserve_ask(post: str, now: float | None = None, *, read: Mapping[str, Any] 
                                **((read or {}) if free else {}))
         got.append(free)
     _change(take, now, strict=True)
-    return bool(got and got[-1]) and post in load(now).held  # _fit may have dropped it at once: no ask
+    if not (got and got[-1]) or post not in load(now).held:  # _fit may have dropped it at once: no ask
+        return False
+    _asked_here.add(post)
+    return True
 
 
 def _slot_free(s: _State, h: Held, at: float) -> bool:

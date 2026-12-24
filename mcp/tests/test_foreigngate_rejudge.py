@@ -145,7 +145,8 @@ def test_a_start_before_the_carrier_is_read_judges_again_at_the_next_connect(
     assert AGENT not in foreigngate._SWEPT                               # not judged: the start is not done
     monkeypatch.setattr(foreigngate, "current", real)                    # the carrier is read now
     asyncio.run(g.connected())
-    assert foreignhold.held_for(AGENT)[original.id].reasked and len(gatehost.asked) == 2
+    assert len(gatehost.asked) == 2
+    assert foreignhold.held_for(AGENT)[original.id].by == foreignhold.this_process()
 
 
 def test_a_start_before_the_home_is_attested_keeps_the_post_held(monkeypatch: pytest.MonkeyPatch) -> None:

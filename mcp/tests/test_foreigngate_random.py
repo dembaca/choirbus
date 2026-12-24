@@ -6,6 +6,7 @@ fail, a connect is cancelled, a held post is edited. After each walk, once every
 - a post the owner released is delivered exactly once, an approved person's post exactly once;
 - no stranger's text reaches the agent unless the owner released exactly that text;
 - at no point is more than one ask open per person, home and agent;
+- an ask still open is one the process that runs sent: each new process asks anew (RT-6.63 step 7);
 - no owner's answer is lost while its process runs: an answered ask keeps its answer, unless the post was edited
   after it (one still waiting for the store's lock when the process ends is asked anew).
 
@@ -230,6 +231,8 @@ class Walk:
             text = self.texts.get(pid)
             if h.released and text == self.client.memory[pid].message and self.delivered[pid] != 1:
                 out.append(f"{pid} released, delivered {self.delivered[pid]} times")
+            if h.asking(time.time()) and h.by != foreignhold.this_process():
+                out.append(f"the ask {h.ask} for {pid} is an ended process's")
         for pid, p in self.client.memory.items():
             if p.user_id == "hu:alice" and self.delivered[pid] != 1:
                 out.append(f"{pid} of an approved person delivered {self.delivered[pid]} times")

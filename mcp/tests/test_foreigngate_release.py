@@ -309,7 +309,7 @@ def test_at_a_new_start_a_held_post_comes_through_when_the_person_is_now_allowed
     assert original.id not in foreignhold.held_for(AGENT) and (held.ask, "white_check_mark") in client.marked
 
 
-def test_at_a_new_start_an_open_ask_is_asked_anew_once(gatehost: SimpleNamespace) -> None:
+def test_at_each_new_start_an_open_ask_is_asked_anew_once(gatehost: SimpleNamespace) -> None:
     client = Port()
     original, held = _held(client)
     _restart()
@@ -317,12 +317,13 @@ def test_at_a_new_start_an_open_ask_is_asked_anew_once(gatehost: SimpleNamespace
     asyncio.run(g.connected())
     assert (held.ask, "white_check_mark") in client.marked and len(gatehost.asked) == 2
     kept = foreignhold.held_for(AGENT)[original.id]
-    assert kept.reasked and kept.ask == "n1:projekt-x:802" and kept.at == held.at   # the 24 h from the hold
+    assert kept.by == foreignhold.this_process() and kept.ask == "n1:projekt-x:802" and kept.at == held.at   # the 24 h from the hold
     assert len(client.sent) == 1                                            # the requester was told once
     asyncio.run(g.connected())                                              # a reconnect: no new ask
     _restart()
-    asyncio.run(_gate(client).connected())                                  # another start: once per entry
-    assert len(gatehost.asked) == 2
+    asyncio.run(_gate(client).connected())                                  # another start asks anew again
+    assert len(gatehost.asked) == 3 and (kept.ask, "white_check_mark") in client.marked
+    assert foreignhold.held_for(AGENT)[original.id].at == held.at
 
 
 def test_a_held_post_that_cannot_be_read_again_asks_the_requester_to_write_anew() -> None:

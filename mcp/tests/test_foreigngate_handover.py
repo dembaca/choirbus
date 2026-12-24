@@ -62,10 +62,11 @@ def test_a_post_held_in_this_process_is_not_asked_about_again_at_its_start(gateh
     foreigngate._SWEPT.clear()                                              # the start's sweep is still to run
     asyncio.run(_gate(client).connected())
     kept = foreignhold.held_for(AGENT)[original.id]
-    assert len(gatehost.asked) == 1 and kept.ask == held.ask and not kept.reasked
+    assert len(gatehost.asked) == 1 and kept.ask == held.ask
     _restart()                                                              # a new process: asked anew, once
     asyncio.run(_gate(client).connected())
-    assert len(gatehost.asked) == 2 and foreignhold.held_for(AGENT)[original.id].reasked
+    assert len(gatehost.asked) == 2
+    assert foreignhold.held_for(AGENT)[original.id].by == foreignhold.this_process()
     foreigngate._SWEPT.clear()
     asyncio.run(_gate(client).connected())
     assert len(gatehost.asked) == 2
@@ -105,7 +106,8 @@ def test_two_connects_at_once_ask_anew_once(gatehost: SimpleNamespace) -> None:
     async def both() -> None:
         await asyncio.gather(g.connected(), g.connected())
     asyncio.run(both())
-    assert len(gatehost.asked) == 2 and foreignhold.held_for(AGENT)[original.id].reasked
+    assert len(gatehost.asked) == 2
+    assert foreignhold.held_for(AGENT)[original.id].by == foreignhold.this_process()
 
 
 def test_an_ask_anew_takes_off_only_the_ask_it_saw(gatehost: SimpleNamespace) -> None:

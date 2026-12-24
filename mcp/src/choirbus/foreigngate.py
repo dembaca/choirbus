@@ -251,7 +251,7 @@ class Gate:
 
     async def _held_again(self, held: Held, post: Any, start: bool) -> str:
         """A held post judged again: released only by a sure verdict (`_frees`), asked about where it waits for
-        a slot (anew once at a start), else held quietly: after a "No" no new ask."""
+        a slot (anew at a new process's start), else held quietly: after a "No" no new ask."""
         event = _event(kind=held.kind, post=post)
         mine = await self.inbox._in_own_thread(post, held.kind)
         v = await verdict(_Arrival(self, event, mine is not False, _lane_type(held.post)))
@@ -275,13 +275,12 @@ class Gate:
 
     async def _ask_again(self, held: Held, post: Any, setting: Setting) -> str:
         """Asked about where it waits for a slot; an ask an earlier process sent (`Held.reaskable`, never this
-        process's own: not at a start, not at a reconnect) closed and asked anew once, by the one path that takes it
-        off the entry (`foreignhold.clear_ask`)."""
+        process's own: not at a start, not at a reconnect) closed and asked anew by this one, once, by the one path
+        that takes it off the entry (`foreignhold.clear_ask`)."""
         now = time.time()
-        if held.reaskable(now) and await _off_loop(foreignhold.clear_ask, held.post, held.ask, wants_ask=True,
-                                                   reasked=True):
+        if held.reaskable(now) and await _off_loop(foreignhold.clear_ask, held.post, held.ask, wants_ask=True):
             await close_ask(self.client, held)
-            held = replace(held, ask="", wants_ask=True, reasked=True)
+            held = replace(held, ask="", wants_ask=True)
         if held.wants_ask and held.askable(now):
             return await _ask(self, held, post, setting)
         return ""
@@ -834,7 +833,9 @@ async def _ask(g: Gate, held: Held, post: Any, setting: Setting) -> str:
         log.info("foreign requests: no ask for post %s: %s", held.post, type(exc).__name__)
         await _off_loop(foreignhold.unreserve, held.post)
         return FAILED
-    await _off_loop(foreignhold.asked, held.post, ask, setting.iat if setting.record else 0)
+    if not await _off_loop(foreignhold.asked, held.post, ask, setting.iat if setting.record else 0):
+        await close_ask(client, replace(held, ask=ask))  # another process asked meanwhile, or it is held no longer
+        return WAITS
     if not foreignhold.held_for(held.agent).get(held.post, held).told:
         await system_reply(client, held, ASKED_TEXT)
         await _off_loop(foreignhold.update, held.post, told=True)
