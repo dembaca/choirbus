@@ -24,8 +24,10 @@ async def send(view: View, req: remarks.Request, name: str) -> str:
     stream's ack, else ``refused`` or ``unavailable`` as an answer, a missing ack among the
     latter. A refused one goes out once more after an early renewal, as an answer does."""
     reader = view.reader
-    anchor = "" if reader is None else reader.anchor or ""
-    if reader is None or anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
+    if reader is None:
+        return "unavailable"
+    anchor = reader.anchor or ""
+    if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
         return "unavailable"
     subject = f"{reader.settings.bus_subject}.remark.{req.home}.{anchor}"
     body = remarks.body(req, name)

@@ -76,7 +76,9 @@ function elements(node: ReactNode): ReactElement<Props>[] {
   if (Array.isArray(node)) return node.flatMap(elements)
   if (typeof node !== "object" || node === null || !("props" in node)) return []
   const el = node as ReactElement<Props>
-  return [el, ...elements(el.props.children)]
+  // the field's parts have no state of their own: rendered by a call
+  const inner = typeof el.type === "function" ? (el.type as (p: Props) => ReactNode)(el.props) : el.props.children
+  return [el, ...elements(inner)]
 }
 
 const written = (el: ReactElement<Props>): string =>

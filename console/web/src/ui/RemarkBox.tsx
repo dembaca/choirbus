@@ -28,10 +28,9 @@ function Count({ left }: { left: number }) {
   return left <= REMARK_NEAR ? <span className="small muted">{left} left</span> : null
 }
 
-/** The free-text field on an ask's card (RT-6.43 step 14, ADR-031 point 10): a remark to the
- * asking agent, which approves nothing. "Sent" shows only once the server said the stream
- * holds it; until then the text stays in the field. */
-export function RemarkBox({ api, ask, who }: { api: ConsoleApi; ask: Ask; who: string | null }) {
+/** The text, the send under way and what came of the sends. A text leaves the field only once
+ * the server confirmed it. */
+function useRemark(api: ConsoleApi, askId: string) {
   const [text, setText] = useState("")
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<RemarkFailure | null>(null)
@@ -45,7 +44,7 @@ export function RemarkBox({ api, ask, who }: { api: ConsoleApi; ask: Ask; who: s
     setBusy(true)
     setFailed(null)
     try {
-      await api.sendRemark(ask.id, cleanRemark(text))
+      await api.sendRemark(askId, cleanRemark(text))
       setSent((was) => [...was, { at: Date.now(), text: cleanRemark(text) }])
       setText("")
     } catch (err) {
@@ -54,27 +53,48 @@ export function RemarkBox({ api, ask, who }: { api: ConsoleApi; ask: Ask; who: s
       setBusy(false)
     }
   }
+  const type = (value: string) => {
+    setText(value)
+    if (!closed) setFailed(null)
+  }
+  return { text, type, send, failed, sent, left, ready, off: busy || closed }
+}
+
+function SentTexts({ sent, who }: { sent: Sent[]; who: string | null }) {
+  return sent.map((s) => (
+    <div key={s.at} className="asks__remark-sent" role="status">
+      <p className="small muted">{clock(s.at)} {who}</p>
+      <p className="asks__text">{s.text}</p>
+      <p className="small muted">{who ? `Sent as ${who}` : "Sent"}</p>
+    </div>
+  ))
+}
+
+function Failed({ failed }: { failed: RemarkFailure | null }) {
+  if (failed === null) return null
   return (
-    <form className="asks__remark" onSubmit={send}>
-      {sent.map((s) => (
-        <div key={s.at} className="asks__remark-sent" role="status">
-          <p className="small muted">{clock(s.at)} {who}</p>
-          <p className="asks__text">{s.text}</p>
-          <p className="small muted">{who ? `Sent as ${who}` : "Sent"}</p>
-        </div>
-      ))}
-      <textarea rows={3} aria-label="Write to the agent" placeholder="Write to the agent" value={text}
-        disabled={busy || closed} onChange={(e) => { setText(e.target.value); if (!closed) setFailed(null) }} />
+    <p className="small asks__why" role="alert">
+      {failed.text} {failed.login && <a href={failed.login}>Log in again</a>}
+    </p>
+  )
+}
+
+/** The free-text field on an ask's card (RT-6.43 step 14, ADR-031 point 10): a remark to the
+ * asking agent, which approves nothing. "Sent" shows only once the server said the stream
+ * holds it; until then the text stays in the field. */
+export function RemarkBox({ api, ask, who }: { api: ConsoleApi; ask: Ask; who: string | null }) {
+  const remark = useRemark(api, ask.id)
+  return (
+    <form className="asks__remark" onSubmit={remark.send}>
+      <SentTexts sent={remark.sent} who={who} />
+      <textarea rows={3} aria-label="Write to the agent" placeholder="Write to the agent" value={remark.text}
+        disabled={remark.off} onChange={(e) => remark.type(e.target.value)} />
       <div className="asks__remark-row">
-        <Count left={left} />
+        <Count left={remark.left} />
         {ask.kind === "approval" && <span className="small muted">approves nothing</span>}
-        <button type="submit" disabled={!ready}>Send</button>
+        <button type="submit" disabled={!remark.ready}>Send</button>
       </div>
-      {failed && (
-        <p className="small asks__why" role="alert">
-          {failed.text} {failed.login && <a href={failed.login}>Log in again</a>}
-        </p>
-      )}
+      <Failed failed={remark.failed} />
     </form>
   )
 }

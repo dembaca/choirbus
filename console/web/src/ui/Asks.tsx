@@ -527,7 +527,7 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
   const mine = mayType(ask, onThread !== null, memberAnswers)
   const answered = ask.end === "answered"
   const list = answersOf(ask)
-  const remark = remarkField(api, ask, mine && onThread !== null, who)
+  const remark = remarkField(api, ask, mine, onThread, who)
   return (
     <div className="asks__unfolded">
       <UnsignedNote ask={ask} />
@@ -543,7 +543,7 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
         })}
         {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} who={who}
           login={login} onLoginStale={onLoginStale} threads={onThread !== null} remark={remark} />}
-        {answered && remark && <div className="asks__box">{remark}</div>}
+        {answered && <RemarkAlone remark={remark} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <p className="muted">{answeredText(ask)}; the answer stands in the thread.</p>}
         <ReaderNote reads={onThread === null} mine={mine} member={memberAnswers} ask={ask} />
@@ -555,8 +555,15 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
 
 /** The free-text field (ADR-031): for an operator the ask is meant for, where the server says
  * a text can reach the agent; else null. */
-function remarkField(api: ConsoleApi, ask: Ask, mine: boolean, who: string | null): ReactNode {
-  return mine && ask.consoleRemark === true ? <RemarkBox api={api} ask={ask} who={who} /> : null
+function remarkField(api: ConsoleApi, ask: Ask, mine: boolean, onThread: ((ask: Ask) => void) | null,
+  who: string | null): ReactNode {
+  return mine && onThread !== null && ask.consoleRemark === true
+    ? <RemarkBox api={api} ask={ask} who={who} /> : null
+}
+
+/** The field of an answered ask, which has no answer box: in a box of its own. */
+function RemarkAlone({ remark }: { remark: ReactNode }) {
+  return remark ? <div className="asks__box">{remark}</div> : null
 }
 
 /** Whether the answer box stands under an ask: it is for the person or they may answer it,
