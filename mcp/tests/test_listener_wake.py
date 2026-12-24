@@ -7,11 +7,12 @@ import time
 import httpx
 import pytest
 
-from choirbus import a2a, hookapi, server, stall
+from choirbus import a2a, hookapi, joined, server, stall
 from choirbus.model import Post
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 from fakes import HookClient
+from test_agent_joined import NEW, _hello
 
 UID, OTHER, PERSON, CHAN = "m" * 26, "o" * 26, "p" * 26, "c" * 26
 
@@ -96,3 +97,24 @@ async def test_an_agents_context_line_enters_no_digest(bus, monkeypatch):
 
     monkeypatch.setattr(client, "agents", agents)
     assert (await bus())["wake"] is False
+
+
+async def test_a_look_does_not_use_up_a_new_agents_wake(bus, monkeypatch):
+    """RT-6.6 step 15: /v1/wake only looks. An answer that got lost must not leave the new
+    agent's HELLO to the digest: until it is collected, every check wakes the holder."""
+    joined.forget()
+    client = server._get_client()
+
+    async def agents(ids):
+        return set(ids) & {NEW}
+
+    async def routes(_client):
+        return None
+
+    monkeypatch.setattr(client, "agents", agents)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "routes", routes)
+    bus.queue(_hello())
+    for _ in range(2):
+        got = await bus()
+        assert (got["wake"], got["reason"]) == (True, "addressed")

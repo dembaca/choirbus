@@ -123,18 +123,23 @@ def opens(post: Any, agents: Collection[str]) -> bool:
     return card is not None and task_open(str(card.get("description") or ""))
 
 
-def mark(item: dict[str, Any], post: Any, uid: str) -> bool:
+def mark(item: dict[str, Any], post: Any, uid: str, *, look: bool = False) -> bool:
     """RT-6.6 step 15: for the holder's server, item becomes an `agent_joined` event when its post
     is another agent's new HELLO; returns whether it wakes the holder now (its task is open and
-    this server has not marked that author before). Leaves any other item alone (False)."""
+    this server has not marked that author before). Leaves any other item alone (False).
+    look: a check that hands nothing over (/v1/wake) does not remember the author, so it
+    answers the same until the post is collected; another owner's post counts once against
+    the budget (listed_wakes)."""
     card = hello_card(post) if eligible(item, post, uid) else None
     if card is None:
         return False
     author = str((item.get("post") or {}).get("author") or "")
     item["kind"] = KIND
     item.update({k: v for k, v in fields(card, author).items() if v})
-    wakes = _first(post.user_id) and task_open(str(card.get("description") or ""))
-    return wakes and _within_budget(item)
+    opened = task_open(str(card.get("description") or ""))
+    if look:
+        return post.user_id not in _seen and opened and listed_wakes(post.id, bool(item.get("foreign")))
+    return _first(post.user_id) and opened and _within_budget(item)
 
 
 def forget() -> None:

@@ -1128,7 +1128,7 @@ async def _wake_waiting() -> tuple[list[str], list[dict[str, Any]]] | None:
         for item in items:
             if channel.skipped(item):
                 continue
-            if await _push_addressed(item):
+            if await _push_addressed(item, look=True):
                 now.append(item["kind"])
             elif not (item.get("guest") or item.get("lobby")):  # RT-6.22: no digest
                 later.append({"create_at": item.event.post.create_at,
@@ -5017,10 +5017,11 @@ async def _agent_thread(item: dict[str, Any], uid: str, wake: str = lease.WAKE_C
                                                circle=wake == lease.WAKE_CIRCLE))
 
 
-async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
+async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> bool:
     """Whether the pusher wakes the agent with item now (RT-6.12 step 3).
     unsure: the answer where the bot or the thread cannot be read; the
-    re-check of held posts (`_crown_returned`) keeps them held then."""
+    re-check of held posts (`_crown_returned`) keeps them held then. look: asked for
+    /v1/wake, which hands nothing over (joined.mark)."""
     if item.get("gated"):
         return False  # data for the digest (RT-6.16)
     try:
@@ -5032,7 +5033,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
     wake = lease.plain_wake(uid, event.post.user_id if event is not None else "")
-    if _new_agent_wakes(item, event, wake, uid):
+    if _new_agent_wakes(item, event, wake, uid, look):
         return True  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
     if mine is None:
@@ -5048,10 +5049,10 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     return bool(why)
 
 
-def _new_agent_wakes(item: dict[str, Any], event: Any, wake: str, uid: str) -> bool:
+def _new_agent_wakes(item: dict[str, Any], event: Any, wake: str, uid: str, look: bool) -> bool:
     """RT-6.6 step 15: the holder's server marks a new agent's HELLO (joined.mark) and says whether
     it wakes the holder now; any other post, or a wake that is not the holder's, is False."""
-    return wake == lease.WAKE_CROWN and event is not None and joined.mark(item, event.post, uid)
+    return wake == lease.WAKE_CROWN and event is not None and joined.mark(item, event.post, uid, look=look)
 
 
 def _mark_crown(item: dict[str, Any], why: str, wake: str = lease.WAKE_CROWN) -> None:
