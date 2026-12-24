@@ -285,14 +285,29 @@ func (m *Mirror) foldRemark(ctx context.Context, in remarkIn, end time.Time) err
 
 // RemarkCopy is the copy's text: who wrote, the stream's time in UTC, and the
 // text defused, every line quoted, so none of it reads as a line of the
-// bridge's. A copy the link guard made longer than MaxPost is cut; its code
-// then goes plain first, so the cut opens nothing that was code.
+// bridge's. A copy the link guard made longer than MaxPost is cut; it holds no
+// code and no markup the cut could open.
 func RemarkCopy(who, text string, at time.Time) string {
-	body := plainCode(text)
-	body = noImages(unmark(linkguard.Guard(body)))
-	body = strings.ReplaceAll(DefuseMentions(body), "\n", "\n> ")
-	line := who + " wrote in the console at " + at.UTC().Format("2006-01-02 15:04:05") + " UTC:\n> " + body
-	return cutCopy(line)
+	body := unmark(linkguard.Guard(plainText(text)))
+	body = DefuseMentions(strings.ReplaceAll(body, "![", `!\[`))
+	body = strings.ReplaceAll(body, "\n", "\n> ")
+	return cutCopy(who + " wrote in the console at " + at.UTC().Format("2006-01-02 15:04:05") + " UTC:\n> " + body)
+}
+
+// entityRE is what Mattermost reads as a character reference, `&#64;` an @.
+var entityRE = regexp.MustCompile(`&(#[0-9]+;|#[xX][0-9a-fA-F]+;|[a-zA-Z][a-zA-Z0-9]*;)`)
+
+// plainText takes from the text what the link guard, DefuseMentions and
+// Mattermost could read differently, before the first two read it: every
+// backtick is shown as "｀" (a symbol, no letter, so an @ after it is still
+// defused), so nothing is code and nothing is left out for being code; no line
+// defines a reference link (a zero-width space in `]:`), which Mattermost also
+// takes from quotes and lists and not from code; and no character reference is
+// decoded.
+func plainText(text string) string {
+	text = strings.ReplaceAll(text, "`", "｀")
+	text = strings.ReplaceAll(text, "]:", "]\u200b:")
+	return entityRE.ReplaceAllString(text, "＆$1")
 }
 
 // copyMax leaves room for the id a copy of an unknown ask starts with.
@@ -302,85 +317,5 @@ func cutCopy(line string) string {
 	if utf8.RuneCountInString(line) <= copyMax {
 		return line
 	}
-	line = DefuseMentions(strings.ReplaceAll(line, "`", "｀"))
-	runes := []rune(line)
-	return string(runes[:min(copyMax, len(runes))]) + " …"
-}
-
-// plainCode makes the text's code one that the link guard and Mattermost read
-// alike: a backtick that opens no code (a run Mattermost shows as text, an
-// escaped one) or stands inside code becomes "｀" (a symbol, no letter, so an @
-// after it is still defused), and a code span is opened
-// and closed by one backtick. A run the guard took for code and Mattermost
-// does not would hide a link from the guard.
-func plainCode(text string) string {
-	var b strings.Builder
-	for i := 0; i < len(text); {
-		if text[i] != '`' {
-			b.WriteByte(text[i])
-			i++
-			continue
-		}
-		n := len(text[i:]) - len(strings.TrimLeft(text[i:], "`"))
-		end := codeEnd(text, i)
-		if end == i || escaped(text, i) {
-			b.WriteString(strings.Repeat("｀", n))
-			i += n
-			continue
-		}
-		b.WriteString(plainSegment(text[i:end], n, isFence(text, i, n)))
-		i = end
-	}
-	return b.String()
-}
-
-func escaped(text string, i int) bool { return i > 0 && text[i-1] == '\\' }
-
-// isFence says the run of n backticks at i opens a fenced block, as codeEnd
-// reads it.
-func isFence(text string, i, n int) bool {
-	return n >= 3 && lineStart(text, i) && !strings.Contains(restOfLine(text[i+n:]), "`")
-}
-
-// plainSegment is one code segment with its opening run of n backticks: a
-// fence keeps its runs, cut to n, a span gets single ones.
-func plainSegment(code string, n int, fence bool) string {
-	inner, run := code[n:], "`"
-	closed := true
-	if fence {
-		run = code[:n]
-		trimmed := strings.TrimRight(inner, " \t")
-		closed = strings.HasSuffix(trimmed, run)
-		if closed {
-			inner = strings.TrimRight(trimmed, "`")
-		}
-	} else {
-		inner = inner[:len(inner)-n]
-	}
-	out := run + strings.ReplaceAll(inner, "`", "｀")
-	if closed {
-		out += run
-	}
-	return out
-}
-
-// noImages shows an image as its source text: its bracket escaped, outside
-// code, so Mattermost renders none.
-func noImages(text string) string {
-	var b strings.Builder
-	for i := 0; i < len(text); {
-		if n := codeEnd(text, i); n > i {
-			b.WriteString(text[i:n])
-			i = n
-			continue
-		}
-		if strings.HasPrefix(text[i:], "![") {
-			b.WriteString(`!\[`)
-			i += 2
-			continue
-		}
-		b.WriteByte(text[i])
-		i++
-	}
-	return b.String()
+	return string([]rune(line)[:copyMax]) + " …"
 }

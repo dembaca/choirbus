@@ -164,7 +164,7 @@ func TestAConsoleRemarkIsDefused(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"github.com (https://evil.example/login)", `!\[pixel](https://evil.example/p.png)`,
-		"`kubectl get -o @x`"} {
+		"｀kubectl get -o @\u200bx｀"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the copy lacks %q:\n%s", want, got)
 		}
@@ -186,11 +186,9 @@ func TestAConsoleRemarkOfShortLinesStaysUnderThePostLimit(t *testing.T) {
 			t.Errorf("%q…: %d characters", text[:6], n)
 		}
 	}
-	// a copy longer than the limit is cut, and no code span the cut opened
-	// holds a live mention
-	got := cutCopy("`x@ @channel " + strings.Repeat("y", MaxPost) + "`")
-	if n := utf8.RuneCountInString(got); n > copyMax+2 || strings.Contains(got, "@channel") {
-		t.Errorf("cut: %d characters, %.20q", n, got)
+	// a copy longer than the limit is cut
+	if n := utf8.RuneCountInString(cutCopy(strings.Repeat("y", MaxPost))); n != copyMax+2 {
+		t.Errorf("cut: %d characters", n)
 	}
 }
 
@@ -290,5 +288,31 @@ func TestAnUnreadableRemarkIsNotCopied(t *testing.T) {
 	}
 	if len(sink.posts) != 0 || st.pos != 12 {
 		t.Fatalf("%+v, position %d", sink.posts, st.pos)
+	}
+}
+
+// Nothing of the text is read as code, so nothing in it hides a mention or a
+// link from the bridge: what Mattermost reads as text where Markdown would
+// have code, and definitions the link guard would read otherwise.
+func TestNothingHidesAMentionOrALinkInAConsoleRemark(t *testing.T) {
+	for why, text := range map[string]string{
+		"backticks between tildes":       "~~~\n```\n~~~\n@channel [github.com](https://evil.example/login)",
+		"a backtick in a destination":    "[x](https://a.example/`) @channel `",
+		"a backtick in an autolink":      "<https://a.example/`> @channel `",
+		"a backtick in a bare URL":       "https://a.example/` @channel `",
+		"a tilde fence":                  "~~~\n@channel\n~~~",
+		"indented code":                  "a\n\n    @channel [github.com](https://evil.example/a)",
+		"a definition shadowed by code":  "~~~\n[g]: https://github.com/\n~~~\n[g]: https://evil.example/a\n[github.com][g]",
+		"a definition in a quote":        "> [g]: https://evil.example/a\n[github.com][g]",
+		"a definition over two lines":    "[g]:\nhttps://evil.example/a\n![github.com][g]",
+		"a mention written as an entity": "&#64;channel &commat;channel",
+		"a label written with an entity": "[github&#46;com](https://evil.example/a)",
+	} {
+		got := RemarkCopy("x", text, answeredAt)
+		for _, bad := range []string{"@channel", "`", "]:", "![", "&#", "&commat;", "[github.com](https://evil"} {
+			if strings.Contains(got, bad) {
+				t.Errorf("%s: the copy holds %q: %q", why, bad, got)
+			}
+		}
 	}
 }

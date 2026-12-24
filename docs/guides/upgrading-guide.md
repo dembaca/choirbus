@@ -26,6 +26,7 @@ consumer the login service made has the filter already. One you made yourself ne
 the `nats consumer edit` command and `/healthz` says `texts not copied: ~<home>`
 ([installing without the chart, the bridge](install-guide.md#the-bridge)). No console publishes such a text yet. A
 bridge before 0.134.0 copies none and warns for each; a text it moved past is not copied after its update.
+After a bridge rollback, a waiting fold note of texts looks like an odd "answers" note.
 
 ## Upgrading to 0.132.0: the lobby is set, not assumed
 
