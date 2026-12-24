@@ -20,7 +20,8 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, stats, turnend, usage
+from choirbus import (a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, stats, turnend,
+                      unanswered, usage)
 from choirbus.buserror import BusRuntimeError
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
@@ -1901,7 +1902,8 @@ async def test_the_holders_inbox_does_not_gate_as_a_worker_during_the_renewal(w:
     await back
 
 
-async def _inbox_with_a_persons_post(w: World, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, list[str]]:
+async def _inbox_with_a_persons_post(w: World, monkeypatch: pytest.MonkeyPatch,
+                                     kind: str = "watched_channel") -> tuple[Any, list[str]]:
     """The holder's own inbox (server._get_inbox) with a person's plain post queued, and the posts
     it handed over."""
     from choirbus.mmjson import post_of
@@ -1921,7 +1923,7 @@ async def _inbox_with_a_persons_post(w: World, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(inbox, "handled", lambda post: handed.append(post.id))
     post = post_of({"id": "p" * 26, "user_id": "hu:bob", "channel_id": WORK, "message": "deploy now?",
                     "create_at": int(time.time() * 1000)})
-    inbox._queue.put_nowait(ClassifiedEvent(kind="watched_channel", post=post))
+    inbox._queue.put_nowait(ClassifiedEvent(kind=kind, post=post))
     return inbox, handed
 
 
@@ -1952,10 +1954,74 @@ async def test_a_failing_wait_before_the_hand_over_does_not_keep_the_events_back
     put back, it would fail every later call."""
     inbox, handed = await _inbox_with_a_persons_post(w, monkeypatch)
 
-    async def broken(_events: list[Any]) -> None:
-        raise RuntimeError("no NATS name")
+    async def broken(_uid: str, *, anyone: bool = False, **_: Any) -> None:
+        if anyone:  # the wait before the hand-over; coordinates_in waits for a holder only
+            raise RuntimeError("no NATS name")
 
-    monkeypatch.setattr(inbox, "before_deliver", broken)
+    monkeypatch.setattr(lease, "view_back", broken)
     out = json.loads(await server.wait_for_events(timeout_sec=1))
     assert [i["post"]["message"] for i in out if "post" in i] == ["deploy now?"]
     assert handed == ["p" * 26] and not inbox._out and "no NATS name" in caplog.text
+
+
+# --- what a cancelled wait_for_events leaves behind: nothing (#1582) --------------------------------
+
+def _booked(monkeypatch: pytest.MonkeyPatch, inbox: Any) -> dict[str, list[Any]]:
+    """What a hand-over books: the 👀, the post to answer, the typing shown and ended."""
+    seen: dict[str, list[Any]] = {"eyes": [], "to_answer": [], "typing": [], "stopped": []}
+    monkeypatch.setattr(receipt, "delivered", lambda ids: seen["eyes"].extend(ids))
+    monkeypatch.setattr(unanswered, "add", lambda uid, post, **_: seen["to_answer"].append(post.id))
+    monkeypatch.setattr(inbox, "start_typing", lambda cid, root="": seen["typing"].append(root))
+    monkeypatch.setattr(inbox, "stop_typing", lambda: seen["stopped"].append(True))
+    return seen
+
+
+@pytest.mark.parametrize("kind", ["watched_channel", "mention"])  # typing: by the result, or by the hand-over
+@pytest.mark.parametrize("at", ["_event_items", "_typing_for_task", "_crown_events", "_note_unanswered",
+                                "_note_delivered"])
+async def test_a_wait_for_events_cancelled_while_the_result_is_built_books_nothing(
+        w: World, monkeypatch: pytest.MonkeyPatch, at: str, kind: str) -> None:
+    """RT-6.2 step 2 (#1582): Esc while the result is built, at each step that waits: nothing is
+    handed over, no 👀, no typing left; the next call returns the post once and books it once."""
+    inbox, handed = await _inbox_with_a_persons_post(w, monkeypatch, kind)
+    seen = _booked(monkeypatch, inbox)
+    real = getattr(server, at)
+    reached = asyncio.Event()
+
+    async def hang(*a: Any, **kw: Any) -> Any:
+        reached.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(server, at, hang)
+    call = asyncio.create_task(server.wait_for_events(timeout_sec=1))
+    await asyncio.wait_for(reached.wait(), 5)
+    stops = len(seen["stopped"])
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert not handed and not seen["eyes"] and inbox._queue.qsize() == 1 and not inbox._out
+    assert len(seen["stopped"]) == stops + 1
+    if at != "_note_delivered":  # the step after the post to answer is written
+        assert not seen["to_answer"]
+
+    monkeypatch.setattr(server, at, real)
+    for key in seen:
+        seen[key].clear()
+    out = json.loads(await server.wait_for_events(timeout_sec=1))
+    assert [i["post"]["message"] for i in out if "post" in i] == ["deploy now?"]
+    assert handed == seen["eyes"] == seen["to_answer"] == ["p" * 26]
+    assert seen["typing"] == ["p" * 26] and inbox._queue.empty() and not inbox._out
+
+
+async def test_a_wait_for_events_that_fails_while_building_hands_the_events_over(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2 (#1582): an error is no cancel: put back, the post would fail every later call."""
+    inbox, handed = await _inbox_with_a_persons_post(w, monkeypatch)
+
+    async def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("no authors")
+
+    monkeypatch.setattr(server, "_event_items", broken)
+    with pytest.raises(RuntimeError):
+        await server.wait_for_events(timeout_sec=1)
+    assert handed == ["p" * 26] and inbox._queue.empty() and not inbox._out
