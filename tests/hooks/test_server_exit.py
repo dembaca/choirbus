@@ -2,7 +2,7 @@
 runs in channel mode for Claude Code only (RT-6.12).
 
 Each test starts the real server over pipes, as a harness does, against the
-fake Mattermost of conftest.py.
+fake Mattermost of hook_rig.py.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import ROOT, TEAM
+from hook_rig import ROOT, TEAM
 
 PY = ROOT / "mcp" / ".venv" / "bin" / "python"
 

@@ -136,8 +136,9 @@ def named(given: Obj, req: Obj) -> Obj:
     row = case.get("row") or {"state": None}
     if row["state"] != "open":
         raise Refusal(404, "unknown")
-    names = row["salt"] and contract.ref_of(unb64u(row["salt"]))
-    stop(names and req.get("prompt_ref", names) != names, "unknown")
+    salts = {json.loads(m["body"]).get("salt") for m in case["messages"]} - {None}   # whole or not
+    names = {contract.ref_of(unb64u(s)) for s in salts}
+    stop(names and "prompt_ref" in req and req["prompt_ref"] not in names, "unknown")
     return case
 
 
@@ -190,7 +191,9 @@ def test_a_post_is_answered_as_the_table_says(case: Obj) -> None:
     try:
         status, got, out = answer(ROUTE["default"] | case["given"], case["body"].encode())
     except Refusal as e:
-        login = {"login": "/login?fresh=1"} if e.state in ("login_stale", "no_right") else {}
+        # a login with no right in that home at all gets no way to a new one
+        stale = e.state in ("login_stale", "no_right") and case["given"].get("right") != "none"
+        login = {"login": "/login?fresh=1"} if stale else {}
         status, got, out = e.status, None if e.state is None else {"state": e.state} | login, None
     assert (status, got) == (case["status"], case["answer"])
     assert out == (case["publishes"] and json.loads(case["publishes"]))

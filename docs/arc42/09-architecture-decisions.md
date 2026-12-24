@@ -30,7 +30,7 @@ code does today and point here where a decision will change them.
 | ADR-019 | The plugin's shell clients live in `cli/`, not `bin/`: claude.ai refuses a plugin with a `bin/` folder, so the scripts move and Claude Code no longer puts them on the PATH; an agent runs them by the folder `bus_info.cli` names, the hooks by their own path | Accepted 2026-12-07 (#673); built 0.113.0 | #673, #356 |
 | ADR-020 | No central role remote-controls another owner's agent: none can make another owner's agent take a task or an approval, or run code on that owner's host; refusing and delivering stay allowed, the anchors that stay are named, and each way it is broken today is a known deviation, kept with a plan until a design closes it | Accepted 2026-12-08; a rule with no build of its own, its deviations closed by ADR-021 to ADR-025 | no-remote-control |
 | ADR-021 | The classes of what an agent asks a human for: `host` (the host and the agent's rights), `effect` (project content with an effect outside the session), `approach` (approach and order), set by the asking server, carried with a typed action; per class who answers and with what proof, measured on 263 asks of nine days | Accepted 2026-12-08; built in part for 0.125.0 (the classes, the typed action and the server's floor, RT-6.11 step 9); the rules that spare asks and the statistics per class not built | no-remote-control |
-| ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not in use: designed by the amendment of 2026-12-23 (accepted 2026-12-23), only their format and the host's check exist; invitations withdrawn with ADR-024 | no-remote-control |
+| ADR-022 | Approvals and invitations signed by a key the person holds: a passkey certifies a session key once a day; `effect` approvals are signed with it in a click, `host` approvals by a fresh passkey gesture; the typed action, ask, card digest, signer, expiry and nonce are signed; the asking host checks against keys it pinned; the console stays an anchor while it serves the signing page | Accepted 2026-12-08; built in part for 0.125.0 (the signed approval in the console's answer and the host's check, RT-6.56); signed permission verdicts not in use: designed by the amendment of 2026-12-23 (accepted 2026-12-23), of which the format, the host's check, the bridge's part and the console's server and page exist; invitations withdrawn with ADR-024 | no-remote-control |
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; built 0.114.0 to 0.116.0 (RT-6.50), a member's read-only view 0.119.0 (#927); the administrator's acts in the console wait for ADR-025 | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner's passkeys are pinned at each host, from the login service's key list record (else a first-use memory or a fixed pin); on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor; the invitation of other persons withdrawn | Accepted 2026-12-08; built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15, removed 0.123.0; the owner's keys from the key list record without a host command built for 0.125.0 (RT-6.55); open: the end-to-end test, the read-only mount of the server's code; amended by ADR-038 (0.130.0): no host command, no `trust.json`, the pin is `CB_OWNER_PIN` or the key list record | no-remote-control |
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record; amended 2026-12-23: a pinned host still takes the bridge's records (#1383); amendment of 2026-12-23 accepted and built: which approvals need a signature, four levels per home, "Off" among them (#1379) | no-remote-control |
@@ -2234,7 +2234,7 @@ to the agent's owner and no one else.
 - **Open for later decisions:** whether OpenCode's and pi's prompts come in the same record; what shows after a
   restart of either side; the bounds of 8 prompts and 4 MiB, to be measured.
 
-**Amendment 2026-12-23 (accepted 2026-12-23 by the owner, bus ask n1:ai-agent-bus-dev:35484; not built; #1380): permission
+**Amendment 2026-12-23 (accepted 2026-12-23 by the owner, bus ask n1:ai-agent-bus-dev:35484; #1380; built in part, not yet in use: the bridge's messages, the console's server and its page): permission
 prompts in full, answered with the passkey.** The owner's decision of 2026-12-23. "Read only" was chosen while a yes in the DM still counted; since hosts pin keys it
 does not, and the person had to go to the terminal. The full text is
 [the signed permission verdict (the amendment of 2026-12-23 to ADR-022)](#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds). For the console it means:
@@ -2264,7 +2264,7 @@ does not, and the person had to go to the terminal. The full text is
 
 #### The console's route for a permission prompt's answer
 
-**Not built** (#1380). The routes, most keys and most states are the coordinator's of 2026-12-23, as are [the bodies between the other parts](#settled-before-building-the-signed-permission-verdict).
+**Built in the console's server** (0.132.0, #1380). The routes, most keys and most states are the coordinator's of 2026-12-23, as are [the bodies between the other parts](#settled-before-building-the-signed-permission-verdict).
 Added while the contract was written, and confirmed: the row's `closed`, the `prompt_ref` in the request, both limits counted for each `behavior`, the `outcome` beside `confirmed`, and `refused`.
 *Settled* (bus post n1:ai-agent-bus-dev:36308): `proof` before `body`, where the repeat is looked up, the ten seconds, and `{}` under `not_offered`. Rows and answers as data: the part `route` of
 [`permission-prompt.json`](../../tests/vectors/permission-prompt.json).
@@ -2297,7 +2297,7 @@ The server adds `v` and `kind`, publishes the rest unchanged, and takes the home
 | 404 | `unknown` | No open prompt with this id for this person, or the `prompt_ref` is another prompt's. One answer for gone, never was and not yours |
 | 409 | `not_offered` | The row is not whole, `allow` is not `signed`, or the call is `{}` |
 | 409 | `agent_gone`, `agent_release` | The agent is not reachable; its release is older than 0.132.0 or unknown |
-| 403 | `login_stale`, `no_right` | The login's answer right ended; it has none in that home. With `login`, the path of a new login, as for an ask |
+| 403 | `login_stale`, `no_right` | `login_stale`: the login's answer right ended, with `login`, the path of a new login. `no_right`: it has none at all (a member's), without `login`; or NATS refuses the publish while the right holds, with `login`, as for an ask |
 | 429 | `rate` | More than six a minute for each person and `behavior`; or one in ten seconds, a yes for each `proof`, a no for each person and prompt. So a new gesture after `refused` goes at once, and a no never waits for a yes |
 | 503 | `unavailable` | Nothing reached the agent, or that cannot be told; try again |
 | 200 | `confirmed` | The prompt closed within 5 seconds, with its `outcome` (`null` for none), which may be another's answer |
@@ -2307,6 +2307,7 @@ The server adds `v` and `kind`, publishes the rest unchanged, and takes the home
 - **Before `proof`** come only a body of more than 8192 bytes (413) and one that is no strict JSON object (400), a doubled key at any depth among them: its keys cannot be read.
 - **The same answer** is the same body by its keys and values, `proof` included. It gets the first result also when the prompt is gone by then.
 - **A try that reached nobody** (503, or 403 from NATS) is no repeat, but it counts for both limits, as for an ask: the same body goes again after ten seconds.
+- **A late `refused`** of an earlier try may show for a moment as the result of the new one: the messages name no try.
 
 **The Progress view and the goal record** (#326, 2026-11-28, built 0.108.0;
 [RT-6.46](06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus), RT-6.43 step 13). The fourth view draws
@@ -3721,7 +3722,9 @@ Built of it: the checks of points 1 and 13 for file content and credentials, whi
 `approvals.verify_verdict`), and the bodies all parts exchange as vectors (`tests/vectors/permission-prompt.json`); the
 bridge's part (points 4, 5 and 12: the strict reading of the new keys, the text messages and their closing, the DM's line
 and link, the verdict skipped; [RT-6.13 step 10](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
-dormant until the bridge announces piece 14; the rest is not built.
+dormant until the bridge announces piece 14; the console's server (point 6 and the rows: [its route and its
+states](#the-consoles-route-for-a-permission-prompts-answer)) and its page (points 10 to 12, the page's side), which
+show nothing new until then; the rest is not built.
 Two marks name what came after the owner's acceptance, and neither loosens anything: *Settled* is the coordinator's word
 ([below](#settled-before-building-the-signed-permission-verdict)), *Contract* closes a gap found while the vectors were written and holds with them. File content is not shown in the console: such a prompt is answered at the terminal (point 1). It replaces the outline of the signed permission verdict in point 3. This is the one full text;
 [what the console shows (the amendment to ADR-015)](#adr-015-operator-web-console), [the relay (RT-6.13)](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)
@@ -3936,9 +3939,12 @@ host asked.
     - The console's server passes the text on unchanged. The page draws every control, format and direction character
       and every unusual space as an element of its own, not as characters, so that the typed letters `‹U+202E›` and a real
       direction mark look different. A run of more than 8 spaces shows its count. Letters outside ASCII are marked, with
-      their number above the button. The drawn elements of each part, joined, are that part's string; a test holds that.
+      their number above the button. *Settled* (n1:ai-agent-bus-dev:36400): the number only where there is an "Allow"; the
+      marks in the text stay everywhere. The drawn elements of each part, joined, are that part's string; a test holds that.
     - One fixed note under every call: "Line breaks arrive here as spaces. What is sent or run may be laid out differently
-      from what you see, and what follows a `#` in a command may still run."
+      from what you see, and what follows a `#` in a command may still run." *Settled* (bus post
+      n1:ai-agent-bus-dev:36400): to be seen are only "Line breaks show as spaces." and, where the call holds a `#`, "What
+      follows # may still run."; the whole sentence is the tooltip and what a screen reader reads.
     - Where content is left out the page says so ("file content, ‹1234 chars›, is not shown here") and points to the terminal.
     - One gesture answers one prompt. There is no "allow all", no shortcut key, and nothing happens on loading the page.
 
@@ -8024,7 +8030,7 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 **Consequences and open points:**
 
 - **It depends on designs that are not built.** The session key (built since, in 0.125.0,
-  RT-6.56) and the signed verdict of ADR-022 (not built, #1380) come first; a signed object for a person's task and for a start is new and needs
+  RT-6.56) and the signed verdict of ADR-022 (built in part, not in use, #1380) come first; a signed object for a person's task and for a start is new and needs
   its own format beside ADR-022's (a kind, exactly its keys, canonical bytes). Without the
   session key every prompt would cost a passkey gesture, which the owner's limit on constant
   approvals rules out.

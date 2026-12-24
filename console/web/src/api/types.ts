@@ -393,10 +393,12 @@ export type NoticeSeen = "confirmed" | "sent"
  * their records came back (`confirmed`), not yet (`sent`) or there was none (`none`). */
 export interface NoticesSeenAll { state: "confirmed" | "sent" | "none"; n: number }
 
-/** `GET /v1/prompts` (RT-6.43, the permission prompts, read only): a tool permission prompt the
- * bridge relayed as a DM to the operator, for one of the operator's own agents. `text` is the DM's
- * text cut to 500 characters (`cut` says so), shown as plain text; `asked` and `closed` are Unix
- * seconds. Nothing is answered through the console. */
+/** `GET /v1/prompts` (RT-6.43 step 15, the table "The console's route for a permission prompt's
+ * answer" in ADR-015): a tool permission prompt of one of the operator's own agents. `text` is the
+ * DM's text cut to 500 characters (`cut`), "" for a prompt the record does not list; `asked` and
+ * `closed` are Unix seconds. `salt`, `call` and `description` are there only while the whole text is,
+ * unchanged from the host: the page neutralizes them when it draws them. A server before 0.132.0
+ * sends none of the keys from `tool` on; http.ts reads them as null and `answerable` false. */
 export interface PermissionPrompt {
   agent: string
   name: string
@@ -405,10 +407,31 @@ export interface PermissionPrompt {
   text: string
   cut: boolean
   asked: number
-  state: "open" | "answered" | "expired"
+  state: "open" | "answered" | "expired" | "closed"
   closed: number
   where: string
+  tool: string | null
+  allow: "plain" | "signed" | "terminal" | null
+  salt: string | null
+  call: string | null
+  description: string | null
+  /** A hint for the buttons; the server's route and the host check again. */
+  answerable: boolean
+  last: "refused" | null
+  outcome: PromptOutcome | null
 }
+
+export const PROMPT_OUTCOMES = ["allowed", "denied", "lapsed", "terminal"] as const
+export type PromptOutcome = (typeof PROMPT_OUTCOMES)[number]
+
+/** `POST /v1/prompts/answer`: an allow always with its signed proof, a deny never, but with the
+ * name of the prompt it means. Nothing about who answers: the server takes that from the login. */
+export type PromptAnswer = { agent: string; request: string } & (
+  { behavior: "allow"; proof: string } | { behavior: "deny"; promptRef: string })
+
+/** 200 `confirmed` (with what the prompt ended in) or `refused` (the host refused the signature),
+ * 202 `sent`: published, no word back. */
+export type PromptSent = { state: "confirmed"; outcome: PromptOutcome | null } | { state: "refused" } | { state: "sent" }
 
 export interface Ask {
   /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
@@ -828,8 +851,10 @@ export interface ConsoleApi {
   watchFleet(onEvent: (event: FleetEvent) => void,
              onState?: (state: ConnState) => void): () => void
   asks(): Promise<Ask[]>
-  /** `GET /v1/prompts`: the operator's own agents' permission prompts, read only (RT-6.43). */
+  /** `GET /v1/prompts`: the operator's own agents' permission prompts (RT-6.43). */
   prompts(): Promise<PermissionPrompt[]>
+  /** `POST /v1/prompts/answer`; a refusal is an AnswerRefused with the server's `state`. */
+  answerPrompt(answer: PromptAnswer): Promise<PromptSent>
   /** `GET /v1/notices`: the theft notices about the operator's own login key (RT-6.34). */
   notices(): Promise<TheftNotice[]>
   /** `POST /v1/notices/confirm?id=`: the owner's "Seen" on one of them (RT-6.34), the
