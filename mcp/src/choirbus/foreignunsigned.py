@@ -134,16 +134,20 @@ def _signed_noted() -> bool:
 
 def _certain(got: Standing, signed: Setting, look: _Look) -> None:
     """_Doubt while something unknown may speak against every unsigned record."""
-    if got.kind not in (NEVER, ONCE):
-        raise _Doubt(unsigned.why_not(got))
+    if why := _owner_doubt(got):
+        raise _Doubt(why)
     if signed.doubt:
         raise _Doubt(signed.why)
     if not look.home:
         raise _Doubt(fr.NO_HOME)
-    if got.owner != ownerkeys._login():
-        raise _Doubt("the attested owner is not this host's own login, or not known now")
     if why := follow.carrier_unread() or _signed_unchecked():
         raise _Doubt(why)
+
+
+def _owner_doubt(got: Standing) -> str:
+    if got.kind not in (NEVER, ONCE):
+        return unsigned.why_not(got)
+    return "" if got.owner == ownerkeys._login() else "the attested owner is not this host's own login, or not known now"
 
 
 def _signed_unchecked() -> str:
