@@ -3173,9 +3173,22 @@ class _Foreign(_Signed):
     stranger: Agent | None = None
     seen: list[dict] = dataclasses.field(default_factory=list)
     older: list[_Request] = dataclasses.field(default_factory=list)  # from before the first record
-    done: list[_Request] = dataclasses.field(default_factory=list)  # released
+    done: list[_Request] = dataclasses.field(default_factory=list)  # released by an answer of dana's
     own: str = ""  # the asked agent's own thread in Mattermost
     iat: int = 0
+    _seen_by: Any = None  # the console session last used
+
+    @property
+    def browser(self) -> Any:
+        """dana's console session; a new one (`danas_browser`) once it has read the bus: until then its Asks page is
+        empty, which would say nothing about the asks."""
+        browser = danas_browser()
+        if browser is not self._seen_by:
+            self._seen_by, ends = browser, time.monotonic() + 20
+            while self.name not in json.dumps(console_fetch(browser, "GET", "/v1/my-agents")) and time.monotonic() < ends:
+                time.sleep(1)
+            time.sleep(2)
+        return browser
 
     # --- the record -------------------------------------------------------------------------------------------
 
@@ -3279,7 +3292,9 @@ class _Foreign(_Signed):
         """The event that hands the agent the post's text, {} when none does in time."""
         return await _heard_until(self.a, self.seen, lambda e: r.marker in json.dumps(e), timeout) or {}
 
-    async def released(self, r: _Request, what: str) -> None:
+    async def released(self, r: _Request, what: str, by_setting: bool = False) -> None:
+        """The agent gets `r`: by dana's answer, which the host keeps, or because the setting accepts it, which a
+        later session judges anew by the record then in force (RT-6.63 step 5)."""
         ev = await self.comes(r)
         post = ev.get("post") or {}
         check(self.row, post.get("id") == r.post and r.marker in str(post.get("message")),
@@ -3291,7 +3306,8 @@ class _Foreign(_Signed):
             thread = json.dumps(await self.a.call("get_thread", post_id=r.root), ensure_ascii=False)
             check(self.row, r.marker in thread, f"{what}: get_thread shows its text too", thread)
         await self.came_once(r, what)
-        self.done.append(r)
+        if not by_setting:
+            self.done.append(r)
 
     async def came_once(self, r: _Request, what: str) -> None:
         """No event hands the text over again, neither the post nor the bridge's copy of it."""
@@ -3673,10 +3689,10 @@ async def _row24_yes_here(s: _Foreign) -> None:
         s.dana_says(ask, YES_HERE, what)
         await s.released(r, what)
         await s.holds("approved")
-        await s.released(waits, f"{what}: the second request that waited")
+        await s.released(waits, f"{what}: the second request that waited", by_setting=True)
         await s.unasked(waits, f"{what}: the second request that waited")
     for r in (await s.agent_writes(), await s.person_writes(STRANGER, to=s.name)):
-        await s.released(r, f"{what}: the next one, of {r.who}")
+        await s.released(r, f"{what}: the next one, of {r.who}", by_setting=True)
         await s.unasked(r, f"{what}: the next one, of {r.who}")
 
 
@@ -3708,6 +3724,9 @@ async def _row24_next_session(s: _Foreign, meanwhile: Callable[[], Awaitable[Non
     for r in hidden:
         old = " from before the first record" if r in s.older else ""
         s.hides(r, await s.reading_ways(r), f"{what}: in its next session, {r.marker}, a post of {r.who}{old}")
+    # only once the session listens, as every real one does, its inbox connects and the host judges the held posts
+    # again; not before the reads above, since an answer from Mattermost may release one of them then
+    await _heard_until(s.a, s.seen, lambda e: False, 2)
     await s.readable_later(what)
 
 
@@ -3906,7 +3925,7 @@ async def _row24_members(s: _Foreign) -> None:
     if not await s.choose("members"):
         return
     r = await s.agent_writes()
-    await s.released(r, "'Home members', an agent of the home")
+    await s.released(r, "'Home members', an agent of the home", by_setting=True)
     await s.unasked(r, "'Home members', an agent of the home")
     got = dir_cmd("public", s.home, "on")
     check(s.row, got.returncode == 0, "the home is made public", got.stderr[-300:])
@@ -3960,6 +3979,7 @@ async def _row24_both(s: _Foreign, p: _Signed, by_agent: bool) -> None:
     """One post that names two agents of dana's: each server asks for its own, and each answer releases it to one."""
     r = await (s.agent_writes(beside=p.name) if by_agent else s.person_writes(STRANGER, to=f"{s.name} @{p.name}"))
     what, tags = f"a post of {r.who} that names two agents", p.a.tags
+    first, second = [str((await x.a.on_bus()).get("nats_name")) for x in (s, p)]
     await s.told_held(r, what)
 
     def asks() -> dict[str, dict]:
@@ -3969,20 +3989,20 @@ async def _row24_both(s: _Foreign, p: _Signed, by_agent: bool) -> None:
     await asyncio.sleep(3)  # a third one would be here
     got, rows, copies = asks(), s.rows(r), s.copies(r)
     s.shows(r, rows, copies, what)
-    if not check(s.row, (set(got), len(rows), len(copies)) == ({s.name, p.name}, 2, 2), f"{what}: dana is asked once for each",
+    if not check(s.row, (set(got), len(rows), len(copies)) == ({first, second}, 2, 2), f"{what}: dana is asked once for each",
                  (list(got), len(rows), len(copies))):
         for x in got.values():  # the next case needs none open
             s.dana_says(x, ONCE, what)
         return
-    s.dana_says(got[s.name], ONCE, f"{what}, for the first")
+    s.dana_says(got[first], ONCE, f"{what}, for the first")
     await s.released(r, f"{what}, 'Once' for the first")
 
     def came() -> list[str]:
         return [t for t in tags if r.marker in t]
 
-    check(s.row, not came() and p.name in asks(), f"{what}: the second has nothing of it yet, its ask is open",
+    check(s.row, not came() and second in asks(), f"{what}: the second has nothing of it yet, its ask is open",
           (tags[-3:], list(asks())))
-    s.dana_says(got[p.name], ONCE, f"{what}, for the second")
+    s.dana_says(got[second], ONCE, f"{what}, for the second")
     await _until(came, 45)
     await s.came_once(r, f"{what}, the first after the second's answer")
     check(s.row, len(came()) == 1, f"{what}: 'Once' for the second hands it over there, once", came() or tags[-3:])
