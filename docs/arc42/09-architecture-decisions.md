@@ -5386,7 +5386,7 @@ Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), fo
 means that no key of the person was ever pinned at their hosts, so removing a passkey switches no signature off (2026-12-23);
 unsigned, only a person's settings for their own agents count, "Accept foreign requests from" (ADR-045) among them, each person
 deciding for themselves (2026-12-24). Decided with the acceptance: following ("Accept tasks from") counts unsigned
-too, and at the first passkey the page offers to sign the unsigned settings in one gesture (point 4). With a passkey
+too, and at the first passkey the page offers to sign the unsigned settings in one step (point 4). With a passkey
 every one of them stays signed. The scenario is
 [RT-6.64](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey).
 
@@ -5422,7 +5422,9 @@ chat account already has on that host.
 4. **The first passkey.** The login service writes the key list record at once (RT-6.55 step 4). Each host pins at first use
    and from then on takes **no unsigned record**, for good, since its memory holds the entry; a new host pins from the record.
    Until the person signs, the signed defaults hold (follow nobody, "All", "as today"). The page shows the unsigned settings and
-   offers to sign them all in one gesture (the owner's decision of 2026-12-24). The unsigned records stay on the carrier until their 90 days and count nowhere.
+   offers to sign them all in one step (the owner's decision of 2026-12-24): one gesture per record, since a gesture signs
+   exactly one record (its challenge is that record's hash), and the page says "1 of n". Following has one record per
+   home, so n counts each of them and the record of foreign requests (ADR-045 point 2, "two records, two gestures"). The unsigned records stay on the carrier until their 90 days and count nowhere.
 5. **Older hosts** refuse an envelope whose `proofs` are not their kind's (`pinning.parse_envelope`) and keep what holds without
    a record: they follow nobody and keep foreign requests "as today". Stricter, never looser.
 
@@ -10108,11 +10110,19 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    - **A yes to one person lives in the record:** "Yes, and here" signs a new record with the person
      added to that home's `people`. **Revoked** by a new record without them: the Manage page lists the
      approved persons of each home, each with a remove. The record replaces the whole one before.
+   - **A yes never erases earlier ones, also from a second browser** (in 0.132.0, the coordinator's
+     decision, bus ask n1:ai-agent-bus-dev:36986). The page does not build the new record from what it
+     remembers: the host puts the signed record it holds on the ask card, the page verifies it against the
+     person's own keys, adds the one person and signs anew. Agents name the `iat` of the record in force
+     in their presence, as for `chat-approvals`; where the browser or any agent knows a higher `iat` than
+     the card's record, the page signs nothing and offers only "Once" and "No". The Manage page in a
+     second browser says that someone signed elsewhere and overwrites nothing without showing that
+     record first.
    - **Decided by the owner** (2026-12-24, bus ask n1:ai-agent-bus-dev:36778): **signed with a passkey,
      unsigned without one,** each person deciding for themselves. "Without a passkey" means that no key of
      the person was ever pinned at their hosts. With a pinned key every record is signed, also one that
      only narrows; without, the host takes the unsigned record by the unsigned way, described once in
-     the scenario "a person's own settings without a passkey" (#1507, with ADR-025's amendment of 2026-12-24). **The risk:** without a passkey, whoever takes over the
+     the scenario [a person's own settings without a passkey (RT-6.64)](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey) (with ADR-025's amendment of 2026-12-24). **The risk:** without a passkey, whoever takes over the
      person's login can approve themselves. With one, a hijacked login can only drop a record.
    - **Two records, two gestures.** "Require Signed Approvals" and this setting are two records. The
      page's one "Sign" over the box signs each record that changed, one gesture after the other, and says
@@ -10143,7 +10153,7 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    - **"Yes, and here"** in the console: the person is added to the record (point 5), with the passkey
      where a key is pinned, unsigned where none ever was, and the linked post goes to the agent. **In
      Mattermost** it counts as "Once", with a link to the console's Manage page, also without a pin: the
-     record is written only by the person's own console login (the unsigned way's path, #1507),
+     record is written only by the person's own console login (the unsigned way's path, RT-6.64),
      and neither the bridge nor the host may write it in the person's name.
    - **"Once"** releases exactly the linked post, unchanged, marked `request_ok`.
    - **"No"**: the post stays held. The no is kept in the shared store for 30 days for that person and
@@ -10157,9 +10167,12 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    - **An agent:** its owner by its attestation (`fleet.owner_of`). Approving it approves its person,
      by the same anchor.
    - **A person in a home the console's user owns:** anchor and name from that home's members in
-     `GET /v1/homes`.
-   - **A person in another person's home:** no source today (`GET /v1/homes` names only the owner of
-     such a home, RT-6.50 step 4), so in 0.132.0 only "Once" and "No". A route of the login service
+     `GET /v1/homes`. Today that list names members only (RT-6.50 step 4); in 0.132.0 the login service
+     adds each member's anchor as the identity record holds it (`anchorRaw`), to the home's owner only, in
+     a PR of its own (the coordinator's decision, bus ask n1:ai-agent-bus-dev:36986). So such persons keep
+     "Yes, and here" in 0.132.0.
+   - **A person in another person's home, or without an anchor:** no source (`GET /v1/homes` names only
+     the owner of such a home, RT-6.50 step 4), so only "Once" and "No". A route of the login service
      answering one anchor's name in a home is a later step, not 0.132.0: it makes foreign members' names
      readable and takes the full way.
    - **On a mismatch** (another owner, no member, a failed lookup) no record is written; the ask offers
@@ -10190,17 +10203,22 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    into an answer: no secrets, no credentials, nothing of other people's private posts.
 8. **Build plan: four PRs for 0.132.0 with the signed record only, the unsigned way in 0.133.0.** Fixed by
    the owner's acceptance (bus ask n1:ai-agent-bus-dev:36866).
+   - *0.132.0, the members' anchors in `GET /v1/homes`,* to the home's owner only (point 5), in the login
+     service, a PR of its own.
    - *0.132.0, the record and its evaluation,* with no effect yet: kind `foreign-requests` in both
      implementations of the signed objects with shared vectors, the host's judgement beside
      `approvallevel.py`, `bus_info`.
    - *0.132.0, holding back and the ask at the host:* the stored entry and all read paths, tasks first, the
-     server's ask and its three answers, what is no request, the runtime texts, tests;
+     server's ask with the signed record in force on its card and its three answers, the record's `iat` in
+     the presence, what is no request, the runtime texts, tests;
      [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built.
    - *0.132.0, the Manage page:* the column and the choice (after #1496), two records in a row, the
-     approved persons with ×; it signs through `/v1/trust/send`, unchanged.
-   - *0.132.0, the Asks page:* the anchor lookup and the buttons "Once", "Yes, and here" and "No".
+     approved persons with ×, the note that someone signed elsewhere; it signs through `/v1/trust/send`,
+     unchanged.
+   - *0.132.0, the Asks page:* the anchor lookup, the card's record verified and the `iat` compared, and the
+     buttons "Once", "Yes, and here" and "No".
    - *0.133.0, the unsigned way (#1507)* in its two PRs, the host and the console: the scenario "a person's
-     own settings without a passkey" (#1507, with ADR-025's amendment of 2026-12-24).
+     own settings without a passkey" ([RT-6.64](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey), with ADR-025's amendment of 2026-12-24).
    - *Later:* several requests in one ask; a limit per hour; the second system reply after a no;
      the level in the presence; the bridge's member mark; the name lookup for another person's home; "What
      others get" (answers yes, tasks no, approvals no, proposed by the canvas); a signed "No, everywhere".
