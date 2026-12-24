@@ -1,0 +1,90 @@
+"""The foreign-request gate's calls out (RT-6.63 steps 5 to 7): into the store, which may wait for its lock or fail
+to write (`off_loop`), and to the chat: the server's own reply to the requester, closing its ask, a held post that
+is gone, and reading a held post again (`original`). foreigngate decides when."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from . import a2a, asks, foreignhold, stats
+from .foreignask import WRITE_AGAIN_TEXT
+from .foreignhold import Held
+from .ids import dm_seq
+
+if TYPE_CHECKING:
+    from .port import ChatPort
+
+log = logging.getLogger(__name__)
+
+UNREAD: Any = object()  # what `original` gives when the read failed: tried again, never "write anew"
+BUSY_TRIES = 3  # a store call whose lock was not free, or whose write failed (foreignhold.Busy), so often in all,
+BUSY_RETRY_SEC = 0.2  # this many seconds apart (the lock itself waits foreignhold.LOCK_SEC)
+
+
+async def off_loop(fn: Callable[..., Any], *args: Any, **kw: Any) -> Any:
+    """A call into the store, whose lock may wait up to foreignhold.LOCK_SEC: in a thread, never in the loop. A
+    write whose lock was not free or that failed (foreignhold.Busy: nothing counted) is tried again, BUSY_TRIES in
+    all; then Busy goes to the caller, which keeps the post to be judged again."""
+    for n in range(BUSY_TRIES):
+        try:
+            return await asyncio.to_thread(fn, *args, **kw)
+        except foreignhold.Busy as exc:
+            if n + 1 >= BUSY_TRIES:
+                raise
+            log.info("foreign requests: the store waits (%s): tried again", exc)
+            await asyncio.sleep(BUSY_RETRY_SEC)
+    raise foreignhold.Busy("not tried")
+
+
+async def system_reply(client: ChatPort, held: Held, text: str) -> None:
+    """The server's own reply to the requester: in their thread, or for a DM (`n1:@dm:…`, no thread) a DM back."""
+    stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
+    props = {a2a.system_key(): True}
+    try:
+        if dm_seq(held.post) is not None:
+            send = getattr(client, "dm", None)
+            if send is None or not await send(held.who, text, props=props):
+                log.info("foreign requests: no DM back to %s: not over NATS", held.who)
+            return
+        await client.post(text, channel_id=held.channel or None, root_id=held.root or held.post, props=props)
+    except Exception as exc:  # noqa: BLE001 — the ask is out all the same
+        log.info("foreign requests: no system reply for %s: %s", held.post, type(exc).__name__)
+
+
+async def close_ask(client: ChatPort, held: Held) -> None:
+    """The server's ask for `held` closed: no longer open for the agent, marked done for the person."""
+    if not held.ask or held.ask == foreignhold.RESERVED:
+        return
+    asks.resolve(held.agent, held.ask)
+    try:
+        await client.add_reaction(held.ask, a2a.done_reaction())
+    except Exception as exc:  # noqa: BLE001 — closed here all the same
+        log.info("foreign requests: the old ask %s not marked: %s", held.ask, type(exc).__name__)
+
+
+async def lost(client: ChatPort, held: Held) -> None:
+    """The held post is not there to read again (a restart, RT-6.63 step 7): its ask closed, the requester,
+    where it was asked about, asked to write anew; the entry stays, its text hidden."""
+    await close_ask(client, held)
+    if not held.gone and held.asked_about:
+        await system_reply(client, held, WRITE_AGAIN_TEXT)
+    await off_loop(foreignhold.update, held.post, gone=True, pending=False, wants_ask=False)
+
+
+async def original(client: ChatPort, held: Held) -> Any:
+    """The held post as it is now, read again for its release: from the session's memory (a DM too, which has no
+    thread), else from its thread; None when it is not there, UNREAD when the read failed."""
+    known = getattr(client, "known_post", None)
+    if callable(known) and (post := known(held.post)) is not None:
+        return post
+    if dm_seq(held.post) is not None:
+        return None
+    try:
+        thread = await client.thread(held.root or held.post)
+    except Exception as exc:  # noqa: BLE001 — not read: tried again
+        log.info("foreign requests: post %s not read again: %s", held.post, type(exc).__name__)
+        return UNREAD
+    return next((p for p in thread.posts if p.id == held.post), None)

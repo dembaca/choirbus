@@ -13,7 +13,7 @@ import pytest
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import HOME, ME, NOW, _offer, _record, host  # noqa: F401
 
-from choirbus import (asks, channel, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
+from choirbus import (asks, channel, foreignanswer, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
                       identity, natsbus, server, trust)
 from choirbus.foreignhold import Held
 from choirbus.model import Me, Post, Thread
@@ -352,12 +352,12 @@ def test_on_a_host_without_pins_the_ask_goes_to_the_attested_owner(monkeypatch: 
     client = Client()
     client.attestation = SimpleNamespace(owner_anchor="carl.example", owner_name="carl", home_public=False)
     assert foreigngate.owner(client) == ("carl.example", "carl")
-    assert asyncio.run(foreigngate._from_owner(client, "hu:carl~example"))  # a subject's spelling
-    assert not asyncio.run(foreigngate._from_owner(client, OTHER_TRUSTED))
-    assert not asyncio.run(foreigngate._from_owner(client, "mm-dembaca"))  # another account's username
+    assert asyncio.run(foreignanswer.from_owner(client, "hu:carl~example"))  # a subject's spelling
+    assert not asyncio.run(foreignanswer.from_owner(client, OTHER_TRUSTED))
+    assert not asyncio.run(foreignanswer.from_owner(client, "mm-dembaca"))  # another account's username
     client.attestation = None
     assert foreigngate.owner(client) == ("", "")
-    assert not asyncio.run(foreigngate._from_owner(client, "hu:carl.example"))
+    assert not asyncio.run(foreignanswer.from_owner(client, "hu:carl.example"))
 
 
 def test_home_members_only_outside_a_public_home(monkeypatch: pytest.MonkeyPatch) -> None:
