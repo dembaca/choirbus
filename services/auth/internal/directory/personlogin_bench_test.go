@@ -84,13 +84,15 @@ func benchStore(b *testing.B, n int) (*Store, time.Time) {
 			b.Fatal(err)
 		}
 	}
-	putBenchRecords(b, c, s, n, now)
+	putBenchRecords(b, s, n, now)
 	return s, now
 }
 
 // putBenchRecords writes benchStore's n trust records.
-func putBenchRecords(b *testing.B, c context.Context, s *Store, n int, now time.Time) {
+func putBenchRecords(b *testing.B, s *Store, n int, now time.Time) {
 	b.Helper()
+	c, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
 	for i := range n {
 		if err := s.PutAgentTrust(c, benchRecord(i, now)); err != nil {
 			b.Fatal(err)
