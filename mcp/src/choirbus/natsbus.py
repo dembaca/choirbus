@@ -3011,6 +3011,9 @@ class NatsBus:
         # The open asks for the ask record (RT-6.43 step 5): the MCP server sets it; `human` is the asked human's username, mapped here through
         # the own attestation. None publishes no record.
         self.ask_source: Callable[[], Iterable[OpenAsk]] | None = None
+        # The asks the record at a clean bye keeps for the console (#1547, RT-6.43 step 5): the MCP
+        # server's own open asks under 24 h; None sends the empty list of before.
+        self.bye_ask_source: Callable[[], Iterable[OpenAsk]] | None = None
         # #1265: the unsigned answers this host dropped, for the hint record; None: no record.
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
         self._hint_sent: tuple[askhint.AskHint, ...] | None = None  # the hints of the last record
@@ -3324,8 +3327,8 @@ class NatsBus:
         nc = self._nc
         if nc is not None and self._connected:
             if self.ask_source is not None and not self._home_away():
-                try:  # at the bye an empty list once: the console drops the asks at once (RT-6.43 step 5)
-                    await nc.publish(self._ask_subject, encode_ask_record((), self._iat()))
+                try:  # at the bye the asks kept for the console, or an empty list (RT-6.43 step 5, #1547)
+                    await nc.publish(self._ask_subject, self._bye_ask_body())
                 except Exception as exc:  # noqa: BLE001 — the record runs out by its exp anyway
                     log.info("nats bus: stop: the empty ask record: %s", type(exc).__name__)
                 try:  # and its state record (#1295): the other sessions stop holding its asks at once
@@ -4171,6 +4174,19 @@ class NatsBus:
             sent += 1
         self._cards_sent &= open_ids  # an ask that ended needs no memory
         return sent
+
+    def _bye_ask_body(self) -> bytes:
+        """The ask record at a clean bye (RT-6.43 step 5, #1547): the asks bye_ask_source keeps for
+        the console, in the live record's format and with its exp; an empty list without a source or
+        when it fails. Only stop() sends it: a crash leaves the last live record to its exp."""
+        kept: tuple[OpenAsk, ...] = ()
+        if self.bye_ask_source is not None:
+            try:
+                kept = tuple(dataclasses.replace(a, human=self.human_token(a.human))
+                             for a in self.bye_ask_source())
+            except Exception as exc:  # noqa: BLE001 — in doubt the empty list of before
+                log.info("nats bus: stop: the asks kept at the bye: %s", type(exc).__name__)
+        return encode_ask_record(kept, self._iat(), home=self._channel(self._s.home))
 
     def _iat(self) -> int:
         """A record's issue time: the server's clock as this host last saw it, carried forward
