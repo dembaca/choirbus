@@ -184,7 +184,8 @@ PROVEN = {
         # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again;
         # #1494 (0.133.0): decode_attestation reads the optional `owner_key_list` (absent or unknown: says nothing)
         # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "37755cda2920fb3e0ee1fb7651e12c087e4bb6290e9bc37cbfb8cf79ccdc6f2c",
+        # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again
+        "f42187350b3bd1cfed10c3b84905cd9b1cd3b3324f570bfe115a06867d8c8e3b",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
