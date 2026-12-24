@@ -936,7 +936,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1379 (0.132.0): SKILL.md and a pushed tag: `signature_waived`, an approval that counts without a signature (RT-6.11 step 12).
 # The same (0.132.0): SKILL.md: `signature_waived` says that no signature is needed; a reply in words may say no.
 # #1380 (0.132.0): instructions and runtime-claude-code.md: a permission prompt is answered by DM or in the console; ask for none (RT-6.13).
-_MODEL_TEXT_SHA256 = "482d4f12b54e180052fabd9d715ea027e682f30b13a1ff1f46d021d13a3fdd10"
+# #1530 (0.133.0): the OpenCode plugin's two refusals of a second session drop the "under corral" clause.
+_MODEL_TEXT_SHA256 = "3ac5cac3d3dad6ca70f1dfd8a1aebafaf1b2eeb87967e0d2fca1f929059f18ae"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
