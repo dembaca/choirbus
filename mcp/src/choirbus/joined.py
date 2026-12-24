@@ -136,10 +136,17 @@ def mark(item: dict[str, Any], post: Any, uid: str, *, look: bool = False) -> bo
     author = str((item.get("post") or {}).get("author") or "")
     item["kind"] = KIND
     item.update({k: v for k, v in fields(card, author).items() if v})
-    opened = task_open(str(card.get("description") or ""))
-    if look:
-        return post.user_id not in _seen and opened and listed_wakes(post.id, bool(item.get("foreign")))
+    return (_would_wake if look else _wakes)(item, post, task_open(str(card.get("description") or "")))
+
+
+def _wakes(item: Mapping[str, Any], post: Any, opened: bool) -> bool:
+    """`mark`'s verdict for a hand-over: the author remembered, the budget counted."""
     return _first(post.user_id) and opened and _within_budget(item)
+
+
+def _would_wake(item: Mapping[str, Any], post: Any, opened: bool) -> bool:
+    """`mark`'s verdict for a look: the author not remembered; the post counted once (listed_wakes)."""
+    return post.user_id not in _seen and opened and listed_wakes(post.id, bool(item.get("foreign")))
 
 
 def forget() -> None:
