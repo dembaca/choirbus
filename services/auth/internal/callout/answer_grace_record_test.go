@@ -56,7 +56,13 @@ func TestTheLargestOwnRecordFitsPresence(t *testing.T) {
 	long := strings.Repeat("a", 128)
 	body, err := json.Marshal(PersonRecord{V: 1, Name: long, Anchor: long, IAT: math.MaxInt64, Exp: math.MaxInt64,
 		AnswerUntil: math.MaxInt64, AnswerGrace: math.MaxInt64})
-	if err != nil || len(body) > 4096 || !strings.Contains(string(body), `"answer_grace":`) {
-		t.Fatalf("%d bytes: %s, %v", len(body), body, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) > 4096 {
+		t.Fatalf("%d bytes: %s", len(body), body)
+	}
+	if !strings.Contains(string(body), `"answer_grace":`) {
+		t.Fatalf("no answer_grace in %s", body)
 	}
 }
