@@ -449,7 +449,7 @@ def reserve_ask(post: str, now: float | None = None) -> bool:
         s.held[post] = replace(h, ask=RESERVED if free else "", wants_ask=True)
         got.append(free)
     _change(take, now)
-    return bool(got and got[-1])
+    return bool(got and got[-1]) and post in load(now).held  # _fit may have dropped it at once: no ask
 
 
 def _slot_free(s: _State, h: Held, at: float) -> bool:
