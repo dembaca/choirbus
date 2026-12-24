@@ -8,7 +8,8 @@ the agent marked `request_ok`), held back, or held back with the server's ask. A
 `foreignhold` and read by the agent only as "held back, from <who>". The ask is posted by the server from a fixed
 template (`post_ask`, set by the server), never by the model, to the agent's attested owner, the pinned one; only
 that person's answer counts, a keycap in the chat or the console's (`Gate.for_model`). The inbox's backfill reads
-an open ask's reactions anew at every connect, so an answer the bridge's history holds is applied then.
+an open ask's reactions anew at every connect, from this session's memory: a reconnect within one session applies an
+answer then; one given while no session runs does not reach the next yet (RT-6.63 step 7).
 """
 
 from __future__ import annotations
@@ -74,12 +75,16 @@ def author_of(client: Any, post: Any) -> _Author | None:
 
 
 def owner(client: Any) -> tuple[str, str]:
-    """(anchor, username) of this agent's attested owner where it is this host's pinned owner (ADR-045 point 4),
-    ("", "") where either cannot be read: then today's rule holds."""
-    pinned = anchor(approvallevel._owner(trust.load()))
+    """(anchor, username) of the ask's recipient, the only person whose answer counts (ADR-045 point 4): on a host
+    that pins, the pinned owner where this agent's attestation names them; on a host without pins, the owner the
+    attestation names. ("", "") where it cannot be read: then no ask goes out and nobody answers."""
+    state = trust.load()
     att = _attestation(client)
-    attested = anchor(getattr(att, "owner_anchor", ""))
-    return (pinned, str(getattr(att, "owner_name", ""))) if pinned and attested == pinned else ("", "")
+    attested, name = anchor(getattr(att, "owner_anchor", "")), str(getattr(att, "owner_name", ""))
+    if not state.pinned:
+        return (attested, name) if attested and name else ("", "")
+    pinned = anchor(approvallevel._owner(state))
+    return (pinned, name) if pinned and attested == pinned else ("", "")
 
 
 def _attestation(client: Any) -> Any:

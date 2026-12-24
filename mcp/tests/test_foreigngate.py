@@ -319,6 +319,21 @@ def test_without_an_attested_owner_that_is_the_pinned_one_today_s_rule_holds(gat
     assert _arrive(client, _event(n=2)) == foreigngate.PASS
 
 
+def test_on_a_host_without_pins_the_ask_goes_to_the_attested_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.63 step 6: without a pin the recipient is the owner the attestation names, and only that person's
+    answer counts; no attested owner: nobody."""
+    monkeypatch.setattr(trust, "load", lambda: trust.State())               # a host without pins
+    client = Client()
+    client.attestation = SimpleNamespace(owner_anchor="carl.example", owner_name="carl", home_public=False)
+    assert foreigngate.owner(client) == ("carl.example", "carl")
+    assert asyncio.run(foreigngate._from_owner(client, "hu:carl~example"))  # a subject's spelling
+    assert not asyncio.run(foreigngate._from_owner(client, OTHER_TRUSTED))
+    assert not asyncio.run(foreigngate._from_owner(client, "mm-dembaca"))  # another account's username
+    client.attestation = None
+    assert foreigngate.owner(client) == ("", "")
+    assert not asyncio.run(foreigngate._from_owner(client, "hu:carl.example"))
+
+
 def test_home_members_only_outside_a_public_home(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.63 step 4: a home is public unless its attestation says home_public false."""
     _setting("members", people=())
