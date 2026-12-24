@@ -282,7 +282,7 @@ class Gate:
             await close_ask(self.client, held)
             held = replace(held, ask="", wants_ask=True, reasked=True)
         if held.wants_ask and held.askable(now):
-            return await _ask(self.client, held, setting)
+            return await _ask(self, held, setting)
         return ""
 
     async def release(self, held: Held, tries: int = RELEASE_TRIES, *, last: bool = False) -> bool:
@@ -366,8 +366,12 @@ class Gate:
     async def ask_anew(self, held: Held, post: Any) -> None:
         """The post changed since it was held: the old ask closed, the answer void, asked again about it as it
         is now; by the one path that takes the ask the caller saw off the entry (`foreignhold.clear_ask`)."""
-        if not await _off_loop(foreignhold.clear_ask, held.post, held.ask, answer="", pending=False,
-                               wants_ask=True, digest=foreignhold.digest(post)):
+        try:
+            if not await _off_loop(foreignhold.clear_ask, held.post, held.ask, answer="", pending=False,
+                                   wants_ask=True, digest=foreignhold.digest(post)):
+                return
+        except foreignhold.Busy:  # not written: judged again, which comes back here
+            self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post))
             return
         await close_ask(self.client, held)
         await self.ask_waiting()
@@ -764,7 +768,7 @@ def _waits(got: str, setting: Setting) -> bool:
 
 
 async def _ask_or_later(g: Gate, held: Held, setting: Setting) -> None:
-    if await _ask(g.client, held, setting) == FAILED:
+    if await _ask(g, held, setting) == FAILED:
         g.once_in(_ASKS, RETRY_SEC, g.ask_waiting)
 
 
@@ -795,10 +799,12 @@ def _blank(event: Any, held: Held) -> None:
 
 # --- the ask -------------------------------------------------------------------------------------------------
 
-async def _ask(client: ChatPort, held: Held, setting: Setting) -> str:
+async def _ask(g: Gate, held: Held, setting: Setting) -> str:
     """The server's ask, to the attested owner only (ADR-045 point 4), and once one system reply to the requester.
     One per person, home and agent, at most three open: the slot is taken under the store's lock before the ask
-    goes out (WAITS without one, FAILED when it did not go out: tried again)."""
+    goes out (WAITS without one, FAILED when it did not go out: tried again). A write after it that does not land
+    (Busy) is made up later in this process (`_write_asked`, `_free_slot`)."""
+    client = g.client
     to, send = owner(client)[1], post_ask
     if send is None or not to:
         return WAITS
@@ -808,13 +814,50 @@ async def _ask(client: ChatPort, held: Held, setting: Setting) -> str:
         ask = await send(client, Ask(held, *ask_texts(held, setting), to=to))
     except Exception as exc:  # noqa: BLE001 — the post stays held; the ask is tried again
         log.info("foreign requests: no ask for post %s: %s", held.post, type(exc).__name__)
-        await _off_loop(foreignhold.unreserve, held.post)
+        await _free_slot(g, held.post)
         return FAILED
-    await _off_loop(foreignhold.asked, held.post, ask, setting.iat if setting.record else 0)
+    await _write_asked(g, held.post, ask, setting.iat if setting.record else 0)
     if not foreignhold.held_for(held.agent).get(held.post, held).told:
         await system_reply(client, held, ASKED_TEXT)
-        await _off_loop(foreignhold.update, held.post, told=True)
+        await _write_later(g, held.post, foreignhold.update, told=True)
     return ASKED
+
+
+async def _write_asked(g: Gate, post: str, ask: str, iat: int) -> None:
+    """The ask that went out written on its entry; not written (Busy): counted as asked in this process
+    (`foreignhold.not_written`, so an answer finds it) and written again in RETRY_SEC while its slot is still held."""
+    try:
+        await _off_loop(foreignhold.asked, post, ask, iat)
+    except foreignhold.Busy:
+        foreignhold.not_written(post, ask, iat)
+        if _still_reserved(g, post):
+            g.once_in(" asked " + post, RETRY_SEC, lambda: _write_asked(g, post, ask, iat))
+
+
+async def _free_slot(g: Gate, post: str, again: bool = False) -> None:
+    """The slot of an ask that did not go out freed; not written (Busy): tried again in RETRY_SEC, and once it
+    is free the waiting posts are judged again (no slot stays taken for HELD_SEC)."""
+    try:
+        await _off_loop(foreignhold.unreserve, post)
+    except foreignhold.Busy:
+        if _still_reserved(g, post):
+            g.once_in(" free " + post, RETRY_SEC, lambda: _free_slot(g, post, again=True))
+        return
+    if again:
+        await g.ask_waiting()
+
+
+def _still_reserved(g: Gate, post: str) -> bool:
+    h = foreignhold.held_for(g.me).get(post)
+    return h is not None and h.ask == foreignhold.RESERVED
+
+
+async def _write_later(g: Gate, post: str, fn: Callable[..., Any], **fields: Any) -> None:
+    """A note on the entry that may wait: not written (Busy), tried once more in RETRY_SEC."""
+    try:
+        await _off_loop(fn, post, **fields)
+    except foreignhold.Busy:
+        g.once_in(" note " + post, RETRY_SEC, lambda: _off_loop(fn, post, **fields))
 
 
 # --- the answers -----------------------------------------------------------------------------------------------

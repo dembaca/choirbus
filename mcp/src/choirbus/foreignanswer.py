@@ -60,7 +60,8 @@ async def apply(g: Any, a: Answer, tries: int = ANSWER_TRIES) -> None:
     A lock not free (foreignhold.Busy) loses no answer: it is tried again."""
     held, got, in_force = a.held, a.got, a.in_force
     try:
-        claimed = await off_loop(foreignhold.answer_once, held.post, held.ask, got)
+        no = (held.anchor, held.home, max(held.iat, in_force.iat, 1)) if got == foreignhold.NO else None
+        claimed = await off_loop(foreignhold.answer_once, held.post, held.ask, got, no=no)
     except foreignhold.Busy:
         log.info("foreign requests: the answer to %s waits for the store's lock", held.ask)
         if tries > 1:
@@ -68,8 +69,6 @@ async def apply(g: Any, a: Answer, tries: int = ANSWER_TRIES) -> None:
         return
     if claimed is None:
         return
-    if got == foreignhold.NO:
-        await off_loop(foreignhold.refuse, held.anchor, held.home, max(held.iat, in_force.iat, 1))
     asks.resolve(held.agent, held.ask)
     if got in foreignhold.RELEASED:
         await g.release(claimed)

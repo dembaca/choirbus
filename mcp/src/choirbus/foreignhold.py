@@ -169,6 +169,7 @@ _local = _State({}, {})  # what this session holds where the store cannot be use
 _process = secrets.token_hex(8)  # this process, as an ask's `by` names it
 _handed: set[str] = set()  # the released posts this process handed to its agent (`take`), not collected yet maybe
 _settled: set[str] = set()  # the posts whose entry this process dropped to hand them on (`settle`)
+_unwritten: dict[str, tuple[str, int]] = {}  # post -> (its ask, the record's number) sent, not written (`not_written`)
 _memo: tuple[float, _State] | None = None  # the last read of the store, for the read paths (MEMO_SEC)
 MEMO_SEC = 1.0
 
@@ -192,6 +193,7 @@ def reset() -> None:
         _local.dms.clear()
         _handed.clear()
         _settled.clear()
+        _unwritten.clear()
         _memo = None
         _process = secrets.token_hex(8)
 
@@ -586,12 +588,28 @@ def held_for(agent: str, now: float | None = None) -> dict[str, Held]:
 
 
 def entry_of_ask(agent: str, ask: str) -> Held | None:
-    return next((h for h in held_for(agent).values() if h.ask == ask), None)
+    """The entry whose ask is `ask`, also one whose ask went out while its write waits (`not_written`)."""
+    return next((got for h in held_for(agent).values() if (got := _as_asked(h)).ask == ask), None)
 
 
 def asked(post: str, ask: str, iat: int) -> None:
     """The server's ask for the held post went out."""
     _change(lambda s: _set(s, post, ask=ask, iat=iat, wants_ask=False, by=_process), strict=True)
+    _unwritten.pop(post, None)
+
+
+def not_written(post: str, ask: str, iat: int) -> None:
+    """The ask for `post` went out, but `asked` did not land (Busy): this process counts it as asked meanwhile, so
+    an answer finds its entry (`entry_of_ask`, `answer_once`), and writes it later."""
+    _unwritten[post] = (ask, iat)
+
+
+def _as_asked(h: Held) -> Held:
+    """`h` with the ask this process sent and could not write yet (`not_written`), else as it is."""
+    late = _unwritten.get(h.post)
+    if late is None or h.ask != RESERVED:
+        return h
+    return replace(h, ask=late[0], iat=late[1], wants_ask=False, by=_process)
 
 
 def reserve_ask(post: str, now: float | None = None) -> bool:
@@ -621,29 +639,38 @@ def _slot_free(s: _State, h: Held, at: float) -> bool:
 
 
 def unreserve(post: str) -> None:
-    """The ask for `post` did not go out: its slot is free again, and it waits for the next try."""
+    """The ask for `post` did not go out: its slot is free again, and it waits for the next try. Busy when it was
+    not written."""
     def free(s: _State) -> None:
         if (h := s.held.get(post)) is not None and h.ask == RESERVED:
             s.held[post] = replace(h, ask="", wants_ask=True)
-    _change(free)
+    _change(free, strict=True)
 
 
 def answer(post: str, got: str, now: float | None = None) -> None:
     _change(lambda s: _set(s, post, answer=got), now)
 
 
-def answer_once(post: str, ask: str, got: str, now: float | None = None) -> Held | None:
+def answer_once(post: str, ask: str, got: str, now: float | None = None, *,
+                no: tuple[str, str, int] | None = None) -> Held | None:
     """The answer `got` to the ask `ask` of `post`, set under the entry's lock only while none is set: the entry
     as it is now when this call set it, None when another answer came first (a release happens once). A release
-    stays `pending` until the post is handed to the agent. Busy when the lock is not free: tried again."""
+    stays `pending` until the post is handed to the agent. `no` (anchor, home, the record's number): the "No" for
+    that person and home, in the same write. Busy when the lock is not free: tried again."""
     out: list[Held] = []
+    at = int(time.time() if now is None else now)
 
     def take(s: _State) -> None:
         h = s.held.get(post)
-        if h is not None and h.waits_for(ask):
-            s.held[post] = replace(h, answer=got, pending=got in RELEASED)
-            out.append(s.held[post])
+        if h is None or not (h := _as_asked(h)).waits_for(ask):
+            return
+        s.held[post] = replace(h, answer=got, pending=got in RELEASED)
+        if no is not None:
+            s.nos[_no_key(no[0], no[1])] = (at, max(1, int(no[2])))
+        out.append(s.held[post])
     _change(take, now, local=True, strict=True)
+    if out:
+        _unwritten.pop(post, None)
     return out[0] if out else None
 
 
