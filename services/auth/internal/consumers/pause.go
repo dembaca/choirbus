@@ -38,6 +38,21 @@ func AfterLoss(ctx context.Context, lost bool) context.Context {
 	return context.WithValue(ctx, lossKey{}, true)
 }
 
+// pausedIfBound returns ctx marked as after a loss (AfterLoss) when this login is a new session's
+// (freshSession, the hello's "@presence") and ci, the consumer it may make anew, still has a push
+// subscriber (PushBound, #1401): a host process that died without closing its connection (power
+// cut, frozen machine, network gone), which the server still counts alive, while the new session's
+// hello says no `lost`. What a consumer made anew delivers would else go to the dead connection
+// alone, before the new process has subscribed (RT-6.35 step 3a). Else ctx itself: a new session
+// whose old connection was closed, a first login and a scheduled renewal make no consumer paused.
+func (m *Manager) pausedIfBound(ctx context.Context, ci *consumerInfo, freshSession bool) context.Context {
+	if !freshSession || ci == nil || !ci.PushBound || lostOf(ctx) {
+		return ctx
+	}
+	m.log.Info("consumers", "event", "still bound at a new session, made anew paused", "consumer", ci.Name)
+	return AfterLoss(ctx, true)
+}
+
 func lostOf(ctx context.Context) bool {
 	lost, _ := ctx.Value(lossKey{}).(bool)
 	return lost

@@ -1,0 +1,148 @@
+package callout
+
+// #1401 (RT-6.35 step 3a): a host process that died without closing its connection (power cut,
+// frozen machine, network gone) leaves its push subscriptions bound while the server still counts
+// the connection alive. A new session of the same agent then logs in, its hello with "@presence"
+// and without `lost`. The presence consumer (the session's own attestation), the key-list and the
+// trust-object consumers it made anew delivered to the dead connection alone, before the new
+// process subscribed, and the key list's second write after the login came before that subscribe
+// too: the new session had none of them until its next credential. Now a new session's login makes
+// a consumer whose old one is still bound (PushBound) anew paused, as after `lost`; one whose old
+// connection was closed starts unpaused, as before. The rig is lost_posts_test.go's freeze on
+// keysrecord_test.go's lab, with the real directory's key list and attestation.
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+)
+
+// boundConsumers are the three consumers the tests look at: stream and suffix.
+var boundConsumers = []struct{ stream, suffix string }{
+	{"PRESENCE", "_presence"}, {"TRUST", "_trust"}, {"KEYS", "_keys"},
+}
+
+// sessionSubs are an agent's deliver subjects, as natsbus._open subscribes them.
+func sessionSubs(agent string) []string {
+	var out []string
+	for _, s := range []string{".ch.home", ".hu.home", ".dm", ".presence", ".goals", ".trust", ".keys"} {
+		out = append(out, "deliver."+agent+s)
+	}
+	return out
+}
+
+// boundLab is keysLab with the lab's short PauseAfterLoss, ann's key list in the directory and a
+// trust object for her in TRUST.
+func boundLab(t *testing.T) *cl {
+	c, dir := keysLab(t)
+	mgr, err := consumers.New(c.nc, consumers.Config{Bus: "bus", Presence: "presence", Log: slogTo(c.logs), PauseAfterLoss: lostPause})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.EnsureStreams(ctx5(t)); err != nil {
+		t.Fatal(err)
+	}
+	c.svc.SetConsumers(mgr)
+	if _, err := dir.PutPersonKeys(ctx5(t), annKeys(), 0); err != nil {
+		t.Fatal(err)
+	}
+	c.publishIn("TRUST", "trust.home.ann~k", "r1")
+	return c
+}
+
+// newSessionAfter logs in A as a new session with all its deliver subjects subscribed, then
+// freezes A (its socket open, reading nothing) or closes it and waits until the server dropped
+// it, and logs in B as a new session of the same agent, without lost. It returns the agent's
+// name and B's subscription, made right after B's login as natsbus._open makes it.
+func newSessionAfter(t *testing.T, c *cl, frozen bool) (string, chan *nats.Msg) {
+	host, d := newHost(), &freezeDialer{}
+	fresh := map[string]uint64{consumers.SincePresence: 1}
+	a, err := c.loginVia("ann", host, Hello{Home: "home", Since: fresh}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range c.js.ConsumerNames("KEYS") {
+		a.name = strings.TrimSuffix(n, "_keys")
+	}
+	ach := c.listen(a, sessionSubs(a.name)...)
+	if got := take(ach, 500*time.Millisecond); len(got) == 0 {
+		t.Fatal("A received nothing at its login")
+	}
+	if frozen {
+		d.conn.frozen.Store(true)
+	} else {
+		n := c.srv.NumClients()
+		a.nc.Close()
+		waitFor(t, "A gone", func() bool { return c.srv.NumClients() < n })
+	}
+	b, err := c.loginVia("ann", host, Hello{Home: "home", Since: fresh}, &freezeDialer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.name, c.listen(b, sessionSubs(a.name)...)
+}
+
+// sessionState says what of the current state msgs bring agent: its own attestation, the key
+// list and the trust object.
+func sessionState(msgs []*nats.Msg, agent string) (attestation, keys, trust bool) {
+	for _, m := range msgs {
+		switch m.Sub.Subject {
+		case "deliver." + agent + ".presence":
+			attestation = attestation || m.Subject == "presence.attest."+agent+".v1"
+		case "deliver." + agent + ".keys":
+			keys = keys || m.Subject == keysSubjectOfAnn
+		case "deliver." + agent + ".trust":
+			trust = trust || string(m.Data) == "r1"
+		}
+	}
+	return attestation, keys, trust
+}
+
+// pausedCount is how many of agent's three consumers are paused.
+func (c *cl) pausedCount(agent string) int {
+	n := 0
+	for _, bc := range boundConsumers {
+		if until, _ := c.pausedIn(bc.stream, agent+bc.suffix); !until.IsZero() {
+			n++
+		}
+	}
+	return n
+}
+
+// A new session whose old process died with its connection still bound: the presence, key-list
+// and trust consumers are made anew paused, and the attestation, the key list and the trust object
+// all reach the new session after the pause. Red before #1401's bound check: all three went to the
+// dead connection.
+func TestANewSessionAfterADeadStillBoundConnectionGetsItsStateAfterThePause1401(t *testing.T) {
+	c := boundLab(t)
+	agent, bch := newSessionAfter(t, c, true)
+	if n := c.pausedCount(agent); n != len(boundConsumers) {
+		t.Errorf("%d of the %d consumers paused while the old connection is still bound", n, len(boundConsumers))
+	}
+	early := take(bch, lostPause/2)
+	if at, k, tr := sessionState(early, agent); at || k || tr {
+		t.Fatalf("within the pause: attestation %v, key list %v, trust %v", at, k, tr)
+	}
+	at, k, tr := sessionState(take(bch, lostPause+2*time.Second), agent)
+	if !at || !k || !tr {
+		t.Fatalf("after the pause the new session has: attestation %v, key list %v, trust %v", at, k, tr)
+	}
+}
+
+// A new session whose old connection was closed, nothing bound: no consumer is paused, and the
+// attestation, the key list and the trust object arrive at once, well within what a pause would be.
+func TestANewSessionWithNothingBoundIsNotPaused1401(t *testing.T) {
+	c := boundLab(t)
+	agent, bch := newSessionAfter(t, c, false)
+	if n := c.pausedCount(agent); n != 0 {
+		t.Errorf("%d consumers paused although nothing was bound", n)
+	}
+	at, k, tr := sessionState(take(bch, lostPause/2), agent)
+	if !at || !k || !tr {
+		t.Fatalf("at once the new session has: attestation %v, key list %v, trust %v", at, k, tr)
+	}
+}
