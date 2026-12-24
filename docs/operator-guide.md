@@ -467,10 +467,8 @@ your services sign.
 A host cannot tell whether a person or the agent set `CB_JOIN_URL`,
 `CB_SETTINGS_FINGERPRINT` or `CB_OWNER_PIN`, and raises no warning about it
 ([a pin the agent can write, RISK-48, and a join URL from the project, RISK-50](arc42/11-risks-and-technical-debt.md#111-risk-register)).
-So they belong where the agent cannot write ([checked values](join.md#checked-values)).
-In Claude Code a settings file's `env` block replaces a value from the shell, and so one that
-corral passes through or fixes: the project's `.claude/settings.json` and `settings.local.json`
-win over it, and only managed settings or `--settings` win over the project's.
+So they belong where the agent cannot write and nothing it writes replaces them; which place
+that is depends on the harness ([checked values](join.md#checked-values)).
 `CB_OWNER_PIN_FILE` is no way around this: whoever can set the variable can name another file.
 
 ### Short-lived pods
