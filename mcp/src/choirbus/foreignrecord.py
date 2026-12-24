@@ -251,11 +251,13 @@ def _judge(state: trust.State, now: int, wait: float) -> Setting:
     mark = _remember(owner, seen, now, wait)
     # a verified Nobody only narrows: it counts before anything that says "as today", an unread carrier too
     nobody = None if ahead else _nobody(top, home)
+    unread = follow.carrier_unread()
+    if not unread:
+        _read()  # read to its end: the next wait starts anew, also where Nobody holds
     if nobody is not None:
         return nobody
-    if unread := follow.carrier_unread():
+    if unread:
         return _unread(unread, home, bool(mark.digest))
-    _read()
     return _checked(top, home, now, (ahead, seen, mark))
 
 
