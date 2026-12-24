@@ -408,6 +408,14 @@ describe("italics, strikethrough and block quotes (#1464)", () => {
   })
 })
 
+// A block's own `margin: 0` must not take the space between blocks away (#1554).
+describe("the space between blocks (#1464)", () => {
+  it("outranks every element's own margin, also inside a quote and a list item", () => {
+    expect(css).toContain(".md.md > * + *, .md.md blockquote > * + * { margin-top: 6px; }")
+    expect(css).toContain(".md.md li > * + * { margin-top: 2px; }")
+  })
+})
+
 describe("the ask's tables (#1463, RT-6.43 step 6)", () => {
   const table = (head: string, body: string) =>
     '<div class="md__table" role="group" aria-label="Table" tabindex="0"><table>' +
