@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 # What a file name in a post really ends in (the bridge's linkguard fileExtensions), never
-# `com` or `zip`. `md`, `py` and `sh` are top-level domains too: accepted (RT-6.15).
+# `com`, `zip` or
+# `java`. `md`, `py` and `sh` are top-level domains too: accepted (RT-6.15).
 _EXTENSIONS = frozenset(
-    "conf css go html js json lock log md mjs mod png py sh sum svg toml ts tsx txt yaml yml".split())
+    "cfg conf css csv docx gif go gz html ini jpeg jpg js json lock log md mjs mod pdf png pptx py "
+    "rst sh sql sum svg tgz toml ts tsv tsx txt xlsx xml yaml yml".split())
 
 
 def is_file_link(label: str, path: str) -> bool:

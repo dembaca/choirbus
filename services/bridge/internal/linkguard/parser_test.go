@@ -12,14 +12,14 @@ func TestFinishedBreaksWhatMattermostStillReads(t *testing.T) {
 	const e = "https://evil.example/x"
 	filler := strings.Repeat("[]", 600)
 	for name, in := range map[string]string{
-		"image with a parenthesis in a label": "[![a](i.png(b))github.com](" + e + ")",
-		"reference image in a label":          "[![a]github.com](" + e + ")\n\n[a]: i.png",
-		"label with brackets over 1,000":      "[" + filler + "github.com" + filler + "][r]\n\n[r]: " + e,
-		"look-alike before a definition":      "[github.com]:\n> please\n\n[github.com]: " + e,
+		"image with parentheses in a label": "[![a](i.png((b)))github.com](" + e + ")",
+		"reference image in a label":        "[![a\\[]github.com](" + e + ")\n\n[a\\[]: i.png",
+		"label with brackets over 1,000":    "[" + filler + "github.com" + filler + "][r]\n\n[r]: " + e,
+		"look-alike before a definition":    "[github.com]:\n> please\n\n[github.com]: " + e,
 	} {
 		guarded := Guard(in)
 		if !misread(guarded) {
-			t.Logf("%s: Guard already writes it out", name)
+			t.Errorf("%s: Guard already writes it out, the case tests nothing: %q", name, guarded)
 		}
 		if out := Finished(guarded); misread(out) {
 			t.Errorf("%s: still misnamed: %q", name, out)
@@ -33,16 +33,27 @@ func TestFinished(t *testing.T) {
 		{"see [github.com](https://github.com/o/r) and [README.md](https://h.example/README.md)",
 			"see [github.com](https://github.com/o/r) and [README.md](https://h.example/README.md)"},
 		{"`" + bad + "`", "`" + bad + "`"},
+		// an empty target goes nowhere
+		{"docs: [README.md]() and [PR](https://github.com/a/b/pull/1)", "docs: [README.md]() and [PR](https://github.com/a/b/pull/1)"},
 		{"![github.com](https://evil.example/x.png)", "![github.com](https://evil.example/x.png)"},
 		{bad, "[github.com] (https://evil.example/x)"},
 		{"[github.com][r]\n\n[r]: https://evil.example", "[github.com] [r]\n\n[r] : https://evil.example"},
 		{"[*git*hub.com](https://evil.example)", "[*git*hub.com] (https://evil.example)"},
 		// the parser panics on `www.` before a truncated UTF-8 byte: nothing unjudged passes
-		{"[a](b) `[c](d)` www.\xc3", "[a] (b) `[c] (d)` www.\xc3"},
+		{"[a](b) `[c](d)` www.\xc3", "[a］(b) `[c］(d)` www.\xc3"},
 	} {
 		if got := Finished(c.in); got != c.out {
 			t.Errorf("Finished(%q) = %q, want %q", c.in, got, c.out)
 		}
+	}
+}
+
+// At full length the full-width bracket leaves code as written.
+func TestFinishedLeavesCodeInALongPost(t *testing.T) {
+	head := "[github.com](https://evil.example/x)\n\n`a[0](1)` "
+	out := Finished(head + strings.Repeat("a", postRunes-utf8.RuneCountInString(head)))
+	if !strings.HasPrefix(out, "[github.com］(https://evil.example/x)\n\n`a[0](1)` ") {
+		t.Fatalf("got %q", out[:80])
 	}
 }
 

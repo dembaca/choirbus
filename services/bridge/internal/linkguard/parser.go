@@ -22,12 +22,14 @@ func Finished(text string) string {
 	if !strings.Contains(text, "]") || !misread(text) {
 		return text
 	}
-	out := broken(text)
-	if utf8.RuneCountInString(out) > postRunes {
-		// the blanks do not fit, and a cut could bring code to life
-		return closedUp.Replace(text)
+	// the blanks may not fit (a cut could bring code to life), or not be enough
+	if out := broken(text); utf8.RuneCountInString(out) <= postRunes && !misread(out) {
+		return out
 	}
-	return out
+	if out := outsideCode(text, closedUp.Replace); !misread(out) {
+		return out
+	}
+	return closedUp.Replace(text)
 }
 
 // misread: Mattermost's parser shows a misnamed link, or could not judge the text.
@@ -62,6 +64,9 @@ func misnamedNode(node any) bool {
 // the guard does, it reads a label with an image without it and with its text in its place.
 func misnamedLink(label []markdown.Inline, url string) bool {
 	url = strings.TrimLeft(url, " \t\r\n\f\v")
+	if url == "" {
+		return false // it goes nowhere
+	}
 	p, _ := split(url)
 	for _, images := range []bool{false, true} {
 		var b strings.Builder

@@ -88,10 +88,13 @@ func misnames(label, url, path string) bool {
 // fileExtensions are those a file name in a post really has (filenames.py),
 // never `com` or `zip`. `md`, `py` and `sh` are top-level domains too: accepted (RT-6.15).
 var fileExtensions = map[string]bool{
-	"conf": true, "css": true, "go": true, "html": true, "js": true, "json": true, "lock": true,
-	"log": true, "md": true, "mjs": true, "mod": true, "png": true, "py": true, "sh": true,
-	"sum": true, "svg": true, "toml": true, "ts": true, "tsx": true, "txt": true, "yaml": true,
-	"yml": true,
+	"cfg": true, "conf": true, "css": true, "csv": true, "docx": true, "gif": true,
+	"go": true, "gz": true, "html": true, "ini": true, "jpeg": true, "jpg": true,
+	"js": true, "json": true, "lock": true, "log": true, "md": true, "mjs": true,
+	"mod": true, "pdf": true, "png": true, "pptx": true, "py": true, "rst": true,
+	"sh": true, "sql": true, "sum": true, "svg": true, "tgz": true, "toml": true,
+	"ts": true, "tsv": true, "tsx": true, "txt": true, "xlsx": true, "xml": true,
+	"yaml": true, "yml": true,
 }
 
 func isFile(name string) bool {

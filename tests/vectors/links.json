@@ -818,5 +818,40 @@
   "why": "a badge whose definition is indented code is judged (#1562)",
   "in": "    [c]: https://github.com/x\n[![github.com](https://evil.example)][c]",
   "out": "    [c]: https://github.com/x\ngithub.com (https://evil.example) (https://github.com/x)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[report.pdf](https://evil.example/x/report.pdf)",
+  "out": "[report.pdf](https://evil.example/x/report.pdf)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[data.csv](https://evil.example/x/data.csv)",
+  "out": "[data.csv](https://evil.example/x/data.csv)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[photo.jpeg](https://evil.example/x/photo.jpeg)",
+  "out": "[photo.jpeg](https://evil.example/x/photo.jpeg)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[config.ini](https://evil.example/x/config.ini)",
+  "out": "[config.ini](https://evil.example/x/config.ini)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[sheet.xlsx](https://evil.example/x/sheet.xlsx)",
+  "out": "[sheet.xlsx](https://evil.example/x/sheet.xlsx)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[dump.tgz](https://evil.example/x/dump.tgz)",
+  "out": "[dump.tgz](https://evil.example/x/dump.tgz)"
+ },
+ {
+  "why": "`.java` is a top-level domain, so no file name here (#1562)",
+  "in": "[Main.java](https://evil.example/x/Main.java)",
+  "out": "Main.java (https://evil.example/x/Main.java)"
  }
 ]
