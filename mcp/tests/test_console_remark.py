@@ -20,7 +20,7 @@ from test_console_answer import ASK_ID, CARD, SEQ, World, _hu_reply
 from test_nats_port import ME
 from test_natsbus import FakeLogin, Rig, _api, until
 
-from choirbus import asks, backlog, channel, foreignmark, login_notice, natsbus, server
+from choirbus import asks, backlog, channel, foreignmark, login_notice, nats_port, natsbus, server
 from choirbus.nats_port import person_id
 from choirbus.natsbus import (
     ConsoleRemark,
@@ -298,9 +298,52 @@ async def test_against_a_real_server_a_remark_comes_on_the_people_consumer(rig: 
     assert [(e.anchor, e.remark.ask, e.remark.text) for e in got] == [("dem.baca", SEQ, TEXT)]
 
 
+async def test_a_remark_before_the_attestation_is_held_and_told_once(world: World) -> None:
+    """RT-6.11 step 13: shortly after a reconnect the session has no fresh attestation and can judge no
+    sender; the text waits in memory and is told once, when the attestation is there."""
+    att = world.fake.attestations.pop(ME)
+    await _remark(world)
+    await world.port.check_people()
+    assert await world.items(timeout=0.2) == []
+    world.fake.attestations[ME] = att
+    await world.port.check_people()
+    await world.port.check_people()
+    [(_e, item)] = await world.items()
+    assert item["post"]["message"] == TEXT and item["remark_by_trusted"] is True
+    assert await world.items(timeout=0.2) == []
+
+
+async def test_a_held_remark_of_a_sender_not_trusted_then_is_dropped(
+        world: World, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    att = world.fake.attestations.pop(ME)
+    await _remark(world, "secret words", anchor="mallory")
+    assert "the sender is not trusted" not in caplog.text  # nobody to judge by yet
+    world.fake.attestations[ME] = att
+    await world.port.check_people()
+    assert await world.items(timeout=0.2) == [] and world.port.remarks_of(ASK_ID) == []
+    assert "the sender is not trusted" in caplog.text and "secret" not in caplog.text
+
+
+@pytest.mark.parametrize(("bound", "value", "told"), [("REMARK_HOLD", 2, ["two", "three"]),
+                                                      ("REMARK_HOLD_SEC", 0.0, [])])
+async def test_held_remarks_are_bounded_and_dropped_without_their_text(
+        world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+        bound: str, value: float, told: list[str]) -> None:
+    monkeypatch.setattr(nats_port, bound, value)
+    att = world.fake.attestations.pop(ME)
+    for text in ("one", "two", "three"):
+        await _remark(world, text)
+    world.fake.attestations[ME] = att
+    await world.port.check_people()
+    assert [i["post"]["message"] for _e, i in await world.items(timeout=0.5)] == told
+    assert "dropped a console remark" in caplog.text 
+    assert not any(t in r.getMessage() for r in caplog.records for t in ("two", "three"))
+
+
 # --- the hosts before it ---------------------------------------------------------------------------
 
-PROVEN: dict[str, str] = {"tests/vectors/console-remark.json": "386229e11addcd1ff40811244a9f40d9c2ac53ed706185da727e6f384b78afc1"}
+PROVEN: dict[str, str] = {"tests/vectors/console-remark.json": "3fbb6ce468857fe04f44409248397eb48db2b54361d5403ad2c798c176119018"}
 TEST = "mcp/tests/test_console_remark.py"
 
 

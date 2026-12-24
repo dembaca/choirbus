@@ -65,9 +65,6 @@ def counts_waiting(event: Any, own: Collection[str]) -> bool:
     return not (event.kind == "remark" and event.raw and event.raw["held"])
 
 
-# How often one person's remarks wake a session per home (ADR-031 point 7); further ones are data.
-
-
 def _at(post: Post) -> int:
     return post.create_at
 

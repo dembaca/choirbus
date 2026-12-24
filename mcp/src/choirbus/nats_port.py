@@ -226,6 +226,9 @@ PERSON = "hu:"  # the author id of a person over NATS: PERSON + anchor (RT-6.42)
 PEOPLE_KEY_SEC = 3600.0  # how long a person's event key drops its repeat (RT-6.42 step 9)
 PEOPLE_KEYS_MAX = 100_000  # keys held at most; the oldest go first
 PEOPLE_CHECK_SEC = 10.0  # how often the bridge's signals are looked at (RT-6.42 step 9)
+# RT-6.11 step 13: console remarks kept while this session has no fresh attestation to judge their
+# sender by (after a reconnect), and for how long.
+REMARK_HOLD, REMARK_HOLD_SEC = 20, 900.0
 UNAPPROVED_SEC = 86400.0  # how long the reads remember an event without approver: an ask's 24 h
 PEOPLE_MARGIN_MS = 60_000  # the catch-up on Mattermost reads this much before the last people event
 PERMISSION_PIECE = 10  # plan B's piece of permission prompts by DM over the bridge (RT-6.13 step 7)
@@ -943,6 +946,8 @@ class NatsPort:
         # RT-6.11 step 13: console remarks, for get_thread alone. Never among the replies, which
         # the answered checks count.
         self._remarks: OrderedDict[str, Post] = OrderedDict()
+        # (channel, sequence) -> (until when, the event): senders not yet judged (REMARK_HOLD)
+        self._held_remarks: OrderedDict[tuple[str, int], tuple[float, natsbus.RemarkEvent]] = OrderedDict()
         # Plan B piece 7: the channel of a Mattermost post the session saw (a person's post over
         # NATS, or any post from Mattermost), "" for a channel not over NATS; and per channel the
         # NATS senders of reactions on Mattermost posts, whose own bots' copies are the bridge's
@@ -3506,7 +3511,9 @@ class NatsPort:
         self._start_catch_up(ch, self._people_at.get(ch, 0))
 
     async def check_people(self) -> None:
-        """Look at the bridge's signals of every channel of the bus (RT-6.42 step 9)."""
+        """Look at the bridge's signals of every channel of the bus (RT-6.42 step 9), and judge the console
+        remarks that waited for this session's attestation (RT-6.11 step 13)."""
+        await self._judge_held_remarks()
         for ch in self._people_channels():
             self._note_switch(ch)
         for ch, start in list(self._owed.items()):
@@ -4036,7 +4043,7 @@ class NatsPort:
                                     ev.where, why, level=level)
 
     async def _console_remark(self, ev: natsbus.RemarkEvent) -> str:
-        """_on_console_remark's checks and its event; the reason it was dropped, "" when told."""
+        """_on_console_remark's checks and its event; the reason it was dropped, "" when told or held."""
         ch, got = ev.where, ev.remark
         cid = (await self._people_map()).get(ch)
         if cid is None:
@@ -4053,7 +4060,7 @@ class NatsPort:
             return "the ask is this server's own, not the agent's"
         uid = person_id(ev.anchor)
         if uid not in await self.trusted_humans():
-            return "the sender is not trusted by this session"
+            return self._untrusted_remark(ev)
         target, root = post_id(ch, ev.stream_seq), post_id(ch, got.ask)
         ms = int(ev.time * 1000)
         raw = {"id": target, "channel_id": cid, "root_id": root, "user_id": uid, "create_at": ms,
@@ -4068,6 +4075,29 @@ class NatsPort:
             self._remarks.popitem(last=False)
         self._tell_person(RemarkEvent(post, cid, replayed=ev.replayed))
         return ""
+
+    def _untrusted_remark(self, ev: natsbus.RemarkEvent) -> str:
+        """The reason to drop a remark of a sender not among the trusted: a fresh attestation does not
+        name them. Without one nobody is trusted yet (RT-6.41): the text waits for it, "" returned."""
+        if self._own_attestation() is not None:
+            return "the sender is not trusted by this session"
+        self._held_remarks.setdefault((ev.where, ev.stream_seq), (time.monotonic() + REMARK_HOLD_SEC, ev))
+        if len(self._held_remarks) > REMARK_HOLD:
+            _key, (_until, old) = self._held_remarks.popitem(last=False)
+            log.warning("nats: dropped a console remark in ~%s: too many wait for this session's attestation",
+                        old.where)
+        return ""
+
+    async def _judge_held_remarks(self) -> None:
+        """Judges each held remark once the attestation is there, and drops one that waited too long."""
+        for key, (until, ev) in list(self._held_remarks.items()):
+            if time.monotonic() >= until:
+                del self._held_remarks[key]
+                log.warning("nats: dropped a console remark in ~%s: no attestation of this session came in time",
+                            ev.where)
+            elif self._own_attestation() is not None:
+                del self._held_remarks[key]
+                await self._on_console_remark(ev)
 
     def remarks_of(self, root: str) -> list[Post]:
         """The console remarks held for the thread `root`, oldest first (RT-6.11 step 13)."""

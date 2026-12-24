@@ -272,6 +272,7 @@ def _held(item: Mapping[str, Any]) -> bool:
     return bool(item.get("gated")) or (bool(item.get("human_ask")) and item.get("kind") not in ("mention", "dm"))
 
 
+# How often one person's remarks wake a session per home (ADR-031 point 7); further ones are data.
 REMARK_WAKES, REMARK_WINDOW_SEC = 20, 3600.0
 
 

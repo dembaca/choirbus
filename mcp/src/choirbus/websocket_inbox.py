@@ -29,13 +29,13 @@ from .model import Channel, Post, Reaction, UnreadChannel
 log = logging.getLogger(__name__)
 
 
+# RT-6.11 step 13: a console remark. Like a reaction no post of the channel: it moves no read mark.
+REMARK = "remark"
+NOT_POSTS = ("reaction", REMARK)
 # Events the server raises itself, with no post behind them: a stall (RT-6.19),
 # a question passed on to the human (RT-6.25 step 6), a queued ask posted (RT-6.11), the
 # crown moved to or from this agent by its server's own view (ADR-007 amendment 2 point 2,
 # crownmove.py; never a post's: a crown_moved post is QUIET).
-# RT-6.11 step 13: a console remark. Like a reaction no post of the channel: it moves no read mark.
-REMARK = "remark"
-NOT_POSTS = ("reaction", REMARK)
 OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhandover.KIND,
               refusals.KIND,
               a2a.HOME_ACCESS)  # ... the own home, a guest or the lobby came or went (RT-6.10 step 8)

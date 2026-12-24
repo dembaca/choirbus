@@ -1864,13 +1864,13 @@ class ConsoleRemark:
 
 
 def _remark_text(v: object) -> str:
-    """1 to REMARK_TEXT_MAX bytes of well-formed UTF-8, no control character but the line break
-    and no direction character."""
+    """1 to REMARK_TEXT_MAX bytes of well-formed UTF-8, not of white space alone, no control character
+    but the line break and no direction character."""
     if not isinstance(v, str) or not _wellformed(v):
         raise MessageError("text is not a remark's text")
     if _CARD_CONTROL.search(v.replace("\n", "")):
         raise MessageError("text is not a remark's text")
-    if not 0 < len(v.encode("utf-8")) <= REMARK_TEXT_MAX:
+    if not v.strip() or len(v.encode("utf-8")) > REMARK_TEXT_MAX:
         raise MessageError("text is empty or too long")
     return v
 
@@ -5287,7 +5287,7 @@ class NatsBus:
         """The sender of a message on the people consumer of `channel` and its kind of subject:
         `<bus>.hu.<channel>.<anchor>` (`hu`, or UNBOUND, an account bound to nobody),
         `<bus>.ans.<channel>.<anchor>` (`ans`, RT-6.11 step 8) or `<bus>.remark.<channel>.<anchor>`
-        (`remark`, step 14), the last two under the person's own credential: an anchor, never
+        (`remark`, step 13), the last two under the person's own credential: an anchor, never
         UNBOUND. None, logged, for any other subject."""
         tokens = subject.split(".")
         kind = tokens[1] if len(tokens) == 4 else ""

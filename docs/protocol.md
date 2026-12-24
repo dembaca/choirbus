@@ -474,11 +474,13 @@ The person is the subject's last token, never the body. The body, format v1, at 
 | `v` | `1` |
 | `kind` | `remark` |
 | `ask` | The ask's stream sequence, the thread's root: `n1:<home>:<ask>` |
-| `text` | 1 to 3000 bytes of UTF-8, no control character but the line break, no direction or zero-width character |
+| `text` | 1 to 3000 bytes of UTF-8, not of white space alone, no control character but the line break, no direction or zero-width character |
 | `name` | Display only, 1 to 64 characters on one line, checked and dropped |
 
 It is never an answer: it carries no choice and no card, and approves nothing. The
-shared cases are `tests/vectors/console-remark.json`. A host before 0.134.0 drops it
+shared cases are `tests/vectors/console-remark.json`. A host that has no fresh attestation of
+itself yet, as shortly after a reconnect, holds the remark (20 at most, 15 minutes, in memory)
+until it can judge the sender. A host before 0.134.0 drops it
 as a message on an unexpected subject, with a warning. No console publishes it yet.
 
 ## Over NATS: an agent's reply or reaction to a person's post
