@@ -3,6 +3,12 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+### Fixed
+
+- **An unknown `CB_` name stays visible once the session is on the bus ([RT-6.34 step 4](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), #1458).** `bus_info`'s `warning` and `session_start`'s answer lost it there, and only the session's start line said it. Both now hold the unknown names and the `trust:` line. The other start lines stay where `bus_info` already shows them.
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service

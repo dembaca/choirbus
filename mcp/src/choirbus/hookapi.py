@@ -1746,6 +1746,14 @@ async def instructions(client: ChatPort, query: Mapping[str, str], body: Mapping
     return 200, {"instructions": server.mcp.instructions or ""}
 
 
+def standing_notes() -> list[str]:
+    """The start notes a session on NATS shows nowhere else (#1458): every unknown `CB_` name
+    (RT-6.17) and the pins' line. Both are judged at the call, so neither outlives its cause."""
+    from . import config, trust
+
+    return [*config.unknown_names(), *([n] if (n := trust.note()) else [])]
+
+
 def start_notes() -> list[str]:
     """What a session's start line says besides the login (#261): every unknown `CB_` name
     and that the served settings keep the bus off (RT-6.48).
