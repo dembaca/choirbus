@@ -1,6 +1,7 @@
 package linkguard
 
 import (
+	"fmt"
 	"encoding/json"
 	"os"
 	"strings"
@@ -99,6 +100,27 @@ func TestStaysFastOnLongHostileInput(t *testing.T) {
 		Guard(long)
 		if d := time.Since(start); d > 500*time.Millisecond {
 			t.Errorf("Guard of %d bytes of %q took %v, want linear time", len(long), p, d)
+		}
+	}
+}
+
+// TestStaysFastWithManyBadgesAndDefinitions: the definitions are read once, however many
+// badges name them: k labels, or one label with k URLs (#1562).
+func TestStaysFastWithManyBadgesAndDefinitions(t *testing.T) {
+	for _, k := range []int{1, 1066} {
+		var labels, urls strings.Builder
+		for i := range k {
+			fmt.Fprintf(&labels, "[r%d]: https://a.example/%d\n", i, i)
+			fmt.Fprintf(&urls, "[r0]: https://h%d.a.example/\n", i)
+		}
+		for name, defs := range map[string]string{"labels": labels.String(), "urls of one label": urls.String()} {
+			badge := "[![a.example][i]][r0] "
+			text := defs + "\n" + strings.Repeat(badge, message.MaxBody/len(badge))
+			start := time.Now()
+			Guard(text[:message.MaxBody])
+			if d := time.Since(start); d > 500*time.Millisecond {
+				t.Errorf("Guard with %d %s took %v, want linear time", k, name, d)
+			}
 		}
 	}
 }

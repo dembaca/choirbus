@@ -310,6 +310,20 @@ HOSTILE = ["[a](", "[x](<", "`", "```", "[a][", "<http", "[", "](<", "](", "![",
            "[\\\\](<a> \"t\")", "[\\](<a>)"]
 
 
+@pytest.mark.parametrize("k", [1, 1066])
+@pytest.mark.parametrize("definition", ["[r{0}]: https://a.example/{0}", "[r0]: https://h{0}.a.example/"],
+                         ids=["labels", "urls of one label"])
+def test_send_stays_fast_with_many_badges_and_definitions(definition, k):
+    """RT-6.15 step 4, #1562: the definitions are read once, however many badges name
+    them."""
+    badge = "[![a.example][i]][r0] "
+    text = "".join(definition.format(i) + "\n" for i in range(k)) + "\n" + badge * (65536 // len(badge))
+    for guard in (links.send, links.read):
+        start = time.perf_counter()
+        guard(text[:65536], post_url="")
+        assert time.perf_counter() - start < 1, guard.__name__
+
+
 @pytest.mark.parametrize("pattern", HOSTILE)
 def test_send_stays_fast_on_long_hostile_input(pattern):
     """RT-6.15 step 4, #627: the guard reads every agent text, and a bus message may be
