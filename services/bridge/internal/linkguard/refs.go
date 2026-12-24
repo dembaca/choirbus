@@ -78,7 +78,7 @@ func usage(c *cursor, shut []int, i int, defs map[string][]string, defined map[i
 	}
 	// shown is what is judged: nothing of an image's text in a label
 	shown := text
-	if c.imageInLabel(i) || r(c, i+1) == '[' && c.imageInLabel(i+1) {
+	if c.skips(i) {
 		shown = ""
 	}
 	url := st.oddRef(defs, shown, cmp.Or(ref, text))
@@ -94,12 +94,12 @@ func usage(c *cursor, shut []int, i int, defs map[string][]string, defined map[i
 	return refEnd - i, st.replaced(text, url, refEnd-i)
 }
 
-// r is the rune at i, 0 past the end.
-func r(c *cursor, i int) rune {
-	if i < len(c.r) {
-		return c.r[i]
+// skips: the usage at i is an image's in a label that is judged elsewhere.
+func (c *cursor) skips(i int) bool {
+	if c.r[i] == '!' {
+		i++
 	}
-	return 0
+	return c.badges[i] || c.later[i]
 }
 
 // label is a ref as its definitions are filed: a quote's marks aside.
@@ -356,5 +356,6 @@ var (
 	// break; group 1 is where the `[` stands
 	strictRE = regexp.MustCompile("^" + strictMarks + "()" + refLabel + strictURL +
 		`(?:[ \t]+(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((?:\\.|[^()\\\n])*\)))?[ \t\r]*(?:\n|$)`)
+	labelAtRE   = regexp.MustCompile("^" + refLabel)
 	blankLineRE = regexp.MustCompile(`\n[ \t\r]*\n`)
 )

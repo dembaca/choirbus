@@ -129,9 +129,10 @@ type cursor struct {
 	ends       []int
 	closers    map[rune][]int
 	blankLines []int
-	// fences are the line breaks before a line that opens a code block, outer the
-	// `[` of the labels of links, reach the furthest `]` of those up to each
-	fences, outer, reach []int
+	// fences are the line breaks before a line that opens a code block
+	fences []int
+	// badges are the `[` of the images that need no check against their own address
+	badges, later map[int]bool
 }
 
 // closed is what closing found: where the link ends, if it does.
@@ -176,11 +177,11 @@ func (c *cursor) bracketed() {
 	c.fences = fences(c.r)
 	c.escapes()
 	c.pairs = pairs(c.r)
-	c.labels()
+	c.badges, c.later = badges(c.r)
 }
 
 // fenceRE: a line that opens a code block and so ends a paragraph.
-var fenceRE = regexp.MustCompile("^\n(?: {0,3}>)* {0,3}(?:(?:[-+*]|1[.)])[ \t]+)?(?:```[^`\n]*(?:\n|$)|~~~)")
+var fenceRE = regexp.MustCompile("^\n(?: {0,3}>)* {0,3}(?:(?:[-+*]|1[.)])[ \t]+)?(?:```|~~~)[^`\n]*(?:\n|$)")
 
 // fences are the line breaks that such a line follows.
 func fences(r []rune) []int {
@@ -199,18 +200,6 @@ func fences(r []rune) []int {
 	return out
 }
 
-// inLabel: p stands in the label of a link or of a reference.
-func (c *cursor) inLabel(p int) bool {
-	k := sort.SearchInts(c.outer, p)
-	return k > 0 && c.reach[k-1] > p
-}
-
-// imageInLabel: the `[` at p is that of an image in such a label. Its text is judged
-// there, against the label's target; the image's own address only as an address.
-func (c *cursor) imageInLabel(p int) bool {
-	return image(c.r, p) && c.inLabel(p)
-}
-
 // image: the `[` at i is an image's: an `!` stands before it that no backslash escapes.
 func image(r []rune, i int) bool {
 	if i == 0 || r[i-1] != '!' {
@@ -221,21 +210,6 @@ func image(r []rune, i int) bool {
 		k--
 	}
 	return (i-2-k)%2 == 0
-}
-
-// labels notes the `[` of the labels of links and references, in order.
-func (c *cursor) labels() {
-	for i, j := range c.pairs {
-		if !image(c.r, i) && (j+1 < len(c.r) && c.r[j+1] == '[' || c.destination(j+1).ok) {
-			c.outer = append(c.outer, i)
-		}
-	}
-	sort.Ints(c.outer)
-	reach := 0
-	for _, i := range c.outer {
-		reach = max(reach, c.pairs[i])
-		c.reach = append(c.reach, reach)
-	}
 }
 
 // opens are the `[` of a text, escaped ones aside.
@@ -642,7 +616,7 @@ func (c *cursor) link() (link, bool) {
 	}
 	d := c.destination(end + 1)
 	label := string(r[ls:end])
-	if c.imageInLabel(ls - 1) {
+	if c.badges[ls-1] {
 		label = ""
 	}
 	return link{n: d.end - c.i, raw: string(r[c.i:d.end]), label: label, dest: string(r[d.from:d.to]), nested: slices.Contains(r[ls:d.end], '[')}, true

@@ -773,5 +773,50 @@
   "why": "an escaped mark makes no image of a link in a label (#1562)",
   "in": "[\\![github.com](](https://evil.example))",
   "out": "[\\!github.com (](https://evil.example))"
+ },
+ {
+  "why": "an image in the label of a reference to nothing is judged (#1562)",
+  "in": "[ ![github.com](https://evil.example/x) ][nope]",
+  "out": "[ github.com (https://evil.example/x) ][nope]"
+ },
+ {
+  "why": "an image in a label over a list line is judged (#1562)",
+  "in": "[x\n- ![github.com](https://evil.example/x) ](https://github.com/x)",
+  "out": "x\n- github.com (https://evil.example/x) (https://github.com/x)"
+ },
+ {
+  "why": "an image with parentheses in its address is judged (#1562)",
+  "in": "[![github.com](a(b).png)](https://evil.example)",
+  "out": "github.com (a(b).png) (https://evil.example)"
+ },
+ {
+  "why": "a shortcut image in the label of a link to another host is judged (#1562)",
+  "in": "[![github.com]](https://evil.example)\n\n[github.com]: pic.png",
+  "out": "github.com (pic.png) (https://evil.example)\n\n[github.com]: pic.png"
+ },
+ {
+  "why": "a badge whose definition is no sure one is judged (#1562)",
+  "in": "[![github.com](https://evil.example/x)][c]\n[c]: https://github.com/x",
+  "out": "github.com (https://evil.example/x) (https://github.com/x)\n[c]: https://github.com/x"
+ },
+ {
+  "why": "a badge with a title stays (#1562)",
+  "in": "[![Crates.io](https://img.shields.io/crates/v/x.svg \"v\")](https://crates.io/crates/x \"c\")",
+  "out": "[![Crates.io](https://img.shields.io/crates/v/x.svg \"v\")](https://crates.io/crates/x \"c\")"
+ },
+ {
+  "why": "a tilde line with a backtick opens no code block (#1562)",
+  "in": "[github.com](https://evil.example \"\n~~~ a`b\nx\")",
+  "out": "github.com (https://evil.example)"
+ },
+ {
+  "why": "a badge behind an address that takes its bracket is judged (#1562)",
+  "in": "[c]:github.com\nhttp://o[ ![github.com](https://evil.example)][c]",
+  "out": "[c]:github.com\nhttp://ogithub.com (https://evil.example) (github.com)"
+ },
+ {
+  "why": "a badge whose definition is indented code is judged (#1562)",
+  "in": "    [c]: https://github.com/x\n[![github.com](https://evil.example)][c]",
+  "out": "    [c]: https://github.com/x\ngithub.com (https://evil.example) (https://github.com/x)"
  }
 ]

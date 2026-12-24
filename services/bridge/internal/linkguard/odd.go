@@ -25,7 +25,7 @@ var quoteRE = regexp.MustCompile(`\n(?:[ \t]*>)+`)
 
 // imageRE: an image in a label (`[![text]()host](…)`): the label is read without it and
 // with its text in its place.
-var imageRE = regexp.MustCompile(`!\[([^\[\]]*)\](?:\([^()\n]*\)|\[[^\[\]\n]*\])`)
+var imageRE = regexp.MustCompile(`!\[([^\[\]]*)\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])?`)
 
 // target is a destination as Mattermost reads its references and escapes, without the
 // blanks a reference may spell before it.
