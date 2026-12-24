@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import dataclasses
 import time
 from typing import Any
 
@@ -455,3 +456,19 @@ def test_hold_says_no_when_the_full_store_drops_the_new_entry_at_once() -> None:
     assert len(_stored()) <= foreignhold.BYTES_MAX
     assert not foreignhold.hold(_entry(999, who="late" * 300))               # larger than any slack left
     assert mm_id(999) not in foreignhold.held_for(AGENT)
+
+
+def test_a_released_post_s_copy_is_judged_by_the_chat_s_times_alone() -> None:
+    """RT-6.63 step 7: a copy of a released NATS post reads by that post where the session knows it (an edit of
+    the copy alone changes nothing); not known, only while the bridge never edited the copy, never by the host's
+    clock against the bridge's."""
+    _setting("nobody")
+    original = _post(11, "nats-stranger", f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
+    foreignhold.hold(_entry(11, post=original.id, source="agent", answer=foreignhold.ONCE,
+                            **foreignhold.as_read(original)))
+    later = int(time.time() * 1000) + 3_600_000                          # a bridge's clock an hour ahead
+    copy = _copy(2, original.id, message=f"@\u200b{AGENT} {TEXT}")
+    assert _read([original, dataclasses.replace(copy, edit_at=later)])[1] == copy.message
+    edited = dataclasses.replace(copy, edit_at=1_000)                    # edited, an old time by the host's clock
+    assert _read([edited])[0] != edited.message
+    assert _read([copy])[0] == copy.message

@@ -4,6 +4,8 @@ is gone, and reading a held post again (`original`). foreigngate decides when.""
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import asyncio
 import logging
 from collections.abc import Callable
@@ -55,7 +57,12 @@ async def system_reply(client: ChatPort, held: Held, text: str) -> None:
 
 
 async def close_ask(client: ChatPort, held: Held) -> None:
-    """The server's ask for `held` closed: no longer open for the agent, marked done for the person."""
+    """The server's ask for `held` closed: no longer open for the agent, marked done for the person; also one this
+    process sent and could not write yet (`foreignhold.not_written`), which then no sweep writes."""
+    late = foreignhold.unwritten(held.key)
+    if late is not None and held.ask in ("", foreignhold.RESERVED, late[0]):
+        foreignhold.forget_unwritten(held.key)
+        held = replace(held, ask=late[0])
     if not held.ask or held.ask == foreignhold.RESERVED:
         return
     asks.resolve(held.agent, held.ask)

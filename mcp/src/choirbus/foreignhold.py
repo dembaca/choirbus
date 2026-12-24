@@ -669,6 +669,11 @@ def unwritten(entry: str) -> tuple[str, int] | None:
     return _unwritten.get(entry)
 
 
+def forget_unwritten(entry: str) -> tuple[str, int] | None:
+    """The ask this process sent for `entry` and could not write, forgotten (its ask is closed instead)."""
+    return _unwritten.pop(entry, None)
+
+
 def _as_asked(h: Held) -> Held:
     """`h` with the ask this process sent and could not write yet (`not_written`), else as it is."""
     late = _unwritten.get(h.key)

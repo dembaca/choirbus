@@ -175,19 +175,22 @@ def _by_store(client: Any, posts: Sequence[Post], me: str) -> tuple[dict[str, st
     judge (by an author the setting judges, or a copy) and which of them are copies."""
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
     entry = _entries(posts, copies, foreignhold.held_for(me))
-    out = {p.id: h.who for p in posts if (h := entry[p.id]) is not None and not _shows(h, p)}
+    out = {p.id: h.who for p in posts if (h := entry[p.id]) is not None and not _shows(client, h, p, posts)}
     rest = [p for p in posts if entry[p.id] is None and _judged_here(client, p, me, copies)]
     return out, rest, set(copies)
 
 
-def _shows(h: Any, p: Post) -> bool:
-    """Released, and the post unchanged since it was held (foreignhold.changed): a changed one is held again; a
-    bridge's copy, which carries no digest of its own, not edited since the hold."""
+def _shows(client: Any, h: Any, p: Post, page: Sequence[Post]) -> bool:
+    """Released, and the post unchanged since it was held (foreignhold.changed): a changed one is held again. A
+    bridge's copy, which carries no digest of its own, by its NATS post where the session knows it; else only while
+    the bridge never edited it: the chat's times alone, never against the host's clock."""
     if not h.released:
         return False
     if p.id == h.post:
         return not foreignhold.changed(h, p)
-    return bool((p.edit_at or 0) <= h.at * 1000)
+    if (got := original(client, p, page)) is not None:
+        return not foreignhold.changed(h, got)
+    return not p.edit_at
 
 
 def _entries(posts: Sequence[Post], copies: Mapping[str, str], kept: Mapping[str, Any]) -> dict[str, Any]:

@@ -7,6 +7,7 @@ runs only while an entry has work left."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import time
 from typing import Any
 
@@ -183,3 +184,21 @@ def test_the_sweep_stops_while_no_entry_has_work_left() -> None:
         assert foreigngate._SWEEP not in g._timers, list(g._timers)
     asyncio.run(run())
     assert foreignhold.held_for(AGENT)[held.post].answer
+
+
+def test_an_ask_whose_write_did_not_land_is_closed_when_its_post_is_handed_on() -> None:
+    """The ask went out, its write met a busy lock (`not_written`); before the sweep makes it up the person is
+    approved and the post handed on: that ask is closed too, never left open in the chat."""
+    from test_foreignrequests_judge import _offer, _record
+
+    c = Port()
+    p, held = _held(c)
+    sent = held.ask
+    foreignhold._change(lambda s: s.held.__setitem__(held.key, dataclasses.replace(
+        s.held[held.key], ask=foreignhold.RESERVED, by=foreignhold.this_process())))
+    foreignhold.not_written(held.key, sent, held.iat)
+    _offer(_record("approved", at=30, people=("alice", "stranger")))
+    g = _judging(c)
+    asyncio.run(g.safely(p.id))
+    assert [q.post.id for q in g.inbox.queued] == [p.id]
+    assert (sent, "white_check_mark") in c.marked and foreignhold.unwritten(held.key) is None

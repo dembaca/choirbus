@@ -15,7 +15,7 @@ import pytest
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreigngate import AGENT, HOME, OWNER_ID, TEXT, _setting, gatehost  # noqa: F401
 from test_foreigngate_rejudge import MM_SECOND, _judging, _wait_setting
-from test_foreigngate_release import Port, _gate, _held, _person_post, _restart
+from test_foreigngate_release import Port, _held, _person_post, _restart
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
 from choirbus import approvallevel, foreignask, foreigngate, foreignhold, foreignpost, foreignrewind
