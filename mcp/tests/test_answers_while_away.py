@@ -354,7 +354,9 @@ async def test_a_yes_then_withdrawn_approves_nothing(rig: Rig, tmp_path: Path) -
     assert bus.backlog.whole and people == [] and bus._last_seq.get("hu.home") == last
 
 
-async def test_a_backlog_that_comes_before_the_channel_record_is_held_not_dropped(rig: Rig, tmp_path: Path) -> None:
+async def test_a_backlog_that_comes_before_the_channel_record_is_held_not_dropped(
+        rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(backlog, "SKEW_SEC", 0.0)  # the yes of just before the login is backlog, not new
     people: list[PersonEvent] = []
     ask = await _ask(rig)
     yes = await _react(rig, "reaction", ask)
@@ -487,3 +489,72 @@ async def test_a_new_post_after_the_login_arrives(rig: Rig, tmp_path: Path) -> N
     await _publish_record(rig, bus, bus.backlog.cuts_id)
     await until(lambda: len(people) == 1, timeout=5, what="the new post")
     assert people[0].stream_seq == post and not people[0].replayed
+
+
+# --- the second review of #1553 -----------------------------------------------------------------------
+
+async def test_a_new_post_of_a_channel_judged_with_another_follows_its_empty_verdict(tmp_path: Path) -> None:
+    """home and work get their verdict at once; while home's 45 is handed on, 61 comes in work, whose verdict is
+    empty: `more` is asked before work is closed, and 61 goes on."""
+    done: list[int] = []
+    late = _delivery(61, "reaction", "eyes")._replace(channel="work", key="hu.work")
+
+    async def on_person(e: PersonEvent) -> None:
+        if e.stream_seq == 45:
+            assert bus._backlog_holds(late)
+            await bus._backlog_tick()
+        done.append(e.stream_seq)
+
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None,
+                  on_person=on_person)
+    now = time.time()
+    bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK], "work": [ASK]}, now=now - backlog.SETTLE_SEC)
+    b.next_cuts(now - backlog.SETTLE_SEC - 1)
+    b.logged_in(now - backlog.SETTLE_SEC - 1)
+    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    bus._presence_read = True
+    assert bus._backlog_holds(_delivery(45, "reaction", anchor="bob")._replace(ack=natsbus.Ack(45, 45, now - 99, 0)))
+    b.cut = (b.cuts_id, frozenset())
+    await bus._backlog_tick()
+    assert done == [45, 61] and b.settled.is_set()
+
+
+def test_a_yes_withdrawn_after_the_login_is_no_answer(tmp_path: Path) -> None:
+    """The yes (45) is backlog, its withdrawal (60) came after the login: the latest state counts, no answer; a
+    new post (61) on no ask still goes on."""
+    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=1000.0)
+    b.next_cuts(1000.0)
+    b.logged_in(1001.0)
+    b.cut = (b.cuts_id, frozenset())
+    b.add("home", Item(45, "dembaca", REACTION, ASK, YES, at=900.0), pending=1)
+    b.add("home", Item(60, "dembaca", UNREACTION, ASK, YES, at=1003.0), pending=0)
+    b.add("home", Item(61, "bob", POST, 0, at=1004.0), pending=0)
+    [(_ch, keep, dropped)] = b.due(1005.0, ready=True)
+    assert _seqs(keep) == [61] and _seqs(dropped) == [45, 60]
+    b.finish()
+    assert not b.take_answered("home", ASK, ANY)
+
+
+def test_a_new_streams_new_posts_below_the_start_arrive(tmp_path: Path) -> None:
+    """BUS made anew: its posts lie below the start 39. What the server took after the login goes on; an older
+    one, and its repeat after the consumer caught up, is no part (by time, not by `whole`)."""
+    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=1000.0)
+    b.next_cuts(1000.0)
+    b.logged_in(1001.0)
+    b.cut = (b.cuts_id, frozenset())
+    b.add("home", Item(2, "bob", POST, at=900.0), pending=1)
+    b.add("home", Item(3, "bob", POST, at=1002.0), pending=0)
+    b.add("home", Item(2, "bob", POST, at=900.0), pending=0)
+    [(_ch, keep, dropped)] = b.due(1003.0, ready=True)
+    assert _seqs(keep) == [3] and dropped == []
+
+
+def test_a_local_clock_three_seconds_ahead_still_delivers_the_first_post(tmp_path: Path) -> None:
+    """The login began at local 1000, the server's 997: its first post, stored at 997.5, is new (SKEW_SEC)."""
+    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=1000.0)
+    b.next_cuts(1000.0)
+    b.logged_in(1000.5)
+    b.cut = (b.cuts_id, frozenset())
+    b.add("home", Item(ASK + 3, "bob", POST, 0, at=997.5), pending=0)
+    [(_ch, keep, _dropped)] = b.due(1001.0, ready=True)
+    assert _seqs(keep) == [ASK + 3]

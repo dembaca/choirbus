@@ -16,8 +16,8 @@ the presences are read is it evaluated (`Backlog.due`):
 
 The crash rule: after a crash (no clean `bye`) whose last sign of life is under CRASH_SEC old, what came past
 the last handled position counts as it would have today, every post and reaction; after a clean `bye`, or
-later, only answers to open asks count. What the server stored after the process's first login began is live
-and goes on whatever the verdict; SETTLE_SEC runs from the last login that succeeded. What is held is never
+later, only answers to open asks count. What the server stored after the process's first login began (less
+SKEW_SEC) is live and goes on whatever the verdict, on an open ask by the latest state per person; SETTLE_SEC runs from the last login that succeeded. What is held is never
 handed out before the verdict, and a verdict goes on in stream order; the server judges each released event as
 every other, the 24 h by its delivery too (RT-6.11).
 
@@ -45,6 +45,7 @@ log = logging.getLogger(__name__)
 WINDOW_SEC = 24 * 3600   # an ask older than this is answered too late (asks.APPROVAL_SEC)
 CRASH_SEC = 3600.0       # after a crash the consumer would still run so long (RT-6.35 step 7)
 SETTLE_SEC = 30.0        # the backlog is whole within this, or its answers lapse (10 s of it the pause)
+SKEW_SEC = 5.0           # stored up to this long before the login is new still: a local clock ahead delivers
 POST, REACTION, UNREACTION, ANSWER, OTHER = "post", "reaction", "unreaction", "answer", "other"
 
 
@@ -137,16 +138,15 @@ def _answer_emoji(emoji: str) -> bool:
 
 
 def survivors(items: Iterable[Item], asks: frozenset[int], processed: int, fresh: bool) -> list[Item]:
-    """What a whole backlog hands on, in stream order: per person and ask its latest state (`_settled`),
-    what else came past `processed` only after a fresh crash, everything `live`."""
+    """What a whole backlog hands on, in stream order: per person and ask its latest state (`_settled`), a
+    `live` event on an open ask included, what else came past `processed` only after a fresh crash, every
+    other `live` one."""
     groups: dict[tuple[str, int], list[Item]] = {}
     out: list[Item] = []
     for i in items:
-        if i.live:
-            out.append(i)
-        elif i.target in asks and i.kind != OTHER:
+        if i.target in asks and i.kind != OTHER:
             groups.setdefault((i.anchor, i.target), []).append(i)
-        elif fresh and i.seq > processed:
+        elif i.live or (fresh and i.seq > processed):
             out.append(i)
     for group in groups.values():
         out.extend(_settled(group, processed))
@@ -278,19 +278,28 @@ class Backlog:
         return [ch for ch, c in self._chans.items() if c.judged]
 
     def _live(self, c: _Channel, item: Item) -> bool:
-        """After the backlog was in, or stored by the server once this process's first login began."""
+        """After the backlog was in, or new (`_new`)."""
+        return c.whole or self._new(item)
+
+    def _new(self, item: Item) -> bool:
+        """Stored by the server once this process's first login began, or up to SKEW_SEC before it (a local
+        clock ahead): in doubt delivered. By time alone, so a repeat of an old event is never new."""
         since = self.live_from or self._attempt
-        return c.whole or (since > 0 and item.at >= since)
+        return since > 0 and item.at >= since - SKEW_SEC
+
+    def _before(self, c: _Channel, item: Item) -> bool:
+        """At or before the start (a start by time, a stream made anew) and not new: no part of the backlog."""
+        return item.seq <= c.start and not self._new(item)
 
     def holds(self, ch: str) -> bool:
         c = self._chans.get(ch)
         return c is not None and not c.done
 
     def add(self, ch: str, item: Item, pending: int) -> None:
-        """A delivery of the people of `ch`; one at or before the start (a start by time) is no part of it."""
+        """A delivery of the people of `ch`; an old one at or before the start (`_before`) is no part of it."""
         c = self._chans[ch]
-        if item.seq <= c.start or item.seq in c.seen:
-            return  # a start by time, or a reconnect's repeat
+        if item.seq in c.seen or self._before(c, item):
+            return  # a reconnect's repeat, or a start by time
         c.seen.add(item.seq)
         if self._live(c, item):
             item = replace(item, live=True)

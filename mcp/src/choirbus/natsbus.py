@@ -3181,14 +3181,15 @@ class NatsBus:
             self._backlog_busy = False
 
     async def _backlog_hand(self, ch: str, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
-        """A channel's verdict in stream order, then what came meanwhile, until nothing more: no new event
-        overtakes the backlog, and the cursor never goes back."""
+        """A channel's verdict in stream order, then what came meanwhile, until nothing more (`more` asked at
+        least once, an empty verdict too): no new event overtakes the backlog, and the cursor never goes back."""
         b = self.backlog
-        while b is not None and (keep or dropped):
+        while b is not None:
             await self._backlog_in_order(keep, dropped)
             keep, dropped = b.more(ch)
-        if b is not None:
-            b.close(ch)
+            if not (keep or dropped):
+                b.close(ch)
+                return
 
     async def _backlog_in_order(self, keep: list[BacklogItem], dropped: list[BacklogItem]) -> None:
         kept = {id(i) for i in keep}
