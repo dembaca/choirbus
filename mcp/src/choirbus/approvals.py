@@ -379,6 +379,16 @@ def _check_prompt(obj: Mapping[str, Any], prompt: OpenPrompt | None) -> OpenProm
     return prompt
 
 
+def still_pinned(verdict: VerifiedVerdict, state: trust.State, now: int) -> bool:
+    """Whether the key that signed `verdict` is a key of its signer's live pin that approves, in this `state`:
+    asked again when the check has taken a while, just before the call is allowed."""
+    try:
+        keys = _approving_keys(_pin(state, verdict.signer, now))
+    except signedobj.SignedObjectError:
+        return False
+    return any(k["cred"] == verdict.key for k in keys)
+
+
 def verify_verdict(raw: bytes, prompt: OpenPrompt | None, sender: str, state: trust.State, now: int,
                    nonces: NonceStore, *, skew: int = signedobj.SKEW_SEC) -> VerifiedVerdict:
     """The signed permission verdict in `raw` (an envelope) for `prompt`, this server's own open prompt with

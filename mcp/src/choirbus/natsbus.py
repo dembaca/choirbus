@@ -320,6 +320,10 @@ class NatsBusError(Exception):
     """A bus operation failed. The text never holds a token or a seed."""
 
 
+def _nothing() -> None:
+    """Nobody asks when a publish was written."""
+
+
 class PublishRefused(NatsBusError):
     """The server refused a publish: the credential holds no right on the subject (a login
     service of an older release, RT-6.37). Not a timeout and not a lost connection."""
@@ -3649,9 +3653,10 @@ class NatsBus:
         self._wake.set()
 
     # --- sending ---------------------------------------------------------------------
-    async def _publish(self, subject: str, body: bytes) -> None:
+    async def _publish(self, subject: str, body: bytes, written: Callable[[], None] = _nothing) -> None:
         """Publish and wait until the server has handled it: a publish the server refuses
-        (no right on the subject) is an error here, not a silent success."""
+        (no right on the subject) is an error here, not a silent success. `written` is called once the
+        body is on the connection: before it nobody can have it, after it somebody may."""
         if self._fatal is not None:
             raise self._fatal
         waited = False
@@ -3670,13 +3675,15 @@ class NatsBus:
                     if not waited and not self._ready.is_set():
                         continue  # the renewal took the lock first: wait for it, outside the lock
                     raise NatsBusError("not connected")
-                await self._publish_locked(nc, subject, body)
+                await self._publish_locked(nc, subject, body, written)
                 return
 
-    async def _publish_locked(self, nc: NatsClient, subject: str, body: bytes) -> None:
+    async def _publish_locked(self, nc: NatsClient, subject: str, body: bytes,
+                              written: Callable[[], None] = _nothing) -> None:
         self._denied = [d for d in self._denied if d != subject]
         try:
             await nc.publish(subject, body)  # never a Nats-Msg-Id header
+            written()
             await self._sync(nc)
         except TimeoutError:
             # The line stopped answering: nats-py matches PONGs to flushes in order, so a

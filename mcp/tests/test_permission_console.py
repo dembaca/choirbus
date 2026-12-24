@@ -216,13 +216,26 @@ async def test_a_deny_does_at_the_host_what_the_contract_says(host: Host, case: 
     assert host.bridge.told() == ([(True, "denied")] if case["effect"] == "denied" else [])
 
 
-async def test_a_deny_for_a_prompt_the_console_never_got_counts_only_without_a_name(host: Host) -> None:
+@pytest.mark.parametrize("body", ["a signed allow", "a deny", "a deny that names a prompt"])
+@pytest.mark.parametrize("pinned", [True, False])
+async def test_without_piece_14_nothing_from_the_console_reaches_claude_code(host: Host, pinned: bool, body: str) -> None:
+    """Such a prompt was not offered there, so whoever answers it there saw no such thing."""
     host.fake.pieces = ALL_PIECES
-    await host.asks()
-    await host.answered(deny("0" * 64))
-    assert host.claude == [] and host.is_open()
+    if not pinned:
+        host.pins = trust.UNPINNED
+    asked = await host.asks()
+    told = {"tool": "Bash", "salt": signedobj.b64u(bytes(16)), "call": '{"command":"rm -rf build"}'}
+    await host.answered({"a signed allow": signed(asked | told), "a deny": deny(),
+                         "a deny that names a prompt": deny("0" * 64)}[body])
+    assert host.claude == [] and host.is_open() and host.bridge.notes == [] and host.spent() == 0
+    assert host.log[-1] == ("verdict refused", "the prompt was not offered to the console")
+
+
+async def test_a_deny_for_a_prompt_whose_offer_had_no_keys_does_not_count_either(host: Host) -> None:
+    host.pins = trust.UNPINNED
+    await host.asks(BASH | {"tool_name": "Bäsh"})
     await host.answered(deny())
-    assert host.claude == ["deny"]
+    assert host.claude == [] and host.is_open()
 
 
 # --- the body -----------------------------------------------------------------------------------
@@ -482,7 +495,7 @@ async def test_many_signed_answers_at_once_are_bounded_and_a_no_still_counts(hos
     host.patch.setattr(approvals, "verify_verdict", lambda *a, **k: release.wait(10))
     for _ in range(server.VERDICTS_MAX + 5):
         await host.hears(signed(asked))
-    assert len(server._verdict_tasks) == server.VERDICTS_MAX
+    assert len(server._verdict_tasks["allow"]) == server.VERDICTS_MAX
     await host.hears(deny())
     for _ in range(20):
         await asyncio.sleep(0)
@@ -490,3 +503,18 @@ async def test_many_signed_answers_at_once_are_bounded_and_a_no_still_counts(hos
     release.set()
     await host.settle()
     assert host.claude == ["deny"]
+
+
+async def test_nobody_else_takes_a_place_of_the_persons_own_answer(host: Host) -> None:
+    """Another person's answers, answers to no open prompt and refusals make no task, or take no place."""
+    asked = await host.asks()
+    other = signed(asked | {"id": "zzzzz"})
+    for _ in range(server.VERDICTS_MAX + 5):
+        await host.hears(signed(asked), sender="bob")
+        await host.hears(deny(), sender="bob")
+        await host.hears(other)
+    assert server._verdict_tasks == {"allow": set(), "deny": set()}
+    for _ in range(server.VERDICTS_MAX + 5):
+        await host.hears(deny("0" * 64))  # the owner's own, to an older prompt
+    await host.answered(signed(asked))
+    assert host.claude == ["allow"]
