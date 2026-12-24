@@ -14,12 +14,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from test_console_answer import ASK_ID, SEQ, World, _att, _trust
 from test_lost_posts import PAUSE_SEC, Start, _make_people, _spy_hellos
+from test_nats_port import ME
 from test_natsbus import FakeLogin, Rig, _login_service, until
 
 from choirbus import asks, backlog, foreigngate, foreignhold, nats_port, natsbus, ownerkeys, server, trust
 from choirbus.backlog import ANSWER, POST, REACTION, UNREACTION, Backlog, Item, Marks
-from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent
+from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
 
 YES, NO = "+1", "-1"
 ASK = 40
@@ -191,6 +193,28 @@ def test_an_unsigned_answer_read_back_on_a_pinned_host_approves_nothing(monkeypa
     [kept] = backlog.survivors([_r(41)], frozenset({ASK}), 0, False)
     assert kept.answer
     assert server._unsigned_approval("bot1", "n1:home:40", "reaction", {"answer": "yes"})
+
+
+async def test_a_read_back_answer_from_someone_no_longer_trusted_approves_nothing(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.65: alice was trusted when she said yes to the open ask while no session ran; at the next start the
+    settings no longer name her. Trust is judged when the host evaluates the read-back answer, not when it was
+    given: it reaches the agent as no trusted human's, approves nothing, and the ask stays open."""
+    w = World(monkeypatch)
+    _trust(w, "alice")  # trusted when she answered
+    w.fake.approvers.add("alice")
+    w.fake.attestations[ME] = _att()  # the settings changed while the agent was away: alice is gone
+    try:
+        await w.inbox.ensure_connected()
+        await w.port._on_person(PersonEvent("home", "alice", 501, time.time() - 600,
+                                            PersonMessage("reaction", "q" * 26, "alice", emoji=YES, ref=SEQ),
+                                            replayed=True))
+        ((e, item),) = await w.items()
+        assert item["replayed"] is True and item["from_trusted_human"] is False
+        assert not server._ask_answer(e, item)
+        assert ASK_ID in [a[0] for a in asks.waiting(ME)]
+    finally:
+        await w.inbox.close()
 
 
 # --- a held foreign request: the backlog before a new ask (RT-6.63 step 7) --------------------------
