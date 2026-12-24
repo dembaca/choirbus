@@ -13,6 +13,7 @@ package callout
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"sort"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
@@ -37,27 +38,47 @@ type ChannelRecord struct {
 	Channels map[string]string `json:"channels"`
 	IAT      int64             `json:"iat"`
 	Exp      int64             `json:"exp"`
-	// Cut (RT-6.65, #1524): the people channels whose consumer this login could not start where
-	// the hello asked, the stream no longer holding that position; [] when none moved. Only
-	// when the hello asked for it ("cuts"): nil leaves the key out for an older host.
-	Cut *[]string `json:"cut,omitempty"`
+	// Cut (RT-6.65, #1524): for the login whose hello carried the id "cuts", the people channels
+	// whose consumer it could not start where the hello asked. Only when the hello asked for it
+	// with a valid id: nil leaves the key out for an older host.
+	Cut *RecordCut `json:"cut,omitempty"`
+}
+
+// RecordCut is the record's "cut". For is the hello's id, so a host tells a record left behind by
+// an earlier login (its publish failed, or a reconnect wrote another) from its own; Channels are
+// the people channels whose start moved, the stream no longer holding that position, [] when none.
+type RecordCut struct {
+	For      string   `json:"for"`
+	Channels []string `json:"channels"`
+}
+
+// cutIDPattern is a hello's valid "cuts": 16 to 64 characters a-z0-9.
+var cutIDPattern = regexp.MustCompile(`^[a-z0-9]{16,64}$`)
+
+// cutID is the hello's "cuts" id, or "" for none: absent, not a string, or not 16 to 64
+// characters a-z0-9. An invalid id asks for nothing and never refuses the login.
+func cutID(raw json.RawMessage) string {
+	var id string
+	if json.Unmarshal(raw, &id) != nil || !cutIDPattern.MatchString(id) {
+		return ""
+	}
+	return id
 }
 
 // chanRecordIn is what one login's channel record is made of.
 type chanRecordIn struct {
 	agent    string
 	granted  []string
-	cut      *[]string // the record's Cut, nil for none (cutOf)
+	cut      *RecordCut // the record's Cut, nil for none (cutOf)
 	iat, exp int64
 }
 
-// cutOf is the record's Cut: the moved people channels when the hello asked for them, else nil.
-func cutOf(asked bool, cuts *consumers.Cuts) *[]string {
-	if !asked {
+// cutOf is the record's Cut: for the hello's id, the moved people channels; nil for no id.
+func cutOf(id string, cuts *consumers.Cuts) *RecordCut {
+	if id == "" {
 		return nil
 	}
-	chans := cuts.Channels()
-	return &chans
+	return &RecordCut{For: id, Channels: cuts.Channels()}
 }
 
 func (s *Service) chanRecordSubject(agent string) string {

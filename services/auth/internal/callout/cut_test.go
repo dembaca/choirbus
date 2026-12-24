@@ -1,9 +1,9 @@
 package callout
 
-// A truncated people stream in the channel record (RT-6.65, #1524): a hello with "cuts": true
-// gets the people channels whose start the stream no longer holds as the record's "cut", [] when
-// none moved; a hello without it gets the record as before, with no "cut" key (an older host
-// decodes the record strictly).
+// A truncated people stream in the channel record (RT-6.65, #1524): a hello with "cuts": "<id>"
+// gets the record's "cut": {"for": "<id>", "channels": [...]}, the people channels whose start the
+// stream no longer holds, [] when none moved; a hello without it, or with an invalid id, gets the
+// record as before, with no "cut" key (an older host decodes the record strictly).
 
 import (
 	"encoding/json"
@@ -12,6 +12,11 @@ import (
 	"testing"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+)
+
+const (
+	cutIDA = "a1b2c3d4e5f6a7b8"
+	cutIDB = "zz00yy11xx22ww33vv44"
 )
 
 // cutLab is a consumer lab whose channel record is caught by a fake attester.
@@ -44,15 +49,15 @@ func lastChannelRecord(t *testing.T, f *fakeAttester) map[string]json.RawMessage
 }
 
 // cutOfRecord is the record's "cut" and whether it has the key.
-func cutOfRecord(t *testing.T, r map[string]json.RawMessage) ([]string, bool) {
+func cutOfRecord(t *testing.T, r map[string]json.RawMessage) (RecordCut, bool) {
 	t.Helper()
 	raw, ok := r["cut"]
 	if !ok {
-		return nil, false
+		return RecordCut{}, false
 	}
-	var cut []string
-	if err := json.Unmarshal(raw, &cut); err != nil || cut == nil {
-		t.Fatalf("cut is no list: %s (%v)", raw, err)
+	var cut RecordCut
+	if err := json.Unmarshal(raw, &cut); err != nil || cut.Channels == nil {
+		t.Fatalf("cut is no {for, channels}: %s (%v)", raw, err)
 	}
 	return cut, true
 }
@@ -75,31 +80,42 @@ func (c *cl) truncated(t *testing.T) uint64 {
 	return si.State.FirstSeq
 }
 
-// loginCut logs a new host of bob in with since and "cuts": true and returns the record's cut.
-func (c *cl) loginCut(t *testing.T, f *fakeAttester, since map[string]uint64) ([]string, bool) {
+// loginWith logs a new host of bob in with since and the raw "cuts" and returns the newest record.
+func (c *cl) loginWith(t *testing.T, f *fakeAttester, cuts string, since map[string]uint64) map[string]json.RawMessage {
 	t.Helper()
-	if _, err := c.login("bob", newHost(), Hello{Home: "home", Since: since, Cuts: true}); err != nil {
-		t.Fatal(err)
+	if _, err := c.login("bob", newHost(), Hello{Home: "home", Since: since, Cuts: json.RawMessage(cuts)}); err != nil {
+		t.Fatalf("login with cuts %s: %v", cuts, err)
 	}
-	return cutOfRecord(t, lastChannelRecord(t, f))
+	return lastChannelRecord(t, f)
 }
 
-// RT-6.65 step 2: a people start below the stream's first message is reported in cut; a start
-// the stream still holds is not, and a hello without a position for the people reports [].
+// loginCut logs a new host of bob in with since and "cuts": id and returns the record's cut.
+func (c *cl) loginCut(t *testing.T, f *fakeAttester, id string, since map[string]uint64) (RecordCut, bool) {
+	t.Helper()
+	return cutOfRecord(t, c.loginWith(t, f, `"`+id+`"`, since))
+}
+
+// wantCut fails unless the record's cut is for id with exactly chans.
+func wantCut(t *testing.T, got RecordCut, ok bool, want RecordCut) {
+	t.Helper()
+	if !ok || got.For != want.For || !slices.Equal(got.Channels, want.Channels) {
+		t.Fatalf("cut %+v (key %v), want %+v", got, ok, want)
+	}
+}
+
+// RT-6.65 step 2: a people start below the stream's first message is reported in cut, for the
+// hello's id; a start the stream still holds is not, and a hello without a people position gets [].
 func TestAPeopleStartBelowTheFirstMessageIsInTheRecordsCut(t *testing.T) {
 	c, f := cutLab(t)
 	first := c.truncated(t)
-	if cut, ok := c.loginCut(t, f, map[string]uint64{consumers.SinceHu + "home": first - 2}); !ok || !slices.Equal(cut, []string{"home"}) {
-		t.Fatalf("a truncated people stream: cut %v (key %v), want [home]", cut, ok)
-	}
+	got, ok := c.loginCut(t, f, cutIDA, map[string]uint64{consumers.SinceHu + "home": first - 2})
+	wantCut(t, got, ok, RecordCut{For: cutIDA, Channels: []string{"home"}})
 	// The start the stream still holds (its first message): nothing moved.
-	if cut, ok := c.loginCut(t, f, map[string]uint64{consumers.SinceHu + "home": first - 1}); !ok || len(cut) != 0 {
-		t.Fatalf("a start the stream holds: cut %v (key %v), want []", cut, ok)
-	}
+	got, ok = c.loginCut(t, f, cutIDB, map[string]uint64{consumers.SinceHu + "home": first - 1})
+	wantCut(t, got, ok, RecordCut{For: cutIDB, Channels: []string{}})
 	// No position for the people at all: [].
-	if cut, ok := c.loginCut(t, f, nil); !ok || len(cut) != 0 {
-		t.Fatalf("no people position: cut %v (key %v), want []", cut, ok)
-	}
+	got, ok = c.loginCut(t, f, cutIDA, nil)
+	wantCut(t, got, ok, RecordCut{For: cutIDA, Channels: []string{}})
 }
 
 // RT-6.65 step 2, older hosts: a hello without "cuts" gets the record unchanged, with no cut key,
@@ -122,5 +138,46 @@ func TestAHelloWithoutCutsGetsTheRecordWithoutCut(t *testing.T) {
 	slices.Sort(keys)
 	if want := []string{"agent", "channels", "exp", "iat", "v"}; !slices.Equal(keys, want) {
 		t.Fatalf("the record's keys %v, want %v", keys, want)
+	}
+}
+
+// RT-6.65 step 2: an invalid id (wrong type, length or characters) counts as none: the login
+// succeeds and its record has no cut key.
+func TestAnInvalidCutsIDGivesNoCutAndTheLoginSucceeds(t *testing.T) {
+	c, f := cutLab(t)
+	first := c.truncated(t)
+	since := map[string]uint64{consumers.SinceHu + "home": first - 2}
+	for _, cuts := range []string{`true`, `1234567890123456`, `null`, `{"id":"a1b2c3d4e5f6a7b8"}`,
+		`"a1b2c3d4e5f6a7b"`, `"` + strings.Repeat("a", 65) + `"`, `"A1B2C3D4E5F6A7B8"`, `"a1b2c3d4-e5f6a7b8"`, `""`} {
+		if _, ok := c.loginWith(t, f, cuts, since)["cut"]; ok {
+			t.Fatalf("cuts %s got a cut key", cuts)
+		}
+	}
+	// The bounds themselves are valid.
+	for _, id := range []string{strings.Repeat("a", 16), strings.Repeat("9", 64)} {
+		got, ok := c.loginCut(t, f, id, since)
+		wantCut(t, got, ok, RecordCut{For: id, Channels: []string{"home"}})
+	}
+}
+
+// RT-6.65 step 3: when this login's record cannot be published, the login still succeeds and the
+// record left behind is an earlier login's, whose cut is [] for another id: the host, finding its
+// own id not in it, does not read it as a whole backlog.
+func TestAFailedPublishLeavesTheEarlierLoginsCutForItsOwnID(t *testing.T) {
+	c, f := cutLab(t)
+	first := c.truncated(t)
+	got, ok := c.loginCut(t, f, cutIDA, nil)
+	wantCut(t, got, ok, RecordCut{For: cutIDA, Channels: []string{}})
+	f.mu.Lock()
+	f.failOn = ".directory."
+	f.mu.Unlock()
+	if _, err := c.login("bob", newHost(), Hello{Home: "home", Cuts: json.RawMessage(`"` + cutIDB + `"`),
+		Since: map[string]uint64{consumers.SinceHu + "home": first - 2}}); err != nil {
+		t.Fatalf("a failed record publish refused the login: %v", err)
+	}
+	got, ok = cutOfRecord(t, lastChannelRecord(t, f))
+	wantCut(t, got, ok, RecordCut{For: cutIDA, Channels: []string{}})
+	if got.For == cutIDB {
+		t.Fatal("the record left behind names the new login's id")
 	}
 }
