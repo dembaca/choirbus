@@ -3,7 +3,8 @@ pin, and only while `ownerkeys.standing` says that no key of the owner ever was.
 
 `ask` puts the question once per judgement, never on the event loop (it reads files and may wait for a lock); the
 Ground it gives goes with that judgement and is never kept. `follow` notes only its `kind` beside a verdict, to see
-that the verdict must be judged again.
+that the verdict must be judged again. A "yes" given under `never` rests while the answer is `unsure`
+(`Basis.doubt`): it does not count then, and holds again when the answer is `never` again.
 """
 from __future__ import annotations
 
@@ -20,20 +21,26 @@ NO_GROUND = Ground(SIGNED, "", "")  # type: ignore[arg-type]
 
 @dataclass(frozen=True)
 class Basis:
-    """What one judgement of a follow goes by: this host's pins, and what an unsigned record stands on."""
+    """What one judgement of a follow goes by: this host's pins, and what an unsigned record stands on. `doubt`: why it
+    is unsure now whether a key ever was, "" while it is not; also on a host whose pins are closed for just that."""
 
     state: trust.State
     ground: Ground = NO_GROUND
+    doubt: str = ""
 
 
-def basis(home: str, now: float) -> Basis:
-    """Both, asked now, for this session's `home`. In a thread: each may wait for a memory's lock. Never raises: in
-    doubt nothing counts, and the posts are judged again."""
+def basis(home: str | None, now: float) -> Basis:
+    """Both, asked now, for this session's `home` (None: it could not be read, a doubt). In a thread: each
+    may wait for a memory's lock. Never raises: in doubt nothing counts, and the posts are judged again."""
     try:
         state = trust.load()
     except Exception as exc:  # noqa: BLE001 — in doubt no record counts
-        return Basis(trust.State(True, (), problem=f"not looked at ({type(exc).__name__})"))
-    return Basis(state, NO_GROUND if state.pinned else ask(home, now))
+        why = f"not looked at ({type(exc).__name__})"
+        return Basis(trust.State(True, (), problem=why), doubt=why)
+    if state.pinned and not state.problem:
+        return Basis(state)
+    ground = ask(home, now) if home is not None else Ground(UNSURE, "the session's home could not be read", "")
+    return Basis(state, NO_GROUND if state.pinned else ground, ground.why if ground.kind == UNSURE else "")
 
 
 def ask(home: str, now: float) -> Ground:

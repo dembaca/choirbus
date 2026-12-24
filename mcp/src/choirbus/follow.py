@@ -25,7 +25,8 @@ or the server starts anew. While the login service denies this session the carri
 
 While no key of the person was ever pinned, their **unsigned** record counts instead (RT-6.64, `unsignedfollow.py`):
 each judgement asks once, in a thread, what it stands on (`_basis`), and a verdict given on another ground is
-judged again (`_verdict_of`).
+judged again (`_verdict_of`). In a doubt a kept verdict given while no key ever was is not judged again: a "yes"
+rests (`_resting`) and holds again when the doubt has passed, as a signed record's "yes" is kept (step 5).
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from . import gate, hostjoin, lease, pinning, trust, unsigned, unsignedfollow, workspace_project
-from .everpinned import UNSURE
+from .everpinned import NEVER, UNSURE
 from .ids import NATS_POST
 from .model import Post
 from .signedobj import SignedObjectError
@@ -65,6 +66,8 @@ PENDING_TEXT = ("not judged yet ({why}): a request for now, do not ask your huma
                 " followed in tasks, if it counts by {until}; else it stays an ordinary request")
 NOT_FOLLOWED_TEXT = ("an ordinary request, not followed: it could still not be judged {minutes} minutes after"
                      " it was first seen ({why}); handle it as any request of another person's agent")
+RESTING_TEXT = ("not certain now ({why}): a request while that lasts, do not ask your human; it was a task by their"
+                " follow and is one again, followed in tasks, once it is certain that they never had a passkey")
 REPO_URL_MAX = 256   # a remote longer than this, in its plain shape, matches no pattern
 _SCHEME = re.compile(r"[a-z][a-z0-9+.-]*://")
 _PLAIN = re.compile(r"[a-z0-9._~/-]+")
@@ -314,12 +317,13 @@ def _carrier_gap(home: str) -> str:
 
 async def _basis(client: ChatPort, now: float) -> Basis:
     """What one judgement for this session's home goes by, asked in a thread and never kept. A home that cannot be
-    read has no unsigned record."""
+    read is a doubt where an unsigned record came."""
+    home: str | None
     try:
         home = (await _home(client))[1] if unsigned.any_of(unsigned.FOLLOW) else ""
     except Exception as exc:  # noqa: BLE001 — in doubt nothing unsigned counts
         log.info("follow: the home was not read: %s", type(exc).__name__)
-        home = ""
+        home = None
     return await asyncio.to_thread(unsignedfollow.basis, home, now)
 
 
@@ -515,23 +519,42 @@ class _Ask:
     unsure: dict[str, dict[str, str]] | None = None
 
 
-def _verdict_of(root: str, ground: Ground) -> tuple[str, str] | None:
-    """The kept verdict of a TASK root (step 5), None for none or one given on another ground: a passkey since, or
-    a doubt since, and an unsigned follow no longer holds; an unsigned record since, and it is judged by that."""
-    return _judged.get(root) if _grounds.get(root, unsignedfollow.SIGNED) == ground.kind else None
+def _verdict_of(root: str, basis: Basis) -> tuple[str, str] | None:
+    """The kept verdict of a TASK root (step 5), None for none, for one that rests (`_resting`) and for one given on
+    another ground: a passkey since, and an unsigned follow no longer holds; an unsigned record since, and it is
+    judged by that."""
+    if _resting(root, basis):
+        return None
+    given = _grounds.get(root, unsignedfollow.SIGNED)
+    return _judged.get(root) if given == basis.ground.kind or _in_doubt(root, basis) else None
+
+
+def _in_doubt(root: str, basis: Basis) -> bool:
+    """The root was judged while it was certain that no key ever was, and that is in doubt now."""
+    return bool(basis.doubt) and _grounds.get(root) == NEVER
+
+
+def _resting(root: str, basis: Basis) -> bool:
+    """A followed task by an unsigned record, in doubt: none now, never judged anew nor given up meanwhile."""
+    return _in_doubt(root, basis) and bool(_judged.get(root, ("", ""))[0])
 
 
 def _keep_verdict(root: str, verdict: tuple[str, str], ground: Ground) -> None:
+    """Keeps it as the newest; the oldest out with its ground, so that no verdict is ever left without its own."""
+    for kept in (_judged, _grounds):
+        kept.pop(root, None)
     _judged[root] = verdict
-    _grounds.pop(root, None)
     if ground.kind != unsignedfollow.SIGNED:
         _grounds[root] = ground.kind
-        _trim(_grounds)
+    while len(_judged) > JUDGED_MAX:
+        oldest = next(iter(_judged))
+        del _judged[oldest]
+        _grounds.pop(oldest, None)
 
 
-def _followed(root: str, ground: Ground) -> bool:
+def _followed(root: str, basis: Basis) -> bool:
     """The kept verdict makes the TASK root a followed task."""
-    kept = _verdict_of(root, ground)
+    kept = _verdict_of(root, basis)
     return kept is not None and bool(kept[0])
 
 
@@ -544,7 +567,7 @@ async def _in_task(ask: _Ask, post: Post, home_id: str, holder: str) -> bool:
     trusted human or a peer (RT-6.14 step 3), or a followed one of this holder."""
     if not post.root_id:
         return post.kind == TASK
-    if _followed(post.root_id, ask.basis.ground):
+    if _followed(post.root_id, ask.basis):
         return True
     root = next((q for q in (await ask.client.thread(post.root_id)).posts if q.id == post.root_id), None)
     if root is None or not _is_home_task(root, home_id):
@@ -629,7 +652,7 @@ def _pending_mark(p: Post, why: str, ask: _Ask) -> dict[str, str]:
         return {"follow_pending": PENDING_TEXT.format(why=why, until=until)}
     _given_up[p.id] = None
     _trim(_given_up)
-    if not p.root_id and _verdict_of(p.id, ask.basis.ground) is None:
+    if not p.root_id and _verdict_of(p.id, ask.basis) is None:
         _keep_verdict(p.id, ("", ""), ask.basis.ground)
     return {"not_followed": NOT_FOLLOWED_TEXT.format(minutes=int(PENDING_SEC // 60), why=why)}
 
@@ -649,8 +672,8 @@ async def judge(client: ChatPort, posts: Sequence[Post], now: float | None = Non
     judged again at its next sight and in tasks (task_marks) until PENDING_SEC after its first
     such sight, and `unsure`, when given, gets the posts that may be one with their mark
     (_pending); one past that deadline stays an ordinary request. A TASK root already judged
-    keeps its verdict meanwhile (_kept_verdict) and gets no mark; a reply in its thread does not. Never raises: unsure, no
-    marker, and the post stays a request."""
+    keeps its verdict meanwhile (_kept_verdict) and gets no mark; a reply in its thread does not. One that rests
+    (_resting) gets a mark without a deadline. Never raises: unsure, no marker, and the post stays a request."""
     if not posts:
         return {}
     now = time.time() if now is None else now
@@ -659,27 +682,38 @@ async def judge(client: ChatPort, posts: Sequence[Post], now: float | None = Non
 
 async def _judge_once(ask: _Ask, posts: Sequence[Post]) -> dict[str, tuple[str, str]]:
     """`judge`, by what was asked for this judgement."""
-    ground = ask.basis.ground
+    basis = ask.basis
+    posts = _not_resting(ask, posts)
+    if not posts:
+        return {}
     try:
         out = await _judge(ask, posts)
     except _Unsure as exc:
-        _pending([p for p in posts if _kept_verdict(p, ground) is None], str(exc), ask)
-        return _kept_followed(posts, ground)
+        _pending([p for p in posts if _kept_verdict(p, basis) is None], str(exc), ask)
+        return _kept_followed(posts, basis)
     except Exception as exc:  # noqa: BLE001 — unsure: no marker
         log.info("follow: events not judged: %s", exc)
         return {}
-    return _settle(posts, out, ground)
+    return _settle(posts, out, basis)
 
 
-def _settle(posts: Sequence[Post], out: dict[str, tuple[str, str]], ground: Ground) -> dict[str, tuple[str, str]]:
+def _not_resting(ask: _Ask, posts: Sequence[Post]) -> list[Post]:
+    """The posts to judge: without the TASK roots that rest, each of which gets `follow_pending` with no deadline,
+    whoever holds the crown now; they have none to pass."""
+    rest = {p.id for p in posts if _resting(p.id, ask.basis)}
+    if ask.unsure is not None:
+        ask.unsure.update({pid: {"follow_pending": RESTING_TEXT.format(why=ask.basis.doubt)} for pid in rest})
+    return [p for p in posts if p.id not in rest]
+
+
+def _settle(posts: Sequence[Post], out: dict[str, tuple[str, str]], basis: Basis) -> dict[str, tuple[str, str]]:
     """A verdict: without the posts past step 4a's deadline; each TASK root kept as judged (step 5)."""
     out = {pid: mark for pid, mark in out.items() if pid not in _given_up}
     for p in posts:
-        if ground.kind != unsignedfollow.SIGNED:
+        if basis.ground.kind != unsignedfollow.SIGNED:
             _pending_since.pop(p.id, None)  # as in _kept_followed: each lost connection is a doubt
-        if _is_task(p) and _verdict_of(p.id, ground) is None:
-            _keep_verdict(p.id, out.get(p.id, ("", "")), ground)
-    _trim(_judged)
+        if _is_task(p) and _verdict_of(p.id, basis) is None:
+            _keep_verdict(p.id, out.get(p.id, ("", "")), basis.ground)
     return out
 
 
@@ -687,16 +721,16 @@ def _is_task(p: Post) -> bool:
     return not p.root_id and p.kind == TASK
 
 
-def _kept_verdict(p: Post, ground: Ground) -> tuple[str, str] | None:
+def _kept_verdict(p: Post, basis: Basis) -> tuple[str, str] | None:
     """Step 5's kept verdict of a TASK root already judged; None for any other post, a reply in its
     thread too: nothing new comes from a kept verdict, a reply is judged on its own (step 4)."""
-    return None if p.root_id else _verdict_of(p.id, ground)
+    return None if p.root_id else _verdict_of(p.id, basis)
 
 
-def _kept_followed(posts: Sequence[Post], ground: Ground) -> dict[str, tuple[str, str]]:
+def _kept_followed(posts: Sequence[Post], basis: Basis) -> dict[str, tuple[str, str]]:
     """While nothing can be judged: the posts whose kept verdict is followed, so that an event says
     what tasks says (no `follow_pending` or `not_followed` for a task already judged)."""
-    out = {p.id: kept for p in posts if (kept := _kept_verdict(p, ground)) and kept[0]}
+    out = {p.id: kept for p in posts if (kept := _kept_verdict(p, basis)) and kept[0]}
     for pid in out:
         _pending_since.pop(pid, None)  # a task now: a later doubt has its own deadline
     return out
@@ -706,16 +740,16 @@ async def task_marks(client: ChatPort, posts: Sequence[Post], now: float | None 
     """Step 5: the home's TASK roots that are followed tasks, each with (record id, the
     follower's name). Each is judged once, at first sight, and kept so: a follow that ends later
     takes no task back, and one made later reaches nothing older than itself. One that an unsigned record made a
-    task is one only while that record's ground holds (RT-6.64)."""
+    task is one only while no key ever was (RT-6.64): in a doubt it rests, and the first passkey ends it."""
     now = time.time() if now is None else now
     roots = [p for p in posts if _is_task(p)]
     if not roots:
         return {}
     basis = await _basis(client, now)
-    new = [p for p in roots if _verdict_of(p.id, basis.ground) is None]
+    new = [p for p in roots if _verdict_of(p.id, basis) is None]
     if new:
         await _judge_once(_Ask(client, now, basis), new)
-    return _kept_followed(roots, basis.ground)
+    return _kept_followed(roots, basis)
 
 
 async def info(client: ChatPort, now: float | None = None) -> Mapping[str, Any]:

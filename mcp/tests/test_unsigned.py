@@ -19,7 +19,7 @@ from test_ownerkeys import MEM
 from test_pinning import OWN_PHONE, _chat_approvals_obj
 from unsigned_world import ALICE, AT, BOB, DAY, HOME, NOW, OWN
 
-from choirbus import (approvallevel, everpinned, follow, lease, natsbus, ownerkeys, permission, pinning, server, signedobj, trust,
+from choirbus import (approvallevel, everpinned, follow, foreigngate, lease, natsbus, ownerkeys, permission, pinning, server, signedobj, trust,
                       unsigned, unsignedfollow)
 from choirbus.signedobj import SignedObjectError
 
@@ -196,11 +196,165 @@ def test_a_doubt_that_passes_gives_the_task_back_and_has_its_own_deadline() -> N
     w.word("never")
     assert _marks(1, now=int(AT + 500 + 2 * follow.PENDING_SEC)) == {1}
     w.word(None)
-    _sight(client, [task], AT + 9000)
-    got, unsure = _sight(client, [task], AT + 9000 + follow.PENDING_SEC)
-    assert "not_followed" in unsure[task.id]                  # a doubt that lasts: an ordinary request for good
+    for now in (AT + 9000, AT + 9000 + 3 * follow.PENDING_SEC):   # ... nor for one that lasts
+        assert _sight(client, [task], now) == ({}, {task.id: {"follow_pending": _resting_text()}})
     w.word("never")
-    assert _marks(1, now=int(AT + 9100 + follow.PENDING_SEC)) == set()
+    assert _marks(1, now=int(AT + 9100 + 3 * follow.PENDING_SEC)) == {1}
+
+
+def _resting_text() -> str:
+    """What the event of a resting task says: why, and no time after which nothing would happen."""
+    why = ownerkeys.standing(AT).why
+    assert why
+    return follow.RESTING_TEXT.format(why=why)
+
+
+def _crown(monkeypatch: pytest.MonkeyPatch, holder: str, owner: str, is_: str) -> None:
+    view = lease.CrownView(me="me", holder=holder, holder_anchor=owner, home_owner=BOB, holder_is=is_)
+    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", view))
+
+
+def test_two_short_doubts_far_apart_do_not_add_up() -> None:
+    w.send(w.bare(w.follow_obj()))
+    task = _post(1)
+    assert _marks(1) == {1}
+    for now in (AT + 500, AT + 500 + 7200):                   # nobody looks in between
+        w.word(None)
+        got, unsure = _sight(_Client([task]), [task], now)
+        assert got == {} and set(unsure[task.id]) == {"follow_pending"}
+        assert _marks(1, now=now + 1) == set()                # in doubt nothing counts
+        w.word("never")
+    assert task.id not in follow._given_up and _marks(1, now=AT + 7800) == {1}
+
+
+@pytest.mark.parametrize("crown", [("d" * 25, ALICE, lease.HOLDER_PEER), ("c" * 25, "carol", lease.HOLDER_FOREIGN)])
+def test_a_crown_that_moves_in_a_doubt_takes_no_task_back(crown: tuple[str, str, str],
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """As it takes none without a doubt."""
+    w.send(w.bare(w.follow_obj()))
+    task = _post(1)
+    assert _marks(1) == {1}
+    w.word(None)
+    _crown(monkeypatch, *crown)
+    assert _marks(1) == set()
+    assert _sight(_Client([task]), [task], AT + 400) == ({}, {task.id: {"follow_pending": _resting_text()}})
+    w.word("never")
+    assert _marks(1) == {1}
+
+
+def test_the_gate_for_foreign_requests_judges_a_resting_task_later() -> None:
+    """It holds nothing by itself: without a setting in force the gate asks for no task at all (RT-6.63 step 2)."""
+    w.send(w.bare(w.follow_obj()))
+    client, task = _Client([_post(1)]), _post(1)
+    assert _marks(1) == {1}
+    w.word(None)
+    assert asyncio.run(foreigngate.tasks_of(client, [task])) == {task.id: foreigngate.LATER}  # type: ignore[arg-type]
+    w.word("never")
+    assert "followed crown" in asyncio.run(foreigngate.tasks_of(client, [task]))[task.id]  # type: ignore[arg-type]
+
+
+def test_a_resting_task_makes_no_reply_a_task() -> None:
+    w.send(w.bare(w.follow_obj()))
+    task, reply = _post(1), _post(9, kind=None, root=_post(1).id)
+    client = _Client([task, reply])
+    assert set(_sight(client, [task, reply], AT + 400)[0]) == {task.id, reply.id}
+    w.word(None)
+    got, unsure = _sight(client, [reply], AT + 401)
+    assert got == {} and "if it counts by" in unsure[reply.id]["follow_pending"]  # a reply is judged on its own
+    w.word("never")
+    assert set(_sight(client, [reply], AT + 402)[0]) == {reply.id}
+
+
+@pytest.mark.parametrize("signed", [False, True])
+def test_the_first_passkey_ends_a_resting_task_for_good_unless_a_signed_record_covers_it(signed: bool) -> None:
+    w.send(w.bare(w.follow_obj()))
+    assert _marks(1) == {1}
+    w.word(None)
+    assert _marks(1) == set()
+    w.key_list(OWN)
+    if signed:
+        w.send(w.signed(w.follow_obj(1)))
+    assert _marks(1) == ({1} if signed else set())
+    assert _sight(_Client([_post(1)]), [_post(1)], AT + 400)[1] == {}
+
+
+def test_a_task_never_judged_one_keeps_its_fifteen_minutes() -> None:
+    w.send(w.bare(w.follow_obj()))
+    w.word(None)
+    task = _post(1)
+    client = _Client([task])
+    assert "if it counts by" in _sight(client, [task], AT + 400)[1][task.id]["follow_pending"]
+    assert "not_followed" in _sight(client, [task], AT + 400 + follow.PENDING_SEC)[1][task.id]
+    w.word("never")
+    assert _marks(1, now=int(AT + 500 + follow.PENDING_SEC)) == set()
+
+
+def test_a_task_judged_no_stays_so_in_a_doubt_and_has_no_mark() -> None:
+    w.send(w.bare(w.follow_obj(persons=["carol"])))
+    assert _marks(1) == set() and follow._judged[_post(1).id] == ("", "")
+    w.word(None)
+    assert _sight(_Client([_post(1)]), [_post(1)], AT + 400) == ({}, {})
+
+
+def test_a_home_not_read_and_pins_not_looked_at_are_doubts_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    w.send(w.bare(w.follow_obj()))
+    assert _marks(1) == {1}
+    task, real = _post(1), follow._home
+    for where, what in ((follow, "_home"), (trust, "load")):
+        for now in (AT + 400, AT + 7600):
+            with monkeypatch.context() as m:
+                m.setattr(where, what, lambda *a: 1 / 0)
+                got, unsure = _sight(_Client([task]), [task], now)
+            assert got == {} and "is one again" in unsure[task.id]["follow_pending"]
+        assert _marks(1) == {1}
+    fails = iter([True])
+
+    async def once(client: Any) -> tuple[str, str]:
+        if next(fails, False):
+            raise OSError("no answer")
+        return await real(client)
+
+    monkeypatch.setattr(follow, "_home", once)                # ... and the judgement itself reads it again
+    assert _marks(1) == set() and _marks(1) == {1}
+
+
+def _lock_memory(folder: Path, monkeypatch: pytest.MonkeyPatch) -> int:
+    """Another process holds the lock of the keys' memory: this host cannot say what it pins, and is closed."""
+    monkeypatch.setattr(ownerkeys, "LOCK_SEC", 0.0)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(folder / (ownerkeys.memory_name() + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
+
+
+def test_a_task_rests_on_a_host_closed_for_the_same_doubt(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    w.send(w.bare(w.follow_obj()))
+    task = _post(1)
+    assert _marks(1) == {1}
+    fd = _lock_memory(host, monkeypatch)
+    monkeypatch.setattr(trust, "load", lambda: trust.State(True, (), problem="the memory is locked"))
+    for now in (AT + 400, AT + 7600):
+        got, unsure = _sight(_Client([task]), [task], now)
+        assert got == {} and "is one again" in unsure[task.id]["follow_pending"]
+    os.close(fd)
+
+
+def test_a_signed_follows_task_never_rests(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The unsigned record's doubt is none of a verdict given by a signed one (RT-6.54 step 5)."""
+    w.send(w.bare(w.follow_obj()))
+    w.key_list(OWN)
+    w.send(w.signed(w.follow_obj(1)))
+    assert _marks(1) == {1} and _post(1).id not in follow._grounds
+    monkeypatch.setattr(ownerkeys, "standing", lambda now=None: everpinned.Standing(everpinned.UNSURE, "a lock", ALICE))
+    monkeypatch.setattr(trust, "load", lambda: trust.State(True, (), problem="the memory is locked"))
+    assert _marks(1) == {1}
+
+
+def test_the_oldest_verdict_goes_with_its_ground(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ground lost alone would make an unsigned "yes" look like a signed one, which no passkey ends."""
+    monkeypatch.setattr(follow, "JUDGED_MAX", 2)
+    w.send(w.bare(w.follow_obj()))
+    assert _marks(1, 2, 3) == {2, 3} and set(follow._grounds) == set(follow._judged)
 
 
 def test_unsure_alone_marks_nothing_where_no_unsigned_record_came() -> None:
