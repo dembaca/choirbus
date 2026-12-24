@@ -24,6 +24,8 @@ From before 0.123.0 the bridge goes before the login service.
 **Order:** the login service before the hosts (#1395). An older login service replays nothing after a lost
 connection, so a follow that ended meanwhile may still count on a 0.132.0 host.
 
+**Update the bridge before the login service** (#1495), the other way round than every upgrade below says. The login service now writes `home_public` into an agent's attestation, and an older bridge reads that record strictly: it drops every one that carries the key, and with it what it knows of the agent's owner and home. The chart updates all services at once; a record the old bridge dropped during the rollout is read by the new one when it starts. A host that reads `home_public` behind an older login service finds none and counts every home as public: the owner gets one question more, and nothing is let through that would not be otherwise ([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
+
 **Set the lobby before the hosts are updated** (#1326). A 0.132.0 host reads no `CB_NATS_HOMES` and assumes no
 lobby name. A session with neither a lobby nor a home (`?home=` in its join URL, `CB_AGENT_HOMES`,
 `CB_AGENT_LOBBY`) stays off the bus with `the session has no home`, for example one that had only
