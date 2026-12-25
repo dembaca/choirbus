@@ -5,7 +5,7 @@ import { SignPair, type Pair } from "./ApprovalsHome"
 import {
   anchorNames, approvedAfter, cellOf, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
 } from "./foreignState"
-import { CrossIcon } from "./icons"
+import { CheckIcon, CrossIcon } from "./icons"
 import type { Foreign } from "./useForeign"
 import type { Flow, SettingsSigning } from "./useSettingsSigning"
 
@@ -14,6 +14,17 @@ export const FOREIGN_LABEL = "Accept foreign requests from"
 export const ELSEWHERE_TEXT = "Foreign requests were signed in another browser."
 export const DROPPED_TEXT = "Approvals signed in the other browser are dropped."
 export const UNKNOWN_EARLIER = "Approvals signed in another browser are not kept."
+export const OTHERS_LABEL = "What others get"
+
+/** Whom an agent answers at each level (ADR-045 points 1 and 6: approved persons and their agents; at "Home members"
+ * also the home's agents, persons still as at "People I approve" until the bridge marks members). */
+export const ANSWERS_TO: Record<ForeignLevel, string> = {
+  nobody: "to you and your own agents only",
+  approved: "to people you approve and their agents",
+  members: "to people you approve and the home's agents",
+}
+/** Tasks and approvals stay with the person at every level (ADR-045 point 7). */
+export const ONLY_YOU = "only from you"
 
 const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
 
@@ -106,6 +117,30 @@ export function ForeignDefault({ f }: { f: Foreign }) {
         {f.pending && f.draft.def !== f.base.def && <span className="approvals-moves">{FOREIGN_NAMES[f.base.def]} → {FOREIGN_NAMES[f.draft.def]}</span>}
         {f.newer && <Elsewhere f={f} />}
       </div>
+      {!f.newer && <OthersGet level={f.draft.def} />}
+    </div>
+  )
+}
+
+/** "What others get" at the level the buttons show (display only, the owner's decision of 2026-12-25): answers
+ * where the level lets others in, never tasks or approvals. */
+export function OthersGet({ level }: { level: ForeignLevel }) {
+  const items = [
+    { name: "Answers", text: ANSWERS_TO[level], allowed: level !== "nobody" },
+    { name: "Tasks", text: ONLY_YOU, allowed: false },
+    { name: "Approvals", text: ONLY_YOU, allowed: false },
+  ]
+  return (
+    <div className="approvals-row">
+      <span className="home-row__label">{OTHERS_LABEL}</span>
+      <ul className="approvals-classes" aria-live="polite">
+        {items.map((i) => (
+          <li key={i.name} aria-label={`${i.name}: ${i.text}`} data-allowed={i.allowed}>
+            <span className="approvals-mark" aria-hidden="true">{i.allowed ? <CheckIcon /> : <CrossIcon />}</span>
+            <span><span className="approvals-class">{i.name}:</span> <span className="approvals-example">{i.text}</span></span>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
