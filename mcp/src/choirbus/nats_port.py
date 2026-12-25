@@ -3876,6 +3876,12 @@ class NatsPort:
             held[anchor] = (answer, via, signed)
         return True
 
+    def signed_answer(self, ask_id: str, user_id: str, emoji: str) -> bool:
+        """#1596: whether the last answer told of that person to the ask `ask_id` is this one, with a
+        signed approval (RT-6.56). This process's memory only: False after a restart."""
+        anchor, want = user_id.removeprefix(PERSON), (_answer_key(emoji), CONSOLE, True)
+        return any(mm == ask_id and held.get(anchor) == want for (mm, _), held in self._answered.items())
+
     def _held_answer(self, ask: natsbus.OpenAsk, anchor: str) -> tuple[str, str, bool] | None:
         """The answer of `anchor` to `ask` _new_answer remembers, None for none (#1168)."""
         held = self._answered.get((ask.mm, int(ask.asked)))
