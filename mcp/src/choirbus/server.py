@@ -4576,10 +4576,10 @@ async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[
 
 def _human_task(event: Any, item: dict[str, Any]) -> bool:
     """A human's plain post: no agent's, not gated (RT-6.16), no fyi (RT-6.14),
-    no system or webhook post, mentioning no agent and not everyone."""
+    no system or webhook post or bridge copy, mentioning no agent and not everyone."""
     post = event.post
     return bool(event.kind == "watched_channel" and not item.get("gated") and not item.get("from_agent")
-                and item.get("intent") != a2a.FYI and not post.type and not post.from_webhook
+                and item.get("intent") != a2a.FYI and not post.type and not post.from_webhook and not tasks.mirrored(post)
                 and not tasks.mentions(post.message) and not channel.broadcast(post.message))
 
 
@@ -5073,7 +5073,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
     event = getattr(item, "event", None)
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
-    wake = lease.plain_wake(uid, event.post.user_id if event is not None else "")
+    wake = _plain_wake(uid, event.post if event is not None else None)
     if _new_agent_wakes(item, event, wake, uid):
         return True  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
@@ -5088,6 +5088,14 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True) -> bool:
                               agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
     return bool(why)
+
+
+def _plain_wake(uid: str, post: Any) -> str:
+    """lease.plain_wake for a post; a bridge's copy of a NATS post is nobody's to route: it wakes neither the holder
+    nor the first of a circle, its original does (RT-6.2 step 4)."""
+    if post is None:
+        return lease.plain_wake(uid, "")
+    return "" if tasks.mirrored(post) else lease.plain_wake(uid, post.user_id)
 
 
 def _new_agent_wakes(item: dict[str, Any], event: Any, wake: str, uid: str) -> bool:
@@ -5115,7 +5123,7 @@ async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
     any cut, as the push reads it; unsure of its thread: no mark."""
     uid = await _my_id(_get_client()) if events else ""
     # #618: the awaited taker marks it too
-    wakes = [lease.plain_wake(uid, e.post.user_id) if uid and e.kind == "watched_channel" else ""
+    wakes = [_plain_wake(uid, e.post) if uid and e.kind == "watched_channel" else ""
              for e in events]
     for e, item, wake in zip(events, items, wakes, strict=False):
         if wake == lease.WAKE_CROWN:

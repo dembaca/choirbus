@@ -151,8 +151,8 @@ def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: s
     """The post wakes the holder in its home (RT-6.12 step 3, RT-6.6 step 5): it
     names the holder (a question routed to it is such a mention, RT-6.25), or it
     is a human's plain post naming no agent and not everyone. Never a system
-    post, the holder's own or an agent's quiet line."""
-    if not post.id or post.channel_id != home or post.type or post.user_id == holder_id:
+    post, a bridge's copy (its original is the post), the holder's own or an agent's quiet line."""
+    if not post.id or post.channel_id != home or post.type or post.user_id == holder_id or tasks.mirrored(post):
         return False
     if cls in gate.AGENTS and post.kind in a2a.QUIET:
         return False
