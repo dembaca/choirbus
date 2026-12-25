@@ -361,13 +361,15 @@ def wake_reason(kind: str, post: Post, in_my_thread: bool) -> str:
     return "broadcast" if post.to == a2a.ALL or channel.broadcast(post.message) else ""
 
 
-def digest_only(uid: str, event: Any, why: str) -> bool:
-    """Whether the push leaves an inbox event's post that names nobody here (`why`, wake_reason) to the digest: not
-    where this session is woken for a plain post of the home (lease.plain_wake: the awaited taker, the author's
-    circle), which one in a guest channel or the lobby is not."""
-    if why:
+def digest_only(uid: str, event: Any) -> bool:
+    """Whether the push leaves an inbox event's post that addresses nobody here to the digest, as things stand now:
+    not where this session is woken for a plain post of the home (lease.plain_wake: the crown's holder and awaited
+    taker, the author's circle), which one in a guest channel or the lobby is not."""
+    if not event.unaddressed:
         return False
-    return event.guest or event.lobby or not lease.plain_wake(uid, event.post.user_id)
+    if event.guest or event.lobby:
+        return True
+    return not lease.plain_wake(uid, event.post.user_id)
 
 
 async def author_name(client: ChatPort, post: Post) -> str:

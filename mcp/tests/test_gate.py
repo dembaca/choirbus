@@ -669,6 +669,15 @@ async def test_the_crown_is_still_woken_by_an_untrusted_persons_post(bus, monkey
 
 
 @pytest.mark.asyncio
+async def test_a_post_from_before_the_crown_arrived_counts_for_the_new_holder(bus):
+    """RT-6.16 step 4: the count asks at each look, as the push re-judges what it holds."""
+    await bus.arrive(_POST, STRANGER, "which port?")
+    assert _counted(bus) == []
+    _crown()
+    assert _counted(bus) == [_POST]
+
+
+@pytest.mark.asyncio
 async def test_the_awaited_taker_is_counted_as_it_is_pushed(bus, monkeypatch):
     """RT-6.6 step 5 (#618): the push wakes the awaited taker for a plain post, and so does the count."""
     monkeypatch.setattr(gate.lease, "wakes_as_crown", lambda _uid: True)

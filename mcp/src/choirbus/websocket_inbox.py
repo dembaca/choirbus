@@ -52,8 +52,8 @@ class ClassifiedEvent:
     channel_type: str | None = None
     # RT-6.16: why the post wakes nobody here; "" when it is not gated.
     gated: str = ""
-    # RT-6.16 step 4: the gate judged it and the push would not wake for it: the digest's, not in the pending count.
-    digest_only: bool = False
+    # RT-6.16 step 4: the gate judged it and it addresses nobody here; whether it counts is asked at each count.
+    unaddressed: bool = False
     # RT-6.21: the departed agents it mentions, for the agent that answers.
     departed: str = ""
     # RT-6.21: the live agents it mentions that are not in its channel,
@@ -857,7 +857,7 @@ class WebSocketInbox:
                 if mine is None:
                     return  # unsure: as before, the push wakes rather than holds
             why = gate.wake_reason(event.kind, post, bool(mine))
-            event.digest_only = gate.digest_only(me, event, why)
+            event.unaddressed = not why
             # A foreign agent (ADR-001) wakes the worker as a request when it
             # names it or answers in its thread; only its broadcasts are gated.
             if not why or (cls == gate.FOREIGN and why != "broadcast"):
@@ -1010,8 +1010,9 @@ class WebSocketInbox:
         from a chat's unread counters (#812): the DM lane's DMs, mentions, replies in own
         threads and reactions to an open ask are all queued events."""
         found: dict[str, list[ClassifiedEvent]] = {}
+        me = self._bot_user_id or ""
         for e in self._waiting():
-            if e.gated or e.digest_only:
+            if e.gated or gate.digest_only(me, e):
                 continue
             if e.kind not in OWN_EVENTS:
                 found.setdefault(e.post.channel_id, []).append(e)
