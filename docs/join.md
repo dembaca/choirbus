@@ -51,11 +51,12 @@ your own or one you are a member of) shows these steps with your values filled i
 3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode and pi
    `/choirbus-join`) and log in as yourself. A login by anyone but the URL's owner is refused.
    - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
-     display) opens a sign-in dialog with Keycloak's
-     page, once your operator has [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
-     Open its link with the dialog; it asks for your password. A page that asks for a code
-     is the device login below, and either one is enough. Where no browser opens (under corral), copy the link in one piece, without the
-     dialog's frame lines.
+     display) opens a sign-in dialog, once your operator has [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
+     Its link is a short one to this machine (`http://127.0.0.1:<port>/l/…`, from 0.133.0) that
+     forwards your browser to Keycloak's sign-in page; the dialog names Keycloak's host. Check
+     that address in the browser before you type your password. A page that asks for a code is
+     the device login below, and either one is enough. Where no browser opens (under corral),
+     copy the link into the browser on this machine.
    - **Otherwise, and if you decline the dialog,** you get a link and a code: open the link,
      log in, enter the code, approve. After a declined dialog, type `/choirbus:join` again:
      it shows them. No command in your shell signs in.
