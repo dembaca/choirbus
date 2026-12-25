@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import a2a, foreignask, foreigngate, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, trust, unread
+from . import a2a, foreignask, foreigngate, foreignnames, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, trust, unread
 from .foreignrecord import AS_TODAY
 from .model import Post
 
@@ -389,6 +389,8 @@ async def _addressed(r: _Read, p: Post, facts: Any = _UNREAD) -> bool:
         return False
     if ids.dm_seq(p.id) is not None or unread.names_me(p.message, r.me, r.username, r.names):
         return True
+    if foreignnames.may_name_it(r.client, r.me, p.message):
+        return True  # by a name not read now: judged as one that names the agent (RT-6.63 step 4)
     if facts is _UNREAD:
         facts = await _facts(r, p) if p.root_id else None
     return _mine(r, p, facts)

@@ -27,7 +27,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignrecord, foreignrequests as fr, foreignsweep, foreignterm, gate, trust
+from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignnames, foreignrecord, foreignrequests as fr, foreignsweep, foreignterm, gate, trust
 from .foreignhold import Held
 from .foreignask import PERSON, owner, public
 from .foreignmark import anchor
@@ -612,8 +612,9 @@ async def arrive(a: _Arrival) -> str:
     """RT-6.63 for one post: PASS (the gate of RT-6.16 judges it as today), DECIDED (held back: event.gated, the
     post blanked; or a request ok: event.request_ok), LATER (judged again in RETRY_SEC, kept as not judged yet),
     SKIP (a bridge's copy of a kept NATS post)."""
-    if copy := _copy_of(a):
-        return await _copy(a, copy)
+    copy = _copy_of(a)
+    if copy and copy in foreignhold.held_for(a.me):
+        return SKIP  # its NATS post is kept: released, delivered once, by the release; held, held
     if foreignsweep.handed_on_here(a):
         return SKIP  # this process handed it on already, the agent has not collected it yet: once
     kept = foreignhold.held_for(a.me).get(a.event.post.id)
@@ -621,13 +622,26 @@ async def arrive(a: _Arrival) -> str:
         return await _as_kept(a, kept)
     if kept is None and a.event.rejudged:
         return SKIP  # judged again, and another path judged it first: it acted alone
-    v = await verdict(a)
+    if kept is not None and kept.kind in ADDRESSED:
+        a.event.kind = kept.kind  # it addressed the agent when it came; a name not read now does not undo that
+    v = await (_copy(a) if copy else verdict(a))
+    if v.got == SKIP:
+        if kept is not None:
+            await _off_loop(foreignhold.drop, kept.key)  # a copy that waited for the names, and names the agent
+        return SKIP
     if await foreignsweep.taken_first(a, kept, v, _passes(v)):
         return SKIP  # no longer waiting: the path that took its entry hands it on, once
+    _note_today(kept, v)
     got = await _act(a, v)
     if got == LATER:
         await a.gate.wait(a.event, a.channel_type)
     return got
+
+
+def _note_today(kept: Held | None, v: _Verdict) -> None:
+    """A log line for a post that waited and goes on by today's rule."""
+    if kept is not None and v.setting is not None and AS_TODAY in (v.got, v.setting.level):
+        log.info("foreign request %s waited and goes on by today's rule: %s", kept.post, v.setting.why)
 
 
 def _passes(v: _Verdict) -> bool:
@@ -656,8 +670,11 @@ async def verdict(a: _Arrival) -> _Verdict:
     author = author_of(a.client, a.event.post)
     if author is None:
         return _Verdict(PASS)
-    if a.event.kind not in ADDRESSED and not a.mine:
-        return _Verdict(PASS, author)  # not addressed (its thread read now): sure, it frees a held reply
+    unsure = False
+    if not _addressed(a):
+        if not foreignnames.may_name_it(a.client, a.me, a.event.post.message):
+            return _Verdict(PASS, author)  # not addressed (its thread read now): sure, it frees a held reply
+        unsure = True
     if not await _in_scope(a):
         return _Verdict(PASS)
     setting = await current()
@@ -666,7 +683,26 @@ async def verdict(a: _Arrival) -> _Verdict:
     item = Item(a.event.post, author, dm=a.event.kind == "dm")
     got = (await verdicts(judging(a.client, a.me, setting), [item]))[item.post.id]
     log.info("foreign requests: post %s judged %s", a.event.post.id, got)
+    if unsure:
+        return _unsure(a, _Verdict(got, author, setting))
     return _Verdict(got, author, setting)
+
+
+def _addressed(a: _Arrival) -> bool:
+    """A mention, a DM or a reply in its own thread; a mention also by a name read since the post was classified."""
+    if a.event.kind not in ADDRESSED and foreignnames.names_it(a.client, a.me, a.event.post.message):
+        a.event.kind = "mention"
+    return a.event.kind in ADDRESSED or a.mine
+
+
+def _unsure(a: _Arrival, v: _Verdict) -> _Verdict:
+    """A post that may name the agent by a name not read: what the setting lets through anyway goes on as today,
+    the rest waits, and past the term is judged as one that names it."""
+    if v.got == AS_TODAY:
+        return v
+    if v.got in SHOWN:
+        return _Verdict(PASS, v.author)
+    return _Verdict(LATER) if foreignnames.waits(a.me) else v
 
 
 def _copy_of(a: _Arrival) -> str:
@@ -675,23 +711,28 @@ def _copy_of(a: _Arrival) -> str:
     return foreignview.mirrored(a.client, a.event.post)
 
 
-async def _copy(a: _Arrival, nats_post: str) -> str:
-    """A bridge's copy whose author the setting cannot map (foreignview.mirrored): SKIP where its NATS post is
-    kept (released: delivered once, by the release; held: held), and while a record is in force for one addressed
-    to the agent; else as today."""
-    if nats_post in foreignhold.held_for(a.me):
-        return SKIP
-    if a.event.kind not in ADDRESSED and not a.mine:
-        return PASS
+async def _copy(a: _Arrival) -> _Verdict:
+    """A bridge's copy whose author the setting cannot map (foreignview.mirrored), its NATS post not kept: SKIP
+    while a record is in force for one addressed to the agent; else as today. While the agent's readable name is
+    not read, one that may name it waits, and past the term is skipped."""
+    unsure = False
+    if not _addressed(a):
+        if not foreignnames.may_name_it(a.client, a.me, a.event.post.message):
+            return _Verdict(PASS)
+        unsure = True
     setting = await current()
-    return PASS if setting.level == AS_TODAY and not setting.wait else SKIP
+    if setting.level == AS_TODAY and not setting.wait:
+        return _Verdict(PASS, setting=setting)
+    if not unsure:
+        return _Verdict(SKIP)
+    if not await _in_scope(a):
+        return _Verdict(PASS)  # the owner's own, or of their agents
+    return _Verdict(LATER if foreignnames.waits(a.me) else SKIP)
 
 
 async def _in_scope(a: _Arrival) -> bool:
-    """Addressed to the agent, on a host with pins (a record counts only from the pinned owner), the gate on, and
-    by someone of another circle."""
-    if a.event.kind not in ADDRESSED and not a.mine:
-        return False
+    """On a host with pins (a record counts only from the pinned owner), the gate on, and by someone of another
+    circle; the caller saw that it is addressed to the agent, or may be."""
     if not trust.pinned() or not await foreignask.gate_on(a.client):
         return False
     return (await foreignask.strangers(a.client, [a.event.post]))[0]
