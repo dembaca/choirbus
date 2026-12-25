@@ -14,15 +14,19 @@ out of the agent's reach: an agent that can write the variable can pin its own k
 counts only while the key list record also lists it (`ownerkeys.py`, always the intersection).
 
 A file is read strictly: this user's own regular file, not a link, not writable by
-group or others, at most 16 KiB; under a sandbox the server also refuses a file, or a folder
-around it, that its own process can write. A refused file leaves no key counting.
+group or others, at most 16 KiB; under corral the server also refuses a file, or its own
+folder, that its process can write or make itself able to write. Folders further up are not
+checked (RISK-48). A refused file leaves no key counting.
 """
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import stat
-from collections.abc import Mapping
+import sys
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -108,16 +112,72 @@ def shortest(spki: bytes, alg: str) -> bytes | None:
     return nums.n.to_bytes((nums.n.bit_length() + 7) // 8, "big") if nums.e == 65537 else None
 
 
-def _read_file(path: Path) -> str:
-    """The file's text, opened without following a link: this user's plain file, closed to group
-    and others, at most 16 KiB, in a folder nobody else may write; under a sandbox neither the
-    file nor its folder may be writable by this process."""
+# A handle on a folder to look one name up in it: it needs no right to list the folder, so a grant of
+# the file alone still opens (`O_PATH` on Linux, `O_SEARCH` on macOS).
+_SEARCH = os.O_DIRECTORY | getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY))
+
+
+def _set_flags(fd: int, flags: int) -> None:
+    """macOS's `fchflags`, which Python has no function for."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.fchflags(ctypes.c_int(fd), ctypes.c_uint(flags)) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def _can_write(name: str, folder_fd: int, fd: int, info: os.stat_result) -> bool:
+    """Whether this process can write what `fd` holds (`name` in `folder_fd`; `.` for the folder) or
+    can make itself able to: an owner may change the mode, and on macOS the flags (a `uchg` file
+    refuses chmod until it is cleared), unless the sandbox forbids it. Each is tried with the value
+    already there, so a success changes only the ctime. Only EPERM and EROFS say no; any other
+    failure is a PinError."""
+    mode = stat.S_IMODE(info.st_mode)
+    if os.access(name, os.W_OK, dir_fd=folder_fd):
+        return True
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        # `fchmod` refuses a search-only handle, so the folder is named as its own `.`
+        if _allowed((lambda: os.chmod(".", mode, dir_fd=folder_fd)) if fd == folder_fd
+                    else (lambda: os.chmod(fd, mode))):
+            return True
+        if sys.platform == "darwin":
+            return _allowed(lambda: _set_flags(fd, info.st_flags))
+    except OSError as exc:
+        raise PinError("it cannot be told whether this process can write the pin file or its folder "
+                       f"({errno.errorcode.get(exc.errno or 0, 'error')}): the pin counts nothing") from None
+    return False
+
+
+def _allowed(change: Callable[[], None]) -> bool:
+    try:
+        change()
+    except OSError as exc:
+        if exc.errno in (errno.EPERM, errno.EROFS):
+            return False
+        raise
+    return True
+
+
+@contextmanager
+def _opened(name: str | Path, flags: int, folder_fd: int | None = None) -> Iterator[int]:
+    try:
+        fd = os.open(name, flags, dir_fd=folder_fd)
     except OSError as exc:
         raise PinError("the pin file is a link" if exc.errno == errno.ELOOP
                        else f"the pin file cannot be opened ({errno.errorcode.get(exc.errno or 0, 'error')})") from None
     try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _read_file(path: Path) -> str:
+    """The file's text, opened without following a link: this user's plain file, closed to group
+    and others, at most 16 KiB, in a folder nobody else may write; under corral this process may
+    neither write the file or its folder nor make itself able to. The folder is opened first and the
+    file in it, and every check is made on those two, never by path again: what is judged is what is
+    read, whatever a link further up points at meanwhile."""
+    with _opened(path.parent, _SEARCH) as folder_fd, \
+            _opened(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, folder_fd) as fd:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise PinError("the pin file is no plain file")
@@ -125,14 +185,14 @@ def _read_file(path: Path) -> str:
             raise PinError("the pin file is not this user's")
         if info.st_mode & 0o022:
             raise PinError("the pin file is writable by group or others")
-        folder = os.stat(path.parent)
+        folder = os.fstat(folder_fd)
         if folder.st_uid not in (0, os.getuid()) or folder.st_mode & 0o022:
             raise PinError("the pin file's folder is writable by others")
-        if under_corral() and (os.access(path, os.W_OK) or os.access(path.parent, os.W_OK)):
-            raise PinError("this process can write the pin file or its folder: the pin protects nothing from it")
+        if under_corral() and (_can_write(path.name, folder_fd, fd, info)
+                               or _can_write(".", folder_fd, folder_fd, folder)):
+            raise PinError("this process can write the pin file or its folder, or make itself able to: "
+                           "the pin protects nothing from it")
         raw = os.read(fd, MAX_BYTES + 1)
-    finally:
-        os.close(fd)
     if len(raw) > MAX_BYTES:
         raise PinError("the pin file is over 16 KiB")
     try:

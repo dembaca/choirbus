@@ -212,6 +212,7 @@ PROVEN = {
         # the review of #1553 (the backlog in stream order, live after the login, the mark reset): the same, again;
         # its second round (`more` asked once, live events on an ask by the latest state, 5 s skew): again;
         # its third round (the 5 s only past the handled position): again; CodeScene's six findings (no behaviour): again
+        # #1533 (0.133.0): ownerpin judges the opened pin file and folder (`_can_write`), which this walk
         "4b5fca817f944db0d0a26c5ea96e4d8a96b722ad3b2df8ba1efa92ab5cb976d9",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
