@@ -130,9 +130,11 @@ type Bots interface {
 // channelID, into readable permalinks (internal/postlinks, #476, RT-6.15
 // step 7); what it cannot link stays as it was, and it never fails a post.
 // A session links the texts of one post, its text and its ask's card (#723),
-// under one bound; done ends it.
+// under one bound; done ends it. request is the id of the held post an ask names
+// (askRequest), "" for none: card also shows it, where it stands as code, as a
+// link called "the request" (RT-6.63 step 6), text never does.
 type PostLinks interface {
-	Session(ctx context.Context, channelID string) (rewrite func(string) string, done func())
+	Session(ctx context.Context, channelID, request string) (text, card func(string) string, done func())
 }
 
 // Mirror mirrors messages of one home.
@@ -210,14 +212,14 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 		return err
 	}
 	id := fmt.Sprintf("n1:%s:%d", m.Home, seq)
-	link, done := m.linker(ctx, cid)
+	link, cardLink, done := m.linker(ctx, cid, msg)
 	defer done()
 	text := m.linkIDs(link, msg.Text)
 	keep, cards, asks := "", []any(nil), msg.Kind == message.Post
 	in := msg.Props
 	if asks {
 		// The ask's card and its one mention; its own keys never pass.
-		if keep, cards, err = m.ask(ctx, sender, id, msg, link); err != nil {
+		if keep, cards, err = m.ask(ctx, sender, id, msg, cardLink); err != nil {
 			return err
 		}
 		m.logOutsider(ctx, cid, sender, keep)
@@ -373,11 +375,11 @@ func (m *Mirror) linkIDs(link func(string) string, text string) string {
 
 // linker is the session that links the ids of one post of the channel cid, its
 // text and its ask's card under one bound (#723); nil without PostLinks.
-func (m *Mirror) linker(ctx context.Context, cid string) (func(string) string, func()) {
+func (m *Mirror) linker(ctx context.Context, cid string, msg message.Msg) (text, card func(string) string, done func()) {
 	if m.PostLinks == nil {
-		return nil, func() {}
+		return nil, nil, func() {}
 	}
-	return m.PostLinks.Session(ctx, cid)
+	return m.PostLinks.Session(ctx, cid, m.requestOf(msg))
 }
 
 // own is the sender's own bot, nil for the bridge bot (RT-6.44).

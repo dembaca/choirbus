@@ -107,17 +107,19 @@ function Missing({ what, homes, busy, again }: { what: string; homes: string[]; 
   )
 }
 
-function NoteLine({ note }: { note: Note | null }) {
+export function NoteLine({ note }: { note: Note | null }) {
   if (note === null) return null
   return <p className="homes-note homes-card__note" role="status">{note.text}{note.login && <> <a href={note.login}>Sign in again</a></>}</p>
 }
 
 /** "Default Settings" on the Manage page (ADR-025's amendment of 2026-12-23, point 11; #1379, RT-6.52 step 1b):
  * the default setting for all homes, signed with a passkey, and the person's passkeys. For a person who owns a
- * home or belongs to one. `inRow`: a home's open forms hold the change's "Sign". */
-export function SignedApprovals({ a, f, s, api, me, cards, data, inRow = false }: {
+ * home or belongs to one. `inRow`: a home's open forms hold the change's "Sign"; `notesInRow`: what the signing
+ * said stands there, beside the "Sign" that was clicked (#1594). `onMe`: `/v1/me` after a fresh login. */
+export function SignedApprovals({ a, f, s, api, me, cards, data, inRow = false, notesInRow = false, onMe }: {
   a: Approvals; f: Foreign; s: SettingsSigning
-  api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer; inRow?: boolean
+  api: ConsoleApi; me: Operator; cards?: AgentCard[]; data: HomesAnswer; inRow?: boolean; notesInRow?: boolean
+  onMe?: (me: Operator) => void
 }) {
   const homes = approvalHomes(data)
   if (homes.length === 0) return null // nothing of theirs to send for
@@ -128,10 +130,9 @@ export function SignedApprovals({ a, f, s, api, me, cards, data, inRow = false }
       {a.anchor !== "" && <ForeignDefault f={f} />}
       <Missing what="Not updated" homes={a.missing} busy={a.busy} again={a.again} />
       <Missing what={`${FOREIGN_LABEL}, not updated`} homes={f.missing} busy={f.busy} again={f.again} />
-      <NoteLine note={a.note} />
-      <NoteLine note={f.note} />
+      {!notesInRow && <><NoteLine note={a.note} /><NoteLine note={f.note} /></>}
       <div className="homes-card__body">
-        <TrustPanel api={api} me={me} cards={cards} homes={homes} onKeys={a.setView} />
+        <TrustPanel api={api} me={me} cards={cards} homes={homes} onKeys={a.setView} onMe={onMe} />
       </div>
       {a.asking && <OffDialog onCancel={a.cancelOff} onConfirm={a.confirmOff} />}
       {s.asksOff && <OffDialog onCancel={s.cancel} onConfirm={s.confirmOff} />}

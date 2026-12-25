@@ -509,7 +509,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
               prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} onManage={() => { go({ view: "homes" }) }} />}
             <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={readsOn} prefs={prefs} onPrefs={setPrefs} onFail={fail}
-              onAddAgent={openAddAgent} follow={place.follow} />
+              onAddAgent={openAddAgent} follow={place.follow} onMe={(who) => { setMe((prev) => keepAnchor(prev, who)) }} />
           </div>
         </div>
       </main>
@@ -555,8 +555,10 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
 }
 
 /** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
-function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, onAddAgent, follow }: {
+function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, onAddAgent, follow, onMe }: {
   view: View
+  /** `/v1/me` as it answered after the Manage page's fresh login in a pop-up (#1594). */
+  onMe: (me: Operator) => void
   /** The home whose follow form the Manage page opens (RT-6.54 step 9, nav.followPlace). */
   follow?: string
   api: ConsoleApi
@@ -571,6 +573,6 @@ function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, 
 }) {
   if (view === "progress") return <Progress api={api} prefs={prefs} onPrefs={onPrefs} onFail={onFail} />
   if (view === "stats") return <Stats api={api} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
-  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} onAddAgent={onAddAgent} follow={follow} />
+  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} onAddAgent={onAddAgent} follow={follow} onMe={onMe} />
   return null
 }

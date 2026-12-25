@@ -6,9 +6,12 @@ import { mockApi } from "../api/mock"
 import type { HomesAnswer, MyAgent, Operator } from "../api/types"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { foreignRequestLevel, loads, normalAnchor, parse, unb64u, type ForeignRequests } from "../trust/signedobj"
-import { DROPPED_TEXT, ELSEWHERE_TEXT, ForeignCell, ForeignSelect, GestureDialog, UNKNOWN_EARLIER } from "./ForeignRequests"
 import {
-  anchorNames, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
+  ANSWERS_TO, DROPPED_TEXT, homeOf, MarkedPeople, quietGesture, ELSEWHERE_TEXT, ForeignCell, ForeignDefault, ForeignSelect, GestureDialog, ONLY_YOU, OTHERS_LABEL,
+  OthersGet, UNKNOWN_EARLIER,
+} from "./ForeignRequests"
+import {
+  anchorNames, approvalLines, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
   settingOfRecord, statedForeign, type ForeignPicks,
 } from "./foreignState"
 import { SignedApprovals } from "./SignedApprovals"
@@ -137,10 +140,10 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     storage()
     saveForeign("ann", saved())
     expect(html((f) => <ForeignCell f={f} home="shop" />)).toMatch(/home-row__value--own">People I approve</)
-    const select = html((f) => <ForeignSelect f={f} home="shop" data={data} pair={null} />)
+    const select = html((f) => <ForeignSelect f={f} home="shop" data={data} />)
     expect(select).toContain('aria-label="Take back your yes for Erin"')
     expect(select).toContain('aria-label="Take back your yes for carl"')
-    expect(html((f) => <ForeignSelect f={f} home="open" open data={data} pair={null} />)).not.toContain("Home members")
+    expect(html((f) => <ForeignSelect f={f} home="open" open data={data} />)).not.toContain("Home members")
   })
 
   it("says that someone signed elsewhere and offers nothing to change it", () => {
@@ -150,7 +153,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(box).toContain(ELSEWHERE_TEXT)
     expect(box).not.toContain('aria-label="Renew"')
     expect(box).toContain(">Start over<")
-    const select = html((f) => <ForeignSelect f={f} home="shop" data={data} pair={null} />, [agent(NOW + 1)])
+    const select = html((f) => <ForeignSelect f={f} home="shop" data={data} />, [agent(NOW + 1)])
     expect(select).toContain("disabled")
     expect(select).not.toContain("Take back")
   })
@@ -191,14 +194,119 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(html()).toContain("term-soon")
   })
 
-  it("says Home members before a gesture, and a dash where nobody is approved", () => {
+  it("lists before a gesture every home with someone approved or lost, the changes marked, none with nobody (#1594)", () => {
     storage()
-    saveForeign("ann", saved({ default: "members", homes: [{ home: "shop", level: "approved", people: [] }] }))
+    // nobody before or after: no line
+    saveForeign("ann", saved({ default: "approved", homes: [{ home: "shop", level: "nobody", people: [] }] }))
     const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
     const dialog = html((f, s) => <GestureDialog f={f} s={{ ...s, flow }} data={data} />)
-    expect(dialog).toContain(">Home members<")
-    expect(dialog).toContain(">—<")
-    expect(dialog).not.toContain("no one")
+    expect(dialog).not.toContain("foreign-after__home")
+    expect(dialog).not.toContain(">—<")
+    // approved and unchanged: shown plainly
+    saveForeign("ann", saved())
+    const same = html((f, s) => <GestureDialog f={f} s={{ ...s, flow }} data={data} />)
+    expect(same.match(/foreign-after__home/g)).toHaveLength(1)
+    expect(same).toContain(">shop:</span> <span><span>Erin</span><span>, carl</span></span>")
+    // carl taken back with his ×: the dialog shows him lost, Erin plainly
+    let took = false
+    const lost = html((f, s) => {
+      if (!took) { took = true; f.take("shop", "carl") }
+      return <GestureDialog f={f} s={{ ...s, flow }} data={data} />
+    })
+    expect(lost).toContain("<span>Erin</span><span>, <strong>−carl</strong></span>")
+    // one new, one lost, one unchanged; a home whose level turns Nobody loses its persons
+    const before = { def: "nobody" as const, own: { shop: "approved" as const, acme: "approved" as const }, people: { shop: ["erin", "carl"], acme: ["bob"] } }
+    const after = { def: "nobody" as const, own: { shop: "approved" as const, acme: "nobody" as const }, people: { shop: ["erin", "zoe"], acme: ["bob"] } }
+    expect(approvalLines({ before, after }, { homes: ["shop", "acme", "open"], open: () => false })).toEqual([
+      { home: "shop", members: null, people: [{ who: "erin", mark: "" }, { who: "zoe", mark: "+" }, { who: "carl", mark: "−" }] },
+      { home: "acme", members: null, people: [{ who: "bob", mark: "−" }] },
+    ])
+  })
+
+  it("shows Home members, chosen, kept or dropped, and the default's as one line (ADR-045 point 2, #1594)", () => {
+    const set = (def: "nobody" | "approved" | "members", own: Record<string, "nobody" | "approved" | "members">, people: Record<string, string[]> = {}) =>
+      ({ def, own, people })
+    const at = (b: ReturnType<typeof set>, a: ReturnType<typeof set>) => approvalLines({ before: b, after: a }, { homes: ["shop", "acme"], open: () => false })
+    expect(at(set("approved", {}), set("approved", { shop: "members" }))).toEqual([{ home: "shop", members: "+", people: [] }])
+    expect(at(set("approved", { shop: "members" }, { shop: ["erin"] }), set("approved", { shop: "members" }, { shop: ["erin"] })))
+      .toEqual([{ home: "shop", members: "", people: [{ who: "erin", mark: "" }] }])
+    expect(at(set("approved", { shop: "members" }), set("approved", { shop: "approved" }))).toEqual([{ home: "shop", members: "−", people: [] }])
+    // the default for all homes: one "Other homes" line, no line per home
+    expect(at(set("approved", {}), set("members", {}))).toEqual([{ home: null, members: "+", people: [] }])
+    expect(at(set("members", {}), set("members", {}))).toEqual([{ home: null, members: "", people: [] }])
+    const html = renderToStaticMarkup(<>{at(set("approved", {}), set("members", { shop: "members" }, { shop: ["erin"] }))
+      .map((l) => <MarkedPeople key={homeOf(l)} line={l} name={(n) => n} />)}</>)
+    expect(html).toContain("<strong>+Home members</strong>")
+    expect(html).toContain("<strong>+erin</strong>")
+  })
+
+  it("lists a home the record names only by its own level, gone from the page, at Home members (#1594)", () => {
+    const gone = { def: "approved" as const, own: { "old-lab": "members" as const }, people: {} }
+    // Renew signs the same setting: the home stands plainly with Home members
+    expect(approvalLines({ before: gone, after: gone }, { homes: ["shop"], open: () => false }))
+      .toEqual([{ home: "old-lab", members: "", people: [] }])
+    // Nobody or People I approve without persons there still drop out
+    const quietOwn = { def: "approved" as const, own: { "old-lab": "nobody" as const, x: "approved" as const }, people: {} }
+    expect(approvalLines({ before: quietOwn, after: quietOwn }, { homes: ["shop"], open: () => false })).toEqual([])
+    storage()
+    saveForeign("ann", saved({ default: "approved", homes: [{ home: "old-lab", level: "members", people: [] }], own: ["old-lab"] }))
+    const flow = { steps: ["foreign" as const], at: 0, wanted: "renew" as const, seen: 0 }
+    let quiet: boolean | null = null
+    const dialog = html((f, s) => { quiet = quietGesture(f, "renew", data); return <GestureDialog f={f} s={{ ...s, flow }} data={data} /> })
+    expect(quiet).toBe(false)
+    expect(dialog).toContain(">old-lab:</span> <span><span>Home members</span></span>")
+  })
+
+  it("asks before a gesture that gives or takes Home members (#1594)", () => {
+    storage()
+    saveForeign("ann", saved({ homes: [] })) // a record known here, nobody approved: quiet so far
+    let quiet: boolean[] = []
+    let picked = false
+    const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
+    const dialog = html((f, s) => {
+      if (!picked) { picked = true; f.pickHome("shop", "members") }
+      quiet = [quietGesture(f, "picked", data)]
+      return <GestureDialog f={f} s={{ ...s, flow }} data={data} />
+    })
+    expect(quiet).toEqual([false])
+    expect(dialog).toContain(">shop:</span> <span><span><strong>+Home members</strong></span></span>")
+  })
+
+  it("signs at the click itself where the question is left out, else opens it", () => {
+    storage()
+    for (const quiet of [true, false]) {
+      const spy = vi.fn(async () => true)
+      let picked = false
+      let clicked = false
+      let flowSeen: unknown = "unset"
+      function Probe() {
+        const a = useApprovals({ api: mockApi(), me, data, mine: null, now: NOW * 1000 })
+        const f = useForeign({ api: mockApi(), me, data, mine: null, view: null, now: NOW * 1000 })
+        if (!picked) { picked = true; f.pickHome("shop", "approved") }
+        const s = useSettingsSigning(a, { ...f, sign: spy }, () => quiet)
+        flowSeen = s.flow
+        if (f.pending && !clicked) { clicked = true; s.sign() }
+        return null
+      }
+      renderToStaticMarkup(<Probe />)
+      expect(clicked).toBe(true)
+      if (quiet) { expect(spy).toHaveBeenCalledWith("picked"); expect(flowSeen).toBeNull() }
+      else { expect(spy).not.toHaveBeenCalled(); expect(flowSeen).toMatchObject({ steps: ["foreign"] }) }
+    }
+  })
+
+  it("leaves the question out only with nobody to show and nothing to lose (ADR-045 point 2, #1594)", () => {
+    storage()
+    let quiet: boolean[] = []
+    const probe = () => html((f) => { quiet = [quietGesture(f, "picked", data), quietGesture({ ...f, dropped: true }, "picked", data)]; return null })
+    probe()
+    expect(quiet).toEqual([false, false]) // no record known here: approvals signed elsewhere are not kept
+    saveForeign("ann", saved({ homes: [] }))
+    probe()
+    expect(quiet).toEqual([true, false])
+    saveForeign("ann", saved())
+    probe()
+    expect(quiet).toEqual([false, false]) // someone to show
   })
 
   it("shows before a gesture who will be approved, home by home, and where this browser knows no record", () => {
@@ -208,8 +316,8 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(dialog()).toContain(UNKNOWN_EARLIER)
     expect(dialog()).toContain("1 of 2")
     saveForeign("ann", saved())
-    expect(dialog()).toContain("Erin, carl")
-    expect(dialog()).toContain(">acme<")
+    expect(dialog()).toContain("<span>Erin</span><span>, carl</span>")
+    expect(dialog()).not.toContain(">acme:<") // nobody approved there
     expect(dialog()).not.toContain(UNKNOWN_EARLIER)
   })
 
@@ -220,5 +328,25 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(pairOf(quiet as never, box as never, ["acme", null])).toBeNull()
     const def = foreignBox(saved(), picks({ def: "approved" }))
     expect(pairOf(quiet as never, def as never, ["shop"])).toBeNull()
+  })
+
+  it("shows what others get at each level: answers by the level, tasks and approvals only from you (ADR-045 points 6, 7)", () => {
+    const item = (out: string, name: string, text: string) => expect(out).toContain(`aria-label="${name}: ${text.replace("'", "&#x27;")}"`)
+    for (const level of ["nobody", "approved", "members"] as const) {
+      const out = renderToStaticMarkup(<OthersGet level={level} />)
+      expect(out).toContain(OTHERS_LABEL)
+      item(out, "Answers", ANSWERS_TO[level])
+      expect(out).toContain(`data-allowed="${level !== "nobody"}"`)
+      item(out, "Tasks", ONLY_YOU)
+      item(out, "Approvals", ONLY_YOU)
+      expect(out.match(/data-allowed="false"/g)?.length).toBe(level === "nobody" ? 3 : 2)
+    }
+    expect(ANSWERS_TO.nobody).toBe("to you and your own agents only")
+    // the default card follows the level its buttons show: "People I approve" preselected without a record
+    const card = html((f) => <ForeignDefault f={f} />)
+    item(card, "Answers", ANSWERS_TO.approved)
+    // a record signed in another browser shows no level, so no column either
+    const elsewhere = html((f) => <ForeignDefault f={{ ...f, newer: true }} />)
+    expect(elsewhere).not.toContain(OTHERS_LABEL)
   })
 })

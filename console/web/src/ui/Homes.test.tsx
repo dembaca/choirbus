@@ -125,6 +125,19 @@ describe("the Homes page", () => {
     expect(of(inDays(20))).toContain(`>until ${inDays(20)}<`)
   })
 
+  it("marks a mandate's end with one mark only: the clock on the days before, the hourglass in its last 24 h (#1493, #1264)", () => {
+    const at = new Date().toISOString()
+    const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+    const of = (until: string) => renderToStaticMarkup(row(home({ agents: { mandate: { home: "ops", until, by: "dion", at } } })))
+    const days = of(inDays(3))
+    expect(days).toContain('class="term-soon"')
+    expect(days).not.toContain("homes-mandate--soon")
+    const last = of(inDays(1))
+    expect(last).toContain("homes-mandate--soon")
+    expect(last).not.toContain("term-soon")
+    expect(last).toContain(`>until ${inDays(1)}<`)
+  })
+
   it("opens the forms below the row on Edit", () => {
     const html = renderToStaticMarkup(row(home(), { open: true }))
     expect(html).toContain('aria-expanded="true"')
@@ -526,6 +539,17 @@ describe("an ended mandate stays on the card, marked (#1264, RT-6.26 step 3)", (
     expect(at(end - 2 * DAY)).not.toContain("homes-mandate")
     expect(at(end - 3_600_000 - 1)).toContain("expires in 1 h")
     expect(at(end + 1)).toContain("expired 2026-12-20")
+  })
+
+  it("marks the last 24 h with an hourglass on the date's line, its text only as label and tooltip", () => {
+    const h = home({ agents: { mandate: m({ until: "2026-12-20", at: "2026-12-10T00:00:00Z" }) } })
+    const now = Date.parse("2026-12-20T00:00:00Z") - 13 * 3_600_000 - 1
+    const mark = '<span class="homes-mandate homes-mandate--soon" role="img" aria-label="expires in 13 h" title="expires in 13 h"><svg'
+    const row = renderToStaticMarkup(<HomeRow home={h} names={names} open={false} onEdit={noop} onAct={noop} confirm={() => true} now={now} />)
+    expect(row).toMatch(new RegExp(`<span class="home-row__value"><span>.*of ops</span><span class="home-row__note">until 2026-12-20</span>${mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))
+    expect(row).not.toContain(">expires in")                      // no line of its own
+    const settings = renderToStaticMarkup(<CoordinationSettings home={h} onAct={noop} now={now} />)
+    expect(settings).toMatch(/class="homes-setting__now">Accept tasks from: .*set by .*<\/span>\) <span class="homes-mandate homes-mandate--soon"[^>]*><svg[^]*?<\/svg><\/span><\/span>/)
   })
 
   it("shows no mark and no buttons for a mandate that holds", () => {
