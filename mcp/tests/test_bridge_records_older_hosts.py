@@ -196,6 +196,7 @@ PROVEN = {
         # (`_presence_order`, `_presence_gap`, PRESENCE_GAP_SEC) and waits longer for the sync before
         # it announces (MEMBER_SYNC_WAIT_SEC), which this walk reaches; no reader of a bridge record
         # changed: the tags pass again
+        # #1419: NatsBus gained `outage` (reached the same way), no reader's behaviour: the tags pass.
         "51a19d2b92c1c78f4c01c7f2754d1b9a21b5d37614bbe7a81c2ae4e9b7c1e104",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

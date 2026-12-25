@@ -51,7 +51,7 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError
 
-from . import a2a, askhint, askstate, foreignmark, ids, refusals, secret_scan
+from . import a2a, askhint, askstate, foreignmark, ids, outage, refusals, secret_scan
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
@@ -2862,6 +2862,7 @@ class NatsBus:
         self._fatal: NatsBusError | None = None
         self.login_refused = False  # NATS refused the last connect's credential (#1316)
         self.too_large = False  # the last connect's CONNECT was over the server's max_control_line (#1447)
+        self.outage = outage.Outage()  # #1419: since when this running bus has no connection
         self._wake = asyncio.Event()
         self._ready = asyncio.Event()  # cleared during a planned reconnect: sends wait for it
         self._ready.set()
@@ -3170,6 +3171,7 @@ class NatsBus:
         self._wake.set()
         self._ready.set()
         self._cancel_timers()
+        self.outage.connected()
         if self._member_task is not None:
             self._member_task.cancel()
             self._tasks.append(self._member_task)
@@ -3291,6 +3293,7 @@ class NatsBus:
             self._connected = False
             self._wake.set()
         else:
+            self.outage.connected()
             self._schedule_renew()
 
     def _before_login(self) -> None:
@@ -3472,6 +3475,8 @@ class NatsBus:
                 await self._close_for_renewal()
             else:
                 await self._close_old()
+                if self._stood:
+                    self.outage.lost()
             # The server being away is retried soon; a login failure, which may need a
             # human or a restarted login service, keeps growing to 30 s (#222 review).
             server_waits = reconnect_waits()
@@ -3511,6 +3516,8 @@ class NatsBus:
         was_large = self.too_large
         self.login_refused = nats_refused(exc)
         self.too_large = control_line_exceeded(exc)
+        if self._stood:  # a start that never connected says its own reason (RT-6.10 step 8)
+            self.outage.tried(self.login_refused)
         self._end_looks("a login or a connection failed")
         if self.too_large:
             wait = _control_line_wait()
