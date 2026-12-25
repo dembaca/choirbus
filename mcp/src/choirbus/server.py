@@ -4427,7 +4427,7 @@ async def get_thread(post_id: str, raw: bool = False) -> str:
     read = getattr(client, "shown_thread", None) or client.thread
     data = await read(post_id)
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
-    held = await foreignview.hidden(client, data.posts, uid, whole=True)
+    held = await foreignview.hidden_to_read(client, data.posts, uid, whole=True)
     if raw:
         whole = data.json()
         return _out("get_thread", whole | {"posts": foreignview.shown_raw(whole["posts"], held)})
@@ -4480,7 +4480,7 @@ async def list_recent(
         since_ms=since_ms or None,
     )
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
-    held = await foreignview.hidden(client, posts, uid)
+    held = await foreignview.hidden_to_read(client, posts, uid)
     items = (foreignview.shown_raw([p.json() for p in posts], held) if raw else await slim.posts(
         client, foreignview.blanked(posts, held), drop_system=True, judge=_card_judge(client)))
     if getattr(client, "partial_read", False) is True:  # RT-6.2 step 1: the read ran out of time

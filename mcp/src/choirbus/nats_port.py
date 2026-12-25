@@ -2441,6 +2441,10 @@ class NatsPort:
         (tasks.is_agent_name, RT-6.6 step 5)."""
         return self._bot_prefix(home)
 
+    def bot_prefixes(self) -> frozenset[str]:
+        """The bot prefixes the bridge's signals named for this session's homes (RT-6.63, #1610)."""
+        return frozenset(filter(None, map(self._bot_prefix, self._homes)))
+
     def _bot_prefix(self, home: str) -> str:
         """The bridge's bot prefix for the home, from its signal (natsbus.bridge_prefix); ""
         while none is known: then only the one bridge bot's copies are dropped."""

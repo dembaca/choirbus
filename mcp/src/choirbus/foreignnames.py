@@ -9,9 +9,10 @@ post that may name the agent, and a bridge's copy.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
-from . import foreigngate as fg, foreignrecord, foreignterm, identity, unread
+from . import a2a, foreigngate as fg, foreignrecord, foreignterm, identity, unread
 from .foreignrecord import AS_TODAY, Setting
 
 if TYPE_CHECKING:
@@ -22,7 +23,38 @@ _UNREAD: dict[str, foreignterm.Term] = {}  # agent -> how long its own attestati
 
 def names_it(client: Any, me: str, message: str) -> bool:
     """The text names the agent by a name read now (a post classified before the names were read is judged so)."""
-    return unread.names_me(message, me, me, identity.own_names(client))
+    return unread.names_me(message, me, me, identity.own_names(client)) or _prefixed(client, message)
+
+
+def by_bot_name(client: Any, message: str) -> bool:
+    """The text names the agent as the bridge's bot of it, without the bridge's record of that bot (#1610):
+    `@<prefix><name>` by a prefix a bridge's signal named; with none named, any mention that ends in `-<name>`."""
+    return _prefixed(client, message) or _ends_in_name(client, message)
+
+
+def _bases(client: Any) -> set[str]:
+    """The agent's NATS name and the readable name its attestation states."""
+    alias = getattr(client, "own_alias", None)
+    return {identity.nats_name(client), str(alias()) if callable(alias) else ""} - {""}
+
+
+def _prefixes(client: Any) -> frozenset[str]:
+    got = getattr(client, "bot_prefixes", None)
+    return frozenset(got()) if callable(got) else frozenset()
+
+
+def _prefixed(client: Any, message: str) -> bool:
+    forms = [prefix + name for prefix in _prefixes(client) for name in _bases(client)]
+    return unread.names_me(message, "", "", forms)
+
+
+def _ends_in_name(client: Any, message: str) -> bool:
+    """Only for holding a request back: it makes no mention, so it wakes nobody."""
+    names = _bases(client)
+    if not names or _prefixes(client):
+        return False
+    tails = "|".join(map(re.escape, sorted(names)))
+    return re.search(rf"(?<![\w-])@[\w.-]*-(?:{tails})(?![\w-])", a2a.visible(message), re.I) is not None
 
 
 def may_name_it(client: Any, me: str, message: str) -> bool:
@@ -40,10 +72,13 @@ def waits(me: str) -> bool:
 
 
 def addressed(a: fg._Arrival) -> bool:
-    """A mention, a DM or a reply in its own thread; a mention also by a name read since the post was classified."""
+    """A mention, a DM or a reply in its own thread; a mention also by a name read since the post was classified.
+    With no bot prefix known, a name's tail counts here alone (_ends_in_name): the post's kind stays."""
     if a.event.kind not in fg.ADDRESSED and names_it(a.client, a.me, a.event.post.message):
         a.event.kind = "mention"
-    return a.event.kind in fg.ADDRESSED or a.mine
+    if a.event.kind in fg.ADDRESSED or a.mine:
+        return True
+    return _ends_in_name(a.client, a.event.post.message)
 
 
 def unsure(a: fg._Arrival, v: fg._Verdict) -> fg._Verdict:
