@@ -1132,6 +1132,13 @@ class WebSocketInbox:
         await self.deliver(events)
         return events
 
+    async def claim(self, *, timeout_sec: float = 60.0, max_events: int = 10) -> list[ClassifiedEvent]:
+        """wait_for_events' read without the hand-over (RT-6.2, #1582): taken out of the queue and
+        counted as waiting until the caller has its result and says `ack`, or `nack` on a cancel."""
+        events = await self._take(timeout_sec, max_events, True)
+        self._out.extend(events)
+        return events
+
     async def take(self, *, timeout_sec: float = 60.0, max_events: int = 10) -> list[ClassifiedEvent]:
         """The channel pusher's read (RT-6.12 step 3): the events wait_for_events
         would return, taken out of the queue but not handed over. They stay

@@ -7,6 +7,7 @@ the roster through a proven link, a home without its NATS side, an ambiguous lin
 a guest home's roster without an election (#902).
 """
 
+import asyncio
 import dataclasses
 import json
 import logging
@@ -19,7 +20,8 @@ from fakes import BOT, WORK, FakeBus
 from test_nats_port import ME as NAME_ME_SHORT  # noqa: F401 — the module's own name, unused here
 from test_nats_port import FakeNats, make
 
-from choirbus import a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, stats, turnend, usage
+from choirbus import (a2a, compose, crownlog, debug, identity, lease, natsbus, owners, receipt, server, stats, turnend,
+                      unanswered, usage)
 from choirbus.buserror import BusRuntimeError
 from choirbus.model import ChannelUser, Mark, Post, Reaction, StatusMark
 from choirbus.nats_port import NatsPort
@@ -1743,3 +1745,283 @@ async def test_an_older_agent_whose_presence_lapsed_still_holds_the_renewal_back
     w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
     await w.tick()
     assert w.fake.renewals == [] and len(w.fake.claimed_homes) == 1
+
+
+# --- a post during the credential renewal (#1577) ---------------------------------------------------
+
+async def test_the_holders_post_during_a_credential_renewal_waits_for_the_view_and_keeps_the_crown(
+        w: World) -> None:
+    """RT-6.38 step 2, RT-6.6 step 5 (#1577): every 14 min the bus closes its connection and opens
+    a new one; until the presences are read again the view is unknown. A holder in a turn that
+    posts just then waits for the view and posts with the 👑."""
+    _file_crown()
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    assert lease.crown_held(NAME_ME)
+    w.fake.connected = w.fake.synced = False  # NatsBus._close_old, then _open
+    assert not lease.crown_held(NAME_ME)
+
+    async def renewed() -> None:
+        await asyncio.sleep(0.3)
+        w.fake.connected = w.fake.synced = True
+
+    back = asyncio.create_task(renewed())
+    assert await lease.crown_here(w.port, NAME_ME)  # type: ignore[arg-type]
+    await back
+
+
+@pytest.mark.parametrize("then", ["stays unknown", "another holds it"])
+async def test_a_post_never_shows_the_crown_in_doubt(
+        w: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, then: str) -> None:
+    """RT-6.6 step 5 (#1577): the wait is bounded; a view that stays unknown, or comes back with
+    another holder, leaves the post plain, and the log says when the view stayed unknown."""
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 0.3, raising=False)
+    _file_crown()
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    w.fake.synced = False
+    if then == "another holds it":
+        claimant(w.fake, NAME_A, 1)
+
+    async def read() -> None:
+        await asyncio.sleep(0.1)
+        w.fake.synced = then == "another holds it"
+
+    back = asyncio.create_task(read())
+    assert not await lease.crown_here(w.port, NAME_ME)  # type: ignore[arg-type]
+    await back
+    assert ("without the 👑" in caplog.text) is (then == "stays unknown")
+
+
+async def test_a_session_without_a_crown_mirror_does_not_wait(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a holder's post waits for an unknown view (#1577)."""
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 30.0, raising=False)
+    w.fake.synced = False
+    assert not await asyncio.wait_for(lease.crown_here(w.port, NAME_ME), 1)  # type: ignore[arg-type]
+
+
+async def test_bus_info_does_not_wait_for_an_unknown_view(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A diagnosis answers at once, also on a broken connection (#1577)."""
+    monkeypatch.setattr(server, "_get_client", lambda: w.port)
+    _file_crown()
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 30.0)
+    w.fake.connected = w.fake.synced = False
+    out = await asyncio.wait_for(server.bus_info(), 5)
+    assert json.loads(out)["crown"] is False
+
+
+# --- what is judged during the renewal: a person's plain post and @crown-<home> (#1577) --------------
+
+def _renewing(w: World) -> "asyncio.Task[None]":
+    """The connection is being renewed now; the view is back after a moment."""
+    w.fake.connected = w.fake.synced = False
+
+    async def renewed() -> None:
+        await asyncio.sleep(0.3)
+        w.fake.connected = w.fake.synced = True
+
+    return asyncio.create_task(renewed())
+
+
+async def _holder_and_peer(w: World, *, me_first: bool = True) -> None:
+    claimant(w.fake, NAME_ME, 5 if me_first else 20)
+    claimant(w.fake, NAME_A, 10)
+    _circle(w, NAME_ME, "alice", "bob")
+    _circle(w, NAME_A, "carol")
+    await lease.home_id(w.port)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("path", ["push", "wait_for_events"])
+async def test_a_persons_post_during_the_holders_renewal_is_still_for_crown(
+        w: World, monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    """RT-6.6 step 5 (#1577): a holder in a turn judges a person's plain post once the view is back,
+    not while the connection is renewed: the push wakes it and wait_for_events marks it."""
+    await _holder_and_peer(w)
+    _file_crown()
+    events, items, _ = await _person_post(w, monkeypatch, "hu:bob")
+    pushed = server._PushItem({k: v for k, v in items[0].items() if k != "for_crown"})
+    pushed.event = events[0]
+    pushed[server.channel.CHANNEL_ID] = WORK
+    back = _renewing(w)
+    if path == "push":
+        assert await server._push_addressed(pushed)
+        assert pushed.get("for_crown") is True
+    else:
+        item = dict(pushed)
+        await server._view_before_judging(events)
+        await server._crown_events(events, [item])
+        assert item.get("for_crown") is True
+    await back
+
+
+async def test_a_persons_post_of_a_peers_circle_waits_too_and_wakes_it(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.53 step 6 (#1577): a session that is not the holder waits as well: the view alone says
+    that a person's post is for it (for_circle)."""
+    await _holder_and_peer(w, me_first=False)
+    events, items, _ = await _person_post(w, monkeypatch, "hu:bob")
+    pushed = server._PushItem({k: v for k, v in items[0].items() if k != "for_circle"})
+    pushed.event = events[0]
+    pushed[server.channel.CHANNEL_ID] = WORK
+    back = _renewing(w)
+    assert await server._push_addressed(pushed) and pushed.get("for_circle") is True
+    await back
+
+
+async def test_crown_alias_during_the_senders_renewal_names_the_holder(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.6 step 5 (#1577): @crown-<home> written while the sender's connection is renewed waits
+    for the view and names the holder, not plain words."""
+    await _holder_and_peer(w, me_first=False)
+    monkeypatch.setattr(server, "_get_client", lambda: w.port)
+    back = _renewing(w)
+    text, note = await server._crown_alias(w.port, f"@crown-{w.port.work_channel_name} please look")
+    assert "@crown-" not in text and text.startswith("@"), note
+    await back
+
+
+async def test_a_view_that_stays_unknown_holds_up_one_post_only(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a wait that ran out, the next posts are judged at once until the view is known (#1577)."""
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 0.3)
+    w.fake.synced = False
+    await lease.view_back(NAME_ME, anyone=True)
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 30.0)
+    await asyncio.wait_for(lease.view_back(NAME_ME, anyone=True), 1)
+    w.fake.synced = True
+    await lease.view_back(NAME_ME, anyone=True)
+    assert not lease._view_gave_up
+
+
+async def test_the_holders_inbox_does_not_gate_as_a_worker_during_the_renewal(w: World) -> None:
+    """RT-6.16 step 2, RT-6.6 step 5 (#1577): the holder is never gated where it routes, also for a
+    post that arrives while its connection is renewed."""
+    await _holder_and_peer(w)
+    _file_crown()
+    back = _renewing(w)
+    assert await lease.coordinates_in(w.port, NAME_ME, WORK)  # type: ignore[arg-type]
+    await back
+
+
+async def _inbox_with_a_persons_post(w: World, monkeypatch: pytest.MonkeyPatch,
+                                     kind: str = "watched_channel") -> tuple[Any, list[str]]:
+    """The holder's own inbox (server._get_inbox) with a person's plain post queued, and the posts
+    it handed over."""
+    from choirbus.mmjson import post_of
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    await _holder_and_peer(w)
+    _file_crown()
+    monkeypatch.setattr(server, "_get_client", lambda: w.port)
+    monkeypatch.setattr(server, "_inbox", None)
+    inbox = server._get_inbox()
+
+    async def connected(**_: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(inbox, "ensure_connected", connected)
+    handed: list[str] = []
+    monkeypatch.setattr(inbox, "handled", lambda post: handed.append(post.id))
+    post = post_of({"id": "p" * 26, "user_id": "hu:bob", "channel_id": WORK, "message": "deploy now?",
+                    "create_at": int(time.time() * 1000)})
+    inbox._queue.put_nowait(ClassifiedEvent(kind=kind, post=post))
+    return inbox, handed
+
+
+async def test_a_wait_for_events_cancelled_while_it_waits_for_the_view_loses_nothing(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2, RT-6.6 step 5 (#1577): Esc during the wait for the view: the post was not handed
+    over, and the next call gets it, marked for_crown."""
+    inbox, handed = await _inbox_with_a_persons_post(w, monkeypatch)
+    w.fake.synced = False  # the renewal
+
+    call = asyncio.create_task(server.wait_for_events(timeout_sec=1))
+    await asyncio.sleep(0.3)
+    assert not call.done() and inbox._queue.empty()  # taken, and waiting for the view
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert not handed and inbox._queue.qsize() == 1 and not inbox._out
+
+    w.fake.synced = True
+    out = json.loads(await server.wait_for_events(timeout_sec=1))
+    assert [(i["post"]["message"], i.get("for_crown")) for i in out if "post" in i] == [("deploy now?", True)]
+    assert handed == ["p" * 26]
+
+
+async def test_a_failing_wait_before_the_hand_over_does_not_keep_the_events_back(
+        w: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.2 (#1577): an error while waiting for the view is logged and the post is handed over;
+    put back, it would fail every later call."""
+    inbox, handed = await _inbox_with_a_persons_post(w, monkeypatch)
+
+    async def broken(_uid: str, *, anyone: bool = False, **_: Any) -> None:
+        if anyone:  # the wait before the hand-over; coordinates_in waits for a holder only
+            raise RuntimeError("no NATS name")
+
+    monkeypatch.setattr(lease, "view_back", broken)
+    out = json.loads(await server.wait_for_events(timeout_sec=1))
+    assert [i["post"]["message"] for i in out if "post" in i] == ["deploy now?"]
+    assert handed == ["p" * 26] and not inbox._out and "no NATS name" in caplog.text
+
+
+# --- what a cancelled wait_for_events leaves behind: nothing (#1582) --------------------------------
+
+def _booked(monkeypatch: pytest.MonkeyPatch, inbox: Any) -> dict[str, list[Any]]:
+    """What a hand-over books: the 👀, the post to answer, the typing shown and ended."""
+    seen: dict[str, list[Any]] = {"eyes": [], "to_answer": [], "typing": [], "stopped": []}
+    monkeypatch.setattr(receipt, "delivered", lambda ids: seen["eyes"].extend(ids))
+    monkeypatch.setattr(unanswered, "add", lambda uid, post, **_: seen["to_answer"].append(post.id))
+    monkeypatch.setattr(inbox, "start_typing", lambda cid, root="": seen["typing"].append(root))
+    monkeypatch.setattr(inbox, "stop_typing", lambda: seen["stopped"].append(True))
+    return seen
+
+
+@pytest.mark.parametrize("kind", ["watched_channel", "mention"])  # typing: by the result, or by the hand-over
+@pytest.mark.parametrize("at", ["_event_items", "_typing_for_task", "_crown_events", "_note_unanswered",
+                                "_note_delivered"])
+async def test_a_wait_for_events_cancelled_while_the_result_is_built_books_nothing(
+        w: World, monkeypatch: pytest.MonkeyPatch, at: str, kind: str) -> None:
+    """RT-6.2 step 2 (#1582): Esc while the result is built, at each step that waits: nothing is
+    handed over, no 👀, no typing left; the next call returns the post once and books it once."""
+    inbox, handed = await _inbox_with_a_persons_post(w, monkeypatch, kind)
+    seen = _booked(monkeypatch, inbox)
+    real = getattr(server, at)
+    reached = asyncio.Event()
+
+    async def hang(*a: Any, **kw: Any) -> Any:
+        reached.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(server, at, hang)
+    call = asyncio.create_task(server.wait_for_events(timeout_sec=1))
+    await asyncio.wait_for(reached.wait(), 5)
+    stops = len(seen["stopped"])
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert not handed and not seen["eyes"] and inbox._queue.qsize() == 1 and not inbox._out
+    assert len(seen["stopped"]) == stops + 1
+    if at != "_note_delivered":  # the step after the post to answer is written
+        assert not seen["to_answer"]
+
+    monkeypatch.setattr(server, at, real)
+    for key in seen:
+        seen[key].clear()
+    out = json.loads(await server.wait_for_events(timeout_sec=1))
+    assert [i["post"]["message"] for i in out if "post" in i] == ["deploy now?"]
+    assert handed == seen["eyes"] == seen["to_answer"] == ["p" * 26]
+    assert seen["typing"] == ["p" * 26] and inbox._queue.empty() and not inbox._out
+
+
+async def test_a_wait_for_events_that_fails_while_building_hands_the_events_over(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2 (#1582): an error is no cancel: put back, the post would fail every later call."""
+    inbox, handed = await _inbox_with_a_persons_post(w, monkeypatch)
+
+    async def broken(*_: Any, **__: Any) -> None:
+        raise RuntimeError("no authors")
+
+    monkeypatch.setattr(server, "_event_items", broken)
+    with pytest.raises(RuntimeError):
+        await server.wait_for_events(timeout_sec=1)
+    assert handed == ["p" * 26] and inbox._queue.empty() and not inbox._out
