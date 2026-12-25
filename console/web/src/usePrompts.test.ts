@@ -25,6 +25,7 @@ vi.mock("react", () => ({
 }))
 const { usePrompts } = await import("./usePrompts")
 const { useAsks } = await import("./useAsks")
+const { SignedOutError } = await import("./api/http")
 
 beforeEach(() => { cells.length = 0; vi.useFakeTimers() })
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
@@ -63,6 +64,37 @@ describe("usePrompts", () => {
     const api = { prompts: async (): Promise<PromptsAnswer> => { reads++; return { prompts: [], reading: "yes" } } }
     await pass(() => usePrompts(api, false), 40_000)
     expect(reads).toBe(0)
+  })
+
+  it("says that nothing is read once no first answer came for 10 s since the first failure, until one comes", async () => {
+    let fails = true
+    const api = { prompts: async (): Promise<PromptsAnswer> => {
+      if (fails) throw new Error("500")
+      return { prompts: [], reading: "yes" }
+    } }
+    const hook = () => usePrompts(api, true)
+    expect((await pass(hook, 9_800)).reading).toBe("wait")
+    expect((await pass(hook, 400)).reading).toBe("no")
+    fails = false
+    expect((await pass(hook, 5_100)).reading).toBe("yes")
+    fails = true
+    expect((await pass(hook, 60_000)).reading).toBe("yes")
+  })
+
+  it("says nothing of one short failure", async () => {
+    const seen = new Set<Reading>()
+    let reads = 0
+    const once = { prompts: async (): Promise<PromptsAnswer> => {
+      if (reads++ === 0) throw new Error("network")
+      return { prompts: [], reading: "yes" }
+    } }
+    await pass(() => { const got = usePrompts(once, true); seen.add(got.reading); return got }, 20_000)
+    expect([...seen]).toEqual(["wait", "yes"])
+  })
+
+  it("leaves a session that ended to its own notice", async () => {
+    const out = { prompts: (): Promise<PromptsAnswer> => Promise.reject(new SignedOutError()) }
+    expect((await pass(() => usePrompts(out, true), 20_000)).reading).toBe("wait")
   })
 
   it("keeps what it read when a read fails", async () => {
