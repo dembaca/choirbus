@@ -398,14 +398,15 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
       onPick={noop} onSend={noop} onCancel={noop} />)).not.toContain(">Send<")
   })
 
-  it("a send under way disables every button and ignores a pick or a Cancel", () => {
+  it("a send under way shows Sending… in place of the buttons and ignores a pick or a Cancel", () => {
     const busy = answerStep(answerStep(ANSWER_START, { type: "pick", at: 0 }), { type: "sending" })
     expect(busy.busy).toBe(true)
     expect(answerStep(busy, { type: "pick", at: 1 })).toBe(busy)
     expect(answerStep(busy, { type: "cancel" })).toBe(busy)
     const html = renderToStaticMarkup(<AnswerView answers={["go", "no-go"]} state={busy}
       onPick={noop} onSend={noop} onCancel={noop} />)
-    expect(html.match(/<button[^>]* disabled/g)).toHaveLength(4)   // two answers, Send, Cancel
+    expect(html).not.toContain("<button")   // #1598: the buttons give way
+    expect(html).toContain('role="status" tabindex="-1"><p class="small muted">Sending…</p>')
     const sent = answerStep(busy, { type: "done", outcome: { kind: "sent" } })
     expect(answerStep(sent, { type: "pick", at: 1 })).toBe(sent)     // one went out: no second pick
   })
