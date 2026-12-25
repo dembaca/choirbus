@@ -147,10 +147,8 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(session_file, "_key_listener", None)
     # RT-6.6 step 5: the thread records, failed reads and roster of another test.
     from choirbus import gate as _gate
-    from choirbus import hookapi as _hookapi
 
     monkeypatch.setattr(_gate, "_roots", {})
-    monkeypatch.setattr(_hookapi, "_dealt", {})  # #1614: the tests reuse post ids
     monkeypatch.setattr(_gate, "_failed", {})
     monkeypatch.setattr(_gate, "_reach", None)
     # The login's store (keystore.default(), #154): a file in the test's own
