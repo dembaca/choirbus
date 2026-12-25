@@ -130,9 +130,11 @@ def _first_process(env: Any, post: Any) -> Client:
 
 
 @pytest.mark.parametrize("author", ["agent", "person"])
-@pytest.mark.parametrize("path,names_read", [("backfill", False), ("sweep", False), ("backfill", True)])
+@pytest.mark.parametrize("how", [("backfill", False), ("sweep", False), ("backfill", True)],
+                         ids=["backfill-False", "sweep-False", "backfill-True"])  # the path, the name read
 def test_a_waiting_request_is_held_after_a_restart(env: Any, monkeypatch: pytest.MonkeyPatch,
-                                                         author: str, path: str, names_read: bool) -> None:
+                                                   author: str, how: tuple[str, bool]) -> None:
+    path, names_read = how
     post = _post(author)
     client = _first_process(env, post)
     env.port.bus.read = names_read
