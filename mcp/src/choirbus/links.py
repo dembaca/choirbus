@@ -39,6 +39,7 @@ from typing import Any, Protocol
 from os.path import commonprefix
 from urllib.parse import quote, urlsplit
 
+from .filenames import is_file_link
 from .mdcode import ESCAPABLE, code_ranges, seen, spaced
 
 # Most characters a text may gain from writing out reference-link usages: a long
@@ -194,8 +195,7 @@ def _odd_shown(label: str, url: str, path: str, own: str) -> bool:
         shown, target = _host(label), _host(url)
         if target == shown or target.endswith("." + shown):
             return False
-        # `README.md` is a file name, not a host, where the link ends in it.
-        return not (name and path.endswith(label))
+        return not (name and is_file_link(label, path))
     return False
 
 

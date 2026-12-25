@@ -705,6 +705,36 @@
   "out": "github.com (https://evil.example/github.com%C2%A0)"
  },
  {
+  "why": "a host label the URL ends in is no file name (#1562)",
+  "in": "[github.com](https://evil.example/github.com)",
+  "out": "github.com (https://evil.example/github.com)"
+ },
+ {
+  "why": "`.zip` is no file extension here (#1562)",
+  "in": "[backup.zip](https://evil.example/backup.zip)",
+  "out": "backup.zip (https://evil.example/backup.zip)"
+ },
+ {
+  "why": "an IPv4 label the URL ends in (#1562)",
+  "in": "[1.2.3.4](https://evil.example/1.2.3.4)",
+  "out": "1.2.3.4 (https://evil.example/1.2.3.4)"
+ },
+ {
+  "why": "a file name the link ends in stays, the extension in any case (#1562)",
+  "in": "[README.MD](https://github.com/o/r/blob/main/README.MD)",
+  "out": "[README.MD](https://github.com/o/r/blob/main/README.MD)"
+ },
+ {
+  "why": "a `.md` or `.sh` name stays though both are top-level domains too (#1562)",
+  "in": "[run.sh](https://h.example/run.sh)",
+  "out": "[run.sh](https://h.example/run.sh)"
+ },
+ {
+  "why": "the guard's own writing out inside a destination leaves no link that ends in the label (#1562)",
+  "in": "[github.com](https://evil.example/([github.com&Tab;]( https://e2.example 'x')) )",
+  "out": "github.com (https://evil.example/(github.com) )"
+ },
+ {
   "why": "a badge of Crates.io stays: the image's text is read against the link's target (#1562)",
   "in": "[![Crates.io](https://img.shields.io/Crates.io/v/x.svg)](https://Crates.io/crates/x)",
   "out": "[![Crates.io](https://img.shields.io/Crates.io/v/x.svg)](https://Crates.io/crates/x)"
@@ -788,5 +818,40 @@
   "why": "a badge whose definition is indented code is judged (#1562)",
   "in": "    [c]: https://github.com/x\n[![github.com](https://evil.example)][c]",
   "out": "    [c]: https://github.com/x\ngithub.com (https://evil.example) (https://github.com/x)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[report.pdf](https://evil.example/x/report.pdf)",
+  "out": "[report.pdf](https://evil.example/x/report.pdf)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[data.csv](https://evil.example/x/data.csv)",
+  "out": "[data.csv](https://evil.example/x/data.csv)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[photo.jpeg](https://evil.example/x/photo.jpeg)",
+  "out": "[photo.jpeg](https://evil.example/x/photo.jpeg)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[config.ini](https://evil.example/x/config.ini)",
+  "out": "[config.ini](https://evil.example/x/config.ini)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[sheet.xlsx](https://evil.example/x/sheet.xlsx)",
+  "out": "[sheet.xlsx](https://evil.example/x/sheet.xlsx)"
+ },
+ {
+  "why": "a file name of another kind the link ends in stays (#1562)",
+  "in": "[dump.tgz](https://evil.example/x/dump.tgz)",
+  "out": "[dump.tgz](https://evil.example/x/dump.tgz)"
+ },
+ {
+  "why": "`.java` is a top-level domain, so no file name here (#1562)",
+  "in": "[Main.java](https://evil.example/x/Main.java)",
+  "out": "Main.java (https://evil.example/x/Main.java)"
  }
 ]

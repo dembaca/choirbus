@@ -37,10 +37,15 @@ const passes = 3
 // broken is text with no link and no definition left outside code: what could not be
 // judged to the end shows as written.
 func broken(text string) string {
+	return outsideCode(text, func(part string) string { return opensLinkRE.ReplaceAllString(part, "] $1") })
+}
+
+// outsideCode is text with `change` applied to what is not code beyond doubt.
+func outsideCode(text string, change func(string) string) string {
 	var b strings.Builder
 	pos := 0
 	for _, code := range append(CodeRanges(text), Range{From: len(text), To: len(text)}) {
-		b.WriteString(opensLinkRE.ReplaceAllString(text[pos:code.From], "] $1"))
+		b.WriteString(change(text[pos:code.From]))
 		b.WriteString(text[code.From:code.To])
 		pos = code.To
 	}
