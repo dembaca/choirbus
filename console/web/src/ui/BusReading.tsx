@@ -11,6 +11,14 @@ export const useReading = (): Reading => useContext(ReadingContext)
 /** Nothing is read and the console says so; `wait` is a login or a short reconnect, which it does not. */
 export const stopped = (reading: Reading): boolean => reading === "no" || reading === "ended"
 
+/** An answer as it came, `under` the reading at its request. */
+export type Read<T> = { answer: T | null; under: Reading }
+
+/** What a page shows of an answer: one that holds nothing (`some` false) says nothing, unless the bus was read
+ * when it was asked for and still is. */
+export const answerShown = <T,>({ answer, under }: Read<T>, some: boolean, reading: Reading): T | null =>
+  (some || (under === "yes" && reading === "yes") ? answer : null)
+
 /** In place of what is not known: `waiting` while it may come any moment, else a dash. */
 export const unknownYet = (reading: Reading, waiting: string): string => (stopped(reading) ? "–" : waiting)
 

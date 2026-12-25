@@ -9,7 +9,7 @@ import type { AgentCard, ConsoleApi, GraphData, Scope } from "../api/types"
 import { reconcile, toFlow } from "./graph/model"
 import { nodeTypes } from "./graph/nodes"
 import type { Theme } from "../theme"
-import { unknownYet, useReading } from "./BusReading"
+import { answerShown, unknownYet, useReading, type Read } from "./BusReading"
 import "./GraphView.css"
 
 /** The graph endpoint is read again this long after the agents, their homes,
@@ -47,9 +47,12 @@ export type GraphProps = {
 export default function GraphView({
   api, scope, query, listed, cards, fleetSeen, selected, theme, onOpenAgent, onFail,
 }: GraphProps) {
-  const [graph, setGraph] = useState<GraphData | null>(null)
-  // read again when an agent, its home, guest channels, owner or trusts change, and
-  // when the list's scope fills (the operator's anchor came after the first read)
+  const reading = useReading()
+  const [got, setGot] = useState<Read<GraphData>>({ answer: null, under: reading })
+  const graph = answerShown(got, (got.answer?.nodes.length ?? 0) > 0, reading)
+  // read again when an agent, its home, guest channels, owner or trusts change,
+  // when the list's scope fills (the operator's anchor came after the first read) and
+  // when the bus is read again
   const mark = cards.map((c) => `${c.name}:${c.home}:${c.guests.join("+")}:${c.for}:${c.trusts.join("+")}`)
     .sort().join(",") + `|${listed}`
   const graphRead = useRef(0)
@@ -62,14 +65,14 @@ export default function GraphView({
         .then((g) => {
           if (mine !== graphRead.current) return
           loaded.current = scope
-          setGraph(g)
+          setGot({ answer: g, under: reading })
         })
         .catch((error: unknown) => { if (mine === graphRead.current) onFail("graph", error) })
     }
     // The first read and a new scope at once, a changed flock after a short wait.
     const timer = setTimeout(read, loaded.current === scope ? GRAPH_AGAIN_MS : 0)
     return () => { clearTimeout(timer); graphRead.current += 1 }
-  }, [api, onFail, scope, mark])
+  }, [api, onFail, scope, mark, reading])
 
   const onNodeClick = useCallback((_: unknown, node: Node) => {
     const [kind, ...rest] = node.id.split(":")
@@ -86,10 +89,10 @@ export default function GraphView({
   )
 }
 
-/** Why the graph is empty; while the bus is not read nobody knows. */
-export function NoNodes({ searching }: { searching: boolean }) {
+/** Why the graph is empty; while the bus or the graph (`read`) is not read nobody knows. */
+export function NoNodes({ searching, read = true }: { searching: boolean; read?: boolean }) {
   const reading = useReading()
-  if (reading !== "yes") return <p className="hint">{unknownYet(reading, "reading the graph…")}</p>
+  if (!read || reading !== "yes") return <p className="hint">{unknownYet(reading, "reading the graph…")}</p>
   return <p className="hint">{searching ? "No agent matches this search." : "No agent in this scope."}</p>
 }
 
@@ -128,8 +131,7 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, theme, onNodeClic
     }
   }, [ready, nodes, fitView])
 
-  if (!graph) return <p className="hint">reading the graph…</p>
-  if (nodes.length === 0) return <NoNodes searching={query.trim() !== ""} />
+  if (!graph || nodes.length === 0) return <NoNodes searching={query.trim() !== ""} read={graph !== null} />
   return (
     <div className="graph__canvas" role="group" aria-label="The graph: people, agents and channels of the list">
       <ReactFlow

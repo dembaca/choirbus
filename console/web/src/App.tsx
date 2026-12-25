@@ -16,7 +16,7 @@ import { JoinHint, JoinPendingView, useJoinPending } from "./ui/JoinPending"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
 import { PermissionPrompts, openPrompts } from "./ui/PermissionPrompts"
-import { BusNotice, ReadingContext } from "./ui/BusReading"
+import { BusNotice, ReadingContext, answerShown, type Read } from "./ui/BusReading"
 import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
@@ -373,19 +373,19 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // The groups and the panel's numbers (`GET /v1/groups`), counted by the
   // server: read again when the grouping or scope changes, when a card's state
   // or home changes (250 ms later, so a burst costs one read), when the asks
-  // change, and every 30 s.
-  const [groups, setAnswer] = useState<GroupsAnswer | null>(null)
+  // change, when the bus is read again, and every 30 s.
+  const [groups, setGroups] = useState<Read<GroupsAnswer>>({ answer: null, under: "wait" })
   const { unread, answer, counts } = readSoFar(reading, cards, groups, readsOn)
   const groupsRead = useRef(0)
   const loadGroups = useCallback(async () => {
     const mine = ++groupsRead.current
     try {
       const got = await api.groups(prefs.by, prefs.scope)
-      if (mine === groupsRead.current) setAnswer(got)
+      if (mine === groupsRead.current) setGroups({ answer: got, under: reading })
     } catch (error: unknown) {
       if (mine === groupsRead.current) fail("groups", error)
     }
-  }, [api, fail, prefs.by, prefs.scope])
+  }, [api, fail, prefs.by, prefs.scope, reading])
   useWhile(readsOn, () => {
     const timer = setInterval(loadGroups, 30_000)
     return () => { clearInterval(timer) }
@@ -496,10 +496,12 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
 }
 
 /** `unread`: no agent came and the bus is not read, so the server's counts are zeros that say nothing: no
- * `answer` then, and the cards count no agents (`counts`). */
-export function readSoFar(reading: Reading, cards: readonly AgentCard[], groups: GroupsAnswer | null, on: boolean) {
+ * `answer` then, nor one without agents from that time once the bus is read, and the cards count no agents
+ * (`counts`). */
+export function readSoFar(reading: Reading, cards: readonly AgentCard[], groups: Read<GroupsAnswer>, on: boolean) {
   const unread = reading !== "yes" && cards.length === 0
-  return { unread, answer: unread ? null : groups, counts: on && !unread }
+  const some = (groups.answer?.glance.flock.total ?? 0) > 0
+  return { unread, answer: unread ? null : answerShown(groups, some, reading), counts: on && !unread }
 }
 
 /** A drawer the place names that nothing can fill. A link to a permission prompt names an agent and no drawer. */

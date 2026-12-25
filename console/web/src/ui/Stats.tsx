@@ -28,6 +28,7 @@ export function Stats({ api, onFail, range, onRange, unread = false }: {
   const [reports, setReports] = useState<Report[]>([])
   const reading = useReading()
   useEffect(() => {
+    if (unread) return   // zeros that say nothing would stand until the first read after it
     let gone = false
     const load = async () => {
       try {
@@ -40,7 +41,7 @@ export function Stats({ api, onFail, range, onRange, unread = false }: {
     void load()
     const timer = setInterval(load, 30_000)
     return () => { gone = true; clearInterval(timer) }
-  }, [api, onFail, range, reading])
+  }, [api, onFail, range, reading, unread])
 
   const named = RANGES.find((r) => r.key === range)?.named ?? ""
   return (
