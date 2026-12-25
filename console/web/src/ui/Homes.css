@@ -230,3 +230,7 @@
 .foreign-after { margin: 0 0 12px; padding: 0; list-style: none; max-height: 40vh; overflow-y: auto; }
 .foreign-after li { display: flex; gap: 12px; padding: 2px 0; }
 .foreign-after__home { flex: 0 0 120px; font-weight: 600; overflow-wrap: anywhere; }
+
+/* A home's "Sign" and "Discard", once, below its settings, with what the signing said beside them (#1594). */
+.homes-sign { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-top: 8px; }
+.homes-sign .homes-card__note { padding: 0; }
