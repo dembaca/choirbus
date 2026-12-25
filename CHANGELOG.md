@@ -3,6 +3,17 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+### Fixed
+
+- **A verdict on a permission prompt counts only for a prompt that was asked before it (RT-6.13 step 7):** Claude Code's five-letter ids come again, so an id alone does not say which prompt an answer in the direct message was meant for. The host now compares two times of the NATS server, never its own clock: the stamp on the person's direct message and the newest stamp the session had seen when it added the prompt. An answer that is not newer counts for nothing, a yes and a no alike, in every form (a message of its own, a reply under the prompt, a reaction), and the prompt stays open; for a yes the person gets one line under the prompt. Answers from the console are unchanged: a yes is bound by its signature, a no by the prompt it names. [ADR-022's amendment of 2026-12-25](docs/arc42/09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds) says what the rule does not tell apart.
+- **No line for an old answer at a start (RT-6.13 step 7):** the bus delivers a person's direct messages of the last 14 days again to each new process of an agent. One from before the process that answers an id that is not open is noted in the relay log alone; before, each got the line "No open permission prompt" in the direct message. An answer since the start for an id that is not open still gets it.
+
+### Changed
+
+- **A `yes <id>` as a message of its own counts only once the bridge has named the prompt's post (RT-6.13 steps 7 and 11):** while the prompt's request to the bridge is out, such a yes waits for the bridge's answer (at most as long as the request), as a reply under the prompt already does. After a lost answer of the bridge it no longer counts: the person answers at the terminal, and one line under the prompt says so; a `no <id>` still denies, and a signed yes from the console still counts. Before, a yes as a message of its own counted by its id alone in that case.
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service

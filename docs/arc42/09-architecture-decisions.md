@@ -4134,6 +4134,34 @@ know whole, so its owner would see no prompt at all until the console is updated
    `env-names.md`, the website, and the risks of a captured console server (RISK-12), a captured bridge (RISK-36) and the
    prompt's text on NATS (RISK-38).
 
+**Amendment 2026-12-25 (built for 0.133.0): an answer in the DM counts only for a prompt that was asked before it.**
+The amendment of 2026-12-23 tells an old no from the console apart by the prompt it names (`prompt_ref`), since "the
+prompt itself is in no stream, so there is no time to compare". An answer in the direct message names no prompt beyond
+Claude Code's five letters, which come again. For it there is a time after all, and the host now compares it
+(RT-6.13 step 7):
+
+- **The answer's time** is the one the NATS server stamped on the person's direct message.
+- **The prompt's time** is the newest stamp of that server on anything the session was delivered before it added the
+  prompt (`NatsBus.server_now`). It is a stamp, not an estimate of the present: the host's clock is not in it, and it is
+  never later than the server's own time. So an answer the person gives after seeing the prompt is always newer, and no
+  tolerance is needed. Rejected: the host's clock on either side (a wrong clock would let an old answer count or refuse
+  a good one); a time in the bridge's answer to the prompt's request (a change of the body between host and bridge, and
+  a no may count before that answer).
+- **The rule:** an answer in the DM that is not newer than its prompt counts for nothing, a no too, and the prompt
+  stays open. Where the host has no such time, a yes does not count and a no does.
+- **A `yes <id>` as a message of its own** is bound to its prompt by the id alone. It counts only once the bridge has
+  named the prompt's post, so only for a prompt the bridge made; after a lost answer the person allows at the terminal
+  or signs in the console. A no keeps counting by its id: it only ever refuses.
+- **What the rule does not tell apart.** The prompt's time can lie before the moment the prompt was added: by the time
+  since the session was last delivered anything (its own presence comes back every 30 s; longer while a connection
+  stands still unnoticed). An answer the server stamped in that span, and that reaches the session only after the
+  prompt was added, counts as newer. For it to be an answer to another prompt, that prompt had the same five letters,
+  went to the same person, and was open at the bridge in that span; the bridge holds one prompt an id for an agent and
+  carries a message of its own only from posts newer than the prompt it holds. Closing that span needs the bridge to
+  say which prompt it carried an answer for, a new key in the person's event: not built.
+- **The console's answers are unchanged:** a yes is bound by its signature, a no by `prompt_ref`.
+- **No body changes,** so no reader of an older release is affected and no `Needs:` line is due.
+
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
 **Status:** Accepted 2026-12-08 (bus ask n1:ai-agent-bus-dev:12288); built 0.114.0 to 0.116.0
