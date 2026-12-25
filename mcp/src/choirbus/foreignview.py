@@ -217,7 +217,7 @@ async def _in_force(client: Any) -> Any:
     setting = await foreigngate.in_force()
     if setting.level == AS_TODAY and not setting.wait:
         return None
-    return setting if trust.pinned() and await gate.active(client) else None
+    return setting if trust.pinned() and await foreignask.gate_on(client) else None
 
 
 async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> dict[str, str]:
@@ -281,9 +281,8 @@ async def _system_hidden(client: Any, posts: list[Post]) -> dict[str, str]:
     is in force, as the inbox hides it (RT-6.63 step 2)."""
     if not posts:
         return {}
-    classes = await gate.author_classes(client, posts)
-    return {p.id: _who(foreigngate.author_of(client, p)) for p, c in zip(posts, classes, strict=True)
-            if c in (gate.OTHER, gate.FOREIGN)}
+    strange = await foreignask.strangers(client, posts)
+    return {p.id: _who(foreigngate.author_of(client, p)) for p, s in zip(posts, strange, strict=True) if s}
 
 
 COPY_WHO = "an author this host cannot name"  # a bridge's copy of a post not released (mirrored)
@@ -293,8 +292,8 @@ async def _judged(j: foreigngate.Judging, items: list[foreigngate.Item]) -> dict
     """Post id -> who for the items by someone of another circle that the judgement holds back."""
     if not items:
         return {}
-    classes = await gate.author_classes(j.client, [i.post for i in items])
-    items = [i for i, c in zip(items, classes, strict=True) if c in (gate.OTHER, gate.FOREIGN)]
+    strange = await foreignask.strangers(j.client, [i.post for i in items])
+    items = [i for i, s in zip(items, strange, strict=True) if s]
     got = await foreigngate.verdicts(j, items)
     return {i.post.id: _who(i.author) for i in items if got[i.post.id] not in foreigngate.SHOWN}
 

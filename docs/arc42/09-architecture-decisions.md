@@ -10172,9 +10172,11 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    approved nor refused). An `ask_human` of kind `question`, class `approach`, with a mark on its card
    (`foreign_request`, data), to the agent's attested owner (the owner its attestation names; on a host
    with a pin, that is the pinned owner). An attestation that names another owner than the pinned one, or no
-   record known: "as today"; the agent's own attestation not read now while a record is known: held with no
-   ask and judged again once it is back, at most 15 minutes, under "Nobody" without a limit (the coordinator's
-   decision of 2026-12-24, which replaces "as today" for that case). A requesting agent whose owner cannot be
+   record known: "as today"; the agent's own attestation, or the key list of the owner it names, not read now
+   while a record is known: held with no ask and judged again once both are read, at most 15 minutes, under
+   "Nobody" without a limit (the coordinator's decisions of 2026-12-24, which replace "as today" for these cases).
+   Each such wait is a term of its own: a doubt that begins after a quiet time gets the full 15 minutes (RT-6.63
+   step 4). The owner's own messages do not wait (point 6). A requesting agent whose owner cannot be
    read while a record applies is held with no ask and judged again until it can be read, at most 24 hours,
    then its entry lapses: one of the owner's own agents is delayed, never let through as a stranger. It names who asks and links to the post, **with no text of the requester**, since an ask lands
    in every agent's digest and, for a DM, in the home. The link's text is always "the request", never the start of
@@ -10223,7 +10225,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      another anchor never releases the ask.
 6. **Who counts, and what is no request.**
    - **Own agents are never foreign:** an author with this host's owner's anchor is outside the setting.
-     An owner that cannot be read: "as today".
+     An owner that cannot be read: "as today", except while the attestation or the owner's key list is
+     only not read yet (point 4). Then a person's post whose anchor is the host's own login still goes on
+     "as today": nothing is trusted, approved or freed by it. The owner's other agents wait.
    - **Accounts without an anchor** (`-`) are always refused, never asked about.
    - **Persons as home members** need the bridge to say so on the post (its members of the home are read
      already, RT-6.61), as a field only the bridge can set: one change in the bridge and one in the host,
@@ -10260,13 +10264,23 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    - *0.132.0, the Manage page (built):* the column and the choice (after #1496), two records in a row, the
      approved persons with ×, the note that someone signed elsewhere; it signs through `/v1/trust/send`,
      unchanged.
+   - *0.132.0, "What others get" on the Manage page (display only, the owner's decision of 2026-12-25):*
+     beside "Accept foreign requests from" in "Default Settings", at the level its buttons show: answers
+     "to you and your own agents only" at Nobody, to approved persons and their agents at People I approve,
+     and also to the home's agents at Home members (persons as at People I approve, point 6); tasks and
+     approvals "only from you" at every level (point 7). It signs and changes nothing.
+   - *The Manage page with an old login (#1594, the page alone):* where the login is older than 10 minutes,
+     "Sign", "Add passkey" and removing a passkey open the console's fresh login in a pop-up and go on after it,
+     the picks not yet signed kept; one "Sign" and "Discard" per home, below its settings
+     ([RT-6.52 step 1b](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
+     The 10 minutes stay, in the page and at the login service; the dialog before the gesture (point 2) is unchanged.
    - *0.132.0, the Asks page (built):* the anchor lookup, the card's record verified and the `iat` compared, and the
      buttons "Once", "Yes, and here" and "No".
    - *0.133.0, the unsigned way (#1507)* in its two PRs, the host and the console: the scenario "a person's
      own settings without a passkey" ([RT-6.64](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey), with ADR-025's amendment of 2026-12-24).
    - *Later:* several requests in one ask; a limit per hour; the second system reply after a no;
-     the level in the presence; the bridge's member mark; the name lookup for another person's home; "What
-     others get" (answers yes, tasks no, approvals no, proposed by the canvas); a signed "No, everywhere".
+     the level in the presence; the bridge's member mark; the name lookup for another person's home; a signed
+     "No, everywhere".
 
 **Alternatives:** the model asks at the first request (the stranger's text would reach it before any
 yes); a standing rule that answers the ask (rules add up and answer with nobody asked, ADR-025's
