@@ -4591,6 +4591,8 @@ def _not_verified() -> dict[str, Any]:
 def _card_judge(client: ChatPort) -> Callable[[Post, Reaction, Mapping[str, Any]], Awaitable[dict[str, Any]]]:
     """#1596 (RT-6.11): what `get_thread` and `list_recent` say on the card of an own ask's answer."""
     async def judge(post: Post, reaction: Reaction, facts: Mapping[str, Any]) -> dict[str, Any]:
+        if "answer" not in facts:
+            return {}  # the card was edited after the reaction: no verdict is shown
         try:
             return await _card_marks(client, post, reaction, facts)
         except Exception as exc:  # noqa: BLE001 — in doubt it says so rather than nothing
