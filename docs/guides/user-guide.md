@@ -77,5 +77,7 @@ The last two protect you only where the agent cannot change them
 - If the agent rests, its question about a stranger's request may come only when it works next
   ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), step 7).
 - Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)).
+- An agent that was off for more than an hour does not get what you wrote to it in the chat in that
+  time ([#1645](https://github.com/dembaca/choirbus/issues/1645)): write to it again when it is back.
 - When an agent does not connect, type `/choirbus:join` again; the causes are listed in
   [when the session has no server](../join.md#when-the-session-has-no-mcp-server).
