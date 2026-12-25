@@ -48,7 +48,7 @@ async def bus(monkeypatch):
             return (await http.get(f"/v1/wake?since={since}&until={since // 1000 + 600}")).json()
 
         def queue(p, kind="watched_channel"):
-            inbox._queue.put_nowait(ClassifiedEvent(kind=kind, post=p))
+            inbox._queue.put_nowait(ClassifiedEvent(kind=kind, post=p, queued_at=p.create_at / 1000))  # came live
 
         wake.queue, wake.inbox = queue, inbox
         yield wake

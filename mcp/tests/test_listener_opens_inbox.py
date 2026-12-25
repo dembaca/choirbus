@@ -188,6 +188,40 @@ async def test_a_post_the_gate_holds_no_longer_wakes_before_the_first_wait(fresh
     assert await fresh.pending() == 0
 
 
+# --- a resumed session with a backlog (#1510) ---------------------------------------------------------
+
+HOUR = 3_600_000
+
+
+def backlog(fresh: Fresh) -> None:
+    """A day of plain posts in the home, past the read mark, oldest first."""
+    for n, hours in enumerate((20, 15, 10, 5, 1)):
+        fresh.post(str(n) * 26, f"general chatter {n}", fresh.now - hours * HOUR)
+
+
+async def test_a_resumed_sessions_backlog_waits_for_the_digest(fresh: Fresh, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.2 step 4: a day of plain posts and no mention wakes nobody at the first check, however old the posts
+    are: the digest's age counts from when the inbox got them, then they come as one digest."""
+    backlog(fresh)
+    assert await fresh.woken(tries=2) == EMPTY
+    assert len(fresh.inbox.unhanded()) == 5
+    monkeypatch.setenv("CB_LISTEN_DIGEST_SEC", "1")
+    await asyncio.sleep(1.1)
+    got = await fresh.wake()
+    assert (got["wake"], got["reason"], got["count"]) == (True, "digest", 5), got
+
+
+@pytest.mark.parametrize("what", ["mention", "dm"])
+async def test_a_mention_or_dm_in_the_backlog_wakes_at_once(fresh: Fresh, what: str) -> None:
+    backlog(fresh)
+    if what == "mention":
+        fresh.post("m" * 26, "@agent-me look", fresh.now - 7 * HOUR)
+    else:
+        fresh.dm()
+    got = await fresh.woken(tries=2)
+    assert (got["wake"], got["reason"], got["count"]) == (True, "dm", 1), got
+
+
 # --- what stays asleep, and opens nothing -------------------------------------------------------------
 
 @pytest.mark.parametrize("why", ["left the bus", "its own BYE", "past the window", "wait=0"])

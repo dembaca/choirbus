@@ -22,7 +22,8 @@ before 0.5.0 are described in the git history.
   post for all agents and whatever is the coordinator's or the circle's still wake at once, the
   rest come with the digest (`CB_LISTEN_DIGEST_SEC`). `GET /v1/wake` judges what waits in the
   inbox by the channel push's rules, so nothing that arrived before the listener started is lost
-  and nothing collected is reported again (RT-6.2, #1510).
+  and nothing collected is reported again. The digest's age counts from when the inbox got a post,
+  so a resumed session is not woken at once for a day's backlog (RT-6.2, #1510).
 
 ### Changed
 
