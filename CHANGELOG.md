@@ -19,6 +19,7 @@ Needs: 0.133.0 on the central bridge before the login service.
 
 ### Changed
 
+- **Where to set the checked values (#1411).** The docs, the site and the console's "Add agent" drawer name the safe place per harness for `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN`: in Claude Code managed settings, since a project's `env` replaces a value from the shell or from corral ([checked values](docs/join.md#checked-values)). The operator guide says what a short-lived pod needs to follow the crown (#1056).
 - **Docs: the goal record has an error table of its own ([RT-6.46](docs/arc42/06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus), #599):** its rows sat at the top of RT-6.47's table. The refusals are quoted as the tool and the bridge word them today.
 
 ### Fixed
