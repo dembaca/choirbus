@@ -3,6 +3,28 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+### Fixed
+
+- A Claude Code session without a channel is woken by its listener for a direct message and for
+  a mention from before the listener started, also before the agent's first `wait_for_events`
+  (a resumed session whose first prompt has nothing to do with the bus): `GET /v1/wake` without
+  `wait` opens the inbox as the long poll does, after its gates, waiting at most 1 s while the
+  connect goes on. A session that left the bus or is past its window opens nothing; `wait=0`
+  opens nothing either. It only looks: no read mark moves before `wait_for_events` hands the
+  post over (RT-6.2 step 4, RT-6.17 step 7, RT-6.36 step 7, #1639).
+- A connect of the inbox that fails during a wake check (the listener's, or the long poll of the
+  OpenCode plugin and the pi extension) is no longer taken from the agent: its next
+  `wait_for_events` reports it, and a later connect that gets through drops it (#1639).
+
+### Changed
+
+- With the inbox open from the listener's first check, what it queued counts from then on, not
+  only after the agent's first `wait_for_events`: a plain post in the home wakes the listener
+  at once (as it did after a first `wait_for_events`, #1510), and a post the wake gate holds
+  (RT-6.16) that is newer than the listener's start no longer wakes it (#1639).
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
