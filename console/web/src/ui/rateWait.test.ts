@@ -95,6 +95,19 @@ describe("RT-6.52 the console's limit on the Manage page (#1603)", () => {
     expect(loadApprovals("ann")?.took).toEqual(["a"])
   })
 
+  it.each([
+    ["refuses storage", () => { throw new Error("denied") }],
+    ["keeps nothing new and holds an older record", () => JSON.stringify({ ...record, envelope: "{older}", iat: NOW - 1 })],
+  ])("goes on where the browser %s", async (_what, getItem) => {
+    vi.stubGlobal("localStorage", { getItem, setItem: () => { throw new Error("denied") } })
+    const a = api({ b: ["rate"] })
+    const { done } = round(a)
+    await vi.advanceTimersByTimeAsync(RATE_WAIT_MS)
+    const got = await done
+    expect(sentTo(a)).toEqual(["a", "b", "b", "c"])
+    expect(got.saved?.took).toEqual(["a", "b", "c"])
+  })
+
   it("stops, keeping nothing, where another record replaced the kept one during the wait", async () => {
     const a = api({ b: ["rate"] })
     const { done } = round(a)
