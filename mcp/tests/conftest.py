@@ -205,6 +205,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
 
     for _name in ("_seen", "_came_from", "_went_to"):
         monkeypatch.setattr(_crownmove, _name, None)
+    monkeypatch.setattr(_crownmove, "_held_at", None)
     monkeypatch.setattr(_crownmove, "_left", False)
     monkeypatch.setattr(_crownmove, "sink", lambda text, fields: None)
     monkeypatch.setattr(_lease, "_to_tell", [])
