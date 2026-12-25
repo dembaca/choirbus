@@ -1729,10 +1729,17 @@ async def _dealt_with(client: ChatPort, listed: Sequence[Mapping[str, Any]], uid
                       holds: bool) -> set[str]:
     """Of the listed posts since `since` that would wake this agent as the crown or for its
     author's circle, those an agent has dealt with (worked_on, #1614): they wait for the digest."""
-    return {p["id"] for p in listed
-            if p.get("user_id") != uid and not p.get("gated") and int(p.get("create_at") or 0) >= since
-            and lease.plain_wakes_listener(str(p.get("user_id") or ""), holds)
+    return {p["id"] for p in listed if _wakes_as_plain(p, uid, since, holds)
             and await worked_on(client, p["id"], str(p.get("root_id") or ""))}
+
+
+def _wakes_as_plain(p: Mapping[str, Any], uid: str, since: int, holds: bool) -> bool:
+    """A listed post since `since`, another's and not gated, that wakes by the rule for a plain post."""
+    if p.get("user_id") == uid or p.get("gated"):
+        return False
+    if int(p.get("create_at") or 0) < since:
+        return False
+    return lease.plain_wakes_listener(str(p.get("user_id") or ""), holds)
 
 
 async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
