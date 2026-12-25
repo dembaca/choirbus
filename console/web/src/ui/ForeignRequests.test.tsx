@@ -156,7 +156,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
         <>
           <span>{f.pending ? "pending" : "as signed"}</span>
           <ForeignCell f={f} home="acme" open={publicHome(homes, "acme")} />
-          <ForeignSelect f={f} home="acme" open={publicHome(homes, "acme")} data={homes} pair={null} />
+          <ForeignSelect f={f} home="acme" open={publicHome(homes, "acme")} data={homes} />
           <GestureDialog f={f} s={{ ...s, flow }} data={homes} />
         </>
       ))
@@ -166,13 +166,14 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(shown).not.toContain("→")
     expect(shown).toMatch(/home-row__value--own">People I approve</)
     expect(shown).toContain('<option value="approved" selected="">People I approve</option>')
-    expect(shown).toMatch(/foreign-after__home">acme<\/span><span>—</)
+    // nobody approved in acme as signed: #1594's lists show no line for a home with nobody
+    expect(shown).toContain('<ul class="foreign-after"></ul>')
     expect(shown).toContain(">as signed<")
     expect(loadForeign("ann")?.homes[0]?.level).toBe("members")
     // without an explicit true, as before: a private home and a login service that says nothing
     for (const open of [false, undefined]) {
       expect(row(open)).toContain('<option value="members" selected="">Home members</option>')
-      expect(row(open)).toMatch(/foreign-after__home">acme<\/span><span>Home members</)
+      expect(row(open)).toContain('<span class="foreign-after__home">acme:</span> <span><span>Home members</span></span>')
     }
   })
 
