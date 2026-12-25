@@ -23,10 +23,14 @@
 // the BUS stream, and the bridge reads the thread of the Mattermost copy it made
 // of it, by its own id map (`p.<home>.<seq>`, Copies). The id's channel is the
 // request's, and it goes neither with thread nor with since. The copy must
-// still be that post's: the map lives 400 days and a reset BUS stream numbers
-// its posts from 1 again, so the copy is read and counts only while its
-// `<prefix>nats_id` prop is exactly the asked id. A reaction's entry, a copy of
-// another post (a reused number), one Mattermost does not show the agent's bot
+// still be that post's, so the copy is read and counts only while its
+// `<prefix>nats_id` prop is exactly the asked id: that catches a map entry that
+// names the copy of another post. It does not catch a reset BUS stream: the
+// stream numbers its posts from 1 again, and the old copy carries the same
+// `n1:<home>:<seq>` as the new post, so until the new post is copied the read
+// shows the old thread. The read is only shown (the MCP server takes nothing
+// from it), so that gap stays, named here and in RT-6.42 step 11. A reaction's
+// entry, a copy of another post, one Mattermost does not show the agent's bot
 // or one in another channel, and a number with no copy at all are answered with
 // the code not_found (NotFound). A copy that is a reply reads its root's thread,
 // one hop as the mirror's replies do. The answer is the thread read's, and its
@@ -158,7 +162,7 @@ const NotThisChannel = agentbots.NotThisChannelCode
 
 // NotFound is the answer's code for a bus id the bridge knows no copy of in
 // this channel (#1629): no entry, a reaction's, or a copy whose nats_id prop
-// names another post (a number a reset stream gave again). The MCP server matches
+// names another post (a map entry that is not this id's). The MCP server matches
 // the code, never the words.
 const NotFound = "not_found"
 
@@ -415,8 +419,8 @@ func (h *Handler) ready(p payload) error {
 // busThread is the Mattermost root of the thread the bus id's copy sits in
 // (#1629): the id map's entry, checked against the copy itself. The copy counts
 // only while it is this channel's, not deleted, and its nats_id prop is exactly
-// the asked id: after a reset BUS stream the map's entry of a number may be the
-// copy of an older, unrelated post. Every miss is errNoCopy (not_found).
+// the asked id, which catches an entry naming another post's copy; a reset BUS
+// stream it does not catch (the package comment). Every miss is errNoCopy (not_found).
 func (h *Handler) busThread(ctx context.Context, bot *mm.Client, cid string, p payload) (string, error) {
 	seq, err := busSeq(p.NatsThread)
 	if err != nil {

@@ -4900,14 +4900,39 @@ class NatsPort:
         self._home(ch)
         known = self._posts[ch].get(seq) if ch in self._posts else None
         if known is None:
-            return await self._bus_thread(ch, post_id)
+            raise BusNotFound("the post is not in this session's NATS memory")
         root = known.root_id or known.id
         posts = self._memory_thread(ch, root)
         if not any(p.id == root for p in posts):
-            if parse_post_id(root) is None:  # a reply to a person's post: its root's own thread
-                return await self._history_thread(ch, root)
-            return await self._bus_thread(ch, root)
+            raise BusNotFound("the thread's root is no longer in this session's NATS memory")
         return Thread(root, order=tuple(p.id for p in posts), posts=tuple(posts))
+
+    async def shown_thread(self, post_id: str) -> Thread:
+        """#1629: the tool `get_thread`'s read, and only its: `thread`, and where the session's
+        memory lacks a bus id's post or its root, the bridge's history (RT-6.42 step 11). The
+        checks that read a thread to decide (whose thread, a root's sender, a mandate, a follow)
+        call `thread`, which stays unsure on such a thread and asks no bridge: a copy read here
+        carries its bus id and would read as the original."""
+        try:
+            return await self.thread(post_id)
+        except BusNotFound:
+            got = parse_post_id(post_id)
+            if got is None:
+                raise
+        ch, seq = got
+        held = self._posts.get(ch)
+        known = held.get(seq) if held is not None else None
+        if known is None:
+            return await self._bus_thread(ch, post_id)
+        root = known.root_id or known.id
+        if parse_post_id(root) is not None:
+            return await self._bus_thread(ch, root)
+        # a reply to a person's post: its root's own thread, never empty without a word (#856)
+        thread = await self._history_thread(ch, root)
+        if not thread.posts:
+            raise BusNotFound("the thread's root is a person's post, and the channel's history "
+                              "did not give its thread")
+        return thread
 
     def _memory_thread(self, ch: str, root: str) -> list[Post]:
         """The thread's posts this session's memory holds, people's replies among them (plan B
@@ -4964,7 +4989,9 @@ class NatsPort:
         if root not in posts:
             raise _HistoryError("the bridge's history thread has no root among its posts")
         self._note_mm(root_mm, ch)
-        ordered = sorted(posts.values(), key=lambda p: p.create_at)
+        # the root first, whenever the bridge copied it (after an outage, later than its replies)
+        replies = sorted((p for p in posts.values() if p.id != root), key=lambda p: p.create_at)
+        ordered = [posts[root], *replies]
         return Thread(root, order=tuple(p.id for p in ordered), posts=tuple(ordered))
 
     def _shown_copies(self, ch: str, raws: Sequence[Mapping[str, Any]]) -> dict[str, str]:

@@ -1407,7 +1407,8 @@ func TestAReplysBusIDReadsItsRootsThread(t *testing.T) {
 }
 
 // #1629: a bus id the id map holds no copy of, a reaction's entry, a copy whose
-// nats_id names another post (a sequence a reset BUS stream gave again), and a
+// nats_id names another post (an entry that is not this id's; a reset BUS stream
+// is not caught this way, see the package comment), and a
 // copy Mattermost does not show the bot all answer not_found, read through the
 // scaffold as the agent gets it.
 func TestABusIDWithoutItsCopyIsNotFound(t *testing.T) {
