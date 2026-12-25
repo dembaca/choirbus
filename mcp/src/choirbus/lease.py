@@ -2414,11 +2414,14 @@ def _hand_back_due_nats(view: CrownView) -> bool:
     agent its own record says the crown moved to (crownmove.went_to), or when this agent held the
     crown within HANDOVER_KEEP_SEC and did not give it up itself: the claims may have moved it
     unseen, or on through several agents (#1589)."""
-    if not (view.handed_by and view.member) or view.take_pending or view.held:
+    if not view.handed_by or not view.member:
+        return False
+    if view.take_pending or view.held:
         return False
     back = crownmove.went_to()
-    return ((back is not None and back.key == view.handed_by)
-            or crownmove.held_within(HANDOVER_KEEP_SEC))
+    if back is not None and back.key == view.handed_by:
+        return True
+    return crownmove.held_within(HANDOVER_KEEP_SEC)
 
 
 async def _nats_hand_back(source: NatsSource, name: str, view: CrownView) -> None:

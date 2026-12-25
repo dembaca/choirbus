@@ -1364,7 +1364,7 @@ def _released_to_me(w: World, releaser: str, seq: int) -> None:
 
 @pytest.mark.parametrize("seen_leaving", [False, True], ids=["the move unseen", "seen moving to a third"])
 async def test_a_holder_the_claims_moved_takes_back_a_release_naming_it(w: World, seen_leaving: bool) -> None:
-    """#{N} (RT-6.38 step 12 (e)): the claim order moved the crown from this agent (the 23 h
+    """#1589 (RT-6.38 step 12 (e)): the claim order moved the crown from this agent (the 23 h
     renewal) and a later holder's release names it. Its server saw no move, or saw it to another
     agent than the releaser: it marks its take all the same, and wears the 👑 again. Before, it
     stayed the awaited taker, without a 👑, until the agent called take itself."""
@@ -1392,16 +1392,25 @@ async def test_a_holder_the_claims_moved_takes_back_a_release_naming_it(w: World
     assert await lease.crown_here(w.port, NAME_ME)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("how", ["released it itself", "held it too long ago", "never held it"])
+@pytest.mark.parametrize("how", ["released it itself", "released it, the echo late", "held it too long ago", "never held it"])
 async def test_a_release_naming_an_agent_that_gave_the_crown_up_marks_no_take(w: World, how: str,
                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
-    """#{N}: only a crown the claims moved is taken back: after its own release, long after it
+    """#1589: only a crown the claims moved is taken back: after its own release, long after it
     held it, or without having held it, a release naming this agent leaves the take to the agent."""
     await _three(w, {NAME_ME: 5 if how != "never held it" else 9, NAME_A: 8, NAME_B: 7})
     w.fake.members.update({(HOME, NAME_ME), (HOME, NAME_A), (HOME, NAME_B)})
     await w.tick()
     if how == "released it itself":
         assert (await lease.command(w.port, "release")).startswith("released")  # type: ignore[arg-type]
+    if how == "released it, the echo late":  # past CLAIM_ECHO_SEC the view still names this agent
+        real_claim = w.fake.claim
+
+        async def unheard(*args: Any, **kwargs: Any) -> None:
+            return None
+        monkeypatch.setattr(w.fake, "claim", unheard)
+        assert (await lease.command(w.port, "release")).startswith("released")  # type: ignore[arg-type]
+        monkeypatch.setattr(w.fake, "claim", real_claim)
+        await w.tick()
     if how == "held it too long ago":
         real = time.monotonic
         monkeypatch.setattr(time, "monotonic", lambda: real() + lease.HANDOVER_KEEP_SEC + 1)

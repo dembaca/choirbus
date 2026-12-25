@@ -91,12 +91,13 @@ def gained(me: Agent, *, own: bool, fresh: bool = False) -> Agent | None:
     mirror armed again is none; a release's claim not yet back keeps its mark)."""
     global _seen, _left, _came_from, _went_to, _gained_at, _held_at
     old, _seen = _seen, me
-    _held_at = time.monotonic()
     if old is not None and old.key == me.key:
         if fresh:
             _left = False
+        if not _left:  # given up, its claim not yet back: no hold to take back later
+            _held_at = time.monotonic()
         return None
-    _gained_at = time.monotonic()
+    _gained_at = _held_at = time.monotonic()
     _left, _went_to = False, None
     _came_from = None if own or old is None else old
     return _came_from
