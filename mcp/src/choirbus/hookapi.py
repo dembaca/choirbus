@@ -1714,15 +1714,37 @@ async def worked_on(client: ChatPort, pid: str, root: str = "") -> bool:
         return False
 
 
+# The posts the listener's check found dealt with, oldest first: a post once dealt with stays so, and
+# the listener asks every few seconds. "Not dealt with" is not kept: an answer may still come.
+_dealt: dict[str, None] = {}
+DEALT_KEPT = 2000
+
+
 async def _dealt_with(client: ChatPort, listed: Sequence[Mapping[str, Any]], uid: str, holds: bool) -> set[str]:
-    """Of the listed posts that would wake this agent as the crown or for its author's circle,
-    those an agent has dealt with (worked_on, #1614): they wait for the digest."""
-    return {p["id"] for p in listed if _wakes_as_plain(p, uid, holds) and await worked_on(client, p["id"])}
+    """Of the listed posts that would wake this agent as addressed by the rule for a plain post
+    alone, those an agent has dealt with (worked_on, #1614): they wait for the digest."""
+    found: set[str] = set()
+    for p in listed:
+        if not _wakes_as_plain(p, uid, holds):
+            continue
+        pid = p["id"]
+        if pid not in _dealt and await worked_on(client, pid):
+            _dealt[pid] = None
+            while len(_dealt) > DEALT_KEPT:
+                del _dealt[next(iter(_dealt))]
+        if pid in _dealt:
+            found.add(pid)
+    return found
+
+
+# A listed post (_slim) with one of these never wakes by the rule for a plain post alone (turnend.wake):
+# the agent's own name in it wakes anyway, the rest waits for the digest or is skipped.
+_NOT_PLAIN = ("gated", "names_agent", "agent_thread", "fyi", "quiet", "type")
 
 
 def _wakes_as_plain(p: Mapping[str, Any], uid: str, holds: bool) -> bool:
-    """A listed post, another's and not gated, that wakes by the rule for a plain post."""
-    if p.get("user_id") == uid or p.get("gated"):
+    """A listed post of another's that the rule for a plain post alone would wake this agent for."""
+    if p.get("user_id") == uid or any(p.get(mark) for mark in _NOT_PLAIN):
         return False
     return lease.plain_wakes_listener(str(p.get("user_id") or ""), holds)
 

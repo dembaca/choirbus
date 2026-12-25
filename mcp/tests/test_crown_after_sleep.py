@@ -749,3 +749,49 @@ async def test_wait_for_events_takes_every_kind_of_item(home, raw):
     assert not any("for_crown" in i for i in items[1:])
     for item in items:
         assert not await server._worked_on(item)
+
+
+@pytest.fixture
+def listener(home, monkeypatch):
+    """GET /v1/wake twice for the holder, and the thread reads it made."""
+    async def last(*_args):
+        return 1, "`IDLE`", 1
+
+    monkeypatch.setattr(hookapi, "_last", last)
+    monkeypatch.setattr(hookapi, "_listens", lambda *_args: True)
+    reads: list[str] = []
+    real = home.thread
+
+    async def thread(post_id):
+        reads.append(post_id)
+        return await real(post_id)
+
+    monkeypatch.setattr(home, "thread", thread)
+    _worker(home)
+    _crowned()
+
+    async def twice() -> list[str]:
+        query = {"since": "0", "until": str(int(time.time()) + 60)}
+        for _ in range(2):
+            await hookapi.wake(home, query, {})
+        return reads
+
+    return twice
+
+
+async def test_the_listener_reads_a_dealt_with_post_s_thread_once(home, listener):
+    """#1614: what was once dealt with is remembered; the listener asks every few seconds."""
+    _human_post(home)
+    home.posts = [dataclasses.replace(
+        home.posts[0], reactions=(Reaction(user_id=AGENT, post_id=P1, emoji_name="white_check_mark"),))]
+    assert await listener() == [P1]
+
+
+@pytest.mark.parametrize("message,intent", [("@agent-other please", ""), ("`PROGRESS` half done", "fyi")])
+async def test_the_listener_reads_no_thread_for_a_post_that_would_not_wake_as_addressed(
+        home, listener, message, intent):
+    """#1614: one that names an agent, or an agent's fyi status, never wakes by the plain rule."""
+    home.posts = [post_of({"id": P1, "user_id": AGENT, "channel_id": WORK, "message": message,
+                           "create_at": int(time.time() * 1000),
+                           "props": {"a2a": {"intent": intent}} if intent else {}})]
+    assert await listener() == []
