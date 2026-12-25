@@ -855,7 +855,8 @@ extension is type-checked against.
    backoff, the drain rounds, the sign-off); a `BYE` ends the wait, unload
    aborts it, a `replaced` answer backs off. The inbox connects with the first
    long poll, not at the server's start, which would open a socket for sessions
-   that never poll. OpenCode reports no context numbers until its token fields
+   that never poll (since 0.133.0 also with the first check without `wait`, the
+   Claude Code listener's, #1639: RT-6.17 step 7). OpenCode reports no context numbers until its token fields
    are confirmed. Mechanics: RT-6.20 steps 4, 5 and 7.
 3. **A pi adapter (phase 3).** One extension in this repository (`pi/`), beside the
    OpenCode plugin: it registers the MCP server (`choirbus`) in `session_start`

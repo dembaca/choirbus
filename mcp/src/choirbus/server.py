@@ -1149,13 +1149,14 @@ async def _wake_waiting() -> tuple[list[str], list[dict[str, Any]]] | None:
 hookapi.judge_waiting = _wake_waiting
 
 
-async def _wake_connect() -> None:
-    """A wake check (RT-6.2 step 4; the long poll, ADR-009 phase 2) opens the inbox's
-    WebSocket when it is not open: the first poll of a listener or a plugin session, not
-    the server's start, so no session that never polls (Codex, Cursor) opens one it has no
-    use for, and none before the bot exists. Claude Code's channels open it at
-    channel_ok (RT-6.12)."""
-    await _get_inbox().ensure_connected()
+async def _wake_connect(wait: float | None = None) -> None:
+    """A wake check opens the inbox when it is not open, waiting for it at most `wait` s: the
+    listener's poll (RT-6.2 step 4, #1639) and a plugin's long poll (ADR-009 phase 2, RT-6.17
+    step 7). At the first poll, not the server's start, so no session that never polls (Codex,
+    Cursor) opens one it has no use for. Claude Code's channels open it at channel_ok
+    (RT-6.12). Quietly: a failed connect is not raised here, it stays for the agent's next
+    wait_for_events (WebSocketInbox.ensure_connected)."""
+    await _get_inbox().ensure_connected(wait, quiet=True)
 
 
 hookapi.connect = _wake_connect

@@ -358,32 +358,48 @@ class WebSocketInbox:
             self._channel_cache[channel_id] = await self.client.get_channel(channel_id)
         return self._channel_cache[channel_id]
 
-    async def ensure_connected(self, wait: float | None = None) -> bool:
+    async def ensure_connected(self, wait: float | None = None, *, quiet: bool = False) -> bool:
         """The event source, opened if it is not (one connect at a time), in a task of its own so
         that a call the harness cuts does not cut the backfill: it goes on and the next call joins
         it (RT-6.2 step 1). Waits at most `wait` seconds (None: until it is through); True when it
         is, False while it still catches up. A failed connect raises to whoever waits for it, and
-        to the next caller when nobody did (once)."""
-        if (failed := self._connect_error) is not None:
+        to the next caller when nobody did (once). quiet: for a caller that hands the agent
+        nothing (a wake check, RT-6.2 step 4): it starts or joins the connect alike, but a failure
+        is not raised to it and stays kept for the next caller that is not quiet (False)."""
+        if not quiet and (failed := self._connect_error) is not None:
             self._connect_error = None
             raise failed
-        task = self._connect_task
-        if task is None or task.done():
-            if self._live():
-                return True
-            task = self._connect_task = asyncio.ensure_future(self._connect_once())
-            task.add_done_callback(self._connect_done)
+        task = self._connect_started()
+        if task is None:
+            return True
         done, _ = await asyncio.wait({task}, timeout=wait)
         if not done:
             return False
+        if quiet:
+            return not task.cancelled() and task.exception() is None
         self._connect_error = None  # this caller gets it: result() raises it
         task.result()
         return True
 
+    def _connect_started(self) -> asyncio.Future[None] | None:
+        """The connect under way, started when none runs; None when the source is open already."""
+        task = self._connect_task
+        if task is not None and not task.done():
+            return task
+        if self._live():
+            return None
+        task = self._connect_task = asyncio.ensure_future(self._connect_once())
+        task.add_done_callback(self._connect_done)
+        return task
+
     def _connect_done(self, task: asyncio.Task[None]) -> None:
-        """The background connect ended: a failure is logged and kept for the next caller."""
+        """The background connect ended: a failure is logged and kept for the next caller, and a
+        connect that got through drops the failure of an earlier one nobody was told of."""
         self._catch_left = 0
-        if task.cancelled() or (exc := task.exception()) is None:
+        if task.cancelled():
+            return
+        if (exc := task.exception()) is None:
+            self._connect_error = None
             return
         log.warning("the connect and its backfill failed: %s", exc)
         self._connect_error = exc
@@ -444,7 +460,7 @@ class WebSocketInbox:
     async def _backfill(self) -> None:
         """Queue anything that arrived before the socket existed.
 
-        The WebSocket is connected lazily on the first wait_for_events and only
+        The WebSocket is connected lazily (the first wait_for_events or wake check) and only
         streams from that moment, so a message sent earlier in the session was
         never seen by the reader — permanently invisible to the queue, while
         the pending count still reported it. That mismatch is what made the Stop

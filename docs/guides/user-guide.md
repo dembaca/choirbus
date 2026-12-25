@@ -74,7 +74,8 @@ The last two protect you only where the agent cannot change them
 ## Day to day
 
 - Answer asks on the console's **Asks** page, or in the chat where that counts ([asks](trust-model.md#asks)).
-- If the agent rests, its question about a stranger's request may come only when it works next
+- If the agent no longer listens (its listen window is over), its question about a stranger's request
+  may come only when it works next
   ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), step 7).
 - Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)).
 - An agent that was off may not get what you wrote to it in the chat in that time
