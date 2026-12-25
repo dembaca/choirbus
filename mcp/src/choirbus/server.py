@@ -5515,6 +5515,14 @@ async def _push_delivered(item: dict[str, Any]) -> None:
         log.warning("push bookkeeping of %s failed: %s", item.get("kind"), exc)
 
 
+def _push_stale(item: dict[str, Any]) -> bool:
+    """RT-6.63, #1613: a held_back item whose post this process released since it was taken: no digest line."""
+    return isinstance(item, _PushItem) and _get_inbox().superseded(item.event)
+
+
+_pusher.stale = _push_stale
+
+
 def _push_give_back(items: list[dict[str, Any]]) -> None:
     """Items the pusher did not deal with before its connection ended or a push
     failed: back into the inbox, unhandled, for the next connection or

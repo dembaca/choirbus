@@ -31,7 +31,7 @@
   "mcp/src/choirbus/attest.py::_verify_jws": [25],
   "mcp/src/choirbus/channel.py::notification": [16],
   "mcp/src/choirbus/channel.py::recheck": [16],
-  "mcp/src/choirbus/channel.py::run": [23],
+  "mcp/src/choirbus/channel.py::run": [22],
   "mcp/src/choirbus/channel.py::wake_reason": [30],
   "mcp/src/choirbus/debug.py::_asks": [18],
   "mcp/src/choirbus/debug.py::_wake": [19],
