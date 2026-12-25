@@ -948,7 +948,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1530 (0.133.0): the OpenCode plugin's two refusals of a second session drop the "under corral" clause.
 # #1588 (0.133.0): the bus_info docstring names `renewal_held_by` (RT-6.38 step 1).
 # #1596 (0.133.0): SKILL.md: an `answer` on an ask card beside `unsigned`, `not_approver` or `not_verified` is no go.
-_MODEL_TEXT_SHA256 = "666a196b53844772c9199235b4e237301b3e3d240206a40c1b2f05bc22b80745"
+_MODEL_TEXT_SHA256 = "08ad6e951ca0b16a711d07b3028bb8efcb3e258da3d613b5ede9339018308630"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
