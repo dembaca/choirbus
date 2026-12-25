@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { mockApi } from "../api/mock"
 import type { Ask } from "../api/types"
 import { ANSWER_START, answeredText, answersOf, answerStep, AnswerView, askFoldKey, askGroup, askGroupFolded, askKey, Asks, inState,
-  canAnswer, choiceOf, unsignedMark, UNSIGNED_NOTE, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, whyNotHere } from "./Asks"
+  canAnswer, choiceOf, unsignedMark, UNSIGNED_NOTE, groupAsks, holdKeyRepeat, NewBadge, REFUSED, sendAnswer, toggled, Unfolded, WaivedNote, whyNotHere } from "./Asks"
 import { DEFAULT_PREFS } from "../prefs"
 import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
@@ -720,5 +720,22 @@ describe("The details under an approval's signing hint (dembaca, 2026-12-21)", (
     expect(html).not.toMatch(/<details[^>]*\sopen/)     // closed by default
     for (const v of ["Action", "merge", "o/r#1", "PR 1"]) expect(html).toContain(v)
     expect(renderToStaticMarkup(<AskSigns ask={base} pick={null} />)).not.toContain("<details")
+  })
+})
+
+describe("the note of an ask Mattermost is enough for (#1493)", () => {
+  const note = (until: number | null) => renderToStaticMarkup(<WaivedNote waived={{ until }} />)
+
+  it("is a grey chip without an end that is soon", () => {
+    expect(note(null)).toContain('<span class="chip">approval in Mattermost is enough</span>')
+    expect(renderToStaticMarkup(<WaivedNote waived={null} />)).toBe("")
+  })
+
+  it("names the end and leads to the Manage page", () => {
+    const html = note(Date.UTC(2026, 8, 3, 12) / 1000)
+    expect(html).toContain('<a class="term-soon" href="?view=homes">')
+    expect(html).toContain("approval in Mattermost is enough until 3 Sept</a>")
+    // app.css keeps .term-soon on one line: at an ask it wraps, or a phone's row is too narrow for it
+    expect(css).toMatch(/\.asks__waived \.term-soon \{[^}]*max-width: 100%;[^}]*white-space: normal/)
   })
 })

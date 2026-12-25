@@ -7,7 +7,8 @@ import { OtherHomes } from "./TrustFollow"
 import { useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
-import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon } from "./icons"
+import { BotIcon, ClockIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon } from "./icons"
+import { endsSoon, shortDay } from "./term"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -138,6 +139,13 @@ function MandateMark({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
       <HourglassIcon />
     </span>
   )
+}
+
+/** The end date beside "Tasks from": in the mandate's last 7 days the amber marker of a setting's end (#1493). */
+function MandateUntil({ m, now = Date.now() }: { m: NonNullable<HomeAgents["mandate"]>; now?: number }) {
+  const end = mandateEnd(m)
+  if (end === null || !endsSoon(end / 1000, now / 1000)) return <span className="home-row__note">until {m.until}</span>
+  return <span className="term-soon"><ClockIcon />until {shortDay(Date.parse(`${m.until}T00:00:00Z`) / 1000, "UTC")}</span>
 }
 
 /** How the page names the ask modes; the values and the chat command stay. */
@@ -542,7 +550,7 @@ function TasksCell(p: CellProps) {
       <span className="home-row__label">Tasks from</span>
       <span className="home-row__value">
         {m ? <span><Crown /> of {m.home}</span> : "Coordinator"}
-        {dated && <span className="home-row__note">until {m.until}</span>}
+        {dated && <MandateUntil m={m} now={p.now} />}
         <MandateMark m={m} now={p.now} />
       </span>
       <MandateActs {...p} />

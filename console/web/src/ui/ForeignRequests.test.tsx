@@ -221,7 +221,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(earliestEnd(approvals, saved(), NOW + 100)).toBe(NOW + 500)
     storage()
     saveForeign("ann", saved({ until: NOW + 3 * 86400 }))
-    expect(html()).toContain("ends in 3 days")
+    expect(html()).toContain("term-soon")
   })
 
   it("lists before a gesture every home with someone approved or lost, the changes marked, none with nobody (#1594)", () => {

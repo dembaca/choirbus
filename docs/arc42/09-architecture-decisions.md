@@ -5318,7 +5318,8 @@ the host tells them apart.
    made-up host acts under each action.
 6. **The asking host decides twice, and the stricter level counts.** As it posts the ask it keeps the level and writes the line
    from it. When the answer comes it checks the record again: withdrawn, tightened or run out since, the ask needs a signature;
-   loosened since, it still does.
+   loosened since, it still does. In the last 7 days of the record the line names its end, "… is enough until 3 Sept", as the
+   console does (#1493).
 
    | | "All but routine" and "Host only" | "Off" |
    |-|-----------------------------------|-------|
