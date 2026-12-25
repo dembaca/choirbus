@@ -2,6 +2,7 @@ package presence
 
 import (
 	"testing"
+	"time"
 )
 
 // claimSubject is what ClaimSubject answers, to compare as one value.
@@ -58,6 +59,26 @@ func TestDecodeClaimTakeAndTo(t *testing.T) {
 	} {
 		if got, err := DecodeClaim([]byte(body)); err != nil || got != want {
 			t.Errorf("%s: %+v %v, want %+v", body, got, err, want)
+		}
+	}
+}
+
+// TestDecodeClaimSince reads a renewal's since as natsbus.decode_claim_since
+// does (RT-6.38 step 1, #1416): a number in (0, 1e12) seconds, else none.
+func TestDecodeClaimSince(t *testing.T) {
+	for body, want := range map[string]time.Time{
+		`{"v":1,"since":1766400000.25}`: time.Unix(1766400000, 250_000_000),
+		`{"v":1,"since":17000}`:         time.Unix(17000, 0),
+		`{"v":1,"since":0}`:             {},
+		`{"v":1,"since":-5}`:            {},
+		`{"v":1,"since":1e12}`:          {},
+		`{"v":1,"since":true}`:          {},
+		`{"v":1,"since":"17000"}`:       {},
+		`{"v":1}`:                       {},
+	} {
+		got, err := DecodeClaim([]byte(body))
+		if err != nil || !got.Since.Equal(want) || got.Take || got.To != "" {
+			t.Errorf("%s: %+v %v, want since %v", body, got, err, want)
 		}
 	}
 }

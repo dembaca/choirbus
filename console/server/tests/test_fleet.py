@@ -6,12 +6,14 @@ would make, so no server is needed (the live ones are test_nats_live).
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from choirbus.natsbus import (
-    MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, PresenceCard, encode_presence,
+    MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, PresenceCard, crown_candidates, encode_claim,
+    encode_presence,
 )
 from console_server.fleet import LAST_POST_SKEW_SEC, Fleet, last_post_at, short_name
 
@@ -967,3 +969,21 @@ def test_a_members_graph_names_nothing_her_list_does_not() -> None:
 
 def _field(cards: list[dict[str, Any]], key: str) -> set[str]:
     return {c[key] for c in cards}
+
+
+_RENEWAL_VECTORS = Path(__file__).resolve().parents[3] / "tests" / "vectors" / "crown-renewal.json"
+
+
+@pytest.mark.parametrize("case", json.loads(_RENEWAL_VECTORS.read_text())["cases"], ids=lambda c: c["name"])
+def test_the_renewal_vectors_order_as_on_the_hosts(case: dict[str, Any]) -> None:
+    """#1416 (RT-6.38 step 1): the console orders claims and renewals as the hosts and the
+    bridge do, from the shared cases (tests/vectors/crown-renewal.json)."""
+    f = Fleet()
+    for seq, ev in enumerate(case["events"], 1):
+        feed(f, (f"presence.crown.home.{ev['name']}", encode_claim(since=float(ev.get("since", 0.0))),
+                 ack("PRESENCE", "console", seq, seq, float(ev["at"]))))
+    now, n = float(case["now"]), len(case["events"])
+    for i, name in enumerate(sorted({ev["name"] for ev in case["events"]})):
+        feed(f, (*presence(name), ack("PRESENCE", "console", n + 1 + i, n + 1 + i, now)))
+    assert crown_candidates(f._claims.get("home", {}), f._presence, now,
+                            at=f.claim_times("home")) == case["order"]
