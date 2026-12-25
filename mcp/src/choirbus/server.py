@@ -5366,16 +5366,23 @@ async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
         log.info("no routes for the crown mark: %s", exc)
         return
     for e, item, wake in zip(events, items, wakes, strict=False):
-        if not wake or item.get("gated"):
-            continue
-        mine = await _in_my_thread(item, uid)
-        if mine is None:
-            continue
-        root = slim.root_of(item)
-        _mark_crown(item, channel.wake_reason(
-            {**item, channel.CHANNEL_ID: e.post.channel_id}, coordinator=True, in_my_thread=mine,
-            my_root=bool(root) and root in _my_roots, routes=routes,
-            agent_thread=await _agent_thread(item, uid, wake)), wake)
+        if wake and not item.get("gated"):
+            await _mark_returned(e, item, uid, wake, routes)
+
+
+async def _mark_returned(e: Any, item: dict[str, Any], uid: str, wake: str, routes: Any) -> None:
+    """_crown_events for one post that would wake as the crown or for a circle; no mark where its
+    thread is unsure, or an agent has dealt with it (#1614: the listener's sessions read here)."""
+    mine = await _in_my_thread(item, uid)
+    if mine is None:
+        return
+    root = slim.root_of(item)
+    _mark_crown(item, channel.wake_reason(
+        {**item, channel.CHANNEL_ID: e.post.channel_id}, coordinator=True, in_my_thread=mine,
+        my_root=bool(root) and root in _my_roots, routes=routes,
+        agent_thread=await _agent_thread(item, uid, wake)), wake)
+    if _woken_plain(item) and await _worked_on(item):
+        _mark_crown(item, "")
 
 
 async def _wakes_now(item: dict[str, Any]) -> bool:
@@ -5388,7 +5395,23 @@ async def _crown_returned() -> None:
     posts held for the digest that now wake it are pushed at once; what
     `channel.wakes` leaves (gated, fyi, another channel's) stays held. One
     pushed now may wait for an answer like any pushed post (RT-6.2 step 2)."""
-    await _pusher.recheck(_wakes_now, pushed=_pushed_later)
+    await _pusher.recheck(_wakes_unworked, pushed=_pushed_later)
+
+
+async def _wakes_unworked(item: dict[str, Any]) -> bool:
+    """A held post as the crown or a circle moves: one that wakes the agent only as for_crown or
+    for_circle stays for the digest once an agent has dealt with it (tasks.worked_on, #1614)."""
+    if not await _wakes_now(item):
+        return False
+    if not _woken_plain(item) or not await _worked_on(item):
+        return True
+    _mark_crown(item, "")
+    return False
+
+
+async def _worked_on(item: dict[str, Any]) -> bool:
+    """hookapi.worked_on for a delivered item."""
+    return await hookapi.worked_on(_get_client(), item["post"]["id"], slim.root_of(item))
 
 
 async def _pushed_later(item: dict[str, Any]) -> None:
