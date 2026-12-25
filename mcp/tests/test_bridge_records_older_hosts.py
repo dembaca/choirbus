@@ -213,6 +213,8 @@ PROVEN = {
         # its second round (`more` asked once, live events on an ask by the latest state, 5 s skew): again;
         # its third round (the 5 s only past the handled position): again; CodeScene's six findings (no behaviour): again
         # #1533 (0.133.0): ownerpin judges the opened pin file and folder (`_can_write`), which this walk
+        # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
         "6dcbf8f06b3b8f73e1ddd46f798798a8af99b76d76c5d14972c9854369846b64",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
