@@ -282,7 +282,8 @@ async def test_wake_only_in_the_listen_window_and_its_gates(api, unread_rows, mo
     monkeypatch.setenv("CB_LISTEN_SEC", "99999")
     got = (await h.get("/v1/turn-end?push=1&drains=3")).json()
     assert got["listen_until"] - got["listen_since"] == turnend.MAX_LISTEN_SEC
-    # BYE ends the session's part: no window, no wake; never posted: neither.
+    # This process's BYE ends the session's part: no window, no wake; never posted: neither.
+    monkeypatch.setattr(ownpost, "_here", "b")
     client.posts = [post("b", "BYE · done", user=UID)]
     assert (await h.get("/v1/turn-end?push=1&drains=3")).json() == {"action": "idle"}
     assert (await h.get(f"/v1/wake?{q}")).json()["wake"] is False
