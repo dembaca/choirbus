@@ -5614,9 +5614,15 @@ class NatsPort:
     def renewal_held_by(self, home: str) -> list[tuple[str, str]]:
         """_held_back_by as the bus says it now, for bus_info; [] while that cannot be read."""
         bus = self._bus
-        if bus is None or self._fatal is not None or not bus.connected or not bus.synced or home not in self._homes:
-            return []
-        return self._held_back_by(bus, home)
+        return self._held_back_by(bus, home) if self._members_read(bus, home) else []
+
+    def _members_read(self, bus: BusLike | None, home: str) -> bool:
+        """Whether the bus's claims, memberships and cards of `home` can be read now."""
+        if bus is None or self._fatal is not None:
+            return False
+        if not bus.connected or not bus.synced:
+            return False
+        return home in self._homes
 
     @staticmethod
     def _held_back_by(bus: Any, home: str) -> list[tuple[str, str]]:
