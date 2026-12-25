@@ -5,7 +5,8 @@ import { SignPair } from "./ApprovalsHome"
 import { approvalHomes } from "./approvalsSign"
 import { LEVEL_NAMES } from "./approvalsState"
 import { TrustPanel } from "./Trust"
-import type { Approvals, Note } from "./useApprovals"
+import { NoteLine } from "./TrustParts"
+import type { Approvals } from "./useApprovals"
 import { FOREIGN_LABEL, ForeignDefault, GestureDialog } from "./ForeignRequests"
 import type { Foreign } from "./useForeign"
 import { earliestEnd } from "./foreignState"
@@ -137,11 +138,6 @@ function Missing({ what, homes, busy, again }: { what: string; homes: string[]; 
   )
 }
 
-export function NoteLine({ note }: { note: Note | null }) {
-  if (note === null) return null
-  return <p className="homes-note homes-card__note" role="status">{note.text}{note.login && <> <a href={note.login}>Sign in again</a></>}</p>
-}
-
 /** "Default Settings" on the Manage page (ADR-025's amendment of 2026-12-23, point 11; #1379, RT-6.52 step 1b):
  * the default setting for all homes, signed with a passkey, and the person's passkeys. For a person who owns a
  * home or belongs to one. `inRow`: a home's open forms hold the change's "Sign"; `notesInRow`: what the signing
@@ -167,7 +163,7 @@ export function SignedApprovals({ a, f, s, all, api, me, cards, data, inRow = fa
       {a.asking && <OffDialog onCancel={a.cancelOff} onConfirm={a.confirmOff} />}
       {s.asksOff && <OffDialog onCancel={s.cancel} onConfirm={s.confirmOff} />}
       <GestureDialog f={f} s={s} data={data} />
-      {all && <SignAllDialog run={all.run} act={all.act} />}
+      {all && <SignAllDialog run={all.run} act={all.act} busy={all.busy} note={all.note} />}
     </section>
   )
 }

@@ -22,10 +22,11 @@ const item = (id: string, answers: Answer[]): SignItem & { sign: ReturnType<type
   }),
 })
 
-/** Runs the dialog from a click; the last state, and every one that was shown. */
-async function click(from: SignRun, ms = 5000, open: () => boolean = () => true) {
+/** Runs the dialog from a click (`byClick` false: after the pop-up it opened); the last state, and every one that
+ * was shown. */
+async function click(from: SignRun, ms = 5000, byClick = true) {
   const seen: SignRun[] = []
-  await signRows(from, (run) => { seen.push(run); return open() }, clockOf(ms))
+  await signRows(from, (run) => { seen.push(run); return true }, { byClick, clock: clockOf(ms) })
   return { run: seen[seen.length - 1], seen }
 }
 const states = (run: SignRun): string[] => run.rows.map((r) => r.state)
@@ -88,11 +89,22 @@ describe("RT-6.64 step 8: signing the settings one after another", () => {
     expect(rows.map((r) => r.sign.mock.calls.length)).toEqual([1, 1, 1])
   })
 
-  it("offers Log in again once the login is too old, and what was signed stays signed", async () => {
-    const rows = [item("a", []), item("b", [new StaleLogin("/login?fresh=1")]), item("c", [])]
+  it("waits for a click too where the browser refuses the first gesture after the fresh login's pop-up", async () => {
+    const rows = [item("a", []), item("b", [new StaleLogin(), cancelled()]), item("c", [])]
+    const old = (await click(startOf(rows))).run
+    const refused = (await click(old, 5, false)).run
+    expect([states(refused), footOf(refused)]).toEqual([["ok", "open", "open"], { kind: "paused", count: "2 of 3" }])
+    expect(footOf((await click(refused, 5)).run)).toEqual({ kind: "done" })
+    // one the person was asked for and cancelled is theirs
+    const asked = [item("a", [cancelled()])]
+    expect(states((await click(startOf(asked), 5000, false)).run)).toEqual(["cancelled"])
+  })
+
+  it("stops at the row the login is too old for, and what was signed stays signed", async () => {
+    const rows = [item("a", []), item("b", [new StaleLogin()]), item("c", [])]
     const { run } = await click(startOf(rows))
     expect(states(run)).toEqual(["ok", "open", "open"])
-    expect([run.login, footOf(run)]).toEqual(["/login?fresh=1", { kind: "login", count: "2 of 3" }])
+    expect([run.stale, footOf(run)]).toEqual([true, { kind: "login", count: "2 of 3" }])
     expect(rows[2].sign).not.toHaveBeenCalled()
   })
 
@@ -100,7 +112,7 @@ describe("RT-6.64 step 8: signing the settings one after another", () => {
     const rows = [item("a", []), item("b", [])]
     let open = true
     rows[0].sign.mockImplementation(async () => { open = false; return UNTIL })
-    await click(startOf(rows), 5000, () => open)
+    await signRows(startOf(rows), () => open)
     expect(rows[1].sign).not.toHaveBeenCalled()
   })
 
@@ -110,7 +122,7 @@ describe("RT-6.64 step 8: signing the settings one after another", () => {
     expect(failed(new DOMException("x", "AbortError"), asked).state).toBe("cancelled")
     expect(failed(new PasskeyError("cancelled", "no gesture was made"), asked).state).toBe("cancelled")
     expect(failed(new PasskeyError("unsupported", "this browser has no passkeys"), asked)).toEqual({ state: "refused", why: "this browser has no passkeys" })
-    expect(failed(new TrustRefused("login_stale", 403, "/login?fresh=1"), asked)).toEqual({ state: "open", login: "/login?fresh=1" })
+    expect(failed(new TrustRefused("login_stale", 403, "/login?fresh=1"), asked)).toEqual({ state: "open", stale: true })
   })
 
   it("counts one setting as one", () => {

@@ -2,9 +2,8 @@ import { useState } from "react"
 import type { ConsoleApi, HomesAnswer, MyAgent, Operator } from "../api/types"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals, SignPair, type Pair } from "./ApprovalsHome"
 import { ForeignCell, ForeignSelect, quietGesture } from "./ForeignRequests"
-import { NoteLine } from "./SignedApprovals"
 import { useFollows } from "./TrustFollow"
-import { loadKey } from "./TrustParts"
+import { loadKey, NoteLine } from "./TrustParts"
 import { useApprovals, type Note } from "./useApprovals"
 import { useForeign } from "./useForeign"
 import { useSettingsSigning, type SettingsSigning } from "./useSettingsSigning"
@@ -60,7 +59,7 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
   const anchor = me.anchor ?? ""
   const keys = keyState(approvals.view, loadKey(anchor)?.cred ?? null)
   const [follows] = useFollows(anchor)
-  const signAll = useSignAll({ api, me, data, view: approvals.view, keys, follows, foreign })
+  const signAll = useSignAll({ api, me, data, view: approvals.view, keys, follows, foreign, onMe })
   const settings = useSettingsSigning(approvals, foreign, (wanted) => data !== null && quietGesture(foreign, wanted, data))
   const { pair, boxed, inRow, notesInRow } = usePair(settings, [approvals.note, foreign.note], open, approvals.editing)
 
