@@ -311,6 +311,7 @@ async def test_the_initialize_handshake_names_the_harness(monkeypatch):
     """RT-6.9: the middleware reads clientInfo.name; the summary says `rt`."""
     from types import SimpleNamespace
     monkeypatch.setattr(stats, "_client_name", "")
+    monkeypatch.setattr(server, "_client_named", False)  # restored after, or test_stall's later _adopt sees a named client
     monkeypatch.delenv("CLAUDECODE", raising=False)
     seen = []
 

@@ -140,6 +140,8 @@ from . import (
     a2a,
     askhint,
     askstate,
+    asks,
+    backlog,
     files,
     foreign_answers,
     hostsettings,
@@ -455,6 +457,7 @@ class BusLike(Protocol):
     def attestations_of(self, agent: str) -> list[Attestation]: ...
     def attestation_covering(self, agent: str, at: float) -> Attestation | None: ...
     def attestation_known(self, agent: str) -> bool: ...
+    backlog: backlog.Backlog | None  # RT-6.65
     def records_on(self) -> bool: ...
 
     def presence_of(self, agent: str) -> str: ...
@@ -533,6 +536,32 @@ class BusLike(Protocol):
     def server_now(self) -> float: ...
 
     def ask_states(self) -> dict[str, list[askstate.AskState]]: ...
+
+
+def _open_ask_seqs(uid: str, now: float) -> dict[str, list[int]]:
+    """Channel -> the stream sequences of the session's open asks to a person under 24 h (RT-6.65 step 1)."""
+    out: dict[str, list[int]] = {}
+    for pid, at, _human, _root in asks.waiting(uid):
+        got = parse_post_id(pid)
+        if got and now - at < backlog.WINDOW_SEC:
+            out.setdefault(got[0], []).append(got[1])
+    return out
+
+
+def _backlog_of(key: str, priors: dict[str, backlog.Marks]) -> backlog.Backlog | None:
+    """The people's backlog of the session's state key (RT-6.65); None without a key or when it cannot be read.
+    `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own."""
+    if not key:
+        return None
+    try:
+        now = time.time()
+        kept = backlog.Kept(backlog.marks_path(session_file.state_key(key)), priors.get(key))
+        b = backlog.Backlog(kept, _open_ask_seqs(key, now), now)
+    except Exception as exc:  # noqa: BLE001 — no backlog: the answers lapse as before
+        log.info("nats: the people's backlog was not read: %s", type(exc).__name__)
+        return None
+    priors.setdefault(key, b.prior)
+    return b
 
 
 def post_id(channel: str, seq: int) -> str:
@@ -960,6 +989,7 @@ class NatsPort:
         # for the gate's release and handed to nobody: channel -> that sequence.
         self._rewound: dict[str, int] = {}
         self._rewind_done = False  # once per process: a reconnect reads nothing again
+        self._backlog_prior: dict[str, backlog.Marks] = {}  # RT-6.65: the marks the first start found, per key
         # Events that came over NATS from a person without a fresh approver record, judged as
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -1170,6 +1200,7 @@ class NatsPort:
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
                 self._bus = bus
+                bus.backlog = _backlog_of(key, self._backlog_prior)  # RT-6.65: the people's backlog of its open asks
                 bus.on_person_gap = self._person_gap
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
@@ -3894,6 +3925,19 @@ class NatsPort:
         me = identity.key_now(self)  # the bot, without one the NATS name (piece 14c-2a)
         own = bool(me) and post.user_id == me
         return own and abs(post.create_at / 1000 - ask.asked) <= ASK_AT_SLACK_SEC
+
+    async def backlog_answered(self, ask: str, counts: Callable[[str, str], bool]) -> bool:
+        """Whether the people's backlog, read back whole, held an answer to the ask `ask` that `counts`
+        (the person's anchor, the emoji) takes (RT-6.65, RT-6.63 step 7): waits for its verdict, at most
+        backlog.SETTLE_SEC after a login and a little; once per ask. False when it was not whole, or this
+        session reads none."""
+        bus, got = self._bus, parse_post_id(ask)
+        b = bus.backlog if bus is not None else None
+        if b is None or got is None:
+            return False
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(b.settled.wait(), backlog.SETTLE_SEC + 5)
+        return b.take_answered(got[0], got[1], counts)
 
     def _own_open_ask(self, ch: str, seq: int) -> natsbus.OpenAsk | None:
         """This session's open ask `n1:<ch>:<seq>` (ask_source), None for none: when the memory

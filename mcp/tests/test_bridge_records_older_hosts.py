@@ -207,6 +207,12 @@ PROVEN = {
         # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again
         # #1494 part 2 (0.133.0): the trust handler hands an unsigned setting to unsigned.py, and follow.py and
         # foreignrecord.py ask what it stands on, which this walk reaches; no reader of a bridge record changed: again
+        # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again;
+        # #1524 (0.133.0): natsbus's hello asks for `cuts` and reads the record's `cut`, the people backlog is
+        # held until it is whole; an older reader ignores both, no reader of a bridge record changed: again;
+        # the review of #1553 (the backlog in stream order, live after the login, the mark reset): the same, again;
+        # its second round (`more` asked once, live events on an ask by the latest state, 5 s skew): again;
+        # its third round (the 5 s only past the handled position): again; CodeScene's six findings (no behaviour): again
         "0945cccb8c96397f3efe6326c33e8d93406cc74e5ec258282300c8f6f7e31a09",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
