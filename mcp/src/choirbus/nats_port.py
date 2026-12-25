@@ -4006,11 +4006,12 @@ class NatsPort:
         if emoji is None:
             return "the choice is none of the ask's answers"
         # a proof is checked off the loop (a lock on the nonces may wait); an answer without one never yields here
-        why, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full)
+        bound = approvals.Binding(self.own_name(), ask.mm, ev.anchor, ev.stream_seq, int(ev.time * 1000))
+        why, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
                       if got.proof else ("", None))
         if why:
             return why
-        if why := await self._take_answer(ask, ev.anchor, emoji, nonce):
+        if why := await self._take_answer(ask, ev.anchor, emoji, nonce, bound):
             return why
         signed = nonce is not None
         uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)
@@ -4077,31 +4078,38 @@ class NatsPort:
         return "" if hmac.compare_digest(got, v1) else "the card does not match the ask's"
 
     async def _take_answer(self, ask: natsbus.OpenAsk, anchor: str, emoji: str,
-                           nonce: tuple[str, int] | None) -> str:
+                           nonce: tuple[str, int] | None, bound: approvals.Binding | None = None) -> str:
         """Whether a console answer is told: "" when it is, else why not (#1168). A repeat
         (_new_answer, a signed answer never one of an unsigned) is dropped before its nonce is
         spent; a signed one spends its nonce (off the loop: the lock may wait), and one whose nonce
         was used before is taken back from what _new_answer remembered, so the person's earlier
-        answer stands. While the claim runs, the same answer again is a repeat of this one."""
+        answer stands. While the claim runs, the same answer again is a repeat of this one.
+
+        #1653 (RT-6.56 step 5): the nonce is spent for `bound`, this very answer (this session, the
+        ask, the person, the answer's stream sequence and server time). When the process ends after
+        the claim and before the inbox hands the answer over, the next one gets it again (RT-6.65)
+        and the claim lets exactly it pass once more; the inbox drops one that was handed over (its
+        key is in the asks file's SEEN)."""
         before = self._held_answer(ask, anchor)
         if not self._new_answer(ask, anchor, emoji, CONSOLE, self._person_approves(anchor), nonce is not None):
             return REPEAT
         if nonce is None:
             return ""
-        if await asyncio.to_thread(self._nonces.claim, nonce[0], nonce[1], int(time.time())):
+        if await asyncio.to_thread(partial(self._nonces.claim, nonce[0], nonce[1], int(time.time()), binding=bound)):
             return ""
         self._forget_answer(ask, anchor, before)
         return "the signed approval was used before"
 
     def _verify_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str,
-                      card: str) -> tuple[str, tuple[str, int] | None]:
+                      card: str, bound: approvals.Binding | None = None) -> tuple[str, tuple[str, int] | None]:
         """RT-6.56: the signed approval a console answer carries, checked at this host against its
         pinned keys (approvals.verify): (why not, None) or ("", its nonce and end when it counts as
         signed, else None). The signer must be the answer's own subject and the approval's answer
         the answer's choice. The nonce is not spent here: _take_answer spends it once the answer is
         told, so one dropped as a repeat keeps its nonce (#1168). An answer without a proof is
         ("", None); on a host that pins no key a proof is ignored and the answer goes on as
-        unsigned, as before 0.125.0 (a host that pins nothing wants no signature)."""
+        unsigned, as before 0.125.0 (a host that pins nothing wants no signature). `bound` is the
+        answer itself (#1653, _verified)."""
         if not got.proof or not trust.load().pinned:
             return "", None
         if not ask.cls or ask.cls == "approach":
@@ -4110,12 +4118,28 @@ class NatsPort:
             facts = approvals.AskFacts(
                 id=ask.mm, agent=self.own_name(), home=self._s.home.lstrip("~").lower(), card=card,
                 cls=ask.cls, action=ask.action, object=ask.object, scope=ask.scope, answers=(got.choice,))
-            verified = approvals.verify(got.proof, facts, trust.load(), int(time.time()))
+            verified = self._verified(got.proof, facts, bound)
         except signedobj.SignedObjectError as exc:
             return f"the signed approval was refused ({exc.rule})", None
         if verified.signer.lower() != anchor.lower():
             return "the signed approval is another person's", None
         return "", (verified.nonce, verified.exp)
+
+    def _verified(self, proof: bytes, facts: approvals.AskFacts,
+                  bound: approvals.Binding | None) -> approvals.Verified:
+        """approvals.verify by this host's clock and today's pins. #1653 (RT-6.56 step 5): an approval
+        that ran out since is held against the answer's own server time when this very answer spent
+        its nonce before (NonceStore.bound): it was good when it came, and the process ended before
+        the hand-over. Pins, keys and signatures are checked as of now in both."""
+        state, now = trust.load(), int(time.time())
+        try:
+            return approvals.verify(proof, facts, state, now)
+        except signedobj.SignedObjectError as exc:
+            if exc.rule != "expired" or bound is None:
+                raise
+            if not self._nonces.bound(approvals.nonce_of(proof), bound, now):
+                raise
+            return approvals.verify(proof, facts, state, now, valid_at=bound.at // 1000)
 
     def _judge(self, key: tuple[str, ...], anchor: str, approved: bool | None = None, *,
                lift: bool = True) -> None:

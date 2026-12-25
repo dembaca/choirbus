@@ -3,6 +3,13 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+### Fixed
+
+- **A signed go is not lost when the agent's process ends right after it ([RT-6.56 step 5](docs/arc42/06-runtime-view.md#656-a-signed-approval-over-the-bus), #1653):** the host spends a signed approval's nonce before the answer reaches the agent. A process that ended in between left the next one, which gets the answer again (RT-6.65), to drop it as "used before": the person had signed and the agent never learned it. The nonce is now kept with the one answer that spent it (the session, the ask, the person, the answer's stream sequence and server time; the login store's new entry `approval_bindings`, kept as long as the nonce), and exactly that answer passes once more, checked anew against today's pinned keys; an approval that ran out meanwhile counts by the answer's own server time, while its nonce is kept (`exp` plus a minute). Any other use of the approval stays refused, as does everything when the new entry cannot be read. `approval_nonces` keeps its form, so older sessions of the host read it as before.
+- **A reaction handed to the agent is remembered for a NATS ask too ([RT-6.11 step 3](docs/arc42/06-runtime-view.md#611-asking-a-human), #1653):** the `SEEN` line of the asks file was matched by the key's part before its first colon, which names no NATS ask (`n1:<home>:<n>`), so none was kept and a new process could hand the same reaction or console answer on again. It is matched by the ask's whole id now.
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
