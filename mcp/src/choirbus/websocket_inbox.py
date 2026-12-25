@@ -806,14 +806,18 @@ class WebSocketInbox:
             return
         event.gated = f"from {who}, not trusted by me: approves nothing"
 
+    def _named_by_mark_alone(self, text: str) -> bool:
+        """With no such mark a mention stays one, its name read now or not (RT-6.63 step 4)."""
+        return a2a.defused(text) and not unread.names_as_written(
+            text, self._bot_user_id, self._bot_username, identity.own_names(self.client))
+
     async def as_written(self, event: ClassifiedEvent, channel_type: str | None) -> bool:
         """RT-6.2 step 4: a name behind a zero-width mark (a bridge's copy, mirror.go `defuse`) makes a mention for the
         foreign-request gate alone (RT-6.63). A post that gate let through is classified again by its text as it
         stands, so an old copy wakes nobody. False: then it is not for this agent (RT-6.22)."""
         post, me = event.post, self._bot_user_id
-        if event.kind != "mention" or not a2a.defused(post.message) or unread.names_as_written(
-                post.message, me, self._bot_username, identity.own_names(self.client)):
-            return True  # with no such mark a mention stays one, its name read now or not (RT-6.63 step 4)
+        if event.kind != "mention" or not self._named_by_mark_alone(post.message):
+            return True
         kind = classify_post(replace(post, message=""), bot_user_id=me, bot_username="", channel_type=channel_type,
                              watched_channel_ids=self.watched_channel_ids)
         self._addressed.discard(post.id)

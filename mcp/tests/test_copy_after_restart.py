@@ -48,13 +48,13 @@ def mm(n: int) -> str:
     return f"c{n:03d}".ljust(26, "c")
 
 
-def copy(n: int, user: str = STRANGERS_BOT, text: str = TASK, *, bot: bool = True, **kw: Any) -> dict[str, Any]:
+def copy(n: int, user: str = STRANGERS_BOT, text: str = TASK, **kw: Any) -> dict[str, Any]:
     """The bridge's copy of `n1:home:<n>` as its history answers it; `bot` false: the author's look-up failed."""
     at = int(time.time() * 1000) - 60_000 + n
     prefix = a2a.user_prefix()
     return {"id": mm(n), "user_id": user, "channel_id": WORK, "root_id": "", "type": "", "message": text,
             "props": {f"{prefix}nats_id": f"n1:home:{n}", f"{prefix}shown_as": "x", "a2a": {"v": 1, "kind": "task"}},
-            "create_at": at, "update_at": at, "edit_at": 0, "anchor": "", "bot": bot} | kw
+            "create_at": at, "update_at": at, "edit_at": 0, "anchor": "", "bot": True} | kw
 
 
 COPIES = {
@@ -114,12 +114,12 @@ class Host:
         out: dict[str, Any] = json.loads(await server.coordinator("tasks"))
         return out
 
-    async def remembers(self, sender: str, seq: int, text: str, root: int | None = None, mm_root: str = "") -> str:
-        """A NATS post in this process's memory."""
+    async def remembers(self, sender: str, seq: int, text: str, **under: Any) -> str:
+        """A NATS post in this process's memory; `under` the root it replies to (natsbus.Message: root, mm_root)."""
         self.heard += 1
         await self.p.bus._handler("home")(FakeMsg(f"bus.ch.home.{sender}",
                                                   _reply(self.p.bus, "home", seq, self.heard, time.time() - 30),
-                                                  encode(Message("post", text, root=root, mm_root=mm_root or None))))
+                                                  encode(Message("post", text, **under))))
         return f"n1:home:{seq}"
 
     async def person_says(self, n: int, text: str) -> None:
@@ -263,6 +263,12 @@ async def test_a_copy_of_an_own_agent_s_task_is_a_task(restarted: Any) -> None:
     assert row["task"] == mm(7) and row["by"] == PREFIX + SIBLING
 
 
+def _no_answer(items: list[dict[str, Any]]) -> None:
+    for item in items:
+        _request_only(item)
+        assert not {"answer", "choice"} & set(item)
+
+
 @every_copy
 @pytest.mark.parametrize("alias", [True, False], ids=["name read", "name unread"])
 @pytest.mark.parametrize("record", SETTINGS, ids=["no record", "nobody", "approved"])
@@ -279,9 +285,7 @@ async def test_a_copy_in_an_ask_s_thread_answers_nothing(
     await h.p.inbox._backfill()
     await _settled()
     found = [i for i in await h.items() if i["post"]["id"] == mm(7)]
-    for item in found:
-        _request_only(item)
-        assert "answer" not in item and "choice" not in item
+    _no_answer(found)
     if by.get("bot") is False and record is None:
         assert [i["post"]["root_id"] for i in found] == [nats]
     assert [w[0] for w in asks.waiting(h.p.me)] == [nats]
@@ -511,24 +515,24 @@ BROADCAST = "@\u200bchannel please look"
 AS_NEW, DIGEST, QUIET = (True, True, False), (True, False, False), (False, False, False)
 
 
-@pytest.mark.parametrize("who, text, kind, wakes", [
-    ("a stranger's agent", TASK, "watched_channel", DIGEST),
-    ("an own agent", TASK, "watched_channel", DIGEST),
-    ("the bridge's bot", TASK, "watched_channel", DIGEST),
-    ("no props", TASK, "watched_channel", DIGEST),
-    ("an own agent", BROADCAST, "watched_channel", AS_NEW),
-    ("a stranger's agent", BROADCAST, "watched_channel", QUIET),
-    ("the bridge's bot", BROADCAST, "watched_channel", QUIET),
-    ("no props", BROADCAST, "watched_channel", QUIET),
+@pytest.mark.parametrize("who, text, wakes", [
+    ("a stranger's agent", TASK, DIGEST),
+    ("an own agent", TASK, DIGEST),
+    ("the bridge's bot", TASK, DIGEST),
+    ("no props", TASK, DIGEST),
+    ("an own agent", BROADCAST, AS_NEW),
+    ("a stranger's agent", BROADCAST, QUIET),
+    ("the bridge's bot", BROADCAST, QUIET),
+    ("no props", BROADCAST, QUIET),
 ])
 async def test_an_old_copy_without_a_record(
-        restarted: Any, who: str, text: str, kind: str, wakes: tuple[bool, bool, bool]) -> None:
+        restarted: Any, who: str, text: str, wakes: tuple[bool, bool, bool]) -> None:
     """RT-6.2 step 4, RT-6.16: a name behind the bridge's zero-width mark is for the foreign-request gate alone. The
     copy goes on as a watched_channel for the digest, as in v0.131.0: never pushed, never answered. /v1/wake wakes
     for whatever waits in the inbox, there too."""
     h = await restarted(copy(7, text=text, **SENDERS[who]))
     item = await h.only()
-    assert item["kind"] == kind and item["post"]["message"] == text
+    assert item["kind"] == "watched_channel" and item["post"]["message"] == text
     assert bool(item.get("foreign")) is (who == "a stranger's agent")
     assert ((await h.wake())[0], await h.pushed(), bool(h.posted)) == wakes
     assert bool(item.get("gated")) is not wakes[0]
@@ -548,12 +552,13 @@ async def test_a_live_copy_gets_no_receipt_as_a_mention(restarted: Any, monkeypa
     assert kinds == ["watched_channel", "mention"] == [i["kind"] for i in await h.items()]
 
 
-@pytest.mark.parametrize("text, ctype, watched, kind", [
-    (f"@\u200b{ALIAS} hi @{ALIAS}", "O", True, "mention"), (f"@\u200b{ALIAS} hi", "O", True, "watched_channel"),
-    (f"@\u200b{ALIAS} hi", "D", True, "dm"), (f"@\u200b{ALIAS} hi", "O", False, "")])
+@pytest.mark.parametrize("text, where, kind", [
+    (f"@\u200b{ALIAS} hi @{ALIAS}", ("O", True), "mention"), (f"@\u200b{ALIAS} hi", ("O", True), "watched_channel"),
+    (f"@\u200b{ALIAS} hi", ("D", True), "dm"), (f"@\u200b{ALIAS} hi", ("O", False), "")])
 async def test_the_text_as_it_stands_decides_what_a_mention_becomes(
-        restarted: Any, text: str, ctype: str, watched: bool, kind: str) -> None:
-    """"": not for this agent (a channel it does not watch)."""
+        restarted: Any, text: str, where: tuple[str, bool], kind: str) -> None:
+    """`where`: the channel's type and whether it is watched; "" is not for this agent."""
+    ctype, watched = where
     inbox = (await restarted()).p.inbox
     inbox.watched_channel_ids = {WORK} if watched else set()
     event = ClassifiedEvent(kind="mention", post=_post_of(copy(7, text=text)))
