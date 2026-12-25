@@ -118,3 +118,48 @@ func TestConsoleEnrolmentRunsAgainAfterAPartialWrite(t *testing.T) {
 	stop = nil
 	e.send(t, "GET", "/v1/homes", e.console("later", false), "", 200)
 }
+
+// #1537: a route of a new person that comes while their first one has made the
+// index entry but not yet the record that lists the name finishes the write and
+// lets them in; a name half-written for another identity stays refused.
+func TestConsoleLetsInWhileTheOwnNameIsHalfWritten(t *testing.T) {
+	var e *homesEnv
+	calls := 0
+	e = setupHomes(t, Config{Enrol: func(c context.Context, id token.Identity) error {
+		calls++
+		a := directory.Anchors{Store: e.store}
+		if _, err := a.Anchor(c, id.Subject, id.Owner); err != nil {
+			return err
+		}
+		return a.Account(c, id.Subject, id.Owner)
+	}})
+	stop := true
+	t.Cleanup(directory.SetAccountStepForTest(func(step string) error {
+		if step == "key moved" && stop {
+			return errors.New("stopped between the two writes")
+		}
+		return nil
+	}))
+	e.send(t, "GET", "/v1/homes", e.console("half", false), "", 403)
+	stop = false
+	e.send(t, "GET", "/v1/homes", e.console("half", false), "", 200)
+	if calls != 2 {
+		t.Fatalf("the hook ran %d times, want 2", calls)
+	}
+
+	// another identity's half-written name: refused, the hook is not asked
+	stop = true
+	e.send(t, "GET", "/v1/homes", e.console("first", false), "", 403)
+	stop = false
+	if _, err := (directory.Anchors{Store: e.store}).Anchor(ctx(t), "sub-second", "second"); err != nil {
+		t.Fatal(err)
+	}
+	second := e.realm.Token("first", func(c jwt.MapClaims) {
+		c["azp"], c["aud"] = consoleClient, []string{consoleClient, "account"}
+		c["groups"], c["sub"] = []string{testrealm.MemberGroup}, "sub-second"
+	})
+	out := e.send(t, "GET", "/v1/homes", second, "", 403)
+	if !strings.Contains(out, "moving between identities") || calls != 3 {
+		t.Fatalf("%d calls, %s", calls, out)
+	}
+}
