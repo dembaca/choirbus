@@ -118,6 +118,8 @@ export const TrashIcon = () => <RowIcon d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M1
 export const KeyIcon = () => <RowIcon size={14} d="M8 11a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM11 12l9-9M16 7l3 3" />
 /** A badge's "Remove", and "Cancel". */
 export const CrossIcon = () => <RowIcon size={12} d="M5 5l14 14M19 5L5 19" />
+/** Something others get (the Manage page's "What others get"). */
+export const CheckIcon = () => <RowIcon size={14} d="M5 12.5l4.5 4.5L19 7.5" />
 export const RenewIcon = () => <RowIcon size={14} d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
 /** An approval class: a pencil where it needs a signature, struck through where it does not. */
 export const SignIcon = ({ signed }: { signed: boolean }) =>

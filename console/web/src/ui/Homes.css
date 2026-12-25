@@ -204,12 +204,12 @@
 .approvals-moves { font-weight: 600; }
 .approvals-classes { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; padding: 0; list-style: none; }
 .approvals-classes li { display: flex; align-items: center; gap: 8px; }
-.approvals-classes li[data-signed="false"] { color: var(--muted); }
+.approvals-classes li[data-signed="false"], .approvals-classes li[data-allowed="false"] { color: var(--muted); }
 .approvals-mark {
   flex: none; box-sizing: border-box; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%;
   background: var(--accent-soft); color: var(--accent); border: 1px solid transparent;
 }
-.approvals-classes li[data-signed="false"] .approvals-mark { background: transparent; color: var(--muted); border: 1px dashed var(--idle); }
+.approvals-classes li[data-signed="false"] .approvals-mark, .approvals-classes li[data-allowed="false"] .approvals-mark { background: transparent; color: var(--muted); border: 1px dashed var(--idle); }
 .approvals-class { font-weight: 500; }
 .approvals-example { color: var(--muted); }
 .approvals-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }

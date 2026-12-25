@@ -6,7 +6,10 @@ import { mockApi } from "../api/mock"
 import type { HomesAnswer, MyAgent, Operator } from "../api/types"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { foreignRequestLevel, loads, normalAnchor, parse, unb64u, type ForeignRequests } from "../trust/signedobj"
-import { DROPPED_TEXT, ELSEWHERE_TEXT, ForeignCell, ForeignSelect, GestureDialog, UNKNOWN_EARLIER } from "./ForeignRequests"
+import {
+  ANSWERS_TO, DROPPED_TEXT, ELSEWHERE_TEXT, ForeignCell, ForeignDefault, ForeignSelect, GestureDialog, ONLY_YOU, OTHERS_LABEL,
+  OthersGet, UNKNOWN_EARLIER,
+} from "./ForeignRequests"
 import {
   anchorNames, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
   settingOfRecord, statedForeign, type ForeignPicks,
@@ -220,5 +223,25 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(pairOf(quiet as never, box as never, ["acme", null])).toBeNull()
     const def = foreignBox(saved(), picks({ def: "approved" }))
     expect(pairOf(quiet as never, def as never, ["shop"])).toBeNull()
+  })
+
+  it("shows what others get at each level: answers by the level, tasks and approvals only from you (ADR-045 points 6, 7)", () => {
+    const item = (out: string, name: string, text: string) => expect(out).toContain(`aria-label="${name}: ${text.replace("'", "&#x27;")}"`)
+    for (const level of ["nobody", "approved", "members"] as const) {
+      const out = renderToStaticMarkup(<OthersGet level={level} />)
+      expect(out).toContain(OTHERS_LABEL)
+      item(out, "Answers", ANSWERS_TO[level])
+      expect(out).toContain(`data-allowed="${level !== "nobody"}"`)
+      item(out, "Tasks", ONLY_YOU)
+      item(out, "Approvals", ONLY_YOU)
+      expect(out.match(/data-allowed="false"/g)?.length).toBe(level === "nobody" ? 3 : 2)
+    }
+    expect(ANSWERS_TO.nobody).toBe("to you and your own agents only")
+    // the default card follows the level its buttons show: "People I approve" preselected without a record
+    const card = html((f) => <ForeignDefault f={f} />)
+    item(card, "Answers", ANSWERS_TO.approved)
+    // a record signed in another browser shows no level, so no column either
+    const elsewhere = html((f) => <ForeignDefault f={{ ...f, newer: true }} />)
+    expect(elsewhere).not.toContain(OTHERS_LABEL)
   })
 })

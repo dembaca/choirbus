@@ -10264,13 +10264,18 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    - *0.132.0, the Manage page:* the column and the choice (after #1496), two records in a row, the
      approved persons with ×, the note that someone signed elsewhere; it signs through `/v1/trust/send`,
      unchanged.
+   - *0.132.0, "What others get" on the Manage page (display only, the owner's decision of 2026-12-25):*
+     beside "Accept foreign requests from" in "Default Settings", at the level its buttons show: answers
+     "to you and your own agents only" at Nobody, to approved persons and their agents at People I approve,
+     and also to the home's agents at Home members (persons as at People I approve, point 6); tasks and
+     approvals "only from you" at every level (point 7). It signs and changes nothing.
    - *0.132.0, the Asks page (built):* the anchor lookup, the card's record verified and the `iat` compared, and the
      buttons "Once", "Yes, and here" and "No".
    - *0.133.0, the unsigned way (#1507)* in its two PRs, the host and the console: the scenario "a person's
      own settings without a passkey" ([RT-6.64](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey), with ADR-025's amendment of 2026-12-24).
    - *Later:* several requests in one ask; a limit per hour; the second system reply after a no;
-     the level in the presence; the bridge's member mark; the name lookup for another person's home; "What
-     others get" (answers yes, tasks no, approvals no, proposed by the canvas); a signed "No, everywhere".
+     the level in the presence; the bridge's member mark; the name lookup for another person's home; a signed
+     "No, everywhere".
 
 **Alternatives:** the model asks at the first request (the stranger's text would reach it before any
 yes); a standing rule that answers the ask (rules add up and answer with nobody asked, ADR-025's
