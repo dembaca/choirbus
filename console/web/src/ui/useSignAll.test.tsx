@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("react", async (orig) => (await import("./hookHarness")).hooksOver(await orig<object>()))
+vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(await orig<object>()))
 vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
@@ -13,7 +13,7 @@ import { sign } from "../trust/passkey"
 import { loads, unb64u } from "../trust/signedobj"
 import { keyState } from "../trust/unsigned"
 import { settingOfRecord } from "./foreignState"
-import { forget, pageGlobals, render as renderHook } from "./hookHarness"
+import { forget, pageGlobals, render as renderHook } from "./hookTestHelper"
 import { dueItems, useSignAll, type SignAllIn } from "./useSignAll"
 
 const NOW = Math.floor(Date.now() / 1000)

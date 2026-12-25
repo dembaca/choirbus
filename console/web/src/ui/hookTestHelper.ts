@@ -1,6 +1,6 @@
-// React's hooks without a page, for the tests of a hook's states (#1494): `render` runs a hook once more, as React
-// would after a state change, then the effects whose dependencies changed. Used by tests only; nothing in the app
-// imports it. A test file mocks "react" with `hooksOver`.
+// Test helper: React's hooks without a page, for the tests of a hook's states (#1494). `render` runs a hook once
+// more, as React would after a state change, then the effects whose dependencies changed. Nothing in the app
+// imports it; a test file mocks "react" with `hooksOver`.
 const slots: unknown[] = []
 const effects: (() => void)[] = []
 let at = 0
