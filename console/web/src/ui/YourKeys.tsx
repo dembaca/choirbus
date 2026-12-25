@@ -6,6 +6,7 @@ import { createKey, type PinKey } from "../trust/passkey"
 import { pinLine } from "../trust/pinline"
 import { CrossIcon, KeyIcon } from "./icons"
 import { Field, failureText, loadKey, nowSec } from "./TrustParts"
+import type { Note } from "./useApprovals"
 
 /** What the person is told of a refusal of the keys routes: the login service's word, with the one
  * rule that has a way out of its own. */
@@ -106,23 +107,32 @@ function useReported(view: KeysView | null, onView: ((view: KeysView) => void) |
 
 /** A fresh login where one is needed (#1594): null where none is, else a pop-up that ends with null (fresh now) or
  * what stands beside the button; `force` after the login service refused the login as too old. */
-export type Fresh = (force: boolean) => Promise<string | null> | null
+export type Fresh = (force: boolean) => Promise<Note | null> | null
+
+/** The status line under the keys, with the plain fresh login where the pop-up was blocked. */
+export function KeyStatus({ state }: { state: Note | null }) {
+  if (state === null) return null
+  return <p className="homes-note" role="status">{state.text}{state.login && <> <a href={state.login}>Sign in again</a></>}</p>
+}
+
+const line = (text: string): Note => ({ text, login: null })
 
 /** The key list as read or changed, the status line, and how an act runs: `gate` gets a fresh login first where
  * one is needed (`then` at once where none is: nothing awaited before a passkey prompt), `run` shows the act's
  * outcome and remembers a refusal of the login as too old. */
 function useKeyActs(api: ConsoleApi, fresh: Fresh | undefined) {
   const [view, setView] = useState<KeysView | null>(null)
-  const [state, setState] = useState<string | null>(null)
+  const [state, setNote] = useState<Note | null>(null)
+  const setState = (text: string): void => { setNote(line(text)) }
   const [refused, setRefused] = useState(false)
   const reload = useCallback(async (): Promise<void> => {
-    try { setView(await api.keysList()) } catch (e: unknown) { setState(keysFailure(e)) }
+    try { setView(await api.keysList()) } catch (e: unknown) { setNote(line(keysFailure(e))) }
   }, [api])
   useEffect(() => { void reload() }, [reload])
   const gate = (then: () => void): void => {
     const waiting = fresh?.(refused) ?? null
     if (waiting === null) { then(); return }
-    waiting.then((note) => { if (note === null) { setRefused(false); then() } else setState(note) },
+    waiting.then((note) => { if (note === null) { setRefused(false); then() } else setNote(note) },
       (e: unknown) => { setState(keysFailure(e)) })
   }
   const run = (job: () => Promise<KeysView>, done: string) => (): void => {
@@ -151,9 +161,12 @@ export function YourKeys({ api, anchor, fresh, onView, tip }: {
   const stored = loadKey(anchor)
   const movable = isMovable(stored, view)
   const move = run(() => (stored === null ? Promise.reject(new Error("no passkey here")) : send(stored)), "Your passkey from this browser is on the list.")
+  // the pop-up first, straight in the click, then the question
   const remove = (k: PersonKey): void => {
-    if (!window.confirm(`Remove "${k.label}"? Hosts stop counting it with their next update; it never comes back.`)) return
-    gate(run(() => api.keysRemove(k.credential_id), "Key removed."))
+    gate(() => {
+      if (!window.confirm(`Remove "${k.label}"? Hosts stop counting it with their next update; it never comes back.`)) return
+      run(() => api.keysRemove(k.credential_id), "Key removed.")()
+    })
   }
   return (
     <section className="keys" aria-label="Your Passkeys">
@@ -165,7 +178,7 @@ export function YourKeys({ api, anchor, fresh, onView, tip }: {
       {movable && stored !== null && (
         <button type="button" onClick={() => { gate(move) }}>Add "{stored.label}" from this browser</button>)}
       {keys.length > 0 && <PinLine anchor={anchor} view={view} />}
-      {state && <p className="homes-note" role="status">{state}</p>}
+      <KeyStatus state={state} />
     </section>
   )
 }

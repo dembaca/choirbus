@@ -16,11 +16,13 @@ const DEFAULT_FRESH = "/login?fresh=1"
 export const CLOSED_POLL_MS = 500
 
 export type FreshEnd = "done" | "blocked" | "closed"
+type FreshNote = Exclude<FreshEnd, "done"> | "other"
 
 /** What stands beside the button when no fresh login came. */
-export const FRESH_NOTES: Record<Exclude<FreshEnd, "done">, string> = {
+export const FRESH_NOTES: Record<FreshNote, string> = {
   blocked: "Sign-in pop-up blocked.",
   closed: "Sign-in closed.",
+  other: "Another person is signed in.",
 }
 
 /** The login is older than the 10 minutes (as `/v1/me` said when it was read). */
@@ -76,17 +78,43 @@ export function announceFreshLogin(win: Window = window): boolean {
   return true
 }
 
+const said = (what: FreshNote): Note => ({ text: FRESH_NOTES[what], login: null })
+
+/** `/v1/me` names another person than the click was made as: another username, or another anchor where one was
+ * known. Nothing of the click goes on then. */
+export const otherPerson = (me: Operator, read: Operator): boolean =>
+  read.username !== me.username || (me.anchor !== undefined && read.anchor !== undefined && read.anchor !== me.anchor)
+
+/** What the click goes on with after the pop-up: the fresh `me` of the same person, else why not. */
+function afterPopUp(me: Operator, read: Operator, who: Operator): Operator | Note {
+  if (otherPerson(me, read)) return said("other")
+  return loginOld(who) ? said("closed") : who
+}
+
 /** `me` where its login is fresh; else the fresh login in a pop-up and `/v1/me` read again (told to `onMe`), or
- * why none came. `force`: the server refused the login as too old though the page held it fresh. */
+ * why none came. `force`: the server refused the login as too old though the page held it fresh. A pop-up closed
+ * by hand counts once `/v1/me` says the login is fresh (its message may not have come back); a blocked one offers
+ * the plain fresh login, which leaves the page. */
 export async function freshLogin(api: Pick<ConsoleApi, "me">, me: Operator, onMe?: (me: Operator) => void,
                                  { force = false, win }: { force?: boolean; win?: Win } = {}): Promise<Operator | Note> {
   if (!force && !loginOld(me)) return me
   // nothing is awaited before the pop-up opens
   const end = await openFreshLogin(freshHref(me), win)
-  if (end !== "done") return { text: FRESH_NOTES[end], login: null }
-  const who = keepAnchor(me, await api.me())
+  // closed while the page held its login fresh: /v1/me cannot tell a new login from the old one
+  return end === "done" || (end === "closed" && !force) ? reread(api, me, onMe) : notFresh(me, end)
+}
+
+/** Why no fresh login came: a blocked pop-up offers the plain fresh login, which leaves the page. */
+const notFresh = (me: Operator, end: FreshEnd): Note =>
+  end === "blocked" ? { text: FRESH_NOTES.blocked, login: me.freshLogin ?? DEFAULT_FRESH } : said("closed")
+
+/** `/v1/me` once more after the pop-up, told to `onMe`. */
+async function reread(api: Pick<ConsoleApi, "me">, me: Operator, onMe?: (me: Operator) => void): Promise<Operator | Note> {
+  const read = await api.me().catch(() => null)
+  if (read === null) return said("closed")
+  const who = keepAnchor(me, read)
   onMe?.(who)
-  return loginOld(who) ? { text: FRESH_NOTES.closed, login: null } : who
+  return afterPopUp(me, read, who)
 }
 
 export const isNote = (x: Operator | Note): x is Note => "text" in x

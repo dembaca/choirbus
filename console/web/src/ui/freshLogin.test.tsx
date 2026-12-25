@@ -9,7 +9,7 @@ vi.mock("../trust/passkey", async (orig) => ({
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
 import { sign } from "../trust/passkey"
-import { announceFreshLogin, CLOSED_POLL_MS, FRESH_MESSAGE, FRESH_NOTES, freshHref, freshLogin, openFreshLogin } from "./freshLogin"
+import { announceFreshLogin, CLOSED_POLL_MS, FRESH_MESSAGE, FRESH_NOTES, freshHref, freshLogin, openFreshLogin, otherPerson, thenFresh } from "./freshLogin"
 import { HomeSign, useHomeSettings } from "./homeSettings"
 import { SignedApprovals } from "./SignedApprovals"
 import type { Approvals } from "./useApprovals"
@@ -87,6 +87,53 @@ describe("RT-6.52 step 1b a login older than 10 minutes gets a fresh one in a po
     expect(onMe).toHaveBeenCalledWith(fresh)
   })
 
+  it("goes on after a pop-up closed by hand once /v1/me says the login is fresh, else says closed", async () => {
+    vi.useFakeTimers()
+    let b = browser()
+    const api = { me: vi.fn(async () => fresh) }
+    let got = freshLogin(api, stale)
+    b.pop.closed = true
+    await vi.advanceTimersByTimeAsync(CLOSED_POLL_MS)
+    expect(await got).toEqual(fresh)
+    b = browser()
+    api.me.mockResolvedValueOnce(stale)
+    got = freshLogin(api, stale)
+    b.pop.closed = true
+    await vi.advanceTimersByTimeAsync(CLOSED_POLL_MS)
+    expect(await got).toEqual({ text: FRESH_NOTES.closed, login: null })
+    // the page held the login fresh but the server refused it: /v1/me cannot tell, so closed stays closed
+    b = browser()
+    got = freshLogin(api, fresh, undefined, { force: true })
+    b.pop.closed = true
+    await vi.advanceTimersByTimeAsync(CLOSED_POLL_MS)
+    expect(await got).toEqual({ text: FRESH_NOTES.closed, login: null })
+  })
+
+  it("a blocked pop-up offers the plain fresh login beside its note", async () => {
+    browser(true)
+    expect(await freshLogin({ me: vi.fn() }, stale)).toEqual({ text: FRESH_NOTES.blocked, login: "/login?fresh=1" })
+    const row = renderToStaticMarkup(<HomeSign pair={null} notes={[{ text: FRESH_NOTES.blocked, login: "/login?fresh=1" }]} />)
+    expect(row).toContain('<a href="/login?fresh=1">Sign in again</a>')
+  })
+
+  it("goes on with nothing where another person signed in in the pop-up, and says so", async () => {
+    const bob = { ...fresh, username: "bob", anchor: "bob" }
+    expect(otherPerson(stale, bob)).toBe(true)
+    expect(otherPerson(stale, { ...fresh, anchor: "ann2" })).toBe(true)
+    expect(otherPerson({ ...stale, anchor: undefined }, fresh)).toBe(false)
+    expect(otherPerson(stale, { ...fresh, anchor: undefined })).toBe(false)
+    const b = browser()
+    const onMe = vi.fn()
+    const setNote = vi.fn()
+    const again = vi.fn(async () => true)
+    const done = thenFresh({ api: { me: vi.fn(async () => bob) }, me: stale, onMe }, { setBusy: () => {}, setNote }, again)
+    b.back()
+    expect(await done).toBe(false)
+    expect(again).not.toHaveBeenCalled()
+    expect(onMe).toHaveBeenCalledWith(bob)
+    expect(setNote).toHaveBeenLastCalledWith({ text: FRESH_NOTES.other, login: null })
+  })
+
   it("the pop-up's page tells its opener and does not start; without an opener the app starts", () => {
     const post = vi.fn()
     const replace = vi.fn()
@@ -152,6 +199,19 @@ describe("RT-6.52 step 1b Sign after a fresh login, with the picks kept (#1594)"
     b.back()
     await vi.waitFor(() => { expect(api.trustSend).toHaveBeenCalled() })
     expect(sign).toHaveBeenCalledTimes(1)
+  })
+
+  it("a stale Sign whose pop-up returns another person signs nothing", async () => {
+    const b = browser()
+    vi.mocked(sign).mockClear()
+    const api = { ...mockApi(), me: vi.fn(async () => ({ ...fresh, username: "bob", anchor: "bob" })), trustSend: vi.fn(async () => {}) }
+    const { h } = render(stale, (a) => { a.pickHome("shop", "host") }, api)
+    const signed = h.approvals.go("picked")
+    b.back()
+    expect(await signed).toBe(false)
+    expect(api.me).toHaveBeenCalledTimes(1)
+    expect(sign).not.toHaveBeenCalled()
+    expect(api.trustSend).not.toHaveBeenCalled()
   })
 
   it("a blocked or closed pop-up signs nothing and says so; the pick stays", async () => {

@@ -9,7 +9,8 @@ vi.mock("../trust/passkey", () => ({
 import { loads, unb64u, OWNER_KEY_LIFE, type Json } from "../trust/signedobj"
 import { mockApi } from "../api/mock"
 import { KeysRefused } from "../api/types"
-import { envelopeFor, isMovable, keysFailure, LOGIN_REFUSED, YourKeys } from "./YourKeys"
+import { envelopeFor, isMovable, keysFailure, KeyStatus, LOGIN_REFUSED, YourKeys } from "./YourKeys"
+import type { Note } from "./useApprovals"
 
 const FRESH = { cred: "Zmw", pub: "cHVi", alg: "ES256" as const, label: "phone" }
 const LISTED = { credential_id: "b2xk", alg: "ES256" as const, public_key: "cHVi", label: "laptop", added: 1 }
@@ -36,7 +37,7 @@ describe("RT-6.55 Your Passkeys", () => {
 
   it("a stale login at Add passkey opens the fresh login first, and asks the device name only after it (#1594)", async () => {
     let tree: ReactNode = null
-    const fresh = vi.fn((): Promise<string | null> | null => Promise.resolve("Sign-in closed."))
+    const fresh = vi.fn((): Promise<Note | null> | null => Promise.resolve({ text: "Sign-in closed.", login: null }))
     function Grab() { tree = YourKeys({ api: mockApi(), anchor: "ann", fresh }); return tree }
     renderToStaticMarkup(<Grab />)
     // the add button's element: its gate is what the click goes through
@@ -55,6 +56,38 @@ describe("RT-6.55 Your Passkeys", () => {
     fresh.mockReturnValueOnce(null) // a fresh login: at once, nothing awaited before the passkey prompt
     add?.props.gate?.(asked)
     expect(asked).toHaveBeenCalledTimes(1)
+  })
+
+  it("Remove with a stale login opens the pop-up first, in the click, and asks only after it (#1594)", async () => {
+    let tree: ReactNode = null
+    const order: string[] = []
+    let resolve: (n: Note | null) => void = () => {}
+    const fresh = vi.fn((): Promise<Note | null> | null => { order.push("pop-up"); return new Promise((r) => { resolve = r }) })
+    const api = { ...mockApi(), keysRemove: vi.fn(async () => ({ keys: [], rp_id: "", origin: "" }) as never) }
+    vi.stubGlobal("window", { confirm: vi.fn(() => { order.push("confirm"); return true }) })
+    function Grab() { tree = YourKeys({ api, anchor: "ann", fresh }); return tree }
+    renderToStaticMarkup(<Grab />)
+    // the badges' element: its onRemove is what a key's × calls
+    const badges = (function find(n: ReactNode): ReactElement<{ onRemove?: (k: typeof LISTED) => void }> | null {
+      if (Array.isArray(n)) return n.map(find).find((x) => x) ?? null
+      if (!isValidElement(n)) return null
+      const el = n as ReactElement<{ onRemove?: (k: typeof LISTED) => void; children?: ReactNode }>
+      return el.props.onRemove ? el : find(el.props.children)
+    })(tree)
+    badges?.props.onRemove?.(LISTED)
+    expect(order).toEqual(["pop-up"]) // no question before the pop-up: it opens straight in the click
+    expect(api.keysRemove).not.toHaveBeenCalled()
+    resolve(null)
+    await vi.waitFor(() => { expect(api.keysRemove).toHaveBeenCalledWith("b2xk") })
+    expect(order).toEqual(["pop-up", "confirm"])
+    vi.unstubAllGlobals()
+  })
+
+  it("a blocked pop-up's line offers the plain fresh login (#1594)", () => {
+    const html = renderToStaticMarkup(<KeyStatus state={{ text: "Sign-in pop-up blocked.", login: "/login?fresh=1" }} />)
+    expect(html).toContain("Sign-in pop-up blocked.")
+    expect(html).toContain('<a href="/login?fresh=1">Sign in again</a>')
+    expect(renderToStaticMarkup(<KeyStatus state={{ text: "Key removed.", login: null }} />)).not.toContain("<a")
   })
 
   it("says what each refusal of the login service means for the person", () => {

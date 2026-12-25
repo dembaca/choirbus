@@ -3,7 +3,7 @@ import { approvalHomes } from "./approvalsSign"
 import { SignedApprovals } from "./SignedApprovals"
 import type { Foreign } from "./useForeign"
 import type { SettingsSigning } from "./useSettingsSigning"
-import type { Approvals } from "./useApprovals"
+import type { Approvals, Note } from "./useApprovals"
 import { freshLogin, isNote, loginOld } from "./freshLogin"
 import { YourKeys } from "./YourKeys"
 export { failureText } from "./TrustParts"
@@ -41,8 +41,8 @@ export function TrustPanel({ api, me, cards, homes, onKeys, onMe }: {
   onMe?: (me: Operator) => void
 }) {
   // adding or removing a key needs a login of at most 10 minutes: an older one gets a fresh one first (#1594)
-  const fresh = (force: boolean): Promise<string | null> | null => !force && !loginOld(me) ? null
-    : freshLogin(api, me, onMe, { force }).then((r) => (isNote(r) ? r.text : null))
+  const fresh = (force: boolean): Promise<Note | null> | null => !force && !loginOld(me) ? null
+    : freshLogin(api, me, onMe, { force }).then((r) => (isNote(r) ? r : null))
   const anchor = me.anchor ?? ""
   const unread = me.operator !== false && keysHomes(cards, homes, me.username).length === 0
   return (
