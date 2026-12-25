@@ -399,13 +399,30 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 // since within MaxAge, the agents' bots, the account records and, for a bus id,
 // the id map.
 func (h *Handler) ready(p payload) error {
+	if err := h.readKeys(p); err != nil {
+		return err
+	}
+	return h.readDeps(p)
+}
+
+// readKeys checks the payload's read keys: since or a thread, not both, and a
+// since within MaxAge.
+func (h *Handler) readKeys(p payload) error {
 	switch {
-	case p.Thread == "" && p.NatsThread == "" && p.Since <= 0:
+	case p.readsNothing():
 		return errors.New("the history read needs since or a thread")
 	case p.Thread != "" && p.Since != 0:
 		return errors.New("since and thread name two reads; give one")
 	case p.Since != 0 && p.Since < h.now().Add(-MaxAge).UnixMilli():
 		return fmt.Errorf("since is older than %s; read no further back", MaxAge)
+	}
+	return nil
+}
+
+// readDeps checks what the bridge holds for a read: the agents' bots, the
+// account records and, for a bus id, the id map.
+func (h *Handler) readDeps(p payload) error {
+	switch {
 	case h.Bots == nil:
 		return errors.New("the bridge has no bots for the agents; a history read needs the agent's own")
 	case h.People == nil || !h.People.CaughtUp():
@@ -416,12 +433,47 @@ func (h *Handler) ready(p payload) error {
 	return nil
 }
 
+// readsNothing says the payload names no read: no thread, no bus id, no since.
+func (p payload) readsNothing() bool {
+	return p.Thread == "" && p.NatsThread == "" && p.Since <= 0
+}
+
+// namesAnotherRead says the payload names a thread, since or newest, the keys
+// of the reads a nats_thread does not go with.
+func (p payload) namesAnotherRead() bool {
+	return p.Thread != "" || p.Since != 0 || p.Newest
+}
+
 // busThread is the Mattermost root of the thread the bus id's copy sits in
 // (#1629): the id map's entry, checked against the copy itself. The copy counts
 // only while it is this channel's, not deleted, and its nats_id prop is exactly
 // the asked id, which catches an entry naming another post's copy; a reset BUS
 // stream it does not catch (the package comment). Every miss is errNoCopy (not_found).
 func (h *Handler) busThread(ctx context.Context, bot *mm.Client, cid string, p payload) (string, error) {
+	id, err := h.copyID(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	copied, err := bot.PostByID(ctx, id)
+	if refusedByMM(err) {
+		return "", errNoCopy
+	}
+	if err != nil {
+		return "", err
+	}
+	if !isCopyOf(copied, cid, p.NatsThread, h.PropsPrefix) {
+		return "", errNoCopy
+	}
+	// A reply's copy reads its root's thread: one hop, as the mirror's replies.
+	if copied.RootID != "" {
+		return copied.RootID, nil
+	}
+	return copied.ID, nil
+}
+
+// copyID is the Mattermost id the id map holds for the bus id's copy; an entry
+// that names no post, or a reaction's, is errNoCopy.
+func (h *Handler) copyID(ctx context.Context, p payload) (string, error) {
 	seq, err := busSeq(p.NatsThread)
 	if err != nil {
 		return "", err
@@ -430,26 +482,29 @@ func (h *Handler) busThread(ctx context.Context, bot *mm.Client, cid string, p p
 	if err != nil {
 		return "", fmt.Errorf("the bridge's id map: %w", err)
 	}
-	if !ok || entry.ID == "" || entry.Reaction {
+	if !namesAPost(entry, ok) {
 		return "", errNoCopy
 	}
-	copied, err := bot.PostByID(ctx, entry.ID)
-	if err != nil {
-		var refused *mm.StatusError
-		if errors.As(err, &refused) &&
-			(refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound) {
-			return "", errNoCopy
-		}
-		return "", err
-	}
-	if copied.ChannelID != cid || copied.DeleteAt != 0 || copied.Props[h.PropsPrefix+"nats_id"] != p.NatsThread {
-		return "", errNoCopy
-	}
-	// A reply's copy reads its root's thread: one hop, as the mirror's replies.
-	if copied.RootID != "" {
-		return copied.RootID, nil
-	}
-	return copied.ID, nil
+	return entry.ID, nil
+}
+
+// namesAPost says the id map's entry, if found, names a post's copy, not a
+// reaction's.
+func namesAPost(entry mirror.Post, ok bool) bool {
+	return ok && entry.ID != "" && !entry.Reaction
+}
+
+// isCopyOf says post is the copy of the bus id id in the channel cid: this
+// channel's, not deleted, and its nats_id prop exactly id.
+func isCopyOf(post mm.Post, cid, id, prefix string) bool {
+	return post.ChannelID == cid && post.DeleteAt == 0 && post.Props[prefix+"nats_id"] == id
+}
+
+// refusedByMM says Mattermost refused a read with 403 or 404.
+func refusedByMM(err error) bool {
+	var refused *mm.StatusError
+	return errors.As(err, &refused) &&
+		(refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound)
 }
 
 // busSeq is a checked bus id's sequence.
@@ -486,9 +541,7 @@ func (h *Handler) threadRead(ctx context.Context, bot *mm.Client, cid, channel, 
 			// refusing the first read means the post is not in a channel that bot may
 			// read (a DM answer, a permission prompt, any id after a restart): the
 			// same answer as a post of another channel, never Mattermost's 403/404.
-			var refused *mm.StatusError
-			if first && errors.As(err, &refused) &&
-				(refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound) {
+			if first && refusedByMM(err) {
 				return "", nil, false, codedErr(NotThisChannel, fmt.Errorf("the thread is not in ~%s", channel))
 			}
 			return "", nil, false, err
@@ -602,7 +655,7 @@ func checkBusThread(p payload) error {
 	if p.NatsThread == "" {
 		return nil
 	}
-	if p.Thread != "" || p.Since != 0 || p.Newest {
+	if p.namesAnotherRead() {
 		return errors.New("nats_thread is a thread read of its own; give no thread, since or newest beside it")
 	}
 	m := busIDRE.FindStringSubmatch(p.NatsThread)

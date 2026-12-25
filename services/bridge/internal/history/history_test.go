@@ -186,24 +186,51 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out(u)
-	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v4/posts/") &&
-		!strings.Contains(strings.TrimPrefix(r.URL.Path, "/api/v4/posts/"), "/"):
-		// one post, as the bus-id read checks a copy (#1629): any thread's post
-		id := strings.TrimPrefix(r.URL.Path, "/api/v4/posts/")
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		for _, posts := range f.threads {
-			for _, p := range posts {
-				if p["id"] == id {
-					out(p)
-					return
-				}
-			}
-		}
-		w.WriteHeader(http.StatusNotFound)
 	default:
-		w.WriteHeader(http.StatusNotFound)
+		f.onePost(w, r)
 	}
+}
+
+// onePostID is the id a GET of one post asks for (no thread or other
+// sub-path), "" for any other request.
+func onePostID(r *http.Request) string {
+	if r.Method != "GET" {
+		return ""
+	}
+	rest, ok := strings.CutPrefix(r.URL.Path, "/api/v4/posts/")
+	if !ok || strings.Contains(rest, "/") {
+		return ""
+	}
+	return rest
+}
+
+// onePost answers one post, as the bus-id read checks a copy (#1629): any
+// thread's post; any other request, and a post no thread holds, is a 404.
+func (f *fakeMM) onePost(w http.ResponseWriter, r *http.Request) {
+	id := onePostID(r)
+	if id == "" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, posts := range f.threads {
+		if p := postIn(posts, id); p != nil {
+			_ = json.NewEncoder(w).Encode(p)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNotFound)
+}
+
+// postIn is the post of posts with the id, nil when none has it.
+func postIn(posts []map[string]any, id string) map[string]any {
+	for _, p := range posts {
+		if p["id"] == id {
+			return p
+		}
+	}
+	return nil
 }
 
 // at is a test post's create_at, whatever number the test wrote.
@@ -1375,13 +1402,8 @@ func TestAThreadIsReadByTheBusIDOfItsRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parts := results(t, replies)
-	if len(parts) != 1 || parts[0].Thread != "root" || parts[0].NatsThread != "n1:home:7" ||
-		len(parts[0].Posts) != 3 {
-		t.Fatalf("the thread: %+v", parts)
-	}
-	got := parts[0].Posts
-	if got[0].Props["cb_nats_id"] != "n1:home:7" || !got[0].Bot {
+	got := busPart(t, replies, "n1:home:7", 3).Posts
+	if !isCopyPost(got[0], "n1:home:7") {
 		t.Fatalf("the root's copy: %+v", got[0])
 	}
 	if got[1].Anchor != "alice" || got[1].Account == nil {
@@ -1392,6 +1414,28 @@ func TestAThreadIsReadByTheBusIDOfItsRoot(t *testing.T) {
 	}
 }
 
+// busPart is the one part of a bus-id read of the test thread "root", named by
+// the asked id and holding n posts; anything else fails the test.
+func busPart(t *testing.T, replies []requests.Reply, asked string, n int) result {
+	t.Helper()
+	parts := results(t, replies)
+	if len(parts) != 1 || !isBusPart(parts[0], asked, n) {
+		t.Fatalf("the thread: %+v", parts)
+	}
+	return parts[0]
+}
+
+// isBusPart says the part is the thread "root" read by the bus id asked, with
+// n posts.
+func isBusPart(part result, asked string, n int) bool {
+	return part.Thread == "root" && part.NatsThread == asked && len(part.Posts) == n
+}
+
+// isCopyPost says the post is a bot's copy of the bus id.
+func isCopyPost(p answerPost, busID string) bool {
+	return p.Props["cb_nats_id"] == busID && p.Bot
+}
+
 // #1629: a reply's bus id reads the thread of its copy's root, one hop.
 func TestAReplysBusIDReadsItsRootsThread(t *testing.T) {
 	r, _ := busRig(t)
@@ -1399,10 +1443,9 @@ func TestAReplysBusIDReadsItsRootsThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parts := results(t, replies)
-	if len(parts) != 1 || parts[0].Thread != "root" || parts[0].NatsThread != "n1:home:9" ||
-		len(parts[0].Posts) != 2 || parts[0].Posts[0].ID != "root" || !parts[0].More {
-		t.Fatalf("the thread: %+v", parts)
+	part := busPart(t, replies, "n1:home:9", 2)
+	if part.Posts[0].ID != "root" || !part.More {
+		t.Fatalf("the thread: %+v", part)
 	}
 }
 

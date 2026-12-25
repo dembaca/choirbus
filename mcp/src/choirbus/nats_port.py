@@ -544,6 +544,18 @@ def parse_post_id(value: str) -> tuple[str, int] | None:
     return (m["channel"], int(m["seq"])) if m else None
 
 
+def _copy_bus_id(ch: str, raw: Mapping[str, Any], props_prefix: str) -> str | None:
+    """#1629: the bus id of `ch` a bridge copy in a history answer carries in its
+    `<props_prefix>nats_id`, None for a post that is no bot's or names no post of `ch`."""
+    props = raw.get("props")
+    if raw.get("bot") is not True or not isinstance(props, Mapping):
+        return None
+    got = parse_post_id(str(props.get(f"{props_prefix}{_NATS_ID}", "")))
+    if got is None or got[0] != ch:
+        return None
+    return post_id(ch, got[1])
+
+
 def _before_process(upto: int, created_ms: int, born_ms: int) -> bool:
     """Without a read mark (`upto` 0), a replayed post written before this process started (RT-6.63 step 7)."""
     return upto == 0 and created_ms < born_ms
@@ -5001,12 +5013,9 @@ class NatsPort:
         (`_history_copies` alone does that, for posts the memory holds)."""
         out: dict[str, str] = {}
         for raw in raws:
-            props = raw.get("props")
-            if raw.get("bot") is not True or not isinstance(props, Mapping):
-                continue
-            got = parse_post_id(str(props.get(f"{self._s.props_prefix}{_NATS_ID}", "")))
-            if got is not None and got[0] == ch and _text(raw, "id"):
-                out[_text(raw, "id")] = post_id(ch, got[1])
+            bus_id = _copy_bus_id(ch, raw, self._s.props_prefix)
+            if bus_id is not None and _text(raw, "id"):
+                out[_text(raw, "id")] = bus_id
         return out
 
     async def _shown_post(self, ch: str, raw: Mapping[str, Any], shown: Mapping[str, str]) -> Post | None:
