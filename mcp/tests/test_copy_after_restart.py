@@ -556,31 +556,41 @@ SENDERS = {"a stranger's agent": {"user": STRANGERS_BOT}, "an own agent": OWN,
 
 
 BROADCAST = "@\u200bchannel please look"
-# what /v1/wake answers, whether the channel push wakes it, whether the server answers under the old copy
-AS_NEW, DIGEST, QUIET = (True, True, False), (True, False, False), (False, False, False)
-
-
-@pytest.mark.parametrize("who, text, wakes", [
-    ("a stranger's agent", TASK, DIGEST),
-    ("an own agent", TASK, DIGEST),
-    ("the bridge's bot", TASK, DIGEST),
-    ("no props", TASK, DIGEST),
-    ("an own agent", BROADCAST, AS_NEW),
-    ("a stranger's agent", BROADCAST, QUIET),
-    ("the bridge's bot", BROADCAST, QUIET),
-    ("no props", BROADCAST, QUIET),
-])
-async def test_an_old_copy_without_a_record(
-        restarted: Any, who: str, text: str, wakes: tuple[bool, bool, bool]) -> None:
-    """RT-6.2 step 4, RT-6.16: a name behind the bridge's zero-width mark is for the foreign-request gate alone. The
-    copy goes on as a watched_channel for the digest, as in v0.131.0: never pushed, never answered. /v1/wake wakes
-    for whatever waits in the inbox, there too."""
+@pytest.mark.parametrize("who", SENDERS)
+@pytest.mark.parametrize("text", [TASK, BROADCAST], ids=["a mention", "a broadcast"])
+async def test_an_old_copy_without_a_record_wakes_nobody(restarted: Any, who: str, text: str) -> None:
+    """RT-6.2 step 4, RT-6.16: a name or a broadcast behind the bridge's zero-width mark wakes nobody; the mark
+    counts for the foreign-request gate's mention alone. The copy goes on as a watched_channel for the digest, as in
+    v0.131.0: never pushed, never answered. /v1/wake wakes for whatever waits in the inbox, there too."""
     h = await restarted(copy(7, text=text, **SENDERS[who]))
     item = await h.only()
     assert item["kind"] == "watched_channel" and item["post"]["message"] == text
-    assert bool(item.get("foreign")) is (who == "a stranger's agent")
-    assert ((await h.wake())[0], await h.pushed(), bool(h.posted)) == wakes
-    assert bool(item.get("gated")) is not wakes[0]
+    assert bool(item.get("foreign")) is (who == "a stranger's agent") and not item.get("gated")
+    assert not await h.pushed() and h.posted == [] and await h.wake() == (True, "dm")
+
+
+@every_sender
+async def test_the_original_of_a_broadcast_wakes_once_beside_its_old_copy(
+        restarted: Any, sender: str, record: tuple[str, ...] | None) -> None:
+    """RT-6.2 step 4: the NATS post's `@channel`, as written, wakes; the bridge's copy of it does not."""
+    h = await restarted(copy(7, BOTS[sender], text=BROADCAST), record=record)
+    original = await h.remembers(sender, 7, BROADCAST.replace("\u200b", ""))
+    await _settled()
+    await h.p.inbox._backfill()
+    await _settled()
+    woke = await _wakes(h)
+    assert woke == ([original] if sender == SIBLING else []), woke
+    assert original in await _collected(h) and await _collected(h) == []
+
+
+@pytest.mark.parametrize("by", [COPIES["a stranger's agent"], COPIES["the bridge's bot"]], ids=["its bot", "the bridge's"])
+async def test_the_gate_judges_a_broadcast_copy_as_before(
+        restarted: Any, asked: list[str], by: dict[str, Any]) -> None:  # noqa: F811
+    """RT-6.63 step 2: a broadcast addresses no agent, so the copy is neither held nor asked about."""
+    h = await restarted(copy(7, text=BROADCAST, **by), record=())
+    item = await h.only()
+    assert item["kind"] == "watched_channel" and not item.get("held_back") and not await h.pushed()
+    assert asked == [] and h.posted == [] and await h.recent(mm(7)) == BROADCAST
 
 
 async def test_a_live_copy_gets_no_receipt_as_a_mention(restarted: Any, monkeypatch: pytest.MonkeyPatch) -> None:
