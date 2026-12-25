@@ -107,13 +107,23 @@ export function approvedAfter(s: ForeignSetting, homes: readonly string[], open:
     .map((home) => ({ home, level: readLevel(foreignLevelIn(s, home), open(home)), people: s.people[home] ?? [] }))
 }
 
-/** A person in a line before a signature: "" approved before and after, "+" new, "−" no longer approved. */
-export interface Marked { who: string; mark: "" | "+" | "−" }
-export interface ApprovalLine { home: string; people: Marked[] }
+/** How a line marks a person or "Home members": "" before and after, "+" new, "−" no longer. */
+export type Mark = "" | "+" | "−"
+export interface Marked { who: string; mark: Mark }
+/** A home's line, or with `home` null the default's ("Other homes"); `members`: "Home members" there, null: not. */
+export interface ApprovalLine { home: string | null; members: Mark | null; people: Marked[] }
 
-/** The persons approved in each home once `s` is signed: none where the home's level is "Nobody". */
-const approvedIn = (s: ForeignSetting, homes: readonly string[], open: (home: string) => boolean): Map<string, string[]> =>
-  new Map(approvedAfter(s, homes, open).map((h) => [h.home, h.level === "nobody" ? [] : h.people]))
+interface HomeAfter { people: string[]; members: boolean }
+/** Each home once `s` is signed: the persons approved there (none at "Nobody"), and whether "Home members" holds. */
+const approvedIn = (s: ForeignSetting, homes: readonly string[], open: (home: string) => boolean): Map<string, HomeAfter> =>
+  new Map(approvedAfter(s, homes, open).map((h) => [h.home, { people: h.level === "nobody" ? [] : h.people, members: h.level === "members" }]))
+
+/** Whether something holds after and before: "" both, "+" only after, "−" only before, null neither. */
+const markOf = (after: boolean, before: boolean): Mark | null => (after ? (before ? "" : "+") : before ? "−" : null)
+
+/** "Home members" in a home's own line: not where the default alone gives it, which the "Other homes" line says. */
+const ownMembers = (home: string, before: ForeignSetting, after: ForeignSetting, now?: HomeAfter, was?: HomeAfter): Mark | null =>
+  after.own[home] === undefined && before.own[home] === undefined ? null : markOf(now?.members === true, was?.members === true)
 
 /** One home's persons: those approved after, marked "+" where new, then those lost, marked "−". */
 function marked(after: string[], before: string[], same: (p: string) => string): Marked[] {
@@ -130,9 +140,13 @@ function marked(after: string[], before: string[], same: (p: string) => string):
 export function approvalLines(before: ForeignSetting, after: ForeignSetting, homes: readonly string[],
                               open: (home: string) => boolean, same: (p: string) => string = (p) => p): ApprovalLine[] {
   const was = approvedIn(before, homes, open), now = approvedIn(after, homes, open)
-  return [...new Set([...now.keys(), ...was.keys()])]
-    .map((home) => ({ home, people: marked(now.get(home) ?? [], was.get(home) ?? [], same) }))
-    .filter((l) => l.people.length > 0)
+  const lines: ApprovalLine[] = [...new Set([...now.keys(), ...was.keys()])].map((home) => ({
+    home, members: ownMembers(home, before, after, now.get(home), was.get(home)),
+    people: marked(now.get(home)?.people ?? [], was.get(home)?.people ?? [], same),
+  }))
+  // "Home members" as the default for all homes: one line, not one per home
+  const others = markOf(after.def === "members", before.def === "members")
+  return [...lines, { home: null, members: others, people: [] }].filter((l) => l.people.length > 0 || l.members !== null)
 }
 
 /** A home row's cell: what is in force and how it looks, and the level a pick would move it to (null: none). */

@@ -14,8 +14,8 @@ import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../
 import { approvalHomes, held, sendRecord } from "./approvalsSign"
 import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
-import { approvalLines, type ForeignSetting, type Marked } from "./foreignState"
-import { MarkedPeople } from "./ForeignRequests"
+import { approvalLines, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
+import { homeOf, MarkedPeople } from "./ForeignRequests"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import type { Outcome } from "./Asks"
@@ -59,8 +59,9 @@ export const WHY = {
   full: "The record is full: answer Once or No",
 } as const
 
-/** A line of the card: `~home` and its persons by name, marked as `approvalLines` marks them. */
-export interface PreviewLine { home: string; people: Marked[] }
+/** A line of the card: `~home` (or "Other homes" for the default), "Home members" where it holds or is lost, and the
+ * persons by name, marked as `approvalLines` marks them. */
+export interface PreviewLine { home: string; members: Mark | null; people: Marked[] }
 
 type Entries = Pick<ForeignRequests, "default" | "homes">
 const settingOf = (r: Entries): ForeignSetting => ({
@@ -69,6 +70,11 @@ const settingOf = (r: Entries): ForeignSetting => ({
   people: Object.fromEntries(r.homes.map((e) => [e.home, e.people])),
 })
 
+/** The asked home first, the default's line last, the others by name. */
+const cardOrder = (here: string) => (a: ApprovalLine, b: ApprovalLine): number =>
+  Number(b.home === here) - Number(a.home === here) || Number(a.home === null) - Number(b.home === null)
+  || (a.home ?? "").localeCompare(b.home ?? "")
+
 /** Who is approved once the record is signed, as the Manage page's question shows it (`approvalLines`, #1594): every
  * home where someone is approved after it or lost, the asked home first; a home with nobody is left out. A person
  * without a name here stands with their anchor. */
@@ -76,8 +82,8 @@ export function preview(old: Entries, next: Entries, here: string, who: Requeste
   const names = namesByAnchor(data).set(who.anchor, who.name)
   const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
   return approvalLines(settingOf(old), settingOf(next), approvalHomes(data), open, normalAnchor)
-    .sort((a, b) => Number(b.home === here) - Number(a.home === here) || a.home.localeCompare(b.home))
-    .map((l) => ({ home: `~${l.home}`, people: l.people.map((p) => ({ ...p, who: names.get(normalAnchor(p.who)) ?? p.who })) }))
+    .sort(cardOrder(here))
+    .map((l) => ({ home: homeOf(l, "~"), members: l.members, people: l.people.map((p) => ({ ...p, who: names.get(normalAnchor(p.who)) ?? p.who })) }))
 }
 
 export interface Plan {
@@ -229,7 +235,7 @@ const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en
 
 /** A home's line: its persons, the changes marked. */
 function Line({ line }: { line: PreviewLine }) {
-  return <span>{line.home}: <MarkedPeople people={line.people} name={(n) => n} /></span>
+  return <span>{line.home}: <MarkedPeople line={line} name={(n) => n} /></span>
 }
 
 function Preview({ lines }: { lines: PreviewLine[] }) {

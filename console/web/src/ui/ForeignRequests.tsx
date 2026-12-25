@@ -2,7 +2,7 @@ import type { HomesAnswer } from "../api/types"
 import type { ForeignLevel } from "../trust/signedobj"
 import { approvalHomes } from "./approvalsSign"
 import {
-  anchorNames, approvalLines, cellOf, type Marked, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
+  anchorNames, approvalLines, cellOf, type ApprovalLine, type Mark, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
 } from "./foreignState"
 import { CheckIcon, CrossIcon } from "./icons"
 import type { Foreign } from "./useForeign"
@@ -141,12 +141,21 @@ export function OthersGet({ level }: { level: ForeignLevel }) {
   )
 }
 
-/** A home's persons in a line before a signature: everyone plainly, a new one as +name and a lost one as −name. */
-export function MarkedPeople({ people, name }: { people: Marked[]; name: (who: string) => string }) {
-  return people.map((p, i) => (
-    <span key={p.who + p.mark}>{i > 0 && ", "}{p.mark === "" ? name(p.who) : <strong>{p.mark}{name(p.who)}</strong>}</span>
-  ))
+/** One name in a line, bold with its mark where it changes. */
+const Shown = ({ mark, text }: { mark: Mark; text: string }) => (mark === "" ? <>{text}</> : <strong>{mark}{text}</strong>)
+
+/** A home's line before a signature: "Home members" where it holds or is lost, then everyone approved there; what
+ * stays plainly, what is new as +…, what is lost as −…. */
+export function MarkedPeople({ line, name }: { line: Pick<ApprovalLine, "members" | "people">; name: (who: string) => string }) {
+  const items = [
+    ...(line.members === null ? [] : [{ key: "members", mark: line.members, text: FOREIGN_NAMES.members }]),
+    ...line.people.map((p) => ({ key: p.who + p.mark, mark: p.mark, text: name(p.who) })),
+  ]
+  return items.map((it, i) => <span key={it.key}>{i > 0 && ", "}<Shown mark={it.mark} text={it.text} /></span>)
 }
+
+/** A line's home as the question names it: the default's line is "Other homes". */
+export const homeOf = (line: ApprovalLine, prefix = ""): string => (line.home === null ? "Other homes" : `${prefix}${line.home}`)
 
 /** What the next record drops or cannot keep, for the question before its gesture. */
 function lostText({ dropped, saved }: Foreign): string | null {
@@ -172,8 +181,8 @@ function After({ f, wanted, data }: { f: Foreign; wanted: Flow["wanted"]; data: 
   return (
     <ul className="foreign-after">
       {linesOf(f, wanted, data).map((l) => (
-        <li key={l.home}>
-          <span className="foreign-after__home">{l.home}:</span> <span><MarkedPeople people={l.people} name={name} /></span>
+        <li key={homeOf(l)}>
+          <span className="foreign-after__home">{homeOf(l)}:</span> <span><MarkedPeople line={l} name={name} /></span>
         </li>
       ))}
     </ul>

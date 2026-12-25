@@ -7,7 +7,7 @@ import type { HomesAnswer, MyAgent, Operator } from "../api/types"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { foreignRequestLevel, loads, normalAnchor, parse, unb64u, type ForeignRequests } from "../trust/signedobj"
 import {
-  ANSWERS_TO, DROPPED_TEXT, quietGesture, ELSEWHERE_TEXT, ForeignCell, ForeignDefault, ForeignSelect, GestureDialog, ONLY_YOU, OTHERS_LABEL,
+  ANSWERS_TO, DROPPED_TEXT, homeOf, MarkedPeople, quietGesture, ELSEWHERE_TEXT, ForeignCell, ForeignDefault, ForeignSelect, GestureDialog, ONLY_YOU, OTHERS_LABEL,
   OthersGet, UNKNOWN_EARLIER,
 } from "./ForeignRequests"
 import {
@@ -197,7 +197,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
   it("lists before a gesture every home with someone approved or lost, the changes marked, none with nobody (#1594)", () => {
     storage()
     // nobody before or after: no line
-    saveForeign("ann", saved({ default: "members", homes: [{ home: "shop", level: "approved", people: [] }] }))
+    saveForeign("ann", saved({ default: "approved", homes: [{ home: "shop", level: "nobody", people: [] }] }))
     const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
     const dialog = html((f, s) => <GestureDialog f={f} s={{ ...s, flow }} data={data} />)
     expect(dialog).not.toContain("foreign-after__home")
@@ -218,9 +218,41 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     const before = { def: "nobody" as const, own: { shop: "approved" as const, acme: "approved" as const }, people: { shop: ["erin", "carl"], acme: ["bob"] } }
     const after = { def: "nobody" as const, own: { shop: "approved" as const, acme: "nobody" as const }, people: { shop: ["erin", "zoe"], acme: ["bob"] } }
     expect(approvalLines(before, after, ["shop", "acme", "open"], () => false)).toEqual([
-      { home: "shop", people: [{ who: "erin", mark: "" }, { who: "zoe", mark: "+" }, { who: "carl", mark: "−" }] },
-      { home: "acme", people: [{ who: "bob", mark: "−" }] },
+      { home: "shop", members: null, people: [{ who: "erin", mark: "" }, { who: "zoe", mark: "+" }, { who: "carl", mark: "−" }] },
+      { home: "acme", members: null, people: [{ who: "bob", mark: "−" }] },
     ])
+  })
+
+  it("shows Home members, chosen, kept or dropped, and the default's as one line (ADR-045 point 2, #1594)", () => {
+    const set = (def: "nobody" | "approved" | "members", own: Record<string, "nobody" | "approved" | "members">, people: Record<string, string[]> = {}) =>
+      ({ def, own, people })
+    const at = (b: ReturnType<typeof set>, a: ReturnType<typeof set>) => approvalLines(b, a, ["shop", "acme"], () => false)
+    expect(at(set("approved", {}), set("approved", { shop: "members" }))).toEqual([{ home: "shop", members: "+", people: [] }])
+    expect(at(set("approved", { shop: "members" }, { shop: ["erin"] }), set("approved", { shop: "members" }, { shop: ["erin"] })))
+      .toEqual([{ home: "shop", members: "", people: [{ who: "erin", mark: "" }] }])
+    expect(at(set("approved", { shop: "members" }), set("approved", { shop: "approved" }))).toEqual([{ home: "shop", members: "−", people: [] }])
+    // the default for all homes: one "Other homes" line, no line per home
+    expect(at(set("approved", {}), set("members", {}))).toEqual([{ home: null, members: "+", people: [] }])
+    expect(at(set("members", {}), set("members", {}))).toEqual([{ home: null, members: "", people: [] }])
+    const html = renderToStaticMarkup(<>{at(set("approved", {}), set("members", { shop: "members" }, { shop: ["erin"] }))
+      .map((l) => <MarkedPeople key={homeOf(l)} line={l} name={(n) => n} />)}</>)
+    expect(html).toContain("<strong>+Home members</strong>")
+    expect(html).toContain("<strong>+erin</strong>")
+  })
+
+  it("asks before a gesture that gives or takes Home members (#1594)", () => {
+    storage()
+    saveForeign("ann", saved({ homes: [] })) // a record known here, nobody approved: quiet so far
+    let quiet: boolean[] = []
+    let picked = false
+    const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
+    const dialog = html((f, s) => {
+      if (!picked) { picked = true; f.pickHome("shop", "members") }
+      quiet = [quietGesture(f, "picked", data)]
+      return <GestureDialog f={f} s={{ ...s, flow }} data={data} />
+    })
+    expect(quiet).toEqual([false])
+    expect(dialog).toContain(">shop:</span> <span><span><strong>+Home members</strong></span></span>")
   })
 
   it("signs at the click itself where the question is left out, else opens it", () => {
