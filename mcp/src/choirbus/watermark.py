@@ -50,6 +50,8 @@ DM_LANE = "@dm"
 _KEY = re.compile(r"@dm|[a-z0-9]{1,64}(?::nats)?")
 # Where a lane started anew in this process, by the marks' file and the lane (restart).
 _restarted: dict[tuple[Path, str], int] = {}
+# Where a lane's mark stops for the rest of this process, alike (pin).
+_pinned: dict[tuple[Path, str], Mark] = {}
 
 
 def lane(channel_id: str, post_id: str) -> str:
@@ -109,6 +111,7 @@ def advance(uid: str, channel_id: str, post_id: str, created: int) -> bool:
     """Move the channel's mark to this post, if it is newer than the mark."""
     if not (uid and channel_id and _KEY.fullmatch(channel_id) and created > 0):
         return False
+    post_id, created = _up_to_pin(uid, channel_id, Mark(post_id, created))
     marks = read(uid)
     if created <= marks.get(channel_id, Mark("", 0)).at:
         return False
@@ -122,6 +125,21 @@ def restart(uid: str, channel_id: str, created: int) -> None:
     post from before it, still on its way to the inbox, holds it back."""
     _restarted[path(uid), channel_id] = created
     advance(uid, channel_id, "", created)
+
+
+def pin(uid: str, post_id: str, created: int) -> bool:
+    """The direct message `post_id` is left to the next server (RT-6.36 step 7): in this process the DM lane's
+    mark goes up to it and no further. False when an earlier one is left already."""
+    dm, key = NATS_DM.fullmatch(post_id), (path(uid), DM_LANE)
+    if dm is None or key in _pinned:
+        return False
+    _pinned[key] = Mark(f"n1:{DM_LANE}:{int(dm.group('seq')) - 1}", created - 1)
+    return True
+
+
+def _up_to_pin(uid: str, channel_id: str, mark: Mark) -> Mark:
+    stop = _pinned.get((path(uid), channel_id), mark)
+    return stop if mark.at > stop.at else mark
 
 
 def hold(uid: str, channel_id: str, created: int, post_id: str = "") -> None:

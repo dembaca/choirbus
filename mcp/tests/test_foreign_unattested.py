@@ -621,3 +621,23 @@ async def test_an_attestation_that_comes_or_ends_while_the_pins_are_read_is_no_g
         return state
     monkeypatch.setattr(trust, "load", load)
     assert (await foreignrecord.current()).wait
+
+
+async def test_a_strangers_dm_kept_for_the_inbox_is_judged_like_a_live_one(
+        start: Callable[[], Process], asked: list[str]) -> None:
+    """RT-6.63 step 5, RT-6.36 step 7: with a record in force and its sender not approved, a DM that came before the inbox
+    opened is held as one that comes after it: its text shown nowhere, one ask to the owner for the sender."""
+    now = time.time()
+    first = start()
+    await first.replayed(now)
+    raw = await _set("approved")
+    p = start()
+    await p.replayed(now, raw)
+    early = await p.dm(5, now)
+    await p.inbox.ensure_connected()
+    await _settled()
+    live = await p.dm(6, now + 1)
+    await _settled()
+    assert p.kept(early) is not None and p.kept(live) is not None
+    assert p.reached() == [] and len(asked) == 1
+    assert all(e.gated for e in p.inbox._waiting() if e.post.id in (early, live))
