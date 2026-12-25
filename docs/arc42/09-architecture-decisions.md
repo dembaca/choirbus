@@ -2566,6 +2566,9 @@ renewal is made for the gap. More renewals reach Keycloak and the login service,
 by two limits (the trigger's and the safety net's, each 5 at once, then one every 4 s), so with very many
 sessions some wait minutes; an answer meanwhile is "try again", and the scheduled renewal brings the right
 regardless.
+The new login's record may arrive on the replaced connection only (#1453): that connection is therefore
+drained before it closes (unsubscribed, what it got processed, 2 s at most). Rejected: a second read of the
+record from the stream, and a right to do so.
 
 **Addition (2026-12-23): the open home on the Manage page, and members removed by id (0.132.0).** The
 owner approved a new layout of an own home's forms (RT-6.50 step 10): members as chips with a × each, and

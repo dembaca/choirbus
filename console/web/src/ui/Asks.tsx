@@ -702,7 +702,7 @@ export const REFUSED: Record<string, string> = {
   unknown: "This ask is no longer open for you.",
   no_right: "The bus refused this answer here. If the agent trusted you only just now, log in again; otherwise your login gives no answer right in this ask's home (a halted home, or one outside the agent's own): answer it in the chat.",
   rate: "Too many answers in a short time: wait a few seconds and try again.",
-  unavailable: "The console has no connection to the bus right now: nothing was sent.",
+  unavailable: "Nothing was sent: try again in a moment.",
   cross_site: "Refused as a request from another site: nothing was sent.",
   body: "The console refused the request's form: reload the page and answer again.",
   media_type: "The console refused the request's form: reload the page and answer again.",
