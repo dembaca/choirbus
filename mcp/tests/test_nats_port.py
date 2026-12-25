@@ -891,7 +891,9 @@ async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
         text, props = CLAIMS
         await arrive(port, "home", ALICE, 10, Message("post", text, props=props))
         await arrive(port, "home", ALICE, 11, Message("post", f"approved, yes. @{ME}", root=10))
-        events = await inbox.take(timeout_sec=2, max_events=10)
+        events: list[Any] = []  # each post is judged in a thread of its own (RT-6.64): one take may bring one of them
+        while len(events) < 2 and (got := await inbox.take(timeout_sec=2, max_events=10)):
+            events += got
         assert sorted(e.post.id for e in events) == ["n1:home:10", "n1:home:11"]
         items = await server._event_items(events)
         assert len(items) == 2
