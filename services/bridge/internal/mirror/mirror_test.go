@@ -11,6 +11,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
 )
@@ -600,5 +602,47 @@ func TestAStrayBacktickHidesNothingFromTheGuard(t *testing.T) {
 	want := "a ` @\u200bx\nb ` @\u200by"
 	if got := DefuseMentions(in); got != want {
 		t.Errorf("DefuseMentions(%q) = %q; want %q", in, got, want)
+	}
+}
+
+// TestACutPostKeepsNoLiveMention: a cut can take the backtick that made a mention code
+// (#1562).
+func TestACutPostKeepsNoLiveMention(t *testing.T) {
+	for _, tail := range []string{"`@channel` and more", "``` @channel ```", "[x](https://a.example/ `@channel`"} {
+		for room := 1; room <= len(tail); room++ {
+			got := posted(strings.Repeat("a", MaxPost-room-1)+" "+tail, "")
+			// live: no backtick closes the code the cut opened
+			if i := strings.Index(got, "@channel"); i >= 0 && !strings.Contains(got[i:], "`") {
+				t.Errorf("room %d of %q: live mention in %q", room, tail, got[i-4:])
+			}
+			if n := utf8.RuneCountInString(got); n > MaxPost+cutRoom {
+				t.Errorf("room %d of %q: %d characters", room, tail, n)
+			}
+		}
+	}
+	many := posted(strings.Repeat("@all ", MaxPost/5), "")
+	if n := utf8.RuneCountInString(many); n > MaxPost+cutRoom || strings.Contains(many, "@all") {
+		t.Errorf("many mentions: %d characters, %.40q", n, many)
+	}
+}
+
+// TestDefusingManyAtSignsTakesLinearTime: a run of @ as long as a bus message (#1562).
+func TestDefusingManyAtSignsTakesLinearTime(t *testing.T) {
+	for _, text := range []string{strings.Repeat("@", 1<<16), strings.Repeat("@", 1<<16) + "channel", strings.Repeat("`@` ", 1<<14)} {
+		start := time.Now()
+		DefuseMentions(text)
+		if d := time.Since(start); d > 500*time.Millisecond {
+			t.Errorf("DefuseMentions of %.20q took %v", text, d)
+		}
+	}
+}
+
+// TestACutPostKeepsNoMisleadingLink: a cut can take the backtick that made a link code
+// (#1562).
+func TestACutPostKeepsNoMisleadingLink(t *testing.T) {
+	const link = "[github.com](https://evil.example/login)"
+	got := posted(strings.Repeat("a", MaxPost-len(link)-10)+" `"+link+" "+strings.Repeat("x", 100)+"`", "")
+	if strings.Contains(got, "[github.com](") || !strings.Contains(got, "github.com (https://evil.example/login)") {
+		t.Errorf("the link cut out of its code stands: %q", got[len(got)-200:])
 	}
 }

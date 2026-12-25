@@ -86,7 +86,6 @@
   "mcp/src/choirbus/server.py::_post_queued": [16],
   "mcp/src/choirbus/server.py::_stale_reason": [17],
   "mcp/src/choirbus/server.py::_typing_for_task": [17],
-  "mcp/src/choirbus/server.py::_unmention": [16],
   "mcp/src/choirbus/server.py::ask_human": [31],
   "mcp/src/choirbus/server.py::post_as_bot": [52],
   "mcp/src/choirbus/server.py::reply_as_bot": [21],
