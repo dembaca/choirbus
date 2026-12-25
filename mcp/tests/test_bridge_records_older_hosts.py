@@ -215,7 +215,7 @@ PROVEN = {
         # #1533 (0.133.0): ownerpin judges the opened pin file and folder (`_can_write`), which this walk
         # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
         # this walk reaches; no reader of a bridge record changed: the tags pass again
-        "6dcbf8f06b3b8f73e1ddd46f798798a8af99b76d76c5d14972c9854369846b64",
+        "f0ced7f125022d39403bd8979d5ef079a31785bd2db18733b70a518a1d67cd50",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
