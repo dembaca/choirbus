@@ -183,11 +183,16 @@ def survivors(items: Iterable[Item], asks: frozenset[int], processed: int, today
     for i in items:
         if i.target in asks and i.kind != OTHER:
             groups.setdefault((i.anchor, i.target), []).append(i)
-        elif i.live or (i.seq >= today and i.kind != OTHER):
+        elif _goes_on(i, today):
             out.append(i)
     for group in groups.values():
         out.extend(_settled(group, processed))
     return sorted(out, key=lambda i: i.seq)
+
+
+def _goes_on(i: Item, today: int) -> bool:
+    """An event on no open ask goes on when it is `live`, or at `today` or later unless it is an `OTHER`."""
+    return i.live or (i.seq >= today and i.kind != OTHER)
 
 
 def lapsed(items: Iterable[Item], today: int) -> list[Item]:
@@ -255,6 +260,16 @@ def _marks_of(path: Path, prior: Marks | None, now: float) -> tuple[Marks, Marks
     today = dict(found.today) if found.fresh_crash(now) else {}
     done = {ch: list(v) for ch, v in found.done.items()}
     return found, Marks(dict(found.seq), now, False, today, done, dict(found.stamp))
+
+
+def _forget_all_but(marks: Marks, named: set[str]) -> bool:
+    """Drops what `marks` keep for every channel not `named`; whether there was any."""
+    kept: tuple[dict[str, Any], ...] = (marks.seq, marks.today, marks.done, marks.stamp)
+    gone = {ch for m in kept for ch in m if ch not in named}
+    for m in kept:
+        for ch in gone:
+            m.pop(ch, None)
+    return bool(gone)
 
 
 def _without(d: dict[str, Any], ch: str) -> dict[str, Any]:
@@ -372,17 +387,11 @@ class Backlog:
         are deleted from the file at once, so a channel joined again later starts at new messages (RT-6.65 step 1).
         A channel only the credential leaves out is still named and keeps its position."""
         named = set(channels)
-        kept = (self.marks.seq, self.marks.today, self.marks.done, self.marks.stamp)
-        gone = {ch for marks in kept for ch in marks if ch not in named}
-        for ch in gone:
-            for marks in kept:
-                marks.pop(ch, None)
-        for ch in [ch for ch in self._chans if ch not in named]:
-            del self._chans[ch]
+        self._chans = {ch: c for ch, c in self._chans.items() if ch in named}
         if not self._open():
             self.settled.set()
-        if gone:
-            log.info("backlog: the people positions of %d channels no longer named are deleted", len(gone))
+        if _forget_all_but(self.marks, named):
+            log.info("backlog: the people positions of channels no longer named are deleted")
             save_marks(self.path, self.marks)
 
     def next_cuts(self, at: float) -> str:
@@ -434,6 +443,10 @@ class Backlog:
         """At or before the start (a start by time, a stream made anew) and not new: no part of the backlog."""
         return item.seq <= c.start and not self._new(c, item)
 
+    def _skipped(self, c: _Channel, item: Item) -> bool:
+        """A reconnect's repeat, done by the previous process, or at or before the start (`_before`)."""
+        return item.seq in c.seen or item.seq in c.skip or self._before(c, item)
+
     def holds(self, ch: str) -> bool:
         c = self._chans.get(ch)
         return c is not None and not c.done
@@ -441,7 +454,7 @@ class Backlog:
     def add(self, ch: str, item: Item, pending: int) -> None:
         """A delivery of the people of `ch`; an old one at or before the start (`_before`) is no part of it."""
         c = self._chans[ch]
-        if item.seq in c.seen or item.seq in c.skip or self._before(c, item):
+        if self._skipped(c, item):
             c.whole = c.whole or pending == 0  # a reconnect's repeat, done by the previous process, a start by time
             return
         c.seen.add(item.seq)
