@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import time
 from typing import Any
 
 import pytest
@@ -19,7 +20,7 @@ from test_foreigngate import AGENT, OWNER_ID, _setting, gatehost  # noqa: F401
 from test_foreigngate_release import _person_post
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
 
-from choirbus import asks, channel, foreignhold, server
+from choirbus import asks, channel, foreignhold, hookapi, server, stall
 from choirbus.websocket_inbox import WebSocketInbox, _lane
 
 ALIAS = "kim-helper"
@@ -199,6 +200,42 @@ def test_a_dropped_event_wakes_nobody(env: Any, monkeypatch: pytest.MonkeyPatch)
     got, took = asyncio.run(run())
     assert got == [] and took >= 0.15, (got, took)
     assert i._queue.empty() and not rings and i.pending == 0
+
+
+def test_the_listeners_check_leaves_a_dropped_event_out(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.63, #1613 (3) with RT-6.2 step 4 (#1510): the listener's check judges what waits in the inbox
+    (`unhanded`). Put back after the release, the old held_back event is no wake and no digest: `/v1/wake` without
+    `wait` answers no wake, also with a digest due at once."""
+    post = _post()
+    i = _setup(env, monkeypatch, post)
+    monkeypatch.setattr(server, "_inbox", i)
+    monkeypatch.setattr(WebSocketInbox, "_live", lambda _self: True)
+    monkeypatch.setattr(hookapi, "connect", None)
+    monkeypatch.setattr(hookapi, "_listens", lambda *_a: True)
+    monkeypatch.setattr(stall, "waiting", lambda: False)
+    monkeypatch.setenv("CB_LISTEN_DIGEST_SEC", "0")
+
+    async def last(*_a: Any) -> tuple[int, str, bool]:
+        return 0, "HELLO · agent", False
+
+    async def reactions(*_a: Any) -> tuple[int, dict[str, int]]:
+        return 200, {"fresh": 0}
+    monkeypatch.setattr(hookapi, "_last", last)
+    monkeypatch.setattr(hookapi, "ask_reactions", reactions)
+
+    async def run() -> dict[str, Any]:
+        held = await _hold(i, post)
+        taken = await i.take(timeout_sec=0.05)
+        assert await i._foreign.for_model(held.ask, OWNER_ID, "two") is False
+        first = await i.wait_for_events(timeout_sec=0.05)
+        assert [e.request_ok for e in first] == [True]
+        i.nack(taken)                                    # a cut read gives the old held_back event back
+        assert i.superseded(taken[0]) and taken[0] in i._waiting()
+        since = int(time.time() * 1000)
+        _, got = await hookapi.wake(i.client, {"since": str(since), "until": str(since // 1000 + 600)}, {})
+        return got
+    got = asyncio.run(run())
+    assert got["wake"] is False, got
 
 
 def test_the_digest_leaves_a_dropped_event_out(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:

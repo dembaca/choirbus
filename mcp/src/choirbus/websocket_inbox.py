@@ -1014,8 +1014,9 @@ class WebSocketInbox:
 
     def unhanded(self) -> list[ClassifiedEvent]:
         """What has not reached the agent yet, for who only looks (the listener's wake, RT-6.2
-        step 4): nothing is taken."""
-        return self._waiting()
+        step 4): nothing is taken. A held_back event a release superseded is no longer the
+        agent's (RT-6.63, #1613): left out, as the take and the digest leave it out."""
+        return [e for e in self._waiting() if not self.superseded(e)]
 
     def edits(self) -> list[unread.Pending]:
         """The queued edits that made a post name this bot (RT-6.12 step 3),
