@@ -1635,7 +1635,8 @@ async def session_start(
     if compose.has_nats_side(client):
         identity.settle(client)
         return _out("session_start", {"registered": False, "no_bot": identity.NO_BOT_STATE,
-                                      **_hook_warning()})
+                                      **_joined_warning(_hook_warning().get("warning", ""),
+                                                        *hookapi.standing_notes())})
     return _out("session_start", {"registered": False, "refused": NO_REGISTRATION, **_hook_warning()})
 
 
@@ -1856,7 +1857,8 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
-        **_joined_warning(_hook_warning().get("warning", ""), sandbox.old_host_warning(), attest.keys_warning(),
+        **_joined_warning(_hook_warning().get("warning", ""), *hookapi.standing_notes(),  # #1458
+                          sandbox.old_host_warning(), attest.keys_warning(),
                           *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
