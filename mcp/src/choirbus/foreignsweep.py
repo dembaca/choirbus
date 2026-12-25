@@ -84,7 +84,8 @@ async def sweep_once(g: Any, first: bool) -> bool:
     """Each entry one step on (`_step`); True when none of them waits to be judged."""
     stays = False
     entries = sorted(foreignhold.held_for(g.me).values(), key=lambda h: h.at)
-    g._waiting.update({h.post: h for h in entries if h.later})  # one displaced before its step is still judged
+    # one displaced before its step is still judged; one a path is acting on just now is that path's
+    g._waiting.update({h.post: h for h in entries if h.later and h.post not in g._acting})
     for held in entries:
         stays = await step(g, held, first) == fg.LATER or stays
     for out in foreignhold.out_for(g.me):
@@ -272,14 +273,28 @@ def handed_on_here(a: Any) -> bool:
 
 def claim(a: Any, waited: bool) -> bool:
     """The post is this arrival's to act on: it takes it off the waiting ones (`Gate.wait` puts it back where it
-    is not judged yet). False where this process waited for it when the arrival began and another path took it."""
-    return a.gate._waiting.pop(a.event.post.id, None) is not None or not waited
+    is not judged yet). False where this process waited for it when the arrival began and another path took it.
+    Until the arrival is done no sweep counts it as waiting."""
+    pid = a.event.post.id
+    mine = a.gate._waiting.pop(pid, None) is not None or not waited
+    if mine:
+        a.gate._acting[pid] = a.event
+    return mine
+
+
+def due(g: Any, held: Held) -> bool:
+    """The entry may still come through; one that may not is waited for no more."""
+    if held.releasable(time.time()):
+        return True
+    g._waiting.pop(held.post, None)
+    return False
 
 
 async def recall(g: Any, pid: str, event: Any, channel_type: str | None) -> Held | None:
     """No open entry of `pid`, and none in the store: its waiting one may be displaced. With its event it is
-    judged from the timer; without one, the entry this process waits for stands in."""
-    if pid in foreignhold.held_for(g.me):
+    judged from the timer; without one, the entry this process waits for stands in, unless it handed the post on."""
+    if pid in foreignhold.held_for(g.me) or foreignhold.settled_here(foreignhold.key(g.me, pid)):
+        g._waiting.pop(pid, None)
         return None
     if event is None:
         waiting: Held | None = g._waiting.get(pid)
@@ -330,6 +345,8 @@ def queued(g: Any, event: Any) -> None:
 
 def done(g: Any, event: Any) -> None:
     """`event` went the inbox's way to its end, or was cancelled: no longer in flight."""
+    if g._acting.get(event.post.id) is event:
+        del g._acting[event.post.id]
     entry = foreignhold.key(g.me, event.post.id)
     events = [e for e in g._handing.get(entry, []) if e is not event]
     if events:

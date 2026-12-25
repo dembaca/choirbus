@@ -392,3 +392,84 @@ def test_the_late_retry_of_a_failed_ask_never_frees_the_slot_of_the_next_try(
         await t
     asyncio.run(run())
     assert most == [foreignhold.RESERVED] and len(gatehost.asked) == 1, (most, len(gatehost.asked))
+
+
+@pytest.mark.parametrize("path", ["passes", "held with no entry"])
+def test_a_sweep_that_lists_a_post_while_it_is_acted_on_does_not_act_again(
+        monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    """A timer took the post and writes; a sweep lists the entries just then, still waiting in the store, and
+    reaches its step after the agent collected the post: once."""
+    _setting("approved", ("alice",))
+    flag = _flagged(monkeypatch)
+    monkeypatch.setattr(foreigngate, "RETRY_SEC", 1000.0)
+    c = Port()
+    g = _judging(c)
+    e = _person_post()
+    c.memory[e.post.id] = e.post
+
+    async def run() -> None:
+        events = await _twice_in_doubt(g, monkeypatch, e)
+        flag[0] = False
+        if path == "passes":
+            _offer(_record("approved", at=30, people=("stranger",)))
+        else:
+            monkeypatch.setattr(foreignhold, "PER_PERSON", 0)
+        listed, go = asyncio.Event(), asyncio.Event()
+        sweeps = _sweep_while_writing(g, monkeypatch, listed, go)
+        await g.safely(e.post.id, event=events[-1], channel_type=None)
+        await asyncio.to_thread(foreignhold.collected, foreignhold.key(AGENT, e.post.id))
+        go.set()
+        await sweeps[0]
+    asyncio.run(run())
+    assert [q.held_back for q in g.inbox.queued] == [path != "passes"]
+
+
+def _sweep_while_writing(g: Any, monkeypatch: pytest.MonkeyPatch, listed: Any, go: Any) -> list[Any]:
+    """A sweep started when the judged post's write is about to run; its step waits for `go`."""
+    sweeps: list[Any] = []
+    real_step, real_off = foreignsweep.step, foreignsweep.off_loop
+
+    async def step(gate_: Any, held: Any, first: bool) -> str:
+        listed.set()
+        await go.wait()
+        return await real_step(gate_, held, first)
+
+    async def off(fn: Any, *args: Any, **kw: Any) -> Any:
+        if fn in (foreignhold.settle, foreignhold.hold) and not sweeps:
+            sweeps.append(asyncio.ensure_future(foreignsweep.sweep_once(g, False)))
+            await listed.wait()
+        return await real_off(fn, *args, **kw)
+    monkeypatch.setattr(foreignsweep, "step", step)
+    monkeypatch.setattr(foreignsweep, "off_loop", off)
+    monkeypatch.setattr(foreigngate, "_off_loop", off)
+    return sweeps
+
+
+@pytest.mark.parametrize("path", ["too old to wait", "lapsed", "post gone", "handed on already"])
+def test_a_post_that_waits_no_more_is_forgotten(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    """The posts the process waits for do not pile up in a long-running one."""
+    _setting("approved", ("alice",))
+    _flagged(monkeypatch)
+    monkeypatch.setattr(foreigngate, "RETRY_SEC", 1000.0)
+    monkeypatch.setattr(foreigngate, "SWEEP_WAIT_SEC", 0.0)
+    c = Port()
+    g = _judging(c)
+    e = _person_post()
+    if path == "too old to wait":
+        e.post = dataclasses.replace(e.post, create_at=e.post.create_at - 25 * 3600 * 1000)
+    c.memory[e.post.id] = e.post
+    key = foreignhold.key(AGENT, e.post.id)
+
+    async def run() -> None:
+        await g.inbox._classified(e, None)
+        if path == "lapsed":
+            foreignhold._change(lambda s: foreignhold._set(s, key, at=int(time.time()) - foreignhold.HELD_SEC - 10))
+            await g.safely(e.post.id, event=e, channel_type=None)
+        elif path == "post gone":
+            del c.memory[e.post.id]
+            await g.safely(e.post.id)
+        elif path == "handed on already":
+            foreignhold.queued(key)
+            await g._judge_again(e, None)
+    asyncio.run(run())
+    assert not g._waiting
