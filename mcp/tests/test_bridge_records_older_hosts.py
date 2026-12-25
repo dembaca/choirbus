@@ -46,9 +46,6 @@ JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mod
 PROVEN = {
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal":
         "37755cda2920fb3e0ee1fb7651e12c087e4bb6290e9bc37cbfb8cf79ccdc6f2c",
-        # #1615: natsbus logs in once more when an agent's presence is newer than its attestation
-        # (`_check_stale_records`, `_hello_since`), which this walk reaches; no reader of a bridge
-        # record changed: the tags pass again
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
@@ -193,7 +190,9 @@ PROVEN = {
         # #1495 (0.132.0, RT-6.63 step 4): trust.State says that the login service's word is only not read yet
         # (`unread`), ownerkeys sets it and foreignrecord counts its wait by foreignterm's clock, which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
-        "eee66d4b030625f36c70a7e4360dde3920fb21646b31103ccc0105b1c6a2d9a4",
+        # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        "6af3010f1b9d1010e392f29fdc3bc86ac86b5b39539a3ac36ea29ddef66ac4f7",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
