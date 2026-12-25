@@ -1847,6 +1847,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         "lobby": client.channel_name,
         **_lobby_note(client),  # #1326: a hint
         **({"over_nats": over} if (over := lease.nats_visibility()) else {}),
+        **lease.renewal_held(),  # RT-6.38 step 1
         **_closed_line(),  # RT-6.50 step 8: halted or retired homes
         **_nats_proxy_line(),  # RT-6.36 step 1, #658
         **_cli_line(),  # #673: the shell clients' folder
@@ -2142,6 +2143,7 @@ async def bus_info() -> str:
     name (RT-6.22), crown. ask_mode: RT-6.25. mandate: RT-6.26. debug: RT-6.31.
     release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: the shell clients' folder.
     closed_homes: RT-6.50 step 8; its why is data.
+    renewal_held_by: agents whose version moves the crown at the 23 h renewal (RT-6.38 step 1).
     settings: RT-6.48; never copy its computed value.
     trust: RT-6.52, RT-6.55; its warning on a host without a pin is for your human, who lists a
     passkey in the console's "Your Passkeys" page; never pin a key yourself.

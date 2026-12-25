@@ -524,6 +524,18 @@ async def home_lost(client: ChatPort) -> None:
     await command(client, "tick")
 
 
+def renewal_held() -> dict[str, Any]:
+    """bus_info's `renewal_held_by` (RT-6.38 step 1): the agents because of which the next renewal
+    of this home's crown would go out as a plain claim, {} when none; never raises."""
+    read = getattr(_nats_source, "renewal_held_by", None)  # a stand-in of a test has none
+    try:
+        held = read(_nats_home) if read is not None and _nats_home else []
+    except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
+        log.info("who holds the renewal back is unreadable: %s", type(exc).__name__)
+        return {}
+    return {"renewal_held_by": [{"agent": agent, "version": version} for agent, version in held]} if held else {}
+
+
 def crown_view_line(view: CrownView) -> str:
     """The `crown` debug line (RT-6.31, RT-6.38 step 9): the view as one tick sees it. NATS names
     only, never a value."""
