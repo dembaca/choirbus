@@ -945,6 +945,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.2 step 3 (0.132.0): turnend.py takes `back`, the BYE of an earlier server process (code lines, no model text).
 # #1494 (0.133.0): SKILL.md and the instructions: `followed` by your human's follow, which may be unsigned (RT-6.64).
 # #1510 (0.133.0): turnend.py: the listener's wake texts built by helpers, the same words.
+# #1530 (0.133.0): the OpenCode plugin's two refusals of a second session drop the "under corral" clause.
 _MODEL_TEXT_SHA256 = "666a196b53844772c9199235b4e237301b3e3d240206a40c1b2f05bc22b80745"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
