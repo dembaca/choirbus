@@ -4579,21 +4579,31 @@ async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[
     _mark_unsigned(uid, root, cls, event.kind, item, got, card=card)
 
 
-def _card_judge(client: ChatPort) -> Callable[[Post, Reaction, Mapping[str, Any]], Awaitable[dict[str, bool]]]:
+# #1596: an answer this process cannot judge again, most often after a restart: not unsigned, and no approval.
+NOT_VERIFIED_HINT = ("this answer was not checked again here (a restart forgets it), so it is not an approval: unless "
+                     "you acted on it before, ask the person to answer again or to give the go at your terminal")
+
+
+def _not_verified() -> dict[str, Any]:
+    return {"not_verified": True, "not_verified_hint": NOT_VERIFIED_HINT}
+
+
+def _card_judge(client: ChatPort) -> Callable[[Post, Reaction, Mapping[str, Any]], Awaitable[dict[str, Any]]]:
     """#1596 (RT-6.11): what `get_thread` and `list_recent` say on the card of an own ask's answer."""
-    async def judge(post: Post, reaction: Reaction, facts: Mapping[str, Any]) -> dict[str, bool]:
+    async def judge(post: Post, reaction: Reaction, facts: Mapping[str, Any]) -> dict[str, Any]:
         try:
             return await _card_marks(client, post, reaction, facts)
         except Exception as exc:  # noqa: BLE001 — in doubt it says so rather than nothing
             log.info("the answer on the card of %s was not judged: %s", post.id, exc)
-            return {"unsigned": True} if trust.pinned() else {}
+            return _not_verified() if trust.pinned() else {}
     return judge
 
 
 async def _card_marks(client: ChatPort, post: Post, reaction: Reaction,
-                      facts: Mapping[str, Any]) -> dict[str, bool]:
+                      facts: Mapping[str, Any]) -> dict[str, Any]:
     """The marks the event of this answer would carry, by the same judgement (_judge_unsigned).
-    `signed` is what this process checked: after a restart a signed yes reads as unsigned."""
+    `signed` is what this process checked: where it cannot say (signed_answer None) and the answer
+    would count only signed, the card says `not_verified`, never `unsigned`."""
     uid = (await identity.self_me(client)).id
     emoji = reaction.emoji_name
     answer = asks.answer_of(emoji)
@@ -4604,12 +4614,14 @@ async def _card_marks(client: ChatPort, post: Post, reaction: Reaction,
     port = compose.nats_port_of(client)
     item: dict[str, Any] = {"answer": answer, "choice": asks.choice_of(emoji), "chosen": facts.get("chosen"),
                             "emoji": emoji, "expired": facts.get("expired")}
-    if port is not None and port.signed_answer(post.id, reaction.user_id, emoji):
+    signed = None if port is None else port.signed_answer(post.id, reaction.user_id, emoji)
+    if signed:
         item["signed"] = True
     event = SimpleNamespace(kind="reaction", post=SimpleNamespace(user_id=reaction.user_id))
     await _judge_unsigned(uid, post.id, gate.TRUSTED, event, item, card=True)
     marks = {"unsigned": "unsigned", "not_approver": "answer_not_approver"}  # as slim names them
-    return {name: True for key, name in marks.items() if item.get(key)}
+    got: dict[str, Any] = {name: True for key, name in marks.items() if item.get(key)}
+    return _not_verified() if got and signed is None else got
 
 
 def _human_task(event: Any, item: dict[str, Any]) -> bool:

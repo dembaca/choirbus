@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -27,14 +28,21 @@ async def _card(ask: str) -> dict[str, Any]:
     (card,) = [p["ask_card"] for p in thread["posts"] if p["id"] == ask]
     recent = json.loads(await server.list_recent())
     (other,) = [p["ask_card"] for p in recent if p["id"] == ask]
-    keys = ("answer", "chosen", "unsigned", "not_approver")
+    keys = ("answer", "chosen", "unsigned", "not_approver", "not_verified")
     assert {k: other.get(k) for k in keys} == {k: card.get(k) for k in keys}
     return card
 
 
 def _uncounted(card: dict[str, Any]) -> bool:
     assert card["answer"] == "yes" and card["chosen"] == "go"
+    assert "not_verified" not in card
     return card.get("unsigned") is True
+
+
+def _not_verified(card: dict[str, Any]) -> bool:
+    """The third state: the yes is shown, neither as unsigned nor as one that approves."""
+    assert card["answer"] == "yes" and "unsigned" not in card
+    return card.get("not_verified") is True and "not an approval" in card["not_verified_hint"]
 
 
 @pytest.mark.parametrize("level", ["all", "host"], ids=["nothing-waived", "host-only"])
@@ -66,11 +74,45 @@ async def test_an_unsigned_yes_stays_marked_once_the_ask_is_closed(host: Host) -
     assert _uncounted(await _card(ask))
 
 
-async def test_after_a_restart_a_signed_yes_reads_as_unsigned_rather_than_as_nothing(host: Host) -> None:
+@pytest.mark.parametrize("signed", [True, False], ids=["was-signed", "was-unsigned"])
+async def test_after_a_restart_a_yes_reads_as_not_verified_never_as_approval(host: Host, signed: bool) -> None:
     ask = await host.ask(**IMPACT)
-    assert (await host.console(proof=True)) is not None
+    if signed:
+        assert (await host.console(proof=True)) is not None
+    else:
+        await host.react(ask)
     host.port._answered.clear()  # what a restarted process remembers
-    assert _uncounted(await _card(ask))
+    card = await _card(ask)
+    assert _not_verified(card)
+    assert card["not_verified_hint"] == server.NOT_VERIFIED_HINT
+
+
+async def test_a_signed_yes_that_came_again_reads_as_not_verified(host: Host) -> None:
+    ask = await host.ask(**IMPACT)
+    await host.react(ask)
+    host.port._spent_before[(ask, OWNER)] = 0.0  # its signed approval came again, the nonce spent
+    assert _not_verified(await _card(ask))
+
+
+async def test_after_a_restart_a_yes_that_needs_no_signature_carries_no_mark(host: Host) -> None:
+    host.setting("host")
+    ask = await host.ask(**IMPACT)
+    await host.react(ask)
+    host.port._answered.clear()
+    assert not _uncounted(await _card(ask))
+
+
+async def test_another_agents_ask_gets_no_mark(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    ask = await host.ask(**IMPACT)
+    await host.react(ask)
+    host.port._answered.clear()
+
+    async def other(_client: object) -> Any:
+        return SimpleNamespace(id="another-agent")
+
+    monkeypatch.setattr(server.identity, "self_me", other)
+    card = await _card(ask)
+    assert card["answer"] == "yes" and "unsigned" not in card and "not_verified" not in card
 
 
 async def test_a_plain_no_needs_no_mark(host: Host) -> None:
@@ -89,7 +131,7 @@ async def test_a_judgement_that_fails_marks_the_yes(host: Host, monkeypatch: pyt
         raise OSError("the asks file cannot be read")
 
     monkeypatch.setattr(server, "_judge_unsigned", broken)
-    assert _uncounted(await _card(ask))
+    assert _not_verified(await _card(ask))
 
 
 async def test_a_host_without_a_pin_marks_nothing(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
