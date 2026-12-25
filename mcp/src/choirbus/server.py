@@ -5351,6 +5351,7 @@ async def _prompt_request(port: Any, rid: str, pending: permission.Pending, text
     try:
         pending.post_id = await port.permission_prompt(rid, pending.to, pending.name, text, pending.offer,
                                                        written=pending.went_out)
+        pending.named = port.permission_now()  # RT-6.13 step 7: no message of its own before this is an answer
     except Exception as exc:  # noqa: BLE001 — the caller raises it again
         return exc
     finally:
@@ -5433,9 +5434,10 @@ def _meant(emoji: str | None) -> str | None:
 async def _post_known(anchor: str, message: natsbus.PersonMessage) -> None:
     """Waits for the bridge's word which prompt a post is, when an answer to a prompt hangs on that post
     and the request for one to this very person is out (RT-6.13 step 11). A `yes <id>` as a message of
-    its own waits the same way for the request of the prompt with that id, since it counts only once the
-    bridge has named that prompt's post (step 7). The home's other messages come behind it, so a remark,
-    a no as a message of its own and anyone else's wait for nothing."""
+    its own waits the same way for the request of the prompt with that id. It does not count then, being
+    older than the bridge's answer (step 7); it waits so that the line about it lands under the prompt's
+    post. The home's other messages come behind it, so a remark, a no as a message of its own and anyone
+    else's wait for nothing."""
     if message.kind == "reaction":
         if _meant(message.emoji):
             await _relay.settled(message.mm, anchor)
@@ -5480,33 +5482,37 @@ def _verdict_refused(port: Any, anchor: str, answer: tuple[natsbus.PersonMessage
         return "not under the prompt"
     if not port.permission_refuses(anchor):
         return "not a trusted approver"
-    if not_for_it := _not_for_this_prompt(at, behavior, pending):
+    if not_for_it := _not_for_this_prompt(answer, behavior, pending):
         return not_for_it
     if behavior == "deny":
         return ""
     return "" if _unsigned_yes_counts(port, anchor, pending) else UNSIGNED_VERDICT
 
 
-def _not_for_this_prompt(at: float, behavior: str, pending: permission.Pending) -> str:
-    """Why an answer of the server's time `at` is none to this prompt, "" when it may be (RT-6.13 step 7).
-    A verdict counts only for a prompt that was asked before it: Claude Code's ids come again, so the id
-    alone says not which prompt was meant. Both times are the bus server's, never the host's. Where the
-    prompt's time is not known, or its post is not (a yes as a message of its own names the id alone), a
-    yes does not count; a no still denies."""
-    if pending.since and not at > pending.since:
+def _not_for_this_prompt(answer: tuple[natsbus.PersonMessage, float], behavior: str,
+                         pending: permission.Pending) -> str:
+    """Why an answer (the message and the server's time of it) is none to this prompt, "" when it may be
+    (RT-6.13 step 7). A verdict counts only for a prompt that was asked before it: Claude Code's ids come
+    again, so the id alone says not which prompt was meant. Both times are the NATS server's. The prompt's
+    is the one of its add; for a yes as a message of its own, which names the id alone, the one of the
+    bridge's answer that names the post, since the person saw no DM before. Where that time is not known,
+    or the post is not, a yes does not count; a no still denies."""
+    message, at = answer
+    asked = pending.since
+    if behavior == "allow" and message.kind == "post" and message.mm_root is None:
+        if not pending.post_id:
+            return UNPOSTED_PROMPT
+        asked = pending.named
+    if asked and not at > asked:
         return OLDER_VERDICT
-    if behavior == "deny":
-        return ""
-    if not pending.since:
-        return UNTIMED_PROMPT
-    return "" if pending.post_id else UNPOSTED_PROMPT
+    return "" if asked or behavior == "deny" else UNTIMED_PROMPT
 
 
 def _elsewhere(message: natsbus.PersonMessage, behavior: str, pending: permission.Pending) -> bool:
     """Whether an answer hangs on another post than the prompt's. A reply counts in the prompt's own
     thread only. A top-level `yes <id>` or `no <id>` names the id alone: one bridge serves the home, and
     it carries such a post only from the DM of that very prompt (RT-6.13 step 7); whether it is newer than
-    the prompt, and for a yes whether the prompt's post is known, `_not_for_this_prompt` says. When the
+    the prompt, and for a yes than the bridge's word on its post, `_not_for_this_prompt` says. When the
     bridge's answer was lost nobody knows the prompt's post: a reply that denies counts by its id then,
     one that allows does not."""
     under = message.mm if message.kind == "reaction" else message.mm_root
@@ -5536,7 +5542,10 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: fl
     behavior, rid = verdict
     pending = _relay.get(rid)
     if pending is None or not pending.to:
-        await _not_open(port, rid, behavior, at)
+        permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
+        await _permission_line(port, rid, f"No open permission prompt `{rid}`: answered in the terminal, "
+                                          "or more than 24 h old.",
+                               outcome=permission.LAPSED if rid in _relay.lapsed else "")
         return
     refused = _verdict_refused(port, anchor, (message, at), behavior, pending)
     if refused:
@@ -5545,19 +5554,6 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: fl
             await _tell_refused_yes(port, rid, pending, refused)
         return
     await _permission_sent(port, rid, pending, behavior)
-
-
-async def _not_open(port: Any, rid: str, behavior: str, at: float) -> None:
-    """An answer to an id that is not open: the line that says so, which closes what the bridge still
-    holds under the id. None for a message from before this process, which the bus delivers again to
-    each new one (RT-6.13 step 7): the relay log alone."""
-    if port.permission_before_start(at):
-        permission.note("unknown id", rid, reason=f"{behavior} from before this process for an id that is not open")
-        return
-    permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
-    await _permission_line(port, rid, f"No open permission prompt `{rid}`: answered in the terminal, "
-                                      "or more than 24 h old.",
-                           outcome=permission.LAPSED if rid in _relay.lapsed else "")
 
 
 async def _permission_sent(port: Any, rid: str, pending: permission.Pending, behavior: str, via: str = "") -> None:

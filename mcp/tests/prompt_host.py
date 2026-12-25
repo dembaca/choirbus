@@ -181,12 +181,15 @@ class Host:
         await self.hears(body, **kw)
         await self.settle()
 
-    async def dm(self, text: str = "", *, sender: str = OWNER, **where: str) -> None:
+    async def dm(self, text: str = "", *, sender: str = OWNER, at: float | None = None, **where: str) -> None:
         """An answer in the DM, the owner's, as the bridge carries it: a text, under the post `root` when
-        that is given, or the reaction `emoji` on the prompt's post."""
+        that is given, or the reaction `emoji` on the prompt's post. `at` is the server's time of it, 5 s after
+        the newest the bus has seen unless given; the bus takes it into its clock before it hands the message on."""
+        at = self.fake.server_now + 5 if at is None else at
+        self.fake.server_now = max(self.fake.server_now, at)
         message = PersonMessage("reaction", POST, "ann", emoji=where["emoji"]) if "emoji" in where else \
             PersonMessage("post", ANSWER, "ann", text=text, mm_root=where.get("root"))
-        await self.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, sender, 1, ASKED + 5, message))
+        await self.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, sender, 1, at, message))
 
     async def turn_ends(self) -> None:
         await server.permissions_obsolete(self.port)

@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 from fakes import WORK
 from test_nats_port import ME
-from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, until
+from test_natsbus import FakeLogin, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _reply, _unit_bus, until
 from test_planb_piece1 import _record
 from test_planb_piece6 import _att
 from test_planb_piece7 import Carrier, _world
@@ -41,7 +41,7 @@ from choirbus import (
     trust,
 )
 from choirbus.nats_port import NatsPort, NatsPortError
-from choirbus.natsbus import Attestation, NatsSettings, PersonMessage
+from choirbus.natsbus import Attestation, NatsSettings, PersonMessage, encode_presence
 
 REQUEST = {"request_id": "abcde", "tool_name": "Bash",
            "description": "Comment on PROJ-1", "input_preview": '{"command": "jira comment PROJ-1"}'}
@@ -581,18 +581,147 @@ async def test_without_a_server_time_for_the_prompt_a_yes_does_not_count_and_a_n
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
 
 
-@pytest.mark.parametrize("answer", [YES, NO], ids=["yes", "no"])
-async def test_an_answer_from_before_this_process_to_an_id_that_is_not_open_gets_no_line(
+@pytest.mark.parametrize("answer", [YES, NO, UP, DOWN], ids=["yes", "no", "thumbs up", "thumbs down"])
+async def test_an_older_answer_to_the_hosts_own_open_prompt_closes_nothing_at_the_bridge(
         world: World, answer: PersonMessage) -> None:
-    """RT-6.13 step 7: a person's direct message the bus delivers again to a new process is no news to
-    the bridge; one sent since the process started still gets the line."""
-    born = world.port._born_ms / 1000
-    await _hears(world, answer, born - 5)
-    assert world.ops("note") == [] and _verdicts(world) == []
-    assert [(step, rid) for step, rid, _ in world.notes] == [("unknown id", "abcde")]
-    await _hears(world, answer, born + 5)
+    """RT-6.13 step 7: an answer that is older than the open prompt of its id is not that prompt's, so no
+    line with a closing effect goes to the bridge for it: a yes gets the line that leaves it open, a no
+    the relay log alone."""
+    await _prompted(world)
+    await _hears(world, answer, OLD)
+    assert [n for n in world.ops("note") if n["close"] is not False] == []
+    assert server._relay.get("abcde") is not None and _verdicts(world) == []
+
+
+@pytest.mark.parametrize("answer", [YES, NO], ids=["yes", "no"])
+async def test_an_answer_to_an_id_that_is_not_open_gets_the_line_whatever_its_age(
+        world: World, answer: PersonMessage) -> None:
+    """RT-6.13 step 7: also one from before this process: where the bridge still holds a prompt under
+    the id, the person learns that their answer reached nobody, and the id is free again."""
+    await _hears(world, answer, 1_000.0)
+    await _hears(world, answer, FRESH)
+    assert [(n["id"], n["close"]) for n in world.ops("note")] == [("abcde", True)] * 2
+    assert all("No open permission prompt" in n["text"] for n in world.ops("note"))
+
+
+@pytest.mark.parametrize("answer", [YES, REPLY_YES, UP], ids=["yes", "yes in the thread", "thumbs up"])
+async def test_a_prompt_asked_while_the_servers_time_is_not_known_takes_no_yes_and_a_no(
+        world: World, answer: PersonMessage) -> None:
+    """RT-6.13 step 7: the bus has only stamps of messages delivered again (after a start or a new
+    connection), or none for too long (after the machine slept): `server_now` is an old time then, and
+    an answer stamped after it may still be older than the prompt. So a yes does not count, a no denies."""
+    world.fake.server_now, world.fake.clock_known = OLD - 3600, False
+    await _prompted(world)
+    await _hears(world, answer, OLD)  # between the stamp the bus holds and the real now
+    await _hears(world, answer, FRESH)
+    assert _verdicts(world) == [] and server._relay.get("abcde") is not None
+    assert world.notes.count(("verdict refused", "abcde", "the prompt's time is not known")) == 2
     (note,) = world.ops("note")
-    assert note["id"] == "abcde" and "No open permission prompt" in note["text"]
+    assert note["close"] is False and note["text"] == permission.untimed_yes("abcde")
+    await _hears(world, NO)
+    assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
+
+
+# --- the bus's clock for a prompt (RT-6.13 step 7) ---------------------------------------------------
+
+NOW = 1_800_000_000.0  # the server's time in these tests
+
+
+class _Clocks:
+    """The host's two clocks, set by hand: `mono` stands still while the machine sleeps, `wall` does not."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.mono, self.wall = 500.0, 1_000_000.0  # a wall clock that is plainly wrong
+        monkeypatch.setattr(natsbus.time, "monotonic", lambda: self.mono)
+        monkeypatch.setattr(natsbus.time, "time", lambda: self.wall)
+
+    def pass_(self, sec: float) -> None:
+        self.mono += sec
+        self.wall += sec
+
+
+async def _presence_at(bus: Any, seq: int, t: float, pending: int = 0, who: str = "agent-b") -> None:
+    reply = _presence_reply(bus, seq, seq, t)[:-1] + str(pending)
+    await bus._on_presence_msg(FakeMsg(f"presence.-.{who}", reply, encode_presence("online")))
+
+
+async def _live(bus: Any, t: float = NOW) -> None:
+    """The stored presences are read, then one comes that was published on this connection's watch."""
+    await _presence_at(bus, 1, t - 86_400.0)
+    await _presence_at(bus, 2, t)
+
+
+async def test_unit_the_clock_is_not_known_while_the_bus_has_only_stamps_delivered_again(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7: stored presences and a stored direct message move `server_now`, and say nothing
+    of the present; the first presence after the stored ones were read does."""
+    clocks, (bus, _) = _Clocks(monkeypatch), _unit_bus()
+    assert bus.server_clock() == 0.0
+    await _presence_at(bus, 1, NOW - 7200.0, pending=2)
+    await _presence_at(bus, 2, NOW - 3600.0, pending=1)
+    body = json.dumps({"v": 1, "kind": "post", "text": "yes abcde", "name": "x", "mm": ANSWER, "files": 0}).encode()
+    await bus._on_deliver("@dm", f"bus.hu.dm.{bus.name}.kim~x", _reply(bus, "@dm", 5, 1, NOW - 600.0), body)
+    assert bus.server_now == NOW - 600.0 and bus.server_clock() == 0.0
+    await _presence_at(bus, 3, NOW - 1800.0)  # the last stored one: nothing is pending behind it
+    assert bus.server_clock() == 0.0
+    await _presence_at(bus, 4, NOW)
+    assert bus.server_clock() == NOW
+    clocks.pass_(12.25)
+    assert bus.server_clock() == NOW + 12.25  # carried on by the monotonic clock, not rounded
+
+
+async def test_unit_the_clock_is_never_behind_a_stamp_the_bus_has_seen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7: whatever was delivered is not newer than a time taken after it."""
+    _Clocks(monkeypatch)
+    bus, _ = _unit_bus()
+    await _live(bus)
+    body = json.dumps({"v": 1, "kind": "post", "text": "yes abcde", "name": "x", "mm": ANSWER, "files": 0}).encode()
+    await bus._on_deliver("@dm", f"bus.hu.dm.{bus.name}.kim~x", _reply(bus, "@dm", 5, 1, NOW + 0.5), body)
+    assert bus.server_clock() == NOW + 0.5
+
+
+async def test_unit_a_new_connection_knows_the_clock_only_from_its_own_fresh_stamp(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    _Clocks(monkeypatch)
+
+    async def no_login(calls: int) -> None:
+        raise RuntimeError("no login in this test")
+
+    bus = natsbus.NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(no_login),
+                          "alice", lambda e: None)
+    await _live(bus)
+    assert bus.server_clock() == NOW
+    with pytest.raises(RuntimeError):
+        await bus._open()  # it gets no further than the login; what the old connection knew is gone
+    assert bus.server_clock() == 0.0 and bus.server_now == NOW
+
+
+async def test_unit_after_a_sleep_the_clock_is_not_known_or_runs_on_by_the_wall_clock(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7: the monotonic clock stands still while the machine sleeps. More than 90 s by the
+    wall clock without a stamp: not known. Less: the larger of the two clocks' spans carries it on."""
+    clocks, (bus, _) = _Clocks(monkeypatch), _unit_bus()
+    await _live(bus)
+    clocks.wall += 60.0
+    assert bus.server_clock() == NOW + 60.0
+    clocks.wall += 30.5
+    assert bus.server_clock() == 0.0
+    await _presence_at(bus, 3, NOW + 91.0)  # the next stamp after the wake
+    assert bus.server_clock() == NOW + 91.0
+
+
+@pytest.mark.parametrize("jump", [6 * 3600.0, -6 * 3600.0, 60.0, -60.0, 0.0])
+async def test_unit_a_wrong_host_clock_never_sets_the_servers_time_back(
+        monkeypatch: pytest.MonkeyPatch, jump: float) -> None:
+    """RT-6.13 step 7: the wall clock is wrong from the start here, and jumps on top. The time is then
+    not known, or it is no earlier than the stamp carried on by the monotonic clock: an older answer
+    never becomes a newer one by the host's clock."""
+    clocks, (bus, _) = _Clocks(monkeypatch), _unit_bus()
+    await _live(bus)
+    clocks.pass_(5.0)
+    clocks.wall += jump
+    assert bus.server_clock() == 0.0 or bus.server_clock() >= NOW + 5.0
+    assert (bus.server_clock() == 0.0) is (abs(jump) > 90 or jump < 0)
 
 
 # --- the bus: the lane on the DM consumer ------------------------------------------------------

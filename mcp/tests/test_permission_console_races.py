@@ -19,6 +19,7 @@ from prompt_host import (
     KEY,
     OTHER_KEY,
     OWNER,
+    ASKED,
     POST,
     Host,
     deny,
@@ -284,13 +285,13 @@ async def test_a_message_that_is_no_answer_under_the_post_waits_for_nothing(host
     await _while_the_request_is_out(host, lambda: host.dm(**how))
 
 
-@pytest.mark.parametrize(("ends", "told", "still_open"), [("named", ["allow"], False), ("refused", [], False),
-                                                          ("lost", [], True)])
-async def test_a_yes_of_its_own_waits_for_the_bridges_word_on_the_prompt(
-        host: Host, ends: str, told: list[str], still_open: bool) -> None:
-    """RT-6.13 step 7: a `yes <id>` as a message of its own counts only once the bridge has named the
-    prompt's post. While the request is out it waits; then it counts, or the bridge refused the prompt
-    and nothing is open, or the answer was lost and the person is sent to the terminal."""
+@pytest.mark.parametrize(("ends", "still_open"), [("named", True), ("refused", False), ("lost", True)])
+async def test_a_yes_of_its_own_from_while_the_request_is_out_never_counts(
+        host: Host, ends: str, still_open: bool) -> None:
+    """RT-6.13 step 7: a `yes <id>` as a message of its own that is there before the bridge's answer was
+    not written to this prompt, whose DM the person had not seen. It waits only so that its line lands
+    under the right post: the bridge names the post and the person is asked to answer again, or it
+    refused the prompt and nothing is open, or its answer was lost and the person is sent to the terminal."""
     host.pins, waiting = trust.UNPINNED, []
     host.bridge.lost, host.bridge.refuse = ends == "lost", "already open" if ends == "refused" else ""
 
@@ -302,9 +303,35 @@ async def test_a_yes_of_its_own_waits_for_the_bridges_word_on_the_prompt(
     host.bridge.before = says_yes
     await host.asks()
     await within(waiting[0])
-    assert host.claude == told and host.is_open() is still_open
+    assert host.claude == [] and host.is_open() is still_open
     lines = [n["text"] for n in host.bridge.notes if not n["close"]]
-    assert lines == ([permission.unposted_yes(ID)] if ends == "lost" else [])
+    assert lines == {"named": [permission.older_yes(ID)], "lost": [permission.unposted_yes(ID)], "refused": []}[ends]
+    if ends == "named":  # one line, also for a second one; a yes written after the bridge's answer counts
+        await host.dm(f"yes {ID}", at=ASKED)
+        assert len(host.bridge.notes) == 1 and host.claude == []
+        await host.dm(f"yes {ID}")
+        assert host.claude == ["allow"]
+
+
+@pytest.mark.parametrize(("how", "told"), [({"text": f"yes {ID}"}, []), ({"text": f"yes {ID}", "root": POST}, ["allow"]),
+                                           ({"emoji": "+1"}, ["allow"]), ({"text": f"no {ID}"}, ["deny"])], ids=str)
+async def test_a_yes_of_its_own_stamped_before_the_bridges_answer_and_delivered_after_it_does_not_count(
+        host: Host, how: Obj, told: list[str]) -> None:
+    """RT-6.13 step 7: for a `yes <id>` as a message of its own the prompt's time is the moment the
+    bridge's answer arrives. A reply under the post, a reaction on it and a no keep the time of the add."""
+    host.pins = trust.UNPINNED
+
+    async def time_passes() -> None:
+        host.fake.server_now = ASKED + 10
+
+    host.bridge.after = time_passes
+    await host.asks()
+    await host.dm(**how, at=ASKED + 5)
+    assert host.claude == told
+    if not told:
+        assert [n["text"] for n in host.bridge.notes] == [permission.older_yes(ID)]
+        await host.dm(**how, at=ASKED + 15)
+        assert host.claude == ["allow"]
 
 
 async def test_a_yes_of_its_own_that_waits_holds_up_no_message_that_is_handled_beside_it(host: Host) -> None:
@@ -321,7 +348,7 @@ async def test_a_yes_of_its_own_that_waits_holds_up_no_message_that_is_handled_b
     host.bridge.before = both
     await host.asks()
     await within(waiting[0])
-    assert host.claude == ["allow"]
+    assert host.claude == [] and host.is_open()
 
 
 async def test_an_answer_waits_only_for_a_request_that_could_name_its_post() -> None:

@@ -87,6 +87,7 @@ class FakeNats:
         self.flags: dict[str, dict[str, tuple[bool, str]]] = {}  # channel -> agent -> (take, to)
         self.handovers: dict[str, tuple[str, str, float]] = {}  # channel -> (holder, taker, server time)
         self.server_now = 0.0  # the newest server time seen (RT-6.38)
+        self.clock_known = True  # a fresh stamp of this connection stands behind `server_clock` (RT-6.13 step 7)
         self.claims: dict[str, dict[str, tuple[int, float]]] = {}  # channel -> agent -> (sequence, server time)
         self.echo_age = 0.0  # monotonic seconds since the own presence came back (RT-6.38 step 2)
         self.echo_wall_age: float | None = None  # its wall-clock age when a test sets one (#539)
@@ -175,6 +176,10 @@ class FakeNats:
 
     def own_echo_age(self) -> float:
         return self.echo_age
+
+    def server_clock(self) -> float:
+        """The server's time now as far as it is known: `server_now` here, 0.0 once a test says it is not."""
+        return self.server_now if self.clock_known else 0.0
 
     def own_echo_proof_age(self) -> float:
         """The monotonic age, or the wall age when a test sets one (a sleep, a clock set back)."""

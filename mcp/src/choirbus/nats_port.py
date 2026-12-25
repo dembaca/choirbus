@@ -527,6 +527,8 @@ class BusLike(Protocol):
     @property
     def server_now(self) -> float: ...
 
+    def server_clock(self) -> float: ...
+
     def ask_states(self) -> dict[str, list[askstate.AskState]]: ...
 
 
@@ -5758,18 +5760,12 @@ class NatsPort:
         return approvals.still_pinned(verdict, trust.load(), int(time.time()))
 
     def permission_now(self) -> float:
-        """The time a prompt added now is asked at, by the bus's server clock (RT-6.13 step 7): the newest
-        stamp the server put on anything this host was delivered, a person's direct message included. So
-        it is never later than the server's own now, and an answer the server stamps after the person
-        saw the prompt is always newer; 0.0 while the host has seen none. Never the host's clock."""
+        """The NATS server's time now, for a prompt that is added or whose post the bridge has just named
+        (RT-6.13 step 7): `NatsBus.server_clock`, a live stamp of this connection carried on by the host's
+        clocks and never behind a stamp the bus has seen, a person's direct message included. 0.0 when
+        it is not known: no live stamp on this connection yet, or none for too long."""
         bus = self._live()
-        return float(bus.server_now) if bus is not None else 0.0
-
-    def permission_before_start(self, at: float) -> bool:
-        """Whether a person's direct message of the server's time `at` is from before this process: the bus
-        delivers those again to a new one (RT-6.13 step 7). By the host's clock at its start, as the
-        replay of the home's posts is told (`_before_process`); it decides about a line only."""
-        return at * 1000 < self._born_ms
+        return float(bus.server_clock()) if bus is not None else 0.0
 
     def permission_body(self, request_id: str, anchor: str, name: str, text: str) -> dict[str, str]:
         """The keys every `prompt` request has."""
