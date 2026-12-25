@@ -1743,3 +1743,38 @@ async def test_an_older_agent_whose_presence_lapsed_still_holds_the_renewal_back
     w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
     await w.tick()
     assert w.fake.renewals == [] and len(w.fake.claimed_homes) == 1
+
+
+async def test_who_holds_the_renewal_back_is_named_in_the_log_and_in_bus_info(
+        w: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.38 step 1 (#1588): each agent that makes the renewal plain, with the version its card
+    states or "none", in the log at the renewal and in bus_info as renewal_held_by; none, no field."""
+    await _two(w, me_first=True)
+    await w.tick()
+    w.fake.cards.clear()
+    w.fake.cards[NAME_ME] = w.fake.cards[NAME_A] = natsbus.PresenceCard(release="v0.131.0 plugin")
+    assert lease.renewal_held() == {}
+    w.fake.members.add((HOME, NAME_B))
+    w.fake.cards[NAME_A] = natsbus.PresenceCard(release="v0.130.0 plugin")
+    w.fake.cards[NAME_B] = natsbus.PresenceCard()  # a card without a version
+    held = {"renewal_held_by": [{"agent": a, "version": v} for a, v in sorted(
+        [(NAME_A, "0.130.0"), (NAME_B, "none")])]}
+    assert lease.renewal_held() == held
+
+    async def none(client: Any) -> list[Any]:
+        return []
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)  # on the bus (ADR-032)
+    monkeypatch.setattr(server, "_get_client", lambda: w.inner)
+    monkeypatch.setattr(server, "_guest_names", none)
+    monkeypatch.setattr(server, "_own_channels", none)
+    monkeypatch.setattr(server, "_newer_installed", lambda: None)
+    w.inner.trusted_source = "x"
+    assert json.loads(await server.bus_info())["renewal_held_by"] == held["renewal_held_by"]
+    w.fake.presence[NAME_ME] = w.fake.presence[NAME_A] = "online"
+    w.fake.server_now += lease.CLAIM_RENEW_SEC + 1
+    with caplog.at_level(logging.WARNING, "choirbus.nats_port"):
+        await w.tick()
+    assert w.fake.renewals == []
+    assert f"{NAME_A} (version 0.130.0)" in caplog.text and f"{NAME_B} (version none)" in caplog.text
+    w.fake.synced = False
+    assert lease.renewal_held() == {}
