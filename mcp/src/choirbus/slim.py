@@ -311,34 +311,41 @@ def _card_answer(p: Post, answers: list[str], trusted: Mapping[str, str],
     have seen (RT-6.11). An answer past APPROVAL_SEC approves nothing and is flagged `expired`, as
     the live event flags it (the verdict stays readable, the reader is told)."""
     for r in sorted(p.reactions, key=lambda r: r.create_at, reverse=True):
-        if r.user_id not in trusted:
-            continue
-        if (choice := asks.choice_of(r.emoji_name)) is not None:
-            # a keycap the ask never offered expresses nothing: keep looking at
-            # older reactions rather than letting it end the search (a 👍 on a
-            # yes/no ask stays readable when a stray keycap follows)
-            if not answers or not 0 < choice <= len(answers):
-                continue
-            facts["answer"] = "yes" if choice == 1 else "no"
-            facts["chosen"] = answers[choice - 1]
-        elif (answer := asks.answer_of(r.emoji_name)) is not None:
-            facts["answer"] = answer
-            if len(answers) == 2:
-                facts["chosen"] = answers[0 if answer == "yes" else 1]
-        else:
-            continue
-        if ("reaction", p.id, r.emoji_name, r.user_id) in unapproved:
-            facts["answer_not_approver"] = True  # RT-6.42 step 9: no approver: approves nothing
-        if p.edit_at and r.create_at < p.edit_at:
-            # The card was edited after this reaction: what it approved is not what
-            # the human saw. Keep the fact that an answer exists, drop the verdict.
-            for k in ("answer", "chosen"):
-                facts.pop(k, None)
-            facts["card_edited_after"] = True
-        elif r.create_at - p.create_at >= asks.APPROVAL_SEC * 1000:
-            facts["expired"] = True  # RT-6.11: a late answer approves nothing
-        return r
+        if r.user_id in trusted and (said := _said(r.emoji_name, answers)) is not None:
+            facts.update(said)
+            _card_caveats(p, r, unapproved, facts)
+            return r
     return None
+
+
+def _said(emoji: str, answers: list[str]) -> dict[str, str] | None:
+    """What a reaction answers on an ask that offers `answers`; None for none."""
+    if (choice := asks.choice_of(emoji)) is not None:
+        # a keycap the ask never offered expresses nothing: the search goes on with
+        # older reactions rather than ending on it (a 👍 on a yes/no ask stays readable
+        # when a stray keycap follows)
+        if not 0 < choice <= len(answers):
+            return None
+        return {"answer": "yes" if choice == 1 else "no", "chosen": answers[choice - 1]}
+    if (answer := asks.answer_of(emoji)) is None:
+        return None
+    pair = {"chosen": answers[0 if answer == "yes" else 1]} if len(answers) == 2 else {}
+    return {"answer": answer, **pair}
+
+
+def _card_caveats(p: Post, r: Reaction, unapproved: AbstractSet[tuple[str, ...]],
+                  facts: dict[str, Any]) -> None:
+    """Mark in `facts` why the answer `r` gave approves nothing, where the card can tell."""
+    if ("reaction", p.id, r.emoji_name, r.user_id) in unapproved:
+        facts["answer_not_approver"] = True  # RT-6.42 step 9: no approver: approves nothing
+    if p.edit_at and r.create_at < p.edit_at:
+        # The card was edited after this reaction: what it approved is not what
+        # the human saw. Keep the fact that an answer exists, drop the verdict.
+        for k in ("answer", "chosen"):
+            facts.pop(k, None)
+        facts["card_edited_after"] = True
+    elif r.create_at - p.create_at >= asks.APPROVAL_SEC * 1000:
+        facts["expired"] = True  # RT-6.11: a late answer approves nothing
 
 
 # How many reactions one slim post carries: enough to see who answered, small
