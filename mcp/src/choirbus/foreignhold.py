@@ -353,7 +353,7 @@ def _pruned(state: _State, now: float) -> _State:
 
 def _drops(state: _State, now: float) -> Iterator[tuple[dict[str, Any], str, int]]:
     """What may go when the entry is full, in order, each with about the bytes it takes: held entries with no ask,
-    answered ones, the DM times, held entries with an open ask or a "No", the "No"s."""
+    answered ones, the DM times, held entries with an open ask or a "No", the "No"s; never the mark LOST."""
     order = _held_order(state.held, now)
     for h in (h for h in order if _tier(h, now) < 2):
         yield state.held, h.key, len(_dumps(_entry_json(h))) + 1
@@ -361,8 +361,8 @@ def _drops(state: _State, now: float) -> Iterator[tuple[dict[str, Any], str, int
         yield state.dms, k, len(_dumps(k)) + len(_dumps(v)) + 2
     for h in (h for h in order if _tier(h, now) == 2):
         yield state.held, h.key, len(_dumps(_entry_json(h))) + 1
-    for k, n in sorted(state.nos.items(), key=lambda kv: kv[1][0]):
-        yield state.nos, k, len(_dumps(k)) + len(_dumps(list(n))) + 2
+    for k in sorted(state.nos.keys() - {LOST}, key=lambda k: (state.nos[k][0], k)):
+        yield state.nos, k, len(_dumps(k)) + len(_dumps(list(state.nos[k]))) + 2
 
 
 def _fit(state: _State, now: float) -> None:
