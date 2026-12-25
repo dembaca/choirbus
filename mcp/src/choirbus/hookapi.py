@@ -8,7 +8,7 @@ instead, served next to the WebSocket inbox in the server's event loop:
     GET  /v1/me             {user_id, username, project, crown_until, channel, state_key?}
     GET  /v1/pending        {count[, stall: 1][, channels: [{id, type, pending, fyi}]]}
                             (?detail=1: up to 5 channels, with fyi counts)
-    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered][, card]}: the own latest
+    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered][, card][, back]}: the own latest
                             post in the work channel; release {newest, line}: the notice of a
                             release the bridge's signed record names (CB_RECORDS_URL), for
                             the turn-end banner (RT-6.30);
@@ -944,7 +944,8 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
     that wait for an answer in their thread, not reminded of yet; the hook marks
     those it blocks for (POST /v1/reminded), so a dropped read marks nothing.
     card: the one reminder to announce while the card states no task (RT-6.14 step 1), until
-    the hook marks it given (POST /v1/card/reminded)."""
+    the hook marks it given (POST /v1/card/reminded).
+    back: true when that post is a BYE the session is back from (_back)."""
     at, message, signed_off = await _last(client, query, body)
     out: dict[str, Any] = {"at": at, "message": message, "signed_off": signed_off, **_release()}
     uid = await _uid(client)
@@ -952,7 +953,19 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
         out["unanswered"] = rows
     if text := card_due(uid):
         out["card"] = text
+    if _back(uid, message):
+        out["back"] = True
     return 200, out
+
+
+def _back(uid: str, message: str) -> bool:
+    """The latest own post `message` is the BYE of an earlier server process: the same session is back (RT-6.2 step 3)."""
+    return a2a.status_word(message) == "BYE" and not ownpost.posted_here(uid)
+
+
+def _listens(client: ChatPort, uid: str, message: str) -> bool:
+    """The gates of /v1/wake: turnend.listens, and never for a session that left the bus (RT-6.59 step 3)."""
+    return not lease.has_left() and turnend.listens(message, project=_project(client), back=_back(uid, message))
 
 
 def card_due(uid: str) -> str:
@@ -1640,7 +1653,7 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
         return 200, turnend.answer(due)
     start, until = turnend.listen_window(message, at, project=_project(client),
                                          coordinator=lease.crown_until(uid) > time.time(),
-                                         since=int(since))
+                                         since=int(since), back=_back(uid, message))
     return 200, {"action": "idle", **({"listen_since": start, "listen_until": until} if until else {})}
 
 
@@ -1694,7 +1707,7 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     whenever the inbox queues something (HookAPI._long_poll, RT-6.17 step 7)."""
     since, until = _wake_query(query)
     _, message, _ = await _last(client, query, body)
-    if (until is not None and until <= time.time()) or not turnend.listens(message, project=_project(client)):
+    if (until is not None and until <= time.time()) or not _listens(client, await _uid(client), message):
         return 200, turnend.no_wake()
     count = sum(r.waiting for r in await counted(client)) + _home_waits()
     waits = 1 if stall.waiting() else 0  # a stall event for the coordinator (RT-6.19)

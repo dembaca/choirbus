@@ -9,7 +9,8 @@ import { FOREIGN_LABEL } from "./ForeignRequests"
 import { signRows, StaleLogin, startOf, type SignItem, type SignRun } from "./signRun"
 import { FOLLOW_LABEL, followLook, signFollow } from "./TrustFollow"
 import { nowSec } from "./TrustParts"
-import { oldLogin, signerNow } from "./useApprovals"
+import { signerNow } from "./useApprovals"
+import { loginOld } from "./freshLogin"
 import type { Foreign } from "./useForeign"
 
 export interface SignAllIn {
@@ -18,14 +19,13 @@ export interface SignAllIn {
 }
 
 /** Throws where the login is too old for the console's route: asked before the gesture, so none is spent. */
-function freshLogin(me: Operator): void {
-  const old = oldLogin(me)
-  if (old !== null) throw new StaleLogin(old.login ?? "/login?fresh=1")
+function refuseOldLogin(me: Operator): void {
+  if (loginOld(me)) throw new StaleLogin(me.freshLogin ?? "/login?fresh=1")
 }
 
 /** One "Accept tasks from": the follow as this browser sent it, signed anew for the full term. */
 async function signOne({ api, me, view }: SignAllIn, home: MemberHome, s: SavedFollow): Promise<number> {
-  freshLogin(me)
+  refuseOldLogin(me)
   const signer = signerNow(me, view)
   if (!("key" in signer)) throw new Error(signer.text)
   const got = await signFollow({ api, anchor: me.anchor ?? "", signerKey: signer.key, rp: signer.rp, home, choice: s, now: nowSec() })
@@ -50,7 +50,7 @@ function followItems(i: SignAllIn, now: number): SignItem[] {
 /** The foreign requests' record: signed whole. A home that did not take it stays named in the box, with "Send
  * again"; only one that no home took counts as refused. */
 async function signRequests({ me, foreign }: SignAllIn): Promise<number> {
-  freshLogin(me)
+  refuseOldLogin(me)
   const { saved, problem, login } = await foreign.signLast()
   if (login !== null) throw new StaleLogin(login)
   if (saved === null || saved.took.length === 0) throw new Error(problem ?? "Nothing was sent.")

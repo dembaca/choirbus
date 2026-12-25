@@ -104,8 +104,66 @@ export function anchorNames(data: HomesAnswer): (anchor: string) => string {
 
 /** Who is approved once `s` is signed, one line per home: the page's homes and any other the record names. */
 export function approvedAfter(s: ForeignSetting, homes: readonly string[], open: (home: string) => boolean) {
-  return [...new Set([...homes, ...Object.keys(s.people)])]
+  return [...new Set([...homes, ...Object.keys(s.own), ...Object.keys(s.people)])]
     .map((home) => ({ home, level: readLevel(foreignLevelIn(s, home), open(home)), people: s.people[home] ?? [] }))
+}
+
+/** A home's name, as the records and `GET /v1/homes` give it. */
+export type HomeName = string
+/** A person in a record: their anchor (on the Asks page shown by name once looked up). */
+export type Person = string
+/** Whether a home is public (offered no "Home members"). */
+export type IsPublic = (home: HomeName) => boolean
+/** How two spellings of a person compare. */
+export type SamePerson = (p: Person) => Person
+
+/** How a line marks a person or "Home members": "" before and after, "+" new, "−" no longer. */
+export type Mark = "" | "+" | "−"
+export interface Marked { who: Person; mark: Mark }
+/** A home's line, or with `home` null the default's ("Other homes"); `members`: "Home members" there, null: not. */
+export interface ApprovalLine { home: HomeName | null; members: Mark | null; people: Marked[] }
+
+interface HomeAfter { people: Person[]; members: boolean }
+/** Each home once `s` is signed: the persons approved there (none at "Nobody"), and whether "Home members" holds. */
+const approvedIn = (s: ForeignSetting, homes: readonly HomeName[], open: IsPublic): Map<HomeName, HomeAfter> =>
+  new Map(approvedAfter(s, homes, open).map((h) => [h.home, { people: h.level === "nobody" ? [] : h.people, members: h.level === "members" }]))
+
+/** The setting before a signature and the one it signs. */
+export interface Change { before: ForeignSetting; after: ForeignSetting }
+/** The homes to list, which are public, and how persons compare (an anchor's spelling on the Asks page). */
+export interface LineHomes { homes: readonly HomeName[]; open: IsPublic; same?: SamePerson }
+
+/** Whether something holds after and before. */
+interface Held { after: boolean; before: boolean }
+/** "" both, "+" only after, "−" only before, null neither. */
+const markOf = ({ after, before }: Held): Mark | null => (after ? (before ? "" : "+") : before ? "−" : null)
+
+/** "Home members" in a home's own line: not where the default alone gives it, which the "Other homes" line says. */
+const ownMembers = (home: HomeName, { before, after }: Change, { now, was }: { now?: HomeAfter; was?: HomeAfter }): Mark | null =>
+  after.own[home] === undefined && before.own[home] === undefined ? null : markOf({ after: now?.members === true, before: was?.members === true })
+
+/** One home's persons: those approved after, marked "+" where new, then those lost, marked "−". */
+function marked({ after, before }: { after: Person[]; before: Person[] }, same: SamePerson): Marked[] {
+  const had = new Set(before.map(same)), has = new Set(after.map(same))
+  return [
+    ...after.map((who): Marked => ({ who, mark: had.has(same(who)) ? "" : "+" })),
+    ...before.filter((p) => !has.has(same(p))).map((who): Marked => ({ who, mark: "−" })),
+  ]
+}
+
+/** The lines before a signature (#1594, ADR-045 point 2: the record replaces the whole list): every home where
+ * someone is approved after it or someone is lost, everyone in it, only the changes marked; a home with nobody
+ * before or after is left out. */
+export function approvalLines(change: Change, { homes, open, same = (p) => p }: LineHomes): ApprovalLine[] {
+  const { before, after } = change
+  const was = approvedIn(before, homes, open), now = approvedIn(after, homes, open)
+  const lines: ApprovalLine[] = [...new Set([...now.keys(), ...was.keys()])].map((home) => ({
+    home, members: ownMembers(home, change, { now: now.get(home), was: was.get(home) }),
+    people: marked({ after: now.get(home)?.people ?? [], before: was.get(home)?.people ?? [] }, same),
+  }))
+  // "Home members" as the default for all homes: one line, not one per home
+  const others = markOf({ after: after.def === "members", before: before.def === "members" })
+  return [...lines, { home: null, members: others, people: [] }].filter((l) => l.people.length > 0 || l.members !== null)
 }
 
 /** A home row's cell: what is in force and how it looks, and the level a pick would move it to (null: none). */

@@ -12,7 +12,8 @@ import {
 } from "./foreignState"
 import { followSignerOf, ownSignerKey } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
-import { oldLogin, type Note } from "./useApprovals"
+import type { Note } from "./useApprovals"
+import { loginOld, thenFresh } from "./freshLogin"
 
 export interface ForeignIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
@@ -21,6 +22,7 @@ export interface ForeignIn {
   /** Takes the key list as read right before an unsigned record would have gone out, where it says something new. */
   onView?: (view: KeysView) => void
   now?: number
+  onMe?: (me: Operator) => void
 }
 
 const nowSec = (): number => Math.floor(Date.now() / 1000)
@@ -56,10 +58,8 @@ const targets = ({ data, mine }: ForeignIn): Targets => targetsOf(data === null 
 
 const storedKey = (anchor: string): string | null => loadKey(anchor)?.cred ?? null
 
-/** What the next record goes out with, a passkey or none, or why nothing can go out: an old login first. */
+/** What the next record goes out with, a passkey or none, or why nothing can go out. */
 function signerOr({ me, view }: ForeignIn): { key: SignerKey; rp: string } | Note {
-  const old = oldLogin(me)
-  if (old !== null) return old
   const signer = followSignerOf(view, storedKey(me.anchor ?? ""), location.hostname)
   const key = ownSignerKey(signer)
   return key === null ? { text: signer.why ?? "", login: null } : { key, rp: signer.rp }
@@ -94,7 +94,7 @@ function useRun(setSaved: (s: SavedForeign) => void, onView: ForeignIn["onView"]
       return false
     } finally { setBusy(false) }
   }
-  return { busy, note, setNote, run }
+  return { busy, note, setNote, setBusy, run }
 }
 
 interface Acting {
@@ -128,9 +128,14 @@ function nextRecord(at: Acting, picks: ForeignPicks): Promise<Sent<SavedForeign>
 }
 
 function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise<boolean> {
+  const { input, signing } = at
+  if (!signing.busy && loginOld(input.me)) {
+    // the fresh login in a pop-up first, then the same picks (RT-6.52 step 1b)
+    return thenFresh(input, signing, (me) => signNext({ ...at, input: { ...input, me } }, picks, settled))
+  }
   const job = nextRecord(at, picks)
-  if (job instanceof Promise) return at.signing.run(job, settled)
-  if (job !== null) at.signing.setNote(job)
+  if (job instanceof Promise) return signing.run(job, settled)
+  if (job !== null) signing.setNote(job)
   return Promise.resolve(false)
 }
 

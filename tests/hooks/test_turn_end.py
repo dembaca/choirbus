@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from hook_rig import CHANNEL, IN_PROJECT, ME, PROJECT, ROOT, TEAM, hook_api, presence_of
-from choirbus import hookapi, login as login_mod
+from choirbus import hookapi, login as login_mod, ownpost
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
@@ -90,12 +90,22 @@ def test_signoff_from_a_server_without_signed_off(mm, run, monkeypatch):
     assert run(STOP, CB_LISTEN_SEC="0").passed
 
 
-def test_no_window_after_a_bye_in_backticks(mm, run):
-    """RT-6.2 step 3, RT-6.14 step 2: a `BYE` (👑 or not) skips the window too."""
+def test_no_window_after_a_bye_in_backticks(mm, run, monkeypatch):
+    """RT-6.2 step 3, RT-6.14 step 2: a `BYE` (👑 or not) of this server process skips the window too."""
+    monkeypatch.setattr(ownpost, "_here", "p")
     for bye in ("`BYE` · done", "👑 `BYE` · done"):
         mm.own_post(bye)
         r = run(STOP, **IN_PROJECT)
         assert r.passed and window(run) == {}, bye
+
+
+def test_the_bye_of_an_earlier_process_opens_the_window(mm, run):
+    """RT-6.2 step 3: after `claude --resume` the latest own post is the BYE of the server before: the session is
+    back, so its first turn end listens, without asking for a sign-off."""
+    last_post(run, "`BYE` · session ended without sign-off")
+    r = run(STOP, **IN_PROJECT)
+    assert r.blocked and "choirbus-listen.sh" in r.reason
+    assert presence_of(run)["STATE"] == "listening" and window(run)["UNTIL"] != "0"
 
 
 BUS_PROMPT = json.dumps({"prompt": '<channel source="plugin:choirbus:choirbus" kind="dm">hi</channel>'})
@@ -367,8 +377,9 @@ def test_window_over_goes_idle(mm, run):
     assert turn_state(run) == {} and window(run) == {}
 
 
-def test_no_window_after_bye_or_when_off_or_without_project(mm, run):
+def test_no_window_after_bye_or_when_off_or_without_project(mm, run, monkeypatch):
     """RT-6.2 step 3: BYE, CB_LISTEN_SEC=0 and no project channel skip the window."""
+    monkeypatch.setattr(ownpost, "_here", "p")
     mm.own_post("BYE done", 1000)
     assert run(STOP, **IN_PROJECT).passed
     mm.own_post("IDLE done", 2000)

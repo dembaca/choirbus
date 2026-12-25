@@ -14,11 +14,11 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
-from choirbus import hookapi, session_file, stall, unread
-from choirbus.model import UnreadChannel
+from choirbus import hookapi, ownpost, server, session_file, stall, unread
+from choirbus.model import Post, UnreadChannel
 from choirbus.websocket_inbox import WebSocketInbox
 
-from fakes import HookClient
+from fakes import WORK, HookClient
 
 UID = "u" * 26
 OTHER = "o" * 26
@@ -139,7 +139,7 @@ async def test_nothing_within_the_wait_answers_empty_at_its_end(bus, monkeypatch
     assert (await asyncio.wait_for(task, 3)).json()["count"] == 2
 
 
-async def test_a_gated_post_or_a_bye_does_not_end_the_wait(bus):
+async def test_a_gated_post_or_a_bye_does_not_end_the_wait(bus, monkeypatch):
     """RT-6.17 step 7 with RT-6.16: a post that names the agent but was gated
     rings, is checked and wakes nobody; the next one, not gated, wakes it at
     once. Past a BYE a DM wakes nobody; once the agent posts again it does.
@@ -156,6 +156,7 @@ async def test_a_gated_post_or_a_bye_does_not_end_the_wait(bus):
     bus.client.posts = [post("m", "@agent-me. and this", at=bus.now - 500), gated, bus.hello]
     hookapi.ring()
     assert (await asyncio.wait_for(task, 3)).json()["reason"] == "addressed"
+    monkeypatch.setattr(ownpost, "_here", "b")  # this process's own (RT-6.2 step 3)
     bus.client.posts = [post("b", "BYE · done", user=UID, at=bus.now - 1000)]
     bus.rows[:] = [("dm", 1)]
     task = asyncio.create_task(bus.http.get(f"/v1/wake?{bus.q}&wait=30"))
@@ -329,3 +330,76 @@ async def test_a_long_poll_opens_the_inbox_before_it_checks(bus, monkeypatch):
     monkeypatch.setattr(hookapi, "connect", connect)
     await bus.http.get(f"/v1/wake?{bus.q}&wait=0")
     assert order == ["check"]
+
+
+BYE = "`BYE` · session ended without sign-off"
+
+
+def left_by_an_earlier_process(message=BYE):
+    """last-<key>.env as the server process before this one left it: this one posted nothing."""
+    f = ownpost.path(UID)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"CHANNEL={WORK}\nID=n1:home:7\nAT=1000\nMSG={message}\nHELLO=n1:home:3\nDIRTY=0\n")
+
+
+def posted_here(message, pid="n1:home:9"):
+    """The agent's own post by this server process, as compose records it."""
+    ownpost.record(UID, WORK, Post(id=pid, channel_id=WORK, user_id=UID, create_at=2000, message=message, root_id="n1:home:3"))
+
+
+async def woken(bus, how="until"):
+    """The listener's question (until) or the long poll's (wait), once."""
+    query = f"until={int(time.time()) + 600}" if how == "until" else "wait=1"
+    return (await bus.http.get(f"/v1/wake?{bus.q}&{query}")).json()
+
+
+@pytest.mark.parametrize("how", ["until", "wait"])
+@pytest.mark.parametrize("what", ["dm", "addressed"])
+async def test_the_bye_of_an_earlier_process_leaves_a_resumed_session_reachable(bus, how, what):
+    """RT-6.2 step 3: `claude --resume` starts a new server for the same session, whose latest post is the BYE of the one
+    before: a DM and a mention wake it before the agent posts anything, and its turn end opens a listen window."""
+    left_by_an_earlier_process()
+    assert (await woken(bus, how)) == EMPTY
+    if what == "dm":
+        bus.rows[:] = [("dm", 1)]
+    else:
+        bus.client.posts = [post("m", "@agent-me. please look", at=bus.now - 1000), bus.hello]
+    got = await woken(bus, how)
+    assert got["wake"] is True and got["reason"] == what
+    bus.rows.clear()
+    assert (await bus.http.get("/v1/last-post")).json()["back"] is True
+    assert (await bus.http.get("/v1/turn-end?signoff_asked=1")).json()["listen_until"] > time.time()
+
+
+async def test_a_bye_posted_by_this_process_still_ends_the_window(bus):
+    """RT-6.2 step 3: also with an earlier process's BYE before it; a post after it opens the window again."""
+    left_by_an_earlier_process()
+    posted_here("`BYE` · done: x")
+    bus.rows[:] = [("dm", 1)]
+    assert await woken(bus) == EMPTY and await woken(bus, "wait") == EMPTY
+    bus.rows.clear()
+    assert "back" not in (await bus.http.get("/v1/last-post")).json()
+    assert "listen_until" not in (await bus.http.get("/v1/turn-end?signoff_asked=1")).json()
+    posted_here("PROGRESS · more", "n1:home:10")
+    bus.rows[:] = [("dm", 1)]
+    assert (await woken(bus))["reason"] == "dm"
+
+
+@pytest.mark.parametrize("last", ["the BYE of the leave", "an earlier process's BYE", "no BYE"])
+async def test_after_a_leave_nothing_wakes_until_the_join(bus, monkeypatch, last):
+    """RT-6.59 steps 3 and 4: whatever the agent's latest post is, a session that left is woken by nothing;
+    `/choirbus:join` brings it back, before the agent posts again."""
+    async def start():
+        return None
+
+    monkeypatch.setattr(server, "_nats_start", start)
+    monkeypatch.setattr(server, "_nats_task", None)
+    monkeypatch.setattr(server, "_client", None)
+    left_by_an_earlier_process()
+    if last != "an earlier process's BYE":
+        posted_here("`BYE` · done: x" if last == "the BYE of the leave" else "`IDLE` · done: x")
+    await server._leave_bus()
+    bus.rows[:] = [("dm", 1)]
+    assert await woken(bus) == EMPTY and await woken(bus, "wait") == EMPTY
+    assert await server.rejoin() is True
+    assert (await woken(bus))["reason"] == "dm"

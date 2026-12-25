@@ -1,7 +1,8 @@
 """RT-6.64 as a whole (#1494), beside the walk of test_foreigngate_random, whose host has one signed setting throughout:
 here the settings and what they stand on change at random. An unsigned record arrives (either kind), a signed one arrives,
 the first passkey is registered, the host restarts, the note cannot be written, the attestation or the carrier is not
-read, the carrier delivers all it holds again, the home's crown moves, 20 minutes pass. After every step a stranger's and
+read, the carrier delivers all it holds again, the home's crown moves, 20 minutes pass, with looks at the setting all
+the while or with none. After every step a stranger's and
 a friend's request go through the real gate, and a new TASK of the coordinator with some of the earlier ones through the
 real judgement, and each verdict is compared with `Rules` and `Tasks`, the rules written down once more. The invariant: no release and no followed task that a certain "never" or a signed record, or for the
 foreign requests the record noted while it was "never", does not cover; and no doubt, however long or often, takes a
@@ -26,7 +27,7 @@ from test_follow import HOLDER, _Client, _post
 from test_foreigngate import Client, _arrive, _event, plain_gate
 from test_foreigngate_release import _restart as _new_gate
 
-from choirbus import (approvallevel, everpinned, follow, foreigngate, foreignhold, foreignunsigned, lease, ownerkeys, signedobj,
+from choirbus import (approvallevel, everpinned, follow, foreigngate, foreignhold, foreignterm, foreignunsigned, lease, ownerkeys, signedobj,
                       unsigned, unsignedfollow)
 from choirbus.everpinned import NEVER, UNSURE, Standing
 
@@ -34,7 +35,9 @@ SEEDS = range(int(os.environ.get("CB_UNSIGNED_SEEDS", "150")))
 STEPS = 24
 MUTANT_SEEDS = 60
 OPS = ("unsigned setting", "unsigned setting", "unsigned follow", "unsigned follow", "signed setting", "signed follow",
-       "first passkey", "restart", "restart", "note unwritable", "attestation", "carrier", "replay", "crown moves", "later")
+       "first passkey", "restart", "restart", "note unwritable", "attestation", "carrier", "replay", "crown moves", "later",
+       "a quiet time")
+LOOK_SEC = 60  # how often the setting is looked at while time passes
 LATER = 20 * 60  # more than a doubt may hold foreign requests, or leave a TASK pending
 # Who holds the home's crown: (its holder, whose agent that is, what it is to alice's agent); None: not known.
 CROWNS = {"bob's agent": (HOLDER, w.BOB, lease.HOLDER_FOREIGN), "a stranger's": ("c" * 25, w.STRANGER, lease.HOLDER_FOREIGN),
@@ -77,7 +80,7 @@ class Rules:
     last_signed: Rec | None = None  # the signed setting this process last found in force
     last_unsigned: Rec | None = None  # the unsigned one this process last found certainly in force
     now: float = 0.0
-    held_since: dict[str, float] = field(default_factory=dict)  # "signed", "unsigned" -> the first look in this doubt
+    held: dict[str, tuple[float, float]] = field(default_factory=dict)  # "signed", "unsigned" -> this doubt's first and last look
     noted: Rec | None = None   # the unsigned setting that counted last while "never"
     came: dict[str, list[Rec]] = field(default_factory=lambda: {"setting": [], "follow": []})
 
@@ -94,7 +97,7 @@ class Rules:
             return self.last_signed, False
         if signed is not None or self.signed_known:
             self.last_unsigned = None
-            self.held_since.pop("unsigned", None)
+            self.held.pop("unsigned", None)
             return self._by_signed(signed)
         return self._after_a_key() if self.key else self._before_any_key()
 
@@ -104,14 +107,18 @@ class Rules:
         return self.unread and last is not None and last.gives == "nobody" and signed in (None, last)
 
     def _hold(self, clock: str) -> tuple[Rec | None, bool]:
-        """Held in doubt, then as today."""
-        return None, self.now - self.held_since.setdefault(clock, self.now) < w.foreignrecord.WAIT_SEC
+        """Held in doubt, then as today; after a time with no look held anew."""
+        since, seen = self.held.get(clock, (self.now, self.now))
+        if self.now - seen > foreignterm.GAP_SEC:
+            since = self.now
+        self.held[clock] = since, self.now
+        return None, self.now - since < w.foreignrecord.WAIT_SEC
 
     def _by_signed(self, signed: Rec | None) -> tuple[Rec | None, bool]:
         """`signed` None: a known one is not here, and never an unsigned one in its place."""
         self.signed_known = True   # noted as it is checked, also before the carrier is read
         if not self.unread:
-            self.held_since.pop("signed", None)
+            self.held.pop("signed", None)
         elif signed is None or signed.gives != "nobody":
             return self._hold("signed")
         self.last_signed = signed or self.last_signed
@@ -130,7 +137,7 @@ class Rules:
 
     def _certainly(self, rec: Rec | None) -> tuple[Rec | None, bool]:
         self.last_unsigned = rec
-        self.held_since.pop("unsigned", None)
+        self.held.pop("unsigned", None)
         return rec, False
 
     def _unsigned_in_doubt(self) -> tuple[Rec | None, bool]:
@@ -221,8 +228,8 @@ class Walk:
         self.ops: list[str] = []
         self.tasks, self.n_post = Tasks(self.rules), 0
         self.old_tasks: list[int] = []
-        real = foreignunsigned.time.monotonic
-        monkeypatch.setattr(foreignunsigned.time, "monotonic", lambda: real() + self.rules.now)
+        real = foreignterm.time.monotonic
+        monkeypatch.setattr(foreignterm.time, "monotonic", lambda: real() + self.rules.now)
         monkeypatch.setattr(lease, "nats_state", self._crown)
         monkeypatch.setattr(everpinned.os, "access", lambda *a, **k: not self.readonly and REAL_ACCESS(*a, **k))
 
@@ -244,6 +251,12 @@ class Walk:
         self.tasks.crown = self.rnd.choice(sorted(CROWNS))
 
     def later(self) -> None:
+        for _ in range(LATER // LOOK_SEC):
+            self.rules.now += LOOK_SEC
+            w.setting()
+            self.rules.setting()
+
+    def a_quiet_time(self) -> None:
         self.rules.now += LATER
 
     def _arrives(self, kind: str, signed: bool) -> None:
@@ -297,7 +310,7 @@ class Walk:
         w.approvallevel.bind(lambda: w.HOME)
         self.rules.came = {"setting": [], "follow": []}
         self.rules.unread, self.rules.last_signed, self.rules.last_unsigned = False, None, None
-        self.rules.held_since.clear()
+        self.rules.held.clear()
         self.tasks = Tasks(self.rules, self.tasks.crown)
         if self.rules.key:
             self._keys()

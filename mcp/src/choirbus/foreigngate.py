@@ -27,9 +27,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignrecord, foreignrequests as fr, foreignsweep, gate
+from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignnames, foreignrecord, foreignrequests as fr, foreignsweep, foreignterm, gate
 from .foreignhold import Held
-from .foreignask import judged_owner, public
+from .foreignask import PERSON, judged_owner, public
 from .foreignmark import anchor
 from .foreignpost import UNREAD, close_ask, lost, off_loop as _off_loop, original
 from .foreignrecord import AS_TODAY, Setting
@@ -42,7 +42,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 current = foreignrecord.current  # the setting in force; the tests set their own
 
-PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 PASS, DECIDED, LATER = "", "decided", "later"  # what `arrive` says
 SKIP = "skip"  # a bridge's copy of a NATS post kept or held: never delivered (no second delivery, no text)
 RETRY_SEC = 30.0  # a post whose follow (or the carrier) is not settled is judged again this often
@@ -111,6 +110,8 @@ class Gate:
     _handing: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # entry -> the events handing it on now
     _unfound: dict[str, int] = field(default_factory=dict, repr=False)  # entry marked `out` -> sweeps that missed it
     _unkept: dict[str, tuple[Any, str | None]] = field(default_factory=dict, repr=False)  # waits, no entry (wait)
+    answers: dict[str, Any] = field(default_factory=dict, repr=False)  # post -> the owner's answer waiting for the lock
+    _reacted: dict[str, Any] = field(default_factory=dict, repr=False)  # server's ask -> its newest answer not read yet
 
     @property
     def client(self) -> Any:
@@ -132,6 +133,8 @@ class Gate:
         if got == LATER:
             return False
         if got != DECIDED:
+            if not await self.inbox.as_written(event, channel_type):
+                return False
             await self.inbox._gate(event, channel_type)
         elif event.held_back:
             self.inbox.handled(event.post)  # held: it wakes nobody and holds no mark
@@ -285,8 +288,10 @@ class Gate:
         a slot (anew at a new process's start), else held quietly: after a "No" no new ask."""
         event = _event(kind=held.kind, post=post)
         mine = await self.inbox._in_own_thread(post, held.kind, copies_unsure=True)
+        unread = foreignask.owner_unread(self.client)  # before the verdict: what comes meanwhile is no gap
         v = await verdict(_Arrival(self, event, mine is not False, _lane_type(held.post)))
-        if _undecided(v):
+        too_early = unread and not _frees(v)
+        if _undecided(v) or too_early:  # not judged: a first sweep is not done with it
             self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post, start=start))
             return LATER
         if not _frees(v):
@@ -465,21 +470,57 @@ class Gate:
                         again: Callable[[], Awaitable[Any]] | None = None) -> bool:
         """Whether a reaction goes on to the model: one to an open ask of the agent, never to the server's ask
         for a held post, which this takes (RT-6.63 step 7), also where no entry names that ask. Where the store
-        cannot tell (Busy), `again` takes the reaction anew in RETRY_SEC, so an answer to the agent's own ask is
-        never lost."""
+        cannot tell (Busy), `again` takes the reaction anew in RETRY_SEC, so no answer is lost, to the agent's own
+        ask or to the server's; on the server's ask only the owner's newest answer is taken anew (`_newest`)."""
         if not asks.is_open(self.me, ask):
             return False
+        r = foreignanswer.Reaction(ask, user, emoji, again, own=not asks.is_foreign(self.me, ask))
+        if not r.own:
+            await self._newest(r)
         try:
-            if not asks.is_foreign(self.me, ask) and foreignhold.entry_of_ask(self.me, ask) is None:
-                return True
-            await foreignanswer.answer(self, ask, user, emoji)
+            return await self._judged(r)
         except foreignhold.Busy:
-            if again is not None and not asks.is_foreign(self.me, ask):
-                self.once_in(f"{_AGAIN}{ask} {user} {emoji}", RETRY_SEC, again)
-            log.info("answer to ask %s not judged: the store is busy; taken anew in %ss", ask, RETRY_SEC)
+            self._anew(r)
         except Exception as exc:  # noqa: BLE001 — the server's ask all the same: never the model's
             log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
         return False
+
+    async def _judged(self, r: foreignanswer.Reaction) -> bool:
+        """True: the agent's own ask, no entry names it. Busy where the store cannot tell."""
+        if r.own and foreignhold.entry_of_ask(self.me, r.ask) is None:
+            return True
+        await foreignanswer.answer(self, r)
+        if self._reacted.get(r.ask) is r:
+            del self._reacted[r.ask]  # judged: nothing of it is left to take anew
+        return False
+
+    def newest(self, r: foreignanswer.Reaction) -> bool:
+        """The reaction may still answer: the agent's own ask, or on the server's ask no newer answer came since."""
+        return r.own or self._reacted.get(r.ask) is r
+
+    async def _newest(self, r: foreignanswer.Reaction) -> None:
+        """The owner's answer to the server's ask (one of its three) is the newest: an older one waiting for the
+        store, to be read or written, drops out. Another person's reaction or another emoji displaces nothing."""
+        if not await foreignanswer.counts(self.client, r.user, r.emoji):
+            return
+        self._reacted[r.ask] = r
+        for post in [p for p, a in self.answers.items() if a.held.ask == r.ask]:
+            del self.answers[post]
+
+    def _anew(self, r: foreignanswer.Reaction) -> None:
+        """A reaction the store could not judge, taken anew in RETRY_SEC: on the agent's own ask each one, on the
+        server's ask only the newest answer, under the ask's one timer."""
+        if r.own and r.again is not None:
+            self.once_in(f"{_AGAIN}{r.ask} {r.user} {r.emoji}", RETRY_SEC, r.again)
+        elif self._reacted.get(r.ask) is r:
+            self.once_in(_AGAIN + r.ask, RETRY_SEC, lambda: self._retake(r.ask))
+        log.info("answer to ask %s not judged: the store is busy; taken anew in %ss", r.ask, RETRY_SEC)
+
+    async def _retake(self, ask: str) -> None:
+        r = self._reacted.pop(ask, None)
+        if r is None:
+            return
+        await (r.again() if r.again is not None else self.for_model(ask, r.user, r.emoji))
 
 
 def _open_entry(me: str, pid: str) -> Held | None:
@@ -510,9 +551,7 @@ def _system_here(event: Any, me: str) -> bool:
 async def _stranger(client: Any, post: Any) -> bool:
     """By someone of another circle, the gate on; in doubt (a record is in force) yes."""
     try:
-        if not await gate.active(client):
-            return False
-        return (await gate.author_classes(client, [post]))[0] in (gate.OTHER, gate.FOREIGN)
+        return await foreignask.gate_on(client) and (await foreignask.strangers(client, [post]))[0]
     except Exception as exc:  # noqa: BLE001 — a record is in force: in doubt hidden
         log.info("foreign requests: a system reply's author not read: %s", type(exc).__name__)
         return True
@@ -573,18 +612,37 @@ async def arrive(a: _Arrival) -> str:
     """RT-6.63 for one post: PASS (the gate of RT-6.16 judges it as today), DECIDED (held back: event.gated, the
     post blanked; or a request ok: event.request_ok), LATER (judged again in RETRY_SEC, kept as not judged yet),
     SKIP (a bridge's copy of a kept NATS post)."""
-    if copy := _copy_of(a):
-        return await _copy(a, copy)
-    if foreignsweep.handed_on_here(a):
-        return SKIP  # this process handed it on already, the agent has not collected it yet: once
+    copy = foreignnames.copy_of(a)
+    if _taken_elsewhere(a, copy):
+        return SKIP
     kept = foreignhold.held_for(a.me).get(a.event.post.id)
     if kept is not None and not kept.later:  # judged before (a restart, a backfill, an edit): as it was decided
         return await _as_kept(a, kept)
     if kept is None and a.event.rejudged:
         return SKIP  # judged again, and another path judged it first: it acted alone
-    v = await verdict(a)
+    return await _judged_now(a, kept, copy)
+
+
+def _taken_elsewhere(a: _Arrival, copy: str) -> bool:
+    """A bridge's copy of a kept NATS post (released: delivered once, by the release; held: held), or a post this
+    process handed on already and the agent has not collected yet: once."""
+    if copy and copy in foreignhold.held_for(a.me):
+        return True
+    return foreignsweep.handed_on_here(a)
+
+
+async def _judged_now(a: _Arrival, kept: Held | None, copy: str) -> str:
+    """`arrive` for a post not decided yet: judged now, then acted on."""
+    if kept is not None and kept.kind in ADDRESSED:
+        a.event.kind = kept.kind  # it addressed the agent when it came; a name not read now does not undo that
+    v = await (foreignnames.copy_verdict(a) if copy else verdict(a))
+    if v.got == SKIP:
+        if kept is not None:
+            await _off_loop(foreignhold.drop, kept.key)  # a copy that waited for the names, and names the agent
+        return SKIP
     if await foreignsweep.taken_first(a, kept, v, _passes(v)):
         return SKIP  # no longer waiting: the path that took its entry hands it on, once
+    foreignnames.note_today(kept, v)
     got = await _act(a, v)
     if got == LATER:
         await a.gate.wait(a.event, a.channel_type)
@@ -617,8 +675,11 @@ async def verdict(a: _Arrival) -> _Verdict:
     author = author_of(a.client, a.event.post)
     if author is None:
         return _Verdict(PASS)
-    if a.event.kind not in ADDRESSED and not a.mine:
-        return _Verdict(PASS, author)  # not addressed (its thread read now): sure, it frees a held reply
+    unsure = False
+    if not foreignnames.addressed(a):
+        if not foreignnames.may_name_it(a.client, a.me, a.event.post.message):
+            return _Verdict(PASS, author)  # not addressed (its thread read now): sure, it frees a held reply
+        unsure = True
     if not await _in_scope(a):
         return _Verdict(PASS)
     setting = await current()
@@ -627,35 +688,16 @@ async def verdict(a: _Arrival) -> _Verdict:
     item = Item(a.event.post, author, dm=a.event.kind == "dm")
     got = (await verdicts(judging(a.client, a.me, setting), [item]))[item.post.id]
     log.info("foreign requests: post %s judged %s", a.event.post.id, got)
+    if unsure:
+        return foreignnames.unsure(a, _Verdict(got, author, setting))
     return _Verdict(got, author, setting)
 
 
-def _copy_of(a: _Arrival) -> str:
-    from . import foreignview  # late: it reads this module
-
-    return foreignview.mirrored(a.client, a.event.post)
-
-
-async def _copy(a: _Arrival, nats_post: str) -> str:
-    """A bridge's copy whose author the setting cannot map (foreignview.mirrored): SKIP where its NATS post is
-    kept (released: delivered once, by the release; held: held), and while a record is in force for one addressed
-    to the agent; else as today."""
-    if nats_post in foreignhold.held_for(a.me):
-        return SKIP
-    if a.event.kind not in ADDRESSED and not a.mine:
-        return PASS
-    setting = await current()
-    return PASS if setting.level == AS_TODAY and not setting.wait else SKIP
-
-
 async def _in_scope(a: _Arrival) -> bool:
-    """Addressed to the agent, the gate on, and by someone of another circle. Not whether the host pins: `current`
-    says as today where no record counts, and an unsigned one counts on a host without a pin (RT-6.64)."""
-    if a.event.kind not in ADDRESSED and not a.mine:
-        return False
-    if not await gate.active(a.client):
-        return False
-    return (await gate.author_classes(a.client, [a.event.post]))[0] in (gate.OTHER, gate.FOREIGN)
+    """The gate on, and by someone of another circle; the caller saw that it is addressed to the agent, or may be.
+    Not whether the host pins: `current` says as today where no record counts, and an unsigned one counts on a host
+    without a pin (RT-6.64)."""
+    return await foreignask.gate_on(a.client) and (await foreignask.strangers(a.client, [a.event.post]))[0]
 
 
 async def _as_kept(a: _Arrival, kept: Held) -> str:
@@ -729,18 +771,18 @@ def judging(client: Any, me: str, setting: Setting) -> Judging:
                    foreignhold.nos_lost())
 
 
-_OWNER_UNREAD: dict[str, float] = {}  # agent -> since when its own attestation is not read, this process
+_OWNER_UNREAD: dict[str, foreignterm.Term] = {}  # agent -> how long its own owner is not read, this process
 
 
-def _owner_waits(client: Any, me: str, setting: Setting, now: float | None = None) -> bool:
+def _owner_waits(client: Any, me: str, setting: Setting) -> bool:
     """This agent's own owner is not read while a record is known: its posts wait (no ask) and are judged again
-    once the attestation is back, for at most foreignrecord.WAIT_SEC, under "Nobody" without end (RT-6.63 step 4)."""
-    at = time.time() if now is None else now
+    once the attestation and the owner's key list are read, for at most foreignrecord.WAIT_SEC, under "Nobody"
+    without end (RT-6.63 step 4)."""
     if not foreignask.owner_unread(client) or (setting.level == foreignrecord.AS_TODAY and not setting.wait):
         _OWNER_UNREAD.pop(me, None)
         return False
-    since = _OWNER_UNREAD.setdefault(me, at)
-    return setting.level == foreignrecord.NOBODY or at - since < foreignrecord.WAIT_SEC
+    waited = _OWNER_UNREAD.setdefault(me, foreignterm.Term()).waited()
+    return setting.level == foreignrecord.NOBODY or waited < foreignrecord.WAIT_SEC
 
 
 async def verdicts(j: Judging, items: list[Item]) -> dict[str, str]:

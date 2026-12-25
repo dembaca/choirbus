@@ -9,6 +9,7 @@ const REFUSED = new Map([
   ["login_stale", "Your login is older than 10 minutes: sign in again, then send."],
   ["refused", "The bus refused it: you have no right to send for this home (no agent of yours runs there)."],
   ["not_operator", "Only an operator may send."],
+  ["rate", "Too many at once. Send again in a minute."],
   ["passkey", NEEDS_KEY],
   ["keys_unread", KEYS_UNREAD],
 ])
