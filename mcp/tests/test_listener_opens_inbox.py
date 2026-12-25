@@ -299,7 +299,7 @@ async def test_the_crown_sees_the_same_whoever_opened_the_inbox(fresh: Fresh, mo
     assert await fresh.wake(how) == EMPTY
     assert ticks == ["tick"]
     fresh.source.push(PostEvent(post=Post(id="q" * 26, channel_id=WORK, user_id=OTHER, create_at=fresh.now + 1,
-                                          message="who takes this?"), channel_type="O", edited=False))
+                                          message="@agent-me who takes this?"), channel_type="O", edited=False))
     got = await fresh.wake(how)
     assert got["wake"], got
     assert ticks == ["tick"] and owed == [("q" * 26, UID, False)]
