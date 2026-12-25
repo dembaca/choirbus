@@ -9,7 +9,8 @@ import { FOREIGN_LABEL } from "./ForeignRequests"
 import { signRows, StaleLogin, startOf, type SignItem, type SignRun } from "./signRun"
 import { FOLLOW_LABEL, followLook, signFollow } from "./TrustFollow"
 import { nowSec } from "./TrustParts"
-import { oldLogin, signerNow } from "./useApprovals"
+import { signerNow } from "./useApprovals"
+import { loginOld } from "./freshLogin"
 import type { Foreign } from "./useForeign"
 
 export interface SignAllIn {
@@ -19,8 +20,7 @@ export interface SignAllIn {
 
 /** Throws where the login is too old for the console's route: asked before the gesture, so none is spent. */
 function freshLogin(me: Operator): void {
-  const old = oldLogin(me)
-  if (old !== null) throw new StaleLogin(old.login ?? "/login?fresh=1")
+  if (loginOld(me)) throw new StaleLogin(me.freshLogin ?? "/login?fresh=1")
 }
 
 /** One "Accept tasks from": the follow as this browser sent it, signed anew for the full term. */
