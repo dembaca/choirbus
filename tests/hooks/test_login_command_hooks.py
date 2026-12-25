@@ -631,7 +631,7 @@ HOOK = ROOT / "hooks" / "join-command.sh"
 def test_the_script_says_a_dialog_opens_and_exits_10_when_the_server_offers_it(tmp_path):
     p, _ = _with(tmp_path, {("GET", "/v1/login/state"): (200, {**WAITING, "dialog": True})})
     assert p.returncode == 10
-    assert p.stdout.splitlines()[-1].startswith("Sign-in: a dialog opens for it now")
+    assert p.stdout.splitlines()[-1].startswith("Sign-in: a dialog opens now")
     assert "either one is enough" in p.stdout.splitlines()[-1]  # #1302: two windows, one sign-in
     assert "Code: BCDF-GHJK" in p.stdout  # the device login stays the other way, for the person
 
@@ -670,6 +670,17 @@ def test_the_join_hook_hands_the_command_to_the_tool_and_the_code_to_the_person_
     assert "call the tool `join`" in context
     assert "BCDF-GHJK" not in context and "https://" not in context
     assert "BCDF-GHJK" in out["systemMessage"]  # the person's alone (ADR-040 point 3.1)
+
+
+@pytest.mark.parametrize("dialog", [True, False])
+def test_the_device_logins_link_and_code_stand_first_as_a_block(tmp_path, dialog):
+    """#1618 (RT-6.34 step 10): the person picked the code out of the rest; now link and code come
+    first, a blank line before and after, without the line that only says "this machine"."""
+    out = _hook(tmp_path, {**WAITING, "dialog": dialog})
+    shown = out["systemMessage"] if dialog else out["reason"]
+    lines = shown.splitlines()
+    assert lines[1:5] == ["", "Link: https://kc.example/realms/bus/device", "Code: BCDF-GHJK", ""], lines
+    assert shown.count("BCDF-GHJK") == 1 and not any(x.startswith("Approve at: this machine") for x in lines)
 
 
 def test_without_the_dialog_the_join_hook_answers_as_before(tmp_path):

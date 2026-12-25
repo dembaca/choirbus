@@ -47,14 +47,28 @@ def mk(script, store=None, note=None):
                        notifier=note or Note(), sleep=lambda s: asyncio.sleep(0.01))
 
 
-async def _raw(port: int, line: str) -> tuple[int, bytes]:
+async def _raw(port: int, line: str, host: str | None = None) -> tuple[int, bytes]:
+    status, _, body = await _whole(port, line, host)
+    return status, body
+
+
+async def _whole(port: int, line: str, host: str | None = None) -> tuple[int, str, bytes]:
+    """One request with `Host: 127.0.0.1:<port>` (or `host`): the status, the head and the body."""
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    writer.write(f"{line}\r\nHost: 127.0.0.1\r\n\r\n".encode())
+    writer.write(f"{line}\r\nHost: {host or f'127.0.0.1:{port}'}\r\n\r\n".encode())
     await writer.drain()
     answer = await reader.read()
     writer.close()
     head, _, body = answer.partition(b"\r\n\r\n")
-    return int(head.split(b" ")[1]), body
+    return int(head.split(b" ")[1]), head.decode("latin-1"), body
+
+
+async def _follow(link: str) -> str:
+    """Keycloak's URL behind the dialog's short link (#1618), as a browser gets it."""
+    async with httpx.AsyncClient() as http:
+        resp = await http.get(link)
+    assert resp.status_code == 302, resp.status_code
+    return resp.headers["location"]
 
 
 # --- the listener ---------------------------------------------------------------------------
@@ -95,6 +109,47 @@ async def test_keycloak_sending_an_error_back_is_a_decline():
     assert status == 200 and b"access_denied" not in body
     with pytest.raises(codeflow.Declined):
         await flow.code(1)
+
+
+async def test_the_short_link_redirects_while_the_sign_in_waits_then_is_gone(caplog):
+    """#1618 (RT-6.34 step 3): every GET of the exact link is a 302 to Keycloak's URL, from the flow
+    alone, with no-store and no-referrer; once the redirect came, a 410."""
+    caplog.set_level("DEBUG")
+    flow = await codeflow.Flow.open(AUTH, "agent-bus")
+    try:
+        path = urlsplit(flow.link).path
+        assert flow.link == f"http://127.0.0.1:{flow.port}/l/{flow.token}" and len(flow.link) < 80
+        for _ in range(2):  # not only once
+            status, head, body = await _whole(flow.port, f"GET {path} HTTP/1.1")
+            assert status == 302 and f"Location: {flow.url}\r\n" in head and body == b""
+            assert "Cache-Control: no-store" in head and "Referrer-Policy: no-referrer" in head
+        await _raw(flow.port, f"GET /callback?code=c&state={flow.state} HTTP/1.1")
+        status, head, body = await _whole(flow.port, f"GET {path} HTTP/1.1")
+        assert status == 410 and "Gone" in head and b"has ended" in body and b"http" not in body
+        assert flow.token not in repr(flow) and flow.token not in caplog.text and flow.state not in caplog.text
+    finally:
+        flow.close()
+
+
+async def test_the_short_link_wants_its_exact_path_get_and_its_own_host():
+    """#1618: an unknown token, a query or a longer path is the empty 400, HEAD or POST a 405, and
+    a `Host` other than 127.0.0.1:<port> (DNS rebinding) a 400 on both routes."""
+    flow = await codeflow.Flow.open(AUTH, "agent-bus")
+    try:
+        path = urlsplit(flow.link).path
+        for line in ("GET /l/wrong HTTP/1.1", f"GET {path}?x=1 HTTP/1.1", f"GET {path}x HTTP/1.1",
+                     f"GET {path[:-1]} HTTP/1.1", "GET /l/ HTTP/1.1"):
+            assert await _raw(flow.port, line) == (400, b""), line
+        for method in ("HEAD", "POST"):
+            status, head, _ = await _whole(flow.port, f"{method} {path} HTTP/1.1")
+            assert status == 405 and "Allow: GET" in head and "Location" not in head
+        for host in ("evil.example", "localhost:%d" % flow.port, "127.0.0.1", "127.0.0.1:1"):
+            assert await _raw(flow.port, f"GET {path} HTTP/1.1", host=host) == (400, b""), host
+            assert await _raw(flow.port, f"GET /callback?code=c&state={flow.state} HTTP/1.1", host=host) == (400, b"")
+        assert not flow.done
+        assert (await _whole(flow.port, f"GET {path} HTTP/1.1"))[0] == 302
+    finally:
+        flow.close()
 
 
 @pytest.mark.parametrize("page", [codeflow.DONE_PAGE, codeflow.REFUSED_PAGE])
@@ -207,7 +262,7 @@ def running(monkeypatch):
 
 
 async def _browse(url: str, code: str = "the-code") -> None:
-    query = parse_qs(urlsplit(url).query)
+    query = parse_qs(urlsplit(await _follow(url) if "/l/" in url else url).query)
     target = f"{query['redirect_uri'][0]}?{urlencode({'code': code, 'state': query['state'][0]})}"
     async with httpx.AsyncClient() as http:
         assert (await http.get(target)).status_code == 200
@@ -218,7 +273,9 @@ async def test_round_one_asks_for_the_dialog_and_round_two_signs_in(running):
     first = await _run()
     assert isinstance(first, InputRequiredResult)
     ask = first.input_requests[jointool.KEY].params
-    assert ask.mode == "url" and ask.url.startswith(AUTH) and "alice" in ask.message
+    assert ask.mode == "url" and ask.url.startswith("http://127.0.0.1:") and "/l/" in ask.url
+    assert "alice" in ask.message and "kc.example" not in ask.url and urlsplit(AUTH).hostname in ask.message
+    assert (await _follow(ask.url)).startswith(AUTH + "?")
     await _browse(ask.url)
     done = await _run(answer="accept", state=first.request_state)
     assert done == jointool.JOINED.format(user="alice") and "http" not in done
@@ -237,8 +294,7 @@ async def test_the_redirect_signs_in_even_before_the_person_answers_the_dialog(r
 
 
 def _port_of(first) -> int:
-    redirect = parse_qs(urlsplit(first.input_requests[jointool.KEY].params.url).query)["redirect_uri"][0]
-    return urlsplit(redirect).port
+    return urlsplit(first.input_requests[jointool.KEY].params.url).port
 
 
 async def test_a_device_approval_before_the_answer_ends_the_wait_and_closes_the_listener(running):
@@ -281,7 +337,7 @@ async def test_the_redirect_and_the_device_approval_at_once_make_one_login(runni
     device = asyncio.create_task(lg.access_token())
     await asyncio.sleep(0.05)
     first = await _run()
-    query = parse_qs(urlsplit(first.input_requests[jointool.KEY].params.url).query)
+    query = parse_qs(urlsplit(await _follow(first.input_requests[jointool.KEY].params.url)).query)
     target = f"{query['redirect_uri'][0]}?{urlencode({'code': 'the-code', 'state': query['state'][0]})}"
     script.errors.clear()
     async with httpx.AsyncClient() as http:
@@ -340,10 +396,35 @@ async def test_at_the_limit_without_a_token_it_is_not_signed_in(running, monkeyp
     assert done == jointool.NOT_SIGNED.format(why="no sign-in came back in time")
 
 
+async def test_accept_without_a_sign_in_answers_soon_and_the_sign_in_goes_on(running, monkeypatch):
+    """#1618: "I'm done" with nothing back from the browser answers within ACCEPT_WAIT_SEC that the
+    bus still waits; a redirect after that still signs in."""
+    lg, _ = running
+    monkeypatch.setattr(jointool, "ACCEPT_WAIT_SEC", 0.05)
+    first = await _run()
+    out = await _run(answer="accept", state=first.request_state)
+    assert out.startswith("no sign-in came back from the browser yet; the bus waits for it until ")
+    assert out.endswith("/choirbus:join") and "http" not in out
+    await _browse(first.input_requests[jointool.KEY].params.url)
+    for _ in range(100):
+        if lg.state().state == "token":
+            break
+        await asyncio.sleep(0.02)
+    assert lg.state().state == "token"
+
+
+async def test_a_second_join_shows_the_same_short_link(running):
+    """#1618: a second /choirbus:join while the sign-in waits: the same link, no new token."""
+    first = await _run()
+    second = await _run()
+    assert second.input_requests[jointool.KEY].params.url == first.input_requests[jointool.KEY].params.url
+    assert "/l/" in first.input_requests[jointool.KEY].params.url
+
+
 async def test_decline_closes_the_listener_and_leaves_the_device_login(running):
     lg, script = running
     first = await _run()
-    port = urlsplit(parse_qs(urlsplit(first.input_requests[jointool.KEY].params.url).query)["redirect_uri"][0]).port
+    port = urlsplit(first.input_requests[jointool.KEY].params.url).port
     out = await _run(answer="decline", state=first.request_state)
     assert out == jointool.DECLINED and not script.exchanges
     with pytest.raises(OSError):
@@ -417,7 +498,7 @@ def test_the_hook_is_offered_the_dialog_only_for_claude_code_here_without_a_toke
 # --- the review of #1283 --------------------------------------------------------------------
 
 async def _back(url: str, **query: str) -> None:
-    parts = parse_qs(urlsplit(url).query)
+    parts = parse_qs(urlsplit(await _follow(url) if "/l/" in url else url).query)
     target = f"{parts['redirect_uri'][0]}?{urlencode({**query, 'state': parts['state'][0]})}"
     async with httpx.AsyncClient() as http:
         assert (await http.get(target)).status_code == 200
@@ -538,6 +619,27 @@ async def test_on_2025_11_25_the_dialog_is_the_servers_own_request(running, answ
         assert out == jointool.DECLINED and lg.state().state != "token"
 
 
+async def test_on_2025_11_25_accept_without_a_sign_in_answers_soon_too(running, monkeypatch):
+    """#1618: the channel sessions' way (the server's own request) caps the wait after "I'm done"
+    as round 2 does, and shows the short link."""
+    lg, _ = running
+    monkeypatch.setattr(jointool, "ACCEPT_WAIT_SEC", 0.05)
+    links: list[str] = []
+
+    async def elicit(message: str, url: str, key: str) -> ElicitResult:
+        links.append(url)
+        return ElicitResult(action="accept")
+
+    out = await _run(protocol="2025-11-25", elicit=elicit)
+    assert out.startswith("no sign-in came back from the browser yet") and "/l/" in links[0]
+    await _browse(links[0])
+    for _ in range(100):
+        if lg.state().state == "token":
+            break
+        await asyncio.sleep(0.02)
+    assert lg.state().state == "token"
+
+
 async def test_on_2025_11_25_a_dialog_the_client_refuses_leaves_the_device_login(running):
     """#1302: a client that refuses the request (no back channel, an error) gets no dialog: the
     listener closes and the device login stays the way."""
@@ -608,11 +710,13 @@ async def test_on_2025_11_25_a_dialog_nobody_answers_ends_with_the_listener(runn
 def test_the_dialog_says_to_open_the_link_and_which_window_is_which():
     """#1302: a link copied from the wrapped box took its frame lines along; a browser page asking
     for a code (the device login, opened by itself without corral) is the other way."""
-    text = jointool._message()
-    assert "open the link with this dialog" in text
-    assert "in one piece and without the box's frame lines" in text
+    flow = codeflow.Flow(authorize=AUTH, client_id="agent-bus")
+    text = jointool._message(flow)
+    assert f"opens the sign-in at {urlsplit(AUTH).hostname}" in text  # #1618: checked in the browser
+    assert "Check that address before you type your password" in text
+    assert "copy the link into the browser on this machine" in text
     assert "either one is enough" in text
-    assert "\u2318" not in text
+    assert "\u2318" not in text and "http" not in text
 
 
 @pytest.mark.parametrize(("env", "why"), [
