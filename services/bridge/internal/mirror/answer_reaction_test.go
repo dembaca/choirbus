@@ -3,6 +3,7 @@ package mirror
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -108,16 +109,19 @@ func TestAFailedReactionNeverHoldsTheNoteBack(t *testing.T) {
 	flaky := &failingReactions{fakeSink: sink, err: errors.New("502")}
 	m.Sink = flaky
 	consoleAnswer(t, m, "alice~k", 9, answerBody(7, "go"))
-	if len(sink.posts) != 1 || st.pos != 9 {
-		t.Fatalf("note %+v, position %d", sink.posts, st.pos)
+	state := func() string {
+		return fmt.Sprintf("%d notes, position %d, shown %q", len(sink.posts), st.pos, kept.m["home7alice~k"].Reaction)
+	}
+	if got, want := state(), `1 notes, position 9, shown ""`; got != want {
+		t.Fatalf("%s, want %s", got, want)
 	}
 	flaky.err = nil
 	consoleAnswer(t, m, "alice~k", 10, answerBody(7, "go"))
 	wantReactions(t, sink, []string{"askpost/+1"}, nil)
 	flaky.err = errors.New("502")
 	consoleAnswer(t, m, "alice~k", 11, answerBody(7, "no"))
-	if got := kept.m["home7alice~k"].Reaction; len(sink.posts) != 2 || st.pos != 11 || got != "+1" {
-		t.Fatalf("note %+v, position %d, kept %q", sink.posts, st.pos, got)
+	if got, want := state(), `2 notes, position 11, shown "+1"`; got != want {
+		t.Fatalf("%s, want %s", got, want)
 	}
 	flaky.err = nil
 	consoleAnswer(t, m, "alice~k", 12, answerBody(7, "no"))

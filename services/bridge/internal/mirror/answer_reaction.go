@@ -13,55 +13,99 @@ import "context"
 // with the agents without a bot of their own. No NATS name has a space.
 const consoleSender = "console "
 
-// reactionFor is the reaction a console choice shows on an ask with that many
-// answers of its own, as the MCP server's console_emoji reads it: go and no for
-// none or two, A to D by position for three or four; "" for any other choice.
-func reactionFor(choice string, answers int) string {
-	switch {
-	case (choice == "go" || choice == "no") && (answers == 0 || answers == 2):
-		return map[string]string{"go": "+1", "no": "-1"}[choice]
-	case answers >= 3 && len(choice) == 1 && choice[0] >= 'A' && int(choice[0]-'A') < answers:
-		return []string{"one", "two", "three", "four"}[choice[0]-'A']
+// The reaction each console choice shows, by how many answers of its own the ask
+// has, as the MCP server's console_emoji reads it: go and no for none or two, A
+// to D by position for three or four.
+var (
+	yesNoReactions = map[string]string{"go": "+1", "no": "-1"}
+	reactionsByAsk = map[int]map[string]string{
+		0: yesNoReactions,
+		2: yesNoReactions,
+		3: {"A": "one", "B": "two", "C": "three"},
+		4: {"A": "one", "B": "two", "C": "three", "D": "four"},
 	}
-	return ""
+)
+
+// reactionFor is the reaction of a choice on an ask with that many answers, ""
+// for a choice the chat would not offer there.
+func reactionFor(choice string, answers int) string { return reactionsByAsk[answers][choice] }
+
+// askShare is one person's share of the bot's reactions on an ask's post.
+type askShare struct {
+	token string
+	ask   uint64
+	post  string
 }
 
 // showAnswer puts the person's console answer on the ask's post in place of the
 // reaction `had` that shows their earlier one, and returns the reaction the bot
-// holds for them now. Only an ask's own post gets one. Best effort: a failure is
-// logged, never returned, so the note and the reader go on; the same answer
-// sent again tries once more.
+// holds for them now. Best effort: a failure is logged, never returned, so the
+// note and the reader go on; the same answer sent again tries once more.
 func (m *Mirror) showAnswer(ctx context.Context, token string, a ConsoleAnswer, had string) string {
+	on, want := m.wantedReaction(ctx, token, a, had)
+	if want == had {
+		return had
+	}
+	if !m.takeBack(ctx, on, had) {
+		return had
+	}
+	return m.putOn(ctx, on, want)
+}
+
+// wantedReaction is the reaction the answer should show and where: `had`, so no
+// change, unless the entry of its number is an ask's own post.
+func (m *Mirror) wantedReaction(ctx context.Context, token string, a ConsoleAnswer, had string) (askShare, string) {
 	p, ok, err := m.Store.Post(ctx, m.Home, a.Ask)
 	if err != nil {
 		m.Log.Warn("bridge: the console answer is not shown on its ask", "home", m.Home, "ask", a.Ask, "error", err)
-		return had
+		return askShare{}, had
 	}
-	if !ok || p.ID == "" || p.Reaction || p.Asker == "" {
-		return had
+	if !isAsk(p, ok) {
+		return askShare{}, had
 	}
-	want := reactionFor(a.Choice, len(p.Answers))
-	if want == had || (had != "" && !m.takeBack(ctx, token, a.Ask, p.ID, had)) {
-		return had
-	}
-	if want == "" {
-		return ""
-	}
-	if err := m.countedReact(ctx, consoleSender+token, SeqRef(a.Ask), p.ID, want); err != nil {
-		m.Log.Warn("bridge: the console answer is not shown on its ask",
-			"home", m.Home, "ask", a.Ask, "mm_post", p.ID, "emoji", want, "error", err)
-		return ""
-	}
-	return want
+	return askShare{token: token, ask: a.Ask, post: p.ID}, reactionFor(a.Choice, len(p.Answers))
 }
 
-// takeBack removes the person's share of the bot's reaction emoji from the ask's
-// post, false when that failed (logged): it then still counts as shown.
-func (m *Mirror) takeBack(ctx context.Context, token string, ask uint64, post, emoji string) bool {
-	err := m.countedUnreact(ctx, consoleSender+token, SeqRef(ask), post, emoji)
+// isAsk says the entry is an ask's copy: a post, with the agent that asked.
+func isAsk(p Post, ok bool) bool { return ok && p.ID != "" && !p.Reaction && p.Asker != "" }
+
+// putOn sets the share's reaction emoji and returns what the bot then holds for
+// it: "" for none to set, or when that failed (logged).
+func (m *Mirror) putOn(ctx context.Context, on askShare, emoji string) string {
+	if emoji == "" {
+		return ""
+	}
+	if err := m.countedReact(ctx, consoleSender+on.token, SeqRef(on.ask), on.post, emoji); err != nil {
+		m.Log.Warn("bridge: the console answer is not shown on its ask",
+			"home", m.Home, "ask", on.ask, "mm_post", on.post, "emoji", emoji, "error", err)
+		return ""
+	}
+	return emoji
+}
+
+// takeBack removes the share of the bot's reaction emoji from the ask's post,
+// false when that failed (logged): it then still counts as shown. "" is none.
+func (m *Mirror) takeBack(ctx context.Context, on askShare, emoji string) bool {
+	if emoji == "" {
+		return true
+	}
+	err := m.countedUnreact(ctx, consoleSender+on.token, SeqRef(on.ask), on.post, emoji)
 	if err != nil {
 		m.Log.Warn("bridge: the console answer's earlier reaction stays on its ask",
-			"home", m.Home, "ask", ask, "mm_post", post, "emoji", emoji, "error", err)
+			"home", m.Home, "ask", on.ask, "mm_post", on.post, "emoji", emoji, "error", err)
 	}
 	return err == nil
+}
+
+// keptReaction is what of the console's reaction `had` stays after the person
+// answered choice in the chat: another answer there takes it away, else it
+// would show the old one.
+func (m *Mirror) keptReaction(ctx context.Context, on askShare, had, choice string) string {
+	if ChoiceOf(had) == choice {
+		return had
+	}
+	if !m.takeBack(ctx, on, had) {
+		return had
+	}
+	return ""
 }

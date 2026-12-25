@@ -338,11 +338,7 @@ func (m *Mirror) ChatAnswer(ctx context.Context, token string, ask uint64, post,
 	switch {
 	case added:
 		now.Choice = choice
-		// another answer in the chat: the console's reaction would show the old one
-		if now.Reaction != "" && ChoiceOf(now.Reaction) != choice &&
-			m.takeBack(ctx, token, ask, post, now.Reaction) {
-			now.Reaction = ""
-		}
+		now.Reaction = m.keptReaction(ctx, askShare{token: token, ask: ask, post: post}, now.Reaction, choice)
 	case last.Post != post || last.Choice != choice:
 		return nil
 	}
