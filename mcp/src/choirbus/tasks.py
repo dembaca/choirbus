@@ -398,18 +398,23 @@ def _bus_agent(uid: str, names: Mapping[str, str]) -> bool:
 _SERVER_KINDS = (a2a.REMINDER, a2a.USAGE)
 
 
-def worked_on(post_id: str, thread: Sequence[Post], names: Mapping[str, str],
-              foreign: Collection[str] = ()) -> bool:
-    """RT-6.6 step 5: an agent is known to have dealt with the post: a later reply under its crown
-    in the thread, or its ✅ on the post. Never the post's author, a foreign agent or a person. A 👀
+def answerers(post_id: str, thread: Sequence[Post]) -> set[str]:
+    """RT-6.6 step 5: who may have dealt with the post: the author of a later reply under the crown
+    in its thread, or of a ✅ on it; never the post's own author. Empty where the thread shows
+    neither; whether one of them is an agent of this owner's, the caller reads (agents_of). A 👀
     says only that the post arrived. The 👑 in a text is anyone's to type: a hint among this owner's
     agents, never authority."""
     post = next((p for p in thread if p.id == post_id), None)
     if post is None:
-        return False
+        return set()
     ticked = {r.user_id for r in post.reactions if a2a.is_done(r.emoji_name)}
     by = ticked | {q.user_id for q in _live(thread) if _later_reply(q, post)}
-    return any(uid != post.user_id and uid not in foreign and _bus_agent(uid, names) for uid in by)
+    return by - {post.user_id, ""}
+
+
+def agents_of(uids: Collection[str], names: Mapping[str, str]) -> set[str]:
+    """The bus agents among `uids`: never a person."""
+    return {uid for uid in uids if _bus_agent(uid, names)}
 
 
 def _later_reply(q: Post, post: Post) -> bool:

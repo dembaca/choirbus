@@ -128,7 +128,7 @@ async def _close(client: ChatPort, ask: str) -> None:
     try:
         await client.add_reaction(ask, a2a.done_reaction())
     except Exception as exc:  # noqa: BLE001 — cosmetic: the answer is written and acted on
-        log.info("foreign requests: no ✅ on the answered ask %s: %s", ask, exc)
+        log.info("foreign requests: no done mark on the answered ask %s: %s", ask, exc)
 
 
 async def answer(g: Any, r: Reaction) -> bool:

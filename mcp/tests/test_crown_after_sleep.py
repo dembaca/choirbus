@@ -271,7 +271,7 @@ def _answered(home: Home, reply: str) -> list[ClassifiedEvent]:
 async def test_wait_for_events_hands_over_a_dealt_with_post_without_for_crown(home, reply, marked):
     """#1614: the listener's sessions read by wait_for_events; the post still comes, unmarked."""
     events = _answered(home, reply)
-    items = await server._event_items(events)
+    items = await server._event_items(events, False)
     await server._crown_events(events, items)
     assert [i["post"]["id"] for i in items] == [P1]
     assert bool(items[0].get("for_crown")) is marked
@@ -732,3 +732,20 @@ async def test_the_push_asks_the_circle_rule_for_the_circles_agent(home, monkeyp
         await server._crown_events(events, items)
         assert not await server._push_addressed(dict(items[0]))
         assert asked and set(asked) == {wake == lease.WAKE_CIRCLE}
+
+
+@pytest.mark.parametrize("raw", [False, True])
+async def test_wait_for_events_takes_every_kind_of_item(home, raw):
+    """#1614: the marks are read for items of every kind and form, with and without a post id."""
+    _worker(home)
+    _human_post(home)
+    _crowned()
+    kinds = ["watched_channel", "mention", "dm", "reaction", "stall", "crown_moved"]
+    events = [ClassifiedEvent(kind=k, post=home.posts[0]) for k in kinds]
+    items = await server._event_items(events, raw)
+    items += [{"kind": "catching_up", "count": 0}, {"kind": "more_pending", "count": 2}, {"kind": "digest"}]
+    await server._crown_events(events, items)
+    assert items[0]["for_crown"] is True
+    assert not any("for_crown" in i for i in items[1:])
+    for item in items:
+        assert not await server._worked_on(item)

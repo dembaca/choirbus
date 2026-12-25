@@ -1698,33 +1698,31 @@ def _wake_query(query: Mapping[str, str]) -> tuple[int, int | None]:
     return int(since), int(until)
 
 
-async def worked_on(client: ChatPort, pid: str, root: str) -> bool:
-    """tasks.worked_on by a fresh read of the post's thread; False where it cannot be read: a
-    post is handed over once too often rather than lost."""
+async def worked_on(client: ChatPort, pid: str, root: str = "") -> bool:
+    """Whether an agent of this owner's has dealt with the post (tasks.answerers), by a fresh read
+    of its thread; False where it cannot be read: a post is handed over once too often rather than
+    lost. Owners are read only where the thread shows an answer to judge, and only for its
+    authors: a read for nothing would change what is remembered of them (owners.mine)."""
     try:
-        posts_ = (await client.thread(root or pid)).posts
-        ids = {p.user_id for p in posts_} | {r.user_id for p in posts_ for r in p.reactions}
-        ids.discard("")
-        names = await client.usernames(ids)
-        return tasks.worked_on(pid, posts_, names, set(await owners.foreign(client, ids)))
+        by = tasks.answerers(pid, (await client.thread(root or pid)).posts)
+        if not by:
+            return False
+        agents = tasks.agents_of(by, await client.usernames(by))
+        return bool(agents) and bool(agents - set(await owners.foreign(client, agents)))
     except Exception as exc:  # noqa: BLE001 — in doubt: hand it over
         log.info("a post's thread not read for the crown: %s", exc)
         return False
 
 
-async def _dealt_with(client: ChatPort, listed: Sequence[Mapping[str, Any]], uid: str, since: int,
-                      holds: bool) -> set[str]:
-    """Of the listed posts since `since` that would wake this agent as the crown or for its
-    author's circle, those an agent has dealt with (worked_on, #1614): they wait for the digest."""
-    return {p["id"] for p in listed if _wakes_as_plain(p, uid, since, holds)
-            and await worked_on(client, p["id"], str(p.get("root_id") or ""))}
+async def _dealt_with(client: ChatPort, listed: Sequence[Mapping[str, Any]], uid: str, holds: bool) -> set[str]:
+    """Of the listed posts that would wake this agent as the crown or for its author's circle,
+    those an agent has dealt with (worked_on, #1614): they wait for the digest."""
+    return {p["id"] for p in listed if _wakes_as_plain(p, uid, holds) and await worked_on(client, p["id"])}
 
 
-def _wakes_as_plain(p: Mapping[str, Any], uid: str, since: int, holds: bool) -> bool:
-    """A listed post since `since`, another's and not gated, that wakes by the rule for a plain post."""
+def _wakes_as_plain(p: Mapping[str, Any], uid: str, holds: bool) -> bool:
+    """A listed post, another's and not gated, that wakes by the rule for a plain post."""
     if p.get("user_id") == uid or p.get("gated"):
-        return False
-    if int(p.get("create_at") or 0) < since:
         return False
     return lease.plain_wakes_listener(str(p.get("user_id") or ""), holds)
 
@@ -1757,7 +1755,7 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     own = await _own_posts(client, uid, body)
     _, new = await posts(client, {"since": str(since)}, body)
     holds = lease.wakes_as_crown(uid)  # the holder, or the awaited taker (#618), as the push
-    done = await _dealt_with(client, new["posts"], uid, since, holds)
+    done = await _dealt_with(client, new["posts"], uid, holds)
     return 200, turnend.wake(new["posts"], own, me=uid,
                              username=who.username, since_ms=since,
                              coordinator=holds, digest_sec=channel.digest_sec(),
