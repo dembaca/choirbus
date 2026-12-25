@@ -21,6 +21,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
@@ -185,6 +186,21 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out(u)
+	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/v4/posts/") &&
+		!strings.Contains(strings.TrimPrefix(r.URL.Path, "/api/v4/posts/"), "/"):
+		// one post, as the bus-id read checks a copy (#1629): any thread's post
+		id := strings.TrimPrefix(r.URL.Path, "/api/v4/posts/")
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, posts := range f.threads {
+			for _, p := range posts {
+				if p["id"] == id {
+					out(p)
+					return
+				}
+			}
+		}
+		w.WriteHeader(http.StatusNotFound)
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -1317,5 +1333,153 @@ func TestAPostsFileIDsGoOutOnlyWithTheFileHandler(t *testing.T) {
 				t.Fatalf("an answer without ids names the key: %s", replies[0].Result)
 			}
 		}
+	}
+}
+
+// copies is the bridge's id map for the test: home and sequence to the copy.
+type copies map[string]mirror.Post
+
+func (c copies) Post(_ context.Context, home string, seq uint64) (mirror.Post, bool, error) {
+	p, ok := c[fmt.Sprintf("%s.%d", home, seq)]
+	return p, ok, nil
+}
+
+// copyOf makes a test post the copy of the bus id, as the mirror writes it.
+func copyOf(p map[string]any, busID string) map[string]any {
+	p["props"] = map[string]any{"cb_nats_id": busID, "cb_shown_as": "agent-bob"}
+	return p
+}
+
+// busRig is a rig whose history holds the id map, with a thread: a copy root
+// (n1:home:7), a person's reply and an agent's reply copy (n1:home:9).
+func busRig(t *testing.T) (*rig, copies) {
+	t.Helper()
+	r := newRig(t)
+	root := copyOf(post("root", "u-bot", r.now.Add(-time.Hour).UnixMilli()), "n1:home:7")
+	reply := post("reply", "u-alice", r.now.Add(-50*time.Minute).UnixMilli())
+	reply["root_id"] = "root"
+	agentReply := copyOf(post("botreply", "u-bot", r.now.Add(-40*time.Minute).UnixMilli()), "n1:home:9")
+	agentReply["root_id"] = "root"
+	r.mm.threads["root"] = []map[string]any{root, reply, agentReply}
+	c := copies{"home.7": {ID: "root"}, "home.9": {ID: "botreply", RootID: "root"}}
+	r.h.Copies, r.h.PropsPrefix = c, "cb_"
+	return r, c
+}
+
+// RT-6.42 step 11, #1629: a thread asked by a copy root's bus id is that copy's
+// thread, its parts naming the asked id and the root's Mattermost id, each post
+// with its props (the copy's nats_id) and its author.
+func TestAThreadIsReadByTheBusIDOfItsRoot(t *testing.T) {
+	r, _ := busRig(t)
+	replies, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"nats_thread":"n1:home:7"}`, channel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := results(t, replies)
+	if len(parts) != 1 || parts[0].Thread != "root" || parts[0].NatsThread != "n1:home:7" ||
+		len(parts[0].Posts) != 3 {
+		t.Fatalf("the thread: %+v", parts)
+	}
+	got := parts[0].Posts
+	if got[0].Props["cb_nats_id"] != "n1:home:7" || !got[0].Bot {
+		t.Fatalf("the root's copy: %+v", got[0])
+	}
+	if got[1].Anchor != "alice" || got[1].Account == nil {
+		t.Fatalf("a person's reply: %+v", got[1])
+	}
+	if got[2].Props["cb_nats_id"] != "n1:home:9" {
+		t.Fatalf("an agent's reply copy: %+v", got[2])
+	}
+}
+
+// #1629: a reply's bus id reads the thread of its copy's root, one hop.
+func TestAReplysBusIDReadsItsRootsThread(t *testing.T) {
+	r, _ := busRig(t)
+	replies, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"nats_thread":"n1:home:9","limit":2}`, channel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := results(t, replies)
+	if len(parts) != 1 || parts[0].Thread != "root" || parts[0].NatsThread != "n1:home:9" ||
+		len(parts[0].Posts) != 2 || parts[0].Posts[0].ID != "root" || !parts[0].More {
+		t.Fatalf("the thread: %+v", parts)
+	}
+}
+
+// #1629: a bus id the id map holds no copy of, a reaction's entry, a copy whose
+// nats_id names another post (a sequence a reset BUS stream gave again), and a
+// copy Mattermost does not show the bot all answer not_found, read through the
+// scaffold as the agent gets it.
+func TestABusIDWithoutItsCopyIsNotFound(t *testing.T) {
+	r, c := busRig(t)
+	old := copyOf(post("oldcopy", "u-bot", r.now.Add(-300*24*time.Hour).UnixMilli()), "n1:home:3")
+	r.mm.threads["oldcopy"] = []map[string]any{old}
+	c["home.3"] = mirror.Post{ID: "botreply", RootID: "root"} // the copy of n1:home:9, not 3
+	c["home.4"] = mirror.Post{ID: "oldcopy"}                  // a copy whose nats_id is n1:home:3
+	c["home.5"] = mirror.Post{ID: "root", Reaction: true}     // a reaction's entry
+	c["home.6"] = mirror.Post{ID: "gone"}                     // Mattermost answers 404
+	for _, id := range []string{"n1:home:1", "n1:home:3", "n1:home:4", "n1:home:5", "n1:home:6"} {
+		got := r.askAnswer(t, fmt.Sprintf(`{"channel":%q,"nats_thread":%q}`, channel, id))
+		if got.Code != NotFound || got.Error != "the bridge knows no copy of that post in this channel" {
+			t.Fatalf("%s: answer %+v", id, got)
+		}
+	}
+}
+
+// #1629: a copy in another channel is no copy of this channel's post.
+func TestABusIDsCopyInAnotherChannelIsNotFound(t *testing.T) {
+	r, c := busRig(t)
+	other := copyOf(post("elsewhere", "u-bot", r.now.UnixMilli()), "n1:home:11")
+	other["channel_id"] = "another00000000000000000001"
+	r.mm.threads["elsewhere"] = []map[string]any{other}
+	c["home.11"] = mirror.Post{ID: "elsewhere"}
+	_, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"nats_thread":"n1:home:11"}`, channel))
+	if !errors.Is(err, errNoCopy) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// #1629: the membership is checked first, as for every read: a channel the
+// agent did not announce answers not_this_channel, and the id map is not read.
+func TestABusIDOfAnotherChannelIsNotThisChannel(t *testing.T) {
+	r, _ := busRig(t)
+	r.h.Copies = copies(nil) // reading it would find nothing; the membership answers first
+	got := r.askAnswer(t, `{"channel":"other","nats_thread":"n1:other:7"}`)
+	if got.Code != NotThisChannel {
+		t.Fatalf("answer %+v", got)
+	}
+	if len(r.mm.seen()) != 0 {
+		t.Fatalf("Mattermost was asked: %v", r.mm.seen())
+	}
+}
+
+// #1629: a nats_thread beside thread, since or newest, of another channel than
+// the request's, or no bus id is refused before anything is read; and a bridge
+// without the id map refuses the read.
+func TestABusIDReadsBoundsAreRefused(t *testing.T) {
+	r, _ := busRig(t)
+	since := r.now.Add(-time.Hour).UnixMilli()
+	for _, payload := range []string{
+		`{"channel":"home","nats_thread":"n1:home:7","thread":"root"}`,
+		fmt.Sprintf(`{"channel":"home","nats_thread":"n1:home:7","since":%d}`, since),
+		`{"channel":"home","nats_thread":"n1:home:7","newest":true}`,
+		`{"channel":"home","nats_thread":"n1:other:7"}`,
+		`{"channel":"home","nats_thread":"n1:home:0"}`,
+		`{"channel":"home","nats_thread":"n1:home:-7"}`,
+		`{"channel":"home","nats_thread":"n1:home:99999999999999999999"}`,
+		`{"channel":"home","nats_thread":"root"}`,
+	} {
+		got := r.askAnswer(t, payload)
+		if got.Error == "" || got.Code != "" {
+			t.Fatalf("%s: answer %+v", payload, got)
+		}
+	}
+	if len(r.mm.seen()) != 0 {
+		t.Fatalf("Mattermost was asked: %v", r.mm.seen())
+	}
+	r.h.Copies = nil
+	_, err := r.ask(t, `{"channel":"home","nats_thread":"n1:home:7"}`)
+	if err == nil || !strings.Contains(err.Error(), "bus id") {
+		t.Fatalf("without the id map: %v", err)
 	}
 }

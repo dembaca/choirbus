@@ -152,7 +152,7 @@
   "services/bridge/internal/config/config.go::Load": [51],
   "services/bridge/internal/dmrelay/poll.go::pollOne": [20],
   "services/bridge/internal/header/header.go::Piece": [16],
-  "services/bridge/internal/history/history.go::Piece": [32],
+  "services/bridge/internal/history/history.go::Piece": [26],
   "services/bridge/internal/history/history.go::parts": [30],
   "services/bridge/internal/history/history.go::threadRead": [22],
   "services/bridge/internal/inbound/accounts.go::consume": [20],

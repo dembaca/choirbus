@@ -17,6 +17,20 @@
 //	{"channel": "<channel token>", "since": <epoch ms>, "limit": <posts>}
 //	{"channel": "<channel token>", "since": <epoch ms>, "newest": true, "before": "<post id>", "limit": <posts>}
 //	{"channel": "<channel token>", "thread": "<Mattermost post id>", "limit": <posts>}
+//	{"channel": "<channel token>", "nats_thread": "n1:<channel token>:<seq>", "limit": <posts>}
+//
+// A thread by its bus id (#1629, RT-6.42 step 11): nats_thread names a post of
+// the BUS stream, and the bridge reads the thread of the Mattermost copy it made
+// of it, by its own id map (`p.<home>.<seq>`, Copies). The id's channel is the
+// request's, and it goes neither with thread nor with since. The copy must
+// still be that post's: the map lives 400 days and a reset BUS stream numbers
+// its posts from 1 again, so the copy is read and counts only while its
+// `<prefix>nats_id` prop is exactly the asked id. A reaction's entry, a copy of
+// another post (a reused number), one Mattermost does not show the agent's bot
+// or one in another channel, and a number with no copy at all are answered with
+// the code not_found (NotFound). A copy that is a reply reads its root's thread,
+// one hop as the mirror's replies do. The answer is the thread read's, and its
+// parts carry the asked id back as nats_thread.
 //
 // The newest read (#457, RT-6.42 step 11) is one Mattermost page from the
 // newest post back: the newest limit posts below `before` (none: the
@@ -39,7 +53,7 @@
 // marks the last, so a caller reads until `last`):
 //
 //	{"v": 1, "channel": "<channel token>", "channel_id": "<Mattermost id>",
-//	 "thread": "<root id>", "posts": [ ... ]}
+//	 "thread": "<root id>", "nats_thread": "<the asked bus id>", "posts": [ ... ]}
 //
 // and the last part adds {"next": <create_at ms>, "more": true} while posts
 // remain past what this answer carried (the limit, the byte or count bound, or
@@ -97,12 +111,14 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
+	"github.com/dembaca/choirbus/services/bridge/internal/mirror"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
@@ -140,6 +156,15 @@ var errRunTooLarge = errors.New("too large: the posts of one millisecond are mor
 // never the words, to move on to the next channel (RT-6.42 step 11).
 const NotThisChannel = agentbots.NotThisChannelCode
 
+// NotFound is the answer's code for a bus id the bridge knows no copy of in
+// this channel (#1629): no entry, a reaction's, or a copy whose nats_id prop
+// names another post (a number a reset stream gave again). The MCP server matches
+// the code, never the words.
+const NotFound = "not_found"
+
+// errNoCopy is the answer for a bus id without a copy this read may name.
+var errNoCopy = codedErr(NotFound, errors.New("the bridge knows no copy of that post in this channel"))
+
 // errNotChannel is the answer for a channel the agent did not announce a
 // membership of. It names neither the channel's switch nor its posts.
 var errNotChannel = codedErr(NotThisChannel, errors.New("not a channel of that agent"))
@@ -166,6 +191,9 @@ var errBusy = errors.New("busy: a history read for this agent is already running
 
 // channelRE is a channel's token on the bus, the same presence and plan B use.
 var channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// busIDRE is a post's id on the bus, n1:<channel>:<seq> (the mirror's nats_id).
+var busIDRE = regexp.MustCompile(`^n1:([a-z0-9][a-z0-9_-]{0,63}):([1-9][0-9]{0,19})$`)
 
 // postIDRE is a Mattermost post id: a newest read's cursor.
 var postIDRE = regexp.MustCompile(`^[a-z0-9]{26}$`)
@@ -194,6 +222,12 @@ type People interface {
 	CaughtUp() bool
 }
 
+// Copies is the bridge's id map (store.KV): the Mattermost copy of a BUS
+// stream post, by its home and sequence.
+type Copies interface {
+	Post(ctx context.Context, home string, seq uint64) (mirror.Post, bool, error)
+}
+
 // Handler answers one history request. Every field is set once at start.
 type Handler struct {
 	Log  *slog.Logger
@@ -209,6 +243,11 @@ type Handler struct {
 	// handler wired): its posts name
 	// their files' ids, as the live event does (carriesFileIDs, RT-6.42 step 2).
 	FileCopies bool
+	// Copies resolve a nats_thread to the copy's thread (#1629); nil: such a
+	// read is refused, and the signal names no piece 13.
+	Copies Copies
+	// PropsPrefix is the props' prefix (CB_PROPS_PREFIX) of the copy's nats_id.
+	PropsPrefix string
 
 	mu      sync.Mutex
 	isBots  map[string]bool // Mattermost user id -> is_bot, for accounts without a record
@@ -266,20 +305,8 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 	if h.Presence == nil || !h.Presence.MemberFresh(p.Channel, agent) {
 		return nil, errNotChannel
 	}
-	if p.Thread == "" && p.Since <= 0 {
-		return nil, errors.New("the history read needs since or a thread")
-	}
-	if p.Thread != "" && p.Since != 0 {
-		return nil, errors.New("since and thread name two reads; give one")
-	}
-	if p.Since != 0 && p.Since < h.now().Add(-MaxAge).UnixMilli() {
-		return nil, fmt.Errorf("since is older than %s; read no further back", MaxAge)
-	}
-	if h.Bots == nil {
-		return nil, errors.New("the bridge has no bots for the agents; a history read needs the agent's own")
-	}
-	if h.People == nil || !h.People.CaughtUp() {
-		return nil, errors.New("the bridge's account records are not read yet; ask again")
+	if err := h.ready(p); err != nil {
+		return nil, err
 	}
 	limit := p.Limit
 	if limit <= 0 || limit > MaxPosts {
@@ -295,6 +322,11 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 	cid, err := h.channelID(ctx, bot, p.Channel)
 	if err != nil {
 		return nil, err
+	}
+	if p.NatsThread != "" {
+		if p.Thread, err = h.busThread(ctx, bot, cid, p); err != nil {
+			return nil, err
+		}
 	}
 
 	var (
@@ -357,6 +389,72 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 	}
 
 	return h.parts(p, cid, shaped, limit, capped, readThrough, readBefore)
+}
+
+// ready checks what a read needs beside its payload: since or a thread, a
+// since within MaxAge, the agents' bots, the account records and, for a bus id,
+// the id map.
+func (h *Handler) ready(p payload) error {
+	switch {
+	case p.Thread == "" && p.NatsThread == "" && p.Since <= 0:
+		return errors.New("the history read needs since or a thread")
+	case p.Thread != "" && p.Since != 0:
+		return errors.New("since and thread name two reads; give one")
+	case p.Since != 0 && p.Since < h.now().Add(-MaxAge).UnixMilli():
+		return fmt.Errorf("since is older than %s; read no further back", MaxAge)
+	case h.Bots == nil:
+		return errors.New("the bridge has no bots for the agents; a history read needs the agent's own")
+	case h.People == nil || !h.People.CaughtUp():
+		return errors.New("the bridge's account records are not read yet; ask again")
+	case p.NatsThread != "" && h.Copies == nil:
+		return errors.New("the bridge reads no thread by its bus id")
+	}
+	return nil
+}
+
+// busThread is the Mattermost root of the thread the bus id's copy sits in
+// (#1629): the id map's entry, checked against the copy itself. The copy counts
+// only while it is this channel's, not deleted, and its nats_id prop is exactly
+// the asked id: after a reset BUS stream the map's entry of a number may be the
+// copy of an older, unrelated post. Every miss is errNoCopy (not_found).
+func (h *Handler) busThread(ctx context.Context, bot *mm.Client, cid string, p payload) (string, error) {
+	seq, err := busSeq(p.NatsThread)
+	if err != nil {
+		return "", err
+	}
+	entry, ok, err := h.Copies.Post(ctx, p.Channel, seq)
+	if err != nil {
+		return "", fmt.Errorf("the bridge's id map: %w", err)
+	}
+	if !ok || entry.ID == "" || entry.Reaction {
+		return "", errNoCopy
+	}
+	copied, err := bot.PostByID(ctx, entry.ID)
+	if err != nil {
+		var refused *mm.StatusError
+		if errors.As(err, &refused) &&
+			(refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound) {
+			return "", errNoCopy
+		}
+		return "", err
+	}
+	if copied.ChannelID != cid || copied.DeleteAt != 0 || copied.Props[h.PropsPrefix+"nats_id"] != p.NatsThread {
+		return "", errNoCopy
+	}
+	// A reply's copy reads its root's thread: one hop, as the mirror's replies.
+	if copied.RootID != "" {
+		return copied.RootID, nil
+	}
+	return copied.ID, nil
+}
+
+// busSeq is a checked bus id's sequence.
+func busSeq(id string) (uint64, error) {
+	m := busIDRE.FindStringSubmatch(id)
+	if m == nil {
+		return 0, fmt.Errorf("nats_thread %q is no bus id", id)
+	}
+	return strconv.ParseUint(m[2], 10, 64)
 }
 
 // maxThreadPages bounds one thread read's pages (200 posts each): a thread of
@@ -459,6 +557,8 @@ type payload struct {
 	// Mattermost page per request, Before the cursor of the next.
 	Newest bool   `json:"newest"`
 	Before string `json:"before"`
+	// NatsThread reads a thread by its bus id, n1:<channel>:<seq> (#1629).
+	NatsThread string `json:"nats_thread"`
 }
 
 // decode reads the payload strictly: one object, no unknown key, so a caller
@@ -489,7 +589,29 @@ func decode(raw json.RawMessage) (payload, error) {
 	if p.Before != "" && !postIDRE.MatchString(p.Before) {
 		return p, errors.New("before is no Mattermost post id")
 	}
-	return p, nil
+	return p, checkBusThread(p)
+}
+
+// checkBusThread refuses a nats_thread that is no bus id of the request's
+// channel or goes with another read's key.
+func checkBusThread(p payload) error {
+	if p.NatsThread == "" {
+		return nil
+	}
+	if p.Thread != "" || p.Since != 0 || p.Newest {
+		return errors.New("nats_thread is a thread read of its own; give no thread, since or newest beside it")
+	}
+	m := busIDRE.FindStringSubmatch(p.NatsThread)
+	if m == nil {
+		return fmt.Errorf("nats_thread %q is no bus id", p.NatsThread)
+	}
+	if m[1] != p.Channel {
+		return fmt.Errorf("nats_thread %q is not a post of ~%s", p.NatsThread, p.Channel)
+	}
+	if _, err := strconv.ParseUint(m[2], 10, 64); err != nil {
+		return fmt.Errorf("nats_thread %q: %w", p.NatsThread, err)
+	}
+	return nil
 }
 
 // answerPost is one post of the answer: Mattermost's fields the MCP server's
@@ -544,14 +666,16 @@ type answerRecord struct {
 
 // result is one part of the answer.
 type result struct {
-	V         int          `json:"v"`
-	Channel   string       `json:"channel"`
-	ChannelID string       `json:"channel_id"`
-	Thread    string       `json:"thread,omitempty"`
-	Posts     []answerPost `json:"posts"`
-	Next      int64        `json:"next,omitempty"`
-	Before    string       `json:"before,omitempty"` // a newest read's cursor (#457)
-	More      bool         `json:"more,omitempty"`
+	V         int    `json:"v"`
+	Channel   string `json:"channel"`
+	ChannelID string `json:"channel_id"`
+	Thread    string `json:"thread,omitempty"`
+	// NatsThread is the bus id a thread read was asked by (#1629).
+	NatsThread string       `json:"nats_thread,omitempty"`
+	Posts      []answerPost `json:"posts"`
+	Next       int64        `json:"next,omitempty"`
+	Before     string       `json:"before,omitempty"` // a newest read's cursor (#457)
+	More       bool         `json:"more,omitempty"`
 }
 
 // carriesFileIDs says whether the channel's posts name their files' ids, by the
@@ -724,7 +848,8 @@ func (h *Handler) parts(p payload, cid string, posts []answerPost, limit int, ca
 	out := make([]requests.Reply, 0, len(chunks))
 	wire := 0
 	for i, chunk := range chunks {
-		r := result{V: 1, Channel: p.Channel, ChannelID: cid, Thread: p.Thread, Posts: chunk}
+		r := result{V: 1, Channel: p.Channel, ChannelID: cid, Thread: p.Thread, NatsThread: p.NatsThread,
+			Posts: chunk}
 		if i == len(chunks)-1 && more {
 			// A channel answer's cursor is a create_at; a thread read has no
 			// cursor (the request takes none beside the thread), only more.
