@@ -10,7 +10,16 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
     SEEN=<post_id>:<user_id>:<emoji>   a reaction already handed to the agent, kept
                                        while its ask is open; <post_id> is the ask's
                                        whole id, a NATS one `n1:<channel>:<seq>` too,
-                                       and a console answer's key ends `@<its seq>`
+                                       and a console answer's key ends `@<its seq>`;
+                                       it decides for a remark (an emoji that answers
+                                       nothing) and where no time orders two reactions
+    LAST=<post_id> <user_id> <ms> <0|1> <0|1> <answer>  that person's last word on the
+                                       open ask that reached the agent: its time, signed
+                                       or not, from the console or not, and yes, no or
+                                       `choice <n>`; what is told after it goes by it
+                                       (is_news); kept while the ask is open; a host
+                                       before 0.133.0 skips the line and drops it when
+                                       it writes the file
     ANSWERED=<post_id>                 a trusted human answered it (RT-6.9): the
                                        wait is counted once, whatever comes next
     CHOSEN=<post_id> <answer>          the answer a trusted human's reaction picked,
@@ -45,8 +54,8 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        open one is answered or resolved
 
 The background listener (cli/choirbus-listen.sh) wakes the agent for any
-reaction on an open ask that is not SEEN. resolve() drops the ask and its SEEN
-lines. A yes approves only within APPROVAL_SEC of the ask: a later answer is
+reaction on an open ask that is news after the person's last word (is_news).
+resolve() drops the ask and its SEEN and LAST lines. A yes approves only within APPROVAL_SEC of the ask: a later answer is
 handed to the agent as expired. Asks older than MAX_AGE_SEC are forgotten.
 """
 
@@ -60,6 +69,7 @@ import os
 import time
 import uuid
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -378,7 +388,8 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
            answers: dict[str, str] | None = None,
            queue: list[dict[str, Any]] | None = None, kind: dict[str, str] | None = None,
            chosen: dict[str, str] | None = None, card: dict[str, str] | None = None,
-           pinned: str = "", unsigned: dict[str, str] | None = None) -> None:
+           pinned: str = "", unsigned: dict[str, str] | None = None,
+           last: dict[tuple[str, str], Word] | None = None) -> None:
     if whom is None:
         whom = _read_all(uid)[2]
     if done is None:
@@ -413,6 +424,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     lines += [f"SEEN={s}" for s in sorted(seen)]
     lines += [f"ANSWERED={p}" for p in sorted(done) if p in asks]
     lines += _pinned_lines(uid, pinned, asks) + _unsigned_lines(uid, unsigned, asks)
+    lines += _last_lines(uid, last, asks)
     lines += [f"TITLE={p} {t}" for p, t in list(heads.items())[-TITLES:]]
     lines += [f"ANSWERS={p} {b}" for p, b in list(ans.items())[-TITLES:]]
     lines += [f"QUESTION={p} {v}" for p, v in list(qs.items())[-TITLES:]]
@@ -682,19 +694,92 @@ def was_seen(uid: str, key: str) -> bool:
     return key in _read(uid)[1]
 
 
-def was_handed(uid: str, key: str) -> bool:
-    """The listener's question (RT-6.11 step 4): was the reaction with this key handed to the
-    agent, as itself or as a console answer (step 8), whose SEEN key is the reaction's with
-    `@<its stream sequence>` behind it? The reads show a console answer as its reaction."""
-    seen = _read(uid)[1]
-    return key in seen or any(s.startswith(f"{key}@") for s in seen)
-
-
 def mark_seen(uid: str, key: str) -> None:
     asks, seen = _read(uid)
     if _of_open_ask(key, asks):
         seen.add(key)
         _write(uid, asks, seen)
+
+
+@dataclass(frozen=True)
+class Word:
+    """What a person said to an ask with a reaction or a console answer (RT-6.11 step 3):
+    yes, no or `choice <n>`, its time in ms, whether it was a signed approval (RT-6.56) and
+    whether it came from the operator console (step 8)."""
+
+    answer: str
+    at: int
+    signed: bool = False
+    via: bool = False
+
+
+def word_of(emoji: str, at_ms: int, signed: bool = False, via: bool = False) -> Word | None:
+    """The word a reaction says; None for a remark (an emoji that answers nothing) and for a
+    reaction without a time: those are told once by their SEEN key."""
+    if at_ms <= 0:
+        return None
+    if (answer := answer_of(emoji)) is None:
+        choice = choice_of(emoji)
+        if choice is None:
+            return None
+        answer = f"choice {choice}"
+    return Word(answer, at_ms, signed, via)
+
+
+def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
+    """Whether a reaction is told after its person's `last` word on that ask (RT-6.11 step 3).
+    Older than the last word: known, so a replayed reaction never comes after a newer one.
+    Newer and another answer: told, whatever its SEEN key says, so the person's last word
+    always arrives (#1651). Newer and the same answer: told when it is signed and the last one
+    was not (#1168), and when it is a console answer, whose repeats the port drops itself,
+    knowing who approves (step 8); a chat reaction after a console answer is its repeat; chat
+    after chat stays as without a console, told once by its key (👍, then ✅). Of the same
+    time: the same answer is that answer again (a second copy, the console answer the reads
+    show as a reaction); another one is told once by its key, as a remark and a reaction
+    without a time or without a last word are (`word` or `last` None)."""
+    if word is None or last is None:
+        return not key_seen
+    if word.at < last.at:
+        return False
+    same = word.answer == last.answer
+    if same and word.signed and not last.signed:
+        return True
+    if word.at == last.at:
+        return not same and not key_seen
+    if not same or word.via:
+        return True
+    return not last.via and not key_seen
+
+
+def last_words(uid: str) -> dict[tuple[str, str], Word]:
+    """(ask, person) -> that person's last word on the ask that reached the agent (LAST)."""
+    out: dict[tuple[str, str], Word] = {}
+    for v in _lines(uid, "LAST"):
+        parts = v.split(" ", 5)
+        if len(parts) == 6 and parts[2].isdigit():
+            out[(parts[0], parts[1])] = Word(parts[5], int(parts[2]), parts[3] == "1", parts[4] == "1")
+    return out
+
+
+def _last_lines(uid: str, new: dict[tuple[str, str], Word] | None, asks: Iterable[str]) -> list[str]:
+    """The LAST lines of the open `asks`: the file's, or `new` in their place."""
+    open_ids = set(asks)
+    words = last_words(uid) if new is None else new
+    return [f"LAST={ask} {who} {w.at} {int(w.signed)} {int(w.via)} {w.answer}"
+            for (ask, who), w in sorted(words.items()) if ask in open_ids]
+
+
+def handed(uid: str, key: str, ask: str, person: str, word: Word | None) -> None:
+    """A reaction reached the agent (RT-6.11 step 3): its SEEN key, and its word as the
+    person's last one on that open ask unless a later one stands there, in one write."""
+    asks, seen = _read(uid)
+    if ask not in asks:
+        return
+    words = last_words(uid)
+    had = words.get((ask, person))
+    if word is not None and (had is None or word.at >= had.at):
+        words[(ask, person)] = word
+    _write(uid, asks, seen | {key}, last=words)
 
 
 def resolve(uid: str, post_id: str) -> bool:

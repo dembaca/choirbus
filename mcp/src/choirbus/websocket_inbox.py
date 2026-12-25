@@ -217,12 +217,9 @@ class WebSocketInbox:
     # Post ids already queued. Backfill and the live stream overlap around the
     # moment the socket opens, so without this a message can be delivered twice.
     _seen_ids: set[str] = field(default_factory=set, repr=False, init=False)
-    # RT-6.11 step 8: a console answer and the reaction the reads show it as are one answer.
-    # The reaction keys (asks.seen_key) of the console answers told; those the backfill queued
-    # from a read; and, for one of those, the console answer's key that it stands for.
-    _console_keys: set[str] = field(default_factory=set, repr=False, init=False)
-    _read_keys: set[str] = field(default_factory=set, repr=False, init=False)
-    _stands_for: dict[str, str] = field(default_factory=dict, repr=False, init=False)
+    # RT-6.11 step 3: (ask, person) -> that person's last word queued by this process; what
+    # reached the agent is in the asks file (asks.last_words). A reaction is told by it.
+    _words: dict[tuple[str, str], asks.Word] = field(default_factory=dict, repr=False, init=False)
     # Epoch s of the newest post seen in the home, for the status line (RT-6.10 step 3); None: none.
     last_home_at: int | None = field(default=None, repr=False, init=False)
     # Post ids queued as a mention or DM (RT-6.12 step 3): an edit of one wakes
@@ -496,7 +493,7 @@ class WebSocketInbox:
                 log.warning("could not read reactions to ask %s: %s", pid, exc)
                 continue
             for reaction in found:
-                await self._queue_read_reaction(reaction)
+                await self._queue_reaction(reaction, "")
 
     async def _backfill_one(self, post: Post, channel_type: str) -> None:
         """One post of the backfill's snapshot: classified, dropped (RT-6.22),
@@ -770,10 +767,8 @@ class WebSocketInbox:
         if via and answer_seq:
             # a console answer is one message of its own (RT-6.11 step 8): keyed by its stream
             # sequence, so the same person's change back to an earlier answer is told
-            if self._read_before(key, f"{key}@{answer_seq}", signed):
-                return
             key = f"{key}@{answer_seq}"
-        if key in self._seen_ids or asks.was_seen(self._bot_user_id, key):
+        if not self._reaction_news(reaction, key, via, signed):
             return
         self._seen_ids.add(key)  # before the await: a second copy in the meantime is no second ask
         if not channel_id:
@@ -795,49 +790,45 @@ class WebSocketInbox:
         await self._queue.put(event)
         self._queued()
 
-    async def _queue_read_reaction(self, reaction: Reaction) -> None:
-        """A reaction the backfill read on an open ask (RT-6.11 step 3). The reads show a console
-        answer as its person's reaction, with no `via`, sequence or signature (step 8): one that
-        was told as the console's, here or to an earlier process (`…@<seq>` in SEEN), is no
-        second answer."""
-        key = asks.seen_key(reaction.post_id, reaction.user_id, reaction.emoji_name)
-        if key in self._console_keys or asks.was_handed(self._bot_user_id, key):
-            return
-        self._read_keys.add(key)
-        await self._queue_reaction(reaction, "")
+    def _reaction_news(self, reaction: Reaction, key: str, via: str, signed: bool) -> bool:
+        """Whether a reaction to an open ask is told (RT-6.11 step 3, asks.is_news): by its
+        person's last word, the one this process queued or, when later, the one that reached the
+        agent (the asks file: what only waited in a queue of an earlier process counts for
+        nothing). A remark and a reaction without a time go by their key, as before. A console
+        answer of the time and answer of a reaction that still waits in the queue is that
+        reaction (the reads show a console answer as one, and the backfill may read it before
+        the reader has the answer): it gets the answer's `via` and signature there."""
+        who = (reaction.post_id, reaction.user_id)
+        word = asks.word_of(reaction.emoji_name, reaction.create_at, signed, bool(via))
+        last = _later(self._words.get(who), asks.last_words(self._bot_user_id).get(who))
+        if via and word is not None and self._mark_console(key, reaction, via, signed):
+            self._words[who] = _later(word, last) or word  # of one time: the answer's, with its signature
+            return False
+        seen = key in self._seen_ids or asks.was_seen(self._bot_user_id, key)
+        if not asks.is_news(last, word, seen):
+            return False
+        if word is not None:
+            self._words[who] = word
+        return True
 
-    def _read_before(self, plain: str, full: str, signed: bool) -> bool:
-        """Whether the console answer `full` reached the agent before as the reaction `plain`
-        the backfill read (the read came first, as at a start while the answer waited in the
-        source). While that reaction still waits in the queue, the console's own event takes its
-        place (False: it is told, with its `via`). Once it was taken, it stands for the answer,
-        and its hand-over records both keys, so a later process that is delivered the answer
-        again knows it; only a signed answer is told all the same: the read's reaction says
-        nothing of a signature (#1168)."""
-        if plain in self._read_keys and not self._withdraw_reaction(plain) and not signed:
-            self._stands_for[plain] = full
-            if asks.was_seen(self._bot_user_id, plain):  # handed over already
-                asks.mark_seen(self._bot_user_id, full)
-            return True
-        self._console_keys.add(plain)
+    def _mark_console(self, key: str, reaction: Reaction, via: str, signed: bool) -> bool:
+        """Give the reaction of `reaction`'s ask, person, emoji and time that still waits in the
+        queue its console answer's `via` and signature; False when none waits there."""
+        queue = self._queue._queue  # type: ignore[attr-defined]  # see waits()
+        for e in queue:
+            if e.kind == "reaction" and _same_reaction(e, reaction):
+                e.raw.update({"via": via} | ({"signed": True} if signed else {}))
+                self._seen_ids.add(key)
+                return True
         return False
 
-    def _withdraw_reaction(self, key: str) -> bool:
-        """Take the reaction `key` out of the queue again, if it still waits there."""
-        queue = self._queue._queue  # type: ignore[attr-defined]  # see waits()
-        waiting = [e for e in queue if e.kind == "reaction" and e.post.id == key]
-        for e in waiting:
-            queue.remove(e)
-            self._read_keys.discard(key)
-        self.pending = self._queue.qsize()
-        return bool(waiting)
-
-    def _handed_reaction(self, key: str) -> None:
-        """A reaction reached the agent: SEEN (RT-6.11 step 3), with the console answer it
-        stands for (_read_before)."""
-        asks.mark_seen(self._bot_user_id, key)
-        if full := self._stands_for.pop(key, ""):
-            asks.mark_seen(self._bot_user_id, full)
+    def _handed_reaction(self, event: ClassifiedEvent) -> None:
+        """A reaction reached the agent (RT-6.11 step 3): its key is SEEN and its word is the
+        person's last one on that ask (asks.handed)."""
+        post, raw = event.post, event.raw or {}
+        word = asks.word_of(str(raw.get("emoji") or ""), post.create_at, raw.get("signed") is True,
+                            bool(raw.get("via")))
+        asks.handed(self._bot_user_id, post.id, post.root_id, post.user_id, word)
 
     async def _gate_reaction(self, event: ClassifiedEvent) -> None:
         """RT-6.16 step 7: with trusted humans configured, a reaction by anyone
@@ -1313,7 +1304,7 @@ class WebSocketInbox:
         as pending), and a mention or DM shows it typing."""
         for e in events:
             if e.kind == "reaction":
-                self._handed_reaction(e.post.id)
+                self._handed_reaction(e)
             if e.lines:
                 refusals.reports.handed(e.lines)
         await self._hand_over(events)
@@ -1332,3 +1323,17 @@ class WebSocketInbox:
             self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
                 self.handled(event.post)
+
+
+def _later(a: asks.Word | None, b: asks.Word | None) -> asks.Word | None:
+    """The later of two words of a person, either one when the other is none."""
+    if a is None or b is None:
+        return a or b
+    return a if a.at >= b.at else b
+
+
+def _same_reaction(event: ClassifiedEvent, r: Reaction) -> bool:
+    """Whether a queued chat reaction (no `via`) is that of `r`'s ask, person, emoji and time."""
+    post, raw = event.post, event.raw
+    return (raw is not None and not raw.get("via") and raw.get("emoji") == r.emoji_name
+            and (post.root_id, post.user_id, post.create_at) == (r.post_id, r.user_id, r.create_at))

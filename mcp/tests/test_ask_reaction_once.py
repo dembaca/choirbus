@@ -1,13 +1,17 @@
-"""A reaction to an open ask is handed to the agent once, also by the next server process
-(RT-6.11 step 3: "A delivered reaction is recorded as `SEEN`", and step 4 for the listener).
+"""A reaction to an open ask reaches the agent once, and the person's last word always does
+(RT-6.11 steps 3 and 4, #1651), also over a restart of the server process.
 
-What remembers it across processes is the SEEN line of the asks file, `<ask id>:<person>:<emoji>`,
-a console answer's with `@<its stream sequence>` behind it (step 8). The ask's id is taken whole:
-a NATS ask's, `n1:<channel>:<seq>`, holds colons itself, and a key cut at its first colon named
-`n1`, no open ask, so no SEEN line was ever written for a NATS ask.
+What is told goes by the person's last word on the ask (asks.is_news): its answer, its time,
+signed or not. Older than it: known. Newer and another answer: told. Newer and the same: a
+repeat, unless signed after unsigned. What reached the agent is in the asks file (`LAST`), what
+only waited in a queue is not. The `SEEN` line (`<ask id>:<person>:<emoji>`, a console answer's
+with `@<its stream sequence>`) is still written, and decides for a remark and where no time
+orders two reactions; the ask's id is taken whole there: a NATS ask's, `n1:<channel>:<seq>`,
+holds colons itself, and a key cut at its first colon named `n1`, no open ask.
 
 The processes of a test share the test's state directory (the asks file, the read marks) under one
-state key; each is a new NatsPort (its own memory) with a new inbox.
+state key; each is a new NatsPort (its own memory) with a new inbox. A message of the stream keeps
+its time however often it is delivered (`_when`).
 """
 
 from __future__ import annotations
@@ -62,6 +66,26 @@ def seen_lines(uid: str = ME) -> list[str]:
     except OSError:
         return []
     return sorted(line.removeprefix("SEEN=") for line in lines if line.startswith("SEEN="))
+
+
+_SENT: dict[tuple[Any, ...], float] = {}
+
+
+@pytest.fixture(autouse=True)
+def _a_new_stream() -> None:
+    _SENT.clear()
+
+
+def _when(*message: Any, at: float | None = None) -> float:
+    """The stream's time of a message: given once, later than every message before it, and the
+    same whenever the message is delivered again (a replay, a kept consumer)."""
+    if message not in _SENT:
+        _SENT[message] = max(time.time(), max(_SENT.values(), default=0) + 0.002) if at is None else at
+    return _SENT[message]
+
+
+def last_word(ask: str, who: str = DEMBACA) -> asks.Word | None:
+    return asks.last_words(ME).get((ask, who))
 
 
 # --- the asks file (asks.mark_seen, asks.was_seen, asks._write) ---------------------------------------
@@ -124,20 +148,81 @@ def test_a_key_of_no_open_ask_is_not_written_and_a_stale_line_goes_at_the_next_w
     assert seen_lines() == [kept]
 
 
-def test_the_listeners_question_takes_a_console_answer_as_its_reaction() -> None:
-    """RT-6.11 steps 4 and 8: the reads show a console answer as the person's reaction, its SEEN
-    key ends `@<seq>`; `was_handed` finds it under the reaction's key, and no other key."""
-    ask = "n1:home:104"
-    asks.add(ME, ask, "dembaca", ask)
-    go = asks.seen_key(ask, DEMBACA, "+1")
-    assert not asks.was_handed(ME, go)
-    asks.mark_seen(ME, f"{go}@512")
-    assert asks.was_handed(ME, go) and not asks.was_seen(ME, go)
-    assert not asks.was_handed(ME, asks.seen_key(ask, DEMBACA, "-1"))
-    assert not asks.was_handed(ME, asks.seen_key(ask, DEMBACA, "+"))  # a key is no prefix of another
-    assert not asks.was_handed(ME, asks.seen_key(ask, person_id("erin"), "+1"))
-    asks.mark_seen(ME, asks.seen_key(ask, person_id("erin"), "+1"))
-    assert asks.was_handed(ME, asks.seen_key(ask, person_id("erin"), "+1"))
+def _w(answer: str, at: int = 2000, signed: bool = False, via: bool = False) -> asks.Word:
+    return asks.Word(answer, at, signed, via)
+
+
+YES, NO, GO = _w("yes"), _w("no"), _w("yes", via=True)
+
+
+@pytest.mark.parametrize("last, word, key_seen, told", [
+    (None, YES, False, True),  # the first word
+    (None, YES, True, False),  # a file of a host before 0.133.0: its SEEN line stands
+    (YES, _w("no", 1999), False, False),  # older: a replayed 👎 never comes after the 👍
+    (YES, _w("yes", 1999), False, False),
+    (GO, _w("no", 1999, via=True), False, False),  # ... a replayed console answer neither
+    (YES, _w("no", 2001), True, True),  # newer, another answer: told, whatever SEEN says (#1651)
+    (GO, _w("no", 2001), True, True),
+    (YES, _w("yes", 2001), False, True),  # chat after chat, the same answer: as without a console, by the key (✅)
+    (YES, _w("yes", 2001), True, False),  # ... 👍 taken back and given again
+    (GO, _w("yes", 2001), False, False),  # a 👍 in the chat after a console go: its repeat
+    (YES, _w("yes", 2001, via=True), True, True),  # a console answer: the port drops its repeats itself
+    (GO, _w("yes", 2001, via=True), False, True),
+    (YES, _w("yes", 2001, True, True), True, True),  # signed after unsigned (#1168)
+    (_w("yes", signed=True, via=True), _w("yes", 2001), False, False),  # unsigned chat after signed
+    (_w("yes", signed=True, via=True), _w("no", 2001), False, True),  # a no needs no signature
+    (YES, YES, False, False),  # the same time, the same answer: a second copy
+    (GO, YES, False, False),  # ... the console answer the reads show as a reaction
+    (YES, GO, False, False),  # ... the console answer behind its read
+    (YES, _w("yes", signed=True, via=True), False, True),  # ... but the signed one behind its unsigned read
+    (YES, NO, False, True),  # the same time, another answer: no order, told once by its key
+    (YES, NO, True, False),
+    (YES, None, False, True),  # a remark (👀), a reaction without a time: by the key
+    (YES, None, True, False),
+])
+def test_what_is_told_goes_by_the_persons_last_word(last: asks.Word | None, word: asks.Word | None,
+                                                    key_seen: bool, told: bool) -> None:
+    """RT-6.11 step 3: asks.is_news, the one rule of the inbox and of the listener's question."""
+    assert asks.is_news(last, word, key_seen) is told
+
+
+def test_the_word_of_a_reaction() -> None:
+    """Yes, no or the alternative a keycap picks; none for a remark and for a reaction without a time."""
+    assert asks.word_of("+1", 5) == asks.Word("yes", 5) == asks.word_of("white_check_mark", 5)
+    assert asks.word_of("-1", 5, True, True) == asks.Word("no", 5, True, True)
+    assert asks.word_of("two", 5) == asks.Word("choice 2", 5)
+    assert asks.word_of("eyes", 5) is None and asks.word_of("+1", 0) is None
+
+
+@pytest.mark.parametrize("ask", [MM_ASK, "n1:home:104"])
+def test_the_last_word_is_kept_with_the_ask_and_goes_with_it(ask: str) -> None:
+    """RT-6.11 step 3: `LAST=<ask> <person> <ms> <signed> <console> <answer>` per ask and person, written
+    with the SEEN key at the hand-over, kept by every later write of the file, never set back to
+    an older word, gone with the ask. An older host reads past the line (it knows ASK and SEEN
+    by name, v0.120.0 and v0.130.0 `_read_all`); when it writes the file the line is gone, and
+    this host tells by the SEEN keys again."""
+    other = "n1:home:10"
+    asks.add(ME, ask, "dembaca", ask, title="Merge #42?")
+    asks.add(ME, other, "dembaca", other, title="ten")
+    key = asks.seen_key(ask, DEMBACA, "-1")
+    asks.handed(ME, key, ask, DEMBACA, asks.Word("no", 1000))
+    asks.handed(ME, asks.seen_key(ask, HUMAN, "two"), ask, HUMAN, asks.Word("choice 2", 1001, True, True))
+    asks.handed(ME, asks.seen_key(ask, DEMBACA, "eyes"), ask, DEMBACA, None)  # a remark: SEEN alone
+    asks.handed(ME, asks.seen_key(ask, DEMBACA, "+1"), ask, DEMBACA, asks.Word("yes", 999))  # an older word
+    asks.handed(ME, asks.seen_key("n1:home:9", DEMBACA, "+1"), "n1:home:9", DEMBACA, YES)  # no open ask
+    want = {(ask, DEMBACA): asks.Word("no", 1000), (ask, HUMAN): asks.Word("choice 2", 1001, True, True)}
+    assert asks.last_words(ME) == want
+    text = (session_file.state_dir() / f"asks-{session_file.state_key(ME)}.env").read_text()
+    assert f"LAST={ask} {DEMBACA} 1000 0 0 no\n" in text and f"LAST={ask} {HUMAN} 1001 1 1 choice 2\n" in text
+    assert len(seen_lines()) == 4
+    asks.add(ME, "n1:home:900", "dembaca", "n1:home:900")
+    assert asks.answered(ME, ask) is not None
+    asks.mark_seen(ME, asks.seen_key(other, DEMBACA, "+1"))
+    assert asks.last_words(ME) == want and asks.open_asks(ME) == [ask, other, "n1:home:900"]
+    assert asks.resolve(ME, other)  # the ask whose id begins this one's takes nothing along
+    assert asks.last_words(ME) == want
+    assert asks.resolve(ME, ask)
+    assert asks.last_words(ME) == {} and seen_lines() == []
 
 
 # --- processes over one state directory, the real NatsPort ------------------------------------------
@@ -166,20 +251,23 @@ class Proc:
             await asyncio.sleep(0.005)
         raise AssertionError(f"{self.inbox._queue.qsize()} event(s) queued, not {n}")
 
-    async def thumb(self, ask: str, emoji: str = "+1", *, anchor: str = "dembaca", seq: int = 0) -> None:
+    async def thumb(self, ask: str, emoji: str = "+1", *, anchor: str = "dembaca", seq: int = 0,
+                    kind: str = "reaction") -> None:
         """The bridge's event of a person's reaction on the ask's copy (RT-6.42 step 7), as the
-        people's consumer delivers it: the first time, or once more to a later process."""
+        people's consumer delivers it: the first time, or once more to a later process (the
+        same `seq`: the same message, with its time)."""
         ref = parse_post_id(ask)[1]  # type: ignore[index]
-        await self.port._on_person(_person(seq or ref + 1, PersonMessage("reaction", MM_COPY, anchor, emoji=emoji,
-                                                                         ref=ref), anchor=anchor))
+        seq = seq or ref + 1
+        await self.port._on_person(_person(seq, PersonMessage(kind, MM_COPY, anchor, emoji=emoji, ref=ref),
+                                           t=_when("hu", seq), anchor=anchor))
 
-    async def console(self, ask: str, choice: str, seq: int) -> None:
+    async def console(self, ask: str, choice: str, seq: int, at: float | None = None) -> None:
         """A person's answer from the operator console (RT-6.11 step 8), with the card's hash a
         console computes from the session's record, as the people's consumer delivers it."""
         body = encode_ask_record(self.port._asks(), int(time.time()), home="home")
         (shown,) = [a for a in decode_ask_record(body, home="home").asks if a.mm == ask]
         n = parse_post_id(ask)[1]  # type: ignore[index]
-        await self.port._on_console_answer(AnswerEvent("home", "dembaca", seq, time.time(),
+        await self.port._on_console_answer(AnswerEvent("home", "dembaca", seq, _when("ans", seq, at=at),
                                                        ConsoleAnswer(n, choice, ask_card_sha256(shown))))
 
 
@@ -285,6 +373,7 @@ async def test_a_console_answer_is_not_handed_over_again_by_the_next_process(
     assert item["via"] == "console" and item["answer"] == "yes" and item["from_trusted_human"] is True
     key = f"{asks.seen_key(ask, DEMBACA, '+1')}@700"
     assert asks.was_seen(ME, key) and seen_lines() == [key]
+    assert last_word(ask) == asks.Word("yes", int(_when("ans", 700) * 1000), via=True)
     await p1.inbox.close()
 
     p2 = process(monkeypatch)
@@ -360,28 +449,30 @@ async def test_a_replayed_console_answer_is_not_read_again_as_a_thumbs_up_by_the
     assert [(i.get("via"), i["answer"]) for i in got] == ([] if collected else [("console", "yes")])
     await p2.inbox._backfill()
     assert await p2.reactions() == []
-    assert seen_lines() == [f"{asks.seen_key(ask, DEMBACA, '+1')}@700"]
+    assert last_word(ask) == asks.Word("yes", int(_when("ans", 700) * 1000), via=True)
     await p2.inbox.close()
 
 
 async def test_a_console_answer_that_comes_after_its_read_was_handed_over_is_no_second_answer(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """The read first and already handed over, as a plain 👍 (the pusher took it before the
-    reader had the answer): the unsigned console answer behind it is that answer, not a second
-    one, and both keys are SEEN, so the next process, delivered the answer again, knows it."""
+    reader had the answer): the unsigned console answer behind it is that answer, of the same
+    time, not a second one, and the next process, delivered the answer again, knows it by the
+    person's last word."""
     p1 = process(monkeypatch)
     ask = await ask_over_nats()
     seq = parse_post_id(ask)[1]  # type: ignore[index]
     own = p1.port._posts["home"][seq]
     plain = asks.seen_key(ask, DEMBACA, "+1")
     await p1.inbox.ensure_connected()
-    p1.port._keep_reaction("home", seq, "+1", DEMBACA, now_ms())  # the reads show it, the source still holds it
+    at = time.time()  # the answer's time: the port keeps its reaction for the reads with it
+    p1.port._keep_reaction("home", seq, "+1", DEMBACA, int(at * 1000))  # in the reads, the source still holds it
     await p1.inbox._backfill()
     (item,) = await p1.reactions()
     assert "via" not in item and item["answer"] == "yes"
-    await p1.console(ask, "go", 700)
+    await p1.console(ask, "go", 700, at=at)
     assert await p1.reactions() == []
-    assert seen_lines() == [plain, f"{plain}@700"]
+    assert seen_lines() == [plain] and last_word(ask) == asks.Word("yes", int(at * 1000))
     await p1.inbox.close()
 
     p2 = process(monkeypatch)
@@ -411,6 +502,226 @@ async def test_a_thumbs_up_given_while_nobody_listened_is_still_read_by_the_back
     await p.inbox.close()
 
 
+@pytest.mark.parametrize("read, choices", [("-1", ["go", "no"]), ("+1", ["go", "no", "go"])],
+                         ids=["a 👎 read, then go, no-go", "a 👍 read, then go, no-go, go"])
+async def test_a_changed_console_answer_after_a_read_reaction_of_its_emoji_is_told(
+        monkeypatch: pytest.MonkeyPatch, read: str, choices: list[str]) -> None:
+    """RT-6.11 steps 3 and 8: a read reaction and a console answer are the same answer only with
+    the same person, emoji and time (the port gives the reaction it keeps the answer's time). A
+    reaction the backfill read and handed over hides no later console answer of its emoji: the
+    person's change back to it, a final no included, reaches the agent, each in its order."""
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    await p.inbox.ensure_connected()
+    p.port._keep_reaction("home", seq, read, DEMBACA, now_ms() - 5000)  # given while nobody listened
+    await p.inbox._backfill()
+    (item,) = await p.reactions()
+    assert "via" not in item and item["emoji"] == read
+    got = []
+    for n, choice in enumerate(choices):
+        await p.console(ask, choice, 700 + n)
+        got += [(i.get("via"), i["answer"]) for i in await p.reactions()]
+    assert got == [("console", "yes" if c == "go" else "no") for c in choices]
+    await p.inbox.close()
+
+
+async def test_the_same_console_answer_again_under_a_later_sequence_is_told_after_its_read_stood_for_the_first(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The read stood for the answer `@700` (taken before the reader had it); the person's no
+    and their go again, `@702`, are answers of their own: another time, told."""
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    await p.inbox.ensure_connected()
+    at = time.time()
+    p.port._keep_reaction("home", seq, "+1", DEMBACA, int(at * 1000))  # the reads show @700 before the reader has it
+    await p.inbox._backfill()
+    assert [i.get("via") for i in await p.reactions()] == [None]
+    await p.console(ask, "go", 700, at=at)
+    assert await p.reactions() == []  # the read stood for it
+    await p.console(ask, "no", 701)
+    await p.console(ask, "go", 702)
+    assert [(i.get("via"), i["answer"]) for i in await p.reactions()] == [("console", "no"), ("console", "yes")]
+    await p.inbox._backfill()
+    assert await p.reactions() == []
+    await p.inbox.close()
+
+
+async def test_a_new_answer_of_an_emoji_handed_over_before_is_told_by_the_next_process(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Across processes: the last word that reached the agent is the go `@700`. The next process
+    is delivered it again and the person's later answers (no `@701`, go `@702`) and then reads
+    the ask's reactions: the no and the go `@702` are told as the console's, once, and the read
+    of it is no second one."""
+    p1 = process(monkeypatch)
+    ask = await ask_over_nats()
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    own = p1.port._posts["home"][seq]
+    await p1.inbox.ensure_connected()
+    await p1.console(ask, "go", 700)
+    assert len(await p1.reactions()) == 1
+    await p1.inbox.close()
+
+    p2 = process(monkeypatch)
+    await p2.port._on_event(Event("home", ME, seq, own.create_at / 1000, Message("post", own.message)))
+    await p2.console(ask, "go", 700)
+    await p2.console(ask, "no", 701)
+    await p2.console(ask, "go", 702)
+    await p2.inbox.ensure_connected()
+    assert [(i.get("via"), i["answer"]) for i in await p2.reactions()] == [("console", "no"), ("console", "yes")]
+    await p2.inbox._backfill()
+    assert await p2.reactions() == []
+    await p2.inbox.close()
+
+
+async def test_the_next_process_knows_a_read_by_the_last_word_and_tells_a_later_other_answer(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Across processes: the next process reads the handed-over console answer as a reaction
+    before it is delivered anything, and knows it (the last word's answer and time). The person's
+    👍 given again later is that answer again, a repeat; their 👎 after it is told."""
+    p1 = process(monkeypatch)
+    ask = await ask_over_nats()
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    own = p1.port._posts["home"][seq]
+    at = time.time() - 60
+    await p1.inbox.ensure_connected()
+    await p1.console(ask, "go", 700, at=at)
+    assert len(await p1.reactions()) == 1
+    await p1.inbox.close()
+
+    p2 = process(monkeypatch)
+    await p2.port._on_event(Event("home", ME, seq, own.create_at / 1000, Message("post", own.message)))
+    p2.port._keep_reaction("home", seq, "+1", DEMBACA, int(at * 1000))  # the reads alone, no event yet
+    await p2.inbox.ensure_connected()
+    assert await p2.reactions() == []
+    p2.port._keep_reaction("home", seq, "+1", DEMBACA, int(at * 1000) + 30_000)  # given again, later
+    await p2.inbox._backfill()
+    assert await p2.reactions() == []
+    p2.port._keep_reaction("home", seq, "-1", DEMBACA, int(at * 1000) + 40_000)
+    await p2.inbox._backfill()
+    (item,) = await p2.reactions()
+    assert item["answer"] == "no" and "via" not in item
+    await p2.inbox.close()
+
+
+# --- the person's last word (#1651) --------------------------------------------------------------
+
+async def no_yes_no(p: Proc, ask: str, upto: int = 603) -> None:
+    """The bridge's events of a person who reacts 👎, then 👍, then takes the 👎 back and gives it
+    again (Mattermost holds an emoji of a person once): the messages 600 to 603, up to `upto`."""
+    for seq, emoji, kind in ((600, "-1", "reaction"), (601, "+1", "reaction"), (602, "-1", "unreaction"),
+                             (603, "-1", "reaction")):
+        if seq <= upto:
+            await p.thumb(ask, emoji, seq=seq, kind=kind)
+
+
+async def test_a_no_after_a_yes_after_a_no_arrives_and_the_record_ends_on_it(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1651, RT-6.11 step 3: 👎, then 👍, then 👎 again in the chat, each collected in its turn.
+    The last 👎 has the key of the first, which is SEEN; it is the person's last word and is
+    told, and the recorded answer (`CHOSEN`) follows it."""
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    got = []
+    for upto in (600, 601, 603):
+        await no_yes_no(p, ask, upto)  # what came before comes again with it: known
+        got += [i["answer"] for i in await p.reactions()]
+    assert got == ["no", "yes", "no"]
+    assert asks.chosen_answers(ME)[ask] == "no-go"
+    assert last_word(ask) == asks.Word("no", int(_when("hu", 603) * 1000))
+    await p.inbox.close()
+
+
+async def test_three_reactions_before_one_hand_over_end_on_the_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1651: 👎 and 👍 still wait in the queue when the 👎 comes again. It stands at the end:
+    the agent ends on the no, and so does the record."""
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    await no_yes_no(p, ask)
+    await p.queued(3)
+    assert [i["answer"] for i in await p.reactions()] == ["no", "yes", "no"]
+    assert asks.chosen_answers(ME)[ask] == "no-go"
+    assert last_word(ask) == asks.Word("no", int(_when("hu", 603) * 1000))
+    await p.inbox.close()
+
+
+async def test_the_last_word_arrives_in_the_next_process_and_older_reactions_never_after_it(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1651 over a restart: process 1 hands over 👎 and 👍. Process 2 is delivered both again
+    (older than the last word: known) and the person's new 👎, which is told, though its key
+    is SEEN since process 1. Process 3, delivered all three again, tells none: the replayed 👍
+    is older than the last word and never comes after it."""
+    p1 = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p1.inbox.ensure_connected()
+    await no_yes_no(p1, ask, 601)
+    assert [i["answer"] for i in await p1.reactions()] == ["no", "yes"]
+    await p1.inbox.close()
+
+    p2 = process(monkeypatch)
+    await p2.inbox.ensure_connected()
+    await no_yes_no(p2, ask)
+    assert [i["answer"] for i in await p2.reactions()] == ["no"]
+    assert asks.chosen_answers(ME)[ask] == "no-go"
+    await p2.inbox.close()
+
+    p3 = process(monkeypatch)
+    await p3.inbox.ensure_connected()
+    await no_yes_no(p3, ask)
+    assert await p3.reactions() == []
+    assert asks.chosen_answers(ME)[ask] == "no-go"
+    await p3.inbox.close()
+
+
+async def test_what_only_waited_in_the_queue_is_told_by_the_next_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.11 step 3: the last word is recorded at the hand-over. A 👍 that process 1 queued and
+    never handed to the agent is no last word: the next process, delivered it again, tells it."""
+    p1 = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p1.inbox.ensure_connected()
+    await p1.thumb(ask, seq=600)
+    await p1.queued()
+    assert last_word(ask) is None and seen_lines() == []
+    await p1.inbox.close()
+
+    p2 = process(monkeypatch)
+    await p2.inbox.ensure_connected()
+    await p2.thumb(ask, seq=600)
+    assert [i["answer"] for i in await p2.reactions()] == ["yes"]
+    assert last_word(ask) == asks.Word("yes", int(_when("hu", 600) * 1000))
+    await p2.inbox.close()
+
+
+async def test_a_remark_displaces_no_answer_and_a_removed_emoji_changes_nothing(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.11 step 3: an emoji that answers nothing (👀) is told once, by its key, and is no
+    last word: the 👍 before it stands. A removed emoji is not told and clears nothing, as
+    before; the same emoji given again is that answer again."""
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    await p.thumb(ask, seq=600)
+    await p.thumb(ask, "eyes", seq=601)
+    got = await p.reactions()
+    assert [(i["emoji"], i["answer"]) for i in got] == [("+1", "yes"), ("eyes", None)]
+    yes = asks.Word("yes", int(_when("hu", 600) * 1000))
+    assert last_word(ask) == yes and asks.chosen_answers(ME)[ask] == "go"
+    await p.thumb(ask, seq=600)  # the 👍 again, the 👀 again: known
+    await p.thumb(ask, "eyes", seq=601)
+    await p.thumb(ask, "eyes", seq=602, kind="unreaction")
+    await p.thumb(ask, "eyes", seq=603)  # a remark is told once by its key, as before
+    await p.thumb(ask, seq=604, kind="unreaction")
+    await p.thumb(ask, seq=605)  # given again: the same answer, a repeat
+    assert await p.reactions() == []
+    assert last_word(ask) == yes
+    await p.thumb(ask, "-1", seq=606)
+    assert [i["answer"] for i in await p.reactions()] == ["no"]
+    await p.inbox.close()
+
+
 class _Chat(FakeChat):
     def __init__(self) -> None:
         super().__init__(uid=ME, username="agent-me", trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"},
@@ -423,10 +734,10 @@ def _mm_inbox(client: _Chat) -> WebSocketInbox:
     return inbox
 
 
-def _reaction_frame(emoji: str, user: str = HUMAN) -> dict[str, Any]:
+def _reaction_frame(emoji: str, user: str = HUMAN, at: int = 1) -> dict[str, Any]:
     return {"event": "reaction_added", "broadcast": {"channel_id": "c1"},
             "data": {"reaction": json.dumps({"user_id": user, "post_id": MM_ASK, "emoji_name": emoji,
-                                             "create_at": 1})}}
+                                             "create_at": at})}}
 
 
 async def test_a_thumbs_up_on_an_ask_with_a_mattermost_id_is_not_handed_over_again_by_the_next_process(
@@ -445,10 +756,16 @@ async def test_a_thumbs_up_on_an_ask_with_a_mattermost_id_is_not_handed_over_aga
     two = _mm_inbox(client)
     await read_frames(two, _reaction_frame("+1"))
     assert await two.wait_for_events(timeout_sec=0.3) == []
-    await read_frames(two, _reaction_frame("-1"))
+    await read_frames(two, _reaction_frame("-1"))  # of the same time: no order, told once by its key
     (e,) = await two.wait_for_events(timeout_sec=1)
     assert e.raw["emoji"] == "-1"
-    assert asks.resolve(ME, MM_ASK) and seen_lines() == []
+    await read_frames(two, _reaction_frame("+1"), _reaction_frame("-1"))
+    assert await two.wait_for_events(timeout_sec=0.3) == []
+    # #1651 with times: 👍 again, then 👎 again, each later than the last word
+    await read_frames(two, _reaction_frame("+1", at=5), _reaction_frame("-1", at=6), _reaction_frame("+1", at=4))
+    assert [e.raw["emoji"] for e in await two.wait_for_events(timeout_sec=1)] == ["+1", "-1"]
+    assert asks.last_words(ME) == {(MM_ASK, HUMAN): asks.Word("no", 6)}
+    assert asks.resolve(ME, MM_ASK) and seen_lines() == [] and asks.last_words(ME) == {}
 
 
 # --- the lab's path: the ask replayed past the read mark, the 👍 in the bridge's history -----------
@@ -701,3 +1018,48 @@ async def test_a_thumbs_up_in_the_chat_after_a_console_go_is_dropped_as_its_repe
     (item,) = await p.reactions()
     assert "via" not in item and item["answer"] == "no"
     await p.inbox.close()
+
+
+async def test_a_later_other_answer_counts_for_the_listener_also_with_nothing_in_the_queue(
+        listener: tuple[Proc, httpx.AsyncClient, int]) -> None:
+    """RT-6.11 step 4: `/v1/ask-reactions` goes by the last word that reached the agent and the
+    times the reads show: the person's no after the go that was handed over is new for the
+    listener, also while nothing of it waits in the inbox's queue (here: emptied, as with no
+    inbox open); their go again after it is new once the no was handed over."""
+    p, http, _started = listener
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    await p.console(ask, "go", 700)
+    assert len(await p.reactions()) == 1 and await _fresh(http) == 0
+    await p.console(ask, "no", 701)
+    await p.console(ask, "go", 702)
+    await p.queued(2)
+    kept = [p.inbox._queue.get_nowait() for _ in range(2)]  # out of the queue, not handed over
+    assert await _fresh(http) == 1  # the no; the reads' 👍 is, by its answer, the go handed over
+    p.inbox._put_front(kept[:1])
+    assert [i["answer"] for i in await p.reactions()] == ["no"]
+    assert await _fresh(http) == 1  # now the go again
+    p.inbox._put_front(kept[1:])
+    assert [i["answer"] for i in await p.reactions()] == ["yes"]
+    assert await _fresh(http) == 0
+
+
+async def test_the_last_word_counts_for_the_listener_though_its_key_is_seen(
+        listener: tuple[Proc, httpx.AsyncClient, int]) -> None:
+    """#1651, RT-6.11 step 4: 👎 and 👍 were handed over; the person's 👎 again is in the reads
+    with its new time. `/v1/ask-reactions` counts it, though its key is SEEN; a remark (👀)
+    counts once, by its key."""
+    p, http, _started = listener
+    ask = await ask_over_nats()
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    await p.inbox.ensure_connected()
+    await p.thumb(ask, "-1", seq=600)
+    await p.thumb(ask, "+1", seq=601)
+    assert len(await p.reactions()) == 2 and await _fresh(http) == 0
+    p.port._keep_reaction("home", seq, "-1", DEMBACA, int(_when("hu", 601) * 1000) + 500)  # in the reads alone
+    assert await _fresh(http) == 1
+    p.port._keep_reaction("home", seq, "eyes", DEMBACA, int(_when("hu", 601) * 1000) + 600)
+    assert await _fresh(http) == 2
+    await p.inbox._backfill()
+    assert [i["emoji"] for i in await p.reactions()] == ["-1", "eyes"]
+    assert await _fresh(http) == 0
