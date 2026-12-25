@@ -6,7 +6,7 @@ import { footOf, titleOf, type Foot, type RowState, type SignItem, type SignRow,
 const MARKS: Record<RowState, { label: string; icon: () => JSX.Element }> = {
   open: { label: "not signed", icon: () => <SignIcon signed /> },
   now: { label: "waiting for your passkey", icon: () => <KeyIcon size={16} /> },
-  ok: { label: "signed", icon: CheckIcon },
+  ok: { label: "signed", icon: () => <CheckIcon size={16} /> },
   cancelled: { label: "cancelled", icon: () => <SignIcon signed /> },
   refused: { label: "refused", icon: CrossIcon },
 }

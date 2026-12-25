@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("react", async (orig) => (await import("./hookHarness")).hooksOver(await orig<object>()))
+vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(await orig<object>()))
 vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
@@ -16,7 +16,8 @@ import { loads, unb64u } from "../trust/signedobj"
 import { KEYS_UNREAD, NEEDS_KEY, parseUnsigned, UNSIGNED } from "../trust/unsigned"
 import { ForeignCell, ForeignDefault, GestureDialog } from "./ForeignRequests"
 import { earliestEnd, foreignInForce } from "./foreignState"
-import { forget, pageGlobals, render } from "./hookHarness"
+import { FRESH_MESSAGE, FRESH_NOTES } from "./freshLogin"
+import { forget, pageGlobals, render } from "./hookTestHelper"
 import { useHomeSettings } from "./homeSettings"
 import { SignedApprovals } from "./SignedApprovals"
 import { FOLLOW_DEFAULT, followLook, LIST_UNREAD, NO_PASSKEY, OtherHomes, ownSignerKey, followSignerOf, saveLabel, signFollow, unsignedLook } from "./TrustFollow"
@@ -52,7 +53,7 @@ beforeEach(() => {
   listed = NONE
   for (const [name, value] of Object.entries(pageGlobals())) vi.stubGlobal(name, value)
 })
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks() })
 
 describe("RT-6.64 step 1: \"Accept tasks from\" without a passkey", () => {
   const choice = { ...FOLLOW_DEFAULT, on: true }
@@ -122,9 +123,9 @@ describe("RT-6.64 step 1: \"Accept tasks from\" without a passkey", () => {
 })
 
 /** The Manage page's two settings over a key list the page has read. */
-const page = (view: KeysView | null, onView = vi.fn()) => render(() => {
-  const a = useApprovals({ api, me, data, mine: null })
-  const f = useForeign({ api, me, data, mine: null, view, onView })
+const page = (view: KeysView | null, onView = vi.fn(), who = me) => render(() => {
+  const a = useApprovals({ api, me: who, data, mine: null })
+  const f = useForeign({ api, me: who, data, mine: null, view, onView })
   return { a, f, s: useSettingsSigning(a, f), onView }
 })
 const idle = async (view: KeysView | null) => vi.waitFor(() => { expect(page(view).s.busy).toBe(false) })
@@ -206,6 +207,46 @@ describe("RT-6.64 step 1: \"Accept foreign requests from\" without a passkey", (
   })
 })
 
+describe("RT-6.64 step 1: Save with a login older than 10 minutes (RT-6.52 step 1b)", () => {
+  const stale = { ...me, loginFreshUntil: Date.now() - 1, freshLogin: "/login?fresh=1" } as Operator
+  /** A browser whose pop-up comes back at once; `api.me` then says that the login is fresh. */
+  function popUp(who: Operator = me) {
+    const pop = { closed: false, close: () => {} }, origin = "https://console.example"
+    const open = vi.fn(() => pop)
+    vi.stubGlobal("window", {
+      open, location: { origin }, removeEventListener: () => {},
+      addEventListener: (_: string, l: (e: unknown) => void) => {
+        queueMicrotask(() => { l({ origin, source: pop, data: { type: FRESH_MESSAGE } }) })
+      },
+    })
+    vi.spyOn(api, "me").mockResolvedValue({ ...who, loginFreshUntil: Date.now() + 600_000 })
+    return open
+  }
+  const save = () => page(NONE, vi.fn(), stale).f.sign("picked")
+
+  it("gets the fresh login first and then goes out without a signature", async () => {
+    const open = popUp()
+    page(NONE).f.pick("nobody")
+    expect(await save()).toBe(true)
+    expect(open).toHaveBeenCalledOnce()
+    expect(parseUnsigned(sentAt(0))[1]).toMatchObject({ signer: "ann", default: "nobody" })
+    expect(sign).not.toHaveBeenCalled()
+  })
+
+  it("goes nowhere where a passkey was made meanwhile, or another person signed in", async () => {
+    popUp()
+    listed = LISTED
+    page(NONE).f.pick("nobody")
+    expect(await save()).toBe(false)
+    expect(page(NONE).f.note?.text).toBe(NEEDS_KEY)
+    listed = NONE
+    popUp({ ...me, username: "erin", anchor: "erin" })
+    expect(await save()).toBe(false)
+    expect(page(NONE).f.note?.text).toBe(FRESH_NOTES.other)
+    expect(trustSend).not.toHaveBeenCalled()
+  })
+})
+
 describe("RT-6.64 step 8: the box after the first passkey", () => {
   const settings = () => render(() => useHomeSettings({ api, me, data, mine: null, open: null }))
   const box = () => {
@@ -230,6 +271,19 @@ describe("RT-6.64 step 8: the box after the first passkey", () => {
     settings().foreign.pick("members")
     expect(box()).toMatch(/>Discard</)
     expect(box()).not.toContain("2 not signed") // one "Sign" at a time
+  })
+})
+
+describe("RT-6.64 step 1: the pair below a home's settings (#1594)", () => {
+  it("says Save while the foreign requests go out without a signature, else Sign", () => {
+    const at = () => render(() => useHomeSettings({ api, me, data, mine: null, open: "garden" }))
+    const pair = (view: KeysView) => {
+      at().approvals.setView(view)
+      return renderToStaticMarkup(<>{at().pair("garden")}</>)
+    }
+    at().foreign.pickHome("garden", "nobody")
+    expect(pair(NONE)).toContain(">Save<")
+    expect(pair(LISTED)).toContain(">Sign<")
   })
 })
 

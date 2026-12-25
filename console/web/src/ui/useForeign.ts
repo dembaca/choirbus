@@ -13,7 +13,7 @@ import {
 import { useWaiting, type Waiting } from "./rateWait"
 import { followSignerOf, ownSignerKey } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
-import { type Note } from "./useApprovals"
+import type { Note } from "./useApprovals"
 import { loginOld, thenFresh } from "./freshLogin"
 
 export interface ForeignIn {
@@ -142,8 +142,8 @@ function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise
     return thenFresh(input, signing, (me) => signNext({ ...at, input: { ...input, me } }, picks, settled))
   }
   const job = nextRecord(at, picks)
-  if (job instanceof Promise) return at.signing.run(job, settled)
-  if (job !== null) at.signing.setNote(job)
+  if (job instanceof Promise) return signing.run(job, settled)
+  if (job !== null) signing.setNote(job)
   return Promise.resolve(false)
 }
 
