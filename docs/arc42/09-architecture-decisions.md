@@ -2093,6 +2093,12 @@ agent.
   record's own home, the decoder dropping a mismatch whole (`natsbus.ask_id_ok`); never a direct message's. Rejected:
   a key of its own (an older reader refuses it alike) and reading the channel stream (a consumer per login and a
   second path for what the record carries under the agent's own name).
+- **The record at a clean bye keeps the open asks** (#1547, 0.134.0, the owner's decision of 2026-12-24): the
+  host's own unanswered asks under 24 h, in the live record's format and `exp`, instead of an empty list
+  (RT-6.43 step 5). The console keeps it past 30 minutes only for an agent whose last presence states 0.134.0 or
+  later in its card's `release`. Rejected: an `exp` of 24 h (an older console's decoder drops such a record whole)
+  and a record or subject of its own (a new right for every host). An older console shows the rows as "agent
+  gone", without an answer button, until the record runs out.
 - **The full card** (#667 part 2, 0.113.0): the server takes the full card from the login's `ASKCARDS` consumer
   only for an ask its fresh record still lists, from an agent on 0.113.0 or later, and answers with the card's v2
   hash over the whole wording; else the record's wording, the v1 hash and the `cut` refusal stay.

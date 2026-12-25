@@ -34,7 +34,7 @@ from . import (
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
     owners, ownpost, permission, promptoffer, rebind,
-    identity, joined, natsbus, receipt, release, remind, requests, session_file, signedobj, slim, stall, startstage, statusfile, stats, tasks, trust,
+    identity, joined, login_notice, natsbus, receipt, release, remind, requests, session_file, signedobj, slim, stall, startstage, statusfile, stats, tasks, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
     refusals,
@@ -525,6 +525,7 @@ def wire_nats(port: Any) -> None:
         _bus_since = int(time.time())
     port.card_source = _presence_card
     port.ask_source = _open_asks
+    port.bye_ask_source = _bye_asks  # #1547: the asks the record at a clean bye keeps
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
     port.on_home = _home_access  # RT-6.10 step 8
     port.on_others = _others_access
@@ -558,6 +559,23 @@ def _open_asks() -> list[natsbus.OpenAsk]:
                             cls=card.get("class", ""), action=card.get("action", ""),
                             object=card.get("object", ""), scope=card.get("scope", ""))
             for pid, at, human, title, kind, done, card in asks.records(me)]
+
+
+def _bye_asks() -> list[natsbus.OpenAsk]:
+    """The asks the record at a clean bye keeps for the console (RT-6.43 step 5, #1547): this
+    session's own open asks under 24 h that no trusted human answered, so that a person may still
+    answer them there; the next session reads the answer back (RT-6.65)."""
+    now = time.time()
+    return [a for a in _open_asks() if _kept_at_bye(a, now)]
+
+
+def _kept_at_bye(a: natsbus.OpenAsk, now: float) -> bool:
+    """Whether the record at the bye keeps `a`: unanswered, under 24 h, and none of the asks nobody
+    receives an answer to once the session ended: a login approval (login_notice.ASK_TITLE) or the
+    server's ask for a held foreign request (RT-6.63). A permission prompt is never in _open_asks
+    (asks.records leaves it out)."""
+    return (not a.answered and now - a.asked < asks.APPROVAL_SEC
+            and a.scope != asks.FOREIGN_SCOPE and a.title != login_notice.ASK_TITLE)
 
 
 # What this session's last HELLO stated (announce): model, task, branch, for the presence

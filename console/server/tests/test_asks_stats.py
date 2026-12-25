@@ -1160,3 +1160,20 @@ def test_a_hint_marks_only_the_asks_of_the_agent_that_sent_it() -> None:
     body = askhint.encode([askhint.AskHint(mm(1), "+1", int(NOW) - 5)], int(NOW))
     f.on_delivery(f"presence.askhint.dev.{B}", body, ack("PRESENCE", "console", 95, NOW), "PRESENCE", "console")
     assert not any("unsigned_reaction" in r for r in f.asks("dion"))
+
+
+def test_a_hosts_record_at_its_bye_shows_its_asks_as_agent_gone_for_30_minutes_at_most() -> None:
+    """#1547: from 0.134.0 a host's record at a clean bye keeps its open asks, in the live record's
+    format and exp. This console (before the 24 h view) decodes it, shows its rows as "agent gone"
+    with no answer button, and forgets them when the record runs out, at most 30 min after the
+    server stored it."""
+    ask = OpenAsk("n1:dev:7", "approval", "dion", "Merge?", int(NOW) - 60)
+    f = fleet_with((A, "dev", encode_ask_record([ask], int(NOW), home="dev"), NOW))
+    f.on_delivery(f"presence.dion.{A}",
+                  encode_presence("bye", "", "agent-a", PresenceCard(release="v0.134.0 unchecked")),
+                  ack("PRESENCE", "console", 90, NOW), "PRESENCE", "console")
+    (row,) = f.asks("dion")
+    assert row["agent_gone"] is True and row["card"]["console_answer"] is False
+    assert f.release_of(A) == "0.134.0"  # the field a console checks before it keeps the record longer
+    f._see(NOW + 1801)
+    assert f.asks("dion") == []
