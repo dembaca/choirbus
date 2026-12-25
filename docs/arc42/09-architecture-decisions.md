@@ -51,7 +51,7 @@ code does today and point here where a decision will change them.
 | ADR-040 | A join through the harness's sign-in dialog: `/choirbus:join` calls a tool `join` that opens Keycloak's sign-in in an elicitation in URL mode, the authorization code with PKCE coming back to the host's loopback; the device login stays as the fallback, its waiting login shown in the console without link or code | Accepted 2026-12-21; the host's dialog built in 0.131.0, on both MCP revisions from #1302 | — |
 | ADR-041 | A session without access to its home runs without it, in its other granted channels, says what is missing, and the home comes by itself; what is meant for the home is refused, never sent elsewhere; reverses the 0.119.0 rule that kept it off the bus |
 | ADR-042 | A person's documents for the agent: the bridge passes the bytes of a PDF or an Office file on when asked; the host reads the text in a process of its own with limits, and hands Claude Code a PDF whole as an embedded resource; nothing is written to a file | Accepted 2026-12-23; built 0.132.0 (RT-6.23 step 5) | #1345 |
-| ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23 | #1328 |
+| ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23; the rest postponed by the owner 2026-12-23 | #1328 |
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Proposed 2026-12-23, targeted at 0.133.0 | #1406, #190 |
 | ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part (holding back, the ask, its answers) and the console's Manage and Asks pages built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
 
@@ -9687,7 +9687,7 @@ to pass one to the model.
 
 ## ADR-043: Keycloak groups as members of a home
 
-**Status:** Accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:33288); the login service's part (the cut's steps 2 and 3) built for 0.132.0 ([RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups)), the console's Manage page not yet. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
+**Status:** Accepted 2026-12-23 by the owner (ask n1:ai-agent-bus-dev:33288); the login service's part (the cut's steps 2 and 3) built for 0.132.0 ([RT-6.61](06-runtime-view.md#661-a-homes-keycloak-groups)), the console's Manage page not yet; the rest is postponed by the owner on 2026-12-23. Asked for in #1328 (the owner, 2026-12-22). Who enters a group
 (point 4) was decided by the owner on 2026-12-23: the home's owner, from the operator's list (thread n1:ai-agent-bus-dev:32486, relayed in n1:ai-agent-bus-dev:32498); that it comes in 0.132.0 likewise (thread n1:ai-agent-bus-dev:32402, relayed in n1:ai-agent-bus-dev:32413). The other points, drafted in this ADR and the coordinator's review, the owner accepted with the ADR (same ask). The freshness figures of point 6 come from a test against Keycloak
 26.4.2, the version the repo pins (`dev/compose/compose.yml`, `.github/workflows/keycloak.yml`).
 
@@ -10252,16 +10252,16 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    into an answer: no secrets, no credentials, nothing of other people's private posts.
 8. **Build plan: five PRs for 0.132.0 with the signed record only, the unsigned way in 0.133.0.** Fixed by
    the owner's acceptance (bus ask n1:ai-agent-bus-dev:36866).
-   - *0.132.0, the members' anchors in `GET /v1/homes`,* to the home's owner only (point 5), in the login
+   - *0.132.0, the members' anchors in `GET /v1/homes` (built),* to the home's owner only (point 5), in the login
      service, a PR of its own.
-   - *0.132.0, the record and its evaluation,* with no effect yet: kind `foreign-requests` in both
+   - *0.132.0, the record and its evaluation (built),* a PR with no effect of its own: kind `foreign-requests` in both
      implementations of the signed objects with shared vectors, the host's judgement beside
      `approvallevel.py`, `bus_info`.
    - *0.132.0, holding back and the ask at the host (built, #1495 part 2):* the stored entry and all read paths, tasks first, the
      server's ask with the signed record in force on its card and its three answers, the record's `iat` in
      the presence, what is no request, the runtime texts, tests;
      [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built at the host.
-   - *0.132.0, the Manage page:* the column and the choice (after #1496), two records in a row, the
+   - *0.132.0, the Manage page (built):* the column and the choice (after #1496), two records in a row, the
      approved persons with ×, the note that someone signed elsewhere; it signs through `/v1/trust/send`,
      unchanged.
    - *0.132.0, "What others get" on the Manage page (display only, the owner's decision of 2026-12-25):*
