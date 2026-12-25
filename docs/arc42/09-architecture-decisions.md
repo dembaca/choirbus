@@ -10269,6 +10269,11 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      "to you and your own agents only" at Nobody, to approved persons and their agents at People I approve,
      and also to the home's agents at Home members (persons as at People I approve, point 6); tasks and
      approvals "only from you" at every level (point 7). It signs and changes nothing.
+   - *The Manage page with an old login (#1594, the page alone):* where the login is older than 10 minutes,
+     "Sign", "Add passkey" and removing a passkey open the console's fresh login in a pop-up and go on after it,
+     the picks not yet signed kept; one "Sign" and "Discard" per home, below its settings
+     ([RT-6.52 step 1b](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
+     The 10 minutes stay, in the page and at the login service; the dialog before the gesture (point 2) is unchanged.
    - *0.132.0, the Asks page (built):* the anchor lookup, the card's record verified and the `iat` compared, and the
      buttons "Once", "Yes, and here" and "No".
    - *0.133.0, the unsigned way (#1507)* in its two PRs, the host and the console: the scenario "a person's
