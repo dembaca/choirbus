@@ -971,13 +971,44 @@ async def is_direct(client: ChatPort, channel_id: str, *, unsure: bool = False) 
         return unsure
 
 
+# How long a holder's post waits for an unknown NATS view (RT-6.38 step 2, #1577): the planned
+# renewal of the connection (natsbus.RENEW_SEC) takes seconds.
+VIEW_WAIT_SEC = 10.0
+_VIEW_POLL_SEC = 0.1
+
+
+def _view_needed(user_id: str) -> bool:
+    """A holder (its mirror runs) that the NATS view does not give the crown."""
+    if not _nats_home or crown_held(user_id):
+        return False
+    return _coord(user_id).get("CROWN_UNTIL", 0) > time.time() and _at_this_home(user_id)
+
+
+async def _view_back(user_id: str, wait: bool) -> None:
+    """A holder (_view_needed) whose NATS view is unknown waits, at most VIEW_WAIT_SEC, until
+    the view is known again: the crown is judged then, not while the connection is renewed.
+    A view that stays unknown, or a NATS side that is down, leaves the post plain, with a line in
+    the log. wait=False does nothing."""
+    if not (wait and _view_needed(user_id)):
+        return
+    end = time.monotonic() + VIEW_WAIT_SEC
+    while nats_state().kind == "unknown" and time.monotonic() < end:
+        await asyncio.sleep(_VIEW_POLL_SEC)
+    state = nats_state()
+    if state.kind != "ok":
+        log.warning("crown: a post goes out without the 👑: the NATS view is %s %s", state.kind, state.why)
+
+
 async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",
-                     root_id: str = "") -> bool:
+                     root_id: str = "", *, wait: bool = True) -> bool:
     """Whether a post of this agent in channel_id, or in root_id's thread,
     shows the 👑 (prefix and props.a2a.crown; RT-6.6 step 5, ADR-002): it
     holds the crown, and the post goes to its home (no channel: the home), a
     DM or a group message. Never in another team channel: there the agent is
-    a guest, and that channel has its own crown. Unsure: no crown."""
+    a guest, and that channel has its own crown. Unsure: no crown, after a
+    bounded wait for the view (_view_back); wait=False for a diagnosis that
+    must not wait (bus_info)."""
+    await _view_back(user_id, wait)
     if not user_id or not crown_held(user_id):
         return False
     try:
