@@ -625,6 +625,7 @@ async def test_a_prompt_asked_while_the_servers_time_is_not_known_takes_no_yes_a
 # --- the bus's clock for a prompt (RT-6.13 step 7) ---------------------------------------------------
 
 NOW = 1_800_000_000.0  # the server's time in these tests
+DM_BODY = json.dumps({"v": 1, "kind": "post", "text": "yes abcde", "name": "x", "mm": ANSWER, "files": 0}).encode()
 
 
 class _Clocks:
@@ -639,49 +640,110 @@ class _Clocks:
         self.mono += sec
         self.wall += sec
 
-
-async def _presence_at(bus: Any, seq: int, t: float, pending: int = 0, who: str = "agent-b") -> None:
-    reply = _presence_reply(bus, seq, seq, t)[:-1] + str(pending)
-    await bus._on_presence_msg(FakeMsg(f"presence.-.{who}", reply, encode_presence("online")))
+    def sleep(self, sec: float) -> None:
+        self.wall += sec
 
 
-async def _live(bus: Any, t: float = NOW) -> None:
-    """The stored presences are read, then one comes that was published on this connection's watch."""
-    await _presence_at(bus, 1, t - 86_400.0)
-    await _presence_at(bus, 2, t)
+class _Headed(FakeMsg):
+    def __init__(self, subject: str, reply: str | None, data: bytes, headers: dict[str, str] | None) -> None:
+        super().__init__(subject, reply, data)
+        self.headers = headers
 
 
-async def test_unit_the_clock_is_not_known_while_the_bus_has_only_stamps_delivered_again(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: stored presences and a stored direct message move `server_now`, and say nothing
-    of the present; the first presence after the stored ones were read does."""
+class _Presences:
+    """The presence consumer's deliveries to one bus, numbered as the stream would."""
+
+    def __init__(self, bus: Any) -> None:
+        self.bus, self.seq = bus, 0
+
+    async def comes(self, t: float, headers: dict[str, str] | None = None, who: str | None = None) -> None:
+        """A presence the server stamped at `t`: the bus's own unless `who` names another agent."""
+        self.seq += 1
+        subject = self.bus._presence_subject if who is None else f"presence.-.{who}"
+        await self.bus._on_presence_msg(_Headed(subject, _presence_reply(self.bus, self.seq, self.seq, t),
+                                                encode_presence("online"), headers))
+
+
+def _bus_and_clocks(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, _Clocks, _Presences]:
     clocks, (bus, _) = _Clocks(monkeypatch), _unit_bus()
+    return bus, clocks, _Presences(bus)
+
+
+async def _known(bus: Any, presences: _Presences, t: float = NOW) -> None:
+    """One presence of this connection went out and came back at once, stamped `t`."""
+    await presences.comes(t, bus._sending())
+
+
+async def test_unit_the_clock_is_known_only_from_the_echo_of_a_sending_of_this_connection(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7: other agents' presences, a stored own one and a direct message move `server_now`
+    and say nothing of the present. The echo of a presence this connection sent does: the server stamped it
+    after the sending, so the stamp plus the time since the sending is never behind the server."""
+    bus, clocks, presences = _bus_and_clocks(monkeypatch)
     assert bus.server_clock() == 0.0
-    await _presence_at(bus, 1, NOW - 7200.0, pending=2)
-    await _presence_at(bus, 2, NOW - 3600.0, pending=1)
-    body = json.dumps({"v": 1, "kind": "post", "text": "yes abcde", "name": "x", "mm": ANSWER, "files": 0}).encode()
-    await bus._on_deliver("@dm", f"bus.hu.dm.{bus.name}.kim~x", _reply(bus, "@dm", 5, 1, NOW - 600.0), body)
+    await presences.comes(NOW - 3600.0, who="agent-b")
+    await presences.comes(NOW - 1800.0)  # the own one from before this connection: no id of it
+    await bus._on_deliver("@dm", f"bus.hu.dm.{bus.name}.kim~x", _reply(bus, "@dm", 5, 1, NOW - 600.0), DM_BODY)
     assert bus.server_now == NOW - 600.0 and bus.server_clock() == 0.0
-    await _presence_at(bus, 3, NOW - 1800.0)  # the last stored one: nothing is pending behind it
-    assert bus.server_clock() == 0.0
-    await _presence_at(bus, 4, NOW)
-    assert bus.server_clock() == NOW
+    sent = bus._sending()
+    clocks.pass_(0.25)
+    await presences.comes(NOW, sent)
+    assert bus.server_clock() == NOW + 0.25
     clocks.pass_(12.25)
-    assert bus.server_clock() == NOW + 12.25  # carried on by the monotonic clock, not rounded
+    assert bus.server_clock() == NOW + 12.5  # carried on by the monotonic clock, not rounded
 
 
 async def test_unit_the_clock_is_never_behind_a_stamp_the_bus_has_seen(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.13 step 7: whatever was delivered is not newer than a time taken after it."""
-    _Clocks(monkeypatch)
-    bus, _ = _unit_bus()
-    await _live(bus)
-    body = json.dumps({"v": 1, "kind": "post", "text": "yes abcde", "name": "x", "mm": ANSWER, "files": 0}).encode()
-    await bus._on_deliver("@dm", f"bus.hu.dm.{bus.name}.kim~x", _reply(bus, "@dm", 5, 1, NOW + 0.5), body)
+    bus, _, presences = _bus_and_clocks(monkeypatch)
+    await _known(bus, presences)
+    await bus._on_deliver("@dm", f"bus.hu.dm.{bus.name}.kim~x", _reply(bus, "@dm", 5, 1, NOW + 0.5), DM_BODY)
     assert bus.server_clock() == NOW + 0.5
 
 
-async def test_unit_a_new_connection_knows_the_clock_only_from_its_own_fresh_stamp(
+async def test_unit_an_echo_that_takes_three_seconds_puts_the_clock_past_all_the_server_stamped_meanwhile(
         monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7: counted from the sending, not from the echo's arrival. So a yes the server stamped
+    while the echo was on its way is not newer than a time the bus says afterwards (the bridge's answer)."""
+    bus, clocks, presences = _bus_and_clocks(monkeypatch)
+    sent = bus._sending()
+    clocks.pass_(3.0)
+    await presences.comes(NOW + 0.1, sent)  # stamped soon after the sending, delivered 3 s after it
+    named = bus.server_clock()
+    assert named == NOW + 3.1  # the server's own time is NOW + 3.0 at most
+    assert not any(at > named for at in (NOW + 0.2, NOW + 1.5, NOW + 3.0))
+
+
+async def test_unit_an_echo_without_the_id_or_with_an_unknown_one_leaves_the_clock_as_it_was(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7: also another agent's presence that carries this connection's id, and an echo that
+    comes a second time."""
+    bus, clocks, presences = _bus_and_clocks(monkeypatch)
+    sent = bus._sending()
+    for headers in (None, {}, {"Cb-Send": "0" * 16}, {"cb-send": sent["Cb-Send"]}):
+        await presences.comes(NOW - 50.0, headers)
+    await presences.comes(NOW - 50.0, sent, who="agent-b")
+    assert bus.server_clock() == 0.0
+    await presences.comes(NOW, sent)
+    assert bus.server_clock() == NOW
+    clocks.pass_(1.0)
+    for headers in (None, {"Cb-Send": "0" * 16}, sent):  # the last: the id is used up
+        await presences.comes(NOW + 0.5, headers)
+    assert bus.server_clock() == NOW + 1.0
+
+
+async def test_unit_at_most_eight_sendings_are_remembered_and_the_oldest_ones_echo_says_nothing(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    bus, _, presences = _bus_and_clocks(monkeypatch)
+    sendings = [bus._sending() for _ in range(9)]
+    assert len({s["Cb-Send"] for s in sendings}) == 9 and len(bus._sendings) == 8
+    await presences.comes(NOW, sendings[0])
+    assert bus.server_clock() == 0.0
+    await presences.comes(NOW + 1.0, sendings[1])
+    assert bus.server_clock() == NOW + 1.0 and len(bus._sendings) == 7  # used up
+
+
+async def test_unit_a_new_connection_forgets_the_sendings_and_the_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     _Clocks(monkeypatch)
 
     async def no_login(calls: int) -> None:
@@ -689,24 +751,54 @@ async def test_unit_a_new_connection_knows_the_clock_only_from_its_own_fresh_sta
 
     bus = natsbus.NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(no_login),
                           "alice", lambda e: None)
-    await _live(bus)
+    presences = _Presences(bus)
+    await _known(bus, presences)
+    before = bus._sending()
     assert bus.server_clock() == NOW
     with pytest.raises(RuntimeError):
         await bus._open()  # it gets no further than the login; what the old connection knew is gone
     assert bus.server_clock() == 0.0 and bus.server_now == NOW
-
-
-async def test_unit_after_a_sleep_the_clock_is_not_known_or_runs_on_by_the_wall_clock(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: the monotonic clock stands still while the machine sleeps. More than 90 s by the
-    wall clock without a stamp: not known. Less: the larger of the two clocks' spans carries it on."""
-    clocks, (bus, _) = _Clocks(monkeypatch), _unit_bus()
-    await _live(bus)
-    clocks.wall += 60.0
-    assert bus.server_clock() == NOW + 60.0
-    clocks.wall += 30.5
+    await presences.comes(NOW + 5.0, before)  # the old connection's presence comes back on the new one
     assert bus.server_clock() == 0.0
-    await _presence_at(bus, 3, NOW + 91.0)  # the next stamp after the wake
+
+
+@pytest.mark.parametrize("first", ["another agent's", "the own one without an id"])
+async def test_unit_after_a_sleep_an_old_presence_from_the_buffer_does_not_make_the_clock_known(
+        monkeypatch: pytest.MonkeyPatch, first: str) -> None:
+    """RT-6.13 step 7: the machine slept 2 minutes; what lies in the socket is from before."""
+    bus, clocks, presences = _bus_and_clocks(monkeypatch)
+    await _known(bus, presences)
+    clocks.sleep(120.0)
+    assert bus.server_clock() == 0.0  # more than 90 s by the wall clock without an echo
+    await presences.comes(NOW + 1.0, who="agent-b" if first.startswith("another") else None)
+    assert bus.server_clock() == 0.0
+
+
+async def test_unit_two_sendings_whose_echoes_come_late_and_after_a_sleep_never_put_the_clock_behind(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7: each echo is counted from its own sending, by the larger of the two clocks' spans,
+    since the monotonic one stood still. The clock runs ahead by what the stamp is later than the sending."""
+    bus, clocks, presences = _bus_and_clocks(monkeypatch)
+    first = bus._sending()  # the server's time is NOW
+    clocks.pass_(30.0)
+    second = bus._sending()  # NOW + 30
+    clocks.sleep(120.0)  # NOW + 150 when the machine wakes
+    await presences.comes(NOW + 0.1, first)
+    assert bus.server_clock() == NOW + 150.1
+    await presences.comes(NOW + 30.4, second)
+    assert bus.server_clock() == NOW + 150.4
+    clocks.pass_(2.0)
+    assert bus.server_clock() == NOW + 152.4  # the server's: NOW + 152
+
+
+async def test_unit_a_sleep_shorter_than_the_limit_is_counted_by_the_wall_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    bus, clocks, presences = _bus_and_clocks(monkeypatch)
+    await _known(bus, presences)
+    clocks.sleep(60.0)
+    assert bus.server_clock() == NOW + 60.0
+    clocks.sleep(30.5)
+    assert bus.server_clock() == 0.0
+    await _known(bus, presences, NOW + 91.0)  # the next echo after the wake
     assert bus.server_clock() == NOW + 91.0
 
 
@@ -716,12 +808,54 @@ async def test_unit_a_wrong_host_clock_never_sets_the_servers_time_back(
     """RT-6.13 step 7: the wall clock is wrong from the start here, and jumps on top. The time is then
     not known, or it is no earlier than the stamp carried on by the monotonic clock: an older answer
     never becomes a newer one by the host's clock."""
-    clocks, (bus, _) = _Clocks(monkeypatch), _unit_bus()
-    await _live(bus)
+    bus, clocks, presences = _bus_and_clocks(monkeypatch)
+    await _known(bus, presences)
     clocks.pass_(5.0)
     clocks.wall += jump
     assert bus.server_clock() == 0.0 or bus.server_clock() >= NOW + 5.0
     assert (bus.server_clock() == 0.0) is (abs(jump) > 90 or jump < 0)
+
+
+async def test_unit_the_own_presence_goes_out_with_an_id_of_its_sending_in_a_header_and_the_body_as_it_was(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7: the id is a header of the bus's own, never `Nats-Msg-Id`, which the stream would
+    compare with other agents' (ADR-014 point 16); the body is the one every reader knows; body and
+    header stay within the PRESENCE stream's 4096 bytes."""
+    bus, _ = _unit_bus(heartbeat_sec=0.01)
+    sent: list[tuple[str, bytes, dict[str, str] | None]] = []
+
+    class Conn:
+        async def publish(self, subject: str, body: bytes, headers: dict[str, str] | None = None) -> None:
+            sent.append((subject, body, headers))
+
+    bus._nc, bus._connected = Conn(), True  # type: ignore[assignment]
+    beat = asyncio.create_task(bus._heartbeat())
+    try:
+        await until(lambda: len(sent) >= 2, what="two heartbeats")
+    finally:
+        beat.cancel()
+    (subject, body, first), (_, _, second) = sent[:2]
+    assert subject == bus._presence_subject and body == bus._presence_body("online", None)
+    assert first is not None and second is not None and list(first) == ["Cb-Send"] and first != second
+    assert len(first["Cb-Send"]) == 16 and int(first["Cb-Send"], 16) >= 0
+    assert first["Cb-Send"] in bus._sendings and second["Cb-Send"] in bus._sendings
+    head = b"NATS/1.0\r\nCb-Send: " + first["Cb-Send"].encode() + b"\r\n\r\n"
+    assert natsbus.PRESENCE_BODY_MAX + len(head) <= 4096
+
+
+async def test_against_a_real_server_the_clock_is_known_within_moments_of_each_connection(rig: Rig) -> None:
+    """RT-6.13 step 7: the presence a connection sends when it opens comes back with its id through the
+    PRESENCE stream and the agent's own consumer, so a prompt's time is known at once; a new connection
+    forgets it and knows it again from its own first presence."""
+    bus, _ = await rig.agent("alice", bus_kw={"heartbeat_sec": 3600.0})  # the opening presence alone
+    await until(lambda: bus.server_clock() > 0.0, timeout=2, what="the echo of the first connection's presence")
+    assert abs(bus.server_clock() - time.time()) < 2.0  # the server runs on this machine
+    first = bus._nc
+    assert first is not None
+    first._transport.close()
+    await until(lambda: bus._nc is not first and bus._connected, timeout=10, what="a new connection")
+    await until(lambda: bus.server_clock() > 0.0, timeout=2, what="the echo of the new connection's presence")
+    assert abs(bus.server_clock() - time.time()) < 2.0
 
 
 # --- the bus: the lane on the DM consumer ------------------------------------------------------

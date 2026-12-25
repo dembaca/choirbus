@@ -540,8 +540,8 @@ async def test_an_early_presence_asked_while_disconnected_goes_out_on_the_reconn
     sent: list[str] = []
 
     class Nc:
-        async def publish(self, subject: str, data: bytes) -> None:
-            sent.append(subject)
+        async def publish(self, subject: str, data: bytes, headers: dict[str, str] | None = None) -> None:
+            sent.append(subject)  # the own presence carries the id of its sending (RT-6.13 step 7)
 
     bus._nc = Nc()  # type: ignore[assignment]
     bus._connected = False

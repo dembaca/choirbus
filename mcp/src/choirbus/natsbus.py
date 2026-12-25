@@ -6,7 +6,8 @@ The permission model, from the host's side:
   (`<bus>.ch.<channel>.<sender>`, `<bus>.dm.<recipient>.<sender>`,
   `<presence>.<owner>.<sender>`, `<presence>.crown.<channel>.<sender>`), never a header or
   the body. No `Nats-Msg-Id` header is ever set (the stream's message-id window is
-  the side channel of condition 1).
+  the side channel of condition 1). The one header the bus sets is `Cb-Send` on its own
+  presence, a random id of that sending which only the sending connection reads (RT-6.13 step 7).
 * The host never talks to JetStream. It reads only through the push consumers the
   login service makes for its agent (ack none), subscribed by their literal deliver
   subject `deliver.<name>.ch.<channel>`, `.hu.<channel>` (people, RT-6.42), `.dm` and
@@ -36,11 +37,12 @@ import math
 import os
 import random
 import re
+import secrets
 import ssl
 import time
 import unicodedata
 from urllib.parse import urlsplit
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -79,7 +81,11 @@ HANDOVER_SEC = 300.0
 # RT-6.36 step 7: an agent's presence is kept a day, so a sender may DM one that is offline
 # (the DM waits in the stream and the agent reads it when it returns).
 PRESENCE_KEPT_SEC = 86400.0
-CLOCK_STALE_SEC = 90.0  # RT-6.13 step 7: without a live stamp for longer (wall clock) the server's time is not known
+CLOCK_STALE_SEC = 90.0  # RT-6.13 step 7: without an own echo for longer (wall clock) the server's time is not known
+# RT-6.13 step 7: the header of this agent's own presence, a random id of that one sending, by which the
+# connection that sent it knows its echo. Nobody else reads it. Never `Nats-Msg-Id` (see the module's head).
+SEND_HEADER = "Cb-Send"
+SENDINGS_MAX = 8  # the sendings a connection remembers until their echo comes; the oldest goes first
 OWN_ECHO_SEC = 75.0  # the echo of this agent's own presence must be younger than this (monotonic), else the view is unknown
 GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
 # The wait between reconnect attempts doubles from a second, but a server that comes
@@ -2885,9 +2891,12 @@ class NatsBus:
                 self._last_time[key] = at
         self._server_now = 0.0  # the newest server timestamp seen: the host's "now"
         self._server_now_mono = 0.0  # the monotonic clock when it was seen (for _iat)
-        # RT-6.13 step 7: the newest stamp of a message published while this connection read its presence
-        # consumer live, with the host's monotonic and wall clock when it came; 0.0: none on this connection
-        self._live_stamp = (0.0, 0.0, 0.0)
+        # RT-6.13 step 7: the own presences this connection sent and whose echo is not here yet: the id in
+        # their header -> the host's monotonic and wall clock just before the sending
+        self._sendings: OrderedDict[str, tuple[float, float]] = OrderedDict()
+        # ... and the last echo of one: the server's stamp, those two clocks of its sending, and the wall
+        # clock when it came; a stamp of 0.0: none on this connection
+        self._echo = (0.0, 0.0, 0.0, 0.0)
         self._last_prune = 0.0
         self._presence: dict[str, tuple[float, str]] = {}
         self._owners: dict[str, str] = {}  # agent -> owner its presence subject names (RT-6.37)
@@ -3184,7 +3193,8 @@ class NatsBus:
     async def _open(self) -> None:
         """One connection with a fresh access token, `since` and the literal subscriptions."""
         self._synced = False  # the stored presences are read again from this connection
-        self._live_stamp = (0.0, 0.0, 0.0)  # and no stamp of it says what time it is (RT-6.13 step 7)
+        self._sendings.clear()  # RT-6.13 step 7: an echo of the old connection's presence says nothing here
+        self._echo = (0.0, 0.0, 0.0, 0.0)
         self._own_echo = time.monotonic()  # a new connection gets the window to see its own presence
         self._own_echo_wall = time.time()
         self._open_wall = self._own_echo_wall  # a person's event older than this is late (#1363)
@@ -3240,7 +3250,8 @@ class NatsBus:
             # #699: this presence states the status now, so an early one still kept from the
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
-            await nc.publish(self._presence_subject, self._presence_body("online", approvals))
+            await nc.publish(self._presence_subject, self._presence_body("online", approvals),
+                             headers=self._sending())
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
                 # A host and a login service of different releases (RT-6.37): the presence
@@ -3612,7 +3623,8 @@ class NatsBus:
             sent = False
             if nc is not None and self._connected:
                 try:
-                    await nc.publish(self._presence_subject, self._presence_body("online", approvals))
+                    await nc.publish(self._presence_subject, self._presence_body("online", approvals),
+                                     headers=self._sending())
                     sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
@@ -4433,31 +4445,41 @@ class NatsBus:
         0.0 when it is not known. `server_now` alone is no such time: it is also the stamp of a message
         delivered again after a start or a new connection, and it stands still while nothing comes.
 
-        Known means: this connection got a live stamp (`_note_live`), and by the host's wall clock no more
-        than CLOCK_STALE_SEC have passed since the last one. The time is that stamp plus what the host's
-        clocks say has passed since, unrounded: the larger of the monotonic span, which stands still while
-        the machine sleeps, and the wall clock's (as `own_echo_proof_age` does). A wall clock set back
-        makes it unknown. It is never behind a stamp the bus has seen, so nothing delivered before is
-        newer. It lags the server by the live stamp's travel time; a wall clock that jumps forward can only
-        put it later, which makes an answer older, never newer."""
-        stamp, mono, wall = self._live_stamp
-        waited = time.time() - wall
-        if not stamp or waited < 0 or waited > CLOCK_STALE_SEC:
-            return 0.0
-        return max(self._server_now, stamp + max(time.monotonic() - mono, waited))
+        It is the stamp on the last echo of a presence this connection sent (`_sending`, `_note_echo`) plus
+        what the host's clocks say has passed since that sending, unrounded: the larger of the monotonic
+        span, which stands still while the machine sleeps, and the wall clock's (as `own_echo_proof_age`
+        does). The server stamps a message after it was sent, so this is never behind the server: it is
+        ahead by what the presence took to get there, which makes an answer older, never newer. It is
+        never behind a stamp the bus has seen either, so nothing delivered before is newer.
 
-    def _note_live(self, ack: Ack) -> None:
-        """A delivery of the presence consumer, before it may end the reading of the stored ones. One that
-        comes after they were read on this connection (`_synced`) was published after that: its stamp is
-        the server's time of a moment ago, never an old one. The stored ones, the one that ends them, and
-        every other consumer's deliveries may be as old as their streams keep them. The session's own
-        presence comes back every heartbeat, so a live stamp is never far; the first is asked for at once
-        when the stored ones are read."""
-        if self._synced:
-            if ack.time >= self._live_stamp[0]:  # one delivered once more says nothing new
-                self._live_stamp = (ack.time, time.monotonic(), time.time())
-        elif ack.pending == 0 and not self._live_stamp[0]:
-            self._presence_soon.set()
+        Not known: no such echo on this connection yet, more than CLOCK_STALE_SEC by the wall clock since
+        the last one came, or a wall clock set back since."""
+        stamp, mono, wall, came = self._echo
+        now = time.time()
+        if not stamp or now < came or now - came > CLOCK_STALE_SEC:
+            return 0.0
+        return max(self._server_now, stamp + max(time.monotonic() - mono, now - wall))
+
+    def _sending(self) -> dict[str, str]:
+        """The header for an own presence that goes out now, and the host's clocks of this moment kept
+        under its id. At most SENDINGS_MAX wait for their echo."""
+        sent = secrets.token_hex(8)
+        self._sendings[sent] = (time.monotonic(), time.time())
+        while len(self._sendings) > SENDINGS_MAX:
+            self._sendings.popitem(last=False)
+        return {SEND_HEADER: sent}
+
+    def _note_echo(self, msg: Any, ack: Ack) -> None:
+        """A delivery of the presence consumer: the echo of a presence this connection sent, when it lies
+        on the agent's own subject and its header names a sending that still waits. The id is used up
+        then. Stored or live, it was stamped after that sending. Any other delivery (another agent's, one
+        without the header, an id of an older connection or one already used) says nothing of the clock."""
+        sent = (getattr(msg, "headers", None) or {}).get(SEND_HEADER)
+        if not isinstance(sent, str) or msg.subject != self._presence_subject:
+            return
+        clocks = self._sendings.pop(sent, None)
+        if clocks is not None:
+            self._echo = (ack.time, clocks[0], clocks[1], time.time())
 
     def _on_member(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
         """`<presence>.member.<channel>.<agent>`: the agent's membership claim, newest counts."""
@@ -5275,7 +5297,7 @@ class NatsBus:
             self._claim_flags.clear()
             self._synced = False  # until a delivery with pending 0: the replay is not read yet
         self._presence_cseq = ack.consumer_seq
-        self._note_live(ack)
+        self._note_echo(msg, ack)
         if ack.pending == 0:
             self._synced = True
             self._presence_read = True
