@@ -162,7 +162,9 @@ def test_one_approval_approves_one_ask_once_across_restarts(tmp_path: Path) -> N
     assert a.claim(nonce, NOW + 300, NOW) is True
     assert b.claim(nonce, NOW + 300, NOW + 5) is False                                 # replayed
     assert b.claim(b64u(bytes(16)), NOW + 300, NOW + 5) is True
-    assert a.claim(nonce, NOW + 300, NOW + 300 + signedobj.SKEW_SEC + 1) is True       # forgotten after exp plus the skew
+    later = NOW + 300 + signedobj.SKEW_SEC + 1
+    assert a.claim(nonce, NOW + 300, later) is False                                   # its own time is over (#1653)
+    assert a.claim(nonce, later + 300, later) is True                                  # forgotten after exp plus the skew
     (tmp_path / "login" / "approval_nonces").write_text("not json")
     assert a.claim("x", NOW + 300, NOW) is False                                       # fail closed
 

@@ -4021,10 +4021,11 @@ class NatsPort:
         uid, ms, target = person_id(ev.anchor), int(ev.time * 1000), post_id(ch, got.ask)
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
         # Judged and kept for the reads as a person's reaction on the NATS ask (_on_person).
-        self._judge(("reaction", target, emoji, ev.anchor), ev.anchor)
+        self._judge(("reaction", target, emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
         self._keep_reaction(ch, got.ask, emoji, uid, ms)
+        # replayed (RT-6.65 step 5, #1653): read back, so the agent may have seen it before the last process ended
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms),
-                                        cid, via=CONSOLE, answer_seq=ev.stream_seq,
+                                        cid, replayed=ev.replayed, via=CONSOLE, answer_seq=ev.stream_seq,
                                         signed=signed, mark=self._pin(ch, ev.stream_seq)))
         return ""
 

@@ -33,6 +33,7 @@ import fcntl
 import hashlib
 import hmac
 import json
+import logging
 import os
 import threading
 import time
@@ -49,12 +50,14 @@ from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from . import keystore, signedobj, trust
 from .signedobj import SignedObjectError, b64u, unb64u
 
+log = logging.getLogger(__name__)
+
 _ASSERTION = {"authenticator_data", "client_data_json", "signature"}
 NONCES_ENTRY = "approval_nonces"
 LOCK_SEC = 2.0  # how long a claim waits for the lock of the nonces
 NONCES_MAX = 4096  # used nonces kept at most; a full store refuses further approvals (fail closed)
 BINDINGS_ENTRY = "approval_bindings"  # an entry of its own: `approval_nonces` stays nonce -> exp for older hosts
-BINDINGS_MAX = 256  # answers bound at most (each until its approval's `exp` plus the skew); full refuses too
+BINDINGS_MAX = 256  # answers bound at most (each until its approval's `exp` plus the skew); past it none is kept
 _BINDINGS_BYTES = 256 * 1024  # the entry as read: BINDINGS_MAX of the longest names fit
 _BOUND = {"agent": str, "ask": str, "person": str, "seq": int, "at": int, "exp": int}
 SESSION_LIFE_DEFAULT = signedobj.SESSION_KEY_LIFE  # the longest session key life a host accepts by default
@@ -327,36 +330,48 @@ class Binding:
     at: int
 
     def whole(self) -> bool:
-        return bool(self.agent and self.ask and self.person) and self.seq > 0 and self.at > 0
+        return all((self.agent, self.ask, self.person, self.seq > 0, self.at > 0))
 
     def record(self, exp: int) -> dict[str, Any]:
         return {"agent": self.agent, "ask": self.ask, "person": self.person, "seq": self.seq, "at": self.at,
                 "exp": exp}
 
 
+def _field_ok(got: Any, kind: type) -> bool:
+    """A field of a binding's record: of exactly its type (no bool for a number), a text not empty, a number above 0."""
+    if type(got) is not kind:
+        return False
+    return got > 0 if isinstance(got, int) else bool(got)
+
+
 def _bound_record(value: Any) -> dict[str, Any]:
     """One record of `approval_bindings`, strictly: exactly the six fields, each of its type, none empty."""
     if not isinstance(value, dict) or set(value) != set(_BOUND):
         raise ValueError("approval_bindings does not decode")
-    for name, kind in _BOUND.items():
-        got = value[name]
-        if type(got) is not kind or not got or (isinstance(got, int) and got < 0):
-            raise ValueError("approval_bindings does not decode")
+    if not all(_field_ok(value[name], kind) for name, kind in _BOUND.items()):
+        raise ValueError("approval_bindings does not decode")
     return value
 
 
 class NonceStore:
     """The used nonces, kept on disk (the login store's `approval_nonces`) until their `exp` plus the
     skew, across restarts. `claim` is the one place a nonce is spent: True the first time, False for
-    a nonce already used or when the store is full or cannot be written (fail closed).
+    a nonce already used or when the store is full or cannot be written (fail closed), and for an
+    approval whose `exp` plus the skew is over (its nonce would be forgotten at once).
 
-    A console answer's claim names its `Binding`, kept in the entry `approval_bindings` beside the
-    nonce, under the same lock and for the same time (#1653). A used nonce then passes once more per
-    process, and only for a claim whose binding is the kept one in every field: the answer the first
-    process took and did not hand over. Any other session, ask, person, sequence or server time, a
-    nonce spent without a binding (a permission verdict's, an older host's), and an entry that does
-    not decode stay refused. `approval_nonces` itself keeps its form, nonce to `exp`: an older host
-    that shares the store refuses every approval when it reads anything else there."""
+    A console answer's claim names its `Binding`, kept in the entry `approval_bindings` once the
+    nonce is spent, under the same lock and for the same time (#1653). A used nonce then passes
+    once more per process, and only for a claim whose binding is the kept one in every field: the
+    answer the first process took and did not hand over. Any other session, ask, person, sequence
+    or server time and a nonce spent without a binding (a permission verdict's, an older host's)
+    stay refused.
+
+    `approval_nonces` alone says that an approval was used, and it keeps its form, nonce to `exp`:
+    an older host that shares the store refuses every approval when it reads anything else there.
+    The binding only ever lets one more answer pass, so it never refuses a new approval: where
+    `approval_bindings` cannot be read, does not decode (a later version's field among the reasons),
+    is full or cannot be written, the nonce is spent without one, as before #1653, the entry is
+    left as it is, and a repeat stays "used before"."""
 
     def __init__(self, store: keystore.HostFile | None = None) -> None:
         self._store = store
@@ -429,40 +444,62 @@ class NonceStore:
         with self._lock:
             try:
                 with self._file_lock():
-                    used = {n: e for n, e in self._load().items() if e + skew > now}
-                    return nonce in used and self._same(nonce, binding, self._load_bound())
+                    return nonce in self._used(now, skew) and self._same(nonce, binding, self._kept(now, skew))
             except (OSError, ValueError, keystore.KeyStoreError):
                 return False
 
+    def _used(self, now: int, skew: int) -> dict[str, int]:
+        return {n: e for n, e in self._load().items() if e + skew > now}
+
+    def _kept(self, now: int, skew: int) -> dict[str, dict[str, Any]] | None:
+        """The bindings still kept; None when the entry cannot be read or does not decode."""
+        try:
+            return {n: r for n, r in self._load_bound().items() if r["exp"] + skew > now}
+        except (OSError, ValueError, keystore.KeyStoreError) as exc:
+            log.warning("approvals: approval_bindings is not read (%s)", type(exc).__name__)
+            return None
+
     @staticmethod
-    def _same(nonce: str, binding: Binding, bound: Mapping[str, Mapping[str, Any]]) -> bool:
-        kept = bound.get(nonce)
-        return kept is not None and binding.whole() and kept == binding.record(kept["exp"])
+    def _same(nonce: str, binding: Binding, bound: Mapping[str, Mapping[str, Any]] | None) -> bool:
+        kept = bound.get(nonce) if bound is not None else None
+        if kept is None or not binding.whole():
+            return False
+        return bool(kept == binding.record(kept["exp"]))
 
     def _claim(self, nonce: str, exp: int, now: int, skew: int, binding: Binding | None) -> bool:
-        used = {n: e for n, e in self._load().items() if e + skew > now}
+        if exp + skew <= now:
+            return False  # forgotten at once: never taken as new (it ran out between `bound` and here)
+        used = self._used(now, skew)
         self._passed = {n: e for n, e in self._passed.items() if e + skew > now}
-        if binding is None:  # a permission verdict's: as before #1653
-            if nonce in used or len(used) >= NONCES_MAX:
-                return False
-        else:
-            bound = {n: r for n, r in self._load_bound().items() if r["exp"] + skew > now}
-            if nonce in used:
-                return self._again(nonce, exp, binding, bound)
-            if len(used) >= NONCES_MAX or len(bound) >= BINDINGS_MAX:
-                return False
-            # the binding first: a process that ends between the two leaves a binding without a
-            # spent nonce, which a claim takes as new, never a spent nonce without its binding
-            bound[nonce] = binding.record(exp)
-            self._host().save(BINDINGS_ENTRY, json.dumps(bound, sort_keys=True))
+        if nonce in used:
+            return binding is not None and self._again(nonce, exp, binding, self._kept(now, skew))
+        if len(used) >= NONCES_MAX:
+            return False
         used[nonce] = exp
         self._host().save(NONCES_ENTRY, json.dumps(used, sort_keys=True))
         self._passed[nonce] = exp
+        if binding is not None:
+            self._bind(nonce, exp, binding, self._kept(now, skew))
         return True
 
-    def _again(self, nonce: str, exp: int, binding: Binding, bound: Mapping[str, Mapping[str, Any]]) -> bool:
+    def _bind(self, nonce: str, exp: int, binding: Binding, bound: dict[str, dict[str, Any]] | None) -> None:
+        """Keeps the answer that just spent `nonce`, when it can: after the nonce, so a binding is
+        only ever that of the claim that spent its nonce. One that is not kept refuses nothing now;
+        the answer then comes no second time."""
+        if bound is None or len(bound) >= BINDINGS_MAX:
+            return
+        bound[nonce] = binding.record(exp)
+        try:
+            self._host().save(BINDINGS_ENTRY, json.dumps(bound, sort_keys=True))
+        except (OSError, keystore.KeyStoreError) as exc:
+            log.warning("approvals: approval_bindings is not written (%s)", type(exc).__name__)
+
+    def _again(self, nonce: str, exp: int, binding: Binding,
+               bound: Mapping[str, Mapping[str, Any]] | None) -> bool:
         """A used nonce passes once more only for the answer that spent it, and once per process."""
-        if nonce in self._passed or not self._same(nonce, binding, bound) or bound[nonce]["exp"] != exp:
+        if nonce in self._passed or bound is None:
+            return False
+        if not self._same(nonce, binding, bound) or bound[nonce]["exp"] != exp:
             return False
         self._passed[nonce] = exp
         return True

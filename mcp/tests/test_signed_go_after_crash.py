@@ -213,10 +213,11 @@ async def test_an_answer_that_itself_came_after_the_approvals_end_stays_expired(
     json.dumps({NONCE: {"agent": "", "ask": ASK_ID, "person": OWNER, "seq": 1, "at": 1, "exp": 2}}),
     json.dumps({NONCE: {"agent": "agent-a", "ask": ASK_ID, "person": OWNER, "seq": 1, "at": 1, "exp": 2, "x": 1}}),
 ])
-async def test_a_binding_entry_that_does_not_decode_refuses(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+async def test_a_binding_entry_that_does_not_decode_refuses_only_the_answer_that_comes_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
                                                             text: str) -> None:
-    """#1653, fail closed: with `approval_bindings` garbled the crashed answer stays used before, and no new
-    approval is taken either (as with `approval_nonces`)."""
+    """#1653: with `approval_bindings` garbled the crashed answer stays used before. A new approval is taken all
+    the same (`approval_nonces` alone says what was used): spent without a binding, the entry left as it is, and
+    its repeat is used before."""
     card, env, at = await _crashed(monkeypatch, tmp_path)
     path = tmp_path / "login" / approvals.BINDINGS_ENTRY
     path.write_text(text)
@@ -227,10 +228,11 @@ async def test_a_binding_entry_that_does_not_decode_refuses(monkeypatch: pytest.
         assert await w2.items(timeout=0.3) == []
     finally:
         await w2.inbox.close()
-    fresh = NonceStore(keystore.HostFile(tmp_path / "login"))
-    assert fresh.claim(b64u(bytes(16)), NOW + 300, NOW, binding=BOUND) is False
-    path.unlink()
-    assert fresh.claim(b64u(bytes(16)), NOW + 300, NOW, binding=BOUND) is True
+    other, now = b64u(bytes(16)), int(time.time())
+    assert _store(tmp_path).claim(other, now + 300, now, binding=BOUND) is True
+    assert path.read_text() == text  # a later version's entry, say: never overwritten
+    assert other in json.loads((tmp_path / "login" / approvals.NONCES_ENTRY).read_text())
+    assert _store(tmp_path).claim(other, now + 300, now + 1, binding=BOUND) is False
 
 
 async def test_a_missing_binding_leaves_the_nonce_used_before(monkeypatch: pytest.MonkeyPatch,
@@ -302,16 +304,48 @@ def test_a_nonce_spent_without_a_binding_never_passes_again(tmp_path: Path) -> N
     assert not (tmp_path / "login" / approvals.BINDINGS_ENTRY).exists()
 
 
-def test_bindings_go_with_their_nonces_and_a_full_entry_refuses(tmp_path: Path,
-                                                                monkeypatch: pytest.MonkeyPatch) -> None:
-    """#1653: a binding is kept until its approval's `exp` plus the skew, as the nonce; a full entry refuses."""
+def test_bindings_go_with_their_nonces_and_a_full_entry_keeps_no_more(tmp_path: Path,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1653: a binding is kept until its approval's `exp` plus the skew, as the nonce. With the entry full a new
+    approval is still taken, without a binding: told now, and its answer comes no second time."""
     monkeypatch.setattr(approvals, "BINDINGS_MAX", 2)
     store, path = _store(tmp_path), tmp_path / "login" / approvals.BINDINGS_ENTRY
     assert store.claim("a", NOW + 100, NOW, binding=BOUND) and store.claim("b", NOW + 300, NOW, binding=BOUND)
-    assert store.claim("c", NOW + 300, NOW, binding=BOUND) is False  # full: fail closed
-    assert "c" not in json.loads((tmp_path / "login" / approvals.NONCES_ENTRY).read_text())
-    assert store.claim("c", NOW + 300, NOW + 100 + signedobj.SKEW_SEC, binding=BOUND) is True
-    assert sorted(json.loads(path.read_text())) == ["b", "c"]
+    assert store.claim("c", NOW + 300, NOW, binding=BOUND) is True  # full: spent, not bound
+    assert "c" in json.loads((tmp_path / "login" / approvals.NONCES_ENTRY).read_text())
+    assert sorted(json.loads(path.read_text())) == ["a", "b"]
+    assert _store(tmp_path).claim("c", NOW + 300, NOW + 1, binding=BOUND) is False
+    assert _store(tmp_path).claim("b", NOW + 300, NOW + 1, binding=BOUND) is True
+    assert store.claim("d", NOW + 300, NOW + 100 + signedobj.SKEW_SEC, binding=BOUND) is True  # a's time is over
+    assert sorted(json.loads(path.read_text())) == ["b", "d"]
+
+
+def test_a_binding_that_cannot_be_written_refuses_no_approval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1653: the nonce is spent first and the binding after it; a binding that is not written leaves the approval
+    taken and its repeat used before."""
+    real = keystore.HostFile.save
+
+    def save(self: keystore.HostFile, name: str, value: str) -> None:
+        if name == approvals.BINDINGS_ENTRY:
+            raise keystore.KeyStoreError("no room")
+        real(self, name, value)
+    monkeypatch.setattr(keystore.HostFile, "save", save)
+    assert _store(tmp_path).claim(NONCE, NOW + 300, NOW, binding=BOUND) is True
+    monkeypatch.undo()
+    assert not (tmp_path / "login" / approvals.BINDINGS_ENTRY).exists()
+    assert _store(tmp_path).claim(NONCE, NOW + 300, NOW + 1, binding=BOUND) is False
+
+
+def test_an_approval_whose_time_is_over_is_never_claimed(tmp_path: Path) -> None:
+    """A nonce is forgotten at `exp` plus the skew; a claim that comes then (the approval ran out between
+    `bound` and `claim`) is refused, with a binding or without, never taken as new."""
+    over = NOW + 300 + signedobj.SKEW_SEC
+    assert _store(tmp_path).claim(NONCE, NOW + 300, NOW, binding=BOUND) is True
+    nxt = _store(tmp_path)
+    assert nxt.bound(NONCE, BOUND, over - 1) is True and nxt.bound(NONCE, BOUND, over) is False
+    assert nxt.claim(NONCE, NOW + 300, over, binding=BOUND) is False and nxt.claim(NONCE, NOW + 300, over) is False
+    assert _store(tmp_path).claim(b64u(bytes(16)), NOW + 300, over) is False
+    assert _store(tmp_path).claim(NONCE, NOW + 300, over - 1, binding=BOUND) is True
 
 
 def test_a_lock_that_cannot_be_had_refuses_the_crashed_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -355,8 +389,10 @@ async def test_the_bus_reads_the_crashed_signed_go_back_and_the_next_process_tel
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """#1653 with RT-6.65 step 7, through the bus and its backlog: process 1 takes the signed go 60 (the nonce is
     spent, the durable people position stays at 59) and dies before the hand-over. Process 2 reads 60 back, the same
-    stream sequence and server time, and tells it: `via: console`, `signed`. Handed over there, process
-    3 reads it back once more (it died before the marks file was written) and tells nothing."""
+    stream sequence and server time, and tells it: `via: console`, `signed` and, as RT-6.65 step 5 says of an answer
+    read back, `replayed`. It dies after the delivery and before the acknowledgement (nothing in SEEN): process 3
+    tells it once more, `replayed` again, so the agent does not take it for a new go. Handed over there, process 4
+    reads it back (process 3 died before the marks file was written) and tells nothing."""
     from test_two_people_marks import _reaction_body, _wired
 
     from choirbus import backlog
@@ -391,16 +427,18 @@ async def test_the_bus_reads_the_crashed_signed_go_back_and_the_next_process_tel
         assert backlog.load_marks(path).seq == {"home": 59}  # 60 has not reached the agent
     finally:
         await w.inbox.close()
-    for told in (True, False):
+    for dies, told in (("before the acknowledgement", True), ("before the marks file", True), ("", False)):
         w, bus = process(False)
         try:
             await w.inbox.ensure_connected()
             await bus._on_person_deliver("home", f"bus.ans.home.{OWNER}", reply(bus, 60, 1), body)
             await bus._backlog_tick()
             got = await w.items(timeout=1.0 if told else 0.3)
-            assert [(i.get("via"), i.get("signed")) for _e, i in got] == ([("console", True)] if told else [])
-            if told:
-                monkeypatch.setattr(backlog, "save_marks", lambda p, m: None)  # dies before the file is written
+            # read back: `replayed` on the item the agent sees, so a go it may have seen before is not taken for new
+            assert [(i.get("via"), i.get("signed"), i.get("replayed"), i.get("from_trusted_human")) for _e, i in got] == (
+                [("console", True, True, True)] if told else []), dies
+            if dies == "before the marks file":
+                monkeypatch.setattr(backlog, "save_marks", lambda p, m: None)
                 await w.inbox.ack([e for e, _i in got])
                 monkeypatch.undo()
                 _pin_again(monkeypatch)
