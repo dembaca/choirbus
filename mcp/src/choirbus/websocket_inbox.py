@@ -811,9 +811,9 @@ class WebSocketInbox:
         foreign-request gate alone (RT-6.63). A post that gate let through is classified again by its text as it
         stands, so an old copy wakes nobody. False: then it is not for this agent (RT-6.22)."""
         post, me = event.post, self._bot_user_id
-        if event.kind != "mention" or unread.names_as_written(
+        if event.kind != "mention" or not a2a.defused(post.message) or unread.names_as_written(
                 post.message, me, self._bot_username, identity.own_names(self.client)):
-            return True
+            return True  # with no such mark a mention stays one, its name read now or not (RT-6.63 step 4)
         kind = classify_post(replace(post, message=""), bot_user_id=me, bot_username="", channel_type=channel_type,
                              watched_channel_ids=self.watched_channel_ids)
         self._addressed.discard(post.id)

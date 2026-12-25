@@ -561,6 +561,24 @@ async def test_the_text_as_it_stands_decides_what_a_mention_becomes(
     assert event.kind == (kind or "mention")
 
 
+async def test_a_mention_stays_one_while_the_name_is_not_read(restarted: Any) -> None:
+    """RT-6.63 step 4: a request that waited keeps its kind after a restart. An emoji's joiner is no defused @."""
+    inbox = (await restarted(alias=False)).p.inbox
+    for text in (f"@{ALIAS} hi", f"@{ALIAS} hi \U0001f468\u200d\U0001f469"):
+        event = ClassifiedEvent(kind="mention", post=_post_of(copy(7, text=text)))
+        assert await inbox.as_written(event, "O") and event.kind == "mention"
+
+
+@pytest.mark.parametrize("who", SENDERS)
+async def test_a_copy_classified_before_the_name_was_read_wakes_nobody(restarted: Any, who: str) -> None:
+    """The gate reads the name later than the inbox classified the copy, and makes it a mention for itself alone."""
+    h = await restarted()
+    post = h.p.port._history_post("home", copy(7, **SENDERS[who]), {})
+    assert post is not None
+    await h.p.inbox._classified(ClassifiedEvent(kind="watched_channel", post=post), "O", "watched_channel")
+    assert (await h.only())["kind"] == "watched_channel" and not await h.pushed() and not h.posted
+
+
 def _post_of(raw: dict[str, Any]) -> Post:
     return Post(id=raw["id"], channel_id=raw["channel_id"], root_id="", user_id=raw["user_id"],
                 create_at=raw["create_at"], message=raw["message"])
