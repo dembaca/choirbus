@@ -921,6 +921,9 @@ class NatsPort:
         # CHAT) and whether it was signed (#1168), by (ask id, its time) -> anchor; at most
         # MAX_ANSWERED_ASKS asks, held in memory for the session's life. The ask's time keeps a new ask under a reused number apart.
         self._answered: OrderedDict[tuple[str, int], dict[str, tuple[str, str, bool]]] = OrderedDict()
+        # RT-6.56 step 5a (#1656): the notices told of approvals that ran out, per ask id and the ask's time:
+        # (anchor, answer). Apart from _answered: a notice is no answer of its person
+        self._ran_out: OrderedDict[tuple[str, int], set[tuple[str, str]]] = OrderedDict()
         self._foreign = foreign_answers.ForeignAnswers()  # other sessions' asks, for reads only
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
@@ -4037,10 +4040,12 @@ class NatsPort:
         """RT-6.56 step 5a (#1656): a console answer whose signed approval holds in everything but the time
         (_only_ran_out) is told as a notice, `expired` and never `signed`: the person signed, and this process read
         it after the approval's end. It approves nothing: no nonce is spent, nothing is judged or kept for the
-        reads, and the ask stays open. "" when told, REPEAT for the same answer again in this process
-        (_new_answer, remembered as an unsigned one, so a go signed anew is told); across processes its key in the
-        asks file's SEEN says that it was handed over, as for any console answer (RT-6.11 step 8)."""
-        if not self._new_answer(ask, ev.anchor, emoji, CONSOLE, self._person_approves(ev.anchor)):
+        reads, and the ask stays open. "" when told, REPEAT for the same answer of that person to the ask again in
+        this process, under any stream sequence (_new_notice); across processes its key in the asks file's SEEN
+        says that it was handed over, as for any console answer (RT-6.11 step 8). It is no answer of the person:
+        what _new_answer remembers (_answered) is neither read nor written, so an unsigned 👍 before it does not
+        hide it, and one after it, in the chat or on the console, is told as ever."""
+        if not self._new_notice(ask, ev.anchor, emoji):
             return REPEAT
         ch = ev.where
         log.info("nats: a signed approval in ~%s ran out before it was read: told as expired, it approves nothing", ch)
@@ -4049,6 +4054,22 @@ class NatsPort:
         self._tell_person(ReactionEvent(reaction, cid, replayed=ev.replayed, via=CONSOLE, answer_seq=ev.stream_seq,
                                         expired=True, mark=self._pin(ch, ev.stream_seq)))
         return ""
+
+    def _new_notice(self, ask: natsbus.OpenAsk, anchor: str, emoji: str) -> bool:
+        """Whether the notice of `anchor`'s expired answer `emoji` to `ask` is told: once in this process per
+        ask (its id and time, as _new_answer), person and answer. A memory of its own, bounded as _answered."""
+        key = (ask.mm, int(ask.asked))
+        told = self._ran_out.get(key)
+        if told is None:
+            told = self._ran_out[key] = set()
+            while len(self._ran_out) > MAX_ANSWERED_ASKS:
+                self._ran_out.popitem(last=False)
+        mark = (anchor.lower(), _answer_key(emoji))
+        if mark in told:
+            return False
+        if len(told) < MAX_REACTIONS:
+            told.add(mark)
+        return True
 
     def _keep_foreign(self, ev: natsbus.AnswerEvent) -> None:
         """RT-6.11 step 8, #1405: a console answer to another session's ask, kept for the reads
