@@ -598,8 +598,11 @@ def wants_signature(uid: str, post_id: str, *, thread: bool = False) -> bool:
 
 
 def approval_or_gone(uid: str, post_id: str) -> bool:
-    """approval_open, and True for an ask this session holds no longer: what it asked is not
-    known then, so a read of its card takes it for an approval (#1596)."""
+    """approval_open, also for an ask this session holds no longer (#1596): the file keeps the
+    kind and the card (its class) of the newest TITLES asks past resolve. One it says nothing
+    about is taken for an approval."""
+    if not _approval(post_id, kinds(uid), _all_cards(uid)):
+        return False
     return post_id not in _read_all(uid)[0] or approval_open(uid, post_id)
 
 

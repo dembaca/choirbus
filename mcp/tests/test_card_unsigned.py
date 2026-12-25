@@ -115,6 +115,37 @@ async def test_another_agents_ask_gets_no_mark(host: Host, monkeypatch: pytest.M
     assert card["answer"] == "yes" and "unsigned" not in card and "not_verified" not in card
 
 
+QUESTION = {"need": "Which order, the docs first?", "kind": "question"}
+APPROACH = QUESTION | {"ask_class": "approach"}
+
+
+@pytest.mark.parametrize("seen", [True, False], ids=["same-process", "after-restart"])
+@pytest.mark.parametrize("what", [QUESTION, APPROACH], ids=["question", "approach"])
+async def test_a_closed_question_carries_no_mark(host: Host, what: dict[str, str], seen: bool) -> None:
+    ask = await host.ask(**what)
+    await host.react(ask)
+    await server.resolve_ask(ask)
+    if not seen:
+        host.port._answered.clear()
+    card = await _card(ask)
+    assert card["answer"] == "yes" and "unsigned" not in card and "not_verified" not in card
+
+
+@pytest.mark.parametrize("seen", [True, False], ids=["same-process", "after-restart"])
+@pytest.mark.parametrize("described", [True, False], ids=["class-kept", "nothing-kept"])
+async def test_a_closed_approval_keeps_its_mark(host: Host, monkeypatch: pytest.MonkeyPatch, described: bool,
+                                                seen: bool) -> None:
+    ask = await host.ask(**IMPACT)
+    await host.react(ask)
+    await server.resolve_ask(ask)
+    if not described:
+        monkeypatch.setattr(asks, "_all_cards", lambda _uid: {})  # its lines cut since
+    if not seen:
+        host.port._answered.clear()
+    card = await _card(ask)
+    assert _uncounted(card) if seen else _not_verified(card)
+
+
 async def test_a_plain_no_needs_no_mark(host: Host) -> None:
     ask = await host.ask(**IMPACT)
     await host.react(ask, "-1")
