@@ -25,8 +25,7 @@ from choirbus import (
     promptoffer,
     requests,
     secret_scan,
-    server,
-    session_file,
+    promptrelay, session_file,
     signedobj,
     stats,
     trust,
@@ -172,7 +171,7 @@ async def test_only_the_owners_own_anchor_answers_and_nobody_else_hears_a_word(h
 async def test_the_port_judges_the_sender_itself(host: Host) -> None:
     """Behind the relay's own look at the sender: the check gets the subject's anchor, never the prompt's."""
     asked = await host.asks()
-    prompt = server._relay.get(ID)
+    prompt = promptrelay._relay.get(ID)
     assert prompt is not None
     proof = signedobj.unb64u(signed(asked)["proof"])
     with pytest.raises(signedobj.SignedObjectError) as e:
@@ -427,7 +426,7 @@ async def test_no_log_line_holds_the_call_the_description_the_salt_or_the_proof(
         await host.dm(f"yes {ID}")
         await host.turn_ends()
     host.patch.setattr(promptoffer, "offer", _quotes_the_call)
-    await server._permission_request(params)
+    await promptrelay._permission_request(params)
     path = permission.log_path()
     assert path is not None
     written = path.read_text() + caplog.text + "".join(str(r.__dict__) for r in caplog.records)
@@ -493,9 +492,9 @@ async def test_a_spoiled_chain_ends_at_the_wired_host(host: Host, case: Obj) -> 
 async def test_many_signed_answers_at_once_are_bounded_and_a_no_still_counts(host: Host) -> None:
     asked, release = await host.asks(), threading.Event()
     host.patch.setattr(approvals, "verify_verdict", lambda *a, **k: release.wait(10))
-    for _ in range(server.VERDICTS_MAX + 5):
+    for _ in range(promptrelay.VERDICTS_MAX + 5):
         await host.hears(signed(asked))
-    assert len(server._verdict_tasks["allow"]) == server.VERDICTS_MAX
+    assert len(promptrelay._verdict_tasks["allow"]) == promptrelay.VERDICTS_MAX
     await host.hears(deny())
     for _ in range(20):
         await asyncio.sleep(0)
@@ -509,12 +508,12 @@ async def test_nobody_else_takes_a_place_of_the_persons_own_answer(host: Host) -
     """Another person's answers, answers to no open prompt and refusals make no task, or take no place."""
     asked = await host.asks()
     other = signed(asked | {"id": "zzzzz"})
-    for _ in range(server.VERDICTS_MAX + 5):
+    for _ in range(promptrelay.VERDICTS_MAX + 5):
         await host.hears(signed(asked), sender="bob")
         await host.hears(deny(), sender="bob")
         await host.hears(other)
-    assert server._verdict_tasks == {"allow": set(), "deny": set()}
-    for _ in range(server.VERDICTS_MAX + 5):
+    assert promptrelay._verdict_tasks == {"allow": set(), "deny": set()}
+    for _ in range(promptrelay.VERDICTS_MAX + 5):
         await host.hears(deny("0" * 64))  # the owner's own, to an older prompt
     await host.answered(signed(asked))
     assert host.claude == ["allow"]

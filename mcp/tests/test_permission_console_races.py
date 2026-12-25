@@ -41,7 +41,7 @@ from choirbus import (
     ownerkeys,
     permission,
     requests,
-    server,
+    promptrelay, server,
     trust,
 )
 from choirbus.nats_port import NatsPort, NatsPortError
@@ -133,7 +133,7 @@ async def test_a_new_prompt_ends_the_old_one_of_its_id_before_it_is_relayed(host
     """While the new one is still looked at, or never goes out, a yes to the old one would reach it."""
     asked = await host.asks()
     host.fake.pieces = frozenset({7})
-    await server._permission_request(dict(BASH))
+    await promptrelay._permission_request(dict(BASH))
     host.fake.pieces = frozenset({10, 14})
     await host.answered(signed(asked))
     assert host.claude == [] and host.spent() == 0
@@ -153,7 +153,7 @@ async def test_a_refusal_after_the_prompt_closed_is_not_told(host: Host) -> None
     asked = await host.asks()
 
     def verify(*_a: Any, **_k: Any) -> None:
-        server._relay.pending.clear()
+        promptrelay._relay.pending.clear()
         raise approvals.SignedObjectError("signature", "x")
 
     host.patch.setattr(approvals, "verify_verdict", verify)
@@ -441,7 +441,7 @@ async def _after_the_turn(host: Host) -> None:
 
 async def _after_a_restart(host: Host) -> None:
     asked = await host.asks()
-    host.patch.setattr(server, "_relay", permission.Relay())
+    host.patch.setattr(promptrelay, "_relay", permission.Relay())
     await host.answered(signed(asked))
 
 
@@ -538,7 +538,7 @@ async def _yes_without_pins(host: Host) -> None:
 
 async def _unknown_in_the_dm(host: Host) -> None:
     await host.asks()
-    server._relay.pending.clear()
+    promptrelay._relay.pending.clear()
     await host.dm(f"no {ID}")
 
 
@@ -632,8 +632,8 @@ async def test_against_a_real_server_a_signed_yes_from_the_console_releases_the_
     pusher.connection = Conn()  # type: ignore[assignment]
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.setattr(server, "_get_client", lambda: port)
-    monkeypatch.setattr(server, "_relay", permission.Relay())
-    monkeypatch.setattr(server, "_pusher", pusher)
+    monkeypatch.setattr(promptrelay, "_relay", permission.Relay())
+    monkeypatch.setattr(promptrelay, "_pusher", pusher)
     monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: pinned_state(anchor="alice"))
     server.wire_nats(port)
     asked: list[Obj] = []
@@ -657,7 +657,7 @@ async def test_against_a_real_server_a_signed_yes_from_the_console_releases_the_
             {"v": 1, "home": "home", "people": True, "iat": now, "exp": now + 180, "pieces": [10, 14]}).encode())
         await rig.admin.flush()
         await until(lambda: 14 in bus.bridge_pieces("home"), what="the bridge's signal naming piece 14")
-        await server._permission_request(dict(BASH))
+        await promptrelay._permission_request(dict(BASH))
         assert asked[0]["allow"] == "signed"
         good = signed(asked[0], KEY, signer="alice", agent=name) | {"agent": name}
         for body in ({k: v for k, v in good.items() if k != "proof"}, good):
