@@ -66,7 +66,8 @@ function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>
     t.took.add(home)
     delete t.old[home]
   }
-  if (no === null || (no.state === "refused" && !required.includes(home))) { t.failed.delete(home); return false }
+  const passedOver = no?.state === "refused" && !required.includes(home)
+  if (no === null || passedOver) { t.failed.delete(home); return false }
   t.failed.add(home)
   t.why = no.why
   if (no.state === "login_stale") t.login = no.login
