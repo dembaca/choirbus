@@ -217,7 +217,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     // one new, one lost, one unchanged; a home whose level turns Nobody loses its persons
     const before = { def: "nobody" as const, own: { shop: "approved" as const, acme: "approved" as const }, people: { shop: ["erin", "carl"], acme: ["bob"] } }
     const after = { def: "nobody" as const, own: { shop: "approved" as const, acme: "nobody" as const }, people: { shop: ["erin", "zoe"], acme: ["bob"] } }
-    expect(approvalLines(before, after, ["shop", "acme", "open"], () => false)).toEqual([
+    expect(approvalLines({ before, after }, { homes: ["shop", "acme", "open"], open: () => false })).toEqual([
       { home: "shop", members: null, people: [{ who: "erin", mark: "" }, { who: "zoe", mark: "+" }, { who: "carl", mark: "−" }] },
       { home: "acme", members: null, people: [{ who: "bob", mark: "−" }] },
     ])
@@ -226,7 +226,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
   it("shows Home members, chosen, kept or dropped, and the default's as one line (ADR-045 point 2, #1594)", () => {
     const set = (def: "nobody" | "approved" | "members", own: Record<string, "nobody" | "approved" | "members">, people: Record<string, string[]> = {}) =>
       ({ def, own, people })
-    const at = (b: ReturnType<typeof set>, a: ReturnType<typeof set>) => approvalLines(b, a, ["shop", "acme"], () => false)
+    const at = (b: ReturnType<typeof set>, a: ReturnType<typeof set>) => approvalLines({ before: b, after: a }, { homes: ["shop", "acme"], open: () => false })
     expect(at(set("approved", {}), set("approved", { shop: "members" }))).toEqual([{ home: "shop", members: "+", people: [] }])
     expect(at(set("approved", { shop: "members" }, { shop: ["erin"] }), set("approved", { shop: "members" }, { shop: ["erin"] })))
       .toEqual([{ home: "shop", members: "", people: [{ who: "erin", mark: "" }] }])

@@ -21,6 +21,10 @@ export function pairOf(a: Approvals, f: Foreign, open: readonly (string | null)[
   return open.find((h): h is string => h !== null && (a.pairAt(h) === h || foreign.includes(h))) ?? null
 }
 
+/** The foreign record alone, with nobody to show and nothing to lose: no question before its gesture. */
+const signsAtClick = (steps: Step[], wanted: Flow["wanted"], quiet?: (wanted: Flow["wanted"]) => boolean): boolean =>
+  steps.length === 1 && steps[0] === "foreign" && quiet?.(wanted) === true
+
 /** What the approvals' own gesture signs: a pick that turns signing off was asked about already. */
 const approvalsWanted = (a: Approvals, wanted: Flow["wanted"]): "renew" | "off" | "picked" =>
   wanted === "picked" && a.asks ? "off" : wanted
@@ -33,7 +37,7 @@ export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Fl
   const [asksOff, setAsksOff] = useState(false)
   const open = (wanted: Flow["wanted"], steps: Step[]): void => {
     // the foreign record alone, with nobody to show and nothing to lose: the click is the gesture (#1594)
-    if (steps.length === 1 && steps[0] === "foreign" && quiet?.(wanted) === true) { void f.sign(wanted); return }
+    if (signsAtClick(steps, wanted, quiet)) { void f.sign(wanted); return }
     f.reload()
     setFlow({ steps, at: 0, wanted, seen: loadForeign(f.anchor)?.iat ?? 0 })
   }

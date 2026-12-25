@@ -167,7 +167,7 @@ const publicIn = (data: HomesAnswer) => (home: string): boolean => data.owned.so
 /** What the record signed now holds: the draft, or for "Renew" what was signed. */
 const signedNow = (f: Foreign, wanted: Flow["wanted"]): ForeignSetting => (wanted === "renew" ? f.base : f.draft)
 const linesOf = (f: Foreign, wanted: Flow["wanted"], data: HomesAnswer) =>
-  approvalLines(f.base, signedNow(f, wanted), approvalHomes(data), publicIn(data))
+  approvalLines({ before: f.base, after: signedNow(f, wanted) }, { homes: approvalHomes(data), open: publicIn(data) })
 
 /** Whether the question before a gesture would show nobody and lose nothing (ADR-045 point 2): then it is left
  * out. A record signed elsewhere that the next one drops, or none known here, is something to lose. */

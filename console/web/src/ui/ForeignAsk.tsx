@@ -78,10 +78,11 @@ const cardOrder = (here: string) => (a: ApprovalLine, b: ApprovalLine): number =
 /** Who is approved once the record is signed, as the Manage page's question shows it (`approvalLines`, #1594): every
  * home where someone is approved after it or lost, the asked home first; a home with nobody is left out. A person
  * without a name here stands with their anchor. */
-export function preview(old: Entries, next: Entries, here: string, who: Requester, data: HomesAnswer): PreviewLine[] {
+export function preview({ old, next }: { old: Entries; next: Entries },
+                        { here, who, data }: { here: string; who: Requester; data: HomesAnswer }): PreviewLine[] {
   const names = namesByAnchor(data).set(who.anchor, who.name)
   const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
-  return approvalLines(settingOf(old), settingOf(next), approvalHomes(data), open, normalAnchor)
+  return approvalLines({ before: settingOf(old), after: settingOf(next) }, { homes: approvalHomes(data), open, same: normalAnchor })
     .sort(cardOrder(here))
     .map((l) => ({ home: homeOf(l, "~"), members: l.members, people: l.people.map((p) => ({ ...p, who: names.get(normalAnchor(p.who)) ?? p.who })) }))
 }
@@ -115,7 +116,7 @@ export async function prepare(f: ForeignInfo, me: Operator, data: ForeignData, n
   if (next === null) return WHY.full
   return {
     old, home: f.home, person: who.anchor, signerKey: signer.key, rp: signer.rp,
-    lines: preview(old, next, f.home, who, data.homes),
+    lines: preview({ old, next }, { here: f.home, who, data: data.homes }),
   }
 }
 

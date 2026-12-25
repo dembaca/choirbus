@@ -118,11 +118,16 @@ interface HomeAfter { people: string[]; members: boolean }
 const approvedIn = (s: ForeignSetting, homes: readonly string[], open: (home: string) => boolean): Map<string, HomeAfter> =>
   new Map(approvedAfter(s, homes, open).map((h) => [h.home, { people: h.level === "nobody" ? [] : h.people, members: h.level === "members" }]))
 
+/** The setting before a signature and the one it signs. */
+export interface Change { before: ForeignSetting; after: ForeignSetting }
+/** The homes to list, which are public, and how persons compare (an anchor's spelling on the Asks page). */
+export interface LineHomes { homes: readonly string[]; open: (home: string) => boolean; same?: (p: string) => string }
+
 /** Whether something holds after and before: "" both, "+" only after, "−" only before, null neither. */
 const markOf = (after: boolean, before: boolean): Mark | null => (after ? (before ? "" : "+") : before ? "−" : null)
 
 /** "Home members" in a home's own line: not where the default alone gives it, which the "Other homes" line says. */
-const ownMembers = (home: string, before: ForeignSetting, after: ForeignSetting, now?: HomeAfter, was?: HomeAfter): Mark | null =>
+const ownMembers = (home: string, { before, after }: Change, { now, was }: { now?: HomeAfter; was?: HomeAfter }): Mark | null =>
   after.own[home] === undefined && before.own[home] === undefined ? null : markOf(now?.members === true, was?.members === true)
 
 /** One home's persons: those approved after, marked "+" where new, then those lost, marked "−". */
@@ -136,12 +141,12 @@ function marked(after: string[], before: string[], same: (p: string) => string):
 
 /** The lines before a signature (#1594, ADR-045 point 2: the record replaces the whole list): every home where
  * someone is approved after it or someone is lost, everyone in it, only the changes marked; a home with nobody
- * before or after is left out. `same` compares persons (an anchor's spelling on the Asks page). */
-export function approvalLines(before: ForeignSetting, after: ForeignSetting, homes: readonly string[],
-                              open: (home: string) => boolean, same: (p: string) => string = (p) => p): ApprovalLine[] {
+ * before or after is left out. */
+export function approvalLines(change: Change, { homes, open, same = (p) => p }: LineHomes): ApprovalLine[] {
+  const { before, after } = change
   const was = approvedIn(before, homes, open), now = approvedIn(after, homes, open)
   const lines: ApprovalLine[] = [...new Set([...now.keys(), ...was.keys()])].map((home) => ({
-    home, members: ownMembers(home, before, after, now.get(home), was.get(home)),
+    home, members: ownMembers(home, change, { now: now.get(home), was: was.get(home) }),
     people: marked(now.get(home)?.people ?? [], was.get(home)?.people ?? [], same),
   }))
   // "Home members" as the default for all homes: one line, not one per home

@@ -111,7 +111,7 @@ describe("RT-6.63 what Yes, and here would sign", () => {
   it("shows a person without a name here by their anchor", () => {
     const old = { default: "approved", homes: [{ home: "web-shop", level: "approved", people: ["zoe"] }] }
     const next = { default: "approved", homes: [{ home: "web-shop", level: "approved", people: ["zoe", "mira"] }] }
-    expect(preview(old, next, "web-shop", { anchor: "mira", name: "Mira" }, homes)[0].people)
+    expect(preview({ old, next }, { here: "web-shop", who: { anchor: "mira", name: "Mira" }, data: homes })[0].people)
       .toEqual([{ who: "zoe", mark: "" }, { who: "Mira", mark: "+" }])
   })
 
@@ -120,7 +120,7 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     const old = { default: "members", homes: [{ home: "other", level: "members", people: [] }] }
     const next = { default: "members", homes: [
       { home: "other", level: "members", people: [] }, { home: "web-shop", level: "approved", people: ["mira"] }] }
-    expect(preview(old, next, "web-shop", who, homes)).toEqual([
+    expect(preview({ old, next }, { here: "web-shop", who, data: homes })).toEqual([
       { home: "~web-shop", members: "−", people: [{ who: "Mira", mark: "+" }] },
       { home: "~other", members: "", people: [] },
       { home: "Other homes", members: "", people: [] },
@@ -133,12 +133,12 @@ describe("RT-6.63 what Yes, and here would sign", () => {
       { home: "web-shop", level: "approved", people: ["zoe", "carl"] }, { home: "other", level: "approved", people: ["erin"] }] }
     const next = { default: "approved", homes: [
       { home: "web-shop", level: "approved", people: ["zoe", "mira"] }, { home: "other", level: "nobody", people: ["erin"] }] }
-    expect(preview(old, next, "web-shop", who, homes)).toEqual([
+    expect(preview({ old, next }, { here: "web-shop", who, data: homes })).toEqual([
       { home: "~web-shop", members: null, people: [{ who: "zoe", mark: "" }, { who: "Mira", mark: "+" }, { who: "carl", mark: "−" }] },
       { home: "~other", members: null, people: [{ who: "erin", mark: "−" }] },
     ])
     // nobody before or after: no line at all
-    expect(preview({ default: "approved", homes: [] }, { default: "nobody", homes: [] }, "web-shop", who, homes)).toEqual([])
+    expect(preview({ old: { default: "approved", homes: [] }, next: { default: "nobody", homes: [] } }, { here: "web-shop", who, data: homes })).toEqual([])
     const html = renderToStaticMarkup(<MarkedPeople line={{ members: null, people: [{ who: "zoe", mark: "" }, { who: "Mira", mark: "+" }, { who: "carl", mark: "−" }] }} name={(n) => n} />)
     expect(html).toBe("<span>zoe</span><span>, <strong>+Mira</strong></span><span>, <strong>−carl</strong></span>")
   })
