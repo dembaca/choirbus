@@ -10,6 +10,8 @@ import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome
 import { boxState, holding, levelShown, newerElsewhere, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
 import { OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
 import { settlesPick, useApprovals, type Approvals } from "./useApprovals"
+import { useForeign } from "./useForeign"
+import { useSettingsSigning } from "./useSettingsSigning"
 
 vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
@@ -19,7 +21,7 @@ import { sign } from "../trust/passkey"
 
 const NOW = 1_800_000_000
 const Member = ({ a }: { a: Approvals }) => {
-  const parts = memberApprovals(a, "acme", false)
+  const parts = memberApprovals(a, "acme")
   return <>{parts.cell}{parts.select}</>
 }
 const me = { username: "ann", anchor: "ann", displayName: "Ann", groups: [] } as unknown as Operator
@@ -41,7 +43,9 @@ function Page({ now, mine, who = me, show }: {
   now: number; mine: readonly MyAgent[] | null | undefined; who?: Operator; show?: (a: Approvals) => ReactNode
 }) {
   const a = useApprovals({ api: mockApi(), me: who, data, mine, now: now * 1000 })
-  return <>{show ? show(a) : <SignedApprovals a={a} api={mockApi()} me={who} data={data} />}</>
+  const f = useForeign({ api: mockApi(), me: who, data, mine, view: a.view, now: now * 1000 })
+  const s = useSettingsSigning(a, f)
+  return <>{show ? show(a) : <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={who} data={data} />}</>
 }
 const box = (now = NOW, mine: readonly MyAgent[] | null = null): string =>
   renderToStaticMarkup(<Page now={now} mine={mine} />)
@@ -132,7 +136,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
   it("offers no level per home where the box offers none, without the person's anchor", () => {
     storage()
     const show = (who: Operator) => renderToStaticMarkup(<Page now={NOW} mine={[]} who={who}
-      show={(a) => <><ApprovalsSelect a={a} home="shop" pair={false} /><Member a={a} /></>} />)
+      show={(a) => <><ApprovalsSelect a={a} home="shop" /><Member a={a} /></>} />)
     const without = show({ ...me, anchor: undefined })
     expect(without).not.toContain("<select")
     expect(without).not.toContain("Edit")
@@ -171,7 +175,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     storage()
     saveApprovals("ann", saved({ homes: [{ home: "shop", level: "host" }] }))
     const html = renderToStaticMarkup(<Page now={NOW} mine={[agent("shop", { level: "host", until: NOW + 100 })]}
-      show={(a) => <><ApprovalsCell a={a} home="shop" /><ApprovalsSelect a={a} home="shop" pair={false} /><Member a={a} /></>} />)
+      show={(a) => <><ApprovalsCell a={a} home="shop" /><ApprovalsSelect a={a} home="shop" /><Member a={a} /></>} />)
     expect(html).toContain("Signed approvals")
     expect(html).toContain(">Host only</span>")
     expect(html).toMatch(/<option value="host" selected="">Host only</)

@@ -450,6 +450,15 @@ class HostFile:
             return
         self._fsync_dir()
 
+    def set_aside(self, name: str, to: str) -> None:
+        """Move the entry `name` to `to` (an earlier `to` replaced), for one that cannot be read; none: nothing."""
+        target = self._path(to)
+        try:
+            os.replace(self._path(name), target)
+        except FileNotFoundError:
+            return
+        self._fsync_dir()
+
     def try_lock(self, name: str) -> object | None:
         """flock on a lock file of its own per entry, so that processes of one
         OS user take turns at load, refresh and store. Never blocks."""
