@@ -295,6 +295,33 @@ async def test_the_redirect_and_the_device_approval_at_once_make_one_login(runni
     assert lg.state().state == "token" and script.revoked == [] and len(script.exchanges) <= 1
 
 
+async def test_a_refused_refresh_that_waits_for_an_approval_is_not_signed_in(running):
+    """Review of #1630: the session had a token, Keycloak refused its refresh (invalid_grant) and
+    the login waits for a new approval without an error in between: the dialog keeps waiting
+    for its redirect, and its sign-in still works."""
+    lg, script = running
+    script.errors = []
+    await lg.access_token()
+    script.invalid_grant = True
+    script.errors = ["authorization_pending"] * 10_000
+    lg._tokens = login._Tokens()  # the old token has run out
+    renewal = asyncio.create_task(lg.access_token())
+    for _ in range(200):
+        if lg.state().state == "waiting":
+            break
+        await asyncio.sleep(0.01)
+    assert lg.state().state == "waiting"
+    first = await _run()
+    assert isinstance(first, jointool.InputRequiredResult)  # a dialog, not "already signed in"
+    _, task = jointool._flows[first.request_state]
+    await asyncio.sleep(0.1)
+    assert not task.done()  # still waiting for its redirect, the listener open
+    await _browse(first.input_requests[jointool.KEY].params.url)
+    done = await asyncio.wait_for(_run(answer="accept", state=first.request_state), 2)
+    assert done == jointool.JOINED.format(user="alice") and script.exchanges
+    await asyncio.wait_for(renewal, 2)
+
+
 async def test_at_the_limit_a_token_held_by_then_is_signed_in(running, monkeypatch):
     """#1617: at codeflow.WAIT_SEC the tool looks at the login before it says "not signed in"."""
     lg, _ = running

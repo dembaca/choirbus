@@ -693,7 +693,9 @@ class Login:
     async def signed_in(self) -> str:
         """Wait until a token request of this login gives a token, whichever way brought it (the
         device approval's poll, a login another session stored, the dialog's code), and return the
-        token's person (#1617). Returns at once while a token is held."""
+        token's person (#1617). Returns at once while the last request's token is held and no new
+        one is sought; a request that drops the old token (a refresh, also one refused that goes on
+        to an approval) waits for the new one."""
         await self._signed.wait()
         return self._user
 
@@ -702,6 +704,10 @@ class Login:
             if self._fresh():
                 return self._tokens.access
             self._tokens = _Tokens()
+            # the old token is gone: a dialog that waits now waits for the new one, even where no
+            # error ends this request (a refresh refused with invalid_grant goes on to an approval);
+            # `_ok` stays for its other readers until the request ends (#1617, review of #1630)
+            self._signed.clear()
             human = self._human().strip()
             if self._migrate:  # first, so a stored seed moves rather than being replaced
                 self._migrate = False
@@ -932,6 +938,7 @@ class Login:
     async def forget(self) -> None:
         """Drop every token, in memory and in the store (off the event loop)."""
         self._tokens = _Tokens()
+        self._signed.clear()
         if self._kept is not None:
             self._kept = ""
         await self._io(self._drop_refresh, self._human().strip())
