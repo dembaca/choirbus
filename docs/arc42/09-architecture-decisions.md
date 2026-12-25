@@ -5387,8 +5387,8 @@ the host tells them apart.
 - **The open asks in the presence** (point 11) are at most 16, the newest, by the same judgement as the level beside them; when the
   presence gets too long they go first. A malformed list costs only itself on the way to the page, never the level or the number.
 
-**Amendment 2026-12-24 (accepted for 0.133.0, the login service's part built; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
-Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; built so far: `owner_key_list` in the attestation (point 2). Decided by the owner on the way: "without a passkey"
+**Amendment 2026-12-24 (accepted for 0.133.0, the login service's part and the host's decision built; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
+Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; built so far: `owner_key_list` in the attestation and the host's decision (point 2), which lets nothing count yet. Decided by the owner on the way: "without a passkey"
 means that no key of the person was ever pinned at their hosts, so removing a passkey switches no signature off (2026-12-23);
 unsigned, only a person's settings for their own agents count, "Accept foreign requests from" (ADR-045) among them, each person
 deciding for themselves (2026-12-24). Decided with the acceptance: following ("Accept tasks from") counts unsigned
@@ -5427,6 +5427,10 @@ chat account already has on that host.
    memory always wins over a `"never"`, which outlives a first key by at most 15 minutes, the attestation's life. Only a login
    service that hides the record and says `"never"` makes a host think "never pinned", and that host is on names then in any
    case. In doubt (no fresh attestation, a carrier not read, a lock, an unreadable store) no unsigned record counts.
+   One place decides it, `ownerkeys.standing`: `never`, `unsure` or `once`
+   ([RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record) step 7b). An empty record leaves no memory,
+   and a fixed pin or an old `trust.json` may be gone later, so the host keeps a note of its own that it saw one of them for its own login:
+   a restart does not forget it, and the login service's word alone never opens such a host.
 3. **The path.** The same kinds on the same subject, `<trust>.<home>.<anchor>`, in an envelope with empty `proofs`; the Manage
    page sends it without the passkey gesture. Who can write it: the person's own console login within 10 minutes of a Keycloak
    sign-in (the send-only credential, [the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)), and so

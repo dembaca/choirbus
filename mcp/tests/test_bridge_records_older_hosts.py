@@ -202,6 +202,9 @@ PROVEN = {
         # #1573 (0.133.0): natsbus reads a crown claim's withdrawal (`_on_withdrawal`), no reader of a bridge record changed: the tags pass again
         # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
         # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # #1494 (0.133.0): decode_attestation reads the optional `owner_key_list` (absent or unknown: says nothing)
+        # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again
         "0d5b03bdcc8dc24d4acf5d6af31fc41654bb4082fdb4c90de380cf9c50d9acdc",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

@@ -48,10 +48,13 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from . import keystore, ownerpin, ownertakeover, pinning, signedobj, trust
 from .signedobj import SignedObjectError
+
+if TYPE_CHECKING:
+    from .everpinned import Standing
 
 # The one memory every installation on a store shared before 0.131.0 (#1330). From 0.131.0 a host
 # never writes it: each installation keeps its own (`keystore.owner_keys_entry`), and this one is
@@ -234,6 +237,18 @@ def reset() -> None:
         _mem_only.clear()
         _shown.clear()
         _resolved = None
+    from . import everpinned  # it imports this module
+
+    everpinned.reset()
+
+
+def standing(now: float | None = None) -> Standing:
+    """Whether a key of the owner was ever pinned at this host: `never`, `unsure` or `once` (everpinned.py,
+    #1494). Ask it at every use; in doubt it is not `never`. Never raises. It reads files and waits up to
+    0.25 s while a memory's lock is held: a caller on the event loop uses a thread (`asyncio.to_thread`)."""
+    from . import everpinned  # it imports this module
+
+    return everpinned.standing(now)
 
 
 def offer(raw: bytes, anchor: str, seq: int = 0, now: float | None = None) -> Record:
@@ -613,13 +628,18 @@ def _start(name: str, owners: dict[str, dict[str, Any]], owner: str, rec: Record
     return entry, False, None
 
 
+def is_memory(name: str) -> bool:
+    """Whether a file of the login store is a memory by its name: the shared one or an installation's."""
+    return name == ENTRY or (name.startswith(OWN_PREFIX) and not name.endswith(".lock"))
+
+
 def memory_files() -> list[str]:
     """The names of the memories in the login store: the shared one and each installation's."""
     try:
         names = os.listdir(keystore.store_directory())
     except OSError:
         return []
-    return sorted(n for n in names if n == ENTRY or (n.startswith(OWN_PREFIX) and not n.endswith(".lock")))
+    return sorted(filter(is_memory, names))
 
 
 def _persist(name: str, owners: dict[str, dict[str, Any]], owner: str) -> None:
