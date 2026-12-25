@@ -1811,7 +1811,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
     held = False
     if name:
         try:
-            held = await lease.crown_here(client, name)
+            held = await lease.crown_here(client, name, wait=False)  # a diagnosis, at once (#1577)
         except Exception as exc:  # noqa: BLE001 — a diagnostic, never a failure
             log.info("bus_info: the crown was not read (%s)", exc)
     out |= {"crown": f"~{client.work_channel_name}" if held else False}
