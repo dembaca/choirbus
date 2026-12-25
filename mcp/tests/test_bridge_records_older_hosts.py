@@ -198,8 +198,8 @@ PROVEN = {
         # #1494 part 2 (0.133.0): the trust handler hands an unsigned setting to unsigned.py, and follow.py and
         # foreignrecord.py ask what it stands on, which this walk reaches; no reader of a bridge record changed: again
         # the merge of #1494 part 2 with dev's step 4 of RT-6.63 (`unread`, foreignterm): the walk reaches both, no
-        # reader changed: again
-        "757393db4106a16f6c82a120a1c0cf752020d6dfdaa6a8029252f31a0f1ffa92",
+        # reader changed: again; the unsigned setting's doubt goes by foreignterm's clock too, the same: again
+        "b5eb72b4b9c136e7b288962e177a7bb444f48208dce73dd3524582a64a187e72",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

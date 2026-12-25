@@ -16,7 +16,7 @@ from test_pinning import OWN_PHONE
 from unsigned_world import ALICE, AT, BOB, DAY, ENTRY, FRIEND, HOME, NOW, OWN, SIGNED_ENTRY
 
 from choirbus import (approvallevel, follow, foreignask, foreignmark, foreignrecord as rec, foreignrequests as fr,
-                      foreignunsigned, keystore, natsbus, ownerkeys, signedobj, unsigned)
+                      foreignterm, foreignunsigned, keystore, natsbus, ownerkeys, signedobj, unsigned)
 
 TODAY = fr.AS_TODAY
 
@@ -124,6 +124,7 @@ def _write(host: Path, name: str, text: str) -> None:
     (host / name).chmod(0o600)
 
 
+LOOK_SEC = 60  # a held post is judged more often still, so the doubt is one (foreignterm.GAP_SEC)
 LOCKS: list[Any] = []  # held until the test ends
 
 
@@ -168,14 +169,28 @@ def test_in_doubt_it_does_not_count_and_posts_are_held_for_a_bounded_time(what: 
         assert w.setting().level == "approved"
         w.send(MEMBERS)
     DOUBTS[what](host, monkeypatch)
-    clock = [1000.0]
-    monkeypatch.setattr(foreignunsigned.time, "monotonic", lambda: clock[0])
+    clock = _clock(monkeypatch)
     got = w.setting()
     assert _held(got) and got.unsigned and got.why and w.told()["wait"] is True
-    clock[0] += rec.WAIT_SEC - 1
-    assert _held(w.setting())
+    assert _held(_lasts(clock, rec.WAIT_SEC - 1))
     clock[0] += 1
     _today_for_good(w.setting())
+
+
+def _clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The monotonic clock the doubts' terms go by; the wall clock stands still at AT."""
+    clock = [1000.0]
+    monkeypatch.setattr(foreignterm.time, "monotonic", lambda: clock[0])
+    return clock
+
+
+def _lasts(clock: list[float], sec: float, now: int = AT) -> rec.Setting:
+    """The setting after the doubt lasted `sec` more, looked at all the while, as a held post's timer does."""
+    end = clock[0] + sec
+    while clock[0] < end:
+        clock[0] = min(clock[0] + LOOK_SEC, end)
+        got = w.setting(now)
+    return got
 
 
 def _today_for_good(got: rec.Setting) -> None:
@@ -183,31 +198,48 @@ def _today_for_good(got: rec.Setting) -> None:
 
 
 def test_a_doubt_that_passes_counts_at_the_next_use_and_the_next_doubt_waits_anew(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = [0.0]
-    monkeypatch.setattr(foreignunsigned.time, "monotonic", lambda: clock[0])
+    clock = _clock(monkeypatch)
     w.send(APPROVED)
     for _ in range(3):
         w.word(None)
-        assert _held(w.setting())
-        clock[0] += rec.WAIT_SEC - 1
-        assert _held(w.setting())
+        assert _held(w.setting()) and _held(_lasts(clock, rec.WAIT_SEC - 1))
         w.word("never")
         assert w.setting().level == "approved"
 
 
+@pytest.mark.parametrize("before", [foreignterm.GAP_SEC, rec.WAIT_SEC + 1], ids=["within the wait", "past it"])
+def test_after_a_quiet_time_the_next_request_waits_the_whole_time_again(before: float,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The doubt lasts, but no request was judged for long: the next one is not cut short by the first one's wait."""
+    clock = _clock(monkeypatch)
+    w.word(None)
+    w.send(APPROVED)
+    assert _held(w.setting()) and _held(_lasts(clock, before)) is (before < rec.WAIT_SEC)
+    clock[0] += 2 * rec.WAIT_SEC
+    assert _held(w.setting()) and _held(_lasts(clock, rec.WAIT_SEC - 1))
+    _today_for_good(_lasts(clock, 1))
+
+
+def test_what_is_only_shown_starts_no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """bus_info and the heartbeat's presence, through a doubt in which no request came."""
+    clock = _clock(monkeypatch)
+    w.word(None)
+    w.send(APPROVED)
+    for _ in range(2 * rec.WAIT_SEC // LOOK_SEC):
+        assert w.told()["wait"] is True and asyncio.run(rec.stated(AT)) is None
+        clock[0] += LOOK_SEC
+    assert _held(w.setting()) and _held(_lasts(clock, rec.WAIT_SEC - 1))
+
+
 NOBODY = w.bare(w.requests_obj("nobody", 10))
-LOOK_SEC = 60  # a held post is judged more often still, so the doubt is one (foreignterm.GAP_SEC)
 
 
 def _a_long_doubt(monkeypatch: pytest.MonkeyPatch, now: int = AT) -> rec.Setting:
     """The setting at the end of a doubt much longer than one is held for."""
-    clock = [1000.0]
     with monkeypatch.context() as m:
-        m.setattr(foreignunsigned.time, "monotonic", lambda: clock[0])
-        for _ in range(2 * rec.WAIT_SEC // LOOK_SEC):
-            w.setting(now)
-            clock[0] += LOOK_SEC
-        return w.setting(now)
+        clock = _clock(m)
+        w.setting(now)
+        return _lasts(clock, 2 * rec.WAIT_SEC, now)
 
 
 @pytest.mark.parametrize("what", sorted(DOUBTS))

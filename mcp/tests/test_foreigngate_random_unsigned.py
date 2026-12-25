@@ -38,7 +38,6 @@ OPS = ("unsigned setting", "unsigned setting", "unsigned follow", "unsigned foll
        "first passkey", "restart", "restart", "note unwritable", "attestation", "carrier", "replay", "crown moves", "later",
        "a quiet time")
 LOOK_SEC = 60  # how often the setting is looked at while time passes
-TERMS = ("signed",)  # the doubts a quiet time ends (foreignterm.Term)
 LATER = 20 * 60  # more than a doubt may hold foreign requests, or leave a TASK pending
 # Who holds the home's crown: (its holder, whose agent that is, what it is to alice's agent); None: not known.
 CROWNS = {"bob's agent": (HOLDER, w.BOB, lease.HOLDER_FOREIGN), "a stranger's": ("c" * 25, w.STRANGER, lease.HOLDER_FOREIGN),
@@ -110,7 +109,7 @@ class Rules:
     def _hold(self, clock: str) -> tuple[Rec | None, bool]:
         """Held in doubt, then as today; after a time with no look held anew."""
         since, seen = self.held.get(clock, (self.now, self.now))
-        if clock in TERMS and self.now - seen > foreignterm.GAP_SEC:
+        if self.now - seen > foreignterm.GAP_SEC:
             since = self.now
         self.held[clock] = since, self.now
         return None, self.now - since < w.foreignrecord.WAIT_SEC
@@ -229,8 +228,8 @@ class Walk:
         self.ops: list[str] = []
         self.tasks, self.n_post = Tasks(self.rules), 0
         self.old_tasks: list[int] = []
-        real = foreignunsigned.time.monotonic
-        monkeypatch.setattr(foreignunsigned.time, "monotonic", lambda: real() + self.rules.now)
+        real = foreignterm.time.monotonic
+        monkeypatch.setattr(foreignterm.time, "monotonic", lambda: real() + self.rules.now)
         monkeypatch.setattr(lease, "nats_state", self._crown)
         monkeypatch.setattr(everpinned.os, "access", lambda *a, **k: not self.readonly and REAL_ACCESS(*a, **k))
 
