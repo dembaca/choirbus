@@ -246,6 +246,9 @@ class WebSocketInbox:
     # Called whenever an event is queued, gated or not: the hook API's long
     # poll checks again at once (hookapi.ring, ADR-009 phase 1); None: nothing.
     on_queue: Callable[[], None] | None = None
+    # Awaited by wait_for_events between taking the events and handing them over: the server's
+    # wait for the crown view (#1577). None: nothing.
+    before_deliver: Callable[[list[ClassifiedEvent]], Awaitable[None]] | None = None
     _gate_tasks: set[asyncio.Task[None]] = field(default_factory=set, repr=False, init=False)
     # RT-6.63: the person's setting for foreign requests, judged before the wake gate (foreigngate.Gate).
     _foreign: foreigngate.Gate = field(init=False, repr=False)
@@ -1129,8 +1132,24 @@ class WebSocketInbox:
         itself uses `take`, `ack` and `nack`.
         """
         events = await self._take(timeout_sec, max_events, agent)
+        if self.before_deliver is not None:
+            await self._held_while(self.before_deliver(events), events)
         await self.deliver(events)
         return events
+
+    async def _held_while(self, wait: Awaitable[None], events: list[ClassifiedEvent]) -> None:
+        """`wait` with the taken events not yet handed over: a call cancelled meanwhile puts them
+        back, unhandled, and the next one gets them. A wait that fails is logged and the events go
+        on without it: put back, the same one would fail every later call."""
+        self._out.extend(events)
+        try:
+            await wait
+        except asyncio.CancelledError:
+            self.nack(events)
+            raise
+        except Exception as exc:  # noqa: BLE001 — the events are handed over all the same
+            log.warning("the wait before the hand-over failed: %s", exc)
+        self._release(events)
 
     async def take(self, *, timeout_sec: float = 60.0, max_events: int = 10) -> list[ClassifiedEvent]:
         """The channel pusher's read (RT-6.12 step 3): the events wait_for_events
