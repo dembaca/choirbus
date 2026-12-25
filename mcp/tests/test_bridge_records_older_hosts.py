@@ -200,6 +200,8 @@ PROVEN = {
         # #1420 (0.133.0): NatsBus notes when `synced` turned True (`synced_for`), which this walk reaches;
         # no reader of a bridge record changed: the tags pass again
         # #1573 (0.133.0): natsbus reads a crown claim's withdrawal (`_on_withdrawal`), no reader of a bridge record changed: the tags pass again
+        # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
+        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
         "0d5b03bdcc8dc24d4acf5d6af31fc41654bb4082fdb4c90de380cf9c50d9acdc",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

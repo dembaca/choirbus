@@ -23,6 +23,9 @@ stream's sequence) and judges **what counts** from it:
 - **No record read yet, or one past its `exp`**: nothing counts. A record with an `iat` more than
   five minutes ahead of the host's clock, or an `exp` more than seven days after its `iat`, is
   refused. A key list that is empty is a record, not a missing one.
+- **More people than a host holds** (#1538): the records of all people reach every host, which keeps
+  sixteen. The owner's own is never dropped once the owner or the own login is known; dropped before,
+  it is not a missing one either: nothing counts until it comes again (`_was_dropped`).
 
 **Whose keys** (#1397): the attestation names the owner, and a captured login service writes it. So the
 anchor it names must be the username of the host's **own** Keycloak login, byte for byte: the agent's
@@ -65,7 +68,8 @@ RETIRED_MAX = 1024     # keys the memory held and lost
 NOTE_KEEP_SEC = 7 * 24 * 3600 + 300  # a key-added lives seven days; a note this young is never pushed out
 LOCK_SEC = 2.0
 MAX_ANCHORS = 8        # the memory's entries
-HELD_ANCHORS = 16      # the records a host keeps before it knows its owner
+HELD_ANCHORS = 16      # the records a host keeps, its owner's always among them once known (`_make_room`)
+DROPPED_MAX = 4096     # the anchors it remembers of the records it dropped
 FUTURE_SEC = 300       # a record's `iat` ahead of the host's clock
 EXP_MAX = 7 * 24 * 3600
 STALE_SEC = 2 * 24 * 3600  # `bus_info` warns when the newest record is older
@@ -160,6 +164,10 @@ def parse_record(raw: bytes, now: float | None = None, seq: int = 0) -> Record:
 
 _lock = threading.RLock()
 _records: dict[str, Record] = {}          # anchor -> the newest record
+_dropped: set[str] = set()                # the anchors whose record was dropped for others (#1538)
+# None while `_dropped` had room for all; then the anchors that were safe at every drop beyond it, so
+# that any other's record may have been dropped
+_spared: frozenset[str] | None = None
 
 
 def _no_owner() -> str:
@@ -217,9 +225,11 @@ def bind(owner: Callable[[], str], login: Callable[[], str]) -> None:
 
 
 def reset() -> None:
-    global _resolved
+    global _resolved, _spared
     with _lock:
         _records.clear()
+        _dropped.clear()
+        _spared = None
         _changes.clear()
         _mem_only.clear()
         _shown.clear()
@@ -233,18 +243,46 @@ def offer(raw: bytes, anchor: str, seq: int = 0, now: float | None = None) -> Re
     rec = parse_record(raw, now, seq)
     if rec.anchor != anchor:
         raise _bad("the body names another anchor than the subject")
+    mine = frozenset((_owner(), _login()))
     with _lock:
         held = _records.get(anchor)
         if held is None or (rec.iat, rec.seq) > (held.iat, held.seq):
             if held is None and len(_records) >= HELD_ANCHORS:
-                _records.pop(next(iter(_records)))
+                _make_room(mine)
             _records[anchor] = rec
+            _dropped.discard(anchor)
     return rec
+
+
+def _make_room(mine: frozenset[str]) -> None:
+    """Drops the oldest record that is not of `mine` (the attested owner and the own login, which must
+    be the same person, #1397) and remembers whose it was (RT-6.55 step 5a, #1538). Under `_lock`."""
+    global _spared
+    oldest = next(a for a in _records if a not in mine)
+    del _records[oldest]
+    if len(_dropped) < DROPPED_MAX:
+        _dropped.add(oldest)
+    else:
+        _spared = mine if _spared is None else _spared & mine
+
+
+def _was_dropped(anchor: str) -> bool:
+    """Whether the record of `anchor` was dropped, or may have been: more were than are remembered."""
+    return anchor in _dropped or (_spared is not None and anchor not in _spared)
 
 
 def record_of(anchor: str) -> Record | None:
     with _lock:
         return _records.get(anchor)
+
+
+def _held(owner: str) -> tuple[Record | None, bool]:
+    """The owner's record, and whether it is missing only because this host dropped it; read as one."""
+    if not owner:
+        return None, False
+    with _lock:
+        rec = _records.get(owner)
+        return rec, rec is None and _was_dropped(owner)
 
 
 def _note(text: str) -> None:
@@ -654,6 +692,11 @@ def _intersect(pin: ownerpin.OwnerPin, rec: Record, info: dict[str, Any]) -> tup
 
 # --- the one question trust.load asks ---------------------------------------------------------
 
+DROPPED = (f"the owner's key list may have been dropped: this host holds the lists of {HELD_ANCHORS} people and more "
+           "came before it knew its owner, so nothing counts until the owner's comes again; the login service "
+           "writes it at this session's next credential, within 15 minutes; if this stays, restart the session")
+
+
 def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
     """The host's pin state: the environment's fixed pin first, then the memory; `file_state`
     (`trust.UNPINNED`) otherwise. From 0.130.0 no `trust.json` is read (ADR-038 point 4).
@@ -662,13 +705,15 @@ def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
     at = int(time.time() if now is None else now)
     owner, login = _owner(), _login()
     got = ownerpin.given()
-    rec = record_of(owner) if owner else None
-    key = (id(file_state), owner, login, rec.digest if rec else "", got.source, got.problem,
+    rec, dropped = _held(owner)
+    key = (id(file_state), owner, login, rec.digest if rec else "", dropped, got.source, got.problem,
            got.pin, memory_name(), _memory_sig(), at // 60 if rec is None else 0)
     with _lock:
         if _resolved is not None and _resolved[0] == key:
             return _resolved[1]
         state, info = _resolve(file_state, (owner, login), rec, got, at)
+        if dropped and not state.pinned:  # not "no key list": it is not known (#1538)
+            state, info = _closed(DROPPED), {**info, "source": "memory", "problem": DROPPED}
         _resolved = None if info.pop("transient", False) else (key, state, info)  # a failed lock is tried again
         _shown.clear()
         _shown.update(info)
