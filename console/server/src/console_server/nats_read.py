@@ -874,10 +874,11 @@ class SendOnly(_Publisher):
                 self._arm()
 
     async def _send_on(self, access: str, subject: str, envelope: bytes) -> str:
-        said = ""
-        if self._nc is not None and not self._nc.is_closed and time.monotonic() < self._until:
-            said = await self._publish(self._nc, subject, lambda: envelope, "trust send", "the object")
-            if said == "sent" or (said == "refused" and self._reopened):
+        said, nc = "", self._usable()
+        if nc is not None:
+            said = await self._publish(nc, subject, lambda: envelope, "trust send", "the object")
+            final = ("sent", "refused") if self._reopened else ("sent",)
+            if said in final:
                 return said
         refused = said == "refused"
         if refused:
@@ -892,6 +893,13 @@ class SendOnly(_Publisher):
         if said == "unavailable":
             self._drop()             # what NATS may still say of it is never read as the next one's
         return said
+
+    def _usable(self) -> Conn | None:
+        """The kept connection, unless it is gone or past its age."""
+        nc = self._nc
+        if nc is None or nc.is_closed:
+            return None
+        return nc if time.monotonic() < self._until else None
 
     async def _open(self, access: str) -> str:
         """A new connection in `_nc`, the one before closed; else why not (`refused`, `unavailable`)."""

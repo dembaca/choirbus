@@ -286,12 +286,11 @@ func TestABrakedMembersRefusedSendsAreNotChargedToTheSource(t *testing.T) {
 	}
 }
 
-// #1603: one signature's homes, more than DefaultSendBurst of them, go over one credential: the
-// console's server keeps the connection, so the person's bucket is taken once.
-func TestOneSendOnlyCredentialPublishesEveryOwnHomeOfASignature(t *testing.T) {
-	c, dir := trustLab(t)
+// ownHomes puts an agent of ann's into n more homes and names them after annhome.
+func ownHomes(t *testing.T, dir *directory.Store, n int) []string {
+	t.Helper()
 	homes := []string{"annhome"}
-	for i := range DefaultSendBurst + 2 {
+	for i := range n {
 		home := fmt.Sprintf("annhome%d", i)
 		homes = append(homes, home)
 		if err := dir.PutAgentTrust(ctx5(t), directory.AgentTrust{Agent: "agent-" + home, Owner: "ann.k",
@@ -299,6 +298,14 @@ func TestOneSendOnlyCredentialPublishesEveryOwnHomeOfASignature(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return homes
+}
+
+// #1603: one signature's homes, more than DefaultSendBurst of them, go over one credential: the
+// console's server keeps the connection, so the person's bucket is taken once.
+func TestOneSendOnlyCredentialPublishesEveryOwnHomeOfASignature(t *testing.T) {
+	c, dir := trustLab(t)
+	homes := ownHomes(t, dir, DefaultSendBurst+2)
 	a, err := c.operator(c.sendTok("ann", nil), newHost())
 	if err != nil {
 		t.Fatal(err)
