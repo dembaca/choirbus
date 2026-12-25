@@ -34,7 +34,7 @@ async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uin
 }
 
 /** What a sent record keeps of its delivery: `chat-approvals` and `foreign-requests` alike. */
-export interface Delivery { envelope: string; until: number; exp: number; took: string[]; failed: string[]; old: Record<string, number> }
+export interface Delivery { envelope: string; iat: number; until: number; exp: number; took: string[]; failed: string[]; old: Record<string, number> }
 
 export interface Sent<R> { saved: R | null; problem: string | null; login: string | null }
 
@@ -74,6 +74,11 @@ function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>
   return no.state === "login_stale" || no.state === "rate"
 }
 
+/** Another signature took this record's place in the browser's storage. None kept is no replacement (a browser
+ * that refuses storage), nor is an older one (a write that failed left it there). */
+const replaces = (kept: Delivery | null, record: Delivery): boolean =>
+  kept !== null && kept.envelope !== record.envelope && kept.iat >= record.iat
+
 /** Sends `record` to `homes` and notes, home by home, who has it and who does not. Where the round ends early, every
  * home not reached yet lacks the record too. null: the round was left, and what it kept before its wait stands. */
 async function deliver<R extends Delivery>(api: ConsoleApi, record: R, to: { homes: string[]; required: string[] },
@@ -86,7 +91,7 @@ async function deliver<R extends Delivery>(api: ConsoleApi, record: R, to: { hom
     const sofar = new Set(t.failed)
     addMissed(sofar, rest, t.took)
     patience?.keep(kept(sofar))
-    return () => patience?.latest()?.envelope !== record.envelope
+    return () => replaces(patience?.latest() ?? null, record)
   }
   for (const [i, home] of to.homes.entries()) {
     const { no, left } = await sendWaiting(
