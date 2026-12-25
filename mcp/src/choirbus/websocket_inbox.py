@@ -802,13 +802,13 @@ class WebSocketInbox:
         word = asks.word_of(reaction.emoji_name, reaction.create_at, signed, bool(via))
         last = _later(self._words.get(who), asks.last_words(self._bot_user_id).get(who))
         if via and word is not None and self._mark_console(key, reaction, via, signed):
-            self._words[who] = _later(word, last) or word  # of one time: the answer's, with its signature
+            self._words[who] = asks.after(last, word)  # of one time: the answer's, with its signature
             return False
         seen = key in self._seen_ids or asks.was_seen(self._bot_user_id, key)
         if not asks.is_news(last, word, seen):
             return False
         if word is not None:
-            self._words[who] = word
+            self._words[who] = asks.after(last, word)
         return True
 
     def _mark_console(self, key: str, reaction: Reaction, via: str, signed: bool) -> bool:

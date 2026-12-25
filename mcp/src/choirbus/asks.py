@@ -13,13 +13,14 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        and a console answer's key ends `@<its seq>`;
                                        it decides for a remark (an emoji that answers
                                        nothing) and where no time orders two reactions
-    LAST=<post_id> <user_id> <ms> <0|1> <0|1> <answer>  that person's last word on the
-                                       open ask that reached the agent: its time, signed
-                                       or not, from the console or not, and yes, no or
-                                       `choice <n>`; what is told after it goes by it
-                                       (is_news); kept while the ask is open; a host
-                                       before 0.133.0 skips the line and drops it when
-                                       it writes the file
+    LAST=<post_id> <user_id> <ms> <0|1> <0|1> <ms> <answer>  that person's last word on
+                                       the open ask that reached the agent: its time,
+                                       signed or not, from the console or not, the time
+                                       of the person's last other answer (0: none), and
+                                       yes, no or `choice <n>`; what is told after it
+                                       goes by it (is_news); kept while the ask is open;
+                                       a host before 0.133.0 skips the line and drops it
+                                       when it writes the file
     ANSWERED=<post_id>                 a trusted human answered it (RT-6.9): the
                                        wait is counted once, whatever comes next
     CHOSEN=<post_id> <answer>          the answer a trusted human's reaction picked,
@@ -69,6 +70,7 @@ import os
 import time
 import uuid
 from collections.abc import Callable, Iterable
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -705,12 +707,14 @@ def mark_seen(uid: str, key: str) -> None:
 class Word:
     """What a person said to an ask with a reaction or a console answer (RT-6.11 step 3):
     yes, no or `choice <n>`, its time in ms, whether it was a signed approval (RT-6.56) and
-    whether it came from the operator console (step 8)."""
+    whether it came from the operator console (step 8). As a person's last word it also keeps
+    `since`, the time of their last other answer before it (0: none), see `after`."""
 
     answer: str
     at: int
     signed: bool = False
     via: bool = False
+    since: int = 0
 
 
 def word_of(emoji: str, at_ms: int, signed: bool = False, via: bool = False) -> Word | None:
@@ -728,7 +732,8 @@ def word_of(emoji: str, at_ms: int, signed: bool = False, via: bool = False) -> 
 
 def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
     """Whether a reaction is told after its person's `last` word on that ask (RT-6.11 step 3).
-    Older than the last word: known, so a replayed reaction never comes after a newer one.
+    Older than the last word: known, so a replayed reaction never comes after a newer one;
+    but for a signed answer behind an unsigned last word of its answer (_signed_behind).
     Newer and another answer: told, whatever its SEEN key says, so the person's last word
     always arrives (#1651). Newer and the same answer: told when it is signed and the last one
     was not (#1168), and when it is a console answer, whose repeats the port drops itself,
@@ -740,7 +745,7 @@ def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
     if word is None or last is None:
         return not key_seen
     if word.at < last.at:
-        return False
+        return _signed_behind(last, word, key_seen)
     same = word.answer == last.answer
     if same and word.signed and not last.signed:
         return True
@@ -751,13 +756,37 @@ def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
     return not last.via and not key_seen
 
 
+def _signed_behind(last: Word, word: Word, key_seen: bool) -> bool:
+    """Whether the older `word` is the signed answer behind the person's unsigned `last` word
+    (RT-6.11 step 3, RT-6.56): a go signed in the console and a 👍 in the chat after it, which
+    was read first and approves nothing where keys are pinned. The same answer, signed where
+    the last word is not, not told yet (its key), and the person said nothing else since it
+    (`last.since`): a go taken back with a 👎 before the 👍 does not count again."""
+    fits = word.signed and not last.signed and word.answer == last.answer
+    return fits and not key_seen and word.at > last.since
+
+
+def after(last: Word | None, word: Word) -> Word:
+    """The person's last word once `word` was told after `last` (RT-6.11 step 3). A later word,
+    or one of the same time, stands, with the time of the person's last other answer: `last`'s
+    own time when it said something else. An older word is told only as the signed answer
+    behind an unsigned last word of its answer (is_news): it signs that one and moves no time."""
+    if last is None:
+        return word
+    same = word.answer == last.answer
+    if word.at < last.at:
+        return dataclasses.replace(last, signed=last.signed or (same and word.signed))
+    return dataclasses.replace(word, since=last.since if same else last.at)
+
+
 def last_words(uid: str) -> dict[tuple[str, str], Word]:
     """(ask, person) -> that person's last word on the ask that reached the agent (LAST)."""
     out: dict[tuple[str, str], Word] = {}
     for v in _lines(uid, "LAST"):
-        parts = v.split(" ", 5)
-        if len(parts) == 6 and parts[2].isdigit():
-            out[(parts[0], parts[1])] = Word(parts[5], int(parts[2]), parts[3] == "1", parts[4] == "1")
+        parts = v.split(" ", 6)
+        if len(parts) == 7 and parts[2].isdigit() and parts[5].isdigit():
+            out[(parts[0], parts[1])] = Word(parts[6], int(parts[2]), parts[3] == "1", parts[4] == "1",
+                                             int(parts[5]))
     return out
 
 
@@ -765,20 +794,19 @@ def _last_lines(uid: str, new: dict[tuple[str, str], Word] | None, asks: Iterabl
     """The LAST lines of the open `asks`: the file's, or `new` in their place."""
     open_ids = set(asks)
     words = last_words(uid) if new is None else new
-    return [f"LAST={ask} {who} {w.at} {int(w.signed)} {int(w.via)} {w.answer}"
+    return [f"LAST={ask} {who} {w.at} {int(w.signed)} {int(w.via)} {w.since} {w.answer}"
             for (ask, who), w in sorted(words.items()) if ask in open_ids]
 
 
 def handed(uid: str, key: str, ask: str, person: str, word: Word | None) -> None:
-    """A reaction reached the agent (RT-6.11 step 3): its SEEN key, and its word as the
-    person's last one on that open ask unless a later one stands there, in one write."""
+    """A reaction reached the agent (RT-6.11 step 3): its SEEN key, and what its word makes
+    the person's last one on that open ask (after), in one write."""
     asks, seen = _read(uid)
     if ask not in asks:
         return
     words = last_words(uid)
-    had = words.get((ask, person))
-    if word is not None and (had is None or word.at >= had.at):
-        words[(ask, person)] = word
+    if word is not None:
+        words[(ask, person)] = after(words.get((ask, person)), word)
     _write(uid, asks, seen | {key}, last=words)
 
 

@@ -36,7 +36,8 @@ from test_signed_approval_answer import _send as signed_send
 from test_signed_approval_answer import _world as signed_world
 
 from choirbus import asks, compose, hookapi, identity, ownpost, server, session_file, stall, stats, watermark
-from choirbus.model import Post
+from choirbus.events import ReactionEvent
+from choirbus.model import Post, Reaction
 from choirbus.nats_port import NatsEvents, NatsPort, _since_from_read_mark, parse_post_id, person_id
 from choirbus.natsbus import (
     AnswerEvent,
@@ -177,6 +178,14 @@ YES, NO, GO = _w("yes"), _w("no"), _w("yes", via=True)
     (YES, _w("yes", signed=True, via=True), False, True),  # ... but the signed one behind its unsigned read
     (YES, NO, False, True),  # the same time, another answer: no order, told once by its key
     (YES, NO, True, False),
+    # an older signed word behind an unsigned last word of its answer (the chat's 👍 read first)
+    (_w("yes", 2005), _w("yes", 2000, True, True), False, True),
+    (_w("yes", 2005), _w("yes", 2000, True, True), True, False),  # ... told already
+    (asks.Word("yes", 2005, since=2003), _w("yes", 2000, True, True), False, False),  # ... a 👎 came after it
+    (asks.Word("yes", 2005, since=1990), _w("yes", 2000, True, True), False, True),  # ... a 👎 before it
+    (_w("yes", 2005, True), _w("yes", 2000, True, True), False, False),  # ... the last word is signed
+    (_w("no", 2005), _w("yes", 2000, True, True), False, False),  # ... another answer stands
+    (_w("yes", 2005), _w("yes", 2000, via=True), False, False),  # ... unsigned: a replay
     (YES, None, False, True),  # a remark (👀), a reaction without a time: by the key
     (YES, None, True, False),
 ])
@@ -184,6 +193,20 @@ def test_what_is_told_goes_by_the_persons_last_word(last: asks.Word | None, word
                                                     key_seen: bool, told: bool) -> None:
     """RT-6.11 step 3: asks.is_news, the one rule of the inbox and of the listener's question."""
     assert asks.is_news(last, word, key_seen) is told
+
+
+def test_the_last_word_after_one_is_told() -> None:
+    """asks.after, the file's and the inbox's one step: a later word stands, with the time of the
+    person's last other answer; an older signed word only signs the standing one."""
+    assert asks.after(None, YES) == YES
+    no = asks.after(YES, _w("no", 2003))
+    assert no == asks.Word("no", 2003, since=2000)
+    yes = asks.after(no, _w("yes", 2005))
+    assert yes == asks.Word("yes", 2005, since=2003)
+    assert asks.after(yes, _w("yes", 2007, via=True)) == asks.Word("yes", 2007, via=True, since=2003)
+    assert asks.after(yes, _w("yes", 2004, True, True)) == asks.Word("yes", 2005, signed=True, since=2003)
+    assert asks.after(yes, _w("no", 2004)) == yes  # an older word of another answer changes nothing
+    assert asks.after(YES, _w("yes", 2000, True, True)) == _w("yes", 2000, True, True)  # of one time: the signed one
 
 
 def test_the_word_of_a_reaction() -> None:
@@ -213,8 +236,13 @@ def test_the_last_word_is_kept_with_the_ask_and_goes_with_it(ask: str) -> None:
     want = {(ask, DEMBACA): asks.Word("no", 1000), (ask, HUMAN): asks.Word("choice 2", 1001, True, True)}
     assert asks.last_words(ME) == want
     text = (session_file.state_dir() / f"asks-{session_file.state_key(ME)}.env").read_text()
-    assert f"LAST={ask} {DEMBACA} 1000 0 0 no\n" in text and f"LAST={ask} {HUMAN} 1001 1 1 choice 2\n" in text
+    assert f"LAST={ask} {DEMBACA} 1000 0 0 0 no\n" in text and f"LAST={ask} {HUMAN} 1001 1 1 0 choice 2\n" in text
     assert len(seen_lines()) == 4
+    asks.handed(ME, asks.seen_key(ask, DEMBACA, "+1"), ask, DEMBACA, asks.Word("yes", 1002))
+    assert f"LAST={ask} {DEMBACA} 1002 0 0 1000 yes\n" in (
+        session_file.state_dir() / f"asks-{session_file.state_key(ME)}.env").read_text()
+    asks.handed(ME, key, ask, DEMBACA, asks.Word("no", 1003))
+    want[(ask, DEMBACA)] = asks.Word("no", 1003, since=1002)
     asks.add(ME, "n1:home:900", "dembaca", "n1:home:900")
     assert asks.answered(ME, ask) is not None
     asks.mark_seen(ME, asks.seen_key(other, DEMBACA, "+1"))
@@ -630,7 +658,7 @@ async def test_a_no_after_a_yes_after_a_no_arrives_and_the_record_ends_on_it(
         got += [i["answer"] for i in await p.reactions()]
     assert got == ["no", "yes", "no"]
     assert asks.chosen_answers(ME)[ask] == "no-go"
-    assert last_word(ask) == asks.Word("no", int(_when("hu", 603) * 1000))
+    assert last_word(ask) == asks.Word("no", int(_when("hu", 603) * 1000), since=int(_when("hu", 601) * 1000))
     await p.inbox.close()
 
 
@@ -644,7 +672,7 @@ async def test_three_reactions_before_one_hand_over_end_on_the_last(monkeypatch:
     await p.queued(3)
     assert [i["answer"] for i in await p.reactions()] == ["no", "yes", "no"]
     assert asks.chosen_answers(ME)[ask] == "no-go"
-    assert last_word(ask) == asks.Word("no", int(_when("hu", 603) * 1000))
+    assert last_word(ask) == asks.Word("no", int(_when("hu", 603) * 1000), since=int(_when("hu", 601) * 1000))
     await p.inbox.close()
 
 
@@ -722,6 +750,94 @@ async def test_a_remark_displaces_no_answer_and_a_removed_emoji_changes_nothing(
     await p.inbox.close()
 
 
+# --- a signed go behind a later 👍 of the chat (RT-6.56) ------------------------------------------
+
+async def _read(p: Proc, ask: str, *reads: tuple[str, int]) -> list[str]:
+    """The reads show these reactions of the person (emoji, time in ms), and the backfill reads
+    them before the reader has anything: the answers told."""
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    for emoji, ms in reads:
+        p.port._keep_reaction("home", seq, emoji, DEMBACA, ms)
+    await p.inbox._backfill()
+    return [i["answer"] for i in await p.reactions()]
+
+
+async def _signed_go(p: Proc, ask: str, ms: int, seq: int = 900) -> list[dict[str, Any]]:
+    """The port's event of a signed go from the console (its approval checked, RT-6.56), as the
+    reader takes it from the source; what reaches the agent of it."""
+    await p.inbox._on_reaction(ReactionEvent(Reaction(user_id=DEMBACA, post_id=ask, emoji_name="+1", create_at=ms),
+                                             WORK, via="console", answer_seq=seq, signed=True))
+    return [{k: i.get(k) for k in ("via", "signed", "answer")} for i in await p.reactions()]
+
+
+GO_SIGNED = {"via": "console", "signed": True, "answer": "yes"}
+
+
+@pytest.mark.parametrize("between", [False, True], ids=["nothing between", "a 👎 between"])
+async def test_a_signed_go_older_than_the_chats_thumbs_up_that_was_read_first_arrives(
+        monkeypatch: pytest.MonkeyPatch, between: bool) -> None:
+    """RT-6.11 step 3: the person signs a go in the console and reacts 👍 in the chat five seconds
+    later, while the inbox is closed. The backfill reads the 👍 first and tells it, unsigned. The
+    signed go is older than that last word, but it is the same answer, signed where the last one
+    is not, not told yet, and the person said nothing else since: it is told, once. With a 👎
+    between the go and the 👍 the go was taken back and does not count again."""
+    t = now_ms() - 60_000
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    reads = [("-1", t + 3000)] * between + [("+1", t + 5000)]
+    assert await _read(p, ask, *reads) == ["no"] * between + ["yes"]
+    assert await _signed_go(p, ask, t) == ([] if between else [GO_SIGNED])
+    assert await _signed_go(p, ask, t) == []  # no second time
+    assert await _read(p, ask) == []
+    word = last_word(ask)
+    assert word is not None and (word.at, word.signed) == (t + 5000, not between)
+    await p.inbox.close()
+
+
+async def test_a_signed_go_behind_a_thumbs_up_that_still_waits_is_told_after_it(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same within the process's queue: the read 👍 still waits when the signed go comes. The
+    inbox's own memory of the last word goes by the rule of the file: the go is told, once."""
+    t = now_ms() - 60_000
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    await p.inbox.ensure_connected()
+    p.port._keep_reaction("home", seq, "+1", DEMBACA, t + 5000)
+    await p.inbox._backfill()
+    await p.queued()
+    await p.inbox._on_reaction(ReactionEvent(Reaction(user_id=DEMBACA, post_id=ask, emoji_name="+1", create_at=t),
+                                             WORK, via="console", answer_seq=900, signed=True))
+    assert await _signed_go(p, ask, t) == [{"via": None, "signed": None, "answer": "yes"}, GO_SIGNED]
+    assert await _signed_go(p, ask, t) == []
+    await p.inbox.close()
+
+
+@pytest.mark.parametrize("between", [False, True], ids=["nothing between", "a 👎 between"])
+async def test_the_next_process_tells_the_older_signed_go_once(monkeypatch: pytest.MonkeyPatch, between: bool) -> None:
+    """The same over a restart: process 1 hands over the chat's 👍 (and the 👎 before it). The
+    next one is delivered the signed go and tells it by the file's last word, which keeps the
+    time of the person's last other answer; the one after it tells it no more."""
+    t = now_ms() - 60_000
+    p1 = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p1.inbox.ensure_connected()
+    reads = [("-1", t + 3000)] * between + [("+1", t + 5000)]
+    assert await _read(p1, ask, *reads) == ["no"] * between + ["yes"]
+    await p1.inbox.close()
+
+    p2 = process(monkeypatch)
+    await p2.inbox.ensure_connected()
+    assert await _signed_go(p2, ask, t) == ([] if between else [GO_SIGNED])
+    await p2.inbox.close()
+
+    p3 = process(monkeypatch)
+    await p3.inbox.ensure_connected()
+    assert await _signed_go(p3, ask, t) == []
+    await p3.inbox.close()
+
+
 class _Chat(FakeChat):
     def __init__(self) -> None:
         super().__init__(uid=ME, username="agent-me", trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"},
@@ -764,7 +880,7 @@ async def test_a_thumbs_up_on_an_ask_with_a_mattermost_id_is_not_handed_over_aga
     # #1651 with times: 👍 again, then 👎 again, each later than the last word
     await read_frames(two, _reaction_frame("+1", at=5), _reaction_frame("-1", at=6), _reaction_frame("+1", at=4))
     assert [e.raw["emoji"] for e in await two.wait_for_events(timeout_sec=1)] == ["+1", "-1"]
-    assert asks.last_words(ME) == {(MM_ASK, HUMAN): asks.Word("no", 6)}
+    assert asks.last_words(ME) == {(MM_ASK, HUMAN): asks.Word("no", 6, since=5)}
     assert asks.resolve(ME, MM_ASK) and seen_lines() == [] and asks.last_words(ME) == {}
 
 
