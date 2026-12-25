@@ -63,9 +63,9 @@ def test_the_subject_is_the_trust_prefix_the_home_and_the_logins_anchor() -> Non
     assert trustsend.subject("lab", decode(body()), "x") == "lab.dev.x"
 
 
-def test_twelve_sends_a_minute_per_person() -> None:
+def test_sixty_sends_a_minute_per_person() -> None:
     b = trustsend.Bounds()
-    assert all(b.take("a", now=float(i)) for i in range(12))
+    assert all(b.take("a", now=i / 10) for i in range(60))
     assert not b.take("a", now=12.0)
     assert b.take("b", now=12.0)                      # another person
     assert b.take("a", now=61.0)                      # the window moved on
@@ -189,12 +189,17 @@ async def test_a_refusal_by_nats_is_refused_or_login_stale_and_no_connection_503
     assert reader.sent == []
 
 
-async def test_a_person_may_send_twelve_a_minute(console, monkeypatch) -> None:
+async def test_two_signatures_to_16_homes_go_through_and_the_61st_send_is_refused(
+        console, monkeypatch) -> None:
+    """RT-6.52 step 10c, #1602: a signature is one send per home, sixty a minute per person."""
     _view, reader = wired(console, monkeypatch)
-    for _ in range(12):
+    for _signature in range(2):
+        for home in range(16):
+            assert (await post(console, body(home=f"home-{home}")))[0] == 200
+    for _ in range(60 - 2 * 16):
         assert (await post(console, body()))[0] == 200
-    assert (await post(console, body()))[0] == 429
-    assert len(reader.sent) == 12
+    assert await post(console, body()) == (429, {"state": "rate"})
+    assert len(reader.sent) == 60
 
 
 class Sender:
@@ -265,10 +270,10 @@ async def test_the_other_checks_come_before_a_send_for_a_person_outside_the_oper
     assert (await post(console, body(), ctype="text/plain"))[0] == 415
     assert (await post(console, body(), origin="https://evil.example"))[0] == 403
     assert (await post(console, body(envelope="x" * 9000)))[0] == 413
-    for _ in range(12):
+    for _ in range(60):
         assert (await post(console, body()))[0] == 200
     assert (await post(console, body()))[0] == 429
-    assert len(sender.calls) == 12
+    assert len(sender.calls) == 60
 
 
 def test_only_the_login_services_anchor_and_homes_are_kept_and_never_a_readers() -> None:
