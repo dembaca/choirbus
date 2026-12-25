@@ -930,8 +930,11 @@ async def test_wait_for_events_counts_the_poll_and_what_it_handed_in(monkeypatch
         def __init__(self, batches):
             self.batches = batches
 
-        async def wait_for_events(self, timeout_sec, max_events):
+        async def claim(self, timeout_sec, max_events):
             return self.batches.pop(0)
+
+        async def ack(self, events):
+            pass
 
     agent = _ev("mention", user_id="a", message="TASK do it")
     own = _ev("stall", message="stalled")
@@ -1166,8 +1169,11 @@ async def test_a_counter_that_fails_never_fails_wait_for_events(monkeypatch):
     class Inbox:
         pending = 0
 
-        async def wait_for_events(self, timeout_sec, max_events):
+        async def claim(self, timeout_sec, max_events):
             return []
+
+        async def ack(self, events):
+            pass
 
     def boom(*a, **kw):
         raise OSError("disk full")
