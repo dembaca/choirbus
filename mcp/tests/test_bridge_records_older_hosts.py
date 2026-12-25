@@ -219,7 +219,7 @@ PROVEN = {
         # the merge of #1494 part 2 with dev's step 4 of RT-6.63 (`unread`, foreignterm): the walk reaches both, no
         # reader changed: again; the unsigned setting's doubt goes by foreignterm's clock too, the same: again
         # merged with the follow-up of #1538 for a dropped list above: the walk reaches both, no reader changed: again
-        "f0ced7f125022d39403bd8979d5ef079a31785bd2db18733b70a518a1d67cd50",
+        "730e5384f90a4360fefe375f6daf94f727a3ff9a743cc3e72191cbaf4ac817a5",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
