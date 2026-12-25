@@ -568,7 +568,7 @@ def _system_here(event: Any, me: str) -> bool:
 async def _stranger(client: Any, post: Any) -> bool:
     """By someone of another circle, the gate on; in doubt (a record is in force) yes."""
     try:
-        return await foreignask.gate_on(client) and (await foreignask.strangers(client, [post]))[0]
+        return await gate.active(client) and (await foreignask.strangers(client, [post]))[0]
     except Exception as exc:  # noqa: BLE001 — a record is in force: in doubt hidden
         log.info("foreign requests: a system reply's author not read: %s", type(exc).__name__)
         return True
@@ -714,7 +714,7 @@ async def _in_scope(a: _Arrival) -> bool:
     """The gate on, and by someone of another circle; the caller saw that it is addressed to the agent, or may be.
     Not whether the host pins: `current` says as today where no record counts, and an unsigned one counts on a host
     without a pin (RT-6.64)."""
-    if not await foreignask.gate_on(a.client):
+    if not await gate.active(a.client):
         return False
     return (await foreignask.strangers(a.client, [a.event.post]))[0]
 

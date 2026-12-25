@@ -507,6 +507,10 @@ class LockError(OSError):
     """The memory's lock cannot be taken: nothing counts meanwhile (fail closed)."""
 
 
+class LockHeld(LockError):
+    """Another process holds it: a doubt that passes (`trust.State.unread`)."""
+
+
 @contextlib.contextmanager
 def _file_lock(name: str = ENTRY) -> Iterator[None]:
     """An exclusive lock for the memory's read-change-write, so that two servers of one user never
@@ -524,7 +528,7 @@ def _file_lock(name: str = ENTRY) -> Iterator[None]:
                 break
             except BlockingIOError:
                 if time.monotonic() >= end:
-                    raise LockError("the lock of the memory of the owner's keys is held by another process") from None
+                    raise LockHeld("the lock of the memory of the owner's keys is held by another process") from None
                 time.sleep(0.05)
     except LockError:
         os.close(fd)
@@ -558,7 +562,8 @@ def from_memory(owner: str, rec: Record | None, now: int) -> tuple[trust.State |
         with _file_lock(name):
             return _locked_memory(name, owner, rec, now, info)
     except LockError as exc:
-        return _closed(f"{exc}: nothing counts"), {**info, "problem": str(exc), "transient": True}
+        return (_closed(f"{exc}: nothing counts", unread=isinstance(exc, LockHeld)),
+                {**info, "problem": str(exc), "transient": True})
 
 
 def _locked_memory(name: str, owner: str, rec: Record | None, now: int,
@@ -605,7 +610,8 @@ def _start(name: str, owners: dict[str, dict[str, Any]], owner: str, rec: Record
     taken = ownertakeover.take(name, owner, rec)
     if taken.why is not None:
         why = taken.why
-        return {}, False, (_closed(why), {**info, "problem": why, **({"transient": True} if taken.again else {})})
+        return {}, False, (_closed(why, unread=taken.held),
+                           {**info, "problem": why, **({"transient": True} if taken.again else {})})
     if taken.entry is not None:
         if len(owners) >= MAX_ANCHORS:
             return {}, False, _full(name, info)

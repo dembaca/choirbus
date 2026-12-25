@@ -108,7 +108,8 @@ an agent route; nothing says whether a routed request carries authority.
   approve (RT-6.8, RT-6.11, RT-6.13).
 - **Activation, not a switch:** the owner split is active only while my
   session has trusted humans or its trust is closed (no fresh attestation of
-  its own, RT-6.41 step 6). Otherwise every bus agent is a peer. In doubt an
+  its own, RT-6.41 step 6, or a host that pins its owner's keys and counts none
+  now, RT-6.55 step 10). Otherwise every bus agent is a peer. In doubt an
   agent is foreign (ADR-016): an owner that cannot be read now holds as last
   read for `OWNER_GRACE_SEC` (300 s), after that the author is foreign, and my
   own owner unreadable keeps the split on (RT-6.16). Before 0.118.0 the split

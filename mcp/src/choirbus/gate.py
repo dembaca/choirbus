@@ -69,7 +69,8 @@ async def active(client: ChatPort) -> bool:
     are configured, whether or not a lookup resolved them now. In doubt on
     (ADR-016): a failed lookup leaves trusted_humans() empty, never the gate
     off. With trust closed (plan B piece 4 without a fresh own attestation,
-    RT-6.41 step 6) on, also without any of the host's variables."""
+    RT-6.41 step 6, or a pinned host of which no key counts now, RT-6.55 step
+    10) on, also without any of the host's variables."""
     if owners.configured() or await client.trust_closed():
         return True
     return bool(await client.trusted_humans())

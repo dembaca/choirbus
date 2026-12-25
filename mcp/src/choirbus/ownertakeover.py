@@ -31,12 +31,13 @@ if TYPE_CHECKING:
 @dataclass(frozen=True)
 class Taken:
     """What the first look found: `entry` to take over (with `said`, the line that reports it), or
-    `why` nothing counts (`again`: a held lock, tried again at the next look), or neither: none of
-    this installation's, so a first use or names."""
+    `why` nothing counts (`again`: a lock not taken, tried again at the next look; `held`: another
+    process holds it), or neither: none of this installation's, so a first use or names."""
     entry: dict[str, Any] | None = None
     said: str = ""
     why: str | None = None
     again: bool = False
+    held: bool = False
 
 
 def take(name: str, owner: str, rec: Record | None) -> Taken:
@@ -58,7 +59,8 @@ def _legacy(name: str, owner: str, rec: Record | None) -> Taken:
         with ownerkeys._file_lock(ownerkeys.ENTRY):
             old = ownerkeys.load_memory(name=ownerkeys.ENTRY).get(owner)
     except ownerkeys.LockError as exc:
-        return Taken(why=f"{exc} (the memory from before 0.131.0): nothing counts", again=True)
+        return Taken(why=f"{exc} (the memory from before 0.131.0): nothing counts", again=True,
+                     held=isinstance(exc, ownerkeys.LockHeld))
     except (keystore.KeyStoreError, ValueError, OSError) as exc:
         return Taken(why=f"the memory of the owner's keys from before 0.131.0 is refused: {exc}")
     if old is None:
