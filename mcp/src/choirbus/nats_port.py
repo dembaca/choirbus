@@ -982,7 +982,7 @@ class NatsPort:
         self.unmention: Callable[[Any, str], Awaitable[str]] | None = None
         # Plan B piece 10 (RT-6.13 step 7): a person's direct message carried by the bridge,
         # (anchor, message), for the permission relay's verdict; nothing else reads the lane.
-        self.on_permission: Callable[[str, natsbus.PersonMessage], Awaitable[None]] | None = None
+        self.on_permission: Callable[[str, natsbus.PersonMessage, float], Awaitable[None]] | None = None
         # An answer to a permission prompt from the console, (anchor, verdict); it must not wait (step 11).
         self.on_permission_verdict: Callable[[str, natsbus.ConsoleVerdict], None] | None = None
         # The session's channel names: the composition root gives them (the home, the lobby, the
@@ -5757,6 +5757,20 @@ class NatsPort:
         """Whether this host pins the key of a verdict that passed, now that its check is over."""
         return approvals.still_pinned(verdict, trust.load(), int(time.time()))
 
+    def permission_now(self) -> float:
+        """The time a prompt added now is asked at, by the bus's server clock (RT-6.13 step 7): the newest
+        stamp the server put on anything this host was delivered, a person's direct message included. So
+        it is never later than the server's own now, and an answer the server stamps after the person
+        saw the prompt is always newer; 0.0 while the host has seen none. Never the host's clock."""
+        bus = self._live()
+        return float(bus.server_now) if bus is not None else 0.0
+
+    def permission_before_start(self, at: float) -> bool:
+        """Whether a person's direct message of the server's time `at` is from before this process: the bus
+        delivers those again to a new one (RT-6.13 step 7). By the host's clock at its start, as the
+        replay of the home's posts is told (`_before_process`); it decides about a line only."""
+        return at * 1000 < self._born_ms
+
     def permission_body(self, request_id: str, anchor: str, name: str, text: str) -> dict[str, str]:
         """The keys every `prompt` request has."""
         return {"op": "prompt", "channel": self._s.home, "id": request_id,
@@ -5823,7 +5837,7 @@ class NatsPort:
         if callback is None:
             log.debug("nats: dropped a person's direct message: no permission relay")
             return
-        await callback(ev.anchor, ev.message)
+        await callback(ev.anchor, ev.message, ev.time)  # the server's time of it: what it may answer
 
     async def _on_relay_dm(self, ev: natsbus.RelayEvent) -> None:
         """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):

@@ -46,6 +46,8 @@ from choirbus.natsbus import Attestation, NatsSettings, PersonMessage
 REQUEST = {"request_id": "abcde", "tool_name": "Bash",
            "description": "Comment on PROJ-1", "input_preview": '{"command": "jira comment PROJ-1"}'}
 PROMPT = "p" * 26  # the prompt post the bridge made
+ASKED = 4_000_000_000.0  # the bus's server time when a prompt is added (`fake.server_now`)
+FRESH, OLD = ASKED + 5, ASKED - 5  # a person's event after it and before it, by the server's time
 ANSWER = "r" * 26  # the person's answer post
 
 
@@ -81,6 +83,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
     conn = _Conn()
     pusher.connection = conn  # type: ignore[assignment]
     monkeypatch.setattr(server, "_pusher", pusher)
+    fake.server_now = ASKED
     w = World(port, inner, fake, conn)
 
     async def request(bus: Any, kind: str, payload: dict[str, Any] | None = None, **kw: Any) -> Any:
@@ -98,6 +101,11 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
 
 def _verdicts(w: World) -> list[dict[str, Any]]:
     return [p for m, p in w.conn.sent if m == permission.VERDICT]
+
+
+async def _answer(anchor: str, message: PersonMessage, at: float = FRESH) -> None:
+    """A person's direct message at the relay, newer than any prompt of these tests unless `at` says so."""
+    await server._permission_answer(anchor, message, at)
 
 
 async def _prompted(w: World) -> None:
@@ -207,7 +215,7 @@ async def test_on_a_pinned_host_a_refusal_needs_no_signature(
     """RT-6.13 step 10: `no <id>` and 👎 from the person the prompt went to deny and close it."""
     _pin(monkeypatch)
     await _prompted(world)
-    await server._permission_answer("dembaca", answer)
+    await _answer("dembaca", answer)
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
     (note,) = world.ops("note")
     assert note["close"] is True and "denied by dembaca" in note["text"]
@@ -222,14 +230,14 @@ async def test_on_a_pinned_host_an_unsigned_yes_gets_a_line_and_the_prompt_stays
     with close false), and a refusal after it still counts."""
     _pin(monkeypatch)
     await _prompted(world)
-    await server._permission_answer("dembaca", answer)
+    await _answer("dembaca", answer)
     assert _verdicts(world) == [] and server._relay.get("abcde") is not None
     (note,) = world.ops("note")
     assert note["id"] == "abcde" and note["close"] is False
     assert "does not count" in note["text"] and "`no abcde` as a new message" in note["text"]
     assert "applies unless the terminal answered first" in note["text"] and "open" not in note["text"]
     assert ("verdict refused", "abcde", UNSIGNED) in world.notes
-    await server._permission_answer("dembaca", NO)
+    await _answer("dembaca", NO)
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
 
 
@@ -238,12 +246,12 @@ async def test_on_a_pinned_host_a_line_that_fails_leaves_the_prompt_open_and_a_l
     _pin(monkeypatch)
     await _prompted(world)
     world.refuse = "mattermost is down"
-    await server._permission_answer("dembaca", YES)
+    await _answer("dembaca", YES)
     assert _verdicts(world) == [] and server._relay.get("abcde") is not None
     world.refuse = ""
-    await server._permission_answer("dembaca", UP)
+    await _answer("dembaca", UP)
     assert len(world.ops("note")) == 2  # the failed one and the one that went out
-    await server._permission_answer("dembaca", YES)
+    await _answer("dembaca", YES)
     assert len(world.ops("note")) == 2 and _verdicts(world) == []
 
 
@@ -261,12 +269,12 @@ async def test_on_a_pinned_host_the_line_comes_once_per_prompt_also_for_two_answ
         await answered.wait()
 
     monkeypatch.setattr(world.port, "permission_note", slow)
-    first = asyncio.create_task(server._permission_answer("dembaca", UP))
+    first = asyncio.create_task(_answer("dembaca", UP))
     await asyncio.wait_for(asked.wait(), 5)
-    await asyncio.wait_for(server._permission_answer("dembaca", YES), 5)  # waits for no bridge
+    await asyncio.wait_for(_answer("dembaca", YES), 5)  # waits for no bridge
     answered.set()
     await first
-    await server._permission_answer("dembaca", YES)
+    await _answer("dembaca", YES)
     assert lines == [permission.unsigned_yes("abcde")]
     assert world.notes.count(("verdict refused", "abcde", UNSIGNED)) == 3 and _verdicts(world) == []
 
@@ -282,7 +290,7 @@ async def test_on_a_pinned_host_a_refusal_keeps_the_checks_of_who_and_where(
     anchor, text, root, reason = case
     _pin(monkeypatch)
     await _prompted(world)
-    await server._permission_answer(anchor, PersonMessage("post", ANSWER, "x", text=text, mm_root=root))
+    await _answer(anchor, PersonMessage("post", ANSWER, "x", text=text, mm_root=root))
     assert _verdicts(world) == [] and world.ops("note") == [] and server._relay.get("abcde") is not None
     assert ("verdict refused", "abcde", reason) in world.notes
 
@@ -290,12 +298,12 @@ async def test_on_a_pinned_host_a_refusal_keeps_the_checks_of_who_and_where(
 async def test_on_a_pinned_host_a_refusal_keeps_the_open_id_and_the_24_h(
         world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     _pin(monkeypatch)
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no fghij"))
-    await server._permission_answer("dembaca", DOWN)  # no open prompt has this post
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no fghij"))
+    await _answer("dembaca", DOWN)  # no open prompt has this post
     await _prompted(world)
     real = time.time
     monkeypatch.setattr(permission.time, "time", lambda: real() + permission.MAX_AGE_SEC + 1)
-    await server._permission_answer("dembaca", NO)
+    await _answer("dembaca", NO)
     assert _verdicts(world) == []
     assert [n["id"] for n in world.ops("note")] == ["fghij", "abcde"]
     assert all("No open permission prompt" in n["text"] for n in world.ops("note"))
@@ -312,7 +320,7 @@ async def test_on_a_pinned_host_a_verdict_needs_a_trusted_anchor(
          problem="not read yet" if case == "pins unreadable" else "")
     if case == "no attestation":
         world.fake.attestations.clear()
-    await server._permission_answer("dembaca", answer)
+    await _answer("dembaca", answer)
     assert _verdicts(world) == [] and world.ops("note") == [] and server._relay.get("abcde") is not None
     assert ("verdict refused", "abcde", "not a trusted approver") in world.notes
 
@@ -322,7 +330,7 @@ async def test_pinning_is_judged_when_the_answer_comes(world: World, monkeypatch
     await _prompted(world)
     assert "Reply `yes abcde` or `no abcde`" in world.ops("prompt")[0]["text"]
     _pin(monkeypatch)
-    await server._permission_answer("dembaca", YES)
+    await _answer("dembaca", YES)
     assert _verdicts(world) == [] and [n["close"] for n in world.ops("note")] == [False]
 
 
@@ -347,12 +355,12 @@ async def test_a_prompt_sent_while_the_host_pinned_takes_no_unsigned_yes_after_t
         _pin(pinned)
         await _prompted(world)
     assert not trust.pinned() and world.port.permission_approves("dembaca")
-    await server._permission_answer("dembaca", answer)
+    await _answer("dembaca", answer)
     assert _verdicts(world) == [] and server._relay.get("abcde") is not None
     (note,) = world.ops("note")
     assert note["close"] is False and "pinned keys when it sent this prompt" in note["text"]
     assert ("verdict refused", "abcde", UNSIGNED) in world.notes
-    await server._permission_answer("dembaca", NO)
+    await _answer("dembaca", NO)
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
 
 
@@ -370,7 +378,7 @@ async def test_a_pin_that_goes_while_the_prompt_is_on_its_way_still_counts_for_i
 
     monkeypatch.setattr(world.port, "permission_prompt", unpins)
     await _prompted(world)
-    await server._permission_answer("dembaca", YES)
+    await _answer("dembaca", YES)
     assert _verdicts(world) == []
 
 
@@ -394,7 +402,7 @@ async def test_the_pin_is_read_after_the_look_at_the_file_system(
 async def test_on_a_yes_from_the_responsible_human_is_the_verdict(world: World) -> None:
     """RT-6.13 step 7: the verdict goes to Claude Code, the line under the prompt to the bridge."""
     await _prompted(world)
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="Yes abcde"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="Yes abcde"))
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "allow"}]
     (note,) = world.ops("note")
     assert note["id"] == "abcde" and note["close"] is True and "allowed by dembaca" in note["text"]
@@ -405,15 +413,15 @@ async def test_on_a_yes_from_the_responsible_human_is_the_verdict(world: World) 
                                             ("-1", "deny"), ("x", "deny")])
 async def test_on_a_reaction_on_the_prompt_is_the_verdict(world: World, emoji: str, behavior: str) -> None:
     await _prompted(world)
-    await server._permission_answer("dembaca", PersonMessage("reaction", PROMPT, "dembaca", emoji=emoji))
+    await _answer("dembaca", PersonMessage("reaction", PROMPT, "dembaca", emoji=emoji))
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": behavior}]
 
 
 async def test_on_another_emoji_or_an_unreaction_approves_nothing(world: World) -> None:
     await _prompted(world)
-    await server._permission_answer("dembaca", PersonMessage("reaction", PROMPT, "dembaca", emoji="eyes"))
-    await server._permission_answer("dembaca", PersonMessage("unreaction", PROMPT, "dembaca", emoji="+1"))
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="sure, go"))
+    await _answer("dembaca", PersonMessage("reaction", PROMPT, "dembaca", emoji="eyes"))
+    await _answer("dembaca", PersonMessage("unreaction", PROMPT, "dembaca", emoji="+1"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="sure, go"))
     assert _verdicts(world) == [] and server._relay.get("abcde") is not None
 
 
@@ -425,7 +433,7 @@ async def test_on_anyone_but_the_responsible_human_approves_nothing(world: World
         cut=False, exp=1e12)
     world.fake.approvers.add("kim.x")
     await _prompted(world)
-    await server._permission_answer(anchor, PersonMessage("post", ANSWER, "x", text="yes abcde"))
+    await _answer(anchor, PersonMessage("post", ANSWER, "x", text="yes abcde"))
     assert _verdicts(world) == [] and server._relay.get("abcde") is not None
     assert ("verdict refused", "abcde", "not the responsible human") in world.notes
 
@@ -435,7 +443,7 @@ async def test_on_a_responsible_human_who_no_longer_approves_approves_nothing(wo
     (fail closed)."""
     await _prompted(world)
     world.fake.attestations.clear()
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde"))
     assert _verdicts(world) == []
     assert world.notes.count(("verdict refused", "abcde", "not a trusted approver")) == 1
 
@@ -443,17 +451,17 @@ async def test_on_a_responsible_human_who_no_longer_approves_approves_nothing(wo
 async def test_on_with_piece_4_the_attested_anchor_alone_approves(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world.fake.approvers.clear()
     await _prompted(world)
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no abcde"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no abcde"))
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
 
 
 async def test_on_an_id_that_is_not_open_gets_the_line_and_no_verdict(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.13 step 7: never sent, answered, or more than 24 h old."""
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes fghij"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes fghij"))
     await _prompted(world)
     real = time.time
     monkeypatch.setattr(permission.time, "time", lambda: real() + permission.MAX_AGE_SEC + 1)
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde"))
     assert _verdicts(world) == []
     assert [n["id"] for n in world.ops("note")] == ["fghij", "abcde"]
     assert all("No open permission prompt" in n["text"] for n in world.ops("note"))
@@ -482,23 +490,109 @@ async def test_on_the_turns_end_closes_the_prompt_through_the_bridge(world: Worl
 async def test_on_a_failed_line_does_not_undo_the_verdict(world: World) -> None:
     await _prompted(world)
     world.refuse = "no open prompt"
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde"))
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "allow"}]
 
 
 async def test_the_port_hands_the_lane_to_the_relay_while_the_switch_is_on(world: World) -> None:
     got: list[Any] = []
 
-    async def keep(anchor: str, m: PersonMessage) -> None:
-        got.append((anchor, m.text))
+    async def keep(anchor: str, m: PersonMessage, at: float) -> None:
+        got.append((anchor, m.text, at))
     world.port.on_permission = keep
-    await world.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, "dembaca", 1, time.time(),
+    await world.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, "dembaca", 1, FRESH,
                                                        PersonMessage("post", ANSWER, "dembaca", text="yes abcde")))
-    assert got == [("dembaca", "yes abcde")]
+    assert got == [("dembaca", "yes abcde", FRESH)]  # with the server's time of it (RT-6.13 step 7)
 
 
 def test_the_compose_helper_finds_the_port(world: World) -> None:
     assert compose.nats_port_of(world.port) is world.port
+
+
+# --- a verdict counts only for a prompt that was asked before it (RT-6.13 step 7) ------------------
+
+REPLY_YES = PersonMessage("post", ANSWER, "dembaca", text="yes abcde", mm_root=PROMPT)
+REPLY_NO = PersonMessage("post", ANSWER, "dembaca", text="no abcde", mm_root=PROMPT)
+EVERY_FORM = [(YES, "allow"), (NO, "deny"), (REPLY_YES, "allow"), (REPLY_NO, "deny"), (UP, "allow"), (DOWN, "deny")]
+FORMS = ["yes", "no", "yes in the thread", "no in the thread", "thumbs up", "thumbs down"]
+
+
+async def _hears(w: World, message: PersonMessage, at: float = FRESH, anchor: str = "dembaca") -> None:
+    """A person's direct message as the bus hands it to the port, with the server's time of it."""
+    await w.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, anchor, 1, at, message))
+
+
+@pytest.mark.parametrize(("answer", "behavior"), EVERY_FORM, ids=FORMS)
+@pytest.mark.parametrize("at", [OLD, ASKED], ids=["before the prompt", "at its very time"])
+async def test_an_answer_older_than_the_prompt_counts_for_nothing_and_the_prompt_stays_open(
+        world: World, answer: PersonMessage, behavior: str, at: float) -> None:
+    """RT-6.13 step 7: Claude Code's ids come again, so an id alone says not which prompt an answer was
+    for. Neither a yes nor a no counts; one sent after the prompt still does."""
+    await _prompted(world)
+    await _hears(world, answer, at)
+    assert _verdicts(world) == [] and server._relay.get("abcde") is not None
+    assert ("verdict refused", "abcde", "older than the prompt") in world.notes
+    await _hears(world, answer, FRESH)
+    assert _verdicts(world) == [{"request_id": "abcde", "behavior": behavior}]
+
+
+async def test_a_yes_older_than_the_prompt_gets_one_line_and_a_no_none(world: World) -> None:
+    """RT-6.13 step 7: the person is told once why their yes did not count; the line closes nothing."""
+    await _prompted(world)
+    await _hears(world, NO, OLD)
+    assert world.ops("note") == []
+    await _hears(world, YES, OLD)
+    await _hears(world, UP, OLD)
+    (note,) = world.ops("note")
+    assert note["id"] == "abcde" and note["close"] is False
+    assert note["text"] == permission.older_yes("abcde") and "before this prompt was asked" in note["text"]
+
+
+@pytest.mark.parametrize(("answer", "behavior"), EVERY_FORM, ids=FORMS)
+async def test_an_answer_newer_than_the_prompt_counts_in_every_form(
+        world: World, answer: PersonMessage, behavior: str) -> None:
+    await _prompted(world)
+    await _hears(world, answer)
+    assert _verdicts(world) == [{"request_id": "abcde", "behavior": behavior}]
+
+
+@pytest.mark.parametrize("ahead", [6 * 3600.0, -6 * 3600.0], ids=["the host clock runs ahead", "runs behind"])
+@pytest.mark.parametrize(("at", "told"), [(OLD, []), (FRESH, [{"request_id": "abcde", "behavior": "allow"}])],
+                         ids=["an older yes", "a newer yes"])
+async def test_the_hosts_clock_decides_nothing_about_an_answers_age(
+        world: World, monkeypatch: pytest.MonkeyPatch, ahead: float, at: float, told: list[Any]) -> None:
+    """RT-6.13 step 7: the prompt's time and the answer's are both the bus's server time."""
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + ahead)
+    await _prompted(world)
+    await _hears(world, YES, at)
+    assert _verdicts(world) == told
+
+
+async def test_without_a_server_time_for_the_prompt_a_yes_does_not_count_and_a_no_does(world: World) -> None:
+    """RT-6.13 step 7: in doubt a yes does not count, and the person is told; a no denies."""
+    world.fake.server_now = 0.0
+    await _prompted(world)
+    await _hears(world, YES)
+    assert _verdicts(world) == [] and ("verdict refused", "abcde", "the prompt's time is not known") in world.notes
+    (note,) = world.ops("note")
+    assert note["close"] is False and note["text"] == permission.untimed_yes("abcde")
+    await _hears(world, NO)
+    assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
+
+
+@pytest.mark.parametrize("answer", [YES, NO], ids=["yes", "no"])
+async def test_an_answer_from_before_this_process_to_an_id_that_is_not_open_gets_no_line(
+        world: World, answer: PersonMessage) -> None:
+    """RT-6.13 step 7: a person's direct message the bus delivers again to a new process is no news to
+    the bridge; one sent since the process started still gets the line."""
+    born = world.port._born_ms / 1000
+    await _hears(world, answer, born - 5)
+    assert world.ops("note") == [] and _verdicts(world) == []
+    assert [(step, rid) for step, rid, _ in world.notes] == [("unknown id", "abcde")]
+    await _hears(world, answer, born + 5)
+    (note,) = world.ops("note")
+    assert note["id"] == "abcde" and "No open permission prompt" in note["text"]
 
 
 # --- the bus: the lane on the DM consumer ------------------------------------------------------
@@ -520,6 +614,19 @@ async def test_unit_a_persons_dm_on_the_dm_consumer_reaches_the_callback_strictl
     assert [(e.anchor, e.message.text, e.stream_seq) for e in got] == [("kim.x", "yes abcde", 5)]
     assert events == []
     assert bus._last_seq["@dm"] == 7
+
+
+async def test_unit_a_persons_dm_carries_the_servers_time_and_moves_the_buss_clock_first() -> None:
+    """RT-6.13 step 7: the event's time is the server's stamp, and the bus's `server_now` has taken it
+    in when the callback runs. So a prompt added after a direct message was delivered is never older than
+    that message, whatever the host's clock says."""
+    bus, _ = _unit_bus()
+    seen: list[tuple[float, float]] = []
+    bus.on_person_dm = lambda ev: seen.append((ev.time, bus.server_now))
+    body = json.dumps({"v": 1, "kind": "post", "text": "yes abcde", "name": "dembaca", "mm": ANSWER,
+                       "files": 0}).encode()
+    await bus._on_deliver("@dm", f"bus.hu.dm.{bus.name}.kim~x", _reply(bus, "@dm", 5, 1, 1_000.0), body)
+    assert seen == [(1_000.0, 1_000.0)]
 
 
 # --- against a real server -------------------------------------------------------------------
@@ -605,10 +712,10 @@ def test_a_bridge_answer_without_a_post_id_is_refused(world: World, monkeypatch:
 async def test_on_a_reply_outside_the_prompts_thread_approves_nothing(world: World) -> None:
     """RT-6.13 step 7: a reply counts only in the prompt's own thread."""
     await _prompted(world)
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde",
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde",
                                                              mm_root="z" * 26))
     assert _verdicts(world) == [] and ("verdict refused", "abcde", "not under the prompt") in world.notes
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde",
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes abcde",
                                                              mm_root=PROMPT))
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "allow"}]
 
@@ -640,10 +747,10 @@ async def test_the_relay_over_nats_leaves_one_line_per_step_in_the_real_log(real
     w.refuse = "no single Mattermost account is bound to that person"
     await server._permission_request(secret | {"request_id": "fghij"})  # request received, posting failed
     w.refuse = ""
-    await server._permission_answer("mallory", PersonMessage("post", ANSWER, "mallory", text="yes abcde"))
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes zzzzz"))
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="hello"))
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="Yes abcde"))
+    await _answer("mallory", PersonMessage("post", ANSWER, "mallory", text="yes abcde"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="yes zzzzz"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="hello"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="Yes abcde"))
     await server._permission_request(secret | {"request_id": "klmno"})
     await server.permissions_obsolete(w.port)  # closed at turn end
     write = {"request_id": "pqrst", "tool_name": "Write", "description": "DESCRIPTION-TEXT",
@@ -676,7 +783,7 @@ async def test_a_verdict_with_no_connection_is_logged_and_an_unwritable_log_brea
     await _prompted(w)
     w.conn.sent.clear()
     server._pusher.connection = None
-    await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no abcde"))
+    await _answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="no abcde"))
     assert _log_lines()[-1]["reason"] == "deny by dembaca, no connection"
 
     def broken(*a: Any, **k: Any) -> None:

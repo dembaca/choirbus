@@ -275,11 +275,53 @@ async def _while_the_request_is_out(host: Host, step: Callable[[], Awaitable[Non
 
 @pytest.mark.parametrize("how", [{"text": "danke"}, {"text": "danke", "root": POST}, {"emoji": "tada"},
                                  {"emoji": "+1", "sender": "bob"}, {"text": f"yes {ID}", "root": POST, "sender": "bob"},
-                                 {"text": "no zzzzz", "root": POST}, {"text": f"no {ID}"}], ids=str)
+                                 {"text": "no zzzzz", "root": POST}, {"text": f"no {ID}"},
+                                 {"text": f"yes {ID}", "sender": "bob"}, {"text": "yes zzzzz"}], ids=str)
 async def test_a_message_that_is_no_answer_under_the_post_waits_for_nothing(host: Host, how: Obj) -> None:
-    """A remark, another person's answer, one to another id and a message of its own: the home's other
-    messages come behind it."""
+    """A remark, another person's answer, one to another id and a no as a message of its own: the home's
+    other messages come behind it. Of the messages of their own only the asked person's yes with this very
+    id waits (RT-6.13 step 7)."""
     await _while_the_request_is_out(host, lambda: host.dm(**how))
+
+
+@pytest.mark.parametrize(("ends", "told", "still_open"), [("named", ["allow"], False), ("refused", [], False),
+                                                          ("lost", [], True)])
+async def test_a_yes_of_its_own_waits_for_the_bridges_word_on_the_prompt(
+        host: Host, ends: str, told: list[str], still_open: bool) -> None:
+    """RT-6.13 step 7: a `yes <id>` as a message of its own counts only once the bridge has named the
+    prompt's post. While the request is out it waits; then it counts, or the bridge refused the prompt
+    and nothing is open, or the answer was lost and the person is sent to the terminal."""
+    host.pins, waiting = trust.UNPINNED, []
+    host.bridge.lost, host.bridge.refuse = ends == "lost", "already open" if ends == "refused" else ""
+
+    async def says_yes() -> None:
+        waiting.append(asyncio.create_task(host.dm(f"yes {ID}")))
+        await asyncio.sleep(0.01)
+        assert host.claude == [] and not waiting[0].done()
+
+    host.bridge.before = says_yes
+    await host.asks()
+    await within(waiting[0])
+    assert host.claude == told and host.is_open() is still_open
+    lines = [n["text"] for n in host.bridge.notes if not n["close"]]
+    assert lines == ([permission.unposted_yes(ID)] if ends == "lost" else [])
+
+
+async def test_a_yes_of_its_own_that_waits_holds_up_no_message_that_is_handled_beside_it(host: Host) -> None:
+    """RT-6.13 step 7: only that yes waits; a remark handled meanwhile is through at once."""
+    host.pins, waiting = trust.UNPINNED, []
+
+    async def both() -> None:
+        waiting.append(asyncio.create_task(host.dm(f"yes {ID}")))
+        await asyncio.sleep(0.01)
+        await asyncio.wait_for(host.dm("danke"), 0.5)
+        await asyncio.wait_for(host.dm(f"no {ID}", sender="bob"), 0.5)
+        assert not waiting[0].done()
+
+    host.bridge.before = both
+    await host.asks()
+    await within(waiting[0])
+    assert host.claude == ["allow"]
 
 
 async def test_an_answer_waits_only_for_a_request_that_could_name_its_post() -> None:
@@ -326,15 +368,19 @@ async def test_after_a_lost_answer_a_closing_line_goes_out_again_too(host: Host)
     assert [n["ok"] for n in host.bridge.notes] == [False, True]
 
 
-@pytest.mark.parametrize(("how", "told"), [({"text": f"yes {ID}"}, "allow"), ({"text": f"no {ID}", "root": POST}, "deny"),
+@pytest.mark.parametrize(("how", "told"), [({"text": f"yes {ID}"}, None), ({"text": f"no {ID}"}, "deny"),
+                                           ({"text": f"no {ID}", "root": POST}, "deny"),
                                            ({"text": f"yes {ID}", "root": POST}, None), ({"emoji": "+1"}, None),
                                            ({"emoji": "-1"}, None)])
 async def test_after_a_lost_answer_the_dm_counts_by_the_id_it_names(host: Host, how: Obj, told: str | None) -> None:
-    """Nobody knows the prompt's post: a yes under some post, or a reaction on one, does not count."""
+    """Nobody knows the prompt's post: a yes does not count, as a message of its own (RT-6.13 step 7),
+    under some post or as a reaction; a no with the id does."""
     host.pins, host.bridge.lost = trust.UNPINNED, True
     await host.asks()
     await host.dm(**how)
     assert host.claude == ([told] if told else [])
+    assert [n["text"] for n in host.bridge.notes if not n["close"]] == (
+        [permission.unposted_yes(ID)] if how == {"text": f"yes {ID}"} else [])
 
 
 async def test_only_an_explicit_refusal_takes_the_prompt_back(host: Host) -> None:
