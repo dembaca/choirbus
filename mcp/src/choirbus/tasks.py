@@ -406,15 +406,17 @@ def worked_on(post_id: str, thread: Sequence[Post], names: Mapping[str, str],
     post = next((p for p in thread if p.id == post_id), None)
     if post is None:
         return False
+    ticked = {r.user_id for r in post.reactions if a2a.is_done(r.emoji_name)}
+    by = ticked | {q.user_id for q in _live(thread) if _later_reply(q, post)}
+    return any(uid != post.user_id and uid not in foreign and _bus_agent(uid, names) for uid in by)
 
-    def other(uid: str) -> bool:
-        return uid != post.user_id and uid not in foreign and _bus_agent(uid, names)
 
-    if any(a2a.is_done(r.emoji_name) and other(r.user_id) for r in post.reactions):
-        return True
-    return any(q.thread == post.thread and q.create_at > post.create_at and q.kind not in _SERVER_KINDS
-               and not mirrored(q) and other(q.user_id) for q in _live(thread))
-
+def _later_reply(q: Post, post: Post) -> bool:
+    """`q` was written in `post`'s thread after it, by its author itself: no bridge's copy and no
+    line a server writes on its own."""
+    if q.thread != post.thread or q.create_at <= post.create_at:
+        return False
+    return q.kind not in _SERVER_KINDS and not mirrored(q)
 
 def mirrored(p: Post) -> bool:
     """A Mattermost post that names the NATS post it mirrors (`<props prefix>nats_id`): the
