@@ -1263,7 +1263,8 @@ async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, 
 async def ask_reactions(client: ChatPort, query: Mapping[str, str],
                         body: Mapping[str, Any]) -> Reply:
     """Reactions to the agent's open asks it has not been handed yet (RT-6.11):
-    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16)."""
+    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16). A console
+    answer handed over is its person's reaction of that emoji (asks.was_handed, RT-6.11 step 4)."""
     uid = await _uid(client)
     gated = gate.gated(uid)
     fresh = 0
@@ -1275,7 +1276,7 @@ async def ask_reactions(client: ChatPort, query: Mapping[str, str],
         for r in reactions:
             who, emoji = r.user_id, r.emoji_name
             key = asks.seen_key(pid, who, emoji)
-            if who != uid and key not in gated and not asks.was_seen(uid, key):
+            if who != uid and key not in gated and not asks.was_handed(uid, key):
                 fresh += 1
     return 200, {"fresh": fresh}
 

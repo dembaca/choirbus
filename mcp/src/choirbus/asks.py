@@ -7,7 +7,10 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
 
     ASK=<post_id> <epoch> <human> <root_id>  an open ask, whom it asks (- for
                                              nobody), the thread it is in
-    SEEN=<post_id>:<user_id>:<emoji>   a reaction already handed to the agent
+    SEEN=<post_id>:<user_id>:<emoji>   a reaction already handed to the agent, kept
+                                       while its ask is open; <post_id> is the ask's
+                                       whole id, a NATS one `n1:<channel>:<seq>` too,
+                                       and a console answer's key ends `@<its seq>`
     ANSWERED=<post_id>                 a trusted human answered it (RT-6.9): the
                                        wait is counted once, whatever comes next
     CHOSEN=<post_id> <answer>          the answer a trusted human's reaction picked,
@@ -56,7 +59,7 @@ import json
 import os
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -404,7 +407,7 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     for pid, val in (question or {}).items():
         qs.pop(pid, None)
         qs[pid] = val
-    seen = {s for s in seen if s.split(":", 1)[0] in asks}
+    seen = _of_open_asks(seen, asks)
     lines = [f"ASK={pid} {int(at)} {whom[pid]}".rstrip() if pid in whom
              else f"ASK={pid} {int(at)}" for pid, at in asks.items()]
     lines += [f"SEEN={s}" for s in sorted(seen)]
@@ -661,13 +664,35 @@ def seen_key(post_id: str, user_id: str, emoji: str) -> str:
     return f"{post_id}:{user_id}:{emoji}"
 
 
+def _of_open_ask(key: str, asks: Iterable[str]) -> bool:
+    """Whether a SEEN key is an open ask's (RT-6.11 step 3): it starts with the ask's id and
+    the `:` before the person. The key is never split: a NATS ask's id `n1:<channel>:<seq>`
+    holds colons itself, as may the person's id, and the `:` after the id keeps `n1:home:10`
+    from taking the keys of `n1:home:104`."""
+    return any(key.startswith(f"{pid}:") for pid in asks)
+
+
+def _of_open_asks(seen: set[str], asks: Iterable[str]) -> set[str]:
+    """The SEEN keys the file keeps: those of the open asks."""
+    open_ids = list(asks)
+    return {s for s in seen if _of_open_ask(s, open_ids)}
+
+
 def was_seen(uid: str, key: str) -> bool:
     return key in _read(uid)[1]
 
 
+def was_handed(uid: str, key: str) -> bool:
+    """The listener's question (RT-6.11 step 4): was the reaction with this key handed to the
+    agent, as itself or as a console answer (step 8), whose SEEN key is the reaction's with
+    `@<its stream sequence>` behind it? The reads show a console answer as its reaction."""
+    seen = _read(uid)[1]
+    return key in seen or any(s.startswith(f"{key}@") for s in seen)
+
+
 def mark_seen(uid: str, key: str) -> None:
     asks, seen = _read(uid)
-    if key.split(":", 1)[0] in asks:
+    if _of_open_ask(key, asks):
         seen.add(key)
         _write(uid, asks, seen)
 
