@@ -33,13 +33,15 @@ const patient = (anchor: string, waiting: Waiting | undefined) =>
   waiting && { waiting, latest: () => loadForeign(anchor) }
 
 /** Signs one record with one gesture (or, for a person who never had a passkey, asks the key list once more), sends
- * it to every target and keeps it in this browser. */
+ * it to every target and keeps it in this browser. `check` runs between the gesture and the sending, and throws where
+ * the record must not go out any more. */
 export async function signForeign(i: {
   api: ConsoleApi; anchor: string; signerKey: SignerKey; rp: string; now: number; targets: Targets
   setting: ForeignSetting; last: SavedForeign | null
   /** The highest number the agents state (`statedForeign`): a record signed elsewhere. */
   stated?: number
   waiting?: Waiting
+  check?: () => void
 }): Promise<Sent<SavedForeign>> {
   // a running number: a host takes only a newer one, so it never repeats or goes back in this browser
   const iat = Math.max(i.now, (i.last?.iat ?? 0) + 1, (i.stated ?? 0) + 1)
@@ -50,6 +52,7 @@ export async function signForeign(i: {
   const raw = await foreignRequestsEnvelope({
     signer: i.anchor, signerKey: i.signerKey, default: i.setting.def, homes, now: iat, until, rp: i.rp,
   })
+  i.check?.()
   const record: SavedForeign = {
     default: i.setting.def, homes, own: Object.keys(i.setting.own), until, iat, envelope: new TextDecoder().decode(raw),
     exp: iat + LIFE["foreign-requests"], took: [], old: held(i.last, i.now), failed: [],
@@ -122,7 +125,7 @@ function lastHere({ input, anchor, setSaved }: Acting, over = 0): SavedForeign |
 /** One gesture: the last record with `picks` applied, signed and sent. After "Start over", where a record
  * signed elsewhere stands, `picks` apply to nothing. Nothing is awaited before it. A note says why it cannot
  * start; null: another one runs, or a newer record is known. */
-function nextRecord(at: Acting, picks: ForeignPicks): Promise<Sent<SavedForeign>> | Note | null {
+function nextRecord(at: Acting, picks: ForeignPicks, check?: () => void): Promise<Sent<SavedForeign>> | Note | null {
   const { input, anchor, signing } = at
   const last = signing.busy ? false : lastHere(at, at.over)
   if (last === false) return null
@@ -131,7 +134,7 @@ function nextRecord(at: Acting, picks: ForeignPicks): Promise<Sent<SavedForeign>
   return signForeign({
     api: input.api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), targets: targets(input),
     setting: foreignBox(foreignElsewhere(last, input.mine) ? null : last, picks).draft, last,
-    stated: statedForeign(input.mine, nowSec()), waiting: signing.waiting(input.me),
+    stated: statedForeign(input.mine, nowSec()), waiting: signing.waiting(input.me), ...(check ? { check } : {}),
   })
 }
 
@@ -149,11 +152,11 @@ function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise
 
 /** One gesture over the setting this browser sent last without a signature, whole and as it is (RT-6.64 step 8).
  * What is picked and not signed yet stays picked. */
-async function signLast(at: Acting): Promise<Sent<SavedForeign>> {
-  const job = nextRecord(at, NO_FOREIGN_PICKS)
+async function signLast(at: Acting, check?: () => void): Promise<Sent<SavedForeign>> {
+  const job = nextRecord(at, NO_FOREIGN_PICKS, check)
   if (!(job instanceof Promise)) return { saved: null, problem: job?.text ?? NEWER, login: job?.login ?? null }
   const got = await job
-  if (got.saved) at.setSaved(got.saved)
+  if (got.saved) at.setSaved(loadForeign(at.anchor) ?? got.saved) // another tab may have kept a newer one
   return got
 }
 
@@ -224,7 +227,12 @@ export function useForeign(input: ForeignIn) {
     missing: stopped ? [] : view.missing,
     /** Whether the next record goes out without a signature. */
     unsigned: keys === "never",
-    signLast: () => signLast(at),
+    signLast: (check?: () => void) => signLast(at, check),
+    /** What `signLast` would sign: read from storage now; null where a newer record was signed elsewhere. */
+    kept: (): SavedForeign | null => {
+      const last = loadForeign(anchor)
+      return foreignElsewhere(last, input.mine) ? null : last
+    },
     pick: (def: ForeignLevel) => { pick((was) => ({ ...was, def })) },
     pickHome: (home: string, level: ForeignLevel | "") => { pick((was) => ({ ...was, homes: { ...was.homes, [home]: level } })) },
     take: (home: string, person: string) => {

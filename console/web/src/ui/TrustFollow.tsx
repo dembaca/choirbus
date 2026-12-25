@@ -125,17 +125,21 @@ function conditionsOf(c: FollowChoice, owner: string) {
 /** Builds the record for `choice`, has the passkey sign it (or, for a person who never had one, asks the key list
  * once more), sends it to the home's trust subject and only then keeps what was sent in this browser; a cancelled
  * gesture or a refused send keeps nothing. The person followed is named by `owner_anchor` exactly as the login
- * service gave it: the hosts compare it as it is. */
+ * service gave it: the hosts compare it as it is. `check` runs between the gesture and the sending, and throws where
+ * the record must not go out any more. */
 export async function signFollow(i: {
   api: ConsoleApi; anchor: string; signerKey: SignerKey; home: MemberHome; choice: FollowChoice; now: number; rp: string
+  check?: () => void
 }): Promise<SavedFollow> {
   const c = i.choice, owner = i.home.owner_anchor ?? ""
   const iat = nextFollowIat(loadFollows(i.anchor)[i.home.name], i.now), until = iat + TERM_MAX
   // nothing is awaited before a gesture: the browser asks for the passkey only right after a click
   if (i.signerKey === UNSIGNED) await stillNever(i.api, loadKey(i.anchor)?.cred ?? null)
-  await sender(i.api)(i.home.name, await followEnvelope({
+  const raw = await followEnvelope({
     signer: i.anchor, signerKey: i.signerKey, home: i.home.name, now: iat, until, rp: i.rp, ...conditionsOf(c, owner),
-  }))
+  })
+  i.check?.()
+  await sender(i.api)(i.home.name, raw)
   const { on, whose, sandboxed, repo, hosts } = c // no mark of an earlier record
   const s: SavedFollow = { on, whose, sandboxed, repo, hosts, until, owner, ...(i.signerKey === UNSIGNED ? { unsigned: true } : {}) }
   saveFollow(i.anchor, i.home.name, s)

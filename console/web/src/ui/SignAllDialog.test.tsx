@@ -2,18 +2,19 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { SignAllDialog } from "./SignAllDialog"
 import type { RowState, SignRow, SignRun } from "./signRun"
+import type { Note } from "./useApprovals"
 
 const JAN = 1_800_705_600, MAR = 1_805_889_600
 const act = { sign: () => {}, later: () => {} }
 const row = (id: string, state: RowState, patch: Partial<SignRow["item"]> = {}): SignRow => ({
-  state, item: { id, what: "Accept tasks from", lines: [{ home: id, text: "Coordinator" }], on: state === "ok",
+  state, item: { id, seen: id, what: "Accept tasks from", lines: [{ home: id, text: "Coordinator" }], on: state === "ok",
     until: state === "ok" ? MAR : null, sign: async () => MAR, ...patch },
 })
 const foreign = (state: RowState): SignRow => row("foreign", state, {
   what: "Accept foreign requests from", lines: [{ home: "garden", text: "People I approve" }, { home: "recipes", text: "Nobody" }], on: true, until: JAN,
 })
-const html = (rows: SignRow[], patch: Partial<SignRun> = {}): string =>
-  renderToStaticMarkup(<SignAllDialog run={{ rows, at: 0, login: null, ...patch }} act={act} />)
+const html = (rows: SignRow[], patch: Partial<SignRun> = {}, shown: { busy?: boolean; note?: Note } = {}): string =>
+  renderToStaticMarkup(<SignAllDialog run={{ rows, at: 0, stale: false, ...patch }} act={act} busy={shown.busy ?? false} note={shown.note ?? null} />)
 
 describe("the dialog after the first passkey (RT-6.64 step 8)", () => {
   it("lists a row per signature: a follow Off, the foreign requests On until their end, home by home", () => {
@@ -28,7 +29,7 @@ describe("the dialog after the first passkey (RT-6.64 step 8)", () => {
   })
 
   it("while it waits: the row in hand, the place, no second gesture", () => {
-    const box = html([row("recipes", "now"), foreign("open")])
+    const box = html([row("recipes", "now"), foreign("open")], {}, { busy: true })
     expect(box).toContain('sign__row--now" aria-current="step"')
     expect(box).toContain('aria-label="waiting for your passkey"')
     expect(box).toContain(">1 of 2<")
@@ -45,10 +46,22 @@ describe("the dialog after the first passkey (RT-6.64 step 8)", () => {
     for (const t of ['title="Nothing was sent (rate)."', ">Refused<", ">1 of 2 signed<", ">Try again<"]) expect(box).toContain(t)
   })
 
-  it("with a login that is too old: Log in again in the button's place", () => {
-    const box = html([row("recipes", "ok"), foreign("open")], { at: 1, login: "/login?fresh=1" })
-    expect(box).toMatch(/href="\/login\?fresh=1"[^>]*>Log in again</)
-    expect(box).not.toContain(">Continue<")
+  it("a row that was read anew says Changed until its own click", () => {
+    const box = html([row("recipes", "ok"), { ...foreign("open"), changed: true }], { at: 1 })
+    for (const t of [">Changed<", ">2 of 2<", ">Continue<"]) expect(box).toContain(t)
+  })
+
+  it("with a login that ran out: the button Sign in again, no link away and no explaining text", () => {
+    const box = html([row("recipes", "ok"), foreign("open")], { at: 1, stale: true })
+    expect(box).toMatch(/<button type="button" class="homes-primary">Sign in again<\/button>/)
+    expect(box).not.toMatch(/>Continue<|<a |<p[ >]/)
+  })
+
+  it("while the pop-up is open: no second click; the note where none came, with the plain fresh login if it was blocked", () => {
+    expect(html([foreign("open")], {}, { busy: true })).toMatch(/disabled="">Sign</)
+    const box = html([foreign("open")], {}, { note: { text: "Sign-in pop-up blocked.", login: "/login?fresh=1" } })
+    expect(box).toContain('Sign-in pop-up blocked. <a href="/login?fresh=1">Sign in again</a>')
+    expect(box).toMatch(/class="homes-primary">Sign</)
   })
 
   it("once all are signed: Done alone", () => {
@@ -59,6 +72,6 @@ describe("the dialog after the first passkey (RT-6.64 step 8)", () => {
   })
 
   it("shows nothing while it is not open", () => {
-    expect(renderToStaticMarkup(<SignAllDialog run={null} act={act} />)).toBe("")
+    expect(renderToStaticMarkup(<SignAllDialog run={null} act={act} busy={false} note={null} />)).toBe("")
   })
 })
