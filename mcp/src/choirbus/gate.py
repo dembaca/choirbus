@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import a2a, channel, identity, lease, owners, session_file, tasks
 from .model import Mark, Post
@@ -359,6 +359,15 @@ def wake_reason(kind: str, post: Post, in_my_thread: bool) -> str:
     if in_my_thread:
         return "thread"
     return "broadcast" if post.to == a2a.ALL or channel.broadcast(post.message) else ""
+
+
+def digest_only(uid: str, event: Any, why: str) -> bool:
+    """Whether the push leaves an inbox event's post that names nobody here (`why`, wake_reason) to the digest: not
+    where this session is woken for a plain post of the home (lease.plain_wake: the awaited taker, the author's
+    circle), which one in a guest channel or the lobby is not."""
+    if why:
+        return False
+    return event.guest or event.lobby or not lease.plain_wake(uid, event.post.user_id)
 
 
 async def author_name(client: ChatPort, post: Post) -> str:

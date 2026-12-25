@@ -857,7 +857,7 @@ class WebSocketInbox:
                 if mine is None:
                     return  # unsure: as before, the push wakes rather than holds
             why = gate.wake_reason(event.kind, post, bool(mine))
-            event.digest_only = self._digest_only(event, why)
+            event.digest_only = gate.digest_only(me, event, why)
             # A foreign agent (ADR-001) wakes the worker as a request when it
             # names it or answers in its thread; only its broadcasts are gated.
             if not why or (cls == gate.FOREIGN and why != "broadcast"):
@@ -885,12 +885,6 @@ class WebSocketInbox:
             event, who, root if answer else "", dm=dm, guest=guest))
         self._gate_tasks.add(task)
         task.add_done_callback(self._gate_tasks.discard)
-
-    def _digest_only(self, event: ClassifiedEvent, why: str) -> bool:
-        """Whether the push leaves a post that names nobody here to the digest: not where this session is woken for
-        a plain post of the home (lease.plain_wake: the awaited taker, the author's circle)."""
-        return not why and bool(event.guest or event.lobby
-                                or not lease.plain_wake(self._bot_user_id or "", event.post.user_id))
 
     async def _after_gate(self, event: ClassifiedEvent, who: str, root: str, *, dm: bool,
                           guest: str = "") -> None:
@@ -1017,7 +1011,9 @@ class WebSocketInbox:
         threads and reactions to an open ask are all queued events."""
         found: dict[str, list[ClassifiedEvent]] = {}
         for e in self._waiting():
-            if not e.gated and not e.digest_only and e.kind not in OWN_EVENTS:
+            if e.gated or e.digest_only:
+                continue
+            if e.kind not in OWN_EVENTS:
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]
