@@ -733,7 +733,7 @@ def overlay(file_state: trust.State, now: float | None = None) -> trust.State:
             return _resolved[1]
         state, info = _resolve(file_state, (owner, login), rec, got, at)
         if dropped and not state.pinned:  # not "no key list": it is not known (#1538)
-            state, info = _closed(DROPPED), {**info, "source": "memory", "problem": DROPPED}
+            state, info = _closed(DROPPED, unread=owner == login), {**info, "source": "memory", "problem": DROPPED}
         _resolved = None if info.pop("transient", False) else (key, state, info)  # a failed lock is tried again
         _shown.clear()
         _shown.update(info)

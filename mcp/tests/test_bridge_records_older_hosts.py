@@ -195,11 +195,13 @@ PROVEN = {
         # #1494 (0.133.0): decode_attestation reads the optional `owner_key_list` (absent or unknown: says nothing)
         # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again
+        # merged with #1495's `unread` above, which a dropped list of the own login now carries too: the tags pass again
         # #1494 part 2 (0.133.0): the trust handler hands an unsigned setting to unsigned.py, and follow.py and
         # foreignrecord.py ask what it stands on, which this walk reaches; no reader of a bridge record changed: again
         # the merge of #1494 part 2 with dev's step 4 of RT-6.63 (`unread`, foreignterm): the walk reaches both, no
         # reader changed: again; the unsigned setting's doubt goes by foreignterm's clock too, the same: again
-        "b5eb72b4b9c136e7b288962e177a7bb444f48208dce73dd3524582a64a187e72",
+        # merged with the follow-up of #1538 for a dropped list above: the walk reaches both, no reader changed: again
+        "e03bba5f77142ada40842315c917012afde35a0017eff0b11e2c481244401fb9",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

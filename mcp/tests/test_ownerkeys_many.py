@@ -67,6 +67,28 @@ def test_a_dropped_record_closes_the_host_while_its_own_login_is_not_known(host:
     assert _nothing_counts(_state_now())
 
 
+def test_a_dropped_record_of_the_own_login_is_one_not_read_yet(host: Path) -> None:
+    """RT-6.63 step 4: another circle's requests wait for it (`State.unread`), as for one that is late; not where
+    the attested owner is not known to be this host's own login."""
+    _keys(ALICE, OWN)
+    _others(HELD)
+    for login, unread in ((ALICE, True), ("", False), (BOB, False)):
+        _who(ALICE, login)
+        state = _state_now()
+        assert _nothing_counts(state) and state.unread is unread
+
+
+def test_the_attested_owner_s_and_the_own_login_s_records_both_stay_where_they_differ(host: Path) -> None:
+    """Nothing counts then (step 7a), but neither is dropped, so either is read once the two agree."""
+    _who(BOB, ALICE)
+    _keys(ALICE, OWN)
+    _keys(BOB, BOB_PC)
+    _others(HELD)
+    assert _nothing_counts(_state_now()) and {ALICE, BOB} <= set(ownerkeys._records)
+    _who(ALICE, ALICE)
+    assert _creds(_state_now()) == {OWN.cred}
+
+
 def test_a_drop_changes_an_answer_already_given(host: Path) -> None:
     """The owner is attested, runs out while the records arrive, and is attested again, all in one minute."""
     _who(ALICE, ALICE)

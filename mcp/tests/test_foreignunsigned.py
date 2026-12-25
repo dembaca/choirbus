@@ -352,13 +352,20 @@ def test_it_holds_on_after_the_first_passkey_and_a_restart_and_nothing_newer_rep
     assert got.level == TODAY and "ended on" in got.why
 
 
-def test_it_holds_on_while_the_key_list_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The key list, read or not, changes nothing about the noted record: no doubt, so no 15 minutes and then today's rule."""
+@pytest.mark.parametrize("dropped", [False, True], ids=["late", "dropped"])
+def test_it_holds_on_while_the_key_list_is_not_read(dropped: bool, host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The key list, read or not, changes nothing about the noted record: no doubt, so no 15 minutes and then today's rule.
+    Dropped: before the login was known, on a host that remembers no key (RT-6.55 step 5a)."""
     w.send(APPROVED)
     assert w.setting().level == "approved"
     _first_passkey()
     assert w.setting().unsigned and w.trust.load().pinned
     w.restart("listed")
+    if dropped:
+        ownerkeys._dropped.add(ALICE)
+        for f in host.glob("owner_keys*"):
+            f.unlink()
+        assert w.trust.load().problem == ownerkeys.DROPPED
     w.send(APPROVED)
     assert w.trust.load().unread
     got = _a_long_doubt(monkeypatch)

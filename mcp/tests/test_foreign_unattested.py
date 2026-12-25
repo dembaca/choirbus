@@ -406,20 +406,65 @@ async def test_a_host_that_knows_no_setting_waits_for_no_key_list(start: Callabl
 
 # --- the attestation is read, the owner's key list is not ---------------------------------------------------------
 
-def _drop() -> None:
-    """The owner's key list came before this host knew its owner or its own login, and went for other people's (#1538)."""
-    ownerkeys._records.pop(ME, None)
-    ownerkeys._dropped.add(ME)
+OTHERS = tuple(_keys(f"person{n}") for n in range(ownerkeys.HELD_ANCHORS))
 
 
-@pytest.mark.parametrize("dropped", [False, True], ids=["late", "dropped"])
-async def test_a_request_waits_for_the_owner_s_key_list(start: Callable[[], Process], asked: list[str],
-                                                        dropped: bool) -> None:
-    """Late: it comes on a stream and a consumer of its own."""
+@pytest.mark.parametrize("before", [True, False], ids=["before the attestation", "after it"])
+async def test_the_owner_s_key_list_outlasts_sixteen_other_people_s(
+        start: Callable[[], Process], asked: list[str], before: bool) -> None:
+    """#1541 in place of the two tests of a key list dropped for other people's: `ownerkeys._make_room` spares the
+    owner's and the own login's record, also when the others come before the owner's attestation is read, so a
+    request is asked about at once, never left waiting for a key list the host had (RT-6.55 step 5a)."""
+    now = time.time()
+    p = start()
+    await p.replayed(now)
+    raw = await _set()
+    await p.end()
+    p = start()
+    if before:  # the key lists before the attestation: only the own login is known; none comes again after it
+        assert ownerkeys._owner() == "" and ownerkeys.own_login() == ME
+        p.keys = ()
+        for seq, (anchor, record) in enumerate((_keys(), *OTHERS), 1):
+            ownerkeys.offer(record, anchor, seq)
+    else:
+        p.keys = (_keys(), *OTHERS)
+    await p.replayed(now + 1, raw)
+    await p.inbox.ensure_connected()
+    assert ownerkeys.record_of(ME) is not None and len(ownerkeys._records) == ownerkeys.HELD_ANCHORS
+    post = await p.dm(7, now + 2)
+    await until(lambda: bool(asked), what="the ask")
+    await _settled()
+    assert len(asked) == 1 and p.reached() == [] and p.kept(post).ask == asked[0]
+
+
+async def test_a_request_waits_for_a_key_list_dropped_before_the_login_was_known(
+        start: Callable[[], Process], asked: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.55 step 5a on a host that remembers no key: the owner's list is known to exist, so it is one not read
+    yet, never an owner without keys."""
     now = time.time()
     p, _raw_ = await _with_keys(start, now, ())
-    if dropped:
-        _drop()
+    for f in (tmp_path / "login").glob("owner_keys*"):
+        f.unlink()
+    login = ownerkeys._login
+    monkeypatch.setattr(ownerkeys, "_owner", lambda: "")
+    monkeypatch.setattr(ownerkeys, "_login", lambda: "")
+    for seq, (anchor, record) in enumerate((_keys(), *OTHERS), 1):
+        ownerkeys.offer(record, anchor, seq)
+    monkeypatch.setattr(ownerkeys, "_owner", lambda: ME)
+    monkeypatch.setattr(ownerkeys, "_login", login)
+    assert ownerkeys.record_of(ME) is None and trust.load().problem == ownerkeys.DROPPED
+    await p.dm(7, now + 2)
+    await _settled()
+    assert p.reached() == [] and not asked
+    ownerkeys.offer(_keys()[1], ME, 99)
+    await until(lambda: len(asked) == 1, what="the ask")
+    assert p.reached() == []
+
+
+# Its own stream and consumer, read late (a key list the host had is never dropped once its login is known: above).
+async def test_a_request_waits_for_the_owner_s_key_list(start: Callable[[], Process], asked: list[str]) -> None:
+    now = time.time()
+    p, _raw_ = await _with_keys(start, now, ())
     post = await p.dm(7, now + 2)
     await _settled()
     assert p.reached() == [] and not asked
@@ -507,14 +552,26 @@ async def test_the_first_sweep_is_done_only_once_the_key_list_is_read(
     assert not asks.is_open(p.me, asked[0]) and p.reached() == []
 
 
+def _drop() -> None:
+    """The owner's key list came before this host knew its owner or its own login, and went for other people's (#1538)."""
+    ownerkeys._records.pop(ME, None)
+    ownerkeys._dropped.add(ME)
+
+
+@pytest.mark.parametrize("remembers", [True, False], ids=["with a memory of the keys", "without one"])
 async def test_a_running_process_that_lost_the_key_list_keeps_a_checked_nobody(
-        start: Callable[[], Process], asked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+        start: Callable[[], Process], asked: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+        remembers: bool) -> None:
     clock = _clock(monkeypatch)
     p, now = start(), time.time()
     await p.replayed(now)
     await _set("nobody")
     await p.inbox.ensure_connected()
     _drop()
+    if not remembers:
+        for f in (tmp_path / "login").glob("owner_keys*"):
+            f.unlink()
+    assert trust.load().unread
     await _lasts(clock, foreignrecord.WAIT_SEC + 1)
     await p.dm(7, now + 1)
     await _settled()
