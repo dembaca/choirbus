@@ -9372,7 +9372,8 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
       with the verifier at the token endpoint and checks `preferred_username` against the expected
       owner as today (RT-6.34 step 3); then the login goes on as today.
    5. One login at a time, as today: a second `join` while one waits joins the waiting one. The
-      dialog waits at most 5 minutes for the redirect.
+      dialog waits at most 5 minutes for the redirect, and no longer than the login has no token:
+      a token by the device login ends the wait as "joined" (amended for #1617).
    6. While no token is there, the hook's `systemMessage` tells the person at every prompt:
       "choirbus: not on the bus · type /choirbus:join". It never reaches the model.
 3. **The fallback: the device login, shown in the console.** It runs when the client offers no

@@ -154,6 +154,18 @@ async def test_a_code_while_a_token_is_held_is_dropped_not_kept_and_not_revoked(
     assert script.revoked == [] and stored(store) == "refresh-secret-1"  # their own token (#1315, #1365)
 
 
+async def test_signed_in_wakes_on_a_token_whichever_way_and_not_before():
+    """#1617: `signed_in` ends once a token request gives a token, and at once while one is held."""
+    script = CodeScript(pending=3)
+    lg = mk(script)
+    waiter = asyncio.create_task(lg.signed_in())
+    await asyncio.sleep(0.02)
+    assert not waiter.done()
+    await lg.access_token()  # the device approval, after three polls
+    assert await asyncio.wait_for(waiter, 1) == "alice"
+    assert await asyncio.wait_for(lg.signed_in(), 1) == "alice"
+
+
 # --- the tool's two rounds ------------------------------------------------------------------
 
 class Caps:
@@ -222,6 +234,77 @@ async def test_the_redirect_signs_in_even_before_the_person_answers_the_dialog(r
             break
         await asyncio.sleep(0.02)
     assert lg.state().state == "token"
+
+
+def _port_of(first) -> int:
+    redirect = parse_qs(urlsplit(first.input_requests[jointool.KEY].params.url).query)["redirect_uri"][0]
+    return urlsplit(redirect).port
+
+
+async def test_a_device_approval_before_the_answer_ends_the_wait_and_closes_the_listener(running):
+    """#1617 (RT-6.34 step 3): the device login, shown beside the dialog, brings the token first;
+    the wait ends at once, the listener closes, and "accept" reads "signed in", not "not signed in"."""
+    lg, script = running
+    device = asyncio.create_task(lg.access_token())
+    await asyncio.sleep(0.05)
+    first = await _run()
+    script.errors.clear()  # the person approves the device login
+    await asyncio.wait_for(device, 2)
+    _, task = jointool._flows[first.request_state]
+    assert await asyncio.wait_for(asyncio.shield(task), 2) == jointool.JOINED.format(user="alice")
+    with pytest.raises(OSError):
+        await asyncio.open_connection("127.0.0.1", _port_of(first))
+    done = await _run(answer="accept", state=first.request_state)
+    assert done == jointool.JOINED.format(user="alice") and not script.exchanges
+
+
+async def test_a_device_approval_after_accept_ends_the_wait(running):
+    """#1617: the person chose "I'm done" and then approved the device login instead: round 2
+    answers "signed in" as soon as the token is there, long before the listener's limit."""
+    lg, script = running
+    device = asyncio.create_task(lg.access_token())
+    await asyncio.sleep(0.05)
+    first = await _run()
+    answer = asyncio.create_task(_run(answer="accept", state=first.request_state))
+    await asyncio.sleep(0.05)
+    assert not answer.done()  # still waiting for a sign-in
+    script.errors.clear()
+    assert await asyncio.wait_for(answer, 2) == jointool.JOINED.format(user="alice")
+    await device
+    assert not script.exchanges
+
+
+async def test_the_redirect_and_the_device_approval_at_once_make_one_login(running):
+    """#1617: both ways end at nearly the same moment: "signed in" either way, one token held, the
+    code's response (if it came second) dropped and not revoked (#1315)."""
+    lg, script = running
+    device = asyncio.create_task(lg.access_token())
+    await asyncio.sleep(0.05)
+    first = await _run()
+    script.errors.clear()
+    await _browse(first.input_requests[jointool.KEY].params.url)
+    await asyncio.wait_for(device, 2)
+    done = await asyncio.wait_for(_run(answer="accept", state=first.request_state), 2)
+    assert done == jointool.JOINED.format(user="alice")
+    assert lg.state().state == "token" and script.revoked == [] and len(script.exchanges) <= 1
+
+
+async def test_at_the_limit_a_token_held_by_then_is_signed_in(running, monkeypatch):
+    """#1617: at codeflow.WAIT_SEC the tool looks at the login before it says "not signed in"."""
+    lg, _ = running
+    monkeypatch.setattr(codeflow, "WAIT_SEC", 0.05)
+    monkeypatch.setattr(lg, "signed_in", lambda: asyncio.Event().wait())  # no wake-up: only the look at the end
+    first = await _run()
+    lg._ok, lg._user = True, "alice"
+    done = await asyncio.wait_for(_run(answer="accept", state=first.request_state), 2)
+    assert done == jointool.JOINED.format(user="alice")
+
+
+async def test_at_the_limit_without_a_token_it_is_not_signed_in(running, monkeypatch):
+    monkeypatch.setattr(codeflow, "WAIT_SEC", 0.05)
+    first = await _run()
+    done = await asyncio.wait_for(_run(answer="accept", state=first.request_state), 2)
+    assert done == jointool.NOT_SIGNED.format(why="no sign-in came back in time")
 
 
 async def test_decline_closes_the_listener_and_leaves_the_device_login(running):
