@@ -5128,16 +5128,23 @@ async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
         log.info("no routes for the crown mark: %s", exc)
         return
     for e, item, wake in zip(events, items, wakes, strict=False):
-        if not wake or item.get("gated"):
-            continue
-        mine = await _in_my_thread(item, uid)
-        if mine is None:
-            continue
-        root = slim.root_of(item)
-        _mark_crown(item, channel.wake_reason(
-            {**item, channel.CHANNEL_ID: e.post.channel_id}, coordinator=True, in_my_thread=mine,
-            my_root=bool(root) and root in _my_roots, routes=routes,
-            agent_thread=await _agent_thread(item, uid, wake)), wake)
+        if wake and not item.get("gated"):
+            await _mark_returned(e, item, uid, wake, routes)
+
+
+async def _mark_returned(e: Any, item: dict[str, Any], uid: str, wake: str, routes: Any) -> None:
+    """_crown_events for one post that would wake as the crown or for a circle; no mark where its
+    thread is unsure, or an agent has dealt with it (#1614: the listener's sessions read here)."""
+    mine = await _in_my_thread(item, uid)
+    if mine is None:
+        return
+    root = slim.root_of(item)
+    _mark_crown(item, channel.wake_reason(
+        {**item, channel.CHANNEL_ID: e.post.channel_id}, coordinator=True, in_my_thread=mine,
+        my_root=bool(root) and root in _my_roots, routes=routes,
+        agent_thread=await _agent_thread(item, uid, wake)), wake)
+    if _woken_plain(item) and await _worked_on(item):
+        _mark_crown(item, "")
 
 
 async def _wakes_now(item: dict[str, Any]) -> bool:
@@ -5165,19 +5172,8 @@ async def _wakes_unworked(item: dict[str, Any]) -> bool:
 
 
 async def _worked_on(item: dict[str, Any]) -> bool:
-    """tasks.worked_on by a fresh read of the post's thread; False where it cannot be read: a
-    post is handed over once too often rather than lost."""
-    try:
-        client = _get_client()
-        pid = item["post"]["id"]
-        posts = (await client.thread(slim.root_of(item) or pid)).posts
-        ids = {p.user_id for p in posts} | {r.user_id for p in posts for r in p.reactions}
-        ids.discard("")
-        names = await client.usernames(ids)
-        return tasks.worked_on(pid, posts, names, set(await owners.foreign(client, ids)))
-    except Exception as exc:  # noqa: BLE001 — in doubt: hand it over
-        log.info("held post's thread not read for the crown: %s", exc)
-        return False
+    """hookapi.worked_on for a delivered item."""
+    return await hookapi.worked_on(_get_client(), item["post"]["id"], slim.root_of(item))
 
 
 async def _pushed_later(item: dict[str, Any]) -> None:

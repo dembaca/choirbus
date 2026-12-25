@@ -400,9 +400,10 @@ _SERVER_KINDS = (a2a.REMINDER, a2a.USAGE)
 
 def worked_on(post_id: str, thread: Sequence[Post], names: Mapping[str, str],
               foreign: Collection[str] = ()) -> bool:
-    """RT-6.6 step 5: an agent is known to have dealt with the post: a later reply of its own in
-    the thread, or its ✅ on the post. Never the post's author, a foreign agent or a person. A 👀
-    says only that the post arrived."""
+    """RT-6.6 step 5: an agent is known to have dealt with the post: a later reply under its crown
+    in the thread, or its ✅ on the post. Never the post's author, a foreign agent or a person. A 👀
+    says only that the post arrived. The 👑 in a text is anyone's to type: a hint among this owner's
+    agents, never authority."""
     post = next((p for p in thread if p.id == post_id), None)
     if post is None:
         return False
@@ -412,11 +413,12 @@ def worked_on(post_id: str, thread: Sequence[Post], names: Mapping[str, str],
 
 
 def _later_reply(q: Post, post: Post) -> bool:
-    """`q` was written in `post`'s thread after it, by its author itself: no bridge's copy and no
-    line a server writes on its own."""
+    """`q` was written in `post`'s thread after it, under the crown, by its author itself: no
+    bridge's copy and no line a server writes on its own. A member's status or remark has no crown
+    and answers nothing."""
     if q.thread != post.thread or q.create_at <= post.create_at:
         return False
-    return q.kind not in _SERVER_KINDS and not mirrored(q)
+    return q.kind not in _SERVER_KINDS and not mirrored(q) and a2a.head(q.message).crowned
 
 def mirrored(p: Post) -> bool:
     """A Mattermost post that names the NATS post it mirrors (`<props prefix>nats_id`): the

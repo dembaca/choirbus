@@ -118,8 +118,8 @@ async def _acted(g: Any, a: Answer, claimed: Held) -> None:
         await once_note(g.client, held)  # the record is the console's to write, never the host's
     if a.got in foreignhold.RELEASED:
         await g.release(claimed)
-    await _close(g.client, held.ask)
     await g.ask_waiting()  # a slot is free
+    await _close(g.client, held.ask)  # last: a slow ✅ holds up no next ask
 
 
 async def _close(client: ChatPort, ask: str) -> None:
