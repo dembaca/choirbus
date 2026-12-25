@@ -12,17 +12,24 @@ state key; each is a new NatsPort (its own memory) with a new inbox.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import time
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from fakes import WORK, FakeChat, FakeEvents, read_frames
+from test_console_answer import ASK_ID, SEQ, World
 from test_nats_port import ALICE, ME
 from test_planb_gate5_replay import History
 from test_planb_piece6 import HUMAN, MM_COPY, P, _att, _person, _world
+from test_signed_approval_answer import _approval as signed_approval
+from test_signed_approval_answer import _send as signed_send
+from test_signed_approval_answer import _world as signed_world
 
 from choirbus import asks, compose, hookapi, identity, ownpost, server, session_file, stall, stats, watermark
 from choirbus.model import Post
@@ -40,6 +47,10 @@ from choirbus.natsbus import (
 from choirbus.websocket_inbox import WebSocketInbox
 
 NATS_LANE = f"{WORK}{watermark.NATS_LANE}"
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
 MM_ASK = "a" * 26  # an ask with a Mattermost post id
 DEMBACA = person_id("dembaca")  # `hu:dembaca`: a person's id over NATS holds a colon too
 
@@ -146,6 +157,14 @@ class Proc:
 
     async def reactions(self) -> list[dict[str, Any]]:
         return [i for i in await self.items() if i["kind"] == "reaction"]
+
+    async def queued(self, n: int = 1) -> None:
+        """The reader took what the source held: `n` events wait in the inbox's queue."""
+        for _ in range(200):
+            if self.inbox._queue.qsize() >= n:
+                return
+            await asyncio.sleep(0.005)
+        raise AssertionError(f"{self.inbox._queue.qsize()} event(s) queued, not {n}")
 
     async def thumb(self, ask: str, emoji: str = "+1", *, anchor: str = "dembaca", seq: int = 0) -> None:
         """The bridge's event of a person's reaction on the ask's copy (RT-6.42 step 7), as the
@@ -279,6 +298,119 @@ async def test_a_console_answer_is_not_handed_over_again_by_the_next_process(
     await p2.inbox.close()
 
 
+# --- a console answer the reads show as its person's reaction (the backfill's read) ----------------
+
+async def test_a_console_answer_handed_over_is_not_read_again_as_a_thumbs_up_at_a_reconnect(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.11 steps 3 and 8: the port keeps a console answer for the reads as its person's
+    reaction, with no `via` and no sequence. The backfill of a reconnect reads the open asks'
+    reactions: the answer handed over under `…@<seq>` is no new 👍."""
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    await p.console(ask, "go", 700)
+    (item,) = await p.reactions()
+    assert item["via"] == "console"
+    assert [r.emoji_name for r in await p.port.reactions(ask)] == ["+1"]  # what the backfill reads
+    await p.inbox._backfill()  # the source came back
+    assert await p.reactions() == []
+    assert seen_lines() == [f"{asks.seen_key(ask, DEMBACA, '+1')}@700"]
+    await p.inbox.close()
+
+
+async def test_a_console_answer_still_in_the_queue_is_not_read_again_as_a_thumbs_up_at_a_reconnect(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same before the agent collected it: one event, the console's, not a second plain 👍."""
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    await p.console(ask, "go", 700)
+    await p.queued()
+    await p.inbox._backfill()
+    (item,) = await p.reactions()
+    assert item["via"] == "console" and item["answer"] == "yes"
+    await p.inbox._backfill()
+    assert await p.reactions() == []
+    await p.inbox.close()
+
+
+@pytest.mark.parametrize("collected", [True, False], ids=["handed over by process 1", "never collected"])
+async def test_a_replayed_console_answer_is_not_read_again_as_a_thumbs_up_by_the_next_process(
+        monkeypatch: pytest.MonkeyPatch, collected: bool) -> None:
+    """The next process: the ask and the console answer are replayed into its port before its
+    inbox opens, and only then the backfill reads the ask's reactions. Handed over before, the
+    answer comes no more; never collected, it comes once, as the console's: where the read was
+    queued before the reader took the answer from the source, the answer takes its place."""
+    p1 = process(monkeypatch)
+    ask = await ask_over_nats()
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    own = p1.port._posts["home"][seq]
+    await p1.inbox.ensure_connected()
+    await p1.console(ask, "go", 700)
+    if collected:
+        assert len(await p1.reactions()) == 1
+    await p1.inbox.close()
+
+    p2 = process(monkeypatch)
+    await p2.port._on_event(Event("home", ME, seq, own.create_at / 1000, Message("post", own.message)))
+    await p2.console(ask, "go", 700)
+    assert [r.emoji_name for r in await p2.port.reactions(ask)] == ["+1"]
+    await p2.inbox.ensure_connected()
+    got = await p2.reactions()
+    assert [(i.get("via"), i["answer"]) for i in got] == ([] if collected else [("console", "yes")])
+    await p2.inbox._backfill()
+    assert await p2.reactions() == []
+    assert seen_lines() == [f"{asks.seen_key(ask, DEMBACA, '+1')}@700"]
+    await p2.inbox.close()
+
+
+async def test_a_console_answer_that_comes_after_its_read_was_handed_over_is_no_second_answer(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The read first and already handed over, as a plain 👍 (the pusher took it before the
+    reader had the answer): the unsigned console answer behind it is that answer, not a second
+    one, and both keys are SEEN, so the next process, delivered the answer again, knows it."""
+    p1 = process(monkeypatch)
+    ask = await ask_over_nats()
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    own = p1.port._posts["home"][seq]
+    plain = asks.seen_key(ask, DEMBACA, "+1")
+    await p1.inbox.ensure_connected()
+    p1.port._keep_reaction("home", seq, "+1", DEMBACA, now_ms())  # the reads show it, the source still holds it
+    await p1.inbox._backfill()
+    (item,) = await p1.reactions()
+    assert "via" not in item and item["answer"] == "yes"
+    await p1.console(ask, "go", 700)
+    assert await p1.reactions() == []
+    assert seen_lines() == [plain, f"{plain}@700"]
+    await p1.inbox.close()
+
+    p2 = process(monkeypatch)
+    await p2.port._on_event(Event("home", ME, seq, own.create_at / 1000, Message("post", own.message)))
+    await p2.console(ask, "go", 700)
+    await p2.inbox.ensure_connected()
+    assert await p2.reactions() == []
+    await p2.inbox.close()
+
+
+async def test_a_thumbs_up_given_while_nobody_listened_is_still_read_by_the_backfill(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The chat's own 👍 keeps its way: read from the ask's reactions at the backfill, once; and
+    a console answer of another emoji or person hides none."""
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    await p.console(ask, "no", 700)
+    assert [i["answer"] for i in await p.reactions()] == ["no"]
+    ref = parse_post_id(ask)[1]  # type: ignore[index]
+    p.port._keep_reaction("home", ref, "+1", person_id("erin"), now_ms())  # in the reads, never told
+    await p.inbox._backfill()
+    got = await p.reactions()
+    assert [i["post"]["id"] for i in got] == [asks.seen_key(ask, person_id("erin"), "+1")]
+    await p.inbox._backfill()
+    assert await p.reactions() == []
+    await p.inbox.close()
+
+
 class _Chat(FakeChat):
     def __init__(self) -> None:
         super().__init__(uid=ME, username="agent-me", trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"},
@@ -320,10 +452,6 @@ async def test_a_thumbs_up_on_an_ask_with_a_mattermost_id_is_not_handed_over_aga
 
 
 # --- the lab's path: the ask replayed past the read mark, the 👍 in the bridge's history -----------
-
-def now_ms() -> int:
-    return int(time.time() * 1000)
-
 
 async def first(monkeypatch: pytest.MonkeyPatch, history: History) -> Proc:
     """Process 1: announced (a HELLO), an agent's mention handed over, three own posts."""
@@ -460,3 +588,116 @@ async def test_a_reaction_handed_over_wakes_the_listener_no_more(
     await p.thumb(ask, "-1", seq=601)
     assert await _fresh(http) == 1
     assert [i["answer"] for i in await p.reactions()] == ["no"] and await _fresh(http) == 0
+
+
+# --- a signed console answer (RT-6.56) beside the chat's 👍 -----------------------------------------
+
+async def _signed_world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> World:
+    """A host that pins keys with an open `effect` ask (test_signed_approval_answer), the ask's
+    own post in the port's memory, so the reads show its reactions, and the listen gates open."""
+    hookapi._own_cache.clear()
+    w = signed_world(monkeypatch, tmp_path)
+    (ask,) = server._open_asks()
+    await w.port._on_event(Event("home", ME, SEQ, ask.asked, Message("post", "ask: Merge PR 118?")))
+    w.port._project_name = "proj"
+    ownpost.record(ME, WORK, Post(id="n1:home:5", channel_id=WORK, user_id=ME,
+                                  create_at=now_ms() - 3_600_000, message="HELLO · agent-me"))
+    monkeypatch.setattr(server, "_inbox", w.inbox)
+    monkeypatch.setattr(stall, "waiting", lambda: False)
+    return w
+
+
+async def _handed(w: World) -> list[dict[str, Any]]:
+    """What wait_for_events hands to the agent (World.items only takes), the reactions."""
+    out: list[dict[str, Any]] = []
+    while got := await w.inbox.wait_for_events(timeout_sec=0.4, max_events=10):
+        out += await server._event_items(got)
+    return [i for i in out if i["kind"] == "reaction"]
+
+
+@contextlib.asynccontextmanager
+async def _hooks(client: Any) -> AsyncIterator[httpx.AsyncClient]:
+    async def get() -> Any:
+        return client
+
+    api = hookapi.HookAPI(get)
+    await api.start(write_file=False)
+    try:
+        async with httpx.AsyncClient(base_url=api.endpoint, timeout=10,
+                                     headers={"Authorization": f"Bearer {api.key}"}) as http:
+            yield http
+    finally:
+        await api.close()
+
+
+async def test_a_signed_go_from_the_console_after_an_unsigned_thumbs_up_arrives_and_wakes_the_listener(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.11 step 8, #1168: on a host that pins keys the chat's 👍 approved nothing; the same
+    person's signed go from the console is the answer that approves. It is told (`via`,
+    `signed`) although its reaction's key is SEEN, and it wakes the listener by the inbox's
+    count, while `/v1/ask-reactions` has nothing new for it; a reconnect's read brings no 👍."""
+    w = await _signed_world(monkeypatch, tmp_path)
+    started = now_ms()
+    try:
+        async with _hooks(server._get_client()) as http:
+            await w.inbox.ensure_connected()
+            await w.chat("+1")
+            (item,) = await _handed(w)
+            assert "via" not in item and item["unsigned"] is True and not item.get("signed")
+            assert seen_lines() == [asks.seen_key(ASK_ID, DEMBACA, "+1")]
+            assert await _fresh(http) == 0 and not (await _wake(http, started))["wake"]
+
+            card, env = signed_approval(w)
+            await signed_send(w, "go", card, env)
+            for _ in range(200):
+                if w.inbox._queue.qsize():
+                    break
+                await asyncio.sleep(0.005)
+            assert await _fresh(http) == 0  # the reads show the same person's 👍, which is SEEN
+            woke = await _wake(http, started)
+            assert woke["wake"] and woke["count"] == 1, woke  # the inbox's queue wakes it
+            (item,) = await _handed(w)
+            assert item["via"] == "console" and item["signed"] is True and "unsigned" not in item
+            assert not (await _wake(http, started))["wake"]
+            await w.inbox._backfill()  # a reconnect: the reads' 👍 is no new answer
+            assert await _handed(w) == []
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_signed_go_handed_over_is_not_read_again_as_an_unsigned_thumbs_up(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """RT-6.11 steps 3 and 8: the reads keep a signed console answer as a plain 👍. Read at a
+    reconnect it would reach the agent as an unsigned approval; it is the answer handed over."""
+    w = await _signed_world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        card, env = signed_approval(w)
+        await signed_send(w, "go", card, env)
+        (item,) = await _handed(w)
+        assert item["via"] == "console" and item["signed"] is True
+        assert [r.emoji_name for r in await w.port.reactions(ASK_ID)] == ["+1"]
+        await w.inbox._backfill()
+        assert await _handed(w) == []
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_thumbs_up_in_the_chat_after_a_console_go_is_dropped_as_its_repeat(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.11 step 8, the reverse: a console go handed over, then the same person's 👍 in the
+    chat. The port drops it as the same answer again (`_chat_answer_new`), as before; a
+    reconnect's read brings none either, and a 👎 in the chat is a changed answer."""
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    await p.console(ask, "go", 700)
+    assert [i.get("via") for i in await p.reactions()] == ["console"]
+    await p.thumb(ask, seq=601)
+    assert await p.reactions() == []
+    await p.inbox._backfill()
+    assert await p.reactions() == []
+    await p.thumb(ask, "-1", seq=602)
+    (item,) = await p.reactions()
+    assert "via" not in item and item["answer"] == "no"
+    await p.inbox.close()

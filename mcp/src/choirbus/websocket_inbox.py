@@ -217,6 +217,12 @@ class WebSocketInbox:
     # Post ids already queued. Backfill and the live stream overlap around the
     # moment the socket opens, so without this a message can be delivered twice.
     _seen_ids: set[str] = field(default_factory=set, repr=False, init=False)
+    # RT-6.11 step 8: a console answer and the reaction the reads show it as are one answer.
+    # The reaction keys (asks.seen_key) of the console answers told; those the backfill queued
+    # from a read; and, for one of those, the console answer's key that it stands for.
+    _console_keys: set[str] = field(default_factory=set, repr=False, init=False)
+    _read_keys: set[str] = field(default_factory=set, repr=False, init=False)
+    _stands_for: dict[str, str] = field(default_factory=dict, repr=False, init=False)
     # Epoch s of the newest post seen in the home, for the status line (RT-6.10 step 3); None: none.
     last_home_at: int | None = field(default=None, repr=False, init=False)
     # Post ids queued as a mention or DM (RT-6.12 step 3): an edit of one wakes
@@ -490,7 +496,7 @@ class WebSocketInbox:
                 log.warning("could not read reactions to ask %s: %s", pid, exc)
                 continue
             for reaction in found:
-                await self._queue_reaction(reaction, "")
+                await self._queue_read_reaction(reaction)
 
     async def _backfill_one(self, post: Post, channel_type: str) -> None:
         """One post of the backfill's snapshot: classified, dropped (RT-6.22),
@@ -764,6 +770,8 @@ class WebSocketInbox:
         if via and answer_seq:
             # a console answer is one message of its own (RT-6.11 step 8): keyed by its stream
             # sequence, so the same person's change back to an earlier answer is told
+            if self._read_before(key, f"{key}@{answer_seq}", signed):
+                return
             key = f"{key}@{answer_seq}"
         if key in self._seen_ids or asks.was_seen(self._bot_user_id, key):
             return
@@ -786,6 +794,50 @@ class WebSocketInbox:
         await self._gate_reaction(event)
         await self._queue.put(event)
         self._queued()
+
+    async def _queue_read_reaction(self, reaction: Reaction) -> None:
+        """A reaction the backfill read on an open ask (RT-6.11 step 3). The reads show a console
+        answer as its person's reaction, with no `via`, sequence or signature (step 8): one that
+        was told as the console's, here or to an earlier process (`…@<seq>` in SEEN), is no
+        second answer."""
+        key = asks.seen_key(reaction.post_id, reaction.user_id, reaction.emoji_name)
+        if key in self._console_keys or asks.was_handed(self._bot_user_id, key):
+            return
+        self._read_keys.add(key)
+        await self._queue_reaction(reaction, "")
+
+    def _read_before(self, plain: str, full: str, signed: bool) -> bool:
+        """Whether the console answer `full` reached the agent before as the reaction `plain`
+        the backfill read (the read came first, as at a start while the answer waited in the
+        source). While that reaction still waits in the queue, the console's own event takes its
+        place (False: it is told, with its `via`). Once it was taken, it stands for the answer,
+        and its hand-over records both keys, so a later process that is delivered the answer
+        again knows it; only a signed answer is told all the same: the read's reaction says
+        nothing of a signature (#1168)."""
+        if plain in self._read_keys and not self._withdraw_reaction(plain) and not signed:
+            self._stands_for[plain] = full
+            if asks.was_seen(self._bot_user_id, plain):  # handed over already
+                asks.mark_seen(self._bot_user_id, full)
+            return True
+        self._console_keys.add(plain)
+        return False
+
+    def _withdraw_reaction(self, key: str) -> bool:
+        """Take the reaction `key` out of the queue again, if it still waits there."""
+        queue = self._queue._queue  # type: ignore[attr-defined]  # see waits()
+        waiting = [e for e in queue if e.kind == "reaction" and e.post.id == key]
+        for e in waiting:
+            queue.remove(e)
+            self._read_keys.discard(key)
+        self.pending = self._queue.qsize()
+        return bool(waiting)
+
+    def _handed_reaction(self, key: str) -> None:
+        """A reaction reached the agent: SEEN (RT-6.11 step 3), with the console answer it
+        stands for (_read_before)."""
+        asks.mark_seen(self._bot_user_id, key)
+        if full := self._stands_for.pop(key, ""):
+            asks.mark_seen(self._bot_user_id, full)
 
     async def _gate_reaction(self, event: ClassifiedEvent) -> None:
         """RT-6.16 step 7: with trusted humans configured, a reaction by anyone
@@ -1261,7 +1313,7 @@ class WebSocketInbox:
         as pending), and a mention or DM shows it typing."""
         for e in events:
             if e.kind == "reaction":
-                asks.mark_seen(self._bot_user_id, e.post.id)
+                self._handed_reaction(e.post.id)
             if e.lines:
                 refusals.reports.handed(e.lines)
         await self._hand_over(events)
