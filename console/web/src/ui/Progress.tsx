@@ -5,7 +5,7 @@ import { since } from "../clock"
 import type { Prefs } from "../prefs"
 import { SCOPE_LABEL } from "./AgentList"
 import { AskLink } from "./AskLink"
-import { stopped, useReading } from "./BusReading"
+import { answerShown, stopped, useReading, type Read } from "./BusReading"
 import { aliasText } from "./agents"
 import "./Progress.css"
 
@@ -178,15 +178,15 @@ const goalsIn = (answer: GoalsAnswer | null): number => answer?.groups.reduce((n
 /** The goals answer, read again every 30 s, and the time of its reading. */
 function useGoals(api: ConsoleApi, prefs: Prefs, onFail: (what: string, error: unknown) => void,
   initial: GoalsAnswer | null): { answer: GoalsAnswer | null; now: number } {
-  const [answer, setAnswer] = useState<GoalsAnswer | null>(initial)
-  const [now, setNow] = useState(() => Date.now())
   const reading = useReading()
+  const [got, setGot] = useState<Read<GoalsAnswer>>({ answer: initial, under: reading })
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     let gone = false
     const load = async () => {
       try {
-        const got = await api.goals(prefs.goalsBy, prefs.scope)
-        if (!gone) { setAnswer(got); setNow(Date.now()) }
+        const answer = await api.goals(prefs.goalsBy, prefs.scope)
+        if (!gone) { setGot({ answer, under: reading }); setNow(Date.now()) }
       } catch (error: unknown) {
         if (!gone) onFail("goals", error)
       }
@@ -196,9 +196,7 @@ function useGoals(api: ConsoleApi, prefs: Prefs, onFail: (what: string, error: u
     const timer = setInterval(load, 30_000)
     return () => { gone = true; clearInterval(timer) }
   }, [api, onFail, prefs.goalsBy, prefs.scope, reading])
-  // no goal while the bus is not read says nothing
-  const unread = reading !== "yes" && goalsIn(answer) === 0
-  return { answer: unread ? null : answer, now }
+  return { answer: answerShown(got, goalsIn(got.answer) > 0, reading), now }
 }
 
 export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {

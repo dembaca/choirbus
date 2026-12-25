@@ -539,8 +539,10 @@ async def test_a_refused_renewal_reads_on_while_the_connection_before_it_stands(
             await until(lambda: len(dialer.tokens) > 12)
             assert r.state.startswith("waiting: the bus refused")
             assert view.prompts()["reads"] == "yes"
+            assert "not reading the bus" not in view.goals("home", "mine")["reading"]["reason"]
             dialer.conns[0].is_closed = True
             assert view.prompts()["reads"] == "no"
+            assert "not reading the bus" in view.goals("home", "mine")["reading"]["reason"]
         finally:
             await r.aclose()
 

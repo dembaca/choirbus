@@ -53,10 +53,12 @@ function useBarHeight() {
   return bar
 }
 
-export function TopBar({ view, setView, openAsks, forMe, warnings = 0, joins = 0, conn, operator, theme, onToggleTheme, homesOnly = false, member = false }: {
+export function TopBar({ view, setView, openAsks, asksLoaded, forMe, warnings = 0, joins = 0, conn, operator, theme, onToggleTheme, homesOnly = false, member = false }: {
   view: View
   setView: (view: View) => void
   openAsks: number
+  /** The asks were read from the bus (useAsks): only then is none 0. */
+  asksLoaded?: boolean
   forMe: number
   /** Open theft notices about the operator's own login key (RT-6.34), counted with the asks. */
   warnings?: number
@@ -95,7 +97,7 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, joins = 0
                 <span className="topbar__label-bold" aria-hidden="true">{VIEW_LABEL[id]}</span>
               </span>
               {id === "asks" && (
-                <Badge total={openAsks + warnings + joins} forYou={forMe + warnings + joins}
+                <Badge total={openAsks + warnings + joins} forYou={forMe + warnings + joins} loaded={asksLoaded}
                   title={badgeTitle(openAsks, forMe, warnings, joins)} />
               )}
             </button>
