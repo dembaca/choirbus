@@ -107,6 +107,34 @@ export function approvedAfter(s: ForeignSetting, homes: readonly string[], open:
     .map((home) => ({ home, level: readLevel(foreignLevelIn(s, home), open(home)), people: s.people[home] ?? [] }))
 }
 
+/** A person in a line before a signature: "" approved before and after, "+" new, "−" no longer approved. */
+export interface Marked { who: string; mark: "" | "+" | "−" }
+export interface ApprovalLine { home: string; people: Marked[] }
+
+/** The persons approved in each home once `s` is signed: none where the home's level is "Nobody". */
+const approvedIn = (s: ForeignSetting, homes: readonly string[], open: (home: string) => boolean): Map<string, string[]> =>
+  new Map(approvedAfter(s, homes, open).map((h) => [h.home, h.level === "nobody" ? [] : h.people]))
+
+/** One home's persons: those approved after, marked "+" where new, then those lost, marked "−". */
+function marked(after: string[], before: string[], same: (p: string) => string): Marked[] {
+  const had = new Set(before.map(same)), has = new Set(after.map(same))
+  return [
+    ...after.map((who): Marked => ({ who, mark: had.has(same(who)) ? "" : "+" })),
+    ...before.filter((p) => !has.has(same(p))).map((who): Marked => ({ who, mark: "−" })),
+  ]
+}
+
+/** The lines before a signature (#1594, ADR-045 point 2: the record replaces the whole list): every home where
+ * someone is approved after it or someone is lost, everyone in it, only the changes marked; a home with nobody
+ * before or after is left out. `same` compares persons (an anchor's spelling on the Asks page). */
+export function approvalLines(before: ForeignSetting, after: ForeignSetting, homes: readonly string[],
+                              open: (home: string) => boolean, same: (p: string) => string = (p) => p): ApprovalLine[] {
+  const was = approvedIn(before, homes, open), now = approvedIn(after, homes, open)
+  return [...new Set([...now.keys(), ...was.keys()])]
+    .map((home) => ({ home, people: marked(now.get(home) ?? [], was.get(home) ?? [], same) }))
+    .filter((l) => l.people.length > 0)
+}
+
 /** A home row's cell: what is in force and how it looks, and the level a pick would move it to (null: none). */
 export function cellOf(
   f: { saved: SavedForeign | null; base: ForeignSetting; draft: ForeignSetting; pending: boolean; now: number },

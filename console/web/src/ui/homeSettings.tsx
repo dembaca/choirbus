@@ -1,7 +1,7 @@
 import { useState } from "react"
 import type { ConsoleApi, HomesAnswer, MyAgent, Operator } from "../api/types"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals, SignPair, type Pair } from "./ApprovalsHome"
-import { ForeignCell, ForeignSelect } from "./ForeignRequests"
+import { ForeignCell, ForeignSelect, quietGesture } from "./ForeignRequests"
 import { NoteLine } from "./SignedApprovals"
 import { useApprovals, type Note } from "./useApprovals"
 import { useForeign } from "./useForeign"
@@ -30,7 +30,7 @@ type In = {
 export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
   const approvals = useApprovals({ api, me, data, mine, onMe })
   const foreign = useForeign({ api, me, data, mine, view: approvals.view, onMe })
-  const settings = useSettingsSigning(approvals, foreign)
+  const settings = useSettingsSigning(approvals, foreign, (wanted) => data !== null && quietGesture(foreign, wanted, data))
   // the home whose "Sign" was clicked last; null: the box's
   const [at, setAt] = useState<string | null>(null)
   const pairAt = settings.pairAt(open)

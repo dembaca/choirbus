@@ -7,11 +7,11 @@ import type { HomesAnswer, MyAgent, Operator } from "../api/types"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { foreignRequestLevel, loads, normalAnchor, parse, unb64u, type ForeignRequests } from "../trust/signedobj"
 import {
-  ANSWERS_TO, DROPPED_TEXT, ELSEWHERE_TEXT, ForeignCell, ForeignDefault, ForeignSelect, GestureDialog, ONLY_YOU, OTHERS_LABEL,
+  ANSWERS_TO, DROPPED_TEXT, quietGesture, ELSEWHERE_TEXT, ForeignCell, ForeignDefault, ForeignSelect, GestureDialog, ONLY_YOU, OTHERS_LABEL,
   OthersGet, UNKNOWN_EARLIER,
 } from "./ForeignRequests"
 import {
-  anchorNames, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
+  anchorNames, approvalLines, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
   settingOfRecord, statedForeign, type ForeignPicks,
 } from "./foreignState"
 import { SignedApprovals } from "./SignedApprovals"
@@ -194,14 +194,70 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(html()).toContain("ends in 3 days")
   })
 
-  it("says Home members before a gesture, and a dash where nobody is approved", () => {
+  it("lists before a gesture every home with someone approved or lost, the changes marked, none with nobody (#1594)", () => {
     storage()
+    // nobody before or after: no line
     saveForeign("ann", saved({ default: "members", homes: [{ home: "shop", level: "approved", people: [] }] }))
     const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
     const dialog = html((f, s) => <GestureDialog f={f} s={{ ...s, flow }} data={data} />)
-    expect(dialog).toContain(">Home members<")
-    expect(dialog).toContain(">—<")
-    expect(dialog).not.toContain("no one")
+    expect(dialog).not.toContain("foreign-after__home")
+    expect(dialog).not.toContain(">—<")
+    // approved and unchanged: shown plainly
+    saveForeign("ann", saved())
+    const same = html((f, s) => <GestureDialog f={f} s={{ ...s, flow }} data={data} />)
+    expect(same.match(/foreign-after__home/g)).toHaveLength(1)
+    expect(same).toContain(">shop:</span> <span><span>Erin</span><span>, carl</span></span>")
+    // carl taken back with his ×: the dialog shows him lost, Erin plainly
+    let took = false
+    const lost = html((f, s) => {
+      if (!took) { took = true; f.take("shop", "carl") }
+      return <GestureDialog f={f} s={{ ...s, flow }} data={data} />
+    })
+    expect(lost).toContain("<span>Erin</span><span>, <strong>−carl</strong></span>")
+    // one new, one lost, one unchanged; a home whose level turns Nobody loses its persons
+    const before = { def: "nobody" as const, own: { shop: "approved" as const, acme: "approved" as const }, people: { shop: ["erin", "carl"], acme: ["bob"] } }
+    const after = { def: "nobody" as const, own: { shop: "approved" as const, acme: "nobody" as const }, people: { shop: ["erin", "zoe"], acme: ["bob"] } }
+    expect(approvalLines(before, after, ["shop", "acme", "open"], () => false)).toEqual([
+      { home: "shop", people: [{ who: "erin", mark: "" }, { who: "zoe", mark: "+" }, { who: "carl", mark: "−" }] },
+      { home: "acme", people: [{ who: "bob", mark: "−" }] },
+    ])
+  })
+
+  it("signs at the click itself where the question is left out, else opens it", () => {
+    storage()
+    for (const quiet of [true, false]) {
+      const spy = vi.fn(async () => true)
+      let picked = false
+      let clicked = false
+      let flowSeen: unknown = "unset"
+      function Probe() {
+        const a = useApprovals({ api: mockApi(), me, data, mine: null, now: NOW * 1000 })
+        const f = useForeign({ api: mockApi(), me, data, mine: null, view: null, now: NOW * 1000 })
+        if (!picked) { picked = true; f.pickHome("shop", "approved") }
+        const s = useSettingsSigning(a, { ...f, sign: spy }, () => quiet)
+        flowSeen = s.flow
+        if (f.pending && !clicked) { clicked = true; s.sign() }
+        return null
+      }
+      renderToStaticMarkup(<Probe />)
+      expect(clicked).toBe(true)
+      if (quiet) { expect(spy).toHaveBeenCalledWith("picked"); expect(flowSeen).toBeNull() }
+      else { expect(spy).not.toHaveBeenCalled(); expect(flowSeen).toMatchObject({ steps: ["foreign"] }) }
+    }
+  })
+
+  it("leaves the question out only with nobody to show and nothing to lose (ADR-045 point 2, #1594)", () => {
+    storage()
+    let quiet: boolean[] = []
+    const probe = () => html((f) => { quiet = [quietGesture(f, "picked", data), quietGesture({ ...f, dropped: true }, "picked", data)]; return null })
+    probe()
+    expect(quiet).toEqual([false, false]) // no record known here: approvals signed elsewhere are not kept
+    saveForeign("ann", saved({ homes: [] }))
+    probe()
+    expect(quiet).toEqual([true, false])
+    saveForeign("ann", saved())
+    probe()
+    expect(quiet).toEqual([false, false]) // someone to show
   })
 
   it("shows before a gesture who will be approved, home by home, and where this browser knows no record", () => {
@@ -211,8 +267,8 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(dialog()).toContain(UNKNOWN_EARLIER)
     expect(dialog()).toContain("1 of 2")
     saveForeign("ann", saved())
-    expect(dialog()).toContain("Erin, carl")
-    expect(dialog()).toContain(">acme<")
+    expect(dialog()).toContain("<span>Erin</span><span>, carl</span>")
+    expect(dialog()).not.toContain(">acme:<") // nobody approved there
     expect(dialog()).not.toContain(UNKNOWN_EARLIER)
   })
 

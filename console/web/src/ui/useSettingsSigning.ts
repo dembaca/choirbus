@@ -28,10 +28,12 @@ const approvalsWanted = (a: Approvals, wanted: Flow["wanted"]): "renew" | "off" 
 /** One "Sign", "Discard" and "Renew" over the two records (ADR-045 point 2, "two records, two gestures"). Signed
  * approvals alone go their own way, as before. With foreign requests among them the page asks before each
  * gesture and shows who will be approved; a gesture that fails leaves the ones before it signed. */
-export function useSettingsSigning(a: Approvals, f: Foreign) {
+export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Flow["wanted"]) => boolean) {
   const [flow, setFlow] = useState<Flow | null>(null)
   const [asksOff, setAsksOff] = useState(false)
   const open = (wanted: Flow["wanted"], steps: Step[]): void => {
+    // the foreign record alone, with nobody to show and nothing to lose: the click is the gesture (#1594)
+    if (steps.length === 1 && steps[0] === "foreign" && quiet?.(wanted) === true) { void f.sign(wanted); return }
     f.reload()
     setFlow({ steps, at: 0, wanted, seen: loadForeign(f.anchor)?.iat ?? 0 })
   }

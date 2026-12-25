@@ -14,7 +14,8 @@ import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../
 import { approvalHomes, held, sendRecord } from "./approvalsSign"
 import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
-import { approvedAfter, FOREIGN_NAMES } from "./foreignState"
+import { approvalLines, type ForeignSetting, type Marked } from "./foreignState"
+import { MarkedPeople } from "./ForeignRequests"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import type { Outcome } from "./Asks"
@@ -58,29 +59,25 @@ export const WHY = {
   full: "The record is full: answer Once or No",
 } as const
 
-export interface PreviewLine { home: string; level: ForeignLevel; people: { name: string; added: boolean }[] }
+/** A line of the card: `~home` and its persons by name, marked as `approvalLines` marks them. */
+export interface PreviewLine { home: string; people: Marked[] }
 
-/** Who is approved once the record is signed, as the Manage page reads it (`approvedAfter`): one line a home of
- * the person or of the record, the asked home first, and one for the default where no line shows its level. A
- * person without a name here stands with their anchor. */
-export function preview(next: Pick<ForeignRequests, "default" | "homes">, here: string, who: Requester,
-                        data: HomesAnswer): PreviewLine[] {
+type Entries = Pick<ForeignRequests, "default" | "homes">
+const settingOf = (r: Entries): ForeignSetting => ({
+  def: r.default as ForeignLevel,
+  own: Object.fromEntries(r.homes.map((e) => [e.home, e.level as ForeignLevel])),
+  people: Object.fromEntries(r.homes.map((e) => [e.home, e.people])),
+})
+
+/** Who is approved once the record is signed, as the Manage page's question shows it (`approvalLines`, #1594): every
+ * home where someone is approved after it or lost, the asked home first; a home with nobody is left out. A person
+ * without a name here stands with their anchor. */
+export function preview(old: Entries, next: Entries, here: string, who: Requester, data: HomesAnswer): PreviewLine[] {
   const names = namesByAnchor(data).set(who.anchor, who.name)
-  const setting = {
-    def: next.default as ForeignLevel,
-    own: Object.fromEntries(next.homes.map((e) => [e.home, e.level as ForeignLevel])),
-    people: Object.fromEntries(next.homes.map((e) => [e.home, e.people])),
-  }
   const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
-  const lines = approvedAfter(setting, approvalHomes(data), open)
+  return approvalLines(settingOf(old), settingOf(next), approvalHomes(data), open, normalAnchor)
     .sort((a, b) => Number(b.home === here) - Number(a.home === here) || a.home.localeCompare(b.home))
-    .map((l) => ({
-      home: `~${l.home}`, level: l.level,
-      people: l.level === "nobody" ? [] : l.people.map((p) => ({
-        name: names.get(normalAnchor(p)) ?? p, added: l.home === here && normalAnchor(p) === who.anchor })),
-    }))
-  return lines.some((l) => l.level === setting.def)
-    ? lines : [...lines, { home: "Other homes", level: setting.def, people: [] }]
+    .map((l) => ({ home: `~${l.home}`, people: l.people.map((p) => ({ ...p, who: names.get(normalAnchor(p.who)) ?? p.who })) }))
 }
 
 export interface Plan {
@@ -112,7 +109,7 @@ export async function prepare(f: ForeignInfo, me: Operator, data: ForeignData, n
   if (next === null) return WHY.full
   return {
     old, home: f.home, person: who.anchor, signerKey: signer.key, rp: signer.rp,
-    lines: preview(next, f.home, who, data.homes),
+    lines: preview(old, next, f.home, who, data.homes),
   }
 }
 
@@ -230,16 +227,9 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
 
 const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
 
-/** A home's line: the level where the names do not say it, and the persons with a yes. */
+/** A home's line: its persons, the changes marked. */
 function Line({ line }: { line: PreviewLine }) {
-  const level = line.level === "approved" ? null : FOREIGN_NAMES[line.level]
-  const none = level === null && line.people.length === 0
-  return (
-    <span>{line.home}: {level}{none && (line.home === "Other homes" ? FOREIGN_NAMES.approved : "—")}
-      {line.people.map((p, i) => (
-        <span key={i}>{(i > 0 || level !== null) && ", "}{p.added ? <strong>+{p.name}</strong> : p.name}</span>
-      ))}</span>
-  )
+  return <span>{line.home}: <MarkedPeople people={line.people} name={(n) => n} /></span>
 }
 
 function Preview({ lines }: { lines: PreviewLine[] }) {

@@ -12,6 +12,7 @@ import { b64u, parse, unb64u, loads, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
 import { Asks } from "./Asks"
 import { deliverRecord, foreignTitle, prepare, preview, revealed, signRecord, WHY, type ForeignData, type Plan } from "./ForeignAsk"
+import { MarkedPeople } from "./ForeignRequests"
 
 const ORIGIN = "https://console.example"
 const NOW = 1_800_000_000
@@ -85,9 +86,9 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     const plan = await prepare(info(), alex(), data(), NOW)
     expect(typeof plan).toBe("object")
     if (typeof plan !== "object") return
-    expect(plan.lines.map((l) => [l.home, l.people.map((p) => p.name)])).toEqual(
-      [["~web-shop", ["mira"]], ["~data-lab", ["erin"]], ["~other", []]])
-    expect(plan.lines[0].people[0].added).toBe(true)
+    // the asked home first, the new person marked, an unchanged one plain, a home with nobody left out (#1594)
+    expect(plan.lines).toEqual([
+      { home: "~web-shop", people: [{ who: "mira", mark: "+" }] }, { home: "~data-lab", people: [{ who: "erin", mark: "" }] }])
   })
   it("signs nothing without a lookup, a record, a key, a verifying record or with a newer number", async () => {
     const why = (f: ForeignInfo, d: ForeignData = data(), me = alex()) => prepare(f, me, d, NOW)
@@ -107,20 +108,26 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     expect(await why(info())).toBe(WHY.newer)
   })
   it("shows a person without a name here by their anchor", () => {
+    const old = { default: "approved", homes: [{ home: "web-shop", level: "approved", people: ["zoe"] }] }
     const next = { default: "approved", homes: [{ home: "web-shop", level: "approved", people: ["zoe", "mira"] }] }
-    expect(preview(next, "web-shop", { anchor: "mira", name: "Mira" }, homes)[0].people.map((p) => p.name))
-      .toEqual(["zoe", "Mira"])
+    expect(preview(old, next, "web-shop", { anchor: "mira", name: "Mira" }, homes)[0].people)
+      .toEqual([{ who: "zoe", mark: "" }, { who: "Mira", mark: "+" }])
   })
 
-  it("shows each home's level, also from a default that names no person", () => {
-    const next = { default: "members", homes: [] }
-    const lines = preview(next, "web-shop", { anchor: "mira", name: "Mira" }, homes)
-    expect(lines).toEqual([
-      { home: "~web-shop", level: "members", people: [] }, { home: "~other", level: "members", people: [] }])
-    const own = { default: "members", homes: [
-      { home: "web-shop", level: "approved", people: ["mira"] }, { home: "other", level: "nobody", people: [] }] }
-    expect(preview(own, "web-shop", { anchor: "mira", name: "Mira" }, homes).at(-1))
-      .toEqual({ home: "Other homes", level: "members", people: [] })
+  it("lists every home with someone approved or lost, unchanged ones plainly, and none with nobody (#1594)", () => {
+    const who = { anchor: "mira", name: "Mira" }
+    const old = { default: "approved", homes: [
+      { home: "web-shop", level: "approved", people: ["zoe", "carl"] }, { home: "other", level: "approved", people: ["erin"] }] }
+    const next = { default: "approved", homes: [
+      { home: "web-shop", level: "approved", people: ["zoe", "mira"] }, { home: "other", level: "nobody", people: ["erin"] }] }
+    expect(preview(old, next, "web-shop", who, homes)).toEqual([
+      { home: "~web-shop", people: [{ who: "zoe", mark: "" }, { who: "Mira", mark: "+" }, { who: "carl", mark: "−" }] },
+      { home: "~other", people: [{ who: "erin", mark: "−" }] },
+    ])
+    // nobody before or after: no line at all, a default that names no person included
+    expect(preview({ default: "members", homes: [] }, { default: "members", homes: [] }, "web-shop", who, homes)).toEqual([])
+    const html = renderToStaticMarkup(<MarkedPeople people={[{ who: "zoe", mark: "" }, { who: "Mira", mark: "+" }, { who: "carl", mark: "−" }]} name={(n) => n} />)
+    expect(html).toBe("<span>zoe</span><span>, <strong>+Mira</strong></span><span>, <strong>−carl</strong></span>")
   })
 
   it("offers only Once and No for a person the ask names by no anchor", async () => {

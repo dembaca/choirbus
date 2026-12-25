@@ -2,7 +2,7 @@ import type { HomesAnswer } from "../api/types"
 import type { ForeignLevel } from "../trust/signedobj"
 import { approvalHomes } from "./approvalsSign"
 import {
-  anchorNames, approvedAfter, cellOf, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
+  anchorNames, approvalLines, cellOf, type Marked, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
 } from "./foreignState"
 import { CheckIcon, CrossIcon } from "./icons"
 import type { Foreign } from "./useForeign"
@@ -141,11 +141,11 @@ export function OthersGet({ level }: { level: ForeignLevel }) {
   )
 }
 
-/** A home's line: its level where that says who gets through, and the approved persons. */
-function approvedText(level: ForeignLevel, names: string[]): string {
-  if (level === "nobody") return FOREIGN_NAMES.nobody
-  if (level === "members") return [FOREIGN_NAMES.members, ...names].join(", ")
-  return names.join(", ") || "—"
+/** A home's persons in a line before a signature: everyone plainly, a new one as +name and a lost one as −name. */
+export function MarkedPeople({ people, name }: { people: Marked[]; name: (who: string) => string }) {
+  return people.map((p, i) => (
+    <span key={p.who + p.mark}>{i > 0 && ", "}{p.mark === "" ? name(p.who) : <strong>{p.mark}{name(p.who)}</strong>}</span>
+  ))
 }
 
 /** What the next record drops or cannot keep, for the question before its gesture. */
@@ -154,16 +154,26 @@ function lostText({ dropped, saved }: Foreign): string | null {
   return saved === null ? UNKNOWN_EARLIER : null
 }
 
-/** Who is approved once `setting` is signed, one line per home. */
-function After({ setting, data }: { setting: ForeignSetting; data: HomesAnswer }) {
+const publicIn = (data: HomesAnswer) => (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
+/** What the record signed now holds: the draft, or for "Renew" what was signed. */
+const signedNow = (f: Foreign, wanted: Flow["wanted"]): ForeignSetting => (wanted === "renew" ? f.base : f.draft)
+const linesOf = (f: Foreign, wanted: Flow["wanted"], data: HomesAnswer) =>
+  approvalLines(f.base, signedNow(f, wanted), approvalHomes(data), publicIn(data))
+
+/** Whether the question before a gesture would show nobody and lose nothing (ADR-045 point 2): then it is left
+ * out. A record signed elsewhere that the next one drops, or none known here, is something to lose. */
+export function quietGesture(f: Foreign, wanted: Flow["wanted"], data: HomesAnswer): boolean {
+  return lostText(f) === null && linesOf(f, wanted, data).length === 0
+}
+
+/** The homes where someone is approved after signing or lost, one line each, everyone in them (#1594). */
+function After({ f, wanted, data }: { f: Foreign; wanted: Flow["wanted"]; data: HomesAnswer }) {
   const name = anchorNames(data)
-  const open = (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
   return (
     <ul className="foreign-after">
-      {approvedAfter(setting, approvalHomes(data), open).map((h) => (
-        <li key={h.home}>
-          <span className="foreign-after__home">{h.home}</span>
-          <span>{approvedText(h.level, h.people.map(name))}</span>
+      {linesOf(f, wanted, data).map((l) => (
+        <li key={l.home}>
+          <span className="foreign-after__home">{l.home}:</span> <span><MarkedPeople people={l.people} name={name} /></span>
         </li>
       ))}
     </ul>
@@ -184,7 +194,7 @@ export function GestureDialog({ f, s, data }: { f: Foreign; s: SettingsSigning; 
     <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); s.cancel() } }}>
       <section className="approvals-ask" role="alertdialog" aria-modal="true" aria-labelledby="foreign-ask">
         <h3 id="foreign-ask">Approved after signing</h3>
-        <After setting={flow.wanted === "renew" ? f.base : f.draft} data={data} />
+        <After f={f} wanted={flow.wanted} data={data} />
         {lostText(f) && <p className="approvals-ends">{lostText(f)}</p>}
         <div className="approvals-buttons">
           <span className="homes-note">{stepText(flow)}</span>
