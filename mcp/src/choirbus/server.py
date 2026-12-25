@@ -4609,7 +4609,7 @@ async def _card_marks(client: ChatPort, post: Post, reaction: Reaction,
     answer = asks.answer_of(emoji)
     if post.user_id != uid or facts.get("answer_not_approver"):
         return {}  # another's ask: no event of mine is judged; a non-approver's is marked already
-    if answer == "no" and asks.go_no_go_of(facts.get("answers") or []):
+    if answer == "no" and asks.go_no_go_of(facts.get("answers", [])):
         return {}  # a refusal needs no signature, also on an ask closed since
     port = compose.nats_port_of(client)
     item: dict[str, Any] = {"answer": answer, "choice": asks.choice_of(emoji), "chosen": facts.get("chosen"),

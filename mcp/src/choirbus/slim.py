@@ -298,14 +298,14 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
         if answers:
             facts["answers"] = answers
         counted = _card_answer(p, answers, trusted, unapproved, facts)
-        if judge is not None and counted is not None and "answer" in facts:
+        if judge is not None and counted is not None:
             facts.update(await judge(p, counted, facts))  # #1596: does that answer count here?
     return {pid: facts for pid, facts in out.items() if facts}
 
 
 def _card_answer(p: Post, answers: list[str], trusted: Mapping[str, str],
                  unapproved: AbstractSet[tuple[str, ...]], facts: dict[str, Any]) -> Reaction | None:
-    """Put the card's answer into `facts` and return the reaction that gave it, None for none. The
+    """Put the card's answer into `facts` and return the reaction that gave the answer shown, None for none. The
     newest trusted human's answer wins, as the live event counts it. The sort is stable, so reactions
     in the same millisecond keep Mattermost's own order: that is the order a reader of the card would
     have seen (RT-6.11). An answer past APPROVAL_SEC approves nothing and is flagged `expired`, as
@@ -337,7 +337,7 @@ def _card_answer(p: Post, answers: list[str], trusted: Mapping[str, str],
             facts["card_edited_after"] = True
         elif r.create_at - p.create_at >= asks.APPROVAL_SEC * 1000:
             facts["expired"] = True  # RT-6.11: a late answer approves nothing
-        return r
+        return r if "answer" in facts else None  # none once the card was edited after it
     return None
 
 
