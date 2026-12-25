@@ -9,6 +9,7 @@ import type { AgentCard, ConsoleApi, GraphData, Scope } from "../api/types"
 import { reconcile, toFlow } from "./graph/model"
 import { nodeTypes } from "./graph/nodes"
 import type { Theme } from "../theme"
+import { unknownYet, useReading } from "./BusReading"
 import "./GraphView.css"
 
 /** The graph endpoint is read again this long after the agents, their homes,
@@ -85,6 +86,13 @@ export default function GraphView({
   )
 }
 
+/** Why the graph is empty; while the bus is not read nobody knows. */
+export function NoNodes({ searching }: { searching: boolean }) {
+  const reading = useReading()
+  if (reading !== "yes") return <p className="hint">{unknownYet(reading, "reading the graph…")}</p>
+  return <p className="hint">{searching ? "No agent matches this search." : "No agent in this scope."}</p>
+}
+
 function LiveGraph({ graph, cards, fleetSeen, query, selected, theme, onNodeClick }: {
   graph: GraphData | null
   cards: AgentCard[]
@@ -121,9 +129,7 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, theme, onNodeClic
   }, [ready, nodes, fitView])
 
   if (!graph) return <p className="hint">reading the graph…</p>
-  if (nodes.length === 0) {
-    return <p className="hint">{query.trim() ? "No agent matches this search." : "No agent in this scope."}</p>
-  }
+  if (nodes.length === 0) return <NoNodes searching={query.trim() !== ""} />
   return (
     <div className="graph__canvas" role="group" aria-label="The graph: people, agents and channels of the list">
       <ReactFlow

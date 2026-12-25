@@ -5,6 +5,7 @@ import { toggleLabel, type Theme } from "../theme"
 import { clearAll } from "../trust/sessionStore"
 import { Logo, MoonIcon, SunIcon } from "./icons"
 import { headline } from "./JoinPending"
+import { Badge, Conn } from "./TopBarState"
 import "./TopBar.css"
 
 export type View = "agents" | "asks" | "progress" | "stats" | "homes"
@@ -94,20 +95,14 @@ export function TopBar({ view, setView, openAsks, forMe, warnings = 0, joins = 0
                 <span className="topbar__label-bold" aria-hidden="true">{VIEW_LABEL[id]}</span>
               </span>
               {id === "asks" && (
-                <span className={"topbar__badge" + (forMe + warnings + joins > 0 ? " topbar__badge--for-me" : "")}
-                  title={badgeTitle(openAsks, forMe, warnings, joins)}>
-                  {openAsks + warnings + joins}
-                </span>
+                <Badge total={openAsks + warnings + joins} forYou={forMe + warnings + joins}
+                  title={badgeTitle(openAsks, forMe, warnings, joins)} />
               )}
             </button>
           ))}
         </nav>
         <div className="topbar__end">
-          {!homesOnly && (
-            <span className={"topbar__conn topbar__conn--" + conn} title={"flock stream: " + conn}>
-              <i aria-hidden="true" />{conn === "syncing" ? "syncing…" : conn}
-            </span>
-          )}
+          {!homesOnly && <Conn stream={conn} />}
           <ThemeToggle theme={theme} onToggle={onToggleTheme} />
           <span className="topbar__who" title={`signed in as ${operator}`}>
             <span className="topbar__avatar" aria-hidden="true">{initials(operator)}</span>

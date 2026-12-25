@@ -19,6 +19,11 @@ Needs: 0.133.0 on the central bridge before the login service.
 
 ### Fixed
 
+- **The console says when it cannot read the bus ([RT-6.43 step 15](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), #1520).**
+  A login the bus refuses, for example a person's ninth within 15 minutes, looked like an empty console: no
+  agents, no asks, no permission prompts. Now every page shows one notice after 10 seconds, with "Sign in
+  again" where only that helps, and it goes by itself once the bus is read. Until then no page calls a list
+  empty, and the link of a permission prompt's direct message no longer says that no such prompt is open.
 - The listener (and the long poll of the OpenCode plugin and the pi extension) no longer wakes
   an agent at once for a plain post in its home. A mention, a DM, a reaction to an open ask, a
   post for all agents and whatever is the coordinator's or the circle's still wake at once, the
