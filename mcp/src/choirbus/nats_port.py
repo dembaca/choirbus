@@ -527,6 +527,8 @@ class BusLike(Protocol):
     @property
     def server_now(self) -> float: ...
 
+    def server_clock(self) -> float: ...
+
     def ask_states(self) -> dict[str, list[askstate.AskState]]: ...
 
 
@@ -982,7 +984,7 @@ class NatsPort:
         self.unmention: Callable[[Any, str], Awaitable[str]] | None = None
         # Plan B piece 10 (RT-6.13 step 7): a person's direct message carried by the bridge,
         # (anchor, message), for the permission relay's verdict; nothing else reads the lane.
-        self.on_permission: Callable[[str, natsbus.PersonMessage], Awaitable[None]] | None = None
+        self.on_permission: Callable[[str, natsbus.PersonMessage, float], Awaitable[None]] | None = None
         # An answer to a permission prompt from the console, (anchor, verdict); it must not wait (step 11).
         self.on_permission_verdict: Callable[[str, natsbus.ConsoleVerdict], None] | None = None
         # The session's channel names: the composition root gives them (the home, the lobby, the
@@ -5757,6 +5759,14 @@ class NatsPort:
         """Whether this host pins the key of a verdict that passed, now that its check is over."""
         return approvals.still_pinned(verdict, trust.load(), int(time.time()))
 
+    def permission_now(self) -> float:
+        """The NATS server's time now, for a prompt that is added or whose post the bridge has just named
+        (RT-6.13 step 7): `NatsBus.server_clock`, a live stamp of this connection carried on by the host's
+        clocks and never behind a stamp the bus has seen, a person's direct message included. 0.0 when
+        it is not known: no live stamp on this connection yet, or none for too long."""
+        bus = self._live()
+        return float(bus.server_clock()) if bus is not None else 0.0
+
     def permission_body(self, request_id: str, anchor: str, name: str, text: str) -> dict[str, str]:
         """The keys every `prompt` request has."""
         return {"op": "prompt", "channel": self._s.home, "id": request_id,
@@ -5823,7 +5833,7 @@ class NatsPort:
         if callback is None:
             log.debug("nats: dropped a person's direct message: no permission relay")
             return
-        await callback(ev.anchor, ev.message)
+        await callback(ev.anchor, ev.message, ev.time)  # the server's time of it: what it may answer
 
     async def _on_relay_dm(self, ev: natsbus.RelayEvent) -> None:
         """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):

@@ -3,6 +3,18 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0
+
+### Fixed
+
+- **A verdict on a permission prompt counts only for a prompt that was asked before it (RT-6.13 step 7):** Claude Code's five-letter ids come again, so an id alone does not say which prompt an answer in the direct message was meant for. The host now compares two times of the NATS server, never its own time of day: the stamp on the person's direct message, and the server's time of the moment the prompt was added. An answer that is not newer counts for nothing, a yes and a no alike, in every form (a message of its own, a reply under the prompt, a reaction), and the prompt stays open; for a yes the person gets one line under the prompt. Answers from the console are unchanged: a yes is bound by its signature, a no by the prompt it names. [ADR-022's amendment of 2026-12-25](docs/arc42/09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds) says what is left open.
+
+### Changed
+
+- **A `yes <id>` as a message of its own counts only when it is newer than the bridge's answer that names the prompt's post (RT-6.13 steps 7 and 11):** before the bridge has posted the direct message the person has seen no prompt. A yes of its own that comes while the prompt's request is out waits for the bridge's answer (at most as long as the request) and does not count: one line under the prompt asks the person to answer again. After a lost answer of the bridge it no longer counts either: the person answers at the terminal, and one line says so; a `no <id>` still denies, and a signed yes from the console still counts. Before, a yes as a message of its own counted by its id alone.
+- **Where the host does not know the NATS server's time, a yes in the direct message does not count (RT-6.13 step 7):** in the first moments of a connection, until its own first presence has come back, when that presence took more than 10 s to come back, and when more than 90 s have passed without one, as after the machine slept. One line sends the person to the terminal; a no still denies.
+- **An agent's presence carries the NATS header `Cb-Send` (RT-6.13 step 7, [the resource directory](docs/arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights)):** a random id of that one sending, by which the connection that sent it knows its echo and from it the server's time. The body is unchanged, and no other part reads the header, so no update order is needed.
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
