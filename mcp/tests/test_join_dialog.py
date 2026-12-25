@@ -281,8 +281,14 @@ async def test_the_redirect_and_the_device_approval_at_once_make_one_login(runni
     device = asyncio.create_task(lg.access_token())
     await asyncio.sleep(0.05)
     first = await _run()
+    query = parse_qs(urlsplit(first.input_requests[jointool.KEY].params.url).query)
+    target = f"{query['redirect_uri'][0]}?{urlencode({'code': 'the-code', 'state': query['state'][0]})}"
     script.errors.clear()
-    await _browse(first.input_requests[jointool.KEY].params.url)
+    async with httpx.AsyncClient() as http:
+        try:  # taken (200), or the device's token closed the sign-in a moment before (400, or no port)
+            assert (await http.get(target)).status_code in (200, 400)
+        except httpx.ConnectError:
+            pass
     await asyncio.wait_for(device, 2)
     done = await asyncio.wait_for(_run(answer="accept", state=first.request_state), 2)
     assert done == jointool.JOINED.format(user="alice")
