@@ -251,36 +251,109 @@ def test_an_entry_handed_on_lapses_after_24_hours() -> None:
 
 # --- the read of part 2 (3acd3740d) --------------------------------------------------------------------------------
 
+@pytest.mark.parametrize("moment", ["before the timer reads", "after the timer read", "during the verdict",
+                                    "with no room to wait again", "before a sweep's step"])
 def test_a_waiting_entry_displaced_after_its_second_doubt_is_held_and_asked_about(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """In doubt twice (its timer's event is `rejudged` by then), its entry displaced by the store's bound, then
-    the carrier is readable: held and asked about, never dropped without a word."""
+        monkeypatch: pytest.MonkeyPatch, moment: str) -> None:
+    """In doubt twice (its timer's event is `rejudged` by then), its entry displaced by the store's bound at any
+    moment of the third judgement: held and asked about once, never dropped without a word. The timer is run by
+    hand, so nothing hangs on the clock."""
     _setting("approved", ("alice",))
     flag = _flagged(monkeypatch)
+    monkeypatch.setattr(foreigngate, "RETRY_SEC", 1000.0)
     c = Port()
     g = _judging(c)
     e = _person_post()
     c.memory[e.post.id] = e.post
-    key = foreignhold.key(AGENT, e.post.id)
-    seen: list[tuple[str, bool]] = []
+
+    async def run() -> None:
+        events = [e, *await _twice_in_doubt(g, monkeypatch, e)]
+        flag[0] = False
+        _displace_at(monkeypatch, moment, e.post.id)
+        if moment == "before a sweep's step":
+            await g.sweep()
+        else:
+            await g.safely(e.post.id, event=events[-1], channel_type=None)
+        if moment == "with no room to wait again":
+            await g._judge_unkept()
+        await g.safely(e.post.id, event=events[-1], channel_type=None)  # a later timer: nothing more
+    asyncio.run(run())
+    held = foreignhold.held_for(AGENT).get(e.post.id)
+    assert held is not None and held.ask
+    assert [q.held_back for q in g.inbox.queued] == [True]
+
+
+async def _twice_in_doubt(g: Any, monkeypatch: pytest.MonkeyPatch, e: Any) -> list[Any]:
+    """`e` judged as it came and once more as its timer does, both in doubt; the rejudged event."""
+    seen: list[Any] = []
     real = foreigngate.arrive
 
     async def arrive(a: Any) -> str:
-        got = await real(a)
-        seen.append((got, a.event.rejudged))
-        return got
+        seen.append(a.event)
+        return await real(a)
     monkeypatch.setattr(foreigngate, "arrive", arrive)
+    await g.inbox._classified(e, None)
+    await g.safely(e.post.id, event=e, channel_type=None)
+    monkeypatch.setattr(foreigngate, "arrive", real)
+    assert seen[-1].rejudged and foreignhold.held_for(AGENT)[e.post.id].later
+    return seen[-1:]
+
+
+def _displace_at(monkeypatch: pytest.MonkeyPatch, moment: str, pid: str) -> None:
+    """The entry of `pid` displaced (what `_fit` does for room) at `moment` of its next judgement."""
+    def pop() -> None:
+        foreignhold._change(lambda s: s.held.pop(foreignhold.key(AGENT, pid), None))
+
+    real_arrive, real_current, real_step = foreigngate.arrive, foreigngate.current, foreignsweep.step
+
+    async def arrive(a: Any) -> str:
+        pop()
+        monkeypatch.setattr(foreigngate, "arrive", real_arrive)
+        return await real_arrive(a)
+
+    async def current(now: float | None = None) -> Any:
+        pop()
+        monkeypatch.setattr(foreigngate, "current", real_current)
+        return await real_current(now)
+
+    async def step(g: Any, held: Any, first: bool) -> str:
+        pop()
+        return await real_step(g, held, first)
+
+    if moment == "before the timer reads":
+        pop()
+    elif moment == "after the timer read":
+        monkeypatch.setattr(foreigngate, "arrive", arrive)
+    elif moment == "during the verdict":
+        monkeypatch.setattr(foreigngate, "current", current)
+    elif moment == "before a sweep's step":
+        monkeypatch.setattr(foreignsweep, "step", step)
+    else:
+        monkeypatch.setattr(foreignhold, "LATER_MAX", 0)
+        pop()
+
+
+@pytest.mark.parametrize("moment", ["after the timer read", "during the verdict"])
+def test_a_waiting_entry_displaced_while_it_passes_is_delivered_once(
+        monkeypatch: pytest.MonkeyPatch, moment: str) -> None:
+    """As above, but the post may pass by then: it reaches the agent, once."""
+    _setting("approved", ("alice",))
+    flag = _flagged(monkeypatch)
+    monkeypatch.setattr(foreigngate, "RETRY_SEC", 1000.0)
+    c = Port()
+    g = _judging(c)
+    e = _person_post()
+    c.memory[e.post.id] = e.post
 
     async def run() -> None:
-        await g.inbox._classified(e, None)
-        while not any(r for _, r in seen):                 # judged again once by its timer, still in doubt
-            await asyncio.sleep(0.01)
-        foreignhold._change(lambda s: s.held.pop(key, None))   # what `_fit` does for room
+        events = await _twice_in_doubt(g, monkeypatch, e)
         flag[0] = False
-        await asyncio.sleep(0.5)
+        _offer(_record("approved", at=30, people=("stranger",)))
+        _displace_at(monkeypatch, moment, e.post.id)
+        await g.safely(e.post.id, event=events[-1], channel_type=None)
+        await g.safely(e.post.id, event=events[-1], channel_type=None)
     asyncio.run(run())
-    held = foreignhold.held_for(AGENT).get(e.post.id)
-    assert held is not None and held.ask, seen
+    assert [(q.post.id, q.held_back) for q in g.inbox.queued] == [(e.post.id, False)]
 
 
 def test_the_late_retry_of_a_failed_ask_never_frees_the_slot_of_the_next_try(
