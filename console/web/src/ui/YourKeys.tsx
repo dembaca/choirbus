@@ -108,31 +108,23 @@ function useReported(view: KeysView | null, onView: ((view: KeysView) => void) |
  * what stands beside the button; `force` after the login service refused the login as too old. */
 export type Fresh = (force: boolean) => Promise<string | null> | null
 
-export function YourKeys({ api, anchor, fresh, onView, tip }: {
-  api: ConsoleApi; anchor: string; fresh?: Fresh; onView?: (view: KeysView) => void
-  /** The tooltip of "Your Passkeys". */
-  tip?: string
-}) {
+/** The key list as read or changed, the status line, and how an act runs: `gate` gets a fresh login first where
+ * one is needed (`then` at once where none is: nothing awaited before a passkey prompt), `run` shows the act's
+ * outcome and remembers a refusal of the login as too old. */
+function useKeyActs(api: ConsoleApi, fresh: Fresh | undefined) {
   const [view, setView] = useState<KeysView | null>(null)
-  useReported(view, onView)
   const [state, setState] = useState<string | null>(null)
-  const [label, setLabel] = useState("")
-  const [signer, setSigner] = useState("")
+  const [refused, setRefused] = useState(false)
   const reload = useCallback(async (): Promise<void> => {
     try { setView(await api.keysList()) } catch (e: unknown) { setState(keysFailure(e)) }
   }, [api])
   useEffect(() => { void reload() }, [reload])
-
-  const [refused, setRefused] = useState(false)
-  const keys = view?.keys ?? []
-  /** `then` at once where the login is fresh (nothing awaited before a passkey prompt), else after the pop-up. */
   const gate = (then: () => void): void => {
     const waiting = fresh?.(refused) ?? null
     if (waiting === null) { then(); return }
     waiting.then((note) => { if (note === null) { setRefused(false); then() } else setState(note) },
       (e: unknown) => { setState(keysFailure(e)) })
   }
-  const signerKey = keys.find((k) => k.credential_id === signer) ?? keys[0]
   const run = (job: () => Promise<KeysView>, done: string) => (): void => {
     setState("Waiting for your passkey…")
     job().then((v) => { setView(v); setState(done) }, (e: unknown) => {
@@ -140,6 +132,20 @@ export function YourKeys({ api, anchor, fresh, onView, tip }: {
       setState(keysFailure(e))
     })
   }
+  return { view, state, gate, run }
+}
+
+export function YourKeys({ api, anchor, fresh, onView, tip }: {
+  api: ConsoleApi; anchor: string; fresh?: Fresh; onView?: (view: KeysView) => void
+  /** The tooltip of "Your Passkeys". */
+  tip?: string
+}) {
+  const { view, state, gate, run } = useKeyActs(api, fresh)
+  useReported(view, onView)
+  const [label, setLabel] = useState("")
+  const [signer, setSigner] = useState("")
+  const keys = view?.keys ?? []
+  const signerKey = keys.find((k) => k.credential_id === signer) ?? keys[0]
   const send = async (fresh: PinKey): Promise<KeysView> => api.keysPut(await envelopeFor(anchor, fresh, signerKey, view))
   const add = run(async () => { const v = await send(await createKey(view?.rp_id || location.hostname, anchor, label.trim())); setLabel(""); return v }, "Key added.")
   const stored = loadKey(anchor)

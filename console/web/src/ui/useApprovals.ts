@@ -84,6 +84,20 @@ function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Pro
 
 const keepPick = (): void => {}
 
+type Run = (job: Promise<SignResult>, settled: () => void) => Promise<boolean>
+
+/** The click's job with the login fresh: run it, or keep what storage holds, or say why nothing goes out. */
+function begin(props: Signing, wanted: Wanted, { run, done, setSaved, setNote }: {
+  run: Run; done: () => void; setSaved: (s: SavedApprovals | null) => void; setNote: (n: Note | null) => void
+}): Promise<boolean> {
+  const last = loadApprovals(props.me.anchor ?? "")
+  const job = start(props, wanted, last)
+  if (job instanceof Promise) return run(job, settlesPick(wanted) ? done : keepPick)
+  if (job === null) setSaved(last)
+  else setNote(job)
+  return Promise.resolve(false)
+}
+
 /** One signing or sending at a time. Read from storage at the click, so a tab that was left open never signs
  * what another has replaced. */
 function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => void) {
@@ -107,12 +121,7 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
   const sign = (props: Signing, wanted: Wanted): Promise<boolean> => {
     if (busy) return Promise.resolve(false)
     if (loginOld(props.me)) return thenFresh(props, { setBusy, setNote }, (me) => sign({ ...props, me }, wanted))
-    const last = loadApprovals(props.me.anchor ?? "")
-    const job = start(props, wanted, last)
-    if (job instanceof Promise) return run(job, settlesPick(wanted) ? done : keepPick)
-    if (job === null) setSaved(last)
-    else setNote(job)
-    return Promise.resolve(false)
+    return begin(props, wanted, { run, done, setSaved, setNote })
   }
   return { busy, note, sign, clear: () => { setNote(null) } }
 }
