@@ -7,7 +7,7 @@ import { useFollows } from "./TrustFollow"
 import { loadKey } from "./TrustParts"
 import { useApprovals, type Note } from "./useApprovals"
 import { useForeign } from "./useForeign"
-import { useSettingsSigning } from "./useSettingsSigning"
+import { useSettingsSigning, type SettingsSigning } from "./useSettingsSigning"
 import { useSignAll } from "./useSignAll"
 import { keyState } from "../trust/unsigned"
 
@@ -27,10 +27,33 @@ type In = {
   onMe?: (me: Operator) => void
 }
 
+/** Which home's "Sign" and "Discard" are shown, and where what the signing said stands: beside the pair that was
+ * clicked, in a home that is still open or edited, else in the box. */
+function usePair(settings: SettingsSigning, notes: readonly (Note | null)[], open: string | null, editing: string | null) {
+  // the home whose "Sign" was clicked last; null: the box's
+  const [at, setAt] = useState<string | null>(null)
+  const pairAt = settings.pairAt(open)
+  const notesHere = (home: string): boolean => at === home && (open === home || editing === home)
+
+  /** "Sign" and "Discard" below a home's settings, with what the signing said. */
+  const pair = (home: string) => {
+    const shown = pairAt === home
+    if (!shown && !notesHere(home)) return null
+    const act = { busy: settings.busy, unsigned: settings.unsigned, discard: settings.discard, sign: () => { setAt(home); settings.sign() } }
+    return <HomeSign pair={shown ? act : null} notes={notesHere(home) ? notes : []} />
+  }
+  return {
+    pair, inRow: pairAt !== null,
+    /** The signing's notes stand beside a home's pair, not in the box. */
+    notesInRow: at !== null && notesHere(at),
+    boxed: (go: () => void) => (): void => { setAt(null); go() },
+  }
+}
+
 /** The two signed settings of the Manage page, signed approvals and foreign requests, what a home's row and
- * "Edit" show of them, and the signing of what went out without a signature (RT-6.64). `open`: the own home that is open; `isPublic`: of an own home. One "Sign" and "Discard"
- * per home, below its settings, for every change picked there (#1594); what the signing says stands beside the
- * pair that was clicked. */
+ * "Edit" show of them, and the signing of what went out without a signature (RT-6.64). `open`: the own home that is
+ * open; `isPublic`: of an own home. One "Sign" and "Discard" per home, below its settings, for every change picked
+ * there (#1594). */
 export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
   const approvals = useApprovals({ api, me, data, mine, onMe })
   const foreign = useForeign({ api, me, data, mine, view: approvals.view, onView: approvals.setView, onMe })
@@ -39,19 +62,7 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
   const [follows] = useFollows(anchor)
   const signAll = useSignAll({ api, me, data, view: approvals.view, keys, follows, foreign })
   const settings = useSettingsSigning(approvals, foreign, (wanted) => data !== null && quietGesture(foreign, wanted, data))
-  // the home whose "Sign" was clicked last; null: the box's
-  const [at, setAt] = useState<string | null>(null)
-  const pairAt = settings.pairAt(open)
-  const notesHere = (home: string): boolean => at === home && (open === home || approvals.editing === home)
-
-  /** "Sign" and "Discard" below a home's settings, with what the signing said. */
-  const pair = (home: string) => {
-    const shown = pairAt === home
-    if (!shown && !notesHere(home)) return null
-    const act = { busy: settings.busy, unsigned: settings.unsigned, discard: settings.discard, sign: () => { setAt(home); settings.sign() } }
-    return <HomeSign pair={shown ? act : null} notes={notesHere(home) ? [approvals.note, foreign.note] : []} />
-  }
-  const boxed = (go: () => void) => (): void => { setAt(null); go() }
+  const { pair, boxed, inRow, notesInRow } = usePair(settings, [approvals.note, foreign.note], open, approvals.editing)
 
   const cells = (home: string, isPublic: boolean | undefined) =>
     <><ApprovalsCell a={approvals} home={home} /><ForeignCell f={foreign} home={home} open={isPublic} /></>
@@ -73,9 +84,6 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
     foreign: { ...foreign, again: boxed(foreign.again) },
     settings: { ...settings, sign: boxed(settings.sign), renew: boxed(settings.renew) },
     signAll, keys,
-    inRow: pairAt !== null,
-    /** The signing's notes stand beside a home's pair, not in the box. */
-    notesInRow: at !== null && notesHere(at),
-    cells, selects, pair, memberParts,
+    inRow, notesInRow, cells, selects, pair, memberParts,
   }
 }
