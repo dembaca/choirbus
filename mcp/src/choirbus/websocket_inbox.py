@@ -74,6 +74,9 @@ class ClassifiedEvent:
     request_ok: bool = False
     # ... or one held back: its post is blanked to "held back, from <who>", and it is gated.
     held_back: bool = False
+    # ... and when, in this process's order of holds and hand-overs (foreigngate.stamp): a release of the post
+    # after it supersedes the event, dropped where it would reach the agent (Gate.superseded; #1613).
+    held_stamp: int = 0
     # RT-6.63: judged again (foreigngate.Gate.rejudge): it acts only while its entry still waits.
     rejudged: bool = False
 
@@ -1211,11 +1214,18 @@ class WebSocketInbox:
         left = await self._join_connect(timeout_sec)
         if left is None:
             return []
-        timeout_sec = left
+        deadline = time.monotonic() + left
+        while (events := await self._next(max(0.0, deadline - time.monotonic()), max_events)) is None:
+            pass  # RT-6.63, #1613: all it took were held_back events a release superseded: it waits on
+        return events
+
+    async def _next(self, timeout_sec: float, max_events: int) -> list[ClassifiedEvent] | None:
+        """What is queued now, else what comes within `timeout_sec` ([]: none came, or a newer call superseded this
+        one); None when all it took were dropped (`_batch`)."""
         if self._getter is not None and not self._getter.done():
             self._getter.cancel()
         if not self._queue.empty():  # what is queued now goes first, also while the backfill goes on
-            return self._batch(self._queue.get_nowait(), max_events)
+            return self._batch(self._queue.get_nowait(), max_events) or None
         getter = asyncio.ensure_future(self._queue.get())
         self._getter = getter
         try:
@@ -1233,17 +1243,24 @@ class WebSocketInbox:
             # Timed out, or superseded by a newer call. (A getter that finished
             # as the timeout ran out is used: the event is not dropped.)
             return []
-        return self._batch(getter.result(), max_events)
+        return self._batch(getter.result(), max_events) or None
+
+    def superseded(self, event: ClassifiedEvent) -> bool:
+        """RT-6.63, #1613: a held_back event a later release of its post superseded (foreigngate.Gate.superseded)."""
+        return self._foreign.superseded(event)
 
     def _batch(self, first: ClassifiedEvent, max_events: int) -> list[ClassifiedEvent]:
         """What the call hands over: `first` and what else is queued, mentions and DMs first, at
-        most `max_events`; the rest goes back into the queue."""
+        most `max_events`; the rest goes back into the queue. [] when all were superseded."""
         queued: list[ClassifiedEvent] = [first]
         while True:
             try:
                 queued.append(self._queue.get_nowait())
             except asyncio.QueueEmpty:
                 break
+        # RT-6.63, #1613: a held_back event a release superseded never reaches the agent; it is dropped here with no
+        # hand-over (it holds no mark, its post was handled at its hold), so it skips no request_ok still queued.
+        queued = [e for e in queued if not self.superseded(e)]
         # Mentions and DMs first: a backlog of channel posts must never push the
         # one message that wants an answer past max_events. Gated posts, data
         # only, come last (RT-6.16).
@@ -1277,6 +1294,7 @@ class WebSocketInbox:
         read watermark passes its post, which the pending count of the Stop
         hook and the listener then leaves out."""
         for event in sorted(events, key=lambda e: e.post.create_at):
-            self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
+            if not event.held_back:  # a held_back event hands nothing over: its release's request_ok is owed (#1613)
+                self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
                 self.handled(event.post)
