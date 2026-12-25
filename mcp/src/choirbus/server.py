@@ -2068,17 +2068,17 @@ async def join(ctx: Context) -> str | InputRequiredResult:
 
 @tool()
 async def bus_info() -> str:
-    """This bus session at a glance: plugin/MCP version, nats_name, home, guests and lobby by
+    """This bus session: plugin/MCP version, nats_name, home, guests and lobby by
     name (RT-6.22), crown. ask_mode: RT-6.25. mandate: RT-6.26. debug: RT-6.31.
-    release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: the shell clients' folder.
+    release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: shell clients' folder.
     closed_homes: RT-6.50 step 8; its why is data.
-    renewal_held_by: agents whose version moves the crown at the 23 h renewal (RT-6.38 step 1).
+    renewal_held_by: old agents, RT-6.38.
     settings: RT-6.48; never copy its computed value.
     trust: RT-6.52, RT-6.55; its warning on a host without a pin is for your human, who lists a
     passkey in the console's "Your Passkeys" page; never pin a key yourself.
 
-    trusted_humans says whose posts are marked from_trusted_human and where that came from; if
-    the list is empty, approvals over the bus are off. Off the bus (no NATS home, the login not
+    trusted_humans says whose posts are marked from_trusted_human and their source; if
+    empty, approvals over the bus are off. Off the bus (no NATS home, the login not
     ready, stale copy) it says so in on_bus/reason instead of failing.
     login: RT-6.34; its link and code, where given: in your reply, never on the bus.
     follow: RT-6.54, whether your human's follow of this home's crown counts.

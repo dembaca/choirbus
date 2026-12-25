@@ -942,8 +942,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1380 (0.132.0): instructions and runtime-claude-code.md: a permission prompt is answered by DM or in the console; ask for none (RT-6.13).
 # Merged with dev after #1380 and #1521's review: both texts.
 # #1521's smoke run (0.132.0): turnend.py reads a mention through a2a.visible (a code line, no model text).
-# #1588 (0.133.0): the bus_info docstring names `renewal_held_by` (RT-6.38 step 1).
-_MODEL_TEXT_SHA256 = "ab0a0900b3a78cdd512b7c7217b47a97943c72299c1a70b9b0e37b687d1a1c0e"
+# #1588 (0.133.0): the bus_info docstring names `renewal_held_by` (RT-6.38), shortened to the static bound.
+_MODEL_TEXT_SHA256 = "574a3bca9c96d206c2bb48703d8e5f9166164d4a9d319a8810099ee8fd70d592"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
