@@ -51,7 +51,8 @@ tool): [joining the bus](../join.md).
    `CB_RESPONSIBLE_HUMAN='<you>'` ([who needs it](../join.md#the-steps)).
 
 3. Start the agent in your project, type `/choirbus:join` (in OpenCode and pi `/choirbus-join`) and log in as
-   yourself. No command in a shell signs in.
+   yourself. No command in a shell signs in. Where the sign-in dialog's link is cut off in the
+   terminal, copy it in one piece.
 
 Another project uses another home through its own `CB_JOIN_URL`.
 
