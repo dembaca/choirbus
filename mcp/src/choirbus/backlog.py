@@ -26,7 +26,10 @@ A small file per agent (`marks_path`) keeps the durable people position per chan
 time of the last sign of life and whether the process ended with a clean `bye`. It is not the bus's in-process
 cursor: it moves once an event reached the agent (`Pin`: the inbox handed it over) or its verdict dropped it, and
 never past one still on its way, queued or held back, the foreign gate's included (RT-6.63) until its ask is
-answered. The next process's first hello sends it, after a clean `bye` too, so the consumer starts after it; what
+answered. Beside it per channel: the events past it already handed over or dropped (`done`, at most DONE_CAP, the
+next process skips them), the first sequence past it that counts as today after a crash (`today`) and the server
+time of the newest event it handled (`stamp`: a delivery at or below the position stored later is a `BUS` made
+anew). The next process's first hello sends it, after a clean `bye` too, so the consumer starts after it; what
 comes back goes through the evaluation above.
 """
 
@@ -51,6 +54,8 @@ WINDOW_SEC = 24 * 3600   # an ask older than this is answered too late (asks.APP
 CRASH_SEC = 3600.0       # after a crash the consumer would still run so long (RT-6.35 step 7)
 SETTLE_SEC = 30.0        # the backlog is whole within this, or its answers lapse (10 s of it the pause)
 SKEW_SEC = 5.0           # stored up to this long before the login is new still: a local clock ahead delivers
+DONE_CAP = 256           # the events past the durable position the file names as handled; past it the position moves
+NEVER = 1 << 62          # no sequence: nothing past the position counts as today
 POST, REACTION, UNREACTION, ANSWER, OTHER = "post", "reaction", "unreaction", "answer", "other"
 
 
@@ -63,14 +68,18 @@ def new_cuts_id() -> str:
 
 @dataclass
 class Marks:
-    """The durable people position per channel, the last sign of life (epoch s) and a clean `bye`; `carried` the
-    channels whose position an earlier process left (a clean end, an old crash) and this one has not moved yet:
-    after its crash what lies past such a position does not count as today."""
+    """The durable people position per channel, the last sign of life (epoch s) and a clean `bye`. Per channel
+    also: `today` the first sequence that counts as today after this process's crash (the first event it got live,
+    or one past a position it moved; none for a position an earlier process left at a clean end or an old crash),
+    `done` the sequences past the position already handed over or dropped, `stamp` the server time (epoch s) of
+    the newest event handled there."""
 
     seq: dict[str, int] = field(default_factory=dict)
     at: float = 0.0
     clean: bool = True
-    carried: set[str] = field(default_factory=set)
+    today: dict[str, int] = field(default_factory=dict)
+    done: dict[str, list[int]] = field(default_factory=dict)
+    stamp: dict[str, float] = field(default_factory=dict)
 
     def fresh_crash(self, now: float) -> bool:
         """A crash whose consumer would still run today: what came past `seq` counts as today."""
@@ -82,20 +91,33 @@ def marks_path(key: str) -> Path:
 
 
 def load_marks(path: Path) -> Marks:
-    """The kept marks; a missing or broken file is a clean end with no positions."""
+    """The kept marks; a missing or broken file is a clean end with no positions. A file of before `today`
+    (`carried` or none) counts as today past each position not `carried`."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         seq = {str(k): int(v) for k, v in raw["seq"].items() if int(v) > 0}
-        carried = {str(c) for c in raw.get("carried", [])} & set(seq)
-        return Marks(seq, float(raw["at"]), raw["clean"] is True, carried)
+        done = {str(k): sorted({int(s) for s in v if int(s) > seq.get(str(k), 0)})
+                for k, v in raw.get("done", {}).items()}
+        stamp = {str(k): float(v) for k, v in raw.get("stamp", {}).items()}
+        return Marks(seq, float(raw["at"]), raw["clean"] is True, _today_of(raw, seq),
+                     {k: v[-DONE_CAP:] for k, v in done.items() if v}, stamp)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return Marks()
 
 
+def _today_of(raw: dict[str, Any], seq: dict[str, int]) -> dict[str, int]:
+    if "today" in raw:
+        return {str(k): int(v) for k, v in raw["today"].items()}
+    carried = {str(c) for c in raw.get("carried", [])}
+    return {ch: s + 1 for ch, s in seq.items() if ch not in carried}
+
+
 def save_marks(path: Path, marks: Marks) -> None:
-    """Written whole (a temporary file renamed); a failure is logged, the bus goes on."""
-    body = json.dumps({"seq": marks.seq, "at": round(marks.at, 3), "clean": marks.clean,
-                       "carried": sorted(marks.carried)})
+    """Written whole (a temporary file renamed); a failure is logged, the bus goes on. `carried` for a host of
+    before `today`: the positions past which nothing counts as today."""
+    carried = sorted(ch for ch, s in marks.seq.items() if marks.today.get(ch, NEVER) > s + 1)
+    body = json.dumps({"seq": marks.seq, "at": round(marks.at, 3), "clean": marks.clean, "carried": carried,
+                       "today": marks.today, "done": marks.done, "stamp": marks.stamp})
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -152,30 +174,31 @@ def _answer_emoji(emoji: str) -> bool:
     return a2a.answer_of(emoji) is not None or a2a.choice_of(emoji) is not None
 
 
-def survivors(items: Iterable[Item], asks: frozenset[int], processed: int, fresh: bool) -> list[Item]:
+def survivors(items: Iterable[Item], asks: frozenset[int], processed: int, today: int) -> list[Item]:
     """What a whole backlog hands on, in stream order: per person and ask its latest state (`_settled`), a
-    `live` event on an open ask included, what else came past `processed` only after a fresh crash, every
-    other `live` one."""
+    `live` event on an open ask included, what else came at `today` or later (a fresh crash; NEVER: none) but a
+    verdict or other event of no answer (`OTHER`), every other `live` one."""
     groups: dict[tuple[str, int], list[Item]] = {}
     out: list[Item] = []
     for i in items:
         if i.target in asks and i.kind != OTHER:
             groups.setdefault((i.anchor, i.target), []).append(i)
-        elif _goes_on(i, processed, fresh):
+        elif _goes_on(i, today):
             out.append(i)
     for group in groups.values():
         out.extend(_settled(group, processed))
     return sorted(out, key=lambda i: i.seq)
 
 
-def _goes_on(i: Item, processed: int, fresh: bool) -> bool:
-    """An event on no open ask goes on when it is `live`, or after a fresh crash when it came past `processed`."""
-    return i.live or (fresh and i.seq > processed)
+def _goes_on(i: Item, today: int) -> bool:
+    """An event on no open ask goes on when it is `live`, or at `today` or later unless it is an `OTHER`."""
+    return i.live or (i.seq >= today and i.kind != OTHER)
 
 
-def lapsed(items: Iterable[Item], processed: int, fresh: bool) -> list[Item]:
-    """What a backlog that is not whole hands on: no answer and nothing on an ask, the rest as `survivors`."""
-    return [i for i in items if i.live or (fresh and i.seq > processed and not i.answer and i.kind != POST)]
+def lapsed(items: Iterable[Item], today: int) -> list[Item]:
+    """What a backlog that is not whole hands on: no answer, nothing on an ask and no `OTHER`, the rest as
+    `survivors`."""
+    return [i for i in items if i.live or (i.seq >= today and not i.answer and i.kind not in (POST, OTHER))]
 
 
 def _standing(group: list[Item]) -> list[Item]:
@@ -228,13 +251,29 @@ class Kept:
 
 def _marks_of(path: Path, prior: Marks | None, now: float) -> tuple[Marks, Marks]:
     """(the previous process's marks, this process's own, written as running). The own keep the durable
-    positions, which this process reads on from; past a clean end or an old crash they are `carried` until this
-    process moves them, so a crash of its own reads back what lies past them as answers alone, never as today."""
+    positions, which this process reads on from, and what was done past them; past a clean end or an old crash
+    nothing counts as today until this process gets an event live or moves the position (`today`), so a crash of
+    its own reads back what lies before that as answers alone."""
     if prior is not None:
         return prior, replace(load_marks(path), at=now, clean=False)
     found = load_marks(path)
-    carried = set(found.carried) if found.fresh_crash(now) else set(found.seq)
-    return found, Marks(dict(found.seq), now, False, carried)
+    today = dict(found.today) if found.fresh_crash(now) else {}
+    done = {ch: list(v) for ch, v in found.done.items()}
+    return found, Marks(dict(found.seq), now, False, today, done, dict(found.stamp))
+
+
+def _forget_all_but(marks: Marks, named: set[str]) -> bool:
+    """Drops what `marks` keep for every channel not `named`; whether there was any."""
+    kept: tuple[dict[str, Any], ...] = (marks.seq, marks.today, marks.done, marks.stamp)
+    gone = {ch for m in kept for ch in m if ch not in named}
+    for m in kept:
+        for ch in gone:
+            m.pop(ch, None)
+    return bool(gone)
+
+
+def _without(d: dict[str, Any], ch: str) -> dict[str, Any]:
+    return {k: v for k, v in d.items() if k != ch}
 
 
 class Pin:
@@ -302,6 +341,7 @@ class _Channel:
     asks: frozenset[int]
     items: list[Item] = field(default_factory=list)
     seen: set[int] = field(default_factory=set)
+    skip: set[int] = field(default_factory=set)  # handed over or dropped by the previous process: skipped
     handled: int = 0      # the previous process's handled position: SKEW_SEC applies only past it
     whole: bool = False   # a delivery said nothing more was pending
     first: bool = True    # the next delivery is the first of this login's consumer (`delivered`)
@@ -322,7 +362,8 @@ class Backlog:
         self.prior, self.marks = _marks_of(kept.path, kept.prior, self.now)
         self.fresh = self.prior.fresh_crash(self.now)
         asks = {ch: frozenset(s) for ch, s in open_asks.items()}
-        self._chans = {ch: _Channel(start, asks.get(ch, frozenset()), handled=self.prior.seq.get(ch, 0))
+        self._chans = {ch: _Channel(start, asks.get(ch, frozenset()), skip=set(self.prior.done.get(ch, ())),
+                                    handled=self.prior.seq.get(ch, 0))
                        for ch, start in starts(asks, self.prior, self.now).items()}
         self.cuts_id = ""  # the id of the login the record must name; "" once no hello asks any more
         self.cut: tuple[str, frozenset[str]] | None = None  # the record's `cut` as read last
@@ -340,6 +381,18 @@ class Backlog:
 
     def starts(self) -> dict[str, int]:
         return {ch: c.start for ch, c in self._chans.items()}
+
+    def serves(self, channels: Iterable[str]) -> None:
+        """The channels the session's settings name (home, guests, lobby): the marks of one they no longer name
+        are deleted from the file at once, so a channel joined again later starts at new messages (RT-6.65 step 1).
+        A channel only the credential leaves out is still named and keeps its position."""
+        named = set(channels)
+        self._chans = {ch: c for ch, c in self._chans.items() if ch in named}
+        if not self._open():
+            self.settled.set()
+        if _forget_all_but(self.marks, named):
+            log.info("backlog: the people positions of channels no longer named are deleted")
+            save_marks(self.path, self.marks)
 
     def next_cuts(self, at: float) -> str:
         """The id for the hello of a login begun at `at`: a new one for every login, "" when no backlog waits."""
@@ -390,6 +443,10 @@ class Backlog:
         """At or before the start (a start by time, a stream made anew) and not new: no part of the backlog."""
         return item.seq <= c.start and not self._new(c, item)
 
+    def _skipped(self, c: _Channel, item: Item) -> bool:
+        """A reconnect's repeat, done by the previous process, or at or before the start (`_before`)."""
+        return item.seq in c.seen or item.seq in c.skip or self._before(c, item)
+
     def holds(self, ch: str) -> bool:
         c = self._chans.get(ch)
         return c is not None and not c.done
@@ -397,11 +454,13 @@ class Backlog:
     def add(self, ch: str, item: Item, pending: int) -> None:
         """A delivery of the people of `ch`; an old one at or before the start (`_before`) is no part of it."""
         c = self._chans[ch]
-        if item.seq in c.seen or self._before(c, item):
-            return  # a reconnect's repeat, or a start by time
+        if self._skipped(c, item):
+            c.whole = c.whole or pending == 0  # a reconnect's repeat, done by the previous process, a start by time
+            return
         c.seen.add(item.seq)
         if self._live(c, item):
             item = replace(item, live=True)
+            self._got_live(ch, item.seq)
         c.items.append(item)
         c.whole = c.whole or pending == 0
 
@@ -430,25 +489,27 @@ class Backlog:
 
     def _verdict(self, ch: str, whole: bool) -> tuple[list[Item], list[Item]]:
         c = self._chans[ch]
-        processed, fresh = self._processed(ch)
-        keep = survivors(c.items, c.asks, processed, fresh) if whole else lapsed(c.items, processed, fresh)
+        processed, today = self._processed(ch)
+        keep = survivors(c.items, c.asks, processed, today) if whole else lapsed(c.items, today)
         self._note(ch, keep, whole)
         dropped = _others(c.items, keep)
         c.items, c.judged = [], True
         self.whole = self.whole and whole
         return keep, dropped
 
-    def _processed(self, ch: str) -> tuple[int, bool]:
-        """The previous process's handled position of `ch`, and whether past it counts as today: a fresh crash
-        of a process that had handled that channel (none: only answers to open asks)."""
+    def _processed(self, ch: str) -> tuple[int, int]:
+        """The previous process's handled position of `ch`, and the first sequence past it that counts as today:
+        after a fresh crash of a process that had handled that channel, from its `today` on (NEVER: none, only
+        answers to open asks)."""
         seq = self.prior.seq.get(ch, 0)
-        return seq, self.fresh and seq > 0 and ch not in self.prior.carried
+        if not (self.fresh and seq > 0):
+            return seq, NEVER
+        return seq, max(seq + 1, self.prior.today.get(ch, NEVER))
 
     def more(self, ch: str) -> tuple[list[Item], list[Item]]:
         """What came for a judged channel while its verdict was handed on: live goes on, the rest as a lapse."""
         c = self._chans[ch]
-        processed, fresh = self._processed(ch)
-        keep = lapsed(c.items, processed, fresh)
+        keep = lapsed(c.items, self._processed(ch)[1])
         dropped = _others(c.items, keep)
         c.items = []
         return keep, dropped
@@ -479,39 +540,90 @@ class Backlog:
         choice) takes: the asked person's valid answer alone (once: a second call says no)."""
         return any(counts(who, emoji) for who, emoji in self.answered.pop((ch, seq), []))
 
-    def handled(self, ch: str, seq: int) -> None:
-        """The bus's cursor of `ch` passed `seq` (a person's event handed on or dropped): the durable position
-        follows it up to the first event still pinned (`pin`)."""
+    def handled(self, ch: str, seq: int, at: float = 0.0) -> None:
+        """The bus's cursor of `ch` passed `seq` (a person's event handed on or dropped; `at` its server time,
+        epoch s): the durable position follows it up to the first event still pinned (`pin`); one not pinned is
+        done."""
         self._cursor[ch] = seq
+        if at > self.marks.stamp.get(ch, 0.0):
+            self.marks.stamp[ch] = at
+        if not any(p.seq == seq for p in self._pins.get(ch, ())):
+            self._done(ch, seq)
         self._advance(ch)
 
+    def renewed(self, ch: str, seq: int, at: float) -> None:
+        """A delivery of `ch` at or below the durable position, stored after the newest event handled there
+        (`stamp`): `BUS` was made anew while no process ran, and the position falls away (RT-6.65 step 1), the
+        previous process's too, as the bus's cursor does at a reset (`NatsBus._stream_reset`)."""
+        stamp = self.marks.stamp.get(ch, 0.0)
+        if not (0 < stamp < at and seq <= self.marks.seq.get(ch, 0)):
+            return
+        log.info("backlog: the people position of %s is another stream's: it falls away", ch)
+        self.reset(ch)
+        self.prior = replace(self.prior, seq=_without(self.prior.seq, ch), done=_without(self.prior.done, ch))
+        if (c := self._chans.get(ch)) is not None:
+            c.handled, c.skip = 0, set()
+
     def pin(self, ch: str, seq: int) -> Pin:
-        """A person's event goes on to the inbox: the durable position stays before it until it is let go."""
+        """A person's event goes on to the inbox: the durable position stays before it until it is let go. Past
+        the backlog every event is live (`_got_live`)."""
         p = Pin(self, ch, seq)
         self._pins.setdefault(ch, []).append(p)
+        if not self.holds(ch):
+            self._got_live(ch, seq)
         return p
+
+    def _got_live(self, ch: str, seq: int) -> None:
+        """An event this process got live: from it on a crash of its own counts what comes as today."""
+        if seq < self.marks.today.get(ch, NEVER):
+            self.marks.today[ch] = seq
+            save_marks(self.path, self.marks)
 
     def _unpin(self, p: Pin) -> None:
         pins = self._pins.get(p.ch, [])
         if p in pins:
             pins.remove(p)
+            if p.seq <= self._cursor.get(p.ch, 0):
+                self._done(p.ch, p.seq)  # one the cursor has not passed yet is done once it does (`handled`)
             self._advance(p.ch)
 
-    def _advance(self, ch: str) -> None:
-        """The durable position of `ch`: the cursor, never past an event still pinned, never back."""
+    def _done(self, ch: str, seq: int) -> None:
+        done = self.marks.done.setdefault(ch, [])
+        if seq > self.marks.seq.get(ch, 0) and seq not in done:
+            done.append(seq)
+            done.sort()
+
+    def _held_back(self, ch: str) -> int:
+        """The cursor, never past an event still pinned."""
         to = self._cursor.get(ch, 0)
         if pins := self._pins.get(ch):
             to = min(to, min(p.seq for p in pins) - 1)
+        return to
+
+    def _advance(self, ch: str) -> None:
+        """The durable position of `ch`: the cursor, never past an event still pinned, never back; past
+        DONE_CAP events done beyond it, it moves anyway, to the newest one over the cap."""
+        to = max(self._held_back(ch), self.marks.seq.get(ch, 0))
+        done = [s for s in self.marks.done.get(ch, ()) if s > to]
+        if len(done) > DONE_CAP:
+            to, done = done[-DONE_CAP - 1], done[-DONE_CAP:]
+            log.info("backlog: more than %d people events of %s done past one still pinned: the position moves",
+                     DONE_CAP, ch)
         if to > self.marks.seq.get(ch, 0):
             self.marks.seq[ch] = to
-            self.marks.carried.discard(ch)
+            self.marks.today[ch] = min(self.marks.today.get(ch, NEVER), to + 1)
+        if done:
+            self.marks.done[ch] = done
+        else:
+            self.marks.done.pop(ch, None)
         self.alive()
 
     def reset(self, ch: str) -> None:
         """`BUS` was made anew: the positions of `ch` are another stream's."""
         self._cursor.pop(ch, None)
         self._pins.pop(ch, None)
-        self.marks.carried.discard(ch)
+        for kept in (self.marks.today, self.marks.done, self.marks.stamp):
+            kept.pop(ch, None)
         if self.marks.seq.pop(ch, None) is not None:
             self.alive()
 
