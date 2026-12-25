@@ -296,6 +296,8 @@ async def test_shown_as_and_names_and_kinds_of_accounts_come_from_the_records(mo
     assert await port.username(BOT_A) == "bb-" + AGENT_A and await port.username(ALICE) == "alice"
     assert await port.agents({BOT_A, ALICE, AGENT_A}) == {BOT_A, AGENT_A}  # not a person
     assert await port.bot_accounts({BOT_A, ALICE, AGENT_A}) == {BOT_A, AGENT_A}
+    # RT-6.14 step 3, #1586: the task rows' authors by the same record: the bot is its agent's
+    assert await port.bot_agents({BOT_A, ALICE, AGENT_A}) == {BOT_A: AGENT_A}
     assert await port.agent_owner(ALICE) == ""  # a person's account: no agent's owner
     assert await port.agent_owner(BOT_A) == await port.agent_owner(AGENT_A)
     assert inner.reads == []

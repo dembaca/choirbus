@@ -5065,6 +5065,10 @@ class NatsPort:
         out = {i: self._name2(i, bots) for i in known} | unread
         return relayed | out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
 
+    async def bot_agents(self, user_ids: set[str]) -> dict[str, str]:
+        bots, known = self._known2(set(user_ids))  # the records `usernames` names them by
+        return {i: bots[i][0] for i in known if i in bots}
+
     async def username(self, user_id: str) -> str:
         if user_id in self._relay_names:
             return self._relay_names[user_id]  # RT-6.47: a bot a relayed DM came from

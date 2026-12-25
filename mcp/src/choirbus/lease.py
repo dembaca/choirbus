@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from . import a2a, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
-from .model import ChannelUser, Mark, Refused, RosterEntry, StatusMark
+from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -1517,6 +1517,17 @@ def _note_agent_names(rows: Sequence[Mapping[str, Any]]) -> None:
         tasks.note_agents(names, [prefix] if isinstance(prefix, str) and prefix else [], bots)
     except Exception as exc:  # noqa: BLE001 — the forms alone still count
         log.debug("agent names not noted: %s", type(exc).__name__)
+
+
+async def bot_agents(client: ChatPort, posts: Iterable[Post]) -> dict[str, str]:
+    """The agents' bridge bots among these posts' authors, by the bridge's bot records (bot id ->
+    the agent's NATS name, ChatPort.bot_agents), for tasks.build (RT-6.14 step 3); {} when they
+    cannot be read. Never fails."""
+    try:
+        return await client.bot_agents({p.user_id for p in posts} - {""})
+    except Exception as exc:  # noqa: BLE001 — the roster's bots alone still count
+        log.debug("bot records not read: %s", type(exc).__name__)
+        return {}
 
 
 def _at_home(rows: list[dict[str, Any]], home: str) -> list[dict[str, Any]]:

@@ -127,6 +127,12 @@ class ChatPort(Protocol):
     # --- people --------------------------------------------------------------
     async def usernames(self, user_ids: set[str]) -> dict[str, str]: ...
 
+    async def bot_agents(self, user_ids: set[str]) -> dict[str, str]:
+        """Of these Mattermost ids, the bots the bridge's fresh bot records name an agent's (the
+        records `usernames` names them by, RT-6.37 step 6): bot id -> that agent's NATS name, on
+        the roster now or not (RT-6.14 step 3). Empty where nothing comes over NATS."""
+        ...
+
     async def username(self, user_id: str) -> str:
         """One account's username, uncached; raises when it cannot be read."""
         ...
