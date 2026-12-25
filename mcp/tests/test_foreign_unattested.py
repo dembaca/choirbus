@@ -407,14 +407,38 @@ async def test_a_host_that_knows_no_setting_waits_for_no_key_list(start: Callabl
 # --- the attestation is read, the owner's key list is not ---------------------------------------------------------
 
 OTHERS = tuple(_keys(f"person{n}") for n in range(ownerkeys.HELD_ANCHORS))
-LATE: list[Any] = [(), (_keys(), *OTHERS)]  # its own stream and consumer; read, then dropped for sixteen other people's
 
 
-@pytest.mark.parametrize("keys", LATE, ids=["late", "dropped"])
-async def test_a_request_waits_for_the_owner_s_key_list(
-        start: Callable[[], Process], asked: list[str], keys: tuple[tuple[str, bytes], ...]) -> None:
+@pytest.mark.parametrize("before", [True, False], ids=["before the attestation", "after it"])
+async def test_the_owner_s_key_list_outlasts_sixteen_other_people_s(
+        start: Callable[[], Process], asked: list[str], before: bool) -> None:
+    """#1541 in place of the two tests of a key list dropped for other people's: `ownerkeys._make_room` spares the
+    owner's and the own login's record, also when the others come before the owner's attestation is read, so a
+    request is asked about at once, never left waiting for a key list the host had (RT-6.55 step 5a)."""
     now = time.time()
-    p, _raw_ = await _with_keys(start, now, keys)
+    p = start()
+    await p.replayed(now)
+    raw = await _set()
+    await p.end()
+    p = start()
+    if before:  # the key lists before the attestation: only the own login is known
+        for seq, (anchor, record) in enumerate((_keys(), *OTHERS), 1):
+            ownerkeys.offer(record, anchor, seq)
+    else:
+        p.keys = (_keys(), *OTHERS)
+    await p.replayed(now + 1, raw)
+    await p.inbox.ensure_connected()
+    assert ownerkeys.record_of(ME) is not None and len(ownerkeys._records) == ownerkeys.HELD_ANCHORS
+    post = await p.dm(7, now + 2)
+    await until(lambda: bool(asked), what="the ask")
+    await _settled()
+    assert len(asked) == 1 and p.reached() == [] and p.kept(post).ask == asked[0]
+
+
+# Its own stream and consumer, read late (a key list dropped for other people's is gone since #1541: above).
+async def test_a_request_waits_for_the_owner_s_key_list(start: Callable[[], Process], asked: list[str]) -> None:
+    now = time.time()
+    p, _raw_ = await _with_keys(start, now, ())
     post = await p.dm(7, now + 2)
     await _settled()
     assert p.reached() == [] and not asked
@@ -500,22 +524,6 @@ async def test_the_first_sweep_is_done_only_once_the_key_list_is_read(
     await _settled()
     assert len(asked) == 2 and p.kept(post).ask == asked[1] and p.me in foreigngate._SWEPT
     assert not asks.is_open(p.me, asked[0]) and p.reached() == []
-
-
-async def test_a_running_process_that_lost_the_key_list_keeps_a_checked_nobody(
-        start: Callable[[], Process], asked: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    clock = _clock(monkeypatch)
-    p, now = start(), time.time()
-    await p.replayed(now)
-    await _set("nobody")
-    await p.inbox.ensure_connected()
-    for seq, (anchor, raw) in enumerate(OTHERS, 2):
-        ownerkeys.offer(raw, anchor, seq)
-    assert ownerkeys.record_of(ME) is None
-    await _lasts(clock, foreignrecord.WAIT_SEC + 1)
-    await p.dm(7, now + 1)
-    await _settled()
-    assert (await foreignrecord.current()).level == "nobody" and p.reached() == [] and not asked
 
 
 async def test_a_request_waits_until_attestation_key_list_and_trust_objects_are_all_read(
