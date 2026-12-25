@@ -216,6 +216,9 @@ PROVEN = {
         # #1533 (0.133.0): ownerpin judges the opened pin file and folder (`_can_write`), which this walk
         # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
         # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the merge of #1494 part 2 with dev's step 4 of RT-6.63 (`unread`, foreignterm): the walk reaches both, no
+        # reader changed: again; the unsigned setting's doubt goes by foreignterm's clock too, the same: again
+        # merged with the follow-up of #1538 for a dropped list above: the walk reaches both, no reader changed: again
         "f0ced7f125022d39403bd8979d5ef079a31785bd2db18733b70a518a1d67cd50",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

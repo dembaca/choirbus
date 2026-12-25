@@ -10,7 +10,8 @@ answer of `ownerkeys.standing`, asked once for this judgement, in its thread, de
 - `once`: only the record with exactly the noted digest holds on, until a signed one comes or it runs out; the entry is
   never written again. A host without the entry, a new one or one that pinned before, takes none.
 - `unsure`, an entry that is locked or cannot be read, or a signed record that cannot be checked now: it does not
-  count, and foreign requests are held with no ask, as in any doubt, for at most foreignrecord.WAIT_SEC. A "Nobody"
+  count, and foreign requests are held with no ask, as in any doubt, for at most foreignrecord.WAIT_SEC, a
+  term of its own (foreignterm.Term). A "Nobody"
   this process found in force for this home (`_last`) holds on instead, until its end: it only narrows.
 
 One that ran out, or a noted one that is not on the carrier now, leaves today's rule and says so in bus_info. The entry
@@ -20,11 +21,10 @@ from __future__ import annotations
 
 import os
 import threading
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from . import approvallevel, follow, foreignrecord as fr, keystore, ownerkeys, pinning, signedobj, trust, unsigned
+from . import approvallevel, follow, foreignrecord as fr, foreignterm, keystore, ownerkeys, pinning, signedobj, trust, unsigned
 from .approvallevel import Mark, _Doubt
 from .everpinned import NEVER, ONCE, Standing
 from .foreignrecord import Setting
@@ -39,7 +39,7 @@ _ENTRY = signedobj._obj({"form": signedobj._int(FORM, FORM), "digest": signedobj
                          "until": signedobj._int()})
 
 _lock = threading.Lock()
-_doubt_since: float | None = None  # monotonic: since when an unsigned record is in doubt
+_doubt = foreignterm.Term()  # how long an unsigned record is in doubt
 _last: Setting | None = None  # the unsigned setting the last certain judgement found in force (foreignrecord._last's twin)
 
 
@@ -241,20 +241,14 @@ def _in_doubt(why: str, look: _Look) -> Setting:
 
 def _held(why: str, home: str) -> Setting:
     """Held with no ask, bounded as every doubt of the setting is; then today's rule."""
-    global _doubt_since
-    with _lock:
-        if _doubt_since is None:
-            _doubt_since = time.monotonic()
-        waited = time.monotonic() - _doubt_since
-    if waited >= fr.WAIT_SEC:
+    if _doubt.waited() >= fr.WAIT_SEC:
         return Setting(why=f"{why}, for over {fr.WAIT_SEC // 60} minutes", act=True, home=home, unsigned=True)
     return Setting(why=why, wait=True, home=home, unsigned=True)
 
 
 def _sure() -> None:
-    global _doubt_since
-    with _lock:
-        _doubt_since = None
+    """Judged without a doubt: the next one waits anew."""
+    _doubt.clear()
 
 
 # --- the entry --------------------------------------------------------------------------------------------------

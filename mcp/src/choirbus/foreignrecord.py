@@ -259,7 +259,7 @@ def _look(at: int, wait: float) -> Setting:
         log.warning("foreign requests: not judged: %s", type(exc).__name__)
         return _in_doubt(Setting(why=f"it could not be judged ({type(exc).__name__})", doubt=True), state, at)
     if got.why == NO_HOME or state.unread:
-        return _in_doubt(replace(got, doubt=True), state, at)
+        return _in_doubt(replace(got, doubt=got.why == NO_HOME), state, at)
     _checked_now(got)
     return got
 

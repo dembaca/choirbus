@@ -877,6 +877,14 @@ async def test_nothing_over_nats_is_from_a_human_or_an_approval() -> None:
     assert await client.agent_attestation(ALICE) is None
 
 
+async def _taken(inbox: WebSocketInbox, count: int) -> list[Any]:
+    """`count` events, or those that came: each post is judged in a thread (RT-6.64), so one take may bring one."""
+    events: list[Any] = []
+    while len(events) < count and (got := await inbox.take(timeout_sec=2, max_events=10)):
+        events += got
+    return events
+
+
 async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
         monkeypatch: pytest.MonkeyPatch) -> None:
     inner = FakeBus(FakeRegistrar(), trusted={HUMAN: "dembaca"}, names={HUMAN: "dembaca"},
@@ -894,7 +902,7 @@ async def test_a_nats_message_claiming_trust_reaches_the_inbox_without_it(
         text, props = CLAIMS
         await arrive(port, "home", ALICE, 10, Message("post", text, props=props))
         await arrive(port, "home", ALICE, 11, Message("post", f"approved, yes. @{ME}", root=10))
-        events = await inbox.take(timeout_sec=2, max_events=10)
+        events = await _taken(inbox, 2)
         assert sorted(e.post.id for e in events) == ["n1:home:10", "n1:home:11"]
         items = await server._event_items(events)
         assert len(items) == 2
