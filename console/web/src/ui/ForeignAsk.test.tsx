@@ -130,8 +130,12 @@ describe("RT-6.63 what Yes, and here would sign", () => {
       const { card, last } = await bare()
       saveForeign("alex", last)
       const plan = await prepare(card, alex(), data(), NOW) as Plan
-      expect(plan.lines.map((l) => [l.home, l.level, l.people.map((p) => p.name)])).toEqual([
-        ["~web-shop", "members", ["mira"]], ["~data-lab", "approved", ["erin"]], ["~other", "nobody", []]])
+      // the asked home at Home members with the new person marked, the signed one plain, the home at nobody
+      // left out and the default as one line (#1594's lines)
+      expect(plan.lines).toEqual([
+        { home: "~web-shop", members: "", people: [{ who: "mira", mark: "+" }] },
+        { home: "~data-lab", members: null, people: [{ who: "erin", mark: "" }] },
+        { home: "Other homes", members: "", people: [] }])
       const got = signRecord(plan, alex(), NOW * 1000)
       if (!("record" in got)) throw new Error(got.text)
       const next = await got.record
