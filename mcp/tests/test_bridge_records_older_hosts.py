@@ -201,7 +201,8 @@ PROVEN = {
         # no reader of a bridge record changed: the tags pass again
         # #1573 (0.133.0): natsbus reads a crown claim's withdrawal (`_on_withdrawal`), no reader of a bridge record changed: the tags pass again
         # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
-        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again;
+        # merged with #1495's `unread` above, which a dropped list of the own login now carries too: the tags pass again
         # #1494 (0.133.0): decode_attestation reads the optional `owner_key_list` (absent or unknown: says nothing)
         # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again

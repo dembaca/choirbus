@@ -424,7 +424,9 @@ async def test_the_owner_s_key_list_outlasts_sixteen_other_people_s(
     raw = await _set()
     await p.end()
     p = start()
-    if before:  # the key lists before the attestation: only the own login is known
+    if before:  # the key lists before the attestation: only the own login is known; none comes again after it
+        assert ownerkeys._owner() == "" and ownerkeys.own_login() == ME
+        p.keys = ()
         for seq, (anchor, record) in enumerate((_keys(), *OTHERS), 1):
             ownerkeys.offer(record, anchor, seq)
     else:
@@ -438,7 +440,31 @@ async def test_the_owner_s_key_list_outlasts_sixteen_other_people_s(
     assert len(asked) == 1 and p.reached() == [] and p.kept(post).ask == asked[0]
 
 
-# Its own stream and consumer, read late (a key list dropped for other people's is gone since #1541: above).
+async def test_a_request_waits_for_a_key_list_dropped_before_the_login_was_known(
+        start: Callable[[], Process], asked: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.55 step 5a on a host that remembers no key: the owner's list is known to exist, so it is one not read
+    yet, never an owner without keys."""
+    now = time.time()
+    p, _raw_ = await _with_keys(start, now, ())
+    for f in (tmp_path / "login").glob("owner_keys*"):
+        f.unlink()
+    login = ownerkeys._login
+    monkeypatch.setattr(ownerkeys, "_owner", lambda: "")
+    monkeypatch.setattr(ownerkeys, "_login", lambda: "")
+    for seq, (anchor, record) in enumerate((_keys(), *OTHERS), 1):
+        ownerkeys.offer(record, anchor, seq)
+    monkeypatch.setattr(ownerkeys, "_owner", lambda: ME)
+    monkeypatch.setattr(ownerkeys, "_login", login)
+    assert ownerkeys.record_of(ME) is None and trust.load().problem == ownerkeys.DROPPED
+    await p.dm(7, now + 2)
+    await _settled()
+    assert p.reached() == [] and not asked
+    ownerkeys.offer(_keys()[1], ME, 99)
+    await until(lambda: len(asked) == 1, what="the ask")
+    assert p.reached() == []
+
+
+# Its own stream and consumer, read late (a key list the host had is never dropped once its login is known: above).
 async def test_a_request_waits_for_the_owner_s_key_list(start: Callable[[], Process], asked: list[str]) -> None:
     now = time.time()
     p, _raw_ = await _with_keys(start, now, ())
