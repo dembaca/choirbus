@@ -191,9 +191,9 @@ PROVEN = {
         # (`unread`), ownerkeys sets it and foreignrecord counts its wait by foreignterm's clock, which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
         # 0.133.0 (RT-6.13 step 7): NatsBus sends its own presence with the header `Cb-Send`, keeps the stamp
-        # of its echo and says the server's time from it (`server_clock`, `_sending`, `_note_echo`), which this
-        # walk reaches; no body and no reader of a bridge record changed: the tags pass again
-        "2884a936575fe44fc3a94f6c882adb0b3347af58baa1bc68e6a3ca66d65c6880",
+        # of its echo and says the server's time from it (`server_clock`, `_sending`, `_note_echo`; an echo that took
+        # more than ECHO_MAX_SEC says nothing), which this walk reaches; no body and no reader of a bridge record changed: the tags pass again
+        "2a2dba62fee002f446acf82653059046bfed03a7d336505bd2722522713979ea",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

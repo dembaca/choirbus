@@ -86,6 +86,7 @@ CLOCK_STALE_SEC = 90.0  # RT-6.13 step 7: without an own echo for longer (wall c
 # connection that sent it knows its echo. Nobody else reads it. Never `Nats-Msg-Id` (see the module's head).
 SEND_HEADER = "Cb-Send"
 SENDINGS_MAX = 8  # the sendings a connection remembers until their echo comes; the oldest goes first
+ECHO_MAX_SEC = 10.0  # an echo that took longer since its sending says nothing: the clock is that far ahead at most
 OWN_ECHO_SEC = 75.0  # the echo of this agent's own presence must be younger than this (monotonic), else the view is unknown
 GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
 # The wait between reconnect attempts doubles from a second, but a server that comes
@@ -4449,7 +4450,8 @@ class NatsBus:
         what the host's clocks say has passed since that sending, unrounded: the larger of the monotonic
         span, which stands still while the machine sleeps, and the wall clock's (as `own_echo_proof_age`
         does). The server stamps a message after it was sent, so this is never behind the server: it is
-        ahead by what the presence took to get there, which makes an answer older, never newer. It is
+        ahead by what the presence took to get there (ECHO_MAX_SEC at most), which makes an answer older,
+        never newer. It is
         never behind a stamp the bus has seen either, so nothing delivered before is newer.
 
         Not known: no such echo on this connection yet, more than CLOCK_STALE_SEC by the wall clock since
@@ -4473,13 +4475,20 @@ class NatsBus:
         """A delivery of the presence consumer: the echo of a presence this connection sent, when it lies
         on the agent's own subject and its header names a sending that still waits. The id is used up
         then. Stored or live, it was stamped after that sending. Any other delivery (another agent's, one
-        without the header, an id of an older connection or one already used) says nothing of the clock."""
+        without the header, an id of an older connection or one already used) says nothing of the clock,
+        and neither does an echo that took more than ECHO_MAX_SEC."""
         sent = (getattr(msg, "headers", None) or {}).get(SEND_HEADER)
         if not isinstance(sent, str) or msg.subject != self._presence_subject:
             return
         clocks = self._sendings.pop(sent, None)
-        if clocks is not None:
-            self._echo = (ack.time, clocks[0], clocks[1], time.time())
+        if clocks is None:
+            return
+        came = time.time()
+        # One that took long may have waited in the send buffer (a line that hung, a machine that slept) and
+        # was stamped late; so may the wall clock have jumped. The time since the sending on top of that
+        # stamp would put the clock ahead by the whole wait, and no answer would be newer for that long.
+        if max(time.monotonic() - clocks[0], came - clocks[1]) <= ECHO_MAX_SEC:
+            self._echo = (ack.time, clocks[0], clocks[1], came)
 
     def _on_member(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
         """`<presence>.member.<channel>.<agent>`: the agent's membership claim, newest counts."""

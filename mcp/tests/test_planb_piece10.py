@@ -622,6 +622,17 @@ async def test_a_prompt_asked_while_the_servers_time_is_not_known_takes_no_yes_a
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
 
 
+async def test_a_no_to_a_prompt_from_a_time_that_is_not_known_denies(world: World) -> None:
+    """RT-6.13 step 7: the presence took too long, the machine slept, the connection is new: whatever
+    left the server's time unknown when the prompt was added, a no to it is not held back."""
+    world.fake.clock_known = False
+    await _prompted(world)
+    pending = server._relay.get("abcde")
+    assert pending is not None and pending.since == 0.0 and pending.named == 0.0
+    await _hears(world, NO, OLD)
+    assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
+
+
 # --- the bus's clock for a prompt (RT-6.13 step 7) ---------------------------------------------------
 
 NOW = 1_800_000_000.0  # the server's time in these tests
@@ -776,19 +787,57 @@ async def test_unit_after_a_sleep_an_old_presence_from_the_buffer_does_not_make_
 
 async def test_unit_two_sendings_whose_echoes_come_late_and_after_a_sleep_never_put_the_clock_behind(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.13 step 7: each echo is counted from its own sending, by the larger of the two clocks' spans,
-    since the monotonic one stood still. The clock runs ahead by what the stamp is later than the sending."""
+    """RT-6.13 step 7: both presences were sent before the machine slept and come back after it. Each
+    took too long to say anything, so the clock is not known at first; the next presence's echo says it."""
     bus, clocks, presences = _bus_and_clocks(monkeypatch)
     first = bus._sending()  # the server's time is NOW
     clocks.pass_(30.0)
     second = bus._sending()  # NOW + 30
     clocks.sleep(120.0)  # NOW + 150 when the machine wakes
     await presences.comes(NOW + 0.1, first)
-    assert bus.server_clock() == NOW + 150.1
     await presences.comes(NOW + 30.4, second)
-    assert bus.server_clock() == NOW + 150.4
+    assert bus.server_clock() == 0.0 and not bus._sendings  # both ids are used up
+    await _known(bus, presences, NOW + 150.2)
     clocks.pass_(2.0)
-    assert bus.server_clock() == NOW + 152.4  # the server's: NOW + 152
+    assert bus.server_clock() == NOW + 152.2  # the server's: NOW + 152
+
+
+@pytest.mark.parametrize(("took", "counts"), [(9.5, True), (10.0, True), (10.5, False)])
+async def test_unit_an_echo_that_took_more_than_ten_seconds_says_nothing(
+        monkeypatch: pytest.MonkeyPatch, took: float, counts: bool) -> None:
+    """RT-6.13 step 7: a presence that lay in the send buffer is stamped late, and the time since its
+    sending on top of that stamp would put the clock ahead by the whole wait. So the clock is ahead by
+    10 s at most, or not known; the id is used up either way."""
+    bus, clocks, presences = _bus_and_clocks(monkeypatch)
+    sent = bus._sending()
+    clocks.pass_(took)
+    await presences.comes(NOW + took - 0.1, sent)  # stamped just before it came back
+    assert bus.server_clock() == (NOW + 2 * took - 0.1 if counts else 0.0) and not bus._sendings
+    await presences.comes(NOW + took, sent)
+    assert (bus.server_clock() > 0.0) is counts
+
+
+async def test_unit_an_echo_that_took_too_long_leaves_the_time_an_earlier_one_gave(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    bus, clocks, presences = _bus_and_clocks(monkeypatch)
+    await _known(bus, presences)
+    late = bus._sending()
+    clocks.pass_(30.0)
+    await presences.comes(NOW + 29.0, late)
+    assert bus.server_clock() == NOW + 30.0  # NOW + 59 with the late one
+
+
+@pytest.mark.parametrize(("jump", "known"), [(11.0, False), (3600.0, False), (5.0, True), (-3600.0, True)])
+async def test_unit_a_wall_clock_that_jumps_between_a_sending_and_its_echo(
+        monkeypatch: pytest.MonkeyPatch, jump: float, known: bool) -> None:
+    """RT-6.13 step 7: forward by more than 10 s, the echo says nothing; by less, the clock is ahead by
+    that; set back, the monotonic span counts."""
+    bus, clocks, presences = _bus_and_clocks(monkeypatch)
+    sent = bus._sending()
+    clocks.pass_(0.5)
+    clocks.wall += jump
+    await presences.comes(NOW, sent)
+    assert bus.server_clock() == (NOW + max(0.5, 0.5 + jump) if known else 0.0)
 
 
 async def test_unit_a_sleep_shorter_than_the_limit_is_counted_by_the_wall_clock(monkeypatch: pytest.MonkeyPatch) -> None:
