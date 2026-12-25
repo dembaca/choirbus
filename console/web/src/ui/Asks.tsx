@@ -17,6 +17,7 @@ import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./
 import { useWaived, WAIVED_MARK } from "./waived"
 import { ForeignBox, foreignTitle, foreignWho, useForeignData, type ForeignData } from "./ForeignAsk"
 import "./Asks.css"
+import "./Sending.css"
 
 export type { Sign } from "./AskSign"
 
@@ -815,8 +816,9 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   const { sign, pick } = useAnswerSign(ask)
   useEffect(() => { dispatch({ type: "card", card }) }, [card])
   useEffect(() => {
-    if (state.picked !== null) sendButton.current?.focus()
-    else if (state.busy || last.current === null) return
+    if (state.busy) status.current?.focus()   // the buttons are gone: "Sending…" stands there
+    else if (state.picked !== null) sendButton.current?.focus()
+    else if (last.current === null) return
     else if (sentAlready(state)) status.current?.focus()   // the buttons are disabled now
     else buttons.current[last.current]?.focus()
   }, [state])
@@ -860,23 +862,23 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
   const as = who ? `as ${who}` : "under your name"
   return (
     <>
-      <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
+      {!busy && <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
         {answers.map((a, i) => (
-          <button key={i} type="button" disabled={busy || sent} aria-pressed={picked === i && !(following && i === 0)}
+          <button key={i} type="button" disabled={sent} aria-pressed={picked === i && !(following && i === 0)}
             ref={(el) => { if (buttons) buttons.current[i] = el }}
             onClick={() => onPick(i)}>
             {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}<span>{a}</span>
           </button>
         ))}
-      </div>
-      {follow && (
+      </div>}
+      {follow && !busy && (
         <div className="asks__answers asks__answers--stack">
-          <button type="button" disabled={busy || sent} aria-pressed={following} onClick={() => onPick(0, true)}>
+          <button type="button" disabled={sent} aria-pressed={following} onClick={() => onPick(0, true)}>
             <span>Yes, and accept tasks from {follow.offer.owner} here</span>
           </button>
         </div>
       )}
-      {picked !== null && !sent && (
+      {picked !== null && !sent && !busy && (
         <div className="asks__confirm" role="group" aria-label="Send the answer">
           <p className="small">
             Send “{answers[picked]}”?
@@ -884,14 +886,15 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
               coordinator in {follow.offer.home}: this answer counts for this one ask, and your agents accept them
               only once you save that form with your passkey.</>}
           </p>
-          <button type="button" disabled={busy} ref={(el) => { if (sendButton) sendButton.current = el }}
+          <button type="button" ref={(el) => { if (sendButton) sendButton.current = el }}
             onKeyDown={holdKeyRepeat} onClick={() => onSend(picked)}>Send</button>
-          <button type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+          <button type="button" onClick={onCancel}>Cancel</button>
         </div>
       )}
       {/* One live region, there from the start, so its new text is announced; focus goes here
-          after a send, since the buttons are disabled then. */}
+          while a send runs (#1598) and after it, since the buttons are gone or disabled then. */}
       <div role="status" tabIndex={-1} ref={(el) => { if (status) status.current = el }}>
+        {busy && <p className="small muted">Sending…</p>}
         {outcome?.kind === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
         {outcome?.kind === "sent" && <p className="small asks__why">
           Sent {as}. The agent has not shown it yet; its server decides whether it counts.</p>}

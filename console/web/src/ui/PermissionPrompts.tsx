@@ -8,6 +8,7 @@ import { HostKeyPick, useHostKey, useSigner, type Picker } from "./AskSign"
 import { Drawn, outsideAscii } from "./Drawn"
 import { changedSince, LineWatch, ordered, ShiftLock, shownFor, signatureOf } from "./promptGuards"
 import { failedOf, GONE, listIsOld, outcomeWord, saidOf, shownSaid, UNCONFIRMED_MS, type Said } from "./promptSaid"
+import { Sending } from "./Sending"
 import "./PermissionPrompts.css"
 
 // The permission prompts on the Asks page (RT-6.13, RT-6.43 step 15; ADR-022's amendment of 2026-12-23,
@@ -322,14 +323,16 @@ function useAnswer({ p, api, anchor, keys, onAnswered, onShift }: RowProps) {
       setBusy(false)
     }
   }
-  return { said, status, off: busy || said?.again === false, answer }
+  return { said, status, busy, off: said?.again === false, answer }
 }
 
-function Answer(row: RowProps) {
+export function Answer(row: RowProps) {
   const { p, keys, changed, locked } = row
   const offer = changed ? null : offerOf(p)
-  const { said, status, off, answer } = useAnswer(row)
+  const { said, status, busy, off, answer } = useAnswer(row)
   const disabled = off || locked
+  const sending = useRef<HTMLParagraphElement | null>(null)
+  useEffect(() => { if (busy) sending.current?.focus() }, [busy])
   return (
     <div className="prompts__answer">
       {offer !== null && <Far p={p} />}
@@ -337,10 +340,13 @@ function Answer(row: RowProps) {
       {offer !== null && (<>
         {keys.pick && <HostKeyPick pick={keys.pick} />}
         <div className="prompts__buttons">
-          <button type="button" className="prompts__allow" disabled={disabled} onKeyDown={holdKeyRepeat}
-            onClick={() => { void answer("allow") }}>Allow</button>
-          <button type="button" className="prompts__deny" disabled={disabled} onKeyDown={holdKeyRepeat}
-            onClick={() => { void answer("deny") }}>Deny</button>
+          <Sending busy={busy} status={sending} />
+          {!busy && <>
+            <button type="button" className="prompts__allow" disabled={disabled} onKeyDown={holdKeyRepeat}
+              onClick={() => { void answer("allow") }}>Allow</button>
+            <button type="button" className="prompts__deny" disabled={disabled} onKeyDown={holdKeyRepeat}
+              onClick={() => { void answer("deny") }}>Deny</button>
+          </>}
         </div>
       </>)}
       <SaidLine said={said} status={status} />
