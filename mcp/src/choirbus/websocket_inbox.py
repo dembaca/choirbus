@@ -81,6 +81,8 @@ class ClassifiedEvent:
     held_stamp: int = 0
     # RT-6.63: judged again (foreigngate.Gate.rejudge): it acts only while its entry still waits.
     rejudged: bool = False
+    # When this inbox got the event (epoch s): a listener's digest counts from here (RT-6.2 step 4).
+    queued_at: float = field(default_factory=time.time, compare=False)
 
 
 # RT-6.12 step 3: an edited post (PostEvent.edited) wakes the bot only when

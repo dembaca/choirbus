@@ -950,6 +950,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1596 (0.133.0): SKILL.md: an `answer` on an ask card beside `unsigned`, `not_approver` or `not_verified` is no go.
 # RT-6.16 step 4 (0.133.0): turnend.py judges a mention as the push does (code lines, no model text).
 # Merged with dev after RT-6.2 step 3: both texts.
+# #1510 (0.133.0): turnend.py: the digest's age from `queued_at` (code and docstring lines, no model text).
 _MODEL_TEXT_SHA256 = "b14b9319d6a876d6901b9b866bfeba78f99e21a0ff8654f3e2cb632d9a25bb64"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).

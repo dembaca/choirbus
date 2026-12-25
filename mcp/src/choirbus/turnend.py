@@ -215,13 +215,19 @@ def wake_addressed(count: int) -> dict[str, Any]:
                     f"{COLLECT}, answer in their threads, then finish your turn."}
 
 
+def _waits_since(post: Mapping[str, Any]) -> float:
+    """Since when (s) a post waits for the digest."""
+    return float(post.get("queued_at") or int(post.get("create_at") or 0) / 1000)
+
+
 def wake_digest(others: Collection[Mapping[str, Any]], digest_sec: float,
                 now: float | None = None) -> dict[str, Any]:
     """The digest of the posts that wake nobody at once (`create_at` in ms, `fyi`), once the
-    oldest is `digest_sec` old; else no wake."""
+    oldest has waited `digest_sec`: since `queued_at` (s) where the inbox says it, as the channel
+    push counts from its hold, so a backlog read at a resume waits too; else since it was posted."""
     now = time.time() if now is None else now
     oldest = min((int(p.get("create_at") or 0) for p in others), default=0)
-    if others and now - oldest / 1000 >= digest_sec:
+    if others and now - min(map(_waits_since, others)) >= digest_sec:
         fyi = sum(1 for p in others if p.get("fyi"))
         at = time.strftime("%H:%M", time.localtime(oldest / 1000))
         return {"wake": True, "reason": "digest", "count": len(others),

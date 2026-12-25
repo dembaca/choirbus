@@ -1775,9 +1775,9 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     Past its gates a check without ?wait= opens the inbox first (#1639), waiting at
     most CONNECT_WAIT_SEC: a DM, and a mention older than `since`, are only in its
     queue. A session past its window or one that left the bus opens nothing.
-    What waits in the inbox is judged as the channel push judges it (`judge_waiting`),
-    however long it has waited, and nothing collected is reported again. With no
-    inbox to judge, the counters and the posts since `since` decide."""
+    What waits in the inbox is then judged as the channel push judges it (`judge_waiting`),
+    however long it has waited, and nothing collected is reported again. With no inbox to
+    judge, the counters and the posts since `since` decide."""
     since, until = _wake_query(query)
     _, message, _ = await _last(client, query, body)
     if (until is not None and until <= time.time()) or not _listens(client, await _uid(client), message):

@@ -1113,7 +1113,7 @@ async def _wake_items(events: list[Any]) -> list[_PushItem]:
     for e in events:
         cls = gate.author_class(e.post, trusted, agents, foreign_of(e))
         item = _PushItem({"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
-                          "from_agent": cls in gate.AGENTS, **_routing_marks(e, cls),
+                          "from_agent": cls in gate.AGENTS, **_routing_marks(e, cls), **_foreign_marks(e),
                           "post": {"id": e.post.id, "root_id": e.post.root_id, "type": e.post.type,
                                    "message": e.post.text}})
         item.event = e
@@ -1131,9 +1131,13 @@ async def _wake_waiting() -> tuple[list[str], list[dict[str, Any]]] | None:
     events = [e for e in _inbox.unhanded() if e.kind not in OWN_EVENTS]  # counted apart
     if not events:
         return ([], []) if _inbox.connected else None
+    return await _judged(await _wake_items(events))
+
+
+async def _judged(items: list[_PushItem]) -> tuple[list[str], list[dict[str, Any]]]:
+    """`_wake_waiting`'s two lists."""
     now: list[str] = []
     later: list[dict[str, Any]] = []
-    items = await _wake_items(events)
     with gate.thread_reads(hookapi.MAX_THREAD_READS):
         for item in items:
             if channel.skipped(item):
@@ -1141,7 +1145,7 @@ async def _wake_waiting() -> tuple[list[str], list[dict[str, Any]]] | None:
             if await _push_addressed(item, look=True):
                 now.append(item["kind"])
             elif not (item.get("guest") or item.get("lobby")):  # RT-6.22: no digest
-                later.append({"create_at": item.event.post.create_at,
+                later.append({"create_at": item.event.post.create_at, "queued_at": item.event.queued_at,
                               "fyi": item.get("intent") == a2a.FYI})
     return now, later
 

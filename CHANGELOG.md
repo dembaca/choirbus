@@ -26,9 +26,9 @@ Needs: 0.133.0 on the central bridge before the login service.
 - **Under corral a pin file the agent's process could make writable counts nothing ([RT-6.55 step 8](docs/arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record), #1533).** The file and its folder were checked by their mode bits alone, so a process that owned them could write its own pin, set 0400 and 0500, and pass. Now the server also tries to set each one's mode (on macOS its flags too) to what it is; a success, or any failure but "not permitted" and "read-only file system", counts nothing, and `bus_info` says why. A file granted read-only counts as before. **If your pin file now counts nothing** (`bus_info.trust.problem` says so), grant the folder it is in read-only (corral: `paths.ro`, and no writable grant around it), or remove `CB_OWNER_PIN_FILE` and set `CB_OWNER_PIN` to the line. Folders further up are not checked: on Linux use `CB_OWNER_PIN` ([the owner's keys](docs/join.md#the-owners-keys-from-the-key-list-record)).
 - **Where to set the checked values (#1411).** The docs, the site and the console's "Add agent" drawer name the safe place per harness for `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN`: in Claude Code managed settings, since a project's `env` replaces a value from the shell or from corral ([checked values](docs/join.md#checked-values)). The operator guide says what a short-lived pod needs to follow the crown (#1056).
 - **Docs: the goal record has an error table of its own ([RT-6.46](docs/arc42/06-runtime-view.md#646-the-goal-record-a-homes-goals-on-the-bus), #599):** its rows sat at the top of RT-6.47's table. The refusals are quoted as the tool and the bridge word them today.
-- With the inbox open from the listener's first check, what it queued counts from then on, not
-  only after the agent's first `wait_for_events`: a post the wake gate holds (RT-6.16) that is
-  newer than the listener's start no longer wakes it (#1639).
+- With the inbox open from the listener's first check, it judges what is queued there: a post the
+  wake gate holds (RT-6.16) that is newer than the listener's start no longer wakes it, it comes
+  with the digest, as a plain post does (#1639, #1510).
 
 ### Fixed
 
@@ -52,7 +52,8 @@ Needs: 0.133.0 on the central bridge before the login service.
   post for all agents and whatever is the coordinator's or the circle's still wake at once, the
   rest come with the digest (`CB_LISTEN_DIGEST_SEC`). `GET /v1/wake` judges what waits in the
   inbox by the channel push's rules, so nothing that arrived before the listener started is lost
-  and nothing collected is reported again (RT-6.2, #1510).
+  and nothing collected is reported again. The digest's age counts from when the inbox got a post,
+  so a resumed session is not woken at once for a day's backlog (RT-6.2, #1510).
 - **A cancelled `wait_for_events` loses no message ([RT-6.2 step 2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen), #1582):** cancelled while the result was being built, the messages counted as delivered and did not come again. They are handed over only once the result is there.
 - **A person's post that arrives while the connection is renewed wakes its agent again ([RT-6.6 step 5](docs/arc42/06-runtime-view.md#66-task-coordinator-handoff), #1577):** in those seconds a coordinator in a turn did not take a plain post as its own, and it came only with the next digest; `@crown-<home>` written then stayed a plain word. Both now wait, at most 10 seconds, for the crown.
 - **The coordinator's post no longer loses the 👑 while the connection is renewed ([RT-6.38 step 2](docs/arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats), #1577):** every 14 minutes the server renews its NATS connection, and a post written in those seconds went out without the 👑 and `props.a2a.crown`, so a `DONE` or `CANCEL` in it might not close the task. The holder's post now waits, at most 10 seconds, until the crown can be read again.
