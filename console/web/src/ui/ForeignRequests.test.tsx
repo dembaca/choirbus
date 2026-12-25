@@ -240,6 +240,23 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(html).toContain("<strong>+erin</strong>")
   })
 
+  it("lists a home the record names only by its own level, gone from the page, at Home members (#1594)", () => {
+    const gone = { def: "approved" as const, own: { "old-lab": "members" as const }, people: {} }
+    // Renew signs the same setting: the home stands plainly with Home members
+    expect(approvalLines({ before: gone, after: gone }, { homes: ["shop"], open: () => false }))
+      .toEqual([{ home: "old-lab", members: "", people: [] }])
+    // Nobody or People I approve without persons there still drop out
+    const quietOwn = { def: "approved" as const, own: { "old-lab": "nobody" as const, x: "approved" as const }, people: {} }
+    expect(approvalLines({ before: quietOwn, after: quietOwn }, { homes: ["shop"], open: () => false })).toEqual([])
+    storage()
+    saveForeign("ann", saved({ default: "approved", homes: [{ home: "old-lab", level: "members", people: [] }], own: ["old-lab"] }))
+    const flow = { steps: ["foreign" as const], at: 0, wanted: "renew" as const, seen: 0 }
+    let quiet: boolean | null = null
+    const dialog = html((f, s) => { quiet = quietGesture(f, "renew", data); return <GestureDialog f={f} s={{ ...s, flow }} data={data} /> })
+    expect(quiet).toBe(false)
+    expect(dialog).toContain(">old-lab:</span> <span><span>Home members</span></span>")
+  })
+
   it("asks before a gesture that gives or takes Home members (#1594)", () => {
     storage()
     saveForeign("ann", saved({ homes: [] })) // a record known here, nobody approved: quiet so far

@@ -103,7 +103,7 @@ export function anchorNames(data: HomesAnswer): (anchor: string) => string {
 
 /** Who is approved once `s` is signed, one line per home: the page's homes and any other the record names. */
 export function approvedAfter(s: ForeignSetting, homes: readonly string[], open: (home: string) => boolean) {
-  return [...new Set([...homes, ...Object.keys(s.people)])]
+  return [...new Set([...homes, ...Object.keys(s.own), ...Object.keys(s.people)])]
     .map((home) => ({ home, level: readLevel(foreignLevelIn(s, home), open(home)), people: s.people[home] ?? [] }))
 }
 
