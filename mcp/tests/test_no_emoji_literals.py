@@ -38,9 +38,13 @@ def python_literals(source: str) -> list[str]:
     out = []
     for n in ast.walk(tree):
         if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs:
+            shortcode = any(code in n.value for code in SHORTCODES if code.startswith(":")) or n.value in SHORTCODES
+            # get_source_segment re-splits the whole file on every call: ask only where the value
+            # could give a finding (an emoji written as a character is in the value as well).
+            if not (shortcode or EMOJI.search(n.value)):
+                continue
             segment = ast.get_source_segment(source, n) or ""
-            if EMOJI.search(segment) or any(code in n.value for code in SHORTCODES if code.startswith(":")) \
-                    or n.value in SHORTCODES:
+            if shortcode or EMOJI.search(segment):
                 out.append(f"{n.lineno}: {segment[:40]!r}")
     return out
 

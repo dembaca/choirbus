@@ -151,8 +151,11 @@ the setting with a passkey; only if you had set a pin by mistake, delete the pin
 this file. That is yours to do, never your agent's.
 
 **The key list alone pins your host** (from 0.130.0, when the host has no `CB_OWNER_PIN`): once
-it has read your record, a 👍 or a "yes" in Mattermost approves nothing there; answer an ask on
-the console's Asks page with your passkey. Without a record and without a pin your host runs on
+it has read your record, an approval needs your signature there: answer the ask on the console's
+Asks page with your passkey, since a 👍 or a "yes" in Mattermost does not count. From 0.132.0 you
+can sign a setting on the console's Manage page ("Require Signed Approvals") by which an unsigned
+👍 is enough for some approvals; without it every approval needs the signature
+([an ask whose unsigned approval is enough](arc42/06-runtime-view.md#611-asking-a-human)). Without a record and without a pin your host runs on
 names, and `bus_info.trust.warning` says so. A host that was pinned by `trust.json` before 0.130.0
 now takes the record's current list at its first use; set `CB_OWNER_PIN` before the update to
 keep a fixed set. The server says once at its start when `trust.json` is still there: remove it

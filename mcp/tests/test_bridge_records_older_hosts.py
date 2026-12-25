@@ -186,13 +186,17 @@ PROVEN = {
         # foreignanswer, no reader's behaviour: the tags pass again; the reads of #1521 by 57wv (the store
         # that cannot be read, the lost "No"s, the owner's anchor alone, the Manage note), which this walk
         # reaches; no reader of a bridge record changed: the tags pass again; the read of bc277002a (the lost-No
-        # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again;
+        # mark on every way, one timer for the posts waiting unkept, a Busy answer taken anew), the same: again
+        # #1495 (0.132.0, RT-6.63 step 4): trust.State says that the login service's word is only not read yet
+        # (`unread`), ownerkeys sets it and foreignrecord counts its wait by foreignterm's clock, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
         # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
         # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again;
         # #1494 (0.133.0): decode_attestation reads the optional `owner_key_list` (absent or unknown: says nothing)
         # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again
-        "49ddffa90c3caa800551ce31a23dee460053e18f53718e68f0bf26ed759774a9",
+        # merged with #1495's `unread` above, which a dropped list of the own login now carries too: the tags pass again
+        "da141e5e968a6f355828ac45c931a2a8875beb1f49b3eb6f6b2ff08380f8aee1",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

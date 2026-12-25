@@ -54,7 +54,9 @@ class State:
     - `pinned`: a fixed pin or the memory of the owner's keys applies; the pins are then the only trust.
     - `pins`: the owner's pin, at most one (empty with a `problem`).
     - `removed`: anchor -> `iat` of the latest removal (point 7), read by `pinning`.
-    - `problem`: why nobody is trusted although the host pinned, '' when all is well."""
+    - `problem`: why nobody is trusted although the host pinned, '' when all is well.
+    - `unread`: the problem is only that the login service's word is not read yet: this session's own attestation,
+      or the key list record of the owner it names, who is this host's own login (RT-6.63 step 4)."""
 
     pinned: bool = False
     pins: tuple[Pin, ...] = ()
@@ -63,6 +65,7 @@ class State:
     # a mappingproxy is unhashable: Python 3.11's dataclasses refuse it as a default
     removed: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
     problem: str = ""
+    unread: bool = False
 
     def trusted(self, now: float | None = None) -> dict[str, str]:
         """{anchor: name} of who is trusted now: the owner while their pin is live, nobody on a problem."""
