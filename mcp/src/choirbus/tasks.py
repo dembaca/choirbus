@@ -157,8 +157,9 @@ def _copy_of(p: Post, names: Mapping[str, str]) -> str:
 def _author(p: Post, names: Mapping[str, str], bots: Mapping[str, str] = _NONE) -> str:
     """Who wrote `p` for the task rows: its username, but for a post by an agent's bridge bot that
     agent's NATS name, as its NATS original and the roster's crown name it: by the bridge's bot
-    records (`bots`: bot id -> NATS name, NatsPort.bot_agents), whether the agent is on the roster
-    now or not and whether the post carries the copy prop; else by the roster's bots
+    records (`bots`: bot id -> NATS name, NatsPort.bot_agents: every record the session read since
+    it started, also expired), whether the agent is on the roster or not and whether the post
+    carries the copy prop; else by the roster's bots
     (`_copy_of`). A read that mixes copies (older than the session's memory) with NATS posts then
     takes, moves and closes a task as one agent (RT-6.14 step 3, #1307); any other post with the
     copy prop stays its author's."""

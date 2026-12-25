@@ -308,6 +308,37 @@ async def test_shown_as_and_names_and_kinds_of_accounts_come_from_the_records(mo
     assert await port.usernames({ALICE}) == {ALICE: ALICE} and inner.reads == []  # named by itself (#479)
 
 
+async def test_a_bot_stays_its_agents_for_the_task_rows_after_its_record_expired(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.14 step 3, #1586: an agent gone longer than its bot record's life (BOT_RECORD_MAX_SEC)
+    still owns its copies in the task rows, by the link this session read while the record was
+    fresh; nothing else takes it (the names, the bot's kind), and a session started after the
+    record expired never saw it."""
+    port, bus, inner = await _world(monkeypatch)
+    assert await port.bot_agents({BOT_A}) == {BOT_A: AGENT_A}  # read while fresh
+    await _presence(bus, AGENT_B, 900, T0 + 10 * natsbus.BOT_RECORD_MAX_SEC)  # the server's clock moves on
+    assert bus.bot_record(AGENT_A) is None  # expired
+    assert await port.bot_agents({BOT_A, ALICE}) == {BOT_A: AGENT_A}
+    assert await port.usernames({BOT_A}) == {BOT_A: BOT_A} and await port.bot_accounts({BOT_A}) == set()
+    assert inner.reads == []
+    later = NatsPort(_settings(), ("home",))  # type: ignore[arg-type]  # a restarted session
+    later.use_bus(bus)
+    assert await later.bot_agents({BOT_A}) == {}
+
+
+def test_the_remembered_bots_are_bounded_and_the_newest_read_wins(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At most MAX_SEEN_BOTS links, the oldest read forgotten; a bot read again moves last and
+    takes the newest record's agent."""
+    from choirbus import nats_port
+    monkeypatch.setattr(nats_port, "MAX_SEEN_BOTS", 2)
+    port = NatsPort(_settings(), ("home",))  # type: ignore[arg-type]
+    rec: Any = None
+    port._see_bots({"b1": ("a1", rec), "b2": ("a2", rec)})
+    port._see_bots({"b1": ("a9", rec)})
+    port._see_bots({"b3": ("a3", rec)})
+    assert port._seen_bots == {"b1": "a9", "b3": "a3"}
+
+
 async def test_a_stale_account_record_names_no_person(monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
     await _presence(bus, "z" * 25, 80, T0 + 901, owner="alice")  # past the record's 15 minutes
