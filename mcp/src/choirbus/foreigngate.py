@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignnames, foreignrecord, foreignrequests as fr, foreignsweep, foreignterm, gate
 from .foreignhold import Held
-from .foreignask import PERSON, judged_owner, public
+from .foreignask import PERSON, judged_owner, owner, public
 from .foreignmark import ANSWERS, anchor
 from .foreignpost import UNREAD, close_ask, lost, off_loop as _off_loop, original
 from .foreignrecord import AS_TODAY, Setting
