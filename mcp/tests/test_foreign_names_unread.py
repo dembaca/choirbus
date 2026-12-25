@@ -16,7 +16,7 @@ from fakes import WORK
 from test_foreign_unattested import LIFE, ME, SIBLING, STRANGER, Process, _set, _settled
 from test_natsbus import FakeMsg, _reply
 
-from choirbus import a2a, foreigngate, foreignhold, foreignnames, foreignrecord, foreignview, hookapi, server, turnend
+from choirbus import a2a, foreigngate, foreignhold, foreignnames, foreignrecord, foreignview, hookapi, server, session_file, turnend
 from choirbus.natsbus import DM_SINCE, Message, encode, encode_presence
 
 start, asked = unattested.start, unattested.asked  # the fixtures
@@ -100,6 +100,7 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
         return time.time(), "HELLO", False
     monkeypatch.setattr(hookapi, "_last", last)
     monkeypatch.setattr(turnend, "listens", lambda *_a, **_kw: True)
+    monkeypatch.setattr(session_file, "_alias", [])  # the readable name latched here stays out of other tests
 
     async def begin(*history: dict[str, Any], record: tuple[str, ...] | None = None, alias: bool = True,
                     attested: bool = True, down: str = "", sender: str = STRANGER, level: str = "approved") -> Host:
