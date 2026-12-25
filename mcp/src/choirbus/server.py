@@ -1262,7 +1262,7 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     untrusted -= set(follows)
     marks = await mandate.task_marks(client, posts, untrusted) if home else {}
     return tasks.build(posts, names, untrusted=untrusted, coordinators=coordinators,
-                       mandated=marks, followed=follows)
+                       mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts))
 
 
 async def _followed_roots(client: ChatPort, roots: list[Post], untrusted: set[str], home: bool) -> dict[str, str]:

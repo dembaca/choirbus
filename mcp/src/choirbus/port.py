@@ -127,6 +127,16 @@ class ChatPort(Protocol):
     # --- people --------------------------------------------------------------
     async def usernames(self, user_ids: set[str]) -> dict[str, str]: ...
 
+    async def bot_agents(self, user_ids: set[str]) -> dict[str, str]:
+        """Of these Mattermost ids, the bots the bridge's bot records name an agent's (the records
+        `usernames` names them by, RT-6.37 step 6): bot id -> that agent's NATS name, whether the
+        agent is on the roster or not (RT-6.14 step 3). A link once read from a fresh record stays
+        for the session's life after the record expires (the newest read wins, at most
+        MAX_SEEN_BOTS), so it covers every record seen since the session started, not those from
+        before. Only for the task rows' authors (tasks.build), never for rights, owners or
+        approvals. Empty where nothing comes over NATS."""
+        ...
+
     async def username(self, user_id: str) -> str:
         """One account's username, uncached; raises when it cannot be read."""
         ...
