@@ -2476,16 +2476,24 @@ def _nats_target(source: NatsSource, view: CrownView, rows: list[dict[str, Any]]
 
 
 def _hand_back_due_nats(view: CrownView) -> bool:
-    """A young handover naming this session comes from the agent its own record says the crown
-    moved to (crownmove.went_to): it takes the crown back (point 3)."""
+    """A young handover naming this session takes the crown back (point 3) when it comes from the
+    agent its own record says the crown moved to (crownmove.went_to), or when this agent held the
+    crown within HANDOVER_KEEP_SEC and did not give it up itself: the claims may have moved it
+    unseen, or on through several agents (#1589)."""
+    if not view.handed_by or not view.member:
+        return False
+    if view.take_pending or view.held:
+        return False
     back = crownmove.went_to()
-    return bool(view.handed_by and back is not None and back.key == view.handed_by
-                and view.member and not view.take_pending and not view.held)
+    if back is not None and back.key == view.handed_by:
+        return True
+    return crownmove.held_within(HANDOVER_KEEP_SEC)
 
 
 async def _nats_hand_back(source: NatsSource, name: str, view: CrownView) -> None:
     """Point 3 over NATS: the hand-back of _hand_back_due_nats is taken as a take of this agent's
-    own (step 12 (a)), once: the claims ahead of it then step aside as for any handover."""
+    own (step 12 (a)), once (the pending take then shows): the claims ahead of it step aside as
+    for any handover."""
     if not _hand_back_due_nats(view):
         return
     crownmove.handed_back()
