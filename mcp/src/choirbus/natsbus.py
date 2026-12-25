@@ -2843,6 +2843,10 @@ class NatsBus:
         # once one has stood in this process (`_stood`): a first connect that failed lost nothing
         self._lost = False
         self._stood = False
+        # #1615: an agent's attestation here is older than the agent's presence, so a newer one
+        # never arrived: the next login asks for the presence stream afresh (_check_stale_records)
+        self._reread = False
+        self._last_reread = float("-inf")  # monotonic
         # #1350 (RT-6.54 step 3): this connection's login is a later one of the process and no new
         # session, so a trust delivery with consumer sequence 1 proves a login service that makes
         # the trust consumer anew at every login (follow.replayed)
@@ -3077,7 +3081,7 @@ class NatsBus:
                 out[key] = (self._last_seq[mark], self._last_time.get(mark, 0))
         fed = [ch for ch in self.channels if not self._not_granted(ch)]
         lanes = [*fed, *(HU_SINCE + ch for ch in fed), DM_SINCE]
-        if self._lost and self._bus_handed:
+        if (self._lost or self._reread) and self._bus_handed:
             for key in lanes:
                 out.setdefault(key, (self._bus_handed, 0))
         if self._presence_read and any(key not in out for key in lanes):
@@ -3187,7 +3191,8 @@ class NatsBus:
         token = await self._login.access_token()
         key = self._login.nkey()
         hello = build_hello(token, self._s.home, self._s.guests, self._s.lobby, self._hello_since(),
-                            fresh_presence=not self._presence_read, trusted=self._s.trusted,
+                            fresh_presence=self._reread or not self._presence_read,
+                            trusted=self._s.trusted,
                             trusted_cut=self._s.trusted_cut, session=self._session,
                             lobby_name=self._s.lobby_channel if self._s.lobby else "",
                             project=project_word(), lost=self._lost & self._stood)
@@ -3252,6 +3257,7 @@ class NatsBus:
         self.login_refused = False
         self.too_large = False
         self._lost = False  # logged in and subscribed: the next hello says lost only after a new loss
+        self._reread = False
         self._stood = True
         self._member_now.set()  # announce the memberships again on this connection
         if nc.is_closed:  # lost while subscribing
@@ -3612,6 +3618,7 @@ class NatsBus:
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
             self._check_own_echo()
+            self._check_stale_records()
             if soon and not sent and not (self._stopping or self._fatal):
                 # #699: an early presence asked for while the bus is not connected is kept, not
                 # consumed: asked again, the next pass sends it once the bus is back, within
@@ -3674,6 +3681,28 @@ class NatsBus:
         self._echo_backoff = min(max(self._echo_backoff * 2, OWN_ECHO_SEC), RENEW_SEC)
         self._last_echo_reconnect = now
         self._wake.set()
+
+    def _check_stale_records(self) -> None:
+        """#1615 (RT-6.35 step 3b): PRESENCE is delivered ack none, so an attestation sent to a
+        dying connection never comes again. An agent's credential and attestation end together:
+        its presence after the kept record's `exp` proves a newer record. Then one login that asks
+        for the presence stream afresh, at most one per RENEW_SEC; what it brings is judged as any
+        delivery, and until then the agent stays foreign."""
+        if self._stopping or not self._connected or not self._synced or self._wake.is_set():
+            return
+        if time.monotonic() - self._last_reread < RENEW_SEC or not any(map(self._outlived, self._attest)):
+            return
+        log.info("nats bus: an agent's presence is newer than its attestation: reading the presence stream again")
+        self._last_reread = time.monotonic()
+        self._reread = self._planned = True
+        self._wake.set()
+
+    def _outlived(self, agent: str) -> bool:
+        """The agent's presence was stored after its newest kept attestation had expired."""
+        kept, seen = self._attest.get(agent), self._presence.get(agent)
+        if agent == self.name or not kept or seen is None or seen[1] == "bye":
+            return False
+        return seen[0] > kept[-1][2].exp + ATTEST_LEEWAY_SEC
 
     # --- sending ---------------------------------------------------------------------
     async def _publish(self, subject: str, body: bytes, written: Callable[[], None] = _nothing) -> None:
