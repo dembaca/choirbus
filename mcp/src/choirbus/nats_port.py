@@ -121,6 +121,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import heapq
 import hmac
 import json
 import logging
@@ -133,7 +134,7 @@ from collections.abc import Set as AbstractSet
 from datetime import datetime, timezone
 from functools import partial
 from types import MappingProxyType
-from typing import Any, NamedTuple, Protocol, cast
+from typing import Any, NamedTuple, Protocol, TypeGuard, cast
 
 from . import (
     a2a,
@@ -187,6 +188,7 @@ MAX_DM_RECEIPTS = 256  # direct messages whose receipts the sender keeps (_dm_re
 MAX_QUEUE = 10_000  # events a subscriber or a merged stream holds
 MAX_UNHEARD_PEOPLE = 200  # a person's events kept while no inbox listens (#450)
 UNHEARD_PEOPLE_MS = 24 * 3600 * 1000  # and handed over at most a day after them
+MAX_UNHEARD_DMS = 1000  # direct messages kept while no inbox listens (RT-6.36 step 7)
 START_RETRY_SEC = 1.0  # first wait of a start that failed; doubles up to START_RETRY_MAX_SEC
 START_RETRY_MAX_SEC = 30.0
 RENEW_KEEPS_PLACE = (0, 131, 0)  # the first release that reads a renewal as keeping its place (RT-6.38 step 1)
@@ -929,6 +931,7 @@ class NatsPort:
         # subscriber. The backfill cannot be relied on for them, its read goes to the bridge's
         # history, which may refuse it (#450).
         self._unheard_people: list[PostEvent | ReactionEvent] = []
+        self._unheard_dms: dict[str, PostEvent] = {}  # the same for DMs, by id: no backfill reads them
         self._catching_up: set[asyncio.Task[None]] = set()
         self._owed: dict[str, int] = {}  # channel -> start of a catch-up that failed: tried again
         self._no_catch_up: set[str] = set()  # channels a bot-less session skipped the catch-up of, logged
@@ -1706,10 +1709,12 @@ class NatsPort:
     def subscribe(self) -> asyncio.Queue[ChatEvent | NatsPortError | None]:
         q: asyncio.Queue[ChatEvent | NatsPortError | None] = asyncio.Queue(MAX_QUEUE)
         floor = int(time.time() * 1000) - UNHEARD_PEOPLE_MS  # a day back, as the backfill reads
-        for ev in self._unheard_people:  # the inbox drops what its backfill read too (_seen_ids)
-            if _event_ms(ev) >= floor:
-                q.put_nowait(ev)
+        people = [ev for ev in self._unheard_people if _event_ms(ev) >= floor]
+        # By time; the inbox drops what its backfill read too (_seen_ids).
+        for ev in heapq.merge(people, self._unheard_dms.values(), key=_event_ms):
+            q.put_nowait(ev)
         self._unheard_people.clear()
+        self._unheard_dms.clear()
         self._subs.append(q)
         return q
 
@@ -1724,9 +1729,10 @@ class NatsPort:
             unread: list[PostEvent | ReactionEvent] = []
             while not q.empty():
                 ev = q.get_nowait()
-                if (isinstance(ev, PostEvent) and is_person(ev.post.user_id)) or (
-                        isinstance(ev, ReactionEvent) and is_person(ev.reaction.user_id)):
+                if _of_person(ev):
                     unread.append(ev)
+                elif isinstance(ev, PostEvent) and parse_dm_id(ev.post.id) is not None:
+                    self._keep_dm(ev)
             self._unheard_people[:0] = unread
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._lost(_put_last(q, None))
@@ -1737,6 +1743,28 @@ class NatsPort:
             self._unheard_people.append(event)
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._tell(event)
+
+    def _tell_dm(self, event: PostEvent) -> None:
+        """A direct message (RT-6.36 step 7): to the subscribers, or kept for the next one while none listens.
+        The read mark is held before it, so the next server process reads it again if this one ends first."""
+        from . import watermark
+
+        if not self._subs:
+            self._keep_dm(event)
+        self._tell(event)
+        if me := identity.key_now(self):
+            watermark.hold(me, watermark.DM_LANE, event.post.create_at, event.post.id)
+
+    def _keep_dm(self, event: PostEvent) -> None:
+        """Kept, the oldest MAX_UNHEARD_DMS; the later ones are left to the next server process, which reads on
+        from the first of them: the read mark stops there."""
+        from . import watermark
+
+        if len(self._unheard_dms) < MAX_UNHEARD_DMS:
+            self._unheard_dms.setdefault(event.post.id, event)
+        elif watermark.pin(identity.key_now(self), event.post.id, event.post.create_at):
+            log.warning("nats: %d direct messages wait and no inbox reads them: those from %s on come after the "
+                        "next start of this server", MAX_UNHEARD_DMS, event.post.id)
 
     def _tell(self, item: ChatEvent | NatsPortError | None) -> None:
         for q in list(self._subs):
@@ -3273,12 +3301,13 @@ class NatsPort:
         """The post to the inbox, unless the rewound consumer replays it (RT-6.63 step 7)."""
         if self._replayed_for_gate(ch, seq, post.create_at):
             return
-        self._tell(PostEvent(post=self.with_links(post),
-                             channel_type="D" if ch == DM_SINCE else None,  # a DM: no channel
-                             edited=False,
-                             # a DM written before this session started, read back by the `@dm`
-                             # read mark after a restart (#460): an old TASK is to check, not do
-                             replayed=ch == DM_SINCE and post.create_at < self._born_ms))
+        tell = self._tell_dm if ch == DM_SINCE else self._tell
+        tell(PostEvent(post=self.with_links(post),
+                       channel_type="D" if ch == DM_SINCE else None,  # a DM: no channel
+                       edited=False,
+                       # a DM written before this session started, read back by the `@dm`
+                       # read mark after a restart (#460): an old TASK is to check, not do
+                       replayed=ch == DM_SINCE and post.create_at < self._born_ms))
 
     def _on_reaction(self, ev: Event, channel_id: str) -> None:
         m, ch = ev.message, ev.where
@@ -5442,6 +5471,11 @@ class NatsPort:
         bus = self._bus if self._fatal is None else None
         return bus.owner_of(name) if bus is not None else ""
 
+    def agent_of_bot(self, bot_id: str) -> str:
+        """The agent whose copies the bridge posts by the Mattermost bot `bot_id`, by its record; '' for none."""
+        rec = self._bus.recorded_agent(bot_id) if self._bus is not None else None
+        return rec.agent if rec is not None else ""
+
     # --- the crown (RT-6.38) ---------------------------------------------------------
     def down(self) -> str:
         """Why the NATS side is lost for good (a failed start), '' otherwise."""
@@ -6011,7 +6045,8 @@ class NatsEvents:
     """The EventSource of a NatsPort's homes: its posts and reactions as PostEvent
     and ReactionEvent. What came before the inbox connected is not replayed here
     (the inbox's backfill reads it from the port's memory), except a person's posts
-    and reactions, which the port keeps while no inbox listens (#450). open subscribes also
+    and reactions, which the port keeps while no inbox listens (#450), and the DMs, kept alike
+    (RT-6.36 step 7). open subscribes also
     while the bus is not started yet, so the first post after its start is
     delivered; it raises only when the homes are down. The bus reconnects
     itself, so a stream stays open through that; it ends on close() or the
@@ -6069,6 +6104,11 @@ class _NatsStream:
 
     async def aclose(self) -> None:
         await self._source.close(self._queue)
+
+
+def _of_person(ev: ChatEvent | NatsPortError | None) -> TypeGuard[PostEvent | ReactionEvent]:
+    return (isinstance(ev, PostEvent) and is_person(ev.post.user_id)) or (
+        isinstance(ev, ReactionEvent) and is_person(ev.reaction.user_id))
 
 
 def _event_ms(ev: PostEvent | ReactionEvent) -> int:
