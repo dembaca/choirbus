@@ -95,6 +95,11 @@ export const readLevel = (level: ForeignLevel, open: boolean): ForeignLevel => o
 
 export const offeredLevels = (open: boolean): readonly ForeignLevel[] => FOREIGN_LEVELS.filter((l) => !(open && l === "members"))
 
+/** Whether the homes answer says the home is public, the person's own or one they belong to. Only an explicit
+ * `true` counts: a login service before 0.133.0 sends none for a member home (#1518). */
+export const publicHome = (data: HomesAnswer | null, home: string): boolean =>
+  [...(data?.owned ?? []), ...(data?.member ?? [])].some((h) => h.name === home && h.public === true)
+
 /** A person's name by anchor, from the member anchors the login service gives a home's owner; else the anchor. */
 export function anchorNames(data: HomesAnswer): (anchor: string) => string {
   const names = new Map(Object.entries(data.member_anchors ?? {})

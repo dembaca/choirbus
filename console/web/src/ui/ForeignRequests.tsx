@@ -4,7 +4,7 @@ import { approvalHomes } from "./approvalsSign"
 import { SAVE } from "./ApprovalsHome"
 import { NotSigned } from "./NotSigned"
 import {
-  anchorNames, approvalLines, cellOf, type ApprovalLine, type Mark, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
+  anchorNames, approvalLines, cellOf, type ApprovalLine, type Mark, foreignLevelIn, FOREIGN_NAMES, offeredLevels, publicHome, readLevel, type ForeignSetting,
 } from "./foreignState"
 import { CheckIcon, CrossIcon } from "./icons"
 import type { Foreign } from "./useForeign"
@@ -166,7 +166,7 @@ function lostText({ dropped, saved }: Foreign): string | null {
   return saved === null ? UNKNOWN_EARLIER : null
 }
 
-const publicIn = (data: HomesAnswer) => (home: string): boolean => data.owned.some((h) => h.name === home && h.public)
+const publicIn = (data: HomesAnswer) => (home: string): boolean => publicHome(data, home)
 /** What the record signed now holds: the draft, or for "Renew" what was signed. */
 const signedNow = (f: Foreign, wanted: Flow["wanted"]): ForeignSetting => (wanted === "renew" ? f.base : f.draft)
 const linesOf = (f: Foreign, wanted: Flow["wanted"], data: HomesAnswer) =>

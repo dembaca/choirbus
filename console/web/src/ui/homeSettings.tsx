@@ -2,6 +2,7 @@ import { useState } from "react"
 import type { ConsoleApi, HomesAnswer, MyAgent, Operator } from "../api/types"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals, SignPair, type Pair } from "./ApprovalsHome"
 import { ForeignCell, ForeignSelect, quietGesture } from "./ForeignRequests"
+import { publicHome } from "./foreignState"
 import { NoteLine } from "./SignedApprovals"
 import { useFollows } from "./TrustFollow"
 import { loadKey } from "./TrustParts"
@@ -62,10 +63,11 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
   /** The same for a row of another person's home. */
   const memberParts = (home: string) => {
     const parts = memberApprovals(approvals, home)
+    const open = publicHome(data, home)  // #1518: Home members is offered nowhere in a public home
     return {
       ...parts,
-      cell: <>{parts.cell}<ForeignCell f={foreign} home={home} /></>,
-      select: <>{parts.select}<ForeignSelect f={foreign} home={home} data={data} />{pair(home)}</>,
+      cell: <>{parts.cell}<ForeignCell f={foreign} home={home} open={open} /></>,
+      select: <>{parts.select}<ForeignSelect f={foreign} home={home} open={open} data={data} />{pair(home)}</>,
     }
   }
   return {

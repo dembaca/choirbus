@@ -12,7 +12,7 @@ import {
 } from "./ForeignRequests"
 import {
   anchorNames, approvalLines, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
-  settingOfRecord, statedForeign, type ForeignPicks,
+  publicHome, settingOfRecord, statedForeign, type ForeignPicks,
 } from "./foreignState"
 import { SignedApprovals } from "./SignedApprovals"
 import { useApprovals } from "./useApprovals"
@@ -144,6 +144,36 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(select).toContain('aria-label="Take back your yes for Erin"')
     expect(select).toContain('aria-label="Take back your yes for carl"')
     expect(html((f) => <ForeignSelect f={f} home="open" open data={data} />)).not.toContain("Home members")
+  })
+
+  it("reads a signed Home members as People I approve in another person's public home, signing nothing", () => {
+    storage()
+    saveForeign("ann", saved({ default: "nobody", homes: [{ home: "acme", level: "members", people: [] }], own: ["acme"] }))
+    const row = (open: boolean | undefined): string => {
+      const homes = { ...data, member: [{ name: "acme", state: "active", public: open }] } as unknown as HomesAnswer
+      const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
+      return html((f, s) => (
+        <>
+          <span>{f.pending ? "pending" : "as signed"}</span>
+          <ForeignCell f={f} home="acme" open={publicHome(homes, "acme")} />
+          <ForeignSelect f={f} home="acme" open={publicHome(homes, "acme")} data={homes} pair={null} />
+          <GestureDialog f={f} s={{ ...s, flow }} data={homes} />
+        </>
+      ))
+    }
+    const shown = row(true)
+    expect(shown).not.toContain("Home members")
+    expect(shown).not.toContain("→")
+    expect(shown).toMatch(/home-row__value--own">People I approve</)
+    expect(shown).toContain('<option value="approved" selected="">People I approve</option>')
+    expect(shown).toMatch(/foreign-after__home">acme<\/span><span>—</)
+    expect(shown).toContain(">as signed<")
+    expect(loadForeign("ann")?.homes[0]?.level).toBe("members")
+    // without an explicit true, as before: a private home and a login service that says nothing
+    for (const open of [false, undefined]) {
+      expect(row(open)).toContain('<option value="members" selected="">Home members</option>')
+      expect(row(open)).toMatch(/foreign-after__home">acme<\/span><span>Home members</)
+    }
   })
 
   it("says that someone signed elsewhere and offers nothing to change it", () => {

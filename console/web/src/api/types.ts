@@ -150,6 +150,8 @@ export interface MemberHome {
    * (RT-6.54). Absent from a login service before 0.123.0, or while the owner has no anchor yet. */
   owner_anchor?: string
   state: "active" | "halted" | "retired"
+  /** Every identity of the tenant may read the home (#1518). Absent from a login service before 0.133.0. */
+  public?: boolean
 }
 
 /** One login that waits for the person, `GET /v1/join-pending` (ADR-040 point 3.3, RT-6.51

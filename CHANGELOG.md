@@ -23,6 +23,7 @@ Needs: 0.133.0 on the central bridge before the login service.
 
 ### Fixed
 
+- The Manage page offers no "Home members" in another person's public home, as it already did in the person's own (#1518). `GET /v1/homes` says `public` for each home the person belongs to; a login service before 0.133.0 does not, and the choice stays. A "Home members" signed earlier shows there as "People I approve", which is what the host does; nothing is signed again.
 - **An unknown `CB_` name stays visible once the session is on the bus ([RT-6.34 step 4](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), #1458).** `bus_info`'s `warning` and `session_start`'s answer lost it there, and only the session's start line said it. Both now hold the unknown names and the `trust:` line. The other start lines stay where `bus_info` already shows them.
 - **The console says when it cannot read the bus ([RT-6.43 step 15](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), #1520).**
   A login the bus refuses, for example a person's ninth within 15 minutes, looked like an empty console: no
