@@ -199,6 +199,10 @@ export interface MyAgent {
   /** The level of signed approvals that same presence states for its home (RT-6.52 step 13, 0.132.0).
    * Absent while the presence is not known, on a host without pins and from an older host or login service. */
   approvals?: AgentApprovals
+  /** The number (`iat`) of the person's foreign-requests record in force at the agent's host, by that same
+   * presence (RT-6.52 step 13, 0.132.0; #1495). Absent for none, while the presence is not known and from an older
+   * host or login service. The agent's own word: a page that knows a lower number only becomes stricter. */
+  foreign_requests?: { iat: number }
 }
 
 /** What an agent says about signed approvals in its home: to show, never to sign from (a steered agent can
@@ -235,6 +239,10 @@ export interface HomesAnswer {
   /** The homes she is a member of, read-only; absent from a login service before 0.119.0. */
   member?: MemberHome[]
   names: Record<string, string>
+  /** The anchor of every member of the caller's own homes by `sub`, a dot kept (ADR-045 point 5): one map for
+   * all homes, so who belongs to which stands in that home's `members`. Absent from a login service before
+   * 0.132.0 or while it would be empty. */
+  member_anchors?: Record<string, string>
   join: Record<string, JoinEntry>
   /** How many homes the person may hold, 0 when creating is off; absent from a login service
    * before 0.116.0. */
@@ -433,7 +441,29 @@ export type PromptAnswer = { agent: string; request: string } & (
  * 202 `sent`: published, no word back. */
 export type PromptSent = { state: "confirmed"; outcome: PromptOutcome | null } | { state: "refused" } | { state: "sent" }
 
+/** What `/v1/asks` says of a foreign request (RT-6.63 step 7). `anchor` and `name`: an agent requester's person
+ * by its attestation; a person is looked up by the page. `iat` and `record`: the signed record in force at the
+ * host, 0 and "" for none. `known`: the highest number the owner's agents state. */
+export interface ForeignInfo {
+  from: "agent" | "person"
+  who: string
+  home: string
+  post: string
+  iat: number
+  record: string
+  known: number
+  anchor?: string
+  name?: string
+  /** The held request's text, another person's words: "" for a direct message or a post of files only, absent
+   * where the card carries none or an unreadable one. `cut`: shortened. `files`: its attachments. */
+  text?: string
+  cut?: boolean
+  files?: number
+}
+
 export interface Ask {
+  /** The server's ask about a foreign request (ADR-045), for the owner of the asked agent alone. */
+  foreign?: ForeignInfo
   /** The ask's post id: its Mattermost id, or for an ask over NATS (plan B
    * piece 6, #380) its NATS post id `n1:<home>:<n>`. An opaque key either way. */
   id: string

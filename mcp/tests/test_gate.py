@@ -151,6 +151,8 @@ async def test_no_gate_without_trusted_humans(bus, monkeypatch):
 ])
 async def test_worker_is_gated_for_what_would_wake_it(bus, message, root, ctype):
     """RT-6.16 step 2: a post by someone not trusted that would wake the worker."""
+    # RT-6.63 (proposed, ADR-045): with a person's "Accept foreign requests from", such a post by a
+    # member of the home may wake the worker as a request; without a record it stays gated, as here.
     e = await bus.arrive("p1000000000000000000000000", STRANGER, message, root=root, ctype=ctype)
     assert e.gated == GATED and gate.gated(ME) == {"p1000000000000000000000000"}
 

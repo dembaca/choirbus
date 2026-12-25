@@ -3,8 +3,9 @@ package directory
 // AgentPresence is what an agent's own fresh presence states for its owner's list of agents
 // (`GET /v1/my-agents`). The agent's own word, only shown: nothing is decided from it.
 type AgentPresence struct {
-	Follows, Pinned bool            // RT-6.54 step 8
-	Approvals       *AgentApprovals // RT-6.52 step 13; nil: not stated, or not of its form
+	Follows, Pinned bool                  // RT-6.54 step 8
+	Approvals       *AgentApprovals       // RT-6.52 step 13; nil: not stated, or not of its form
+	ForeignRequests *AgentForeignRequests // RT-6.52 step 13, #1495; nil: not stated, or not of its form
 }
 
 // AgentApprovals is the level of signed approvals that holds in the agent's home: `level` is one
@@ -16,4 +17,10 @@ type AgentApprovals struct {
 	Until int64    `json:"until,omitempty"`
 	Iat   int64    `json:"iat,omitempty"`
 	Asks  []string `json:"asks,omitempty"`
+}
+
+// AgentForeignRequests is the number (`iat`) of the person's `foreign-requests` record in force at
+// the agent's host.
+type AgentForeignRequests struct {
+	Iat int64 `json:"iat"`
 }
