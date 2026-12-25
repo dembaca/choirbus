@@ -1,7 +1,8 @@
 """RT-6.64 as a whole (#1494), beside the walk of test_foreigngate_random, whose host has one signed setting throughout:
 here the settings and what they stand on change at random. An unsigned record arrives (either kind), a signed one arrives,
 the first passkey is registered, the host restarts, the note cannot be written, the attestation or the carrier is not
-read, the carrier delivers all it holds again, the home's crown moves, 20 minutes pass. After every step a stranger's and
+read, the carrier delivers all it holds again, the home's crown moves, 20 minutes pass (in silence, or with a look each
+minute, RT-6.63 step 4's gap rule). After every step a stranger's and
 a friend's request go through the real gate, and a new TASK of the coordinator with some of the earlier ones through the
 real judgement, and each verdict is compared with `Rules` and `Tasks`, the rules written down once more. The invariant: no release and no followed task that a certain "never" or a signed record, or for the
 foreign requests the record noted while it was "never", does not cover; and no doubt, however long or often, takes a
@@ -26,8 +27,8 @@ from test_follow import HOLDER, _Client, _post
 from test_foreigngate import Client, _arrive, _event, plain_gate
 from test_foreigngate_release import _restart as _new_gate
 
-from choirbus import (approvallevel, everpinned, follow, foreigngate, foreignhold, foreignunsigned, lease, ownerkeys, signedobj,
-                      unsigned, unsignedfollow)
+from choirbus import (approvallevel, everpinned, follow, foreigngate, foreignhold, foreignterm, foreignunsigned, lease, ownerkeys,
+                      signedobj, unsigned, unsignedfollow)
 from choirbus.everpinned import NEVER, UNSURE, Standing
 
 SEEDS = range(int(os.environ.get("CB_UNSIGNED_SEEDS", "150")))
@@ -36,6 +37,8 @@ MUTANT_SEEDS = 60
 OPS = ("unsigned setting", "unsigned setting", "unsigned follow", "unsigned follow", "signed setting", "signed follow",
        "first passkey", "restart", "restart", "note unwritable", "attestation", "carrier", "replay", "crown moves", "later")
 LATER = 20 * 60  # more than a doubt may hold foreign requests, or leave a TASK pending
+LOOK = 60  # a look this often while `later` is not silent: within foreignterm.GAP_SEC, so one term, not a new one
+TERMS = ("signed",)  # the clocks that are a foreignterm.Term; the unsigned record's doubt (foreignunsigned) has no gap rule
 # Who holds the home's crown: (its holder, whose agent that is, what it is to alice's agent); None: not known.
 CROWNS = {"bob's agent": (HOLDER, w.BOB, lease.HOLDER_FOREIGN), "a stranger's": ("c" * 25, w.STRANGER, lease.HOLDER_FOREIGN),
           "her own": ("d" * 25, w.ALICE, lease.HOLDER_PEER), "not known": None}
@@ -78,6 +81,7 @@ class Rules:
     last_unsigned: Rec | None = None  # the unsigned one this process last found certainly in force
     now: float = 0.0
     held_since: dict[str, float] = field(default_factory=dict)  # "signed", "unsigned" -> the first look in this doubt
+    looked: dict[str, float] = field(default_factory=dict)  # a clock of TERMS -> its last look
     noted: Rec | None = None   # the unsigned setting that counted last while "never"
     came: dict[str, list[Rec]] = field(default_factory=lambda: {"setting": [], "follow": []})
 
@@ -104,7 +108,10 @@ class Rules:
         return self.unread and last is not None and last.gives == "nobody" and signed in (None, last)
 
     def _hold(self, clock: str) -> tuple[Rec | None, bool]:
-        """Held in doubt, then as today."""
+        """Held in doubt, then as today. A look after more than GAP_SEC with none starts a new term (RT-6.63 step 4)."""
+        if clock in TERMS and self.now - self.looked.get(clock, self.now) > foreignterm.GAP_SEC:
+            self.held_since.pop(clock, None)
+        self.looked[clock] = self.now
         return None, self.now - self.held_since.setdefault(clock, self.now) < w.foreignrecord.WAIT_SEC
 
     def _by_signed(self, signed: Rec | None) -> tuple[Rec | None, bool]:
@@ -244,7 +251,14 @@ class Walk:
         self.tasks.crown = self.rnd.choice(sorted(CROWNS))
 
     def later(self) -> None:
-        self.rules.now += LATER
+        """20 minutes in silence, or with the setting looked at every LOOK seconds, which keeps a doubt's term."""
+        if self.rnd.random() < 0.5:
+            self.rules.now += LATER
+            return
+        for _ in range(LATER // LOOK):
+            self.rules.now += LOOK
+            self.rules.setting()
+            w.setting()
 
     def _arrives(self, kind: str, signed: bool) -> None:
         self.n += 1
