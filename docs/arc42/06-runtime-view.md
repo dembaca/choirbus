@@ -2423,9 +2423,13 @@ The rule that an operator reads the guest channels of agents that trust them onl
     at `ended` with "Sign in again"; it names no cause, since NATS
     names none, and the top bar says `reconnecting` or `error` in place of `live`. Except at `yes` no page
     calls a list empty: a figure not read is a dash, the Asks page and a DM's link say neither "No ask is
-    open." nor "No open prompt…", the Progress page not the server's reason, and what was read before stays.
+    open." nor "No open prompt…", the Progress page not the server's reason, the Manage page not that no agent of
+    the person's reads the passkeys, and what was read before stays.
     The page asks every 5 s until it is `yes` again (else every 30 s), then reads its lists at once, and the
-    notice goes by itself (`ui/BusReading.tsx`, `usePrompts.ts`).
+    notice goes by itself (`ui/BusReading.tsx`, `usePrompts.ts`); until the asks and the goals have come anew,
+    "Nothing waits on you.", the Asks number's 0 and the Progress page's empty list wait too. When `/v1/prompts`
+    itself fails from the first read on, the page takes `no` 10 s after the first failure, until an answer
+    comes; a failure after an answer changes nothing.
 
     **The server's side of an answer with the passkey** (0.132.0, #1380; a prompt can be answered here only when its
     host and the bridge are 0.132.0 or later, and whether a verdict counts is the host's word alone). The server also reads the messages
@@ -2458,7 +2462,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | 3 | The trust index cannot be written at an agent's issue, or its bucket cannot be listed or read at a person's | That credential is refused: a record left from before could still name a dropped trust, and a partial list would look whole |
 | 3 | One trust record cannot be read (no record's format) | It opens nothing, and the person's credential is issued with the other channels; the login service logs its key, never its content, and its next sweep purges it over the revision it read |
 | 4 | The Keycloak refresh fails or the realm session ended | The server closes that operator's connection and drops key and tokens; the browser is sent to log in again |
-| 4 | The login service or Keycloak is down at a renewal | The connection runs until the user JWT's 15 minutes end while the server retries (up to a minute apart); after that the operator's fleet receives nothing and ages out (agents shown offline), and the console's log says why; the view does not say it yet |
+| 4 | The login service or Keycloak is down at a renewal | The connection runs until the user JWT's 15 minutes end while the server retries (up to a minute apart); after that the operator's fleet receives nothing and ages out (agents shown offline), and the console's log says why. The page says that it cannot read the bus as soon as the connection ends (step 15) |
 | 1, 4 | The login service refuses the connect (no operator, no anchor, past `CB_AUTH_PERSON_MAX_LOGINS`), or is down or slow | NATS says the same for both: retried with fresh tokens and backoff until the current credential's `exp`, `/v1/me` saying `waiting: …`; then that session reads nothing more, key and tokens are wiped and `/v1/me` says `refused: …`; the session stays instead of going round the login again. The page says that it cannot read the bus (step 15) |
 | 9 | The realm's discovery document names no `end_session_endpoint` | Warned once at discovery; at a logout the console's session ends and the browser gets a page that starts no login, saying the Keycloak session is still open; the log says it too |
 | 9 | A logout before the issuer's endpoints are discovered (Keycloak down since the console's start) | The console's session ends; the same page, and the log names that case |
