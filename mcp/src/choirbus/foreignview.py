@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import a2a, foreignask, foreigngate, foreignnames, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, trust, unread
+from . import a2a, foreignask, foreigngate, foreignnames, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, unread
 from .foreignrecord import AS_TODAY
 from .model import Post
 
@@ -213,11 +213,11 @@ def _judged_here(client: Any, p: Post, me: str, copies: Mapping[str, str]) -> bo
 
 async def _in_force(client: Any) -> Any:
     """The setting in force for the read paths, None where nothing beyond the store holds: no record (and no
-    wait), a host without pins, the gate off."""
+    wait), the gate off."""
     setting = await foreigngate.in_force()
     if setting.level == AS_TODAY and not setting.wait:
         return None
-    return setting if trust.pinned() and await foreignask.gate_on(client) else None
+    return setting if await foreignask.gate_on(client) else None
 
 
 async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> dict[str, str]:

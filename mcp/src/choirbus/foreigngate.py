@@ -27,9 +27,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignnames, foreignrecord, foreignrequests as fr, foreignsweep, foreignterm, gate, trust
+from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignnames, foreignrecord, foreignrequests as fr, foreignsweep, foreignterm, gate
 from .foreignhold import Held
-from .foreignask import PERSON, owner, public
+from .foreignask import PERSON, judged_owner, public
 from .foreignmark import anchor
 from .foreignpost import UNREAD, close_ask, lost, off_loop as _off_loop, original
 from .foreignrecord import AS_TODAY, Setting
@@ -164,7 +164,7 @@ class Gate:
         never answer each other (RT-6.63 step 2)."""
         if not _system_here(event, self.me) or author_of(self.client, event.post) is None:
             return False
-        if not trust.pinned() or await _no_record():
+        if await _no_record():
             return False
         return await _stranger(self.client, event.post)
 
@@ -694,9 +694,10 @@ async def verdict(a: _Arrival) -> _Verdict:
 
 
 async def _in_scope(a: _Arrival) -> bool:
-    """On a host with pins (a record counts only from the pinned owner), the gate on, and by someone of another
-    circle; the caller saw that it is addressed to the agent, or may be."""
-    if not trust.pinned() or not await foreignask.gate_on(a.client):
+    """The gate on, and by someone of another circle; the caller saw that it is addressed to the agent, or may be.
+    Not whether the host pins: `current` says as today where no record counts, and an unsigned one counts on a host
+    without a pin (RT-6.64)."""
+    if not await foreignask.gate_on(a.client):
         return False
     return (await foreignask.strangers(a.client, [a.event.post]))[0]
 
@@ -768,7 +769,7 @@ async def in_force() -> Setting:
 
 
 def judging(client: Any, me: str, setting: Setting) -> Judging:
-    return Judging(client, me, setting, owner(client)[0], public(client), _owner_waits(client, me, setting),
+    return Judging(client, me, setting, judged_owner(client, setting), public(client), _owner_waits(client, me, setting),
                    foreignhold.nos_lost())
 
 
