@@ -1059,8 +1059,16 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "my_thread": (mine or {}).get(post.id, (False, False))[0],
         "my_root": (mine or {}).get(post.id, (False, False))[1],
     }
+    return out | _only_where_set(post)
+
+
+def _only_where_set(post: Post) -> dict[str, Any]:
+    """The fields of a posts row that stand only where they apply."""
+    out: dict[str, Any] = {}
     if post.files:
         out["files"] = [files.hint(f) for f in post.files]  # RT-6.23: get_file fetches one
+    if tasks.mirrored(post):
+        out["copy"] = True  # RT-6.2 step 4: a bridge's copy wakes nobody
     return out
 
 

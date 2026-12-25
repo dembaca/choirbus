@@ -23,7 +23,7 @@ from test_mandate import HOLDER_NAME, _event, _items, _nats_post, chat  # noqa: 
 from test_natsbus import FakeMsg, _reply
 from test_people_over_nats import _hu_reply
 
-from choirbus import a2a, asks, follow, foreignhold, foreignview, gate, hookapi, receipt, server, session_file, turnend, watermark
+from choirbus import a2a, asks, follow, foreignhold, foreignview, gate, hookapi, lease, receipt, server, session_file, turnend, watermark
 from choirbus.foreignhold import Held
 from choirbus.model import Post
 from choirbus.events import PostEvent
@@ -80,7 +80,12 @@ class Host:
         return list(self.p.inbox._waiting())
 
     async def items(self) -> list[dict[str, Any]]:
-        return [{**i, "_channel_id": WORK} for i in await server._event_items(self.events())]
+        events, out = self.events(), []
+        for event, plain in zip(events, await server._event_items(events), strict=True):
+            item = server._PushItem(plain | {"_channel_id": WORK})
+            item.event = event  # as the pusher reads it (server._push_wait): the wake reads the post
+            out.append(item)
+        return out
 
     async def only(self) -> dict[str, Any]:
         [item] = await self.items()
@@ -556,31 +561,105 @@ SENDERS = {"a stranger's agent": {"user": STRANGERS_BOT}, "an own agent": OWN,
 
 
 BROADCAST = "@\u200bchannel please look"
-# what /v1/wake answers, whether the channel push wakes it, whether the server answers under the old copy
-AS_NEW, DIGEST, QUIET = (True, True, False), (True, False, False), (False, False, False)
-
-
-@pytest.mark.parametrize("who, text, wakes", [
-    ("a stranger's agent", TASK, DIGEST),
-    ("an own agent", TASK, DIGEST),
-    ("the bridge's bot", TASK, DIGEST),
-    ("no props", TASK, DIGEST),
-    ("an own agent", BROADCAST, AS_NEW),
-    ("a stranger's agent", BROADCAST, QUIET),
-    ("the bridge's bot", BROADCAST, QUIET),
-    ("no props", BROADCAST, QUIET),
-])
-async def test_an_old_copy_without_a_record(
-        restarted: Any, who: str, text: str, wakes: tuple[bool, bool, bool]) -> None:
-    """RT-6.2 step 4, RT-6.16: a name behind the bridge's zero-width mark is for the foreign-request gate alone. The
-    copy goes on as a watched_channel for the digest, as in v0.131.0: never pushed, never answered. /v1/wake wakes
-    for whatever waits in the inbox, there too."""
+@pytest.mark.parametrize("who", SENDERS)
+@pytest.mark.parametrize("text", [TASK, BROADCAST], ids=["a mention", "a broadcast"])
+async def test_an_old_copy_without_a_record_wakes_nobody(restarted: Any, who: str, text: str) -> None:
+    """RT-6.2 step 4, RT-6.16: a name or a broadcast behind the bridge's zero-width mark wakes nobody; the mark
+    counts for the foreign-request gate's mention alone. The copy goes on as a watched_channel for the digest, as in
+    v0.131.0: never pushed, never answered. /v1/wake wakes for whatever waits in the inbox, there too."""
     h = await restarted(copy(7, text=text, **SENDERS[who]))
     item = await h.only()
     assert item["kind"] == "watched_channel" and item["post"]["message"] == text
-    assert bool(item.get("foreign")) is (who == "a stranger's agent")
-    assert ((await h.wake())[0], await h.pushed(), bool(h.posted)) == wakes
-    assert bool(item.get("gated")) is not wakes[0]
+    assert bool(item.get("foreign")) is (who == "a stranger's agent") and not item.get("gated")
+    assert not await h.pushed() and h.posted == [] and await h.wake() == (True, "dm")
+
+
+@every_sender
+async def test_the_original_of_a_broadcast_wakes_once_beside_its_old_copy(
+        restarted: Any, sender: str, record: tuple[str, ...] | None) -> None:
+    """RT-6.2 step 4: the NATS post's `@channel`, as written, wakes; the bridge's copy of it does not."""
+    h = await restarted(copy(7, BOTS[sender], text=BROADCAST), record=record)
+    original = await h.remembers(sender, 7, BROADCAST.replace("\u200b", ""))
+    await _settled()
+    await h.p.inbox._backfill()
+    await _settled()
+    woke = await _wakes(h)
+    assert woke == ([original] if sender == SIBLING else []), woke
+    assert original in await _collected(h) and await _collected(h) == []
+
+
+@pytest.mark.parametrize("by", [COPIES["a stranger's agent"], COPIES["the bridge's bot"]], ids=["its bot", "the bridge's"])
+async def test_the_gate_judges_a_broadcast_copy_as_before(
+        restarted: Any, asked: list[str], by: dict[str, Any]) -> None:  # noqa: F811
+    """RT-6.63 step 2: a broadcast addresses no agent, so the copy is neither held nor asked about."""
+    h = await restarted(copy(7, text=BROADCAST, **by), record=())
+    item = await h.only()
+    assert item["kind"] == "watched_channel" and not item.get("held_back") and not await h.pushed()
+    assert asked == [] and h.posted == [] and await h.recent(mm(7)) == BROADCAST
+
+
+# --- an old copy and the 👑 (#1606) ------------------------------------------------------------------------------
+
+PLAIN = "who can help with the build?"
+TEXTS = pytest.mark.parametrize("text", [TASK, BROADCAST, PLAIN], ids=["a mention", "a broadcast", "plain"])
+RECOGNISED = pytest.mark.parametrize("user", [SIBLINGS_BOT, STRANGERS_BOT, BRIDGE_BOT],
+                                     ids=["an own agent", "a stranger's agent", "the bridge's bot"])
+
+
+@pytest.fixture
+def holder(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lease, "wakes_as_crown", lambda _uid: True)
+
+
+@TEXTS
+@RECOGNISED
+async def test_an_old_copy_does_not_wake_the_crown(restarted: Any, holder: None, text: str, user: str) -> None:
+    """RT-6.2 step 4, RT-6.6 step 5: a copy is no person's post and nobody's to route; it stays in the digest. Nor
+    does /v1/wake's read of the channel wake for it once it was collected."""
+    h = await restarted(copy(7, user=user, text=text))
+    item = await h.only()
+    [event] = h.events()
+    assert not await h.pushed() and not server._human_task(event, item)
+    await server._crown_events([event], [item])
+    assert not item.get("for_crown") and not item.get("for_circle")
+    assert await _collected(h) == [mm(7)]
+    assert await h.wake() == (False, "")
+
+
+@TEXTS
+@pytest.mark.parametrize("sender", [SIBLING, STRANGER], ids=["an own agent", "a stranger's agent"])
+async def test_the_crown_is_woken_once_for_an_original_and_its_copy(
+        restarted: Any, holder: None, sender: str, text: str) -> None:
+    written = text.replace("\u200b", "")
+    h = await restarted(copy(7, BOTS[sender], text=text))
+    original = await h.remembers(sender, 7, written)
+    await _settled()
+    woke = await _wakes(h)
+    # a stranger's `@channel` is gated (RT-6.16): it wakes nobody, as before
+    assert woke == ([] if sender == STRANGER and text == BROADCAST else [original]), woke
+
+
+async def test_a_person_s_post_without_a_mention_still_wakes_the_crown(restarted: Any, holder: None) -> None:
+    h = await restarted()
+    await h.person_says(3, PLAIN)
+    await _settled()
+    item = await h.only()
+    [event] = h.events()
+    assert await h.pushed() and server._human_task(event, item)
+
+
+async def test_a_copy_without_its_props_cannot_be_told_from_a_post(restarted: Any, holder: None) -> None:
+    """RT-6.2 step 4: the bridge's look-up of the author failed, so the history holds no `nats_id`: the 👑 is woken
+    as for any post by that account."""
+    h = await restarted(copy(7, text=PLAIN, bot=False))
+    assert await h.pushed()
+
+
+@pytest.mark.parametrize("text", [TASK, BROADCAST, PLAIN], ids=["a mention", "a broadcast", "plain"])
+def test_a_copy_is_no_post_the_holder_owes_a_receipt(text: str) -> None:
+    raw = copy(7, text=text)
+    post = replace(_post_of(raw), props=raw["props"])
+    assert not receipt.wakes_holder(post, "human", MY_BOT, ALIAS, WORK)
 
 
 async def test_a_live_copy_gets_no_receipt_as_a_mention(restarted: Any, monkeypatch: pytest.MonkeyPatch) -> None:
