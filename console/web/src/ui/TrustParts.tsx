@@ -3,14 +3,17 @@ import { TrustRefused, type ConsoleApi } from "../api/types"
 import { PasskeyError } from "../trust/passkey"
 import { SignedObjectError } from "../trust/signedobj"
 
+/** The sentence for each refusal the server names. */
+const REFUSED = new Map([
+  ["login_stale", "Your login is older than 10 minutes: sign in again, then send."],
+  ["refused", "The bus refused it: you have no right to send for this home (no agent of yours runs there)."],
+  ["not_operator", "Only an operator may send."],
+  ["rate", "Too many at once. Send again in a minute."],
+])
+
 /** What the person is told of a refusal or a failure; the server's own word is never guessed at. */
 export function failureText(e: unknown): string {
-  if (e instanceof TrustRefused) {
-    return e.state === "login_stale" ? "Your login is older than 10 minutes: sign in again, then send."
-      : e.state === "refused" ? "The bus refused it: you have no right to send for this home (no agent of yours runs there)."
-      : e.state === "not_operator" ? "Only an operator may send."
-      : e.state === "rate" ? "Too many at once. Send again in a minute." : `Nothing was sent (${e.state}).`
-  }
+  if (e instanceof TrustRefused) return REFUSED.get(e.state) ?? `Nothing was sent (${e.state}).`
   if (e instanceof PasskeyError || e instanceof SignedObjectError) return e.message
   if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError")) return "The gesture was cancelled."
   return e instanceof Error ? e.message : String(e)
