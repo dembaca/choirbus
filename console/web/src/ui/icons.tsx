@@ -46,6 +46,17 @@ export function SunIcon() {
   )
 }
 
+/** A mandate's last 24 h (#1264): an hourglass, a mark of its own (no other one means "ends soon").
+ * Decorative: its wrapper carries the label. */
+export function HourglassIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 2h12M6 22h12M7 2v4l5 6-5 6v4M17 2v4l-5 6 5 6v4" />
+    </svg>
+  )
+}
+
 export function MoonIcon() {
   return (
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"

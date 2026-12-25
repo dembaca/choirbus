@@ -7,7 +7,7 @@ import { OtherHomes } from "./TrustFollow"
 import { useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
-import { BotIcon, CrossIcon, Crown, PencilIcon, TrashIcon } from "./icons"
+import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon } from "./icons"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -126,12 +126,18 @@ export function mandateLook(m: NonNullable<HomeAgents["mandate"]>, now: number):
   return { text: `expires in ${hours > 0 ? `${hours} h` : `${Math.max(1, Math.ceil(left / 60_000))} min`}`, tone: "soon" }
 }
 
-/** The mark beside a mandate (#1264): red when it ended, yellow within its last 24 h. `now` is the
+/** The mark beside a mandate (#1264), inline so its line keeps one line's height: `expired <date>` in red once
+ * it ended, a yellow hourglass with `expires in …` as its label and tooltip within its last 24 h. `now` is the
  * page's clock, renewed each minute (`useNow` in HomesPage), so an open page turns it by itself. */
 function MandateMark({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
   const look = m ? mandateLook(m, now) : null
   if (look === null) return null
-  return <span className={`homes-mandate homes-mandate--${look.tone}`} role="status">{look.text}</span>
+  if (look.tone === "expired") return <span className="homes-mandate homes-mandate--expired" role="status">{look.text}</span>
+  return (
+    <span className="homes-mandate homes-mandate--soon" role="img" aria-label={look.text} title={look.text}>
+      <HourglassIcon />
+    </span>
+  )
 }
 
 /** How the page names the ask modes; the values and the chat command stay. */
@@ -160,8 +166,10 @@ function AskModeSetting({ h, a, d, set, onAct }: SettingProps) {
 function MandateNow({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
   return (
     <>
-      <span className="homes-setting__now">Accept tasks from: {m ? <><Crown /> of {mandateText(m)} (<SetBy who={m} />)</> : "Coordinator"}</span>
-      <MandateMark m={m} now={now} />
+      <span className="homes-setting__now">
+        Accept tasks from: {m ? <><Crown /> of {mandateText(m)} (<SetBy who={m} />)</> : "Coordinator"}
+        {m && <> <MandateMark m={m} now={now} /></>}
+      </span>
     </>
   )
 }
@@ -523,16 +531,18 @@ function MandateActs({ home, open, now, onEdit, onAct }: CellProps) {
 }
 
 /** "Tasks from": the home's own coordinator, or under a mandate the coordinator of the home it names, its end
- * date on a line of its own. */
+ * date and mark on the same line where they fit. */
 function TasksCell(p: CellProps) {
   const m = p.home.agents?.mandate
   const dated = m?.until && mandateLook(m, p.now)?.tone !== "expired"
   return (
     <div className="home-row__cell home-row__tasks">
       <span className="home-row__label">Tasks from</span>
-      <span className="home-row__value">{m ? <span><Crown /> of {m.home}</span> : "Coordinator"}</span>
-      {dated && <span className="home-row__note">until {m.until}</span>}
-      <MandateMark m={m} now={p.now} />
+      <span className="home-row__value">
+        {m ? <span><Crown /> of {m.home}</span> : "Coordinator"}
+        {dated && <span className="home-row__note">until {m.until}</span>}
+        <MandateMark m={m} now={p.now} />
+      </span>
       <MandateActs {...p} />
     </div>
   )
