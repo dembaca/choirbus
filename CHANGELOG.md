@@ -8,6 +8,7 @@ before 0.5.0 are described in the git history.
 ### Fixed
 
 - **A reaction to an open ask is handed over only once, also after a restart ([RT-6.11 steps 3 and 4](docs/arc42/06-runtime-view.md#611-asking-a-human)):** the line that remembers a handed-over reaction (`SEEN` in `asks-<key>.env`) was never written for an ask over NATS, since its key was cut at the first colon and the ask's id `n1:<home>:<n>` holds colons itself. So the next server process that replayed the open ask handed the same 👍 over again as a fresh yes, and the background listener woke the agent for it at every poll until the ask was resolved; a console answer already handed over woke it the same way. The key is now compared whole, against each open ask's id and the `:` after it. The file's form is unchanged, and a changed answer or another person's reaction still arrives.
+- **A console answer comes no second time as a plain 👍 ([RT-6.11 steps 3 and 8](docs/arc42/06-runtime-view.md#611-asking-a-human)):** the reads show a console answer as its person's reaction, without `via` and without its signature, and the inbox read the open asks' reactions again at every connect, so an answer already told reached the agent once more as a 👍 from the chat, a signed one as an unsigned approval. Such a read is now known as the answer it is; a signed go after an unsigned 👍 still arrives.
 
 ## 0.132.0
 
