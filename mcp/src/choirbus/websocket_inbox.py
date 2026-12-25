@@ -988,6 +988,11 @@ class WebSocketInbox:
             return None
         return any(e.post.channel_id == channel_id and not e.gated for e in self._waiting())
 
+    def unhanded(self) -> list[ClassifiedEvent]:
+        """What has not reached the agent yet, for who only looks (the listener's wake, RT-6.2
+        step 4): nothing is taken."""
+        return self._waiting()
+
     def edits(self) -> list[unread.Pending]:
         """The queued edits that made a post name this bot (RT-6.12 step 3),
         not gated, per channel. Their posts are behind the read watermark the
