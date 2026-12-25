@@ -3,7 +3,7 @@
 /** In its last 7 days an end stands out. */
 export const SOON_SEC = 7 * 86400
 
-export const endsSoon = (until: number, now: number): boolean => until > now && until - now <= SOON_SEC
+export const endsSoon = (until: number | null, now: number): boolean => until !== null && until > now && until - now <= SOON_SEC
 
 /** "29 Dec", of a Unix time in seconds; the host writes the same form in its line at an ask (waiver.py). */
 export const shortDay = (sec: number, timeZone?: string): string =>

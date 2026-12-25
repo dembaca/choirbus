@@ -49,7 +49,7 @@ function Term({ until, now }: { until: number; now: number }) {
 
 function Head({ a, f, s, inRow }: { a: Approvals; f: Foreign; s: SettingsSigning; inRow: boolean }) {
   const ends = s.pending ? null : earliestEnd(a.held, f.saved, a.now)
-  const soon = ends !== null && endsSoon(ends, a.now)
+  const soon = endsSoon(ends, a.now)
   return (
     <div className="homes-card__head">
       <div className="homes-card__title"><h2>{BOX_TITLE}</h2></div>
