@@ -18,7 +18,7 @@ from dataclasses import InitVar, dataclass, field
 from types import MappingProxyType
 from typing import Any
 
-from . import (a2a, askroute, asks, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
+from . import (a2a, askroute, asks, backlog, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
                receipt, stats, unread, watermark, refusals)
 from .channel import broadcast
 from .compose import BusClient
@@ -79,18 +79,6 @@ class ClassifiedEvent:
     # RT-6.65: a person's event over NATS (backlog.Pin): the durable people position stays before it while the
     # queue or the foreign gate keeps it, and passes it once it is handed over or dropped.
     mark: Any = field(default=None, repr=False, compare=False)
-
-
-def _judging(mark: Any) -> None:
-    """RT-6.65: an event judged (anew): the gate holds it again only by a new verdict."""
-    if mark is not None:
-        mark.held = False
-
-
-def _let_go(mark: Any) -> None:
-    """RT-6.65: a step with the event is over: its pin goes unless the queue or the gate keeps it."""
-    if mark is not None:
-        mark.settle()
 
 
 # RT-6.12 step 3: an edited post (PostEvent.edited) wakes the bot only when
@@ -623,7 +611,7 @@ class WebSocketInbox:
         try:
             async for event in stream:
                 await self._on_event(event)
-                _let_go(getattr(event, "mark", None))  # RT-6.65: dropped unless queued or held
+                backlog.let_go(getattr(event, "mark", None))  # RT-6.65: dropped unless queued or held
         except asyncio.CancelledError:
             # close() or a connect cut short cancels us and owns the connection
             # from here on; the stream is closed all the same (finally).
@@ -703,7 +691,7 @@ class WebSocketInbox:
     async def _classified(self, event: ClassifiedEvent, channel_type: str | None, kind: str = "") -> None:
         """A classified post judged (RT-6.63, RT-6.16), its departed agents told (RT-6.21) and queued; a live one
         (`kind`) also receipted. Not now when its follow is not settled (foreigngate.Gate.judge)."""
-        _judging(event.mark)
+        backlog.judging(event.mark)
         try:
             if not await self._foreign.judge(event, channel_type):
                 return
@@ -717,7 +705,7 @@ class WebSocketInbox:
             await self._put(event)
         finally:
             self._foreign.done(event)
-            _let_go(event.mark)
+            backlog.let_go(event.mark)
 
     def _saw(self, event: PostEvent) -> None:
         """A new post in the home (a watched channel, not a guest channel or the lobby) moves
@@ -773,14 +761,10 @@ class WebSocketInbox:
         pid, user, emoji = reaction.post_id, reaction.user_id, reaction.emoji_name
         if not pid or not emoji or user == self._bot_user_id:
             return
-        _judging(mark)
-        async def again() -> None:
-            try:
-                await self._queue_reaction(reaction, channel_id, replayed=replayed, via=via, answer_seq=answer_seq,
-                                           signed=signed, mark=mark)
-            finally:
-                _let_go(mark)  # RT-6.65: taken anew, queued or dropped
-        if not await self._foreign.for_model(pid, user, emoji, again, mark=mark):
+        backlog.judging(mark)
+        again = backlog.Retry(lambda: self._queue_reaction(  # RT-6.65: its pin waits with it
+            reaction, channel_id, replayed=replayed, via=via, answer_seq=answer_seq, signed=signed, mark=mark), mark)
+        if not await self._foreign.for_model(pid, user, emoji, again):
             return  # not an open ask of the agent's; RT-6.63 step 7: the server's own ask takes its answers
         key = asks.seen_key(pid, user, emoji)
         if via and answer_seq:
@@ -806,8 +790,7 @@ class WebSocketInbox:
         raw = {"emoji": emoji, "ask": pid} | ({"via": via} if via else {}) | ({"signed": True} if signed else {})
         event = ClassifiedEvent(kind="reaction", post=post, raw=raw, replayed=replayed, mark=mark)
         await self._gate_reaction(event)
-        if mark is not None:
-            mark.queued = True  # RT-6.65: until it is handed over
+        backlog.queued(mark)  # RT-6.65: until it is handed over
         await self._queue.put(event)
         self._queued()
 
@@ -1133,8 +1116,7 @@ class WebSocketInbox:
                     watermark.hold(self._bot_user_id, lane, post.create_at, post.id)
             except Exception as exc:  # noqa: BLE001
                 log.warning("read watermark not held: %s", exc)
-        if event.mark is not None:
-            event.mark.queued = True  # RT-6.65: until it is handed over
+        backlog.queued(event.mark)  # RT-6.65: until it is handed over
         await self._queue.put(event)
         self._queued()
 
@@ -1288,8 +1270,6 @@ class WebSocketInbox:
         hook and the listener then leaves out."""
         for event in sorted(events, key=lambda e: e.post.create_at):
             self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
-            if event.mark is not None:
-                event.mark.queued = False  # RT-6.65: handed over; a post the gate still holds stays pinned
-                event.mark.settle()
+            backlog.handed(event.mark)  # RT-6.65: a post the gate still holds stays pinned
             if event.kind != "reaction" and event.kind not in OWN_EVENTS:
                 self.handled(event.post)

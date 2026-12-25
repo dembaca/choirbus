@@ -28,6 +28,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignrecord, foreignrequests as fr, foreignsweep, gate, trust
+from .backlog import Retry
 from .foreignhold import Held
 from .foreignask import owner, public
 from .foreignmark import ANSWERS, anchor
@@ -491,7 +492,7 @@ class Gate:
             _ENDED.add(self.me)
 
     async def for_model(self, ask: str, user: str, emoji: str,
-                        again: Callable[[], Awaitable[Any]] | None = None, mark: Any = None) -> bool:
+                        again: Callable[[], Awaitable[Any]] | None = None) -> bool:
         """Whether a reaction goes on to the model: one to an open ask of the agent, never to the server's ask
         for a held post, which this takes (RT-6.63 step 7), also where no entry names that ask. Where the store
         cannot tell (Busy), `again` takes the reaction anew in RETRY_SEC, so an answer to the agent's own ask is
@@ -504,13 +505,18 @@ class Gate:
             await foreignanswer.answer(self, ask, user, emoji)
         except foreignhold.Busy:
             if again is not None and not asks.is_foreign(self.me, ask):
-                if mark is not None:
-                    mark.held = True  # RT-6.65: the durable people position waits for the try anew
+                _retry_waits(again)
                 self.once_in(f"{_AGAIN}{ask} {user} {emoji}", RETRY_SEC, again)
             log.info("answer to ask %s not judged: the store is busy; taken anew in %ss", ask, RETRY_SEC)
         except Exception as exc:  # noqa: BLE001 — the server's ask all the same: never the model's
             log.info("answer to the held request's ask %s not judged: %s", ask, type(exc).__name__)
         return False
+
+
+def _retry_waits(again: Any) -> None:
+    """RT-6.65: a reaction taken anew later holds the durable people position while it waits."""
+    if isinstance(again, Retry):
+        again.wait()
 
 
 def owners_answer(mine: str, who: str, emoji: str) -> bool:

@@ -38,7 +38,7 @@ import logging
 import os
 import secrets
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -251,6 +251,49 @@ class Pin:
     def settle(self) -> None:
         if not (self.queued or self.held):
             self._owner._unpin(self)
+
+
+def judging(mark: Pin | None) -> None:
+    """An event judged (anew): the foreign gate holds it again only by a new verdict."""
+    if mark is not None:
+        mark.held = False
+
+
+def let_go(mark: Pin | None) -> None:
+    """A step with the event is over: its pin goes unless the queue or the gate keeps it."""
+    if mark is not None:
+        mark.settle()
+
+
+def queued(mark: Pin | None) -> None:
+    """In the inbox's queue: pinned until it is handed over (`handed`)."""
+    if mark is not None:
+        mark.queued = True
+
+
+def handed(mark: Pin | None) -> None:
+    """Handed over to the agent: let go, unless the foreign gate still holds it."""
+    if mark is not None:
+        mark.queued = False
+        mark.settle()
+
+
+class Retry:
+    """A reaction taken anew later (`foreigngate.Gate.for_model`, the store busy): its pin is held while it waits
+    (`wait`) and let go once the try anew is over, queued or dropped."""
+
+    def __init__(self, job: Callable[[], Awaitable[Any]], mark: Pin | None) -> None:
+        self.job, self.mark = job, mark
+
+    def wait(self) -> None:
+        if self.mark is not None:
+            self.mark.held = True
+
+    async def __call__(self) -> None:
+        try:
+            await self.job()
+        finally:
+            let_go(self.mark)
 
 
 @dataclass
