@@ -204,7 +204,9 @@ def _a_long_doubt(monkeypatch: pytest.MonkeyPatch, now: int = AT) -> rec.Setting
     with monkeypatch.context() as m:
         m.setattr(foreignunsigned.time, "monotonic", lambda: clock[0])
         w.setting(now)
-        clock[0] += 5 * rec.WAIT_SEC
+        for _ in range(5 * rec.WAIT_SEC // 60):  # looks within foreignterm.GAP_SEC: one term, not a new one
+            clock[0] += 60
+            w.setting(now)
         return w.setting(now)
 
 
