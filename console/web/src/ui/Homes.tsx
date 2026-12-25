@@ -277,8 +277,9 @@ interface SectionProps {
 const settingProps = ({ home, draft, setDraft, onAct }: SectionProps): SettingProps =>
   ({ h: home.name, a: home.agents, d: draft ?? AGENTS_EMPTY, set: setDraft ?? (() => {}), onAct })
 
-/** One home's ask mode and mandate, side by side. No hooks: the drafts live in the page. */
-export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; homes?: TaskHomes }) {
+/** One home's ask mode and mandate, side by side, and below them the signed settings' "Sign" and "Discard"
+ * (`pair`, #1594). No hooks: the drafts live in the page. */
+export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; pair?: ReactNode; homes?: TaskHomes }) {
   const s = settingProps(p)
   return (
     <section className="homes-section" aria-label={`Coordination Settings of ${s.h}`}>
@@ -288,6 +289,7 @@ export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; ho
         {p.signing}
         <MandateSetting {...s} now={p.now ?? Date.now()} homes={p.homes ?? NO_TASK_HOMES} />
       </div>
+      {p.pair}
     </section>
   )
 }
@@ -872,7 +874,7 @@ function draftsAfter(was: Record<string, Draft>, body: HomeAct): Record<string, 
 }
 
 /** The forms of one open home, in their order. No hooks: the drafts live in the page. */
-function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now, signing, homes }: {
+function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now, signing, pair, homes }: {
   home: HomeRecord
   names: Record<string, string>
   draft?: Draft
@@ -882,6 +884,7 @@ function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgent
   onAct: Act
   now: number
   signing?: ReactNode
+  pair?: ReactNode
   homes: TaskHomes
 }) {
   const typed = { home, draft, setDraft, onAct }
@@ -890,7 +893,7 @@ function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgent
     <>
       <PurposeSetting {...typed} />
       <MembersSetting {...typed} names={names} />
-      <CoordinationSettings {...agents} signing={signing} homes={homes} />
+      <CoordinationSettings {...agents} signing={signing} pair={pair} homes={homes} />
       <HomeActions {...typed} />
       <DebugSection {...agents} />
     </>
@@ -899,16 +902,19 @@ function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgent
 
 /** The Manage page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
  * for the agent count per home. */
-export function Homes({ api, me, cards, onAddAgent, follow }: {
+export function Homes({ api, me, cards, onAddAgent, follow, onMe }: {
   api: ConsoleApi; me: Operator | null; cards?: AgentCard[]; onAddAgent?: (home: string) => void
   /** The home of another person whose follow form is open from the start (RT-6.54 step 9). */
   follow?: string
+  /** `/v1/me` as it answered after a fresh login in the pop-up (#1594). */
+  onMe?: (me: Operator) => void
 }) {
-  return me === null ? null : <HomesPage api={api} me={me} cards={cards} onAddAgent={onAddAgent} follow={follow} />
+  return me === null ? null : <HomesPage api={api} me={me} cards={cards} onAddAgent={onAddAgent} follow={follow} onMe={onMe} />
 }
 
-function HomesPage({ api, me, cards, onAddAgent, follow }: {
+function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void; follow?: string
+  onMe?: (me: Operator) => void
 }) {
   const on = me.homes !== false
   // Administration has no action for anyone but the operators (#927): no tab for the others
@@ -952,8 +958,8 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   }, [])
 
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
-  const { approvals, foreign, settings, inRow, cells, selects, memberParts } =
-    useHomeSettings({ api, me, data, mine, open: openHome.open })
+  const { approvals, foreign, settings, inRow, notesInRow, cells, selects, pair, memberParts } =
+    useHomeSettings({ api, me, data, mine, open: openHome.open, onMe })
 
   const count = agentCounts(cards)
   return (
@@ -971,7 +977,8 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
-          <TrustSection a={approvals} f={foreign} s={settings} api={api} me={me} cards={cards} data={data} inRow={inRow} />
+          <TrustSection a={approvals} f={foreign} s={settings} api={api} me={me} cards={cards} data={data} inRow={inRow}
+            notesInRow={notesInRow} onMe={onMe} />
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
@@ -981,7 +988,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
                 <HomeForms home={home} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
-                  signing={selects(home.name, home.public)}
+                  signing={selects(home.name, home.public)} pair={pair(home.name)}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
               </HomeRow>
