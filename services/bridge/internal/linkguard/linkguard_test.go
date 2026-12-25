@@ -85,7 +85,9 @@ func TestKnownDifferencesFromPythonIDNA(t *testing.T) {
 // A ratio, not a time, so -race and a slow runner do not move it. The sizes are
 // message.MaxBody and twice that: below it Go's regexp still backtracks on some inputs,
 // which costs a fraction per byte of what longer ones do, a step that is no growth. A
-// short time below the floor counts as the floor, and only a miss is timed again.
+// short time below the floor counts as the floor, and only a miss is timed again. Do not
+// raise the limit: a quadratic mutant (a linear scan in cursor.following) measured only
+// 3.2 times.
 func linear(t *testing.T, name string, text func(size int) string) {
 	t.Helper()
 	const floor = 10 * time.Millisecond
