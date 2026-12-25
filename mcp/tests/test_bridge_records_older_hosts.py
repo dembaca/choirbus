@@ -192,7 +192,11 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again
         # #1416 (0.132.0): natsbus's renewal rule became the function `renewal_place`, which the console and
         # the bridge apply too; the rule is unchanged and no reader of a bridge record changed: the tags pass again
-        "134793747f593e4f112bc20ba0c40a517003c20fe4dd97fa52642dbc8c124a3e",
+        # #1401 (0.133.0, RT-6.38 step 2): natsbus judges the presence consumer's delivery numbers
+        # (`_presence_order`, `_presence_gap`, PRESENCE_GAP_SEC) and waits longer for the sync before
+        # it announces (MEMBER_SYNC_WAIT_SEC), which this walk reaches; no reader of a bridge record
+        # changed: the tags pass again
+        "51a19d2b92c1c78f4c01c7f2754d1b9a21b5d37614bbe7a81c2ae4e9b7c1e104",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

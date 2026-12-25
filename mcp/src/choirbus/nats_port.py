@@ -855,6 +855,7 @@ class NatsPort:
         self._home_lock = asyncio.Lock()
         self._others_lock = asyncio.Lock()
         self._home_moves: set[asyncio.Task[None]] = set()
+        self._rechecks: set[asyncio.Task[None]] = set()  # lease.view_returned, one per sync (#1401)
         # Set by the MCP server: the own home came (True) or went (False, with why), once per change
         # and at a start without it. It tells the agent and drops what waited for the home.
         self.on_home: Callable[[bool, str], Awaitable[None]] | None = None
@@ -1178,6 +1179,7 @@ class NatsPort:
                 bus.hint_source = self.hint_source
                 bus.waived_source = self.waived_source
                 bus.on_home_grant = self._on_home_grant  # RT-6.10 step 8
+                bus.on_synced = self._on_synced  # #1401: the held posts judged again
                 bus.on_other_grants = self._on_home_grant
                 await bus.start()
                 try:  # a start that fails from here stops its bus: the retry starts the only one
@@ -1344,6 +1346,14 @@ class NatsPort:
         if self._home_was in (natsbus.HOME_CLOSED, natsbus.HOME_MISSING):
             return lease.CrownView(me=bus.name, why=f"access to ~{self._s.home} has just come back")
         return None
+
+    def _on_synced(self) -> None:
+        """The bus read its presence replay after a reconnect (#1401, RT-6.38 step 2): the crown view is
+        known again, so the posts held for the digest while it was unknown are judged again, in a task
+        of its own (lease.view_returned), since the presence stream must not wait for it."""
+        task = asyncio.get_running_loop().create_task(lease.view_returned())
+        self._rechecks.add(task)
+        task.add_done_callback(self._rechecks.discard)
 
     def _on_home_grant(self, _verdict: str = "") -> None:
         """The bus judged the own home anew, or the guests and the lobby: work the change off in a task of

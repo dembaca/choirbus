@@ -3,6 +3,15 @@
 Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history.
 
+## 0.133.0 (unreleased)
+
+This entry grows with the PRs merged into `dev`; it is filled before the release.
+
+### Fixed
+
+- **After a lost connection the host rereads presence, and its crown view is unknown meanwhile ([RT-6.35 step 3b](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), [RT-6.38 step 2](docs/arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats), #1401):** a crown claim, release or handover the presence consumer pushed to a dead socket the server still counted alive was gone until it was published again, and the host named a wrong holder for up to 23 h. A login whose hello says `lost` now makes `<agent>_presence` anew, paused for 10 s like the other consumers; until its replay is in (about 10 s) the host's crown view is unknown and it claims, takes and hands over nothing. A scheduled renewal keeps the consumer. A jump in the presence consumer's delivery numbers reconnects as lost, at most once in 120 s, and so does a replay whose first delivery is not 1. A person's post held for the digest while the view was unknown is judged again once the replay is read, so it reaches the holder (or its author's circle agent) then, once. Owners and attestations stay known through the reset. A login service or host before this version changes nothing for the other.
+- **A new session after a process that died with its connection open gets its state after the pause ([RT-6.35 step 3a](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), #1401):** after a power cut, a frozen machine or a lost network the server still counted the old connection alive, and the consumers a new session's login made anew (the presence with its own attestation, the key list, the trust objects) delivered to it alone; the new session had none of them until its next credential, about 14 minutes later. At a new session's login the login service now makes each consumer anew paused, as after `lost`, when its old one is still push bound. A start whose old connection was closed pauses nothing.
+
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
