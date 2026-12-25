@@ -4684,7 +4684,8 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      publish trust objects, from a fresh login, gets a credential that publishes
      exactly their own trust subjects, subscribes to nothing (a core publish, no
      acknowledgement), has no person record and no consumers, carries a tag of
-     its own and ends with the login window (a minute: one send). The checks
+     its own and ends with the login window (at most a minute; one connection for
+     the sends of one signature since the amendment of 2026-12-25). The checks
      before it are the operator path's; a login without such a right stays
      refused. A bucket per person (12 a minute, a burst of 6), checked before
      anything is written, sits beside the callout's limit per source and is not
@@ -4770,6 +4771,33 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
 - **A cloud container's** provider is that host's anchor; **a host without a
   sandbox** keeps its pins only as safe as its harness's prompt, and `bus_info`
   says so.
+
+### Amendment 2026-12-25: one send-only connection for the homes of a signature
+
+**Status:** Proposed with #1603.
+
+Until now the console's server took one connection, and so one send-only
+credential, for each send. One signature is one send per home, and the login
+service gives a person 12 such credentials a minute with a burst of 6, so a
+person outside the operators group with more than six homes did not reach all
+of them. NATS tells a client only "Authorization Violation" when the auth
+callout refuses, so the console cannot tell this limit from a missing right and
+cannot wait for it.
+
+**Decision:** the console's server keeps a send-only connection for the homes of
+one signature (step 10c of RT-6.52 has the bounds: idle 5 s, at most 40 s from
+the connect, closed at logout, one replacement). The credential, its rights,
+its minute and the login service's limit are unchanged: the credential already
+named the trust subjects of all the person's own homes. The route's checks
+still run for every send.
+
+**Consequences:** a signature takes one credential, or two where a home is
+refused. The login service's per-person bucket no longer bounds the number of
+sends, only of credentials; the console's limit of 60 sends a minute bounds
+sends through the console. The brake or a lost right takes effect at the next
+connect, as before at the latest when the credential's minute ends. A record
+may reach a home twice when a connection fails under a publish; a host takes it
+once.
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
