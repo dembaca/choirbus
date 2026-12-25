@@ -2,6 +2,16 @@ import { useEffect, useState, type ReactNode } from "react"
 import { TrustRefused, type ConsoleApi } from "../api/types"
 import { PasskeyError } from "../trust/passkey"
 import { SignedObjectError } from "../trust/signedobj"
+import { KEYS_UNREAD, NEEDS_KEY } from "../trust/unsigned"
+
+/** The server's reasons in words; the last two are those against a setting without a signature (RT-6.64). */
+const REFUSED = new Map([
+  ["login_stale", "Your login is older than 10 minutes: sign in again, then send."],
+  ["refused", "The bus refused it: you have no right to send for this home (no agent of yours runs there)."],
+  ["not_operator", "Only an operator may send."],
+  ["passkey", NEEDS_KEY],
+  ["keys_unread", KEYS_UNREAD],
+])
 
 /** The sentence for each refusal the server names. */
 const REFUSED = new Map([

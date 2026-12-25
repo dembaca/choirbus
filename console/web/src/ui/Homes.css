@@ -234,3 +234,32 @@
 /* A home's "Sign" and "Discard", once, below its settings, with what the signing said beside them (#1594). */
 .homes-sign { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-top: 8px; }
 .homes-sign .homes-card__note { padding: 0; }
+
+/* Settings without a signature (RT-6.64): the mark, grey before the first passkey, and the dialog that signs them */
+.unsigned {
+  display: inline-flex; align-items: center; gap: 4px; width: fit-content; padding: 0 6px;
+  border: 1px dashed var(--muted); border-radius: var(--radius-sm); color: var(--muted);
+  font-size: 11px; line-height: 17px; font-weight: 500; text-transform: none; letter-spacing: 0; white-space: nowrap;
+}
+.unsigned--due { color: var(--ask-text); border-color: var(--ask-fill); }
+.unsigned svg { width: 11px; height: 11px; }
+.home-row__label--mark { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.sign { width: 100%; max-width: 460px; max-height: 100%; padding: 0; overflow: hidden auto; }
+.homes .sign h3 { margin: 0; padding: 16px 16px 12px; }
+.sign__list { list-style: none; margin: 0; padding: 0; }
+.sign__row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.sign__row--now { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.sign__what { font-weight: 600; }
+.sign__row .foreign-after { margin: 2px 0 0; max-height: none; overflow: visible; }
+.sign__row .foreign-after li { padding: 1px 0; }
+.sign__row .foreign-after__home { flex-basis: 96px; font-family: var(--mono); }
+.sign__state { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.sign__mark { box-sizing: border-box; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 1px dashed var(--muted); color: var(--muted); }
+.sign__mark--now { border: 2px solid var(--accent); color: var(--accent); background: var(--surface); }
+.sign__mark--ok { border: 1px solid transparent; color: var(--done); background: var(--done-bg); }
+.sign__mark--cancelled { border: 1px dashed var(--ask-fill); color: var(--ask-text); }
+.sign__mark--refused { border: 1px solid var(--gone); color: var(--gone); }
+.sign__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.sign__count { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; color: var(--muted); font-size: 12px; }
+.sign__foot .homes-primary { display: inline-flex; align-items: center; gap: 7px; }
+.sign__foot a { min-height: 32px; padding: 0 14px; text-decoration: none; }

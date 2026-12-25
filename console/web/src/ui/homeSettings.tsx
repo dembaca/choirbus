@@ -3,9 +3,13 @@ import type { ConsoleApi, HomesAnswer, MyAgent, Operator } from "../api/types"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals, SignPair, type Pair } from "./ApprovalsHome"
 import { ForeignCell, ForeignSelect, quietGesture } from "./ForeignRequests"
 import { NoteLine } from "./SignedApprovals"
+import { useFollows } from "./TrustFollow"
+import { loadKey } from "./TrustParts"
 import { useApprovals, type Note } from "./useApprovals"
 import { useForeign } from "./useForeign"
 import { useSettingsSigning } from "./useSettingsSigning"
+import { useSignAll } from "./useSignAll"
+import { keyState } from "../trust/unsigned"
 
 /** "Sign" and "Discard" below a home's settings (`pair`, null where they stand elsewhere), and beside them what
  * the signing said there. */
@@ -26,10 +30,14 @@ type In = {
 /** The two signed settings of the Manage page, signed approvals and foreign requests, and what a home's row and
  * "Edit" show of them. `open`: the own home that is open; `isPublic`: of an own home. One "Sign" and "Discard"
  * per home, below its settings, for every change picked there (#1594); what the signing says stands beside the
- * pair that was clicked. */
+ * pair that was clicked; and the signing of what went out without a signature (RT-6.64). */
 export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
   const approvals = useApprovals({ api, me, data, mine, onMe })
-  const foreign = useForeign({ api, me, data, mine, view: approvals.view, onMe })
+  const foreign = useForeign({ api, me, data, mine, view: approvals.view, onView: approvals.setView, onMe })
+  const anchor = me.anchor ?? ""
+  const keys = keyState(approvals.view, loadKey(anchor)?.cred ?? null)
+  const [follows] = useFollows(anchor)
+  const signAll = useSignAll({ api, me, data, view: approvals.view, keys, follows, foreign })
   const settings = useSettingsSigning(approvals, foreign, (wanted) => data !== null && quietGesture(foreign, wanted, data))
   // the home whose "Sign" was clicked last; null: the box's
   const [at, setAt] = useState<string | null>(null)
@@ -64,6 +72,7 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
     approvals: { ...approvals, again: boxed(approvals.again) },
     foreign: { ...foreign, again: boxed(foreign.again) },
     settings: { ...settings, sign: boxed(settings.sign), renew: boxed(settings.renew) },
+    signAll, keys,
     inRow: pairAt !== null,
     /** The signing's notes stand beside a home's pair, not in the box. */
     notesInRow: at !== null && notesHere(at),

@@ -2,8 +2,10 @@
 // who asks, looked up and never read from the ask; the host's record, verified against the person's own keys;
 // and the next record, which adds that one person and keeps every other entry.
 import type { ForeignInfo, HomesAnswer, KeysView } from "../api/types"
+import type { SavedForeign } from "./foreignStore"
+import { parseUnsigned } from "./unsigned"
 import {
-  loads, normalAnchor, parse, unb64u, verifyAssertion, type ForeignRequests,
+  b64u, loads, normalAnchor, parse, unb64u, verifyAssertion, type ForeignRequests,
 } from "./signedobj"
 
 const AHEAD_SEC = 300
@@ -72,6 +74,17 @@ const everyone = (data: HomesAnswer): Listed[] => [
   ...Object.entries(data.member_anchors ?? {}),
   ...(data.member ?? []).map((h): Listed => [h.owner, h.owner_anchor]),
 ]
+
+/** The card's record where it has no signature (RT-6.64): `own` when it is, byte for byte, the setting this browser
+ * sent before the first passkey, which the next record then signs whole. Any other could be a host's making and
+ * cannot be told from the person's: `foreign`. null: it is not without a signature. */
+export function unsignedRecord(f: ForeignInfo, last: SavedForeign | null): { own: HeldRecord } | "foreign" | null {
+  try {
+    const [, obj] = parseUnsigned(unb64u(f.record))
+    const own = last?.unsigned === true && b64u(new TextEncoder().encode(last.envelope)) === f.record
+    return own ? { own: obj as unknown as HeldRecord } : "foreign"
+  } catch { return null }
+}
 
 /** The names the login service gives for the anchors it names. */
 export function namesByAnchor(data: HomesAnswer): Map<string, string> {
