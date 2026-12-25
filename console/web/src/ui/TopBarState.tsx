@@ -3,9 +3,10 @@ import { useReading } from "./BusReading"
 
 // What the top bar says of the bus: the Asks number and the stream's state (RT-6.43 step 15).
 
-/** The Asks number; a dash while the bus is not read and nothing is known to wait. */
-export function Badge({ total, forYou, title }: { total: number; forYou: number; title: string }) {
-  const known = useReading() === "yes" || total > 0
+/** The Asks number; a dash while the asks are not read from the bus (`loaded`) and nothing is known to wait. */
+export function Badge({ total, forYou, title, loaded }: { total: number; forYou: number; title: string; loaded: boolean }) {
+  const reading = useReading()
+  const known = (loaded && reading === "yes") || total > 0
   if (!known) return <span className="topbar__badge">–</span>
   return <span className={"topbar__badge" + (forYou > 0 ? " topbar__badge--for-me" : "")} title={title}>{total}</span>
 }

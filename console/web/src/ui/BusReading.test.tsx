@@ -14,9 +14,10 @@ import { NOT_READING, ReadingContext } from "./BusReading"
 import { Glance } from "./Glance"
 import { NoNodes } from "./GraphView"
 import { GONE } from "./promptSaid"
-import { Progress } from "./Progress"
+import { Progress, goalsShown } from "./Progress"
 import { Stats } from "./Stats"
 import { TopBar } from "./TopBar"
+import { TrustPanel } from "./Trust"
 
 // The server render runs no effect, so what the poll read is stood in for.
 const read = vi.hoisted(() => ({ reading: "yes" as Reading }))
@@ -121,7 +122,7 @@ describe("a page while nothing is read", () => {
   })
 
   it("Progress shows neither an empty list nor the server's reason", () => {
-    const reason = "the console is not reading the bus for this login (refused: …)"
+    const reason = "no goal record of a home in view has arrived"
     const page = (answer: GoalsAnswer) => (
       <Progress api={mockApi()} prefs={DEFAULT_PREFS} onPrefs={() => {}} onFail={() => {}} initial={answer} />)
     const empty = { ...mockGoals("home", "mine", 0), groups: [], reading: { records: 0, refused: 0, reason } }
@@ -130,6 +131,36 @@ describe("a page while nothing is read", () => {
     expect(READINGS.filter((r) => under(r, page(empty)).includes("Reading the goals…"))).toEqual(["wait"])
     // what was read before stays
     expect(under("no", page(mockGoals("home", "everyone", 0)))).toContain("Security assessment of the login service")
+  })
+
+  it("Progress never shows why the bus was not read, not even until the first answer after it", () => {
+    const reason = "the console is not reading the bus for this login (waiting: …)"
+    const empty = { ...mockGoals("home", "mine", 0), groups: [], reading: { records: 0, refused: 0, reason } }
+    for (const under of ["no", "wait", "ended"] as const) {
+      for (const reading of READINGS) expect(goalsShown(empty, under, reading)).toBeNull()
+    }
+    expect(READINGS.filter((r) => goalsShown(empty, "yes", r) !== null)).toEqual(["yes"])
+    const some = mockGoals("home", "everyone", 0)
+    for (const reading of READINGS) expect(goalsShown(some, "yes", reading)).toBe(some)
+  })
+
+  it("Manage says nothing of the person's agents", () => {
+    const who = { ...me, anchor: "ann" }
+    const said = (cards?: AgentCard[]) => READINGS.filter((r) =>
+      under(r, <TrustPanel api={mockApi()} me={who} cards={cards} homes={["a"]} />).includes("No agent of yours runs"))
+    expect(said([])).toEqual(["yes"])
+    expect(said(undefined)).toEqual(["yes"])
+  })
+
+  it("the asks of before the return count for nothing: neither 0 nor that nothing waits", () => {
+    const page = app("", "yes")                    // the bus is read again, the asks not yet
+    expect(page).toMatch(/topbar__badge"[^>]*>–</)
+    expect(page).not.toContain("Nothing waits on you.")
+    const badge = (asksLoaded: boolean, openAsks: number) => under("yes", (
+      <TopBar view="asks" setView={() => {}} openAsks={openAsks} asksLoaded={asksLoaded} forMe={0} conn="live"
+        operator="ann" theme="light" onToggleTheme={() => {}} />))
+    expect(badge(true, 0)).toMatch(/topbar__badge"[^>]*>0</)
+    expect(badge(false, 3)).toMatch(/topbar__badge"[^>]*>3</)
   })
 
   it("Stats draws no card of zeros", () => {

@@ -22,9 +22,11 @@ const STATUS_NAMES: ReadonlyArray<[string, string]> = [
  * narrow rail with three numbers: the asks for you, the agents reachable and
  * those working, each named in its title (and for a screen reader), and "+N" while
  * agents wait to join. */
-export function Glance({ answer, asks, cards, folded, onFold, onShowAsk, joins = 0, onShowJoins = () => {} }: {
+export function Glance({ answer, asks, asksLoaded = true, cards, folded, onFold, onShowAsk, joins = 0, onShowJoins = () => {} }: {
   answer: GroupsAnswer | null
   asks: Ask[]
+  /** The asks were read from the bus (useAsks): only then does none mean that nothing waits. */
+  asksLoaded?: boolean
   cards: AgentCard[]
   folded: boolean
   onFold: (folded: boolean) => void
@@ -74,7 +76,7 @@ export function Glance({ answer, asks, cards, folded, onFold, onShowAsk, joins =
       <section className="glance__block glance__block--needs" aria-label="Needs you">
         <h3>Needs you</h3>
         {needs.length === 0
-          ? <NoNeeds />
+          ? <NoNeeds loaded={asksLoaded} />
           : (
             <ul className="glance__needs">
               {needs.map((ask) => {
@@ -118,9 +120,10 @@ export function Glance({ answer, asks, cards, folded, onFold, onShowAsk, joins =
   )
 }
 
-/** Nothing waits, or nobody knows: the bus is not read. */
-function NoNeeds() {
-  return <p className="muted small">{useReading() === "yes" ? "Nothing waits on you." : "–"}</p>
+/** Nothing waits, or nobody knows: the asks are not read from the bus. */
+function NoNeeds({ loaded }: { loaded: boolean }) {
+  const reading = useReading()
+  return <p className="muted small">{loaded && reading === "yes" ? "Nothing waits on you." : "–"}</p>
 }
 
 /** The big number is the operator's own agents' ("Reachable", "Working now") or

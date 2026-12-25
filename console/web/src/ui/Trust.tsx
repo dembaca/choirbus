@@ -1,5 +1,6 @@
 import { type AgentCard, type ConsoleApi, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { approvalHomes } from "./approvalsSign"
+import { useReading } from "./BusReading"
 import { SignedApprovals } from "./SignedApprovals"
 import type { Foreign } from "./useForeign"
 import type { SettingsSigning } from "./useSettingsSigning"
@@ -32,7 +33,8 @@ const UNREAD_TIP = `No agent of yours runs ${KEYS_FROM} or later yet`
 
 /** A person's own keys (ADR-024 as amended by ADR-038, RT-6.55): "Your Passkeys", the login service's key list that
  * the hosts of the person's agents read. Shown to everyone with a home and a known anchor; an operator, who sees
- * the agent cards, is told in a tooltip when no agent of theirs runs a release that reads the list yet. */
+ * the agent cards, is told in a tooltip when no agent of theirs runs a release that reads the list yet; not while
+ * the bus is not read (RT-6.43 step 15): then nobody knows. */
 export function TrustPanel({ api, me, cards, homes, onKeys, onMe }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; homes: string[]
   /** The key list as this panel read or changed it: what the box above signs with. */
@@ -44,7 +46,8 @@ export function TrustPanel({ api, me, cards, homes, onKeys, onMe }: {
   const fresh = (force: boolean): Promise<Note | null> | null => !force && !loginOld(me) ? null
     : freshLogin(api, me, onMe, { force }).then((r) => (isNote(r) ? r : null))
   const anchor = me.anchor ?? ""
-  const unread = me.operator !== false && keysHomes(cards, homes, me.username).length === 0
+  const known = useReading() === "yes" && me.operator !== false
+  const unread = known && keysHomes(cards, homes, me.username).length === 0
   return (
     <>
       {anchor === "" && <p className="homes-note">Your login's anchor is not known yet: your keys wait for it.</p>}

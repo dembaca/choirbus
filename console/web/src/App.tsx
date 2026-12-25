@@ -433,7 +433,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     <ReadingContext.Provider value={reading}><div className="app">
       <TopBar
         view={view} setView={setView}
-        openAsks={open} forMe={forMe} warnings={warnings} joins={joins.count}
+        openAsks={open} asksLoaded={asksLoaded} forMe={forMe} warnings={warnings} joins={joins.count}
         conn={conn} operator={me?.username ?? "…"} homesOnly={homesOnly} member={member}
         theme={theme} onToggleTheme={toggle}
       />
@@ -448,7 +448,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
           <div className="view">
             {view === "agents" && (
               <div className={"agents-page" + (panelFolded ? " agents-page--rail" : "")}>
-                <Glance answer={answer} asks={asks} cards={cards} folded={panelFolded}
+                <Glance answer={answer} asks={asks} asksLoaded={asksLoaded} cards={cards} folded={panelFolded}
                   onFold={(folded) => setPrefs({ panel: folded ? "folded" : "open" })}
                   onShowAsk={showAsk} joins={joins.count} onShowJoins={() => setView("asks")} />
                 <div className="agents-page__list">

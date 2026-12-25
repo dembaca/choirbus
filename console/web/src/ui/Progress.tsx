@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import type { ConsoleApi, Goal, GoalBy, GoalGroup, GoalPoint, GoalsAnswer, GoalState, GoalStep, Scope, StepState } from "../api/types"
+import type { ConsoleApi, Goal, GoalBy, GoalGroup, GoalPoint, GoalsAnswer, GoalState, GoalStep, Reading, Scope, StepState } from "../api/types"
 import { NATS_POST_ID, STEP_STATES } from "../api/types"
 import { since } from "../clock"
 import type { Prefs } from "../prefs"
@@ -175,18 +175,25 @@ function stamp(at: number): string {
 
 const goalsIn = (answer: GoalsAnswer | null): number => answer?.groups.reduce((n, g) => n + g.goals.length, 0) ?? 0
 
+/** What the page shows of an answer that came `under` a reading: no goal says nothing, nor does the server's
+ * reason, unless the bus was read then and still is. */
+export function goalsShown(answer: GoalsAnswer | null, under: Reading, reading: Reading): GoalsAnswer | null {
+  const read = under === "yes" && reading === "yes"
+  return read || goalsIn(answer) > 0 ? answer : null
+}
+
 /** The goals answer, read again every 30 s, and the time of its reading. */
 function useGoals(api: ConsoleApi, prefs: Prefs, onFail: (what: string, error: unknown) => void,
   initial: GoalsAnswer | null): { answer: GoalsAnswer | null; now: number } {
-  const [answer, setAnswer] = useState<GoalsAnswer | null>(initial)
-  const [now, setNow] = useState(() => Date.now())
   const reading = useReading()
+  const [got, setGot] = useState({ answer: initial, under: reading })
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     let gone = false
     const load = async () => {
       try {
-        const got = await api.goals(prefs.goalsBy, prefs.scope)
-        if (!gone) { setAnswer(got); setNow(Date.now()) }
+        const answer = await api.goals(prefs.goalsBy, prefs.scope)
+        if (!gone) { setGot({ answer, under: reading }); setNow(Date.now()) }
       } catch (error: unknown) {
         if (!gone) onFail("goals", error)
       }
@@ -196,9 +203,7 @@ function useGoals(api: ConsoleApi, prefs: Prefs, onFail: (what: string, error: u
     const timer = setInterval(load, 30_000)
     return () => { gone = true; clearInterval(timer) }
   }, [api, onFail, prefs.goalsBy, prefs.scope, reading])
-  // no goal while the bus is not read says nothing
-  const unread = reading !== "yes" && goalsIn(answer) === 0
-  return { answer: unread ? null : answer, now }
+  return { answer: goalsShown(got.answer, got.under, reading), now }
 }
 
 export function Progress({ api, prefs, onPrefs, onFail, initial = null }: {
