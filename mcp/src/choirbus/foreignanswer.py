@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from . import asks, foreignhold
+from . import a2a, asks, foreignhold
 from . import foreignrequests as fr
 from .foreignask import owner, requester
 from .foreignhold import Held
@@ -118,7 +118,17 @@ async def _acted(g: Any, a: Answer, claimed: Held) -> None:
         await once_note(g.client, held)  # the record is the console's to write, never the host's
     if a.got in foreignhold.RELEASED:
         await g.release(claimed)
+    await _close(g.client, held.ask)
     await g.ask_waiting()  # a slot is free
+
+
+async def _close(client: ChatPort, ask: str) -> None:
+    """The server's ✅ on its ask, as resolve_ask's: the answer counted, so no open-ask list
+    keeps it (#1614). It answers nothing itself; a ✅ not set leaves the answer as it is."""
+    try:
+        await client.add_reaction(ask, a2a.done_reaction())
+    except Exception as exc:  # noqa: BLE001 — cosmetic: the answer is written and acted on
+        log.info("foreign requests: no ✅ on the answered ask %s: %s", ask, exc)
 
 
 async def answer(g: Any, r: Reaction) -> bool:

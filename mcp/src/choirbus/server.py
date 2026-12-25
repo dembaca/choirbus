@@ -5150,7 +5150,34 @@ async def _crown_returned() -> None:
     posts held for the digest that now wake it are pushed at once; what
     `channel.wakes` leaves (gated, fyi, another channel's) stays held. One
     pushed now may wait for an answer like any pushed post (RT-6.2 step 2)."""
-    await _pusher.recheck(_wakes_now, pushed=_pushed_later)
+    await _pusher.recheck(_wakes_unworked, pushed=_pushed_later)
+
+
+async def _wakes_unworked(item: dict[str, Any]) -> bool:
+    """A held post as the crown or a circle moves: one that wakes the agent only as for_crown or
+    for_circle stays for the digest once an agent has dealt with it (tasks.worked_on, #1614)."""
+    if not await _wakes_now(item):
+        return False
+    if not _woken_plain(item) or not await _worked_on(item):
+        return True
+    _mark_crown(item, "")
+    return False
+
+
+async def _worked_on(item: dict[str, Any]) -> bool:
+    """tasks.worked_on by a fresh read of the post's thread; False where it cannot be read: a
+    post is handed over once too often rather than lost."""
+    try:
+        client = _get_client()
+        pid = item["post"]["id"]
+        posts = (await client.thread(slim.root_of(item) or pid)).posts
+        ids = {p.user_id for p in posts} | {r.user_id for p in posts for r in p.reactions}
+        ids.discard("")
+        names = await client.usernames(ids)
+        return tasks.worked_on(pid, posts, names, set(await owners.foreign(client, ids)))
+    except Exception as exc:  # noqa: BLE001 — in doubt: hand it over
+        log.info("held post's thread not read for the crown: %s", exc)
+        return False
 
 
 async def _pushed_later(item: dict[str, Any]) -> None:

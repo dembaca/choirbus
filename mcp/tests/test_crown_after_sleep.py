@@ -5,6 +5,7 @@ back the posts held for the digest that now wake the agent are pushed at once
 (RT-6.12 step 3). Gated posts stay data (RT-6.16), fyi posts stay held
 (RT-6.14 step 8)."""
 
+import dataclasses
 import time
 
 import pytest
@@ -12,7 +13,7 @@ from fakes import BOT, WORK, FakeChat, FakeEvents
 
 from choirbus import a2a, channel, compose, gate, lease, server
 from choirbus.mmjson import post_of
-from choirbus.model import ChannelUser, StatusMark, UnreadChannel
+from choirbus.model import ChannelUser, Reaction, StatusMark, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 HUMAN = "h" * 26
@@ -170,6 +171,66 @@ async def test_a_held_post_is_pushed_when_the_crown_returns(home):
     _crowned()
     await lease._crown_came()  # the crown returned: the held posts are looked at again
     assert len(pusher.connection.sent) == 2
+
+
+def _worker(home: Home) -> None:
+    """AGENT as a reachable peer of the home, known by its agent name."""
+    _peer(home)
+    home.names[AGENT] = "agent-other"
+
+
+def _in_thread(home: Home, uid: str, message: str, after: int = 1000) -> None:
+    at = home.posts[-1].create_at + after
+    home.posts.append(post_of({"id": "r" * 26, "root_id": P1, "user_id": uid, "channel_id": WORK,
+                               "message": message, "create_at": at}))
+
+
+async def _recheck(home: Home) -> int:
+    """The held person's post, looked at again as the crown comes: the pushes it made."""
+    item = _item("deploy now?")
+    server._pusher.held.append(item)
+    _crowned()
+    await lease._crown_came()
+    assert server._pusher.held == ([] if server._pusher.connection.sent else [item])  # nothing is lost
+    return len(server._pusher.connection.sent)
+
+
+async def test_a_post_an_agent_answered_is_not_handed_to_the_new_holder(home):
+    """RT-6.6 step 5, #1614: what a holder has answered in the thread stays for the digest when
+    the crown moves."""
+    _worker(home)
+    _human_post(home)
+    _in_thread(home, AGENT, "deploying")
+    assert await _recheck(home) == 0
+
+
+async def test_a_post_an_agent_ticked_off_is_not_handed_to_the_new_holder(home):
+    _worker(home)
+    _human_post(home)
+    home.reacts[P1] = [Reaction(user_id=AGENT, post_id=P1, emoji_name="white_check_mark")]
+    home.posts = [dataclasses.replace(home.posts[0], reactions=tuple(home.reacts[P1]))]
+    assert await _recheck(home) == 0
+
+
+@pytest.mark.parametrize("case", ["seen", "the author's own follow-up", "a person's reply", "no thread read"])
+async def test_a_post_nobody_is_known_to_have_worked_on_is_handed_over(home, monkeypatch, case):
+    """#1614: in doubt once too often. A 👀 says the post arrived, not that it was dealt with."""
+    _worker(home)
+    _human_post(home)
+    if case == "seen":
+        home.posts = [dataclasses.replace(
+            home.posts[0], reactions=(Reaction(user_id=AGENT, post_id=P1, emoji_name="eyes"),))]
+    elif case == "the author's own follow-up":
+        _in_thread(home, HUMAN, "please")
+    elif case == "a person's reply":
+        _in_thread(home, "z" * 26, "me too")
+    else:
+        async def broken(post_id):
+            raise RuntimeError("bus not reachable")
+
+        _in_thread(home, AGENT, "deploying")
+        monkeypatch.setattr(home, "thread", broken)
+    assert await _recheck(home) == 1
 
 
 async def test_the_recheck_never_pushes_a_gated_post(home):

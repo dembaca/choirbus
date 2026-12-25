@@ -13,7 +13,7 @@ import pytest
 from test_follow import world  # noqa: F401 — the pinned host
 from test_foreignrequests_judge import HOME, ME, NOW, _offer, _record, host  # noqa: F401
 
-from choirbus import (asks, channel, foreignanswer, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
+from choirbus import (a2a, asks, channel, foreignanswer, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord, foreignview, gate, homes,
                       identity, natsbus, server, tasks, trust)
 from choirbus.foreignhold import Held
 from choirbus.model import Me, Post, Thread
@@ -30,6 +30,7 @@ class Client:
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, dict[str, Any]]] = []
+        self.reacts: list[tuple[str, str]] = []
         self.threads: dict[str, Thread] = {}
         self.members: set[str] = set()
         # this agent's attestation: the owner the host pins, a home that is not public
@@ -41,6 +42,9 @@ class Client:
 
     async def thread(self, root: str) -> Thread:
         return self.threads[root]
+
+    async def add_reaction(self, post_id: str, emoji: str) -> None:
+        self.reacts.append((post_id, emoji))
 
     def owner_of(self, uid: str) -> str:
         return "carl" if natsbus.is_nats_user(uid) else ""  # every agent here: carl's
@@ -330,6 +334,27 @@ def test_yes_and_here_without_a_newer_record_counts_as_once() -> None:
     _, held = _held_with_ask(client)
     assert [e.post.id for e in _answer(client, held, "one")] == [held.post]
     assert foreignhold.held_for(AGENT)[held.post].answer == "once"
+
+
+@pytest.mark.parametrize("emoji", ["one", "two", "three"])
+def test_the_server_closes_its_ask_once_an_answer_counts(emoji: str) -> None:
+    """RT-6.63 step 7, #1614: the ✅ takes the ask out of every open-ask list."""
+    client = Client()
+    _, held = _held_with_ask(client)
+    _answer(client, held, emoji)
+    assert client.reacts == [(held.ask, a2a.done_reaction())]
+
+
+@pytest.mark.parametrize("emoji,user", [("two", STRANGER), ("two", OTHER_TRUSTED), ("+1", OWNER_ID),
+                                        ("four", OWNER_ID)])
+def test_an_answer_that_does_not_count_leaves_the_server_s_ask_open(emoji: str, user: str) -> None:
+    """#1614: no ✅, and the chat's reactions or replies close it in no list of this host."""
+    client = Client()
+    _, held = _held_with_ask(client)
+    asks.add(AGENT, held.ask, "dembaca", kind="question",
+             typed={"class": "approach", "scope": foreignmark.MARK_SCOPE})
+    assert _answer(client, held, emoji, user=user) == []
+    assert client.reacts == [] and asks.held_asks(AGENT)[held.ask] is False
 
 
 def test_a_no_is_kept_for_the_person_and_home_never_with_number_zero() -> None:
