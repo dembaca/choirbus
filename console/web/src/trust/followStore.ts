@@ -42,7 +42,10 @@ export function loadFollows(anchor: string): Record<string, SavedFollow> {
 
 const readers = new Set<() => void>()
 
+/** Keeps `s`, unless this browser has meanwhile kept a newer record for the home (another tab): every record ends the
+ * same time after its number. */
 export function saveFollow(anchor: string, home: string, s: SavedFollow): void {
+  if ((loadFollows(anchor)[home]?.until ?? 0) > s.until) return
   try { localStorage.setItem(KEY(anchor), JSON.stringify({ ...loadFollows(anchor), [home]: s })) } catch { /* private mode */ }
   for (const read of readers) read()
 }

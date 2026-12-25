@@ -11,12 +11,16 @@ export interface SignItem {
   lines: { home: string; text: string }[]
   on: boolean
   until: number | null
-  /** Signs and sends it; answers the new end. It throws what stopped it. */
-  sign: () => Promise<number>
+  /** The record behind the row: another word, another record or another content. */
+  seen: string
+  /** Signs and sends it; answers the new end. It throws what stopped it. `check` is for the moment between the
+   * gesture and the sending: it throws where the setting is not the row's any more. */
+  sign: (check: () => void) => Promise<number>
 }
 
 export type RowState = "open" | "now" | "ok" | "cancelled" | "refused"
-export interface SignRow { item: SignItem; state: RowState; why?: string }
+/** `changed`: the row was read anew since the person last clicked. */
+export interface SignRow { item: SignItem; state: RowState; why?: string; changed?: true }
 
 /** `at`: the row of the last gesture. `stale`: the login was too old for it; a fresh one goes on there. */
 export interface SignRun { rows: SignRow[]; at: number; stale: boolean }
@@ -28,6 +32,9 @@ export class StaleLogin extends Error {
     this.name = "StaleLogin"
   }
 }
+
+/** The setting was changed, stopped or signed elsewhere while its gesture was made: nothing was sent. */
+class SettingChanged extends Error {}
 
 export const startOf = (items: readonly SignItem[]): SignRun =>
   ({ rows: items.map((item) => ({ item, state: "open" })), at: 0, stale: false })
@@ -53,8 +60,8 @@ export function failed(e: unknown, { byClick, ms }: Tried): { state: RowState; w
   return { state: unasked ? "open" : "cancelled" }
 }
 
-const withRow = (run: SignRun, at: number, row: Omit<SignRow, "item">, stale = false): SignRun =>
-  ({ rows: run.rows.map((r, i) => i === at ? { item: r.item, ...row } : r), at, stale })
+const withRow = (run: SignRun, at: number, row: SignRow): SignRun =>
+  ({ rows: run.rows.map((r, i) => i === at ? row : r), at, stale: false })
 
 const nextOpen = (run: SignRun): number => run.rows.findIndex((r) => r.state === "open")
 
@@ -62,37 +69,71 @@ const nextOpen = (run: SignRun): number => run.rows.findIndex((r) => r.state ===
 const reopened = (run: SignRun): SignRun => nextOpen(run) >= 0 ? run
   : { ...run, rows: run.rows.map((r) => r.state === "ok" ? r : { item: r.item, state: "open" }) }
 
-/** One gesture over the row `at`. */
-async function signRow(run: SignRun, at: number, tried: { byClick: boolean; clock: () => number }): Promise<SignRun> {
-  const began = tried.clock()
+/** A row's setting as the browser holds it now; null where it is not to be signed any more. */
+type Now = (item: SignItem) => SignItem | null
+/** Takes the dialog's next state; answers whether it is still open. */
+type Show = (run: SignRun) => boolean
+interface Trying { byClick: boolean; clock: () => number; now: Now }
+
+/** The row `at` read anew. One that is not to be signed any more leaves the list; a changed one shows its new content
+ * and is open: it is signed only at a click of its own. */
+function reread(run: SignRun, at: number, now: Now): { run: SignRun; how: "same" | "changed" | "gone" } {
+  const row = run.rows[at]
+  const item = now(row.item)
+  if (item === null) return { run: { ...run, rows: run.rows.filter((r) => r !== row) }, how: "gone" }
+  if (item.seen === row.item.seen) return { run, how: "same" }
+  return { run: withRow(run, at, { item, state: "open", changed: true }), how: "changed" }
+}
+
+/** The next open row, read anew; the rows that are not to be signed any more leave the list on the way. `at` -1: none
+ * is to be signed at this click. */
+function nextRow(from: SignRun, now: Now, show: Show): { run: SignRun; at: number } {
+  let run = from
+  for (let at = nextOpen(run); at >= 0; at = nextOpen(run)) {
+    const read = reread(run, at, now)
+    run = read.run
+    if (read.how !== "same") show(run)
+    if (read.how !== "gone") return { run, at: read.how === "same" ? at : -1 }
+  }
+  return { run, at: -1 }
+}
+
+/** One gesture over the row `at`. `on`: the next one starts by itself, after a signature, a refusal or a row that
+ * left the list; never after one that was cancelled, that the browser wants a click for, or that the login was too old
+ * for. */
+async function signRow(run: SignRun, at: number, { byClick, clock, now }: Trying): Promise<{ run: SignRun; on: boolean }> {
+  const { item } = run.rows[at]
+  const check = (): void => { if (now(item)?.seen !== item.seen) throw new SettingChanged() }
+  const began = clock()
   try {
-    const until = await run.rows[at].item.sign()
-    const signed = withRow(run, at, { state: "ok" })
-    return { ...signed, rows: signed.rows.map((r, i) => i === at ? { ...r, item: { ...r.item, on: true, until } } : r) }
+    const until = await item.sign(check)
+    return { run: withRow(run, at, { item: { ...item, on: true, until }, state: "ok" }), on: true }
   } catch (e: unknown) {
-    const { stale, ...row } = failed(e, { byClick: tried.byClick, ms: tried.clock() - began })
-    return withRow(run, at, row, stale)
+    if (e instanceof SettingChanged) {
+      const read = reread(withRow(run, at, { item, state: "open" }), at, now)
+      return { run: read.run, on: read.how === "gone" }
+    }
+    const { stale = false, ...row } = failed(e, { byClick, ms: clock() - began })
+    return { run: { ...withRow(run, at, { item, ...row }), stale }, on: row.state === "refused" }
   }
 }
 
-/** Whether the next gesture starts by itself: after a signature or a refusal, never after one that was cancelled,
- * that the browser wants a click for, or that the login was too old for. */
-const goesOn = (run: SignRun): boolean => ["ok", "refused"].includes(run.rows[run.at].state)
-
 /** From a click: signs the open rows one after another, each at most once, so it always ends. `show` gets every
- * state and answers whether the dialog is still open. The first gesture starts within the click, or, with `byClick`
- * false, after the pop-up of a fresh login the click opened. */
-export async function signRows(from: SignRun, show: (run: SignRun) => boolean,
-                               { byClick = true, clock = Date.now }: { byClick?: boolean; clock?: () => number } = {}): Promise<void> {
-  let run = reopened({ ...from, stale: false })
+ * state and answers whether the dialog is still open. Each row is read anew right before its gesture (`now`). The
+ * first gesture starts within the click, or, with `byClick` false, after the pop-up of a fresh login the click
+ * opened. */
+export async function signRows(from: SignRun, show: Show,
+                               { byClick = true, clock = Date.now, now = (item) => item }: Partial<Trying> = {}): Promise<void> {
+  let next = nextRow(reopened({ ...from, stale: false }), now, show)
   let clicked = byClick
-  for (let at = nextOpen(run); at >= 0; at = nextOpen(run)) {
-    run = withRow(run, at, { state: "now" })
-    show(run)
-    run = await signRow(run, at, { byClick: clicked, clock })
-    const open = show(run)
-    if (!open || !goesOn(run)) return
+  while (next.at >= 0) {
+    const { run, at } = next
+    const waiting = withRow(run, at, { item: run.rows[at].item, state: "now" })
+    show(waiting)
+    const done = await signRow(waiting, at, { byClick: clicked, clock, now })
+    if (!show(done.run) || !done.on) return
     clicked = false
+    next = nextRow(done.run, now, show)
   }
 }
 

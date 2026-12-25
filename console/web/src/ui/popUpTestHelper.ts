@@ -15,7 +15,7 @@ export function popUpWindow(blocked = false) {
     back: () => { for (const l of [...listeners]) l({ origin, source: pop, data: { type: FRESH_MESSAGE } }) },
     window: {
       open: () => { opened += 1; return blocked ? null : pop }, location: { origin },
-      addEventListener: (_: string, l: (e: unknown) => void) => { listeners.add(l) },
+      addEventListener: (type: string, l: (e: unknown) => void) => { if (type === "message") listeners.add(l) },
       removeEventListener: (_: string, l: (e: unknown) => void) => { listeners.delete(l) },
     },
   }

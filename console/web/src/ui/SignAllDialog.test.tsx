@@ -7,7 +7,7 @@ import type { Note } from "./useApprovals"
 const JAN = 1_800_705_600, MAR = 1_805_889_600
 const act = { sign: () => {}, later: () => {} }
 const row = (id: string, state: RowState, patch: Partial<SignRow["item"]> = {}): SignRow => ({
-  state, item: { id, what: "Accept tasks from", lines: [{ home: id, text: "Coordinator" }], on: state === "ok",
+  state, item: { id, seen: id, what: "Accept tasks from", lines: [{ home: id, text: "Coordinator" }], on: state === "ok",
     until: state === "ok" ? MAR : null, sign: async () => MAR, ...patch },
 })
 const foreign = (state: RowState): SignRow => row("foreign", state, {
@@ -44,6 +44,11 @@ describe("the dialog after the first passkey (RT-6.64 step 8)", () => {
   it("after a refused one: Refused with its reason as a tooltip, and Try again", () => {
     const box = html([row("recipes", "ok"), { ...row("docs", "refused"), why: "Nothing was sent (rate)." }])
     for (const t of ['title="Nothing was sent (rate)."', ">Refused<", ">1 of 2 signed<", ">Try again<"]) expect(box).toContain(t)
+  })
+
+  it("a row that was read anew says Changed until its own click", () => {
+    const box = html([row("recipes", "ok"), { ...foreign("open"), changed: true }], { at: 1 })
+    for (const t of [">Changed<", ">2 of 2<", ">Continue<"]) expect(box).toContain(t)
   })
 
   it("with a login that ran out: the button Sign in again, no link away and no explaining text", () => {

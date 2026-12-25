@@ -9,6 +9,7 @@ vi.mock("../trust/passkey", async (orig) => ({
 import { mockApi } from "../api/mock"
 import { TrustRefused, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
+import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { sign } from "../trust/passkey"
 import { loads, unb64u } from "../trust/signedobj"
 import { keyState } from "../trust/unsigned"
@@ -17,7 +18,9 @@ import { CLOSED_POLL_MS, FRESH_NOTES } from "./freshLogin"
 import { forget, pageGlobals, render as renderHook } from "./hookTestHelper"
 import { popUpWindow } from "./popUpTestHelper"
 import { footOf } from "./signRun"
-import { dueItems, useSignAll, type SignAllIn } from "./useSignAll"
+import { dueItems, type SignAllIn } from "./signAllRows"
+import { useForeign } from "./useForeign"
+import { useSignAll } from "./useSignAll"
 
 const NOW = Math.floor(Date.now() / 1000)
 const DAY = 86400
@@ -38,7 +41,7 @@ const record = {
 
 const signLast = vi.fn()
 const foreign = (saved: object | null = record) =>
-  ({ saved, base: settingOfRecord(saved as never), now: NOW, signLast }) as unknown as SignAllIn["foreign"]
+  ({ saved, base: settingOfRecord(saved as never), now: NOW, signLast, kept: () => saved }) as unknown as SignAllIn["foreign"]
 const trustSend = vi.fn(async (_: { home: string; envelope: string }) => {})
 const me = { username: "ann", anchor: "ann", freshLogin: "/login?fresh=1", loginFreshUntil: Date.now() + 600_000 } as unknown as Operator
 
@@ -47,6 +50,9 @@ function input(patch: Partial<SignAllIn> = {}): SignAllIn {
   return { api: { ...mockApi(), trustSend }, me, data, view, keys: keyState(view, null), follows: loadFollows("ann"), foreign: foreign(), onMe: undefined, ...patch }
 }
 const render = (patch: Partial<SignAllIn> = {}) => renderHook(() => useSignAll(input(patch)))
+
+/** Storage without a follow. */
+const noFollows = (): void => { vi.stubGlobal("localStorage", pageGlobals().localStorage) }
 
 beforeEach(() => {
   forget()
@@ -107,7 +113,8 @@ describe("RT-6.64 step 8: the dialog", () => {
   })
 
   it("does not open where nothing is unsigned", () => {
-    const quiet = { follows: {}, foreign: foreign(null) }
+    noFollows()
+    const quiet = { foreign: foreign(null) }
     render({ view: NONE, ...quiet })
     render(quiet)
     expect(render(quiet).run).toBeNull()
@@ -144,7 +151,8 @@ describe("RT-6.64 step 8: the dialog", () => {
     ["the login ran out", { saved: { took: [], until: 1 }, problem: "old", login: "/login?fresh=1" }, "open", true],
   ])("the foreign requests' row where %s", async (_why, got, state, stale) => {
     signLast.mockResolvedValue(got)
-    render({ follows: {} }).open()
+    noFollows()
+    render().open()
     render().act.sign()
     await vi.waitFor(() => { expect(render().busy).toBe(false) })
     expect(render().run?.rows[0].state).toBe(state)
@@ -161,31 +169,39 @@ describe("RT-6.64 step 8: the dialog", () => {
   })
 })
 
-describe("RT-6.64 step 8: a login that is too old gets a fresh one in a pop-up (RT-6.52 step 1b)", () => {
-  const old = { ...me, loginFreshUntil: Date.now() - 1 } as Operator
-  const bob = { ...me, username: "bob", anchor: "bob" } as Operator
+const old = { ...me, loginFreshUntil: Date.now() - 1 } as Operator
+const bob = { ...me, username: "bob", anchor: "bob" } as Operator
 
-  /** The Manage page around the hook: `/v1/me` as the pop-up left it reaches the page's `me`, as in App.tsx. */
-  function open(who: Operator, { blocked = false, after = me }: { blocked?: boolean; after?: Operator } = {}) {
-    const browser = popUpWindow(blocked)
-    vi.stubGlobal("window", browser.window)
-    const at: { patch: Partial<SignAllIn> } = { patch: { me: who } }
-    const api = { ...mockApi(), trustSend, me: vi.fn(async () => after) }
-    const now = () => render({ api, onMe: (read) => { at.patch = { ...at.patch, me: read } }, ...at.patch })
-    now().open()
-    return { ...browser, now, api, set: (patch: Partial<SignAllIn>) => { at.patch = { ...at.patch, ...patch } } }
-  }
-  type Page = ReturnType<typeof open>
-  const idle = (p: Page) => vi.waitFor(() => { expect(p.now().busy).toBe(false) })
-  const states = (p: Page) => p.now().run?.rows.map((r) => r.state)
-  const sentTo = () => trustSend.mock.calls.map(([body]) => body.home)
-  /** The page's login runs out once the first row is sent. */
-  const runsOut = () => { trustSend.mockImplementationOnce(async () => { vi.setSystemTime(Date.now() + 700_000) }) }
-  /** The person closes the pop-up. */
-  const close = async (p: Page) => { p.pop.closed = true; await vi.advanceTimersByTimeAsync(CLOSED_POLL_MS) }
-
+/** The Manage page around the hook, with its own foreign requests (`real`) or the stand-in: `/v1/me` as the pop-up left it reaches the page's `me`, as in App.tsx. */
+function open(who: Operator, { blocked = false, after = me, real = false }: { blocked?: boolean; after?: Operator; real?: boolean } = {}) {
+  const browser = popUpWindow(blocked)
+  vi.stubGlobal("window", browser.window)
+  const at: { patch: Partial<SignAllIn> } = { patch: { me: who } }
+  const api = { ...mockApi(), trustSend, me: vi.fn(async () => after) }
+  const follows = loadFollows("ann") // the page's own state: it does not hear of another tab
+  const now = () => renderHook(() => {
+    const i = input({ api, follows, onMe: (read) => { at.patch = { ...at.patch, me: read } }, ...at.patch })
+    const own = useForeign({ ...i, mine: null })
+    return useSignAll(real ? { ...i, foreign: own } : i)
+  })
+  now().open()
+  return { ...browser, now, api, set: (patch: Partial<SignAllIn>) => { at.patch = { ...at.patch, ...patch } } }
+}
+type Page = ReturnType<typeof open>
+const idle = (p: Page) => vi.waitFor(() => { expect(p.now().busy).toBe(false) })
+const states = (p: Page) => p.now().run?.rows.map((r) => r.state)
+const sentTo = () => trustSend.mock.calls.map(([body]) => body.home)
+/** The page's login runs out once the first row is sent. */
+const runsOut = () => { trustSend.mockImplementationOnce(async () => { vi.setSystemTime(Date.now() + 700_000) }) }
+/** The person closes the pop-up. */
+const close = async (p: Page) => { p.pop.closed = true; await vi.advanceTimersByTimeAsync(CLOSED_POLL_MS) }
+const fakeTimes = (): void => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] }) })
   afterEach(() => { vi.useRealTimers() })
+}
+
+describe("RT-6.64 step 8: a login that is too old gets a fresh one in a pop-up (RT-6.52 step 1b)", () => {
+  fakeTimes()
 
   it("at the first click: the pop-up opens within it, and after it all rows are signed", async () => {
     const p = open(old)
@@ -344,5 +360,137 @@ describe("RT-6.64 step 8: a login that is too old gets a fresh one in a pop-up (
     p.now().act.sign()
     await idle(p)
     expect([states(p), p.opened()]).toEqual([["ok", "ok", "ok"], 1])
+  })
+})
+
+describe("RT-6.64 step 8: a row signs what it shows, as storage holds it at that moment", () => {
+  fakeTimes()
+  const stored: SavedForeign = { ...record, homes: record.homes.map((h) => ({ ...h, people: [...h.people] })), own: [...record.own], took: [...record.took], failed: [] }
+  beforeEach(() => { saveForeign("ann", stored) })
+  afterEach(() => { trustSend.mockReset(); vi.mocked(sign).mockReset().mockImplementation(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" }) as never) })
+
+  /** What went out: "follow recipes", "foreign-requests nobody". */
+  const sent = () => [...new Set(trustSend.mock.calls.map(([body]) => {
+    const obj = loads(unb64u((loads(new TextEncoder().encode(body.envelope)) as { object: string }).object)) as Record<string, unknown>
+    return `${String(obj.kind)} ${String(obj.home ?? obj.default)}`
+  }))]
+  const later = { until: follow().until + 5 }
+  const docs = (patch: Partial<SavedFollow>) => { saveFollow("ann", "docs", follow({ owner: "carol", ...later, ...patch })) }
+  const requests = (patch: Partial<SavedForeign>) => { saveForeign("ann", { ...stored, iat: NOW + 5, ...patch }) }
+  const withDocs = (patch: object): Partial<SignAllIn> => ({ data: { ...data, member: data.member?.map((h) => h.name === "docs" ? { ...h, ...patch } : h) } as HomesAnswer })
+  const follows = ["follow recipes", "follow docs"], rest = ["follow recipes", "foreign-requests approved"]
+
+  const GONE: [string, (p: Page) => void, string[]][] = [
+    ["a follow stopped in a second tab", () => { docs({ on: false, unsigned: undefined }) }, rest],
+    ["a follow signed in a second tab", () => { docs({ unsigned: undefined }) }, rest],
+    ["a follow whose home got another owner", (p) => { p.set(withDocs({ owner_anchor: "zoe" })); p.now() }, rest],
+    ["foreign requests signed in a second tab", () => { requests({ unsigned: undefined }) }, follows],
+  ]
+  /** Opens the dialog and lets `act` happen while the pop-up is open, or between the first row and the second. */
+  async function during(way: string, act: (p: Page) => void): Promise<Page> {
+    const p = open(way === "the pop-up is open" ? old : me, { real: true })
+    if (p.now().run === null) throw new Error("not open")
+    if (way === "the pop-up is open") { p.now().act.sign(); act(p); p.back() }
+    else { trustSend.mockImplementationOnce(async () => { act(p) }); p.now().act.sign() }
+    await idle(p)
+    return p
+  }
+
+  describe.each(["the pop-up is open", "another row is signed"])("while %s", (way) => {
+    it.each(GONE)("%s leaves the list, unsigned and unsent; the others are signed", async (_what, act, out) => {
+      const p = await during(way, act)
+      const { run } = p.now()
+      expect([states(p), footOf(run!)]).toEqual([["ok", "ok"], { kind: "done" }])
+      expect(sent()).toEqual(out)
+      expect(vi.mocked(sign)).toHaveBeenCalledTimes(2)
+    })
+
+    it("foreign requests changed in a second tab show their new content and need a click of their own", async () => {
+      const p = await during(way, () => { requests({ default: "nobody", homes: [], own: [] }) })
+      const row = p.now().run?.rows[2]
+      expect([states(p), row?.changed, row?.item.lines[0]]).toEqual([["ok", "ok", "open"], true, { home: "garden", text: "Nobody" }])
+      expect(sent()).toEqual(follows)
+      p.now().act.sign()
+      await idle(p)
+      expect(states(p)).toEqual(["ok", "ok", "ok"])
+      expect(sent()).toEqual([...follows, "foreign-requests nobody"])
+    })
+
+    it("a follow whose home was retired leaves the list; the foreign requests, now without that home, need their own click", async () => {
+      const p = await during(way, (page) => { page.set(withDocs({ state: "retired" })); page.now() })
+      const last = p.now().run?.rows[1]
+      expect([states(p), last?.changed, last?.item.lines.map((l) => l.home)]).toEqual([["ok", "open"], true, ["garden", "recipes"]])
+      expect(sent()).toEqual(["follow recipes"])
+      p.now().act.sign()
+      await idle(p)
+      expect([states(p), sent()]).toEqual([["ok", "ok"], rest])
+    })
+
+    it("a follow with other conditions waits for its own click, and the rest after it", async () => {
+      const p = await during(way, () => { docs({ repo: "github.com/acme/app" }) })
+      expect([states(p), p.now().run?.rows[1].changed, sent()]).toEqual([["ok", "open", "open"], true, ["follow recipes"]])
+      p.now().act.sign()
+      await idle(p)
+      expect([states(p), loadFollows("ann").docs.repo]).toEqual([["ok", "ok", "ok"], "github.com/acme/app"])
+    })
+  })
+
+  it("closes where every row left the list and none was signed", async () => {
+    const p = await during("the pop-up is open", () => {
+      docs({ on: false })
+      saveFollow("ann", "recipes", follow({ ...later, on: false }))
+      requests({ unsigned: undefined })
+    })
+    expect([p.now().run, trustSend.mock.calls.length, vi.mocked(sign).mock.calls.length]).toEqual([null, 0, 0])
+  })
+
+  it("Try again gets on where the refused row was stopped meanwhile", async () => {
+    trustSend.mockResolvedValueOnce().mockRejectedValueOnce(new TrustRefused("rate", 429))
+    const p = open(me, { real: true })
+    p.now().act.sign()
+    await idle(p)
+    expect(footOf(p.now().run!)).toEqual({ kind: "again", count: "2 of 3 signed" })
+    docs({ on: false, unsigned: undefined })
+    p.now().act.sign()
+    await idle(p)
+    expect(footOf(p.now().run!)).toEqual({ kind: "done" })
+    expect(vi.mocked(sign)).toHaveBeenCalledTimes(3)
+  })
+
+  it("the foreign requests no home took are repeated at one click: the dialog's own record is no change", async () => {
+    const p = open(me, { real: true })
+    trustSend.mockImplementation(async ({ home }) => { if (home === "garden" || trustSend.mock.calls.length > 2) throw new TrustRefused("rate", 429) })
+    p.now().act.sign()
+    await idle(p)
+    expect([states(p), loadForeign("ann")?.unsigned]).toEqual([["ok", "ok", "refused"], undefined])
+    trustSend.mockReset()
+    p.now().act.sign()
+    await idle(p)
+    expect([states(p), sent()]).toEqual([["ok", "ok", "ok"], ["foreign-requests approved"]])
+  })
+
+  it("foreign requests of a newer number wait for a click of their own, also where they read the same", async () => {
+    const p = await during("another row is signed", () => { requests({}) })
+    expect([states(p), p.now().run?.rows[2].changed, sent()]).toEqual([["ok", "ok", "open"], true, follows])
+  })
+
+  it("a change while the passkey is asked for: nothing of that row is sent, what the other tab kept stays", async () => {
+    const given = { authenticator_data: "AA", client_data_json: "AA", signature: "AA" } as never
+    vi.mocked(sign).mockResolvedValueOnce(given)
+      .mockImplementationOnce(async () => { docs({ on: false, unsigned: undefined }); return given })
+      .mockImplementationOnce(async () => { requests({ default: "nobody", homes: [], own: [] }); return given })
+    const p = open(me, { real: true })
+    p.now().act.sign()
+    await idle(p)
+    expect([states(p), p.now().run?.rows[1].changed, sent()]).toEqual([["ok", "open"], true, ["follow recipes"]])
+    expect([loadFollows("ann").docs.on, loadForeign("ann")?.default]).toEqual([false, "nobody"])
+  })
+
+  it("a stop kept while the follow is being sent is not overwritten", async () => {
+    const p = open(me, { real: true })
+    trustSend.mockResolvedValueOnce().mockImplementationOnce(async () => { docs({ on: false, unsigned: undefined, until: NOW + 91 * DAY }) })
+    p.now().act.sign()
+    await idle(p)
+    expect(loadFollows("ann").docs).toMatchObject({ on: false, until: NOW + 91 * DAY })
   })
 })

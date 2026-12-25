@@ -14,7 +14,7 @@ function clockOf(ms: number): () => number {
 
 type Answer = "ok" | Error | DOMException
 const item = (id: string, answers: Answer[]): SignItem & { sign: ReturnType<typeof vi.fn> } => ({
-  id, what: "Accept tasks from", lines: [{ home: id, text: "Coordinator" }], on: false, until: null,
+  id, seen: id, what: "Accept tasks from", lines: [{ home: id, text: "Coordinator" }], on: false, until: null,
   sign: vi.fn(async () => {
     const next = answers.shift() ?? "ok"
     if (next !== "ok") throw next
@@ -114,6 +114,33 @@ describe("RT-6.64 step 8: signing the settings one after another", () => {
     rows[0].sign.mockImplementation(async () => { open = false; return UNTIL })
     await signRows(startOf(rows), () => open)
     expect(rows[1].sign).not.toHaveBeenCalled()
+  })
+
+  it("reads each row anew before its gesture: one gone leaves the list, a changed one waits for a click of its own", async () => {
+    const rows = [item("a", []), item("b", []), item("c", [])]
+    const b2 = { ...item("b", []), seen: "b2" }
+    const now = (i: SignItem) => ({ a: null, b: b2, c: rows[2] })[i.id] ?? null
+    const seen: SignRun[] = []
+    const show = (run: SignRun) => { seen.push(run); return true }
+    await signRows(startOf(rows), show, { now })
+    const changed = seen[seen.length - 1]
+    expect(changed.rows.map((r) => [r.item.seen, r.state, r.changed])).toEqual([["b2", "open", true], ["c", "open", undefined]])
+    expect([rows[0].sign, rows[1].sign, b2.sign, rows[2].sign].map((s) => s.mock.calls.length)).toEqual([0, 0, 0, 0])
+    await signRows(changed, show, { now })
+    expect(seen[seen.length - 1].rows.map((r) => [r.item.seen, r.state, r.changed])).toEqual([["b2", "ok", undefined], ["c", "ok", undefined]])
+  })
+
+  it("ends at every click, also where a row changes each time or its gesture never gets to send", async () => {
+    let n = 0
+    const show = vi.fn((_: SignRun) => true)
+    const a = item("a", [])
+    await signRows(startOf([a]), show, { now: (i) => ({ ...i, seen: String(n++) }) })
+    expect([show.mock.calls.length, a.sign.mock.calls.length]).toEqual([1, 0])
+    a.sign.mockImplementation(async (check: () => void) => { check(); return UNTIL })
+    let calls = 0 // another record only at the check, the row's again after it
+    await signRows(startOf([a]), show, { now: (i) => ({ ...i, seen: ++calls === 2 ? "x" : i.seen }) })
+    expect(a.sign).toHaveBeenCalledTimes(1)
+    expect(states(show.mock.calls[show.mock.calls.length - 1][0])).toEqual(["open"])
   })
 
   it("reads a failure as what it is", () => {

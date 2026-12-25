@@ -1,6 +1,6 @@
 import { day } from "./ForeignRequests"
 import { CheckIcon, CrossIcon, KeyIcon, SignIcon } from "./icons"
-import { footOf, titleOf, type Foot, type RowState, type SignItem, type SignRow, type SignRun } from "./signRun"
+import { footOf, titleOf, type Foot, type RowState, type SignRow, type SignRun } from "./signRun"
 import { NoteLine } from "./TrustParts"
 import type { Note } from "./useApprovals"
 
@@ -12,19 +12,27 @@ const MARKS: Record<RowState, { label: string; icon: () => JSX.Element }> = {
   refused: { label: "refused", icon: CrossIcon },
 }
 
+/** What became of the row's gesture, or that the setting changed since the last click. */
+function Outcome({ row: { state, why, changed } }: { row: SignRow }) {
+  if (state === "cancelled") return <span className="homes-chip homes-chip--wait">Cancelled</span>
+  if (state === "refused") return <span className="chip chip--danger" title={why}>Refused</span>
+  return changed ? <span className="homes-chip homes-chip--wait">Changed</span> : null
+}
+
 /** Whether the setting holds now, and what became of its gesture. */
-function State({ item, state, why }: { item: SignItem; state: RowState; why?: string }) {
+function State({ row }: { row: SignRow }) {
+  const { item } = row
   return (
     <div className="sign__state">
       <span className={item.on ? "pill pill--online" : "pill pill--offline"}>{item.on ? "On" : "Off"}</span>
       {item.on && item.until !== null && <span className="home-row__note">until {day(item.until)}</span>}
-      {state === "cancelled" && <span className="homes-chip homes-chip--wait">Cancelled</span>}
-      {state === "refused" && <span className="chip chip--danger" title={why}>Refused</span>}
+      <Outcome row={row} />
     </div>
   )
 }
 
-function Row({ row: { item, state, why } }: { row: SignRow }) {
+function Row({ row }: { row: SignRow }) {
+  const { item, state } = row
   const now = state === "now"
   const { label, icon: Icon } = MARKS[state]
   return (
@@ -36,7 +44,7 @@ function Row({ row: { item, state, why } }: { row: SignRow }) {
           {item.lines.map((l) => <li key={l.home}><span className="foreign-after__home">{l.home}</span><span>{l.text}</span></li>)}
         </ul>
       </div>
-      <State item={item} state={state} why={why} />
+      <State row={row} />
     </li>
   )
 }
