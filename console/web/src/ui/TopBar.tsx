@@ -53,7 +53,7 @@ function useBarHeight() {
   return bar
 }
 
-export function TopBar({ view, setView, openAsks, asksLoaded = true, forMe, warnings = 0, joins = 0, conn, operator, theme, onToggleTheme, homesOnly = false, member = false }: {
+export function TopBar({ view, setView, openAsks, asksLoaded, forMe, warnings = 0, joins = 0, conn, operator, theme, onToggleTheme, homesOnly = false, member = false }: {
   view: View
   setView: (view: View) => void
   openAsks: number
