@@ -230,11 +230,13 @@ async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> d
     own, mirrors = _split(rest, copies)
     known = _originals(r, mirrors)
     out |= await _copies_hidden(r, [p for p in mirrors if p.id not in known])
-    out |= await _system_hidden(client, [p for p in own if a2a.system(p)])
+    out |= await _system_hidden(client, own)
     originals = list({o.id: o for o in known.values()}.values())
-    judged = _words_kept(await _judged(foreigngate.judging(client, me, setting), await _items(r, own + originals)),
-                         r.unsure)
-    return out | judged | {cid: judged[o.id] for cid, o in known.items() if o.id in judged}
+    j = foreigngate.judging(client, me, setting)
+    judged = _words_kept(await _judged(j, await _items(r, own + originals)), r.unsure)
+    out |= judged | {cid: judged[o.id] for cid, o in known.items() if o.id in judged}
+    under = _under_copies(r, own)  # their thread's authors are copies' accounts: judged there again
+    return await _own_threads_hidden(r, j, mirrors + under, known | {p.id: p for p in under}) | out
 
 
 def _split(rest: list[Post], copies: set[str]) -> tuple[list[Post], list[Post]]:
@@ -250,6 +252,61 @@ def _originals(r: _Read, copies: list[Post]) -> dict[str, Post]:
 
 async def _copies_hidden(r: _Read, copies: list[Post]) -> dict[str, str]:
     return {p.id: COPY_WHO for p in copies if await _addressed(r, _as_original(r, p))}
+
+
+async def _own_threads_hidden(r: _Read, j: foreigngate.Judging, copies: list[Post],
+                              known: Mapping[str, Post]) -> dict[str, str]:
+    """Replies in a thread with copies this agent wrote in, or may have: after a restart its posts there are copies
+    too, by a bot's account. Each is judged as its NATS post (`known`) is in that thread; one whose NATS post is not known is
+    shown only for an agent of the owner's."""
+    page, own = [replace(p, user_id=_writer(r, p)) for p in r.page], _circle(r.client)
+    mine = await _maybe_mine(r, page, {p.id for p in copies if p.root_id})
+    out = {p.id: COPY_WHO for p in mine if p.id not in known and not _of(own, foreigngate.author_of(r.client, p))}
+    return out | await _judged_there(j, page, mine, known)
+
+
+def _under_copies(r: _Read, own: list[Post]) -> list[Post]:
+    """Of the posts that are no copies, the replies in a thread a bridge's copy on the page is part of."""
+    threads = {p.root_id or p.id for p in r.page if mirrored(r.client, p)}
+    return [p for p in own if p.root_id in threads and not a2a.system(p)]
+
+
+async def _judged_there(j: foreigngate.Judging, page: list[Post], copies: list[Post],
+                        known: Mapping[str, Post]) -> dict[str, str]:
+    items = {p.id: foreigngate.Item(o, foreigngate.author_of(j.client, o), False, _whole(page, p))  # type: ignore[arg-type]
+             for p in copies if (o := known.get(p.id)) is not None}
+    judged = await _judged(j, list(items.values()))
+    return {cid: judged[i.post.id] for cid, i in items.items() if i.post.id in judged}
+
+
+async def _maybe_mine(r: _Read, page: list[Post], replies: set[str]) -> list[Post]:
+    return [p for p in page if p.id in replies and await _after_me(r, page, p)]
+
+
+async def _after_me(r: _Read, page: list[Post], p: Post) -> bool:
+    """This agent, or one this host cannot name (""), wrote in the thread before `p`: on the page, whose authors are
+    `_writer`'s, or as the session read the thread before. A root not on the page is by one it cannot name."""
+    before = {q.id: q.user_id for q in page if p.root_id in (q.id, q.root_id) and q.create_at < p.create_at}
+    return bool({r.me, ""} & {*before.values(), before.get(p.root_id, "")}) or await _read_there(r, p.root_id)
+
+
+async def _read_there(r: _Read, root: str) -> bool:
+    if r.whole:
+        return False
+    with gate.thread_reads(0):
+        facts = await gate.thread_facts(r.client, root, (r.me,))
+    return facts is not None and r.me in {_agent_of(r, uid) for uid in facts.posters}
+
+
+def _writer(r: _Read, p: Post) -> str:
+    """The author on the bus; a copy's by the bridge's record of its bot, else by its NATS post, "" with neither known."""
+    got = original(r.client, p, r.page)
+    return _agent_of(r, p.user_id) or (got.user_id if got is not None else "")
+
+
+def _agent_of(r: _Read, uid: str) -> str:
+    named = getattr(r.client, "agent_of_bot", None)
+    return uid if uid == r.me or not callable(named) else str(named(uid))
 
 
 def _as_original(r: _Read, copy: Post) -> Post:
@@ -279,6 +336,7 @@ def _words_kept(got: dict[str, str], unsure: set[str]) -> dict[str, str]:
 async def _system_hidden(client: Any, posts: list[Post]) -> dict[str, str]:
     """A system reply (anyone's client can set the prop) by someone of another circle: held back while a record
     is in force, as the inbox hides it (RT-6.63 step 2)."""
+    posts = [p for p in posts if a2a.system(p)]
     if not posts:
         return {}
     strange = await foreignask.strangers(client, posts)

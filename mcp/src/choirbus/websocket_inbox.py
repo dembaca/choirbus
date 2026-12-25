@@ -14,7 +14,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import InitVar, dataclass, field
+from dataclasses import InitVar, dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
@@ -695,7 +695,7 @@ class WebSocketInbox:
                 # ADR-007 step 3, amendment step 2: the receipt this agent owes (RT-6.12 step 7). An edit
                 # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
                 # like a new post (#892).
-                await self._receipt(event, kind, channel_type)
+                await self._receipt(event, event.kind, channel_type)
             self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
             await self._put(event)
         finally:
@@ -805,6 +805,22 @@ class WebSocketInbox:
             log.info("wake gate open for reaction %s: %s", event.post.id, exc)
             return
         event.gated = f"from {who}, not trusted by me: approves nothing"
+
+    async def as_written(self, event: ClassifiedEvent, channel_type: str | None) -> bool:
+        """RT-6.2 step 4: a name behind a zero-width mark (a bridge's copy, mirror.go `defuse`) makes a mention for the
+        foreign-request gate alone (RT-6.63). A post that gate let through is classified again by its text as it
+        stands, so an old copy wakes nobody. False: then it is not for this agent (RT-6.22)."""
+        post, me = event.post, self._bot_user_id
+        names = identity.own_names(self.client)
+        if event.kind != "mention" or not unread.marked_name_alone(post.message, me, self._bot_username, names):
+            return True
+        kind = classify_post(replace(post, message=""), bot_user_id=me, bot_username="", channel_type=channel_type,
+                             watched_channel_ids=self.watched_channel_ids)
+        self._addressed.discard(post.id)
+        if not kind or await self._drop(post, kind):
+            return False
+        event.kind = kind
+        return True
 
     async def _gate(self, event: ClassifiedEvent, channel_type: str | None) -> None:
         """RT-6.16: with trusted humans configured, a post by anyone else that

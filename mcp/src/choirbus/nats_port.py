@@ -5471,6 +5471,11 @@ class NatsPort:
         bus = self._bus if self._fatal is None else None
         return bus.owner_of(name) if bus is not None else ""
 
+    def agent_of_bot(self, bot_id: str) -> str:
+        """The agent whose copies the bridge posts by the Mattermost bot `bot_id`, by its record; '' for none."""
+        rec = self._bus.recorded_agent(bot_id) if self._bus is not None else None
+        return rec.agent if rec is not None else ""
+
     # --- the crown (RT-6.38) ---------------------------------------------------------
     def down(self) -> str:
         """Why the NATS side is lost for good (a failed start), '' otherwise."""

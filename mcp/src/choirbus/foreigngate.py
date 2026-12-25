@@ -133,6 +133,8 @@ class Gate:
         if got == LATER:
             return False
         if got != DECIDED:
+            if not await self.inbox.as_written(event, channel_type):
+                return False
             await self.inbox._gate(event, channel_type)
         elif event.held_back:
             self.inbox.handled(event.post)  # held: it wakes nobody and holds no mark
