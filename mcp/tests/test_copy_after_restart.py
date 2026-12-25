@@ -398,6 +398,51 @@ async def test_a_copied_reply_reads_as_its_known_original(restarted: Any, rootbo
         assert await h.thread(nats) == held
 
 
+def _person(n: int, anchor: str, text: str = SECRET) -> dict[str, Any]:
+    """A person's Mattermost reply under the copied root, bound to `anchor` ("" for nobody)."""
+    return copy(n, "z" * 26, text, root_id=mm(5), bot=False, anchor=anchor, props={})
+
+
+async def _read_without_entry(h: Host, n: int = 9) -> list[str]:
+    foreignhold._change(lambda st: st.held.clear())
+    return [await h.thread(mm(n)), await h.recent(mm(n))]
+
+
+@every_rootbot
+@pytest.mark.parametrize("anchor, who", [(BOB, "bob"), ("", "-")], ids=["another person", "bound to nobody"])
+async def test_a_person_s_reply_under_the_copied_own_ask_is_held_without_its_entry(
+        restarted: Any, rootbot: str, anchor: str, who: str) -> None:
+    h = await restarted(copy(5, rootbot, ASK), _person(9, anchor), record=NOBODY)
+    assert await _read_without_entry(h) == [f"held back, from {who}"] * 2
+
+
+@every_rootbot
+@pytest.mark.parametrize("known", ["all", "no attestation", "no bot record"])
+async def test_the_owner_s_reply_under_the_copied_own_ask_is_shown(
+        restarted: Any, rootbot: str, known: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    h = await restarted(copy(5, rootbot, ASK), _person(9, ME, "yes, go on"), record=NOBODY)
+    if known == "no attestation":
+        monkeypatch.setattr(h.p.port, "own_attestation", lambda: None)
+    if known == "no bot record":
+        monkeypatch.setattr(h.p.port, "agent_of_bot", lambda _bot: "")
+    assert await _read_without_entry(h) == ["yes, go on"] * 2
+
+
+@pytest.mark.parametrize("record, text", [((BOB,), ASK), (NOBODY, f"@{BOB} {ASK}"), (None, ASK)],
+                         ids=["approved", "named by the question", "no record"])
+async def test_a_person_s_reply_the_setting_lets_through_is_shown(
+        restarted: Any, record: tuple[str, ...] | None, text: str) -> None:
+    """ADR-045 point 6 for the one the agent's own question named: on the copy as on the original."""
+    h = await restarted(copy(5, MY_BOT, text), _person(9, BOB), record=record)
+    assert await _read_without_entry(h) == [SECRET] * 2
+
+
+@pytest.mark.parametrize("root", [STRANGERS_BOT, SIBLINGS_BOT], ids=["a stranger's agent", "an own agent"])
+async def test_a_person_s_reply_under_another_s_copied_post_is_shown(restarted: Any, root: str) -> None:
+    h = await restarted(copy(5, root, ASK), _person(9, BOB), record=NOBODY)
+    assert await _read_without_entry(h) == [SECRET] * 2
+
+
 async def test_a_copied_answer_to_the_own_question_reads_as_its_original(restarted: Any) -> None:
     """ADR-045 point 6: a reply by the one the agent's own question named is shown, on the original and the copy."""
     asked_for = f"@{STRANGER} {ASK}"

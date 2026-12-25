@@ -235,7 +235,8 @@ async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> d
     j = foreigngate.judging(client, me, setting)
     judged = _words_kept(await _judged(j, await _items(r, own + originals)), r.unsure)
     out |= judged | {cid: judged[o.id] for cid, o in known.items() if o.id in judged}
-    return await _own_threads_hidden(r, j, mirrors, known) | out
+    under = _under_copies(r, own)  # their thread's authors are copies' accounts: judged there again
+    return await _own_threads_hidden(r, j, mirrors + under, known | {p.id: p for p in under}) | out
 
 
 def _split(rest: list[Post], copies: set[str]) -> tuple[list[Post], list[Post]]:
@@ -255,13 +256,19 @@ async def _copies_hidden(r: _Read, copies: list[Post]) -> dict[str, str]:
 
 async def _own_threads_hidden(r: _Read, j: foreigngate.Judging, copies: list[Post],
                               known: Mapping[str, Post]) -> dict[str, str]:
-    """Copied replies in a thread this agent wrote in, or may have: after a restart its posts there are copies too, by
-    a bot's account. Each is judged as its NATS post (`known`) is in that thread; one whose NATS post is not known is
+    """Replies in a thread with copies this agent wrote in, or may have: after a restart its posts there are copies
+    too, by a bot's account. Each is judged as its NATS post (`known`) is in that thread; one whose NATS post is not known is
     shown only for an agent of the owner's."""
     page, own = [replace(p, user_id=_writer(r, p)) for p in r.page], _circle(r.client)
     mine = await _maybe_mine(r, page, {p.id for p in copies if p.root_id})
     out = {p.id: COPY_WHO for p in mine if p.id not in known and not _of(own, foreigngate.author_of(r.client, p))}
-    return out | (await _judged_there(j, page, mine, known) if r.whole else {})  # else `_items` judged the known
+    return out | await _judged_there(j, page, mine, known)
+
+
+def _under_copies(r: _Read, own: list[Post]) -> list[Post]:
+    """Of the posts that are no copies, the replies in a thread a bridge's copy on the page is part of."""
+    threads = {p.root_id or p.id for p in r.page if mirrored(r.client, p)}
+    return [p for p in own if p.root_id in threads and not a2a.system(p)]
 
 
 async def _judged_there(j: foreigngate.Judging, page: list[Post], copies: list[Post],
