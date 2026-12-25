@@ -2426,8 +2426,9 @@ The rule that an operator reads the guest channels of agents that trust them onl
     open." nor "No open prompt…", the Progress page not the server's reason, the Manage page not that no agent of
     the person's reads the passkeys, and what was read before stays.
     The page asks every 5 s until it is `yes` again (else every 30 s), then reads its lists at once, and the
-    notice goes by itself (`ui/BusReading.tsx`, `usePrompts.ts`); until the asks and the goals have come anew,
-    "Nothing waits on you.", the Asks number's 0 and the Progress page's empty list wait too. When `/v1/prompts`
+    notice goes by itself (`ui/BusReading.tsx`, `usePrompts.ts`); what was asked for before that and holds nothing
+    counts for nothing: until the asks, the agents' groups, the graph and the goals have come anew, "Nothing waits
+    on you.", "No agent on the bus yet." and every 0 of theirs wait too. When `/v1/prompts`
     itself fails from the first read on, the page takes `no` 10 s after the first failure, until an answer
     comes; a failure after an answer changes nothing.
 
