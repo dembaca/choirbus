@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, TypeGuard
 
-from . import approvallevel, follow, keystore, ownerkeys, pinning, signedobj, trust, unsigned
+from . import approvallevel, follow, foreignterm, keystore, ownerkeys, pinning, signedobj, trust, unsigned
 from .approvallevel import Mark as Entry
 from .signedobj import SignedObjectError
 
@@ -47,8 +47,8 @@ WAIT_SEC = 15 * 60
 _lock = threading.Lock()
 _kept: dict[str, dict[str, pinning.Checked]] = {}  # anchor -> digest -> a record from that person's own subject
 _dropped = -1  # the highest `iat` of a record this host could not keep or judge (approvallevel._drop)
-_unread_since: float | None = None  # monotonic: since when the carrier is seen unread with a record known
-_doubt_since: float | None = None  # monotonic: since when the setting is in doubt with a record known
+_carrier = foreignterm.Term()  # how long the carrier is seen unread with a record known
+_doubt = foreignterm.Term()  # how long the setting is in doubt with a record known
 _last: Setting | None = None  # the record in force as this process last checked it, for the home attested then
 
 
@@ -79,16 +79,16 @@ class Setting:
 
 def reset() -> None:
     """Forget what the carrier brought (tests; a server that starts anew has nothing)."""
-    global _dropped, _unread_since, _doubt_since, _last
+    global _dropped, _last
     from . import foreignunsigned  # late: it imports this module
 
     foreignunsigned.reset()
     with _lock:
         _kept.clear()
         _dropped = -1
-        _unread_since = None
-        _doubt_since = None
         _last = None
+    _carrier.clear()
+    _doubt.clear()
 
 
 def offer(raw: bytes, *, sender: str = "", now: float | None = None) -> bool:
@@ -258,8 +258,8 @@ def _look(at: int, wait: float) -> Setting:
     except Exception as exc:  # noqa: BLE001 — in doubt: held where a record is known, else today's rule
         log.warning("foreign requests: not judged: %s", type(exc).__name__)
         return _in_doubt(Setting(why=f"it could not be judged ({type(exc).__name__})", doubt=True), state, at)
-    if got.why == NO_HOME:
-        return _in_doubt(replace(got, doubt=True), state, at)
+    if got.why == NO_HOME or state.unread:
+        return _in_doubt(replace(got, doubt=got.why == NO_HOME), state, at)
     _checked_now(got)
     return got
 
@@ -269,9 +269,9 @@ NO_HOME = "the login service attests no home for this session now"
 
 def _checked_now(got: Setting) -> None:
     """A judgement not in doubt: the record it found (or that none holds) is what doubt later goes by."""
-    global _last, _doubt_since
+    global _last
+    _doubt.clear()
     with _lock:
-        _doubt_since = None
         if got.iat:
             _last = got
         elif got.sure:
@@ -279,23 +279,19 @@ def _checked_now(got: Setting) -> None:
 
 
 def _in_doubt(doubt: Setting, state: trust.State | None, now: int) -> Setting:
-    """The setting while it cannot be judged (no home attested, as at every disconnect; the record's entry locked):
+    """The setting while it cannot be judged (no home attested, as at every disconnect; this session's own attestation
+    or the owner's key list not read; the record's entry locked):
     a checked Nobody counts on for the home this process last judged it for; where a record of the owner is known
     (checked in this process, or noted in the login store's entry, read without its lock), held back with no ask
     (`wait`) for at most WAIT_SEC; with none known, today's rule."""
-    global _doubt_since
     with _lock:
         last = _last
     if _nobody_holds(last, now):
         return replace(last, why=doubt.why)
     if last is None and not _known(state, now):
         return doubt
-    with _lock:
-        if _doubt_since is None:
-            _doubt_since = time.monotonic()
-        waited = time.monotonic() - _doubt_since
     home = last.home if last is not None else doubt.home
-    if waited >= WAIT_SEC:
+    if _doubt.waited() >= WAIT_SEC:
         return replace(doubt, why=doubt.why + f", for over {WAIT_SEC // 60} minutes", home=home)
     return Setting(why=doubt.why, act=doubt.act, wait=True, home=home)
 
@@ -321,8 +317,10 @@ def _verified(state: trust.State | None, now: int) -> bool:
 
 
 def _noted(state: trust.State | None) -> bool:
-    """The login store's entry of the owner notes a record (its digest), read without the lock."""
-    owner = approvallevel._owner(state) if state is not None else ""
+    """The login store's entry of the owner notes a record (its digest), read without the lock. While the owner's
+    pin is not read (`State.unread`), the entry of the host's own login, whom the attested owner must equal: it only
+    tells that a record is known, so requests wait; nothing counts, passes or is freed by it."""
+    owner = (approvallevel._owner(state) or ownerkeys.own_login()) if state is not None else ""
     if not owner:
         return False
     try:
@@ -357,7 +355,7 @@ def _judge(state: trust.State, now: int, wait: float) -> Setting:
     mark = _remembered(owner, seen, now, wait, nobody is not None)
     unread = follow.carrier_unread()
     if not unread:
-        _read()  # read to its end: the next wait starts anew, also where Nobody holds
+        _carrier.clear()  # read to its end: the next wait starts anew, also where Nobody holds
     if nobody is not None:
         return nobody
     assert mark is not None  # None only where a Nobody holds
@@ -391,22 +389,11 @@ def _checked(top: list[pinning.Checked], home: str, now: int, look: tuple[bool, 
 
 def _unread(why: str, home: str, known: bool) -> Setting:
     """While the carrier is not read to its end: held back at most WAIT_SEC where the store knows a record."""
-    global _unread_since
     if not known:
         return Setting(why=why, home=home)
-    with _lock:
-        if _unread_since is None:
-            _unread_since = time.monotonic()
-        waited = time.monotonic() - _unread_since
-    if waited >= WAIT_SEC:
+    if _carrier.waited() >= WAIT_SEC:
         return Setting(why=why + f", for over {WAIT_SEC // 60} minutes", home=home)
     return Setting(why=why, wait=True, home=home)
-
-
-def _read() -> None:
-    global _unread_since
-    with _lock:
-        _unread_since = None
 
 
 def _nobody(top: list[pinning.Checked], home: str) -> Setting | None:
@@ -460,7 +447,8 @@ async def info(now: float | None = None) -> Mapping[str, Any]:
     """bus_info's `foreign_requests`: the level for this session's home, until when, how many persons are approved
     there, why it is today's rule where a person can act, whether requests wait for the carrier, whether an unsigned
     record counts or why not (RT-6.64), and what the level means (RT-6.63)."""
-    got = await current(now)
+    with foreignterm.showing():
+        got = await current(now)
     if got.wait:
         got = replace(got, act=True)
     return {"level": got.level, **({"until": approvallevel._utc(got.until)} if got.until else {}),
@@ -491,6 +479,7 @@ def _lost_warning(got: Setting) -> dict[str, str]:
 async def stated(now: float | None = None) -> dict[str, int] | None:
     """The presence's `foreign_requests` (PRESENCE_KEY, RT-6.52 step 13): `iat`, the number of the record in force
     at this host, None without one. A page that knows a higher number signs no "Yes, and here" on an older card."""
-    got = await current(now)
+    with foreignterm.showing():
+        got = await current(now)
     return {"iat": got.iat} if got.iat else None
 

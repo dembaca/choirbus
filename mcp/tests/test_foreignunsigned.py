@@ -196,6 +196,7 @@ def test_a_doubt_that_passes_counts_at_the_next_use_and_the_next_doubt_waits_ane
 
 
 NOBODY = w.bare(w.requests_obj("nobody", 10))
+LOOK_SEC = 60  # a held post is judged more often still, so the doubt is one (foreignterm.GAP_SEC)
 
 
 def _a_long_doubt(monkeypatch: pytest.MonkeyPatch, now: int = AT) -> rec.Setting:
@@ -203,8 +204,9 @@ def _a_long_doubt(monkeypatch: pytest.MonkeyPatch, now: int = AT) -> rec.Setting
     clock = [1000.0]
     with monkeypatch.context() as m:
         m.setattr(foreignunsigned.time, "monotonic", lambda: clock[0])
-        w.setting(now)
-        clock[0] += 5 * rec.WAIT_SEC
+        for _ in range(2 * rec.WAIT_SEC // LOOK_SEC):
+            w.setting(now)
+            clock[0] += LOOK_SEC
         return w.setting(now)
 
 
@@ -316,6 +318,19 @@ def test_it_holds_on_after_the_first_passkey_and_a_restart_and_nothing_newer_rep
     assert w.setting(NOW + 30 * DAY - 1).level == "approved"
     got = w.setting(NOW + 30 * DAY)
     assert got.level == TODAY and "ended on" in got.why
+
+
+def test_it_holds_on_while_the_key_list_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The key list, read or not, changes nothing about the noted record: no doubt, so no 15 minutes and then today's rule."""
+    w.send(APPROVED)
+    assert w.setting().level == "approved"
+    _first_passkey()
+    assert w.setting().unsigned and w.trust.load().pinned
+    w.restart("listed")
+    w.send(APPROVED)
+    assert w.trust.load().unread
+    got = _a_long_doubt(monkeypatch)
+    assert (got.level, got.wait, got.unsigned) == ("approved", False, True)
 
 
 def test_it_holds_on_when_every_passkey_is_gone_again() -> None:

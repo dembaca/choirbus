@@ -13,7 +13,7 @@ from typing import Any
 
 from . import foreignhold
 from . import foreignrequests as fr
-from .foreignask import ASKED_TEXT, ask_texts, owner, showable
+from .foreignask import ASKED_TEXT, PERSON, ask_texts, owner, showable
 from .foreignhold import Held
 from .foreignrecord import Setting
 from .foreignpost import UNREAD, close_ask, lost, off_loop, original, system_reply
@@ -219,7 +219,7 @@ async def _name_of(client: Any, held: Held) -> str:
     """A person's name as the host's records show it (the bridge's, display only), "" for an agent or none."""
     if held.source == fr.AGENT or not held.who:
         return ""
-    uid = fg.PERSON + held.who
+    uid = PERSON + held.who
     try:
         return str((await client.usernames({uid})).get(uid, ""))
     except Exception:  # noqa: BLE001 — the id alone
