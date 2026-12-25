@@ -66,7 +66,7 @@ function Due({ all }: { all: SignAll | undefined }) {
 function Quiet({ a, f, s, all }: { a: Approvals; f: Foreign; s: SettingsSigning; all: SignAll | undefined }) {
   const ends = earliestEnd(a.held, f.saved, a.now)
   const due = (all?.due ?? 0) > 0
-  const soon = ends !== null && endsSoon(ends, a.now)
+  const soon = endsSoon(ends, a.now)
   return (
     <>
       {ends !== null && <Term until={ends} now={a.now} />}

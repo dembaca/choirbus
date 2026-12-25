@@ -141,10 +141,11 @@ function MandateMark({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
   )
 }
 
-/** The end date beside "Tasks from": in the mandate's last 7 days the amber marker of a setting's end (#1493). */
+/** The end date beside "Tasks from": in the mandate's last 7 days the amber marker of a setting's end (#1493),
+ * until its last 24 h: there the hourglass of MandateMark stands, never both. */
 function MandateUntil({ m, now = Date.now() }: { m: NonNullable<HomeAgents["mandate"]>; now?: number }) {
   const end = mandateEnd(m)
-  if (end === null || !endsSoon(end / 1000, now / 1000)) return <span className="home-row__note">until {m.until}</span>
+  if (end === null || !endsSoon(end / 1000, now / 1000) || mandateLook(m, now) !== null) return <span className="home-row__note">until {m.until}</span>
   return <span className="term-soon"><ClockIcon />until {shortDay(Date.parse(`${m.until}T00:00:00Z`) / 1000, "UTC")}</span>
 }
 
