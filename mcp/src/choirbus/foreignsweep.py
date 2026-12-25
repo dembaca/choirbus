@@ -83,7 +83,10 @@ def _open(h: Held) -> bool:
 async def sweep_once(g: Any, first: bool) -> bool:
     """Each entry one step on (`_step`); True when none of them waits to be judged."""
     stays = False
-    for held in sorted(foreignhold.held_for(g.me).values(), key=lambda h: h.at):
+    entries = sorted(foreignhold.held_for(g.me).values(), key=lambda h: h.at)
+    # one displaced before its step is still judged; one a path is acting on just now is that path's
+    g._waiting.update({h.post: h for h in entries if h.later and h.post not in g._acting})
+    for held in entries:
         stays = await step(g, held, first) == fg.LATER or stays
     for out in foreignhold.out_for(g.me):
         await hand_on_again(g, out)
@@ -268,9 +271,48 @@ def handed_on_here(a: Any) -> bool:
     return False
 
 
+def claim(a: Any, waited: bool) -> bool:
+    """The post is this arrival's to act on: it takes it off the waiting ones (`Gate.wait` puts it back where it
+    is not judged yet). False where this process waited for it when the arrival began and another path took it.
+    Until the arrival is done no sweep counts it as waiting."""
+    pid = a.event.post.id
+    mine = a.gate._waiting.pop(pid, None) is not None or not waited
+    if mine:
+        a.gate._acting[pid] = a.event
+    return mine
+
+
+def due(g: Any, held: Held) -> bool:
+    """The entry may still come through; one that may not is waited for no more."""
+    if held.releasable(time.time()):
+        return True
+    g._waiting.pop(held.post, None)
+    return False
+
+
+async def recall(g: Any, pid: str, event: Any, channel_type: str | None) -> Held | None:
+    """No open entry of `pid`, and none in the store: its waiting one may be displaced. With its event it is
+    judged from the timer; without one, the entry this process waits for stands in, unless it handed the post on."""
+    if pid in foreignhold.held_for(g.me) or foreignhold.settled_here(foreignhold.key(g.me, pid)):
+        g._waiting.pop(pid, None)
+        return None
+    if event is None:
+        waiting: Held | None = g._waiting.get(pid)
+        return waiting
+    await g._judge_again(event, channel_type)
+    return None
+
+
+def _displaced(me: str, kept: Held) -> bool:
+    """The store's bound dropped the waiting entry: it is in no path's hands."""
+    there = kept.post in foreignhold.held_for(me) or any(o.post == kept.post for o in foreignhold.out_for(me))
+    return not (there or foreignhold.settled_here(kept.key))
+
+
 async def taken_first(a: Any, kept: Held | None, v: Any, passes: bool) -> bool:
     """A post not judged yet that passes now, whose entry another path took first (`foreignhold.settle`); this
-    arrival hands it on otherwise, in flight from before the mark (`Gate.fly`) to the end of its way."""
+    arrival hands it on otherwise, in flight from before the mark (`Gate.fly`) to the end of its way. One whose
+    entry was only displaced meanwhile is this arrival's too."""
     if kept is None or not passes:
         return False
     a.gate.fly(kept.key, a.event)
@@ -279,8 +321,8 @@ async def taken_first(a: Any, kept: Held | None, v: Any, passes: bool) -> bool:
         took = await off_loop(foreignhold.settle, kept.key, later=True)
     finally:
         if not took:
-            a.gate.done(a.event)  # not marked (another path's, or not written): not in flight
-    return not took
+            a.gate.done(a.event)  # not marked (another path's, displaced, or not written): not in flight
+    return not (took or _displaced(a.me, kept))
 
 
 # --- what is in flight to the agent's queue (Gate.fly, flying, queued, done) ---------------------------------------
@@ -303,6 +345,8 @@ def queued(g: Any, event: Any) -> None:
 
 def done(g: Any, event: Any) -> None:
     """`event` went the inbox's way to its end, or was cancelled: no longer in flight."""
+    if g._acting.get(event.post.id) is event:
+        del g._acting[event.post.id]
     entry = foreignhold.key(g.me, event.post.id)
     events = [e for e in g._handing.get(entry, []) if e is not event]
     if events:
