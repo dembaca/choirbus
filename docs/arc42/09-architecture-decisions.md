@@ -4167,8 +4167,12 @@ Claude Code's five letters, which come again. For it there is a time after all, 
   there earlier was not written to this prompt. After a lost answer no such yes counts; the person allows at the
   terminal or signs in the console. A no keeps counting by its id and the time of the add: it only ever refuses.
   The price, accepted: a person who answers in the seconds a late answer of the bridge takes answers again.
+- **At most 10 s ahead.** An echo that comes more than 10 s after its sending says nothing: a presence that waited
+  in the send buffer is stamped late, and with the time since its sending on top the host's time would run ahead by
+  the whole wait, so that no answer to a prompt of that time would count, a no neither. The time is then not
+  known until the next echo, and with an unknown time a no counts.
 - **What is left.** The host's time runs ahead of the server's by what its last presence took to reach the server,
-  so an answer given within that span after the prompt is taken for an older one and is given again. On a
+  10 s at most, so an answer given within that span after the prompt is taken for an older one and is given again. On a
   connection's first moments, and after a sleep until the next presence has come back, a yes is given again or at
   the terminal. A host whose wall clock is set back by less than a sleep lasted, during that sleep, counts the
   sleep short; that needs both at once and is not covered.
