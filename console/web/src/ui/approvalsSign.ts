@@ -56,42 +56,47 @@ async function sendWaiting(send: () => ReturnType<typeof refusalOf>, waiting: Wa
 /** How a round waits at the limit, and how it keeps what it has before it does. */
 interface Patience<R> { waiting: Waiting; keep: (r: R) => void; latest: () => Delivery | null }
 
-/** Sends `record` to `homes` and notes, home by home, who has it and who does not. A refusal from a home
- * without an agent of theirs is no failure; such a home stays listed only while it runs an earlier record. An
- * old login ends the round, and so does a limit the page does not wait out: every home not reached yet lacks
- * the record too. null: the round was left, and what it kept before its wait stands. */
-async function deliver<R extends Delivery>(api: ConsoleApi, record: R, homes: string[], required: string[],
+/** Who has the record and who does not, as a round goes. */
+interface Tally { took: Set<string>; failed: Set<string>; old: Record<string, number>; why: string | null; login: string | null }
+
+/** Notes one home's answer. True: the round ends here, at an old login or a limit not waited out. A refusal from a
+ * home without an agent of theirs is no failure; such a home stays listed only while it runs an earlier record. */
+function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>, required: string[]): boolean {
+  if (no === null) {
+    t.took.add(home)
+    delete t.old[home]
+  }
+  if (no === null || (no.state === "refused" && !required.includes(home))) { t.failed.delete(home); return false }
+  t.failed.add(home)
+  t.why = no.why
+  if (no.state === "login_stale") t.login = no.login
+  return no.state === "login_stale" || no.state === "rate"
+}
+
+/** Sends `record` to `homes` and notes, home by home, who has it and who does not. Where the round ends early, every
+ * home not reached yet lacks the record too. null: the round was left, and what it kept before its wait stands. */
+async function deliver<R extends Delivery>(api: ConsoleApi, record: R, to: { homes: string[]; required: string[] },
   patience?: Patience<R>) {
   const send = sender(api)
   const raw = new TextEncoder().encode(record.envelope)
-  const took = new Set(record.took), failed = new Set(record.failed), old = { ...record.old }
-  let why: string | null = null, login: string | null = null
-  const now = (): R => ({ ...record, took: [...took], failed: [...failed], old })
+  const t: Tally = { took: new Set(record.took), failed: new Set(record.failed), old: { ...record.old }, why: null, login: null }
+  const kept = (failed = t.failed): R => ({ ...record, took: [...t.took], failed: [...failed], old: t.old })
   const checkpoint = (rest: string[]) => (): (() => boolean) => {
-    const sofar = new Set(failed)
-    addMissed(sofar, rest, took)
-    patience?.keep({ ...now(), failed: [...sofar] })
+    const sofar = new Set(t.failed)
+    addMissed(sofar, rest, t.took)
+    patience?.keep(kept(sofar))
     return () => patience?.latest()?.envelope !== record.envelope
   }
-  for (const [i, home] of homes.entries()) {
+  for (const [i, home] of to.homes.entries()) {
     const { no, left } = await sendWaiting(
-      () => refusalOf(send, home, raw), patience?.waiting, record.exp, checkpoint(homes.slice(i)))
+      () => refusalOf(send, home, raw), patience?.waiting, record.exp, checkpoint(to.homes.slice(i)))
     if (left) return null
-    if (no === null) {
-      took.add(home)
-      delete old[home]
-    }
-    const passedOver = no?.state === "refused" && !required.includes(home)
-    if (no === null || passedOver) { failed.delete(home); continue }
-    failed.add(home)
-    why = no.why
-    if (no.state === "login_stale") login = no.login
-    if (no.state === "login_stale" || no.state === "rate") {
-      addMissed(failed, homes.slice(i + 1), took)
+    if (count(t, home, no, to.required)) {
+      addMissed(t.failed, to.homes.slice(i + 1), t.took)
       break
     }
   }
-  return { record: now(), problem: why, login }
+  return { record: kept(), problem: t.why, login: t.login }
 }
 
 function addMissed(failed: Set<string>, rest: string[], took: Set<string>): void {
@@ -107,7 +112,7 @@ export async function sendRecord<R extends Delivery>(i: {
   patient?: { waiting: Waiting; latest: () => Delivery | null }
 }): Promise<Sent<R>> {
   const patience = i.patient && { ...i.patient, keep: i.keep }
-  const got = await deliver(i.api, i.record, i.homes, i.required, patience)
+  const got = await deliver(i.api, i.record, i, patience)
   if (got === null) return { saved: null, problem: null, login: null }
   const { record, problem, login } = got
   if (!worthKeeping(record)) return { saved: null, problem: NOWHERE, login }
