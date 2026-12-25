@@ -8,7 +8,8 @@ export function failureText(e: unknown): string {
   if (e instanceof TrustRefused) {
     return e.state === "login_stale" ? "Your login is older than 10 minutes: sign in again, then send."
       : e.state === "refused" ? "The bus refused it: you have no right to send for this home (no agent of yours runs there)."
-      : e.state === "not_operator" ? "Only an operator may send." : `Nothing was sent (${e.state}).`
+      : e.state === "not_operator" ? "Only an operator may send."
+      : e.state === "rate" ? "Too many at once. Send again in a minute." : `Nothing was sent (${e.state}).`
   }
   if (e instanceof PasskeyError || e instanceof SignedObjectError) return e.message
   if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError")) return "The gesture was cancelled."
