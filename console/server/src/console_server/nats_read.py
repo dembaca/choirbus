@@ -880,12 +880,13 @@ class SendOnly(_Publisher):
             final = ("sent", "refused") if self._reopened else ("sent",)
             if said in final:
                 return said
-        refused = said == "refused"
-        if refused:
-            self._reopened = True    # the refusing connection stays until a new one stands
-        else:
-            self._drop()
-            self._reopened = False
+        return await self._send_anew(access, subject, envelope, refused=said == "refused")
+
+    async def _send_anew(self, access: str, subject: str, envelope: bytes, *, refused: bool) -> str:
+        """Publish on a new connection; `refused`: the kept one refused this publish."""
+        self._reopened = refused
+        if not refused:
+            self._drop()             # a refusing connection stays until a new one stands
         failed = await self._open(access)
         if failed or self._nc is None:
             return failed or "unavailable"
