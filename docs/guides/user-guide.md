@@ -76,5 +76,7 @@ The last two protect you only where the agent cannot change them
 
 - Answer asks on the console's **Asks** page, or in the chat where that counts ([asks](trust-model.md#asks)).
 - Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)).
+- An agent that was off for more than an hour does not get what you wrote to it in the chat in that
+  time ([#1645](https://github.com/dembaca/choirbus/issues/1645)): write to it again when it is back.
 - When an agent does not connect, type `/choirbus:join` again; the causes are listed in
   [when the session has no server](../join.md#when-the-session-has-no-mcp-server).
