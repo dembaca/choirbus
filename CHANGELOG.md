@@ -114,6 +114,7 @@ Needs: 0.132.0 on every agent host, the central bridge and the console for signe
 
 ### Fixed
 
+- **`get_thread` and `list_recent` say when a 👍 on your ask does not count (#1596):** `ask_card` carries `unsigned: true` beside `answer: yes`, as the event already did; `not_verified: true` where the answer was not checked again, as after a restart.
 - **"sign on the console" on an ask's card in Mattermost is the link to that ask (#1593).**
 - **A tap on an answer button shows at once (#1598):** "Sending…" stands in place of "Send", "Yes, and here", "Once", "No", "Allow" or "Deny" until the console answers; a failure brings the buttons back with its reason. Buttons have a pressed look.
 - **A crown handed back is taken again ([RT-6.38 step 12](docs/arc42/06-runtime-view.md#638-the-crown-of-a-home-over-nats), #1589):** after the claim order had moved the crown away (the 23 h renewal), a later holder's `release` could name the former holder while its server had not seen the move, or had seen another successor: `coordinator("who")` named it for two crown beats while it wore no 👑. Its server now marks its take, when it held the crown within 30 minutes and did not give it up itself.

@@ -92,7 +92,7 @@
   "mcp/src/choirbus/session_file.py::_move": [19],
   "mcp/src/choirbus/session_file.py::copy_state_once": [19],
   "mcp/src/choirbus/session_file.py::latch": [20],
-  "mcp/src/choirbus/slim.py::_facts": [34],
+  "mcp/src/choirbus/slim.py::_facts": [22],
   "mcp/src/choirbus/slim.py::_one": [21],
   "mcp/src/choirbus/stall.py::_look": [26],
   "mcp/src/choirbus/stall.py::check": [23],
