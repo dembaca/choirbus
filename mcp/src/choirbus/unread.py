@@ -171,6 +171,12 @@ def names_as_written(message: str, uid: str, username: str, also: Collection[str
     return False
 
 
+def marked_name_alone(message: str, uid: str, username: str, also: Collection[str] = ()) -> bool:
+    """A mention whose name stands only behind the bridge's zero-width mark (RT-6.2 step 4). Without such a mark a
+    mention stays one, its name read now or not (RT-6.63 step 4)."""
+    return a2a.defused(message) and not names_as_written(message, uid, username, also)
+
+
 def _deliverable(post: Post, channel: UnreadChannel, uid: str, name: str,
                  watched: Collection[str], also: Collection[str] = ()) -> bool:
     """wait_for_events can hand it over: a DM, a watched channel, or a post
