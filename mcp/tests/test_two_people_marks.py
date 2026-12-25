@@ -395,8 +395,9 @@ def _ack_ns(bus: NatsBus, sseq: int, cseq: int, pending: int = 0) -> str:
     return f"$JS.ACK.BUS.{bus.name}_hu_home.1.{sseq}.{cseq}.{NS + sseq * 10**9}.{pending}"
 
 
-async def _deliver(bus: NatsBus, sseq: int, cseq: int, body: bytes, pending: int = 0) -> None:
-    await bus._on_person_deliver("home", "bus.hu.home.dembaca", _ack_ns(bus, sseq, cseq, pending), body)
+async def _deliver(bus: NatsBus, seqs: tuple[int, int, int], body: bytes) -> None:
+    """dembaca's event at (stream sequence, consumer sequence, pending)."""
+    await bus._on_person_deliver("home", "bus.hu.home.dembaca", _ack_ns(bus, *seqs), body)
 
 
 async def test_the_newest_handled_event_read_back_is_no_new_stream(monkeypatch: pytest.MonkeyPatch,
@@ -408,14 +409,14 @@ async def test_the_newest_handled_event_read_back_is_no_new_stream(monkeypatch: 
     w, bus, _b = _wired(monkeypatch, path)
     try:
         await w.inbox.ensure_connected()
-        await _deliver(bus, 40, 1, _reaction_body(SEQ + 400, "eyes"))
+        await _deliver(bus, (40, 1, 0), _reaction_body(SEQ + 400, "eyes"))
         await asyncio.sleep(0.05)
         assert backlog.load_marks(path).seq == {"home": 40}
     finally:
         await w.inbox.close()
     _w2, bus2, b2 = _wired(monkeypatch, path, {"home": [12]}, ask=False)
     assert b2.starts() == {"home": 11}
-    await _deliver(bus2, 40, 1, _reaction_body(SEQ + 400, "eyes"), 1)
+    await _deliver(bus2, (40, 1, 1), _reaction_body(SEQ + 400, "eyes"))
     assert b2.prior.seq == {"home": 40}, "the position fell away"
 
 
@@ -433,15 +434,15 @@ async def test_what_the_previous_process_did_does_not_come_at_a_reconnect(monkey
     b.cut = (b.cuts_id, frozenset())
     try:
         await w.inbox.ensure_connected()
-        await _deliver(bus, 60, 1, _post_body("p" * 26), 1)
-        await _deliver(bus, 61, 2, _post_body("r" * 26), 0)
+        await _deliver(bus, (60, 1, 1), _post_body("p" * 26))
+        await _deliver(bus, (61, 2, 0), _post_body("r" * 26))
         await bus._backlog_tick()
         await asyncio.sleep(0.05)
         first = await w.inbox.take(timeout_sec=1)
         assert [e.post.id for e in first] == ["p" * 26]
         await w.inbox.ack(first)
         assert bus._last_seq["hu.home"] == 61
-        await _deliver(bus, 61, 1, _post_body("r" * 26), 0)  # the reconnect starts after the cursor
+        await _deliver(bus, (61, 1, 0), _post_body("r" * 26))  # the reconnect starts after the cursor
         await asyncio.sleep(0.05)
         assert await w.inbox.take(timeout_sec=0.5) == [], "61 was handed over by the previous process"
     finally:

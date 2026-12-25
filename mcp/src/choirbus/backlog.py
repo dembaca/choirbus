@@ -223,7 +223,9 @@ def _standing(group: list[Item]) -> list[Item]:
 def _told_back(i: Item, group: list[Item], processed: int) -> bool:
     """A withdrawal past `processed`, not `done`, of a reaction that was handed on before it (or before the backlog,
     or `done`)."""
-    if i.kind != UNREACTION or i.seq <= processed or i.done:
+    if i.kind != UNREACTION or i.done:
+        return False
+    if i.seq <= processed:
         return False
     before = [processed if g.done else g.seq for g in group
               if g.kind == REACTION and g.emoji == i.emoji and g.seq < i.seq]
@@ -495,20 +497,21 @@ class Backlog:
     def add(self, ch: str, item: Item, pending: int) -> None:
         """A delivery of the people of `ch`; an old one at or before the start (`_before`) is no part of it."""
         c = self._chans[ch]
-        if item.seq in c.skip and item.seq not in c.seen and not self._before(c, item):
-            c.seen.add(item.seq)  # done by the previous process: it counts for the last word, is never handed on,
-            c.items.append(replace(item, done=True))  # and dropped, so the cursor passes it (a reconnect: no more)
-            c.whole = c.whole or pending == 0
-            return
-        if self._skipped(c, item):
+        if self._was_done(c, item):
+            item = replace(item, done=True)  # counts for the last word, never goes on, and the cursor passes it
+        elif self._skipped(c, item):
             c.whole = c.whole or pending == 0  # a reconnect's repeat, done by the previous process, a start by time
             return
-        c.seen.add(item.seq)
-        if self._live(c, item):
+        elif self._live(c, item):
             item = replace(item, live=True)
             self._got_live(ch, item.seq)
+        c.seen.add(item.seq)
         c.items.append(item)
         c.whole = c.whole or pending == 0
+
+    def _was_done(self, c: _Channel, item: Item) -> bool:
+        """Handed over or dropped by the previous process (`skip`), met for the first time and past the start."""
+        return item.seq in c.skip and item.seq not in c.seen and not self._before(c, item)
 
     def due(self, now: float, ready: bool) -> list[tuple[str, list[Item], list[Item]]]:
         """The channels to hand on now: (channel, what goes on, what is dropped). Before SETTLE_SEC only
