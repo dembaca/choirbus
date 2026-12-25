@@ -36,13 +36,13 @@ def mm(n: int) -> str:
     return f"c{n:03d}".ljust(26, "c")
 
 
-def copy(n: int, user: str = STRANGERS_BOT, text: str = TASK, *, bot: bool = True, **kw: Any) -> dict[str, Any]:
-    """The bridge's copy of `n1:home:<n>` as its history answers it; `bot` false: the author's look-up failed."""
+def copy(n: int, user: str = STRANGERS_BOT, text: str = TASK) -> dict[str, Any]:
+    """The bridge's copy of `n1:home:<n>` as its history answers it."""
     at = int(time.time() * 1000) - 60_000 + n
     prefix = a2a.user_prefix()
     return {"id": mm(n), "user_id": user, "channel_id": WORK, "root_id": "", "type": "", "message": text,
             "props": {f"{prefix}nats_id": f"n1:home:{n}", f"{prefix}shown_as": "x", "a2a": {"v": 1, "kind": "task"}},
-            "create_at": at, "update_at": at, "edit_at": 0, "anchor": "", "bot": bot} | kw
+            "create_at": at, "update_at": at, "edit_at": 0, "anchor": "", "bot": True}
 
 
 @dataclass
@@ -186,7 +186,7 @@ def _serve(h: Host, monkeypatch: pytest.MonkeyPatch) -> None:
 ORIGINAL = f"@{ALIAS} {SECRET}"
 UNREAD = {"attested": False}
 WAYS = [("original", "backfill"), ("original", "live"), ("copy", "backfill")]
-ways = pytest.mark.parametrize("what, way", WAYS, ids=[f"{w}-{h}" for w, h in WAYS])
+ways = pytest.mark.parametrize("at", WAYS, ids=[f"{w}-{h}" for w, h in WAYS])  # what came, and which way
 
 
 @pytest.fixture(autouse=True)
@@ -197,15 +197,15 @@ def fresh_term(start: Callable[[], Process], monkeypatch: pytest.MonkeyPatch) ->
     foreigngate._SWEEPING.clear()
 
 
-async def _comes(restarted: Any, what: str, way: str, *, text: str = ORIGINAL, sender: str = STRANGER,
-                 **names: Any) -> Host:
-    """A post by `sender` that @-names the agent, new to this host, at the level "People I approve" with nobody
-    approved: the original or its copy, by the backfill or live."""
+async def _comes(restarted: Any, at: tuple[str, str], **kw: Any) -> Host:
+    """A post that @-names the agent, new to this host, at the level "People I approve" with nobody approved: the
+    original or its copy, by the backfill or live (`at`). `text` and `sender` of the post; the rest is `restarted`'s."""
+    (what, way), text, sender = at, kw.pop("text", ORIGINAL), kw.pop("sender", STRANGER)
     bot = BOTS[sender]
     history = [copy(7, bot, text.replace("@", "@\u200b"))] if what == "copy" else []
     if way == "backfill":
-        return await restarted(*history, record=(), down=text if what == "original" else "", sender=sender, **names)
-    h = await restarted(record=(), **names)
+        return await restarted(*history, record=(), down=text if what == "original" else "", sender=sender, **kw)
+    h = await restarted(record=(), **kw)
     await h.remembers(sender, 7, text)
     await _settled()
     return h
@@ -226,35 +226,40 @@ def _pid(what: str) -> str:
 
 @ways
 async def test_the_request_waits_while_the_readable_name_is_unread(
-        restarted: Any, asked: list[str], what: str, way: str) -> None:  # noqa: F811
-    h = await _comes(restarted, what, way, **UNREAD)
+        restarted: Any, asked: list[str], at: tuple[str, str]) -> None:  # noqa: F811
+    h = await _comes(restarted, at, **UNREAD)
     assert not [i for i in await h.items() if SECRET in i["post"]["message"]]
-    assert SECRET not in await h.recent(_pid(what)) and asked == []
+    assert SECRET not in await h.recent(_pid(at[0])) and asked == []
 
 
 @ways
 async def test_the_waiting_request_is_judged_once_the_name_is_read(
-        restarted: Any, asked: list[str], what: str, way: str) -> None:  # noqa: F811
+        restarted: Any, asked: list[str], at: tuple[str, str]) -> None:  # noqa: F811
     """The original is held and asked about, once; the copy is skipped and reads as held back."""
-    h = await _comes(restarted, what, way, **UNREAD)
+    h = await _comes(restarted, at, **UNREAD)
     await _judged_again(h, names_read=True)
     items = await h.items()
     assert not [i for i in items if SECRET in i["post"]["message"] or i.get("request_ok")]
-    assert SECRET not in await h.recent(_pid(what))
-    if what == "original":
+    assert SECRET not in await h.recent(_pid(at[0]))
+    if at[0] == "original":
         assert [i["held_back"] for i in items] == [True] and len(asked) == 1
     else:
-        assert items == [] and asked == [] and (await h.recent(mm(7))).startswith("held back")
-        assert not [e for e in foreignhold.held_for(h.p.me).values() if e.later]
+        await _skipped(h, items, asked)
+
+
+async def _skipped(h: Host, items: list[dict[str, Any]], asked: list[str]) -> None:
+    """The copy: nothing queued or asked, held back on a read, nothing left waiting."""
+    assert items == [] and asked == [] and (await h.recent(mm(7))).startswith("held back")
+    assert not [e for e in foreignhold.held_for(h.p.me).values() if e.later]
 
 
 @ways
 async def test_the_wait_ends_with_the_term_of_the_setting_in_doubt(
-        restarted: Any, asked: list[str], monkeypatch: pytest.MonkeyPatch,  # noqa: F811
-        caplog: pytest.LogCaptureFixture, what: str, way: str) -> None:
+        restarted: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+        at: tuple[str, str]) -> None:
     """The attestation stays unread past the 15 minutes: as for a post that names the agent by its NATS name
     (RT-6.63 step 4), the setting in doubt ends as today's rule. Delivered once, nothing is dropped."""
-    h = await _comes(restarted, what, way, **UNREAD)
+    h = await _comes(restarted, at, **UNREAD)
     monkeypatch.setattr(foreignrecord, "WAIT_SEC", 0)
     with caplog.at_level("INFO", logger="choirbus.foreigngate"):
         await _judged_again(h, names_read=False)
@@ -279,10 +284,10 @@ async def test_a_nobody_read_here_holds_back_past_the_term(
 
 @ways
 async def test_without_a_readable_name_nothing_waits(
-        restarted: Any, asked: list[str], what: str, way: str) -> None:  # noqa: F811
+        restarted: Any, asked: list[str], at: tuple[str, str]) -> None:  # noqa: F811
     """An attestation that was read and states no readable name is not told apart from an agent that has none, so
     nothing waits for one: the post names nobody here and goes on as today."""
-    h = await _comes(restarted, what, way, alias=False)
+    h = await _comes(restarted, at, alias=False)
     [item] = await h.items()
     assert item["kind"] == "watched_channel" and SECRET in item["post"]["message"] and asked == []
     assert foreignhold.held_for(h.p.me) == {} and foreignnames._UNREAD == {}
@@ -291,7 +296,7 @@ async def test_without_a_readable_name_nothing_waits(
 @pytest.mark.parametrize("way", ["backfill", "live"])
 async def test_a_waiting_post_that_names_another_is_delivered_once(
         restarted: Any, asked: list[str], way: str) -> None:  # noqa: F811
-    h = await _comes(restarted, "original", way, text=f"@somebody-else-0000 {SECRET}", **UNREAD)
+    h = await _comes(restarted, ("original", way), text=f"@somebody-else-0000 {SECRET}", **UNREAD)
     assert h.events() == []
     await _judged_again(h, names_read=True)
     assert [SECRET in i["post"]["message"] for i in await h.items()] == [True]
@@ -301,7 +306,7 @@ async def test_a_waiting_post_that_names_another_is_delivered_once(
 @pytest.mark.parametrize("way", ["backfill", "live"])
 async def test_an_own_agent_s_post_does_not_wait(restarted: Any, asked: list[str], way: str) -> None:  # noqa: F811
     """The owner's key list and the circles read, only the readable name not: none of another circle, no wait."""
-    h = await _comes(restarted, "original", way, sender=SIBLING, alias=False)
+    h = await _comes(restarted, ("original", way), sender=SIBLING, alias=False)
     assert [SECRET in i["post"]["message"] for i in await h.items()] == [True] and asked == []
 
 
@@ -309,7 +314,7 @@ async def test_an_own_agent_s_post_does_not_wait(restarted: Any, asked: list[str
 async def test_an_own_agent_s_post_waits_while_the_attestation_is_unread(
         restarted: Any, asked: list[str], way: str) -> None:  # noqa: F811
     """No agent is known to be of the owner's circle then: the post waits, and arrives once, with no ask."""
-    h = await _comes(restarted, "original", way, text=f"@somebody-else-0000 {SECRET}", sender=SIBLING, **UNREAD)
+    h = await _comes(restarted, ("original", way), text=f"@somebody-else-0000 {SECRET}", sender=SIBLING, **UNREAD)
     assert h.events() == []
     await _judged_again(h, names_read=True)
     assert [SECRET in i["post"]["message"] for i in await h.items()] == [True]
