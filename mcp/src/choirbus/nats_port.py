@@ -599,6 +599,8 @@ CONSOLE = "console"  # its `via`; a chat reaction has none
 CHAT = "chat"  # a person's reaction in the chat, carried by the bridge, in _answered
 NOT_OWN_ASK = "no open ask of this session"  # every session of the home hears an answer: DEBUG
 REPEAT = "the same answer again"  # a person's repeat of their last answer, the console part of it
+# RT-6.56 step 5a (#1656): _verify_proof's word for an approval that holds in everything but the time; never logged
+RAN_OUT = "the signed approval ran out before it was read"
 MAX_ANSWERED_ASKS = 512  # asks whose answerers are remembered (_answered), the oldest forgotten
 
 
@@ -4013,6 +4015,8 @@ class NatsPort:
         bound = approvals.Binding(self.own_name(), ask.mm, ev.anchor, ev.stream_seq, int(ev.time * 1000))
         why, nonce = (await asyncio.to_thread(self._verify_proof, ask, got, ev.anchor, full, bound)
                       if got.proof else ("", None))
+        if why == RAN_OUT:
+            return self._tell_ran_out(ev, ask, emoji, cid)
         if why:
             return why
         if why := await self._take_answer(ask, ev.anchor, emoji, nonce, bound):
@@ -4027,6 +4031,23 @@ class NatsPort:
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms),
                                         cid, replayed=ev.replayed, via=CONSOLE, answer_seq=ev.stream_seq,
                                         signed=signed, mark=self._pin(ch, ev.stream_seq)))
+        return ""
+
+    def _tell_ran_out(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, emoji: str, cid: str) -> str:
+        """RT-6.56 step 5a (#1656): a console answer whose signed approval holds in everything but the time
+        (_only_ran_out) is told as a notice, `expired` and never `signed`: the person signed, and this process read
+        it after the approval's end. It approves nothing: no nonce is spent, nothing is judged or kept for the
+        reads, and the ask stays open. "" when told, REPEAT for the same answer again in this process
+        (_new_answer, remembered as an unsigned one, so a go signed anew is told); across processes its key in the
+        asks file's SEEN says that it was handed over, as for any console answer (RT-6.11 step 8)."""
+        if not self._new_answer(ask, ev.anchor, emoji, CONSOLE, self._person_approves(ev.anchor)):
+            return REPEAT
+        ch = ev.where
+        log.info("nats: a signed approval in ~%s ran out before it was read: told as expired, it approves nothing", ch)
+        reaction = Reaction(user_id=person_id(ev.anchor), post_id=post_id(ch, ev.answer.ask), emoji_name=emoji,
+                            create_at=int(ev.time * 1000))
+        self._tell_person(ReactionEvent(reaction, cid, replayed=ev.replayed, via=CONSOLE, answer_seq=ev.stream_seq,
+                                        expired=True, mark=self._pin(ch, ev.stream_seq)))
         return ""
 
     def _keep_foreign(self, ev: natsbus.AnswerEvent) -> None:
@@ -4114,7 +4135,8 @@ class NatsPort:
         told, so one dropped as a repeat keeps its nonce (#1168). An answer without a proof is
         ("", None); on a host that pins no key a proof is ignored and the answer goes on as
         unsigned, as before 0.125.0 (a host that pins nothing wants no signature). `bound` is the
-        answer itself (#1653, _verified)."""
+        answer itself (#1653, _verified). (RAN_OUT, None) for an approval that was refused as expired
+        and holds in everything else (#1656, _only_ran_out): a notice, never an approval."""
         if not got.proof or not trust.load().pinned:
             return "", None
         if not ask.cls or ask.cls == "approach":
@@ -4125,10 +4147,28 @@ class NatsPort:
                 cls=ask.cls, action=ask.action, object=ask.object, scope=ask.scope, answers=(got.choice,))
             verified = self._verified(got.proof, facts, bound)
         except signedobj.SignedObjectError as exc:
+            if exc.rule == "expired" and self._only_ran_out(got.proof, facts, anchor, bound):
+                return RAN_OUT, None
             return f"the signed approval was refused ({exc.rule})", None
         if verified.signer.lower() != anchor.lower():
             return "the signed approval is another person's", None
         return "", (verified.nonce, verified.exp)
+
+    @staticmethod
+    def _only_ran_out(proof: bytes, facts: approvals.AskFacts, anchor: str, bound: approvals.Binding | None) -> bool:
+        """RT-6.56 step 5a (#1656): whether an approval refused as expired holds in everything but the time. It is
+        verified once more, whole, with only its times (and its certificate's) held against the answer's own
+        server time (approvals.verify's `valid_at`): the ask and its card, the answer, today's pin and keys and
+        every signature as of now, and the signer must be the answer's own subject. So an answer that itself came
+        into the stream after the approval's end, a forged or garbled one, another ask's or person's and one whose
+        key is no longer pinned are not it. Nothing is read from or written to the used nonces here."""
+        if bound is None or bound.at <= 0:
+            return False
+        try:
+            verified = approvals.verify(proof, facts, trust.load(), int(time.time()), valid_at=bound.at // 1000)
+        except signedobj.SignedObjectError:
+            return False
+        return verified.signer.lower() == anchor.lower()
 
     def _verified(self, proof: bytes, facts: approvals.AskFacts,
                   bound: approvals.Binding | None) -> approvals.Verified:

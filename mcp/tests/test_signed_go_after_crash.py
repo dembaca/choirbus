@@ -163,7 +163,8 @@ async def test_a_key_no_longer_pinned_refuses_the_crashed_answer(monkeypatch: py
 async def test_after_the_approvals_end_the_crashed_answer_counts_by_its_own_server_time(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """#1653: process 2 starts after the approval's `exp`. The answer came inside the validity (its server time):
-    told. Once the used nonce is forgotten (`exp` plus the skew) nothing is known of it: expired."""
+    told. Once the used nonce is forgotten (`exp` plus the skew) nothing is known of it: it approves nothing and
+    comes as the notice of an approval that ran out (#1656, RT-6.56 step 5a), `expired` and never `signed`."""
     card, env, at = await _crashed(monkeypatch, tmp_path)
     real = time.time
     monkeypatch.setattr(time, "time", lambda: real() + 300 + signedobj.SKEW_SEC // 2)
@@ -179,7 +180,9 @@ async def test_after_the_approvals_end_the_crashed_answer_counts_by_its_own_serv
     w3 = _next(monkeypatch, tmp_path)
     try:
         await w3.inbox.ensure_connected()
-        assert await _deliver(w3, card, env, at) == "the signed approval was refused (expired)"
+        assert await _deliver(w3, card, env, at) == ""
+        ((_e, item),) = await w3.items()
+        assert item["expired"] is True and item["expired_hint"] and "signed" not in item
     finally:
         await w3.inbox.close()
 
