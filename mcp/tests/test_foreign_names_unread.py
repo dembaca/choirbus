@@ -305,6 +305,17 @@ async def test_an_own_agent_s_post_does_not_wait(restarted: Any, asked: list[str
     assert [SECRET in i["post"]["message"] for i in await h.items()] == [True] and asked == []
 
 
+@pytest.mark.parametrize("way", ["backfill", "live"])
+async def test_an_own_agent_s_post_waits_while_the_attestation_is_unread(
+        restarted: Any, asked: list[str], way: str) -> None:  # noqa: F811
+    """No agent is known to be of the owner's circle then: the post waits, and arrives once, with no ask."""
+    h = await _comes(restarted, "original", way, text=f"@somebody-else-0000 {SECRET}", sender=SIBLING, **UNREAD)
+    assert h.events() == []
+    await _judged_again(h, names_read=True)
+    assert [SECRET in i["post"]["message"] for i in await h.items()] == [True]
+    assert asked == []
+
+
 @pytest.mark.parametrize("attested", [True, False], ids=["read", "unread"])
 async def test_a_dm_of_an_agent_outside_the_home_is_asked_about_once(
         restarted: Any, asked: list[str], attested: bool) -> None:  # noqa: F811
