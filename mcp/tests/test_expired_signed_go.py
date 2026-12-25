@@ -55,8 +55,12 @@ def _is_the_notice(e: Any, item: dict[str, Any]) -> None:
     assert item["kind"] == "reaction" and item["via"] == "console" and item["ask"] == ASK_ID
     assert item["expired"] is True and item["expired_hint"] == server.EXPIRED_SIGNED_HINT
     assert "resolve_ask" in item["expired_hint"] and "ask again" in item["expired_hint"]
-    assert "signed" not in item and "unsigned" not in item and "unsigned_hint" not in item
-    assert "signature_waived" not in item
+    _approves_nothing(e, item)
+
+
+def _approves_nothing(e: Any, item: dict[str, Any]) -> None:
+    """Never `signed`, `unsigned` or waived, no answer to the ask, and pushed as it is."""
+    assert not {"signed", "unsigned", "unsigned_hint", "signature_waived"} & set(item)
     assert not server._ask_answer(e, item)
     meta = channel.notification(item)["meta"]
     assert meta["expired"] == "true" and meta["expired_hint"] == server.EXPIRED_SIGNED_HINT and "signed" not in meta
@@ -313,3 +317,91 @@ async def test_the_bus_reads_a_go_signed_while_away_back_after_11_minutes_and_te
             await w.inbox.close()
     _ask_still_open()
     assert _store_files(tmp_path) == {}
+
+
+# --- the notice and a person's other answers (the review of #1657) --------------------------------
+
+@pytest.mark.parametrize("thumb_first", [False, True])
+async def test_an_unsigned_thumb_before_it_does_not_hide_the_notice(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                                    thumb_first: bool) -> None:
+    """The person gives 👍 in the chat (told as `unsigned`: sign it), the laptop sleeps, the person signs on the
+    console, and the same process reads the go after its 10 minutes: the notice comes all the same. The 👍 is no
+    signed answer and its hand-over (`SEEN`, without a stream sequence) covers no console answer."""
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        if thumb_first:
+            await w.chat("+1", anchor=OWNER)
+            ((e, thumb),) = await w.items()
+            assert thumb["unsigned"] is True and "expired" not in thumb
+            await w.inbox.ack([e])
+        card, env = _approval(w)
+        at = time.time() + 1
+        _later(monkeypatch)
+        assert await _deliver(w, card, env, at) == ""
+        ((e, item),) = await w.items(timeout=0.5)
+        _is_the_notice(e, item)
+        assert await _deliver(w, card, env, at, seq=ANSWER_SEQ + 1) == REPEAT  # still once per answer
+        assert await w.items(timeout=0.3) == []
+    finally:
+        await w.inbox.close()
+    _ask_still_open()
+
+
+@pytest.mark.parametrize("way", ["chat", "console"])
+async def test_an_unsigned_thumb_after_the_notice_arrives_as_unsigned(monkeypatch: pytest.MonkeyPatch,
+                                                                      tmp_path: Path, way: str) -> None:
+    """A notice approves nothing and is no answer of the person: their unsigned yes after it, in the chat or on
+    the console, is told as ever, `unsigned` with its hint, not dropped as a repeat of the notice."""
+    card, env, at = await _signed_while_away(monkeypatch, tmp_path)
+    _later(monkeypatch)
+    w2 = _next(monkeypatch, tmp_path)
+    try:
+        await w2.inbox.ensure_connected()
+        assert await _deliver(w2, card, env, at) == ""
+        ((e, item),) = await w2.items()
+        _is_the_notice(e, item)
+        await w2.inbox.ack([e])
+        if way == "chat":
+            await w2.chat("+1", anchor=OWNER)
+        else:
+            plain = AnswerEvent("home", OWNER, ANSWER_SEQ + 3, time.time(), ConsoleAnswer(SEQ, "go", card))
+            assert await w2.port._console_answer(plain) == ""
+        ((e2, thumb),) = await w2.items()
+        assert thumb["unsigned"] is True and thumb["unsigned_hint"] and "expired" not in thumb
+        assert not server._ask_answer(e2, thumb)
+        assert await _deliver(w2, card, env, at, seq=ANSWER_SEQ + 4) == REPEAT  # the notice: still told once
+        assert await w2.items(timeout=0.3) == []
+    finally:
+        await w2.inbox.close()
+    _ask_still_open()
+
+
+async def test_a_go_signed_anew_after_the_notice_approves_in_a_new_process(monkeypatch: pytest.MonkeyPatch,
+                                                                           tmp_path: Path) -> None:
+    """The notice was handed over and its process ended. The person signs anew for the ask still open: the next
+    process takes that go, `signed`, and the old answer coming again there tells nothing."""
+    card, env, at = await _signed_while_away(monkeypatch, tmp_path)
+    _later(monkeypatch)
+    w2 = _next(monkeypatch, tmp_path)
+    try:
+        await w2.inbox.ensure_connected()
+        assert await _deliver(w2, card, env, at) == ""
+        ((e, item),) = await w2.items()
+        _is_the_notice(e, item)
+        await w2.inbox.ack([e])
+    finally:
+        await w2.inbox.close()
+    w3 = _next(monkeypatch, tmp_path)
+    try:
+        await w3.inbox.ensure_connected()
+        await _deliver(w3, card, env, at)  # read back once more: handed over, not told
+        assert await w3.items(timeout=0.3) == []
+        card2, env2 = _approval(w3, nonce=b64u(bytes(range(1, 17))))
+        assert await _deliver(w3, card2, env2, time.time(), seq=ANSWER_SEQ + 5) == ""
+        ((e2, go),) = await w3.items()
+        assert go["signed"] is True and "expired" not in go and "expired_hint" not in go
+        assert go["from_trusted_human"] is True and server._ask_answer(e2, go)
+        assert asks.chosen_answers(ME)[ASK_ID] == "go"
+    finally:
+        await w3.inbox.close()
