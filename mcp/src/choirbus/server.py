@@ -5400,7 +5400,7 @@ async def _crown_returned() -> None:
 
 async def _wakes_unworked(item: dict[str, Any]) -> bool:
     """A held post as the crown or a circle moves: one that wakes the agent only as for_crown or
-    for_circle stays for the digest once an agent has dealt with it (tasks.worked_on, #1614)."""
+    for_circle stays for the digest once an agent has dealt with it (hookapi.worked_on, #1614)."""
     if not await _wakes_now(item):
         return False
     if not _woken_plain(item) or not await _worked_on(item):
@@ -5410,8 +5410,10 @@ async def _wakes_unworked(item: dict[str, Any]) -> bool:
 
 
 async def _worked_on(item: dict[str, Any]) -> bool:
-    """hookapi.worked_on for a delivered item."""
-    return await hookapi.worked_on(_get_client(), item["post"]["id"], slim.root_of(item))
+    """hookapi.worked_on for a delivered item; False for one that carries no post id (the
+    server's own events)."""
+    pid = str((item.get("post") or {}).get("id") or "")
+    return bool(pid) and await hookapi.worked_on(_get_client(), pid, slim.root_of(item))
 
 
 async def _pushed_later(item: dict[str, Any]) -> None:
