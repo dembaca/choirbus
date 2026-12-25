@@ -689,7 +689,8 @@ async def test_threads_and_reads_come_from_the_memory() -> None:
         await port.thread("n1:home:99")
     # #408: the bus wrote it, so the error line reads whole (0.108.0's gate hid it for "session")
     from choirbus.server import _cause_text
-    assert _cause_text(missing.value) == "BusNotFound: the post is not in this session's NATS memory"
+    assert _cause_text(missing.value).startswith(
+        "BusNotFound: the post or its thread's root is not in this session's NATS memory")
     # the unread count sees the newest NATS post, which Mattermost does not know
     (home,) = [c for c in await port.member_channels() if c.channel_id == WORK]
     assert home.nats and home.nats_last_post_at == (await port.channel_posts(WORK))[0].create_at

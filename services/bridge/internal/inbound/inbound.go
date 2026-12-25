@@ -409,8 +409,9 @@ func (b *Bridge) signal(ctx context.Context, h *home) {
 // thread by its bus id, RT-6.42 step 11, #1629) only while ThreadByBusID says
 // the history handler holds the id map. 13 no longer means plan B's piece 13
 // (ADR-014 phase 5, a switch per channel, RT-6.39 step 5): in the signal it
-// names only the bus-id thread read. Hosts 0.118.0 to 0.132.0 read 6, 7, 8, 10
-// and 14 alone and take any number from 1 to 15, so they pass 13 over.
+// names only the bus-id thread read. Hosts from 0.105.0 to 0.132.0 read 6, 7, 8,
+// 10 and 14 alone and take any number up to 13 (to 15 from 0.108.0), so they
+// pass 13 over (mcp/tests/test_bridge_records_older_hosts.py).
 func (b *Bridge) pieces() []int {
 	on := []int{6, 7} // asks; replies and reactions to a person's post
 	if b.FileCopies {

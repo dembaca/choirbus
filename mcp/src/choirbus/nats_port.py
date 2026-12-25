@@ -228,6 +228,10 @@ UNAPPROVED_SEC = 86400.0  # how long the reads remember an event without approve
 PEOPLE_MARGIN_MS = 60_000  # the catch-up on Mattermost reads this much before the last people event
 PERMISSION_PIECE = 10  # plan B's piece of permission prompts by DM over the bridge (RT-6.13 step 7)
 SIGNED_PROMPT_PIECE = 14  # and of prompts the console shows whole and answers (RT-6.13 step 11, #1380)
+# #1629: the bridge's history reads a thread by its bus id (RT-6.42 step 7). 13's plan B meaning,
+# a switch per channel (RT-6.39 step 5), no longer applies; hosts before 0.133.0 pass it over.
+BUS_THREAD_PIECE = 13
+_NOT_HELD = "the post or its thread's root is not in this session's NATS memory"
 PEOPLE_PIECE = 11  # plan B's piece of people's events where no bridge signal is fresh (RT-6.42 step 12)
 # People's history through the bridge (plan B piece 5b, RT-6.42 step 11): the bridge answers
 # the oldest `limit` posts from `since` on, so a read of the newest posts asks for a full page
@@ -638,6 +642,42 @@ class _Keys:
 
 def _scalar(v: object) -> bool:
     return isinstance(v, str | int | float | bool)
+
+
+def _history_payload(channel: str, *, since: int | None, thread: str, limit: int, newest: bool,
+                     before: str, nats_thread: str) -> dict[str, Any]:
+    """A history request's payload: one bound (a bus id's thread, #1629, only to a bridge whose
+    signal names BUS_THREAD_PIECE; a Mattermost id's thread; or a channel read) and the limit."""
+    payload: dict[str, Any] = {"channel": channel}
+    if nats_thread:
+        payload["nats_thread"] = nats_thread
+    elif thread:
+        payload["thread"] = thread
+    else:
+        payload["since"] = int(since or 0)
+        if newest:
+            payload["newest"] = True
+            if before:
+                payload["before"] = before
+    payload["limit"] = max(1, min(int(limit), HISTORY_LIMIT))
+    return payload
+
+
+def _thread_raws(raws: Sequence[Mapping[str, Any]], root: str) -> list[Mapping[str, Any]]:
+    """A history thread's posts of `root`: the root as a top-level post and its replies, a reply
+    of another thread (or a top-level post) dropped, as a live event's root check."""
+    kept: list[Mapping[str, Any]] = []
+    for raw in raws:
+        pid = _text(raw, "id")
+        if not pid:
+            continue
+        if pid == root:
+            if _text(raw, "root_id"):
+                continue  # the root is a top-level post
+        elif _text(raw, "root_id") != root:
+            continue
+        kept.append(raw)
+    return kept
 
 
 def _text(raw: Mapping[str, Any], key: str) -> str:
@@ -4284,7 +4324,7 @@ class NatsPort:
 
     async def _history(self, channel: str, *, since: int | None = None, thread: str = "",
                        limit: int = HISTORY_LIMIT, newest: bool = False,
-                       before: str = "") -> tuple[Mapping[str, Any] | None, list[Any]]:
+                       before: str = "", nats_thread: str = "") -> tuple[Mapping[str, Any] | None, list[Any]]:
         """One history request, its parts collected: the last result and every part's posts.
 
         `since` is a channel read's lower bound, `thread` a Mattermost post id's thread; the
@@ -4296,16 +4336,8 @@ class NatsPort:
         bus = self._live()
         if bus is None or getattr(bus, "_nc", None) is None:
             raise _HistoryError("the bus is not connected")
-        payload: dict[str, Any] = {"channel": channel}
-        if thread:
-            payload["thread"] = thread
-        else:
-            payload["since"] = int(since or 0)
-            if newest:
-                payload["newest"] = True
-                if before:
-                    payload["before"] = before
-        payload["limit"] = max(1, min(int(limit), HISTORY_LIMIT))
+        payload = _history_payload(channel, since=since, thread=thread, limit=limit, newest=newest,
+                                   before=before, nats_thread=nats_thread)
         async with self._history_lock:
             answer = await bridge_requests.request(cast(NatsBus, bus), "history", payload)
         parts: Any = answer.get("parts") if isinstance(answer, Mapping) and "parts" in answer else [answer]
@@ -4715,21 +4747,10 @@ class NatsPort:
         that is no Mattermost id of its posts. The root must be a top-level post; a reply
         whose Mattermost root is not this thread is dropped, as a live event's root check."""
         last, got = await self._history(channel, thread=post_id, limit=HISTORY_LIMIT)
-        raws = [raw for raw in got if isinstance(raw, Mapping)]
         root = _text(last, "thread") if last is not None else ""
         if not _ID.fullmatch(root):
             raise _HistoryError("the bridge's history thread names no root")
-        kept: list[Mapping[str, Any]] = []
-        for raw in raws:
-            pid = _text(raw, "id")
-            if not pid:
-                continue
-            if pid == root:
-                if _text(raw, "root_id"):
-                    continue  # the root is a top-level post
-            elif _text(raw, "root_id") != root:
-                continue  # a reply of another thread (or a top-level post): not this one
-            kept.append(raw)
+        kept = _thread_raws([raw for raw in got if isinstance(raw, Mapping)], root)
         copies = await self._history_copies(channel, kept)
         posts = [post for post in (self._history_post(channel, raw, copies) for raw in kept)
                  if post is not None]
@@ -4879,15 +4900,104 @@ class NatsPort:
         self._home(ch)
         known = self._posts[ch].get(seq) if ch in self._posts else None
         if known is None:
-            raise BusNotFound("the post is not in this session's NATS memory")
+            return await self._bus_thread(ch, post_id)
         root = known.root_id or known.id
-        posts = [p for p in self._channel_posts(ch) if root in (p.id, p.root_id)]
+        posts = self._memory_thread(ch, root)
         if not any(p.id == root for p in posts):
-            raise BusNotFound("the thread's root is no longer in this session's NATS memory")
-        people = [p for p in self._person_replies.values() if p.root_id == root]  # plan B piece 6
-        if people:
-            posts = sorted([*posts, *people], key=lambda p: p.create_at)
+            if parse_post_id(root) is None:  # a reply to a person's post: its root's own thread
+                return await self._history_thread(ch, root)
+            return await self._bus_thread(ch, root)
         return Thread(root, order=tuple(p.id for p in posts), posts=tuple(posts))
+
+    def _memory_thread(self, ch: str, root: str) -> list[Post]:
+        """The thread's posts this session's memory holds, people's replies among them (plan B
+        piece 6), oldest first."""
+        posts = [p for p in self._channel_posts(ch) if root in (p.id, p.root_id)]
+        people = [p for p in self._person_replies.values() if p.root_id == root]
+        return sorted([*posts, *people], key=lambda p: p.create_at) if people else posts
+
+    async def _bus_thread(self, ch: str, asked: str) -> Thread:
+        """#1629: a thread of `ch` by a bus id this session's memory lacks (it joined later, or
+        the memory let it go), read from the bridge's history (RT-6.42 step 11). Only to a bridge
+        whose signal names piece 13: an older one refuses the payload's key. What is read is only
+        shown (`_bus_thread_of`). The refusals are literals (#702): `ch` comes from the caller's
+        id, so it is not in their text; a failure that may carry the bridge's words stays a
+        `NatsPortError`, judged by the credential scan."""
+        bus = self._live()
+        if bus is None or getattr(bus, "_nc", None) is None:
+            raise BusNotFound(f"{_NOT_HELD}, and the bus is not connected to ask the bridge's history")
+        if BUS_THREAD_PIECE not in bus.bridge_pieces(ch):
+            raise BusNotFound(f"{_NOT_HELD}, and the channel's bridge reads no thread by its bus id "
+                              "(it does from 0.133.0)")
+        try:
+            last, got = await self._history(ch, nats_thread=asked)
+            return await self._bus_thread_of(ch, last, got)
+        except _HistoryError as exc:
+            raise NatsPortError(f"{_NOT_HELD}, and the channel's history was not read ({exc})") from None
+        except Exception as exc:  # noqa: BLE001 — the bridge's refusal, by its code
+            if getattr(exc, "code", "") == "not_found":
+                raise BusNotFound(f"{_NOT_HELD}, and the channel's history has no copy of it either") from None
+            if self._thread_not_in(exc):
+                raise NatsPortRefusal("the bridge does not count this session as a member of that "
+                                      "channel yet: ask again in a moment") from None
+            raise NatsPortError(f"{_NOT_HELD}, and the channel's history was not read "
+                                f"({str(exc)[:160] or type(exc).__name__})") from None
+
+    async def _bus_thread_of(self, ch: str, last: Mapping[str, Any] | None, got: list[Any]) -> Thread:
+        """The bridge's answer to a bus id's thread, for showing only (#1629): what this session's
+        memory holds of the thread counts, never the copy, and no post stands twice. A copy the
+        memory lacks keeps Mattermost's author and props and takes its bus id (`_shown_copies`),
+        so an agent answers in the thread by it; it approves, assigns and confirms nothing a direct
+        read would not, and a person's reply in it is shown as the Mattermost thread read shows it."""
+        root_mm = _text(last, "thread") if last is not None else ""
+        if not _ID.fullmatch(root_mm):
+            raise _HistoryError("the bridge's history thread names no root")
+        kept = _thread_raws([raw for raw in got if isinstance(raw, Mapping)], root_mm)
+        copies = await self._history_copies(ch, kept)
+        shown = {**self._shown_copies(ch, kept), **copies}
+        root = shown.get(root_mm, root_mm)
+        posts: dict[str, Post] = {p.id: p for p in self._memory_thread(ch, root)}
+        for raw in kept:
+            post = await self._shown_post(ch, raw, shown)
+            if post is not None and post.id not in posts:
+                posts[post.id] = post
+        if root not in posts:
+            raise _HistoryError("the bridge's history thread has no root among its posts")
+        self._note_mm(root_mm, ch)
+        ordered = sorted(posts.values(), key=lambda p: p.create_at)
+        return Thread(root, order=tuple(p.id for p in ordered), posts=tuple(ordered))
+
+    def _shown_copies(self, ch: str, raws: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+        """#1629: the bridge's copies in a bus id's thread by their `<prefix>nats_id` of `ch`,
+        Mattermost id -> bus id, for showing only. The bridge marks a bot's post (`bot`), and
+        the bridge checked the asked copy's prop itself; the author is not taken for the sender
+        (`_history_copies` alone does that, for posts the memory holds)."""
+        out: dict[str, str] = {}
+        for raw in raws:
+            props = raw.get("props")
+            if raw.get("bot") is not True or not isinstance(props, Mapping):
+                continue
+            got = parse_post_id(str(props.get(f"{self._s.props_prefix}{_NATS_ID}", "")))
+            if got is not None and got[0] == ch and _text(raw, "id"):
+                out[_text(raw, "id")] = post_id(ch, got[1])
+        return out
+
+    async def _shown_post(self, ch: str, raw: Mapping[str, Any], shown: Mapping[str, str]) -> Post | None:
+        """One post of a bus id's thread: the memory's own where it holds the copy's post, else
+        the history's under the copy's bus id (#1629)."""
+        bus_id = shown.get(_text(raw, "id"))
+        if bus_id is not None:
+            got = parse_post_id(bus_id)
+            held = self._posts.get(ch)
+            mine = held.get(got[1]) if got is not None and held is not None else None
+            if mine is not None:
+                return mine
+        post = self._history_post(ch, raw, shown)
+        if post is None or bus_id is None:
+            return post
+        root = shown.get(post.root_id, post.root_id)
+        return dataclasses.replace(post, id=bus_id, root_id=root,
+                                   raw=MappingProxyType({**post.raw, "id": bus_id, "root_id": root}))
 
     def known_post(self, post_id: str) -> Post | None:
         """The post `post_id` as this session's NATS memory holds it, a DM (`n1:@dm:<seq>`) too, None when it holds

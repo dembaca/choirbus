@@ -212,7 +212,7 @@ PROVEN = {
     "bridge_records/bridge_signal.json":
         "bbe4ca75d32e3e6e467e839738dcdc9584cf23c22acc4e82991253d282427924",
     "bridge_records/bridge_signal_prefix_pieces.json":
-        "755e26107a300e9c707fbfdb1112dda4ac36ca9cb9f9663ccc3cd45eb35f617c",
+        "bb2f0a951950955ef978f1dd7a40a88687c2cc05903b14919607c7f9bdf51449",
     "bridge_records/dm_relay.json":
         "b5a0a05931705f281646c49e16def4a1cf33754e4130d756cb119c81cace32b7",
     "bridge_records/goal_record.json":
@@ -328,13 +328,14 @@ def test_every_host_reads_the_record_of_a_bot_that_is_gone(host: str, monkeypatc
 @pytest.mark.parametrize("host", HOSTS)
 @pytest.mark.parametrize("name, prefix, pieces", [
     ("bridge_signal.json", "", frozenset({6, 7})),
-    ("bridge_signal_prefix_pieces.json", "ab-", frozenset({6, 7, 8, 10, 14})),
+    ("bridge_signal_prefix_pieces.json", "ab-", frozenset({6, 7, 8, 10, 13, 14})),
 ])
 def test_every_host_reads_the_bridge_signal(host: str, name: str, prefix: str, pieces: frozenset[int],
                                             monkeypatch: pytest.MonkeyPatch) -> None:
     """Without `bot_prefix` and with it (the agents' own bots); `pieces` 6 and 7 are
-    always named since ADR-032. The second is what a wired bridge writes since 0.132.0, piece 14
-    among them (#1380): an older host reads the signal whole and has no use for that number."""
+    always named since ADR-032. The second is what a wired bridge writes since 0.133.0, piece 14
+    (#1380, from 0.132.0) and 13 (a thread read by its bus id, #1629) among them: an older host
+    reads the signal whole and has no use for those numbers."""
     mods, from_tag = _readers(host, monkeypatch)
     assert mods["natsbus"].decode_bridge_signal_pieces(_raw(name), "home") == (float(EXP), prefix, pieces)
     check_proven(from_tag, _digests, PROVEN)
