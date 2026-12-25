@@ -1740,6 +1740,8 @@ class NatsPort:
         for ev in self._unheard_people:  # the inbox drops what its backfill read too (_seen_ids)
             if _event_ms(ev) >= floor:
                 q.put_nowait(ev)
+            elif ev.mark is not None:
+                ev.mark.settle()  # RT-6.65: older than the backfill reads: dropped, as the inbox would
         self._unheard_people.clear()
         self._subs.append(q)
         return q
@@ -3788,9 +3790,15 @@ class NatsPort:
                 self._person_replies[post.id] = post
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
-            self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed))
+            self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed,
+                                        mark=self._pin(ch, ev.stream_seq)))
             return
         self._on_person_reaction(ev, cid)
+
+    def _pin(self, ch: str, seq: int) -> backlog.Pin | None:
+        """RT-6.65: the durable people position of `ch` stays before `seq` until the inbox lets the event go."""
+        b = getattr(self._bus, "backlog", None)
+        return b.pin(ch, seq) if isinstance(b, backlog.Backlog) else None
 
     def _on_person_reaction(self, ev: natsbus.PersonEvent, cid: str) -> None:
         """_on_person's reaction or its removal: judged, kept for the reads and told, unless its
@@ -3815,7 +3823,7 @@ class NatsPort:
         self._judge(("reaction", m.mm, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
         if seq is None:
             self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=m.mm, emoji_name=m.emoji, create_at=ms), cid,
-                                            replayed=ev.replayed))
+                                            replayed=ev.replayed, mark=self._pin(ch, ev.stream_seq)))
             return
         target = post_id(ch, seq)
         self._judge(("reaction", target, m.emoji, ev.anchor), ev.anchor, lift=not ev.replayed)
@@ -3823,7 +3831,7 @@ class NatsPort:
             return
         self._keep_reaction(ch, seq, m.emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=m.emoji, create_at=ms), cid,
-                                        replayed=ev.replayed))
+                                        replayed=ev.replayed, mark=self._pin(ch, ev.stream_seq)))
 
     def _keep_reaction(self, ch: str, seq: int, emoji: str, uid: str, ms: int) -> None:
         """A person's reaction on the NATS post `seq` of `ch`, kept for the reads only with its post."""
@@ -4012,7 +4020,7 @@ class NatsPort:
         self._keep_reaction(ch, got.ask, emoji, uid, ms)
         self._tell_person(ReactionEvent(Reaction(user_id=uid, post_id=target, emoji_name=emoji, create_at=ms),
                                         cid, via=CONSOLE, answer_seq=ev.stream_seq,
-                                        signed=signed))
+                                        signed=signed, mark=self._pin(ch, ev.stream_seq)))
         return ""
 
     def _keep_foreign(self, ev: natsbus.AnswerEvent) -> None:

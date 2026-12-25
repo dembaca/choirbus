@@ -2,8 +2,8 @@
 of the agent ran, read back whole or not at all.
 
 The first login of a process asks the login service to start each people consumer at the backlog's start
-(`starts`): one before the oldest open ask under 24 h, or the last people position the previous process
-handled, whichever is older. Its hello carries `cuts`, a new random id per login, and the login service
+(`starts`): one before the oldest open ask under 24 h, or the durable people position the previous process
+left, whichever is older; that position alone where no ask is open, after a clean `bye` too. Its hello carries `cuts`, a new random id per login, and the login service
 answers in the channel record with `cut`: that id and the channels whose start the stream no longer held.
 What the consumers deliver until a delivery says nothing more is pending is held here (`Backlog.add`), all
 of it, beyond the 200 events a closed inbox keeps; only once the record for this very id, the attestation and
@@ -16,14 +16,18 @@ the presences are read is it evaluated (`Backlog.due`):
   delivery past number 1, nothing that caught up within SETTLE_SEC): every answer of it lapses, and the agent asks anew.
 
 The crash rule: after a crash (no clean `bye`) whose last sign of life is under CRASH_SEC old, what came past
-the last handled position counts as it would have today, every post and reaction; after a clean `bye`, or
+the durable position counts as it would have today, every post and reaction; after a clean `bye`, or
 later, only answers to open asks count. What the server stored after the process's first login began (up to
 SKEW_SEC before it only past the handled position) is live and goes on whatever the verdict, on an open ask by the latest state per person; SETTLE_SEC runs from the last login that succeeded. What is held is never
 handed out before the verdict, and a verdict goes on in stream order; the server judges each released event as
 every other, the 24 h by its delivery too (RT-6.11).
 
-A small file per agent (`marks_path`) keeps the last handled people position per channel, the time of the
-last sign of life and whether the process ended with a clean `bye`.
+A small file per agent (`marks_path`) keeps the durable people position per channel (`Backlog.handled`), the
+time of the last sign of life and whether the process ended with a clean `bye`. It is not the bus's in-process
+cursor: it moves once an event reached the agent (`Pin`: the inbox handed it over) or its verdict dropped it, and
+never past one still on its way, queued or held back, the foreign gate's included (RT-6.63) until its ask is
+answered. The next process's first hello sends it, after a clean `bye` too, so the consumer starts after it; what
+comes back goes through the evaluation above.
 """
 
 from __future__ import annotations
@@ -59,11 +63,14 @@ def new_cuts_id() -> str:
 
 @dataclass
 class Marks:
-    """The last handled people position per channel, the last sign of life (epoch s) and a clean `bye`."""
+    """The durable people position per channel, the last sign of life (epoch s) and a clean `bye`; `carried` the
+    channels whose position an earlier process left (a clean end, an old crash) and this one has not moved yet:
+    after its crash what lies past such a position does not count as today."""
 
     seq: dict[str, int] = field(default_factory=dict)
     at: float = 0.0
     clean: bool = True
+    carried: set[str] = field(default_factory=set)
 
     def fresh_crash(self, now: float) -> bool:
         """A crash whose consumer would still run today: what came past `seq` counts as today."""
@@ -79,14 +86,16 @@ def load_marks(path: Path) -> Marks:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         seq = {str(k): int(v) for k, v in raw["seq"].items() if int(v) > 0}
-        return Marks(seq, float(raw["at"]), raw["clean"] is True)
+        carried = {str(c) for c in raw.get("carried", [])} & set(seq)
+        return Marks(seq, float(raw["at"]), raw["clean"] is True, carried)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return Marks()
 
 
 def save_marks(path: Path, marks: Marks) -> None:
     """Written whole (a temporary file renamed); a failure is logged, the bus goes on."""
-    body = json.dumps({"seq": marks.seq, "at": round(marks.at, 3), "clean": marks.clean})
+    body = json.dumps({"seq": marks.seq, "at": round(marks.at, 3), "clean": marks.clean,
+                       "carried": sorted(marks.carried)})
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
@@ -98,10 +107,12 @@ def save_marks(path: Path, marks: Marks) -> None:
 
 def starts(open_asks: Mapping[str, Iterable[int]], marks: Marks, now: float) -> dict[str, int]:
     """Channel -> the people position the first hello sends (`@hu.<channel>`): one before the oldest open
-    ask, or the last handled position, the older; after a fresh crash the handled position alone too."""
+    ask, or the durable position, the older; the durable position alone where no ask is open, after a clean
+    `bye` too, so a consumer made anew starts after it. `now` is unused: the crash rule judges what comes back
+    (`Backlog._processed`), not where it starts."""
+    del now
     out = {ch: s for ch, seqs in open_asks.items() if (s := _first_start(seqs, marks.seq.get(ch))) is not None}
-    if marks.fresh_crash(now):
-        out.update({ch: seq for ch, seq in marks.seq.items() if ch not in out})
+    out.update({ch: seq for ch, seq in marks.seq.items() if ch not in out})
     return out
 
 
@@ -216,14 +227,30 @@ class Kept:
 
 
 def _marks_of(path: Path, prior: Marks | None, now: float) -> tuple[Marks, Marks]:
-    """(the previous process's marks, this process's own, written as running). The own keep the handled
-    positions only after a fresh crash, which this process reads on from: past a clean end or an old crash it
-    starts with new messages, and a crash of its own must not read back from a position of before."""
+    """(the previous process's marks, this process's own, written as running). The own keep the durable
+    positions, which this process reads on from; past a clean end or an old crash they are `carried` until this
+    process moves them, so a crash of its own reads back what lies past them as answers alone, never as today."""
     if prior is not None:
         return prior, replace(load_marks(path), at=now, clean=False)
     found = load_marks(path)
-    seq = dict(found.seq) if found.fresh_crash(now) else {}
-    return found, Marks(seq, now, False)
+    carried = set(found.carried) if found.fresh_crash(now) else set(found.seq)
+    return found, Marks(dict(found.seq), now, False, carried)
+
+
+class Pin:
+    """A person's event of `ch` at `seq` on its way to the agent (RT-6.65): the durable position stays before it
+    while the inbox's queue (`queued`) or the foreign gate (`held`, RT-6.63) keeps it. `settle` after every step
+    lets it go once neither does: handed over, or dropped by a verdict."""
+
+    __slots__ = ("_owner", "ch", "held", "queued", "seq")
+
+    def __init__(self, owner: Backlog, ch: str, seq: int) -> None:
+        self._owner, self.ch, self.seq = owner, ch, seq
+        self.queued = self.held = False
+
+    def settle(self) -> None:
+        if not (self.queued or self.held):
+            self._owner._unpin(self)
 
 
 @dataclass
@@ -262,6 +289,8 @@ class Backlog:
         self.login_at = 0.0   # the last login that succeeded: SETTLE_SEC runs from it
         self.live_from = 0.0  # the first login that succeeded began: what the server took since is live
         self._attempt = 0.0
+        self._cursor: dict[str, int] = {}  # the bus's cursor per channel (`handled`)
+        self._pins: dict[str, list[Pin]] = {}
         if not self._chans:
             self.settled.set()
         save_marks(self.path, self.marks)
@@ -370,7 +399,7 @@ class Backlog:
         """The previous process's handled position of `ch`, and whether past it counts as today: a fresh crash
         of a process that had handled that channel (none: only answers to open asks)."""
         seq = self.prior.seq.get(ch, 0)
-        return seq, self.fresh and seq > 0
+        return seq, self.fresh and seq > 0 and ch not in self.prior.carried
 
     def more(self, ch: str) -> tuple[list[Item], list[Item]]:
         """What came for a judged channel while its verdict was handed on: live goes on, the rest as a lapse."""
@@ -408,13 +437,38 @@ class Backlog:
         return any(counts(who, emoji) for who, emoji in self.answered.pop((ch, seq), []))
 
     def handled(self, ch: str, seq: int) -> None:
-        """A person's event of `ch` was handled: the mark follows the bus's cursor, which never goes back but
-        at a stream made anew (`reset`)."""
-        self.marks.seq[ch] = seq
+        """The bus's cursor of `ch` passed `seq` (a person's event handed on or dropped): the durable position
+        follows it up to the first event still pinned (`pin`)."""
+        self._cursor[ch] = seq
+        self._advance(ch)
+
+    def pin(self, ch: str, seq: int) -> Pin:
+        """A person's event goes on to the inbox: the durable position stays before it until it is let go."""
+        p = Pin(self, ch, seq)
+        self._pins.setdefault(ch, []).append(p)
+        return p
+
+    def _unpin(self, p: Pin) -> None:
+        pins = self._pins.get(p.ch, [])
+        if p in pins:
+            pins.remove(p)
+            self._advance(p.ch)
+
+    def _advance(self, ch: str) -> None:
+        """The durable position of `ch`: the cursor, never past an event still pinned, never back."""
+        to = self._cursor.get(ch, 0)
+        if pins := self._pins.get(ch):
+            to = min(to, min(p.seq for p in pins) - 1)
+        if to > self.marks.seq.get(ch, 0):
+            self.marks.seq[ch] = to
+            self.marks.carried.discard(ch)
         self.alive()
 
     def reset(self, ch: str) -> None:
-        """`BUS` was made anew: the handled position of `ch` is another stream's."""
+        """`BUS` was made anew: the positions of `ch` are another stream's."""
+        self._cursor.pop(ch, None)
+        self._pins.pop(ch, None)
+        self.marks.carried.discard(ch)
         if self.marks.seq.pop(ch, None) is not None:
             self.alive()
 
@@ -423,6 +477,7 @@ class Backlog:
         save_marks(self.path, self.marks)
 
     def bye(self) -> None:
-        """A clean end: the next process counts only answers to open asks."""
+        """A clean end: the next process starts after the durable positions and counts only answers to open asks
+        and what is new."""
         self.marks.clean = True
         self.alive()

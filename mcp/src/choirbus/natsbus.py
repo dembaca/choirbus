@@ -3262,7 +3262,7 @@ class NatsBus:
         self._last_time[where] = at
         self._bus_handed = max(self._bus_handed, stream_seq)
         if where.startswith("hu.") and self.backlog is not None:
-            self.backlog.handled(where[3:], stream_seq)  # RT-6.65: the people mark
+            self.backlog.handled(where[3:], stream_seq)  # RT-6.65: the durable mark, up to what is still pinned
 
     def _stream_reset(self, where: str, consumer_seq: int, stream_seq: int, at: int) -> None:
         """A BUS stream made anew restarts its sequences, as a presence consumer made anew does
@@ -3347,6 +3347,8 @@ class NatsBus:
                 pass
         self._connected = False
         self._nc = None
+        if self.backlog is not None:
+            self.backlog.alive()  # RT-6.65: the durable people positions written at every end, a bye or not
 
     def _cancel_timers(self) -> None:
         for t in (self._renew_task, self._gap_task, self._flush_task):
