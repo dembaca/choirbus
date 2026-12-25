@@ -445,6 +445,62 @@ async def test_an_early_presence_kept_across_an_outage_goes_out_once_on_the_reco
         await sub.unsubscribe()
 
 
+@pytest.mark.parametrize("released", ["while _open still syncs", "after _open"])
+async def test_an_early_presence_in_the_heartbeats_hands_at_the_reconnect_goes_out_once(
+        rig: Rig, released: str) -> None:
+    """#699: the heartbeat has taken the ask and still reads the level of signed approvals when
+    the reconnect's own presence goes out: the ask is sent by that one, not again."""
+    bus, _ = await rig.agent("alice", bus_kw={"heartbeat_sec": 120})
+    got: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    async def seen(msg: Any) -> None:
+        got.put_nowait(json.loads(msg.data))
+
+    sub = await rig.admin.subscribe(f"presence.*.{bus.name}", cb=seen)
+    await rig.admin.flush()
+    await wait_until(lambda: bus.connected and bus.synced, 10, "the bus connected and synced")
+    held, release = asyncio.Event(), asyncio.Event()
+    watch_level, sync = bus._watch_level, bus._sync
+
+    async def held_once() -> dict[str, Any] | None:
+        if not held.is_set():  # the first call is the heartbeat's
+            held.set()
+            await release.wait()
+        return await watch_level()
+
+    syncs = 0
+
+    async def releasing(nc: Any, timeout: int = natsbus.SYNC_SEC) -> None:
+        nonlocal syncs
+        syncs += 1
+        if syncs == 2 and released == "while _open still syncs":  # published, not yet connected
+            release.set()
+            await asyncio.sleep(0.2)
+        await sync(nc, timeout=timeout)
+
+    bus._watch_level, bus._sync = held_once, releasing  # type: ignore[method-assign, assignment]
+    try:
+        old = bus._nc
+        bus._connected = False
+        until = int(time.time()) + 600
+        bus.shown_source = lambda: {"home": "home", "emoji": WORKING, "text": "working · ~home", "until": until}
+        bus.presence_soon()
+        await asyncio.wait_for(held.wait(), 5)
+        await bus._open()
+        if old is not None:
+            await old.close()
+        release.set()
+        await asyncio.sleep(2 * natsbus.PRESENCE_RETRY_SEC + 0.5)
+        bodies = []
+        while not got.empty():
+            bodies.append(got.get_nowait())
+        shown = [b for b in bodies if b.get("shown", {}).get("until") == until]
+        assert len(shown) == 1, bodies
+    finally:
+        release.set()
+        await sub.unsubscribe()
+
+
 async def test_the_header_line_is_a_request_to_the_bridge(rig: Rig) -> None:
     """`<req>.header.<agent>`, answered on deliver.<agent>.req.<request id>; an error answer
     raises, so the line is tried again."""

@@ -3077,6 +3077,7 @@ class NatsBus:
         # beside that level, read in a thread; the MCP server sets it, None states none.
         self.waived_source: Callable[[Any], list[str]] | None = None
         self._presence_soon = asyncio.Event()  # presence_soon: the heartbeat sends now
+        self._open_presences = 0  # the presences _open has set out to send: each covers the asks before it
         self._dm: dict[str, bool] = {}  # agent -> its newest presence states DMs over NATS
         # agent -> its newest presence states that it reads its DM lane (RT-6.36 step 7): a
         # sender without a Mattermost path of its own may DM it over NATS
@@ -3498,6 +3499,7 @@ class NatsBus:
             # #699: this presence states the status now, so an early one still kept from the
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
+            self._open_presences += 1
             await nc.publish(self._presence_subject, self._presence_body("online", approvals))
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
@@ -3872,10 +3874,12 @@ class NatsBus:
                 pass
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
+            opened = self._open_presences
             approvals = await self._watch_level()  # before the presence, which states what holds now
             nc = self._nc
-            sent = False
-            if nc is not None and self._connected:
+            # an ask taken before a reconnect's own presence went out is sent by that one
+            sent = soon and opened != self._open_presences
+            if not sent and nc is not None and self._connected:
                 try:
                     await nc.publish(self._presence_subject, self._presence_body("online", approvals))
                     sent = True
