@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Any
 
-from . import a2a, config, files
+from . import a2a, config, files, unread
 from .model import Mark
 
 # Drain rounds per turn before a counter wait_for_events cannot clear counts
@@ -161,7 +161,10 @@ def _coordinator_of(coordinator: bool, plain: Callable[[Mapping[str, Any]], bool
 def _called(p: Mapping[str, Any], username: str, coord: bool) -> bool:
     """The post names the agent, or (RT-6.6 step 15) is a new agent's fyi HELLO with an open task,
     which wakes the holder as the push does."""
-    return named(p, username) or (coord and bool(p.get("joined_open")))
+    message = str(p.get("message") or "")
+    # As the push reads it: a marked name alone calls nobody; a broadcast or a post for all does.
+    marked = unread.marked_name_alone(message, "", username) and not (p.get("to") == "all" or unread.everyone(message))
+    return (not marked and named(p, username)) or (coord and bool(p.get("joined_open")))
 
 
 def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]], *,
