@@ -49,20 +49,20 @@ def _seqs(items: list[Item]) -> list[int]:
 
 def test_a_yes_taken_back_is_no_answer_and_the_latest_answer_counts_alone() -> None:
     asks_ = frozenset({ASK})
-    assert backlog.survivors([_r(41), _r(42, kind=UNREACTION)], asks_, 0, False) == []
-    assert _seqs(backlog.survivors([_r(41), _r(42, NO)], asks_, 0, False)) == [42]
+    assert backlog.survivors([_r(41), _r(42, kind=UNREACTION)], asks_, 0, backlog.NEVER) == []
+    assert _seqs(backlog.survivors([_r(41), _r(42, NO)], asks_, 0, backlog.NEVER)) == [42]
     console = Item(43, "dembaca", ANSWER, ASK, "no")
-    assert _seqs(backlog.survivors([_r(41), console], asks_, 0, False)) == [43]
+    assert _seqs(backlog.survivors([_r(41), console], asks_, 0, backlog.NEVER)) == [43]
     # each person's own state: another person's yes stands
-    assert _seqs(backlog.survivors([_r(41), _r(42, anchor="bob"), _r(43, kind=UNREACTION)], asks_, 0, False)) == [42]
+    assert _seqs(backlog.survivors([_r(41), _r(42, anchor="bob"), _r(43, kind=UNREACTION)], asks_, 0, backlog.NEVER)) == [42]
     # a remark and a reply stand beside the answer
     reply = Item(44, "dembaca", POST, ASK)
-    assert _seqs(backlog.survivors([_r(41, "eyes"), _r(42), reply], asks_, 0, False)) == [41, 42, 44]
+    assert _seqs(backlog.survivors([_r(41, "eyes"), _r(42), reply], asks_, 0, backlog.NEVER)) == [41, 42, 44]
 
 
 def test_a_withdrawal_of_an_answer_already_handed_on_is_told() -> None:
     """The yes at 41 was handled before the crash (the mark at 41): its withdrawal at 42 goes on, the yes not."""
-    got = backlog.survivors([_r(41), _r(42, kind=UNREACTION)], frozenset({ASK}), 41, False)
+    got = backlog.survivors([_r(41), _r(42, kind=UNREACTION)], frozenset({ASK}), 41, backlog.NEVER)
     assert _seqs(got) == [42]
 
 
@@ -132,7 +132,7 @@ def test_a_start_by_time_delivers_more_and_what_lies_before_the_start_is_no_part
 # --- the crash rule ------------------------------------------------------------------------------
 
 def _marks(path: Path, seq: int, at: float, clean: bool) -> None:
-    backlog.save_marks(path, Marks({"home": seq}, at, clean))
+    backlog.save_marks(path, Marks({"home": seq}, at, clean, {"home": seq + 1}))
 
 
 def test_the_start_is_the_older_of_the_oldest_ask_and_the_handled_position(tmp_path: Path) -> None:
@@ -196,7 +196,7 @@ def test_an_unsigned_answer_read_back_on_a_pinned_host_approves_nothing(monkeypa
                                                                         cls: str) -> None:
     monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: trust.State(True, (), problem="pinned"))
     asks.add("bot1", "n1:home:40", "alice", "n1:home:40", typed={"class": cls})
-    [kept] = backlog.survivors([_r(41)], frozenset({ASK}), 0, False)
+    [kept] = backlog.survivors([_r(41)], frozenset({ASK}), 0, backlog.NEVER)
     assert kept.answer
     assert server._unsigned_approval("bot1", "n1:home:40", "reaction", {"answer": "yes"})
 
@@ -467,9 +467,9 @@ def test_a_position_of_before_a_clean_end_is_no_crash_position(tmp_path: Path, m
     path = tmp_path / "m.json"
     _marks(path, 100, 1000.0 - 5 * 86400, clean=True)
     Backlog(path, {}, now=1000.0)
-    assert backlog.load_marks(path).seq == {"home": 100} and backlog.load_marks(path).carried == {"home"}
+    assert backlog.load_marks(path).seq == {"home": 100} and backlog.load_marks(path).today == {}
     third = Backlog(path, {}, now=1060.0)
-    assert third.fresh and third.starts() == {"home": 100} and third._processed("home") == (100, False)
+    assert third.fresh and third.starts() == {"home": 100} and third._processed("home") == (100, backlog.NEVER)
     _marks(path, 100, 1000.0 - 5 * 86400, clean=True)
     monkeypatch.setattr(backlog, "marks_path", lambda key: path)
     monkeypatch.setattr(nats_port, "_open_ask_seqs", lambda key, now: {"home": [120]})

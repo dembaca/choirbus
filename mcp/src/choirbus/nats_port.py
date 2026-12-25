@@ -541,15 +541,19 @@ def _open_ask_seqs(uid: str, now: float) -> dict[str, list[int]]:
     return out
 
 
-def _backlog_of(key: str, priors: dict[str, backlog.Marks]) -> backlog.Backlog | None:
+def _backlog_of(key: str, priors: dict[str, backlog.Marks],
+                channels: Iterable[str] | None = None) -> backlog.Backlog | None:
     """The people's backlog of the session's state key (RT-6.65); None without a key or when it cannot be read.
-    `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own."""
+    `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own;
+    `channels` the ones the settings name: the positions of others are deleted (`Backlog.serves`)."""
     if not key:
         return None
     try:
         now = time.time()
         kept = backlog.Kept(backlog.marks_path(session_file.state_key(key)), priors.get(key))
         b = backlog.Backlog(kept, _open_ask_seqs(key, now), now)
+        if channels is not None:
+            b.serves(channels)
     except Exception as exc:  # noqa: BLE001 — no backlog: the answers lapse as before
         log.info("nats: the people's backlog was not read: %s", type(exc).__name__)
         return None
@@ -1190,7 +1194,7 @@ class NatsPort:
                               on_person=self._on_person, on_notice=self._on_notice,
                               session=self._session, since=since, **self._bus_options)
                 self._bus = bus
-                bus.backlog = _backlog_of(key, self._backlog_prior)  # RT-6.65: the people's backlog of its open asks
+                bus.backlog = _backlog_of(key, self._backlog_prior, getattr(bus, "channels", None))  # RT-6.65: the people's backlog of its open asks
                 bus.on_person_gap = self._person_gap
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed

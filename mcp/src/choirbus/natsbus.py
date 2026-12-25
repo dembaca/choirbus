@@ -3204,7 +3204,10 @@ class NatsBus:
     def _backlog_holds(self, d: _Delivery) -> bool:
         """Whether the delivery is held for the backlog of its channel (RT-6.65)."""
         b = self.backlog
-        if b is None or not b.holds(d.channel):
+        if b is None:
+            return False
+        b.renewed(d.channel, d.ack.stream_seq, d.ack.time)  # a BUS made anew while no process ran (RT-6.65 step 1)
+        if not b.holds(d.channel):
             return False
         b.delivered(d.channel, d.ack.consumer_seq)  # a consumer begun past number 1 is no whole backlog
         item = _backlog_item(d)
@@ -3262,7 +3265,7 @@ class NatsBus:
         self._last_time[where] = at
         self._bus_handed = max(self._bus_handed, stream_seq)
         if where.startswith("hu.") and self.backlog is not None:
-            self.backlog.handled(where[3:], stream_seq)  # RT-6.65: the durable mark, up to what is still pinned
+            self.backlog.handled(where[3:], stream_seq, at / 1000)  # RT-6.65: the durable mark, up to what is still pinned
 
     def _stream_reset(self, where: str, consumer_seq: int, stream_seq: int, at: int) -> None:
         """A BUS stream made anew restarts its sequences, as a presence consumer made anew does
