@@ -345,7 +345,11 @@ def _thumb(seq: int, emoji: str = "+1", done: bool = False, kind: str = REACTION
     ([_thumb(60), _thumb(61, "-1", done=True), _thumb(62, done=True)], []),  # yes, no, yes: the first yes not
     ([_go(60), _thumb(61, done=True)], [60]),                 # a signed go waiting, then its 👍 handed over
     ([_go(59), _go(60, signed=False), _thumb(61, done=True)], [59, 60]),  # the waiting word keeps its proof
-    ([_go(60), _thumb(61, "-1"), _thumb(62, "-1", kind=backlog.UNREACTION), _thumb(63)], [63]),  # a withdrawal between
+    # a 👎 taken back no longer stands: the signed go and the 👍 are one run again
+    ([_go(60), _thumb(61, "-1"), _thumb(62, "-1", kind=backlog.UNREACTION), _thumb(63)], [60, 63]),
+    ([_thumb(60), _thumb(61, done=True)], [60]),              # the same 👍 again, handed over: the waiting one goes on
+    ([_thumb(60, "-1"), _go(61), _thumb(62, "-1", done=True)], []),  # a no again handed over: the go stays taken back
+    ([_thumb(60, done=True), _thumb(61, "-1"), _thumb(62, "-1", kind=backlog.UNREACTION), _thumb(63, done=True)], []),
 ])
 def test_a_signed_go_before_the_same_word_unsigned_goes_on_and_never_past_a_no(items: list[Item],
                                                                                  goes_on: list[int]) -> None:
@@ -353,8 +357,17 @@ def test_a_signed_go_before_the_same_word_unsigned_goes_on_and_never_past_a_no(i
     unsigned (a 👍 in the chat) hands on both, so a pinned host still gets the proof. A different word between them
     (a 👎, a console no) means the go was taken back: it never comes back to life. What the previous process handed
     over (`done`) counts for the last word but never goes on: where it is the last word, the newest waiting one of
-    the same word before it goes on in its place, none past another word or a withdrawal."""
+    the same word before it goes on in its place, none past another word that still stands; a withdrawn one ends no
+    run."""
     assert _seqs(backlog.survivors(items, frozenset({ASKED}), 0, backlog.NEVER)) == goes_on
+
+
+def test_the_withdrawal_of_a_thumb_handed_over_is_told_also_after_an_earlier_one_that_waited() -> None:
+    """RT-6.65 step 4: dembaca's 👍 at 60 waited and was taken back at 61, the 👍 at 62 was handed over (`done`) and
+    taken back at 63. What the withdrawal at 63 bears on is the 👍 at 62, the newest before it: it is told; the
+    withdrawal at 61, of a 👍 never handed on, is not."""
+    items = [_thumb(60), _thumb(61, kind=backlog.UNREACTION), _thumb(62, done=True), _thumb(63, kind=backlog.UNREACTION)]
+    assert _seqs(backlog.survivors(items, frozenset({ASKED}), 0, backlog.NEVER)) == [63]
 
 
 def _answer_body(proof: str = "") -> bytes:
@@ -454,6 +467,16 @@ def _crashed(path: Path, done: list[int]) -> Backlog:
     path.write_text(json.dumps({"seq": {"home": 59}, "at": time.time() - 5, "clean": False, "today": {"home": 60},
                                 "done": {"home": done}}))
     return Backlog(path, {"home": [ASKED]})
+
+
+def test_a_thumb_waiting_and_the_same_thumb_again_handed_over_comes_after_a_crash(tmp_path: Path) -> None:
+    """RT-6.65 steps 4 and 7: dembaca's 👍 at 60 waited in the queue when the same 👍 came again at 61 (a resend) and
+    was dropped as a repeat (`done`); the process crashed. The next process still hands on the yes at 60."""
+    b = _crashed(tmp_path / "m.json", [61])
+    b.add("home", Item(60, "dembaca", REACTION, ASKED, "+1", at=1.0), pending=1)
+    b.add("home", Item(61, "dembaca", REACTION, ASKED, "+1", at=1.0), pending=0)
+    keep, _dropped = _judge(b)
+    assert _seqs(keep) == [60]
 
 
 @pytest.mark.parametrize("events", [

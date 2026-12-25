@@ -207,71 +207,72 @@ def lapsed(items: Iterable[Item], today: int) -> list[Item]:
 
 
 def _standing(group: list[Item]) -> list[Item]:
-    """The person's events on one ask that still stand: a reaction not taken back, every answer and reply."""
-    reacted: dict[str, Item] = {}
+    """The person's events on one ask that still stand: a reaction not taken back (of an answer's emoji every one
+    since its last withdrawal, so a repeat handed over keeps the one still waiting; of a remark the newest), every
+    answer and reply."""
+    reacted: dict[str, list[Item]] = {}
     rest: list[Item] = []
     for i in sorted(group, key=lambda i: i.seq):
         if i.kind == REACTION:
-            reacted[i.emoji] = i
+            reacted[i.emoji] = [*(reacted.get(i.emoji, []) if i.answer else []), i]
         elif i.kind == UNREACTION:
             reacted.pop(i.emoji, None)
         else:
             rest.append(i)
-    return sorted([*reacted.values(), *rest], key=lambda i: i.seq)
+    return sorted([*(i for r in reacted.values() for i in r), *rest], key=lambda i: i.seq)
 
 
 def _told_back(i: Item, group: list[Item], processed: int) -> bool:
-    """A withdrawal past `processed`, not `done`, of a reaction that was handed on before it (or before the backlog,
-    or `done`)."""
+    """A withdrawal past `processed`, not `done`, of a reaction that was handed on before it: the newest one of that
+    emoji before it is `done` or at most `processed`, or there is none (before the backlog)."""
     if i.kind != UNREACTION or i.done:
         return False
     if i.seq <= processed:
         return False
-    before = [processed if g.done else g.seq for g in group
-              if g.kind == REACTION and g.emoji == i.emoji and g.seq < i.seq]
-    return not before or max(before) <= processed
+    before = [g for g in group if g.kind == REACTION and g.emoji == i.emoji and g.seq < i.seq]
+    last = max(before, key=lambda g: g.seq, default=None)
+    return last is None or last.done or last.seq <= processed
 
 
 def _settled(group: list[Item], processed: int) -> list[Item]:
     """The latest answer alone, the remarks and replies that stand, and a withdrawal of what was handed on; nothing
     `done`."""
-    kept = _latest(_standing(group), group)
+    kept = _latest(_standing(group))
     told = [i for i in group if _told_back(i, group, processed)]
     return [i for i in kept if i.seq > processed and not i.done] + told
 
 
-def _latest(standing: list[Item], group: list[Item]) -> list[Item]:
+def _latest(standing: list[Item]) -> list[Item]:
     """Of the answers that stand the last word (`_last_word`), with every remark and reply."""
     answers = [i for i in standing if i.answer]
-    return [*_last_word(answers, group), *(i for i in standing if not i.answer)]
+    return [*_last_word(answers), *(i for i in standing if not i.answer)]
 
 
 def _word(i: Item) -> tuple[Any, Any]:
     return a2a.answer_of(i.emoji), a2a.choice_of(i.emoji)
 
 
-def _same_run(answers: list[Item], group: list[Item]) -> list[Item]:
+def _same_run(answers: list[Item]) -> list[Item]:
     """The latest answer that stands and, newest first, those before it that say the same, up to the first other
-    word or withdrawal of an answer (`group`'s unreactions)."""
+    word that stands (a withdrawn one is no longer among `answers`)."""
     if not answers:
         return []
     last = answers[-1]
-    back = [i for i in group if i.kind == UNREACTION and i.answer and i.seq < last.seq]
     run = [last]
-    for i in sorted([*answers[:-1], *back], key=lambda i: i.seq, reverse=True):
-        if i.kind == UNREACTION or _word(i) != _word(last):
+    for i in reversed(answers[:-1]):
+        if _word(i) != _word(last):
             break
         run.append(i)
     return run
 
 
-def _last_word(answers: list[Item], group: list[Item]) -> list[Item]:
+def _last_word(answers: list[Item]) -> list[Item]:
     """The latest answer, but never one `done` (handed over by the previous process): where it is, the newest one
-    of the same word before it, with no other word or withdrawal between, goes on in its place; none where there is
+    of the same word before it, with no other word that stands between, goes on in its place; none where there is
     none, so a no handed over after a yes keeps the yes from coming back. Where the one that goes on is unsigned,
     the newest signed console answer of that run before it goes on too, first, so a host with pinned keys still gets
     its proof (RT-6.65 step 4)."""
-    waiting = [i for i in _same_run(answers, group) if not i.done]
+    waiting = [i for i in _same_run(answers) if not i.done]
     if not waiting:
         return []
     word = waiting[0]
