@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type MutableRefObject, type ReactNode } from "react"
+import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
   type MemberAnswers, type Operator } from "../api/types"
 import { loginHref, SignedOutError } from "../api/http"
@@ -15,6 +15,7 @@ import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
 import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./AskSign"
 import { useWaived, WAIVED_MARK } from "./waived"
+import { ForeignBox, foreignTitle, foreignWho, useForeignData, type ForeignData } from "./ForeignAsk"
 import "./Asks.css"
 
 export type { Sign } from "./AskSign"
@@ -180,8 +181,8 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {}, prefs = DEFAULT_PREFS,
   onPrefs = () => {}, onFollow }: {
   api: ConsoleApi
-  /** Open a home's Crown form on the Manage page (RT-6.54 step 9); without it no ask offers
-   * "Yes, and follow here". */
+  /** Open a home's follow form on the Manage page (RT-6.54 step 9); without it no ask offers
+   * "Yes, and accept tasks from <owner> here". */
   onFollow?: (home: string) => void
   /** The grouping and the folded groups, remembered per person (#800). */
   prefs?: Prefs
@@ -217,6 +218,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const offers = useFollowOffers(api, operator, onFollow)
   const signer = useSigner(api, operator, asks)
   const waived = useWaived(api, asks)
+  const foreign = useForeignData(api, asks)
   const [login, loginStale] = useLoginGate(operator)
   const focused = focusedAsk(all, focus)
   const focusKey = focused ? askKey(focused) : null
@@ -258,7 +260,8 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
           const count = counts[key]
           const fresh = freshOf(count, reads, ask.id)
           return (
-            <AskRow key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
+            <AskRow {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: thread !== null,
+              onAnswered, onLoginStale: loginStale })} key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
               waived={waived(ask)}
               onThread={thread}
               total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
@@ -271,6 +274,28 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
         }} />
     </SignerContext.Provider></FollowOffersContext.Provider>
   )
+}
+
+/** A marked ask's row (ADR-045): its title, only with a looked-up name, and the box that stands open on it
+ * where the person can answer here. Nothing for any other ask. */
+function foreignRow({ ask, api, cards, me, data, threads, onAnswered, onLoginStale }: {
+  ask: Ask; api: ConsoleApi; cards: readonly AgentCard[]; me: Operator | null; data: ForeignData | null
+  threads: boolean; onAnswered: () => void; onLoginStale: (href: string | null) => void
+}): { title?: string; box?: ReactNode } {
+  const info = ask.foreign
+  if (!info) return {}
+  const title = foreignTitle(info, foreignWho(info, me, data), askerName(ask, cards).text,
+    askerName({ by: info.who, displayName: "" }, cards))
+  if (me === null || !canAnswer(ask) || !mayType(ask, threads, me.memberAnswers)) return { title }
+  return { title, box: <ForeignBox key={`${askKey(ask)} ${info.iat}`} api={api} ask={{ ...ask, foreign: info }}
+    me={me} data={data} onAnswered={onAnswered} answer={(at) => sendForeign(api, ask, at, onLoginStale)} /> }
+}
+
+/** A marked ask's answer at a position, sent as any answer is: "Yes, and here", "Once" or "No". */
+async function sendForeign(api: ConsoleApi, ask: Ask, at: number, onLoginStale: (href: string | null) => void) {
+  const got = await sendAnswer(api, ask, answersOf(ask), at, ask.cardSha256 ?? null)
+  if (got.kind === "refused" && got.login) onLoginStale(got.login)
+  return got
 }
 
 /** The page's head: how many asks are open, where an answer goes, and Group by (#800). */
@@ -376,9 +401,39 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, loaded, state, row
   )
 }
 
+/** What makes a row unfold its ask: a click, Enter or the space bar. */
+function toggling(open: boolean, onToggle: () => void) {
+  return {
+    role: "button", tabIndex: 0, "aria-expanded": open, onClick: onToggle,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault()
+        onToggle()
+      }
+    },
+  }
+}
+
+/** Whose the ask is to answer, and whether it is a foreign request's (ADR-045). */
+function RowChips({ ask }: { ask: Ask }) {
+  return (
+    <span className="asks__chip">
+      {ask.foreign && <span className="chip">request</span>}
+      {ask.forMe === null && <span className="muted" title="no operator anchor until the login's own record has arrived">n/a</span>}
+      {ask.forMe && <span className="chip chip--for-me" title="asked human: you">for you</span>}
+      {!ask.forMe && ask.mayAnswer &&
+        <span className="chip chip--may-answer" title="an agent whose owner or trusts name you">may answer</span>}
+    </span>
+  )
+}
+
 /** One ask's row and, unfolded, its detail (the children). */
-function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived }: {
+function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived, title, box }: {
   ask: Ask
+  /** In place of the ask's need. */
+  title?: string
+  /** Stands open under the row, which then unfolds nothing. */
+  box?: ReactNode
   waived: boolean
   /** null: no thread here (a member's read-only view, ADR-035). */
   onThread: ((ask: Ask) => void) | null
@@ -392,22 +447,10 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
 }) {
   return (
     <li {...item}>
-      <div className="asks__row" role="button" tabIndex={0} aria-expanded={open}
-        onClick={onToggle}
-        onKeyDown={(e) => {
-          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault()
-            onToggle()
-          }
-        }}>
-        <span className="asks__chip">
-          {ask.forMe === null && <span className="muted" title="no operator anchor until the login's own record has arrived">n/a</span>}
-          {ask.forMe && <span className="chip chip--for-me" title="asked human: you">for you</span>}
-          {!ask.forMe && ask.mayAnswer &&
-            <span className="chip chip--may-answer" title="an agent whose owner or trusts name you">may answer</span>}
-        </span>
+      <div className="asks__row" {...(box ? {} : toggling(open, onToggle))}>
+        <RowChips ask={ask} />
         <span className="asks__main">
-          <span className="asks__need">{ask.need}</span>
+          <span className="asks__need">{title ?? ask.need}</span>
           <span className="asks__meta small muted">
             <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
             {ask.human ?? "no listed human"} · {ask.kind}
@@ -432,7 +475,7 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
           <NewBadge n={fresh} />
         </button>}
       </div>
-      {open && children}
+      {box ?? (open && children)}
     </li>
   )
 }
@@ -804,7 +847,7 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
 /** What the answer buttons show for a state (AnswerHere keeps the state). */
 export function AnswerView({ answers, state, buttons, sendButton, status, who = null, follow, onPick, onSend, onCancel }: {
   answers: readonly string[]
-  /** "Yes, and follow <owner> here" (RT-6.54 step 9): the offer, and whether it is what was picked. */
+  /** "Yes, and accept tasks from <owner> here" (RT-6.54 step 9): the offer, and whether it is what was picked. */
   follow?: { offer: FollowOffer; picked: boolean }
   state: AnswerState
   buttons?: { current: (HTMLButtonElement | null)[] }
@@ -834,7 +877,7 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
       {follow && (
         <div className="asks__answers asks__answers--stack">
           <button type="button" disabled={busy || sent} aria-pressed={following} onClick={() => onPick(0, true)}>
-            <span>Yes, and follow {follow.offer.owner} here</span>
+            <span>Yes, and accept tasks from {follow.offer.owner} here</span>
           </button>
         </div>
       )}
@@ -842,9 +885,9 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
         <div className="asks__confirm" role="group" aria-label="Send the answer">
           <p className="small">
             Send “{answers[picked]}”?
-            {following && follow && <> Then the Manage page opens the form to follow {follow.offer.owner}'s crown
-              in {follow.offer.home}: this answer counts for this one ask, and your agents follow only once you
-              save that form with your passkey.</>}
+            {following && follow && <> Then the Manage page opens the form to accept tasks from {follow.offer.owner}'s
+              coordinator in {follow.offer.home}: this answer counts for this one ask, and your agents accept them
+              only once you save that form with your passkey.</>}
           </p>
           <button type="button" disabled={busy} ref={(el) => { if (sendButton) sendButton.current = el }}
             onKeyDown={holdKeyRepeat} onClick={() => onSend(picked)}>Send</button>
