@@ -4142,18 +4142,24 @@ Claude Code's five letters, which come again. For it there is a time after all, 
 
 - **The answer's time** is the one the NATS server stamped on the person's direct message.
 - **The prompt's time** is the server's time of the moment the host adds the prompt, as the host knows it
-  (`NatsBus.server_clock`): the newest stamp of a presence message published while this connection read its presence
-  consumer live, carried on by the host's clocks, unrounded, and never behind a stamp the host has been delivered.
-  The host's time of day is not in it. Rejected: the newest stamp alone (after a start or a new connection it is
-  the stamp of a message delivered again, and it stands still while nothing comes); the host's time of day on either
-  side (a wrong clock would let an old answer count or refuse a good one); a time in the bridge's answer to the
-  prompt's request (a change of the body between host and bridge).
-- **When it is known.** Only with such a live stamp on this connection, and only while the wall clock says that no
-  more than 90 s have passed since the last one. The monotonic clock stands still while a machine sleeps, so the
+  (`NatsBus.server_clock`): the stamp on the echo of a presence this connection sent, plus the time the host's
+  clocks say has passed since that sending, unrounded, and never behind a stamp the host has been delivered. The
+  server stamps a message after it was sent, so this time is never behind the server's; it is ahead by what the
+  presence took to get there, which only makes an answer older. The host's time of day is not in it.
+- **Which echo.** The presence carries a random id of its sending in the NATS header `Cb-Send`, and the connection
+  keeps its clocks of that moment under the id (at most 8, forgotten by a new connection). An echo counts once, by
+  its id. No key in the body: every reader of a presence reads the body alone and strictly by its own keys, so
+  older hosts, the bridge, the console and the login service are unaffected, and no `Needs:` line is due. Never
+  `Nats-Msg-Id`, which the stream compares across agents (ADR-014 point 16). Rejected: the newest stamp alone
+  (after a start or a new connection it is the stamp of a message delivered again, and it stands still while
+  nothing comes); any presence that comes after the stored ones were read, counted from its arrival (after a
+  sleep an old one still lies in the socket, and the time would be behind); the own echo without an id (with
+  two presences on their way the first echo would be taken for the second); the host's time of day on either
+  side; a time in the bridge's answer to the prompt's request (a change of the body between host and bridge).
+- **When it is known.** Only with such an echo on this connection, and only while the wall clock says that no more
+  than 90 s have passed since the last one came. The monotonic clock stands still while a machine sleeps, so the
   time passed is the larger of the two clocks' spans, and a wall clock set back makes the time unknown. A wrong
   host clock can so make the time unknown or later, never earlier: an older answer never becomes a newer one by it.
-  Rejected for "live": a stamp near the host's time of day at the connection's start (a wrong clock decides again);
-  the session's own presence as such (the one stored from before may be delivered again).
 - **The rule:** an answer in the DM that is not newer than its prompt counts for nothing, a no too, and the prompt
   stays open. Where the prompt's time is not known, a yes does not count and a no does.
 - **A `yes <id>` as a message of its own** is bound to its prompt by the id alone. For it the prompt's time is the
@@ -4161,17 +4167,16 @@ Claude Code's five letters, which come again. For it there is a time after all, 
   there earlier was not written to this prompt. After a lost answer no such yes counts; the person allows at the
   terminal or signs in the console. A no keeps counting by its id and the time of the add: it only ever refuses.
   The price, accepted: a person who answers in the seconds a late answer of the bridge takes answers again.
-- **What is left.** The host's time lags the server's by the travel time of the last live presence message, and for
-  a yes of its own that is the span left open: one the server stamped within it before the bridge's answer and
-  delivered after. In the first moments of a connection, and for 90 s after a sleep at most, a yes may have to be
-  given again or at the terminal. Closing the span altogether needs the bridge to say which prompt it carried an
-  answer for, a new key in the person's event: not built.
+- **What is left.** The host's time runs ahead of the server's by what its last presence took to reach the server,
+  so an answer given within that span after the prompt is taken for an older one and is given again. On a
+  connection's first moments, and after a sleep until the next presence has come back, a yes is given again or at
+  the terminal. A host whose wall clock is set back by less than a sleep lasted, during that sleep, counts the
+  sleep short; that needs both at once and is not covered.
 - **An answer to an id that is not open** gets its line as before, whatever its age: where the bridge holds no
   prompt under the id it refuses the line, and where it still holds one the person learns that the answer reached
   nobody and the id is free again. An older answer to the host's own open prompt sends nothing that closes it.
 - **The console's answers are unchanged:** a yes is bound by its signature, a no by `prompt_ref`.
-- **No body changes,** so no reader of an older release is affected and no `Needs:` line is due. A session sends
-  one presence more on each connection, when the stored ones are read.
+- **No body changes.** The one change on the bus is the header above.
 
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
