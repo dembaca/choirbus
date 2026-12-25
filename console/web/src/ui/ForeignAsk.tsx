@@ -12,7 +12,7 @@ import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
 import { approvalHomes, held, sendRecord } from "./approvalsSign"
-import { Sending } from "./Sending"
+import { Sending, useSendingFocus } from "./Sending"
 import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
 import { approvedAfter, FOREIGN_NAMES } from "./foreignState"
@@ -310,8 +310,7 @@ export function ForeignBox(props: ForeignBoxProps) {
   const { ask, me, data } = props
   const plan = usePlan(ask.foreign, me, data)
   const state = useForeignAnswer(props)
-  const sending = useRef<HTMLParagraphElement | null>(null)
-  useEffect(() => { if (state.busy) sending.current?.focus() }, [state.busy])
+  const sending = useSendingFocus(state.busy)
   const context = ask.context?.trim()
   const ready = typeof plan === "object" ? plan : null
   return (

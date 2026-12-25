@@ -8,7 +8,7 @@ import { HostKeyPick, useHostKey, useSigner, type Picker } from "./AskSign"
 import { Drawn, outsideAscii } from "./Drawn"
 import { changedSince, LineWatch, ordered, ShiftLock, shownFor, signatureOf } from "./promptGuards"
 import { failedOf, GONE, listIsOld, outcomeWord, saidOf, shownSaid, UNCONFIRMED_MS, type Said } from "./promptSaid"
-import { Sending } from "./Sending"
+import { Sending, useSendingFocus } from "./Sending"
 import "./PermissionPrompts.css"
 
 // The permission prompts on the Asks page (RT-6.13, RT-6.43 step 15; ADR-022's amendment of 2026-12-23,
@@ -331,8 +331,7 @@ export function Answer(row: RowProps) {
   const offer = changed ? null : offerOf(p)
   const { said, status, busy, off, answer } = useAnswer(row)
   const disabled = off || locked
-  const sending = useRef<HTMLParagraphElement | null>(null)
-  useEffect(() => { if (busy) sending.current?.focus() }, [busy])
+  const sending = useSendingFocus(busy)
   return (
     <div className="prompts__answer">
       {offer !== null && <Far p={p} />}
