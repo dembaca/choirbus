@@ -12,7 +12,7 @@ import { Field, failureText, loadKey, nowSec } from "./TrustParts"
 export function keysFailure(e: unknown): string {
   if (e instanceof KeysRefused) {
     if (e.status === 503) return "Keys cannot be registered yet: the operator has not set the console's relying party at the login service."
-    if (e.status === 403) return "Sign in again (your login must be at most 10 minutes old), then try once more."
+    if (e.status === 403) return LOGIN_REFUSED
     if (e.rule === "relying-party") return `${e.message} Open the console at the address the operator set.`
     return e.message
   }
@@ -26,35 +26,31 @@ export const isMovable = (stored: { cred: string } | null, view: KeysView | null
 const short = (id: string): string => (id.length > 12 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id)
 const day = (t: number): string => (t > 0 ? new Date(t * 1000).toISOString().slice(0, 10) : "")
 
-/** In place of the add button while the login is older than 10 minutes: adding or removing a key needs a fresh one. */
-export const FRESH_TEXT = "Adding or removing a key needs a recent sign-in (within the last 10 minutes)."
+/** The login service refused the login as older than 10 minutes: the next click gets a fresh one in a pop-up. */
+export const LOGIN_REFUSED = "Login too old: try once more."
 
 /** The keys as badges, each with its Remove. */
-function KeyBadges({ keys, onRemove, stale }: { keys: PersonKey[]; onRemove: (k: PersonKey) => void; stale: boolean }) {
+function KeyBadges({ keys, onRemove }: { keys: PersonKey[]; onRemove: (k: PersonKey) => void }) {
   return keys.map((k) => (
     <li key={k.credential_id} className="homes-person">
       <KeyIcon />
       <span title={`${k.alg}, ${short(k.credential_id)}${k.added > 0 ? `, added ${day(k.added)}` : ""}`}>{k.label}</span>
-      <button type="button" className="homes-person__x" title="Remove" aria-label={`Remove ${k.label}`} disabled={stale}
+      <button type="button" className="homes-person__x" title="Remove" aria-label={`Remove ${k.label}`}
         onClick={() => { onRemove(k) }}><CrossIcon /></button>
     </li>
   ))
 }
 
-/** The fresh-login hint, where the add button would be. */
-function FreshLogin({ freshLogin }: { freshLogin: string | undefined }) {
-  return <p className="homes-note" role="note">{FRESH_TEXT} {freshLogin !== undefined && <a href={freshLogin}>Sign in again</a>}</p>
-}
-
-/** "Add passkey"; the device name (and who signs the further key in) is asked only after it was clicked. */
-function AddKey({ keys, signer, setSigner, label, setLabel, loaded, onAdd }: {
+/** "Add passkey"; the device name (and who signs the further key in) is asked only after it was clicked, and after
+ * a fresh login where the login is too old (`gate`): the passkey prompt then follows a click of its own. */
+function AddKey({ keys, signer, setSigner, label, setLabel, loaded, onAdd, gate }: {
   keys: PersonKey[]; signer: string; setSigner: (v: string) => void; label: string; setLabel: (v: string) => void
-  loaded: boolean; onAdd: () => void
+  loaded: boolean; onAdd: () => void; gate: (then: () => void) => void
 }) {
   const [asking, setAsking] = useState(false)
   const full = keys.length >= 8
   if (!asking) {
-    return <button type="button" disabled={full} onClick={() => { setAsking(true) }}>Add passkey</button>
+    return <button type="button" disabled={full} onClick={() => { gate(() => { setAsking(true) }) }}>Add passkey</button>
   }
   return (
     <form className="keys-add" onSubmit={(e) => { e.preventDefault(); setAsking(false); onAdd() }}
@@ -108,8 +104,12 @@ function useReported(view: KeysView | null, onView: ((view: KeysView) => void) |
   useEffect(() => { if (view !== null) onView?.(view) }, [view, onView])
 }
 
-export function YourKeys({ api, anchor, freshLogin, loginStale = false, onView, tip }: {
-  api: ConsoleApi; anchor: string; freshLogin?: string; loginStale?: boolean; onView?: (view: KeysView) => void
+/** A fresh login where one is needed (#1594): null where none is, else a pop-up that ends with null (fresh now) or
+ * what stands beside the button; `force` after the login service refused the login as too old. */
+export type Fresh = (force: boolean) => Promise<string | null> | null
+
+export function YourKeys({ api, anchor, fresh, onView, tip }: {
+  api: ConsoleApi; anchor: string; fresh?: Fresh; onView?: (view: KeysView) => void
   /** The tooltip of "Your Passkeys". */
   tip?: string
 }) {
@@ -123,13 +123,22 @@ export function YourKeys({ api, anchor, freshLogin, loginStale = false, onView, 
   }, [api])
   useEffect(() => { void reload() }, [reload])
 
+  const [refused, setRefused] = useState(false)
   const keys = view?.keys ?? []
-  // the login service refused for an old login, or the page knows it is old: the hint takes the add button's place
-  const stale = loginStale || (state !== null && state.startsWith("Sign in again"))
+  /** `then` at once where the login is fresh (nothing awaited before a passkey prompt), else after the pop-up. */
+  const gate = (then: () => void): void => {
+    const waiting = fresh?.(refused) ?? null
+    if (waiting === null) { then(); return }
+    waiting.then((note) => { if (note === null) { setRefused(false); then() } else setState(note) },
+      (e: unknown) => { setState(keysFailure(e)) })
+  }
   const signerKey = keys.find((k) => k.credential_id === signer) ?? keys[0]
   const run = (job: () => Promise<KeysView>, done: string) => (): void => {
     setState("Waiting for your passkey…")
-    job().then((v) => { setView(v); setState(done) }, (e: unknown) => { setState(keysFailure(e)) })
+    job().then((v) => { setView(v); setState(done) }, (e: unknown) => {
+      if (e instanceof KeysRefused && e.status === 403) setRefused(true)
+      setState(keysFailure(e))
+    })
   }
   const send = async (fresh: PinKey): Promise<KeysView> => api.keysPut(await envelopeFor(anchor, fresh, signerKey, view))
   const add = run(async () => { const v = await send(await createKey(view?.rp_id || location.hostname, anchor, label.trim())); setLabel(""); return v }, "Key added.")
@@ -138,19 +147,17 @@ export function YourKeys({ api, anchor, freshLogin, loginStale = false, onView, 
   const move = run(() => (stored === null ? Promise.reject(new Error("no passkey here")) : send(stored)), "Your passkey from this browser is on the list.")
   const remove = (k: PersonKey): void => {
     if (!window.confirm(`Remove "${k.label}"? Hosts stop counting it with their next update; it never comes back.`)) return
-    run(() => api.keysRemove(k.credential_id), "Key removed.")()
+    gate(run(() => api.keysRemove(k.credential_id), "Key removed."))
   }
   return (
     <section className="keys" aria-label="Your Passkeys">
       <span className="home-row__label keys__label" title={tip}>Your Passkeys</span>
       <ul className="homes-people" aria-label="Your Passkeys">
-        <KeyBadges keys={keys} onRemove={remove} stale={stale} />
+        <KeyBadges keys={keys} onRemove={remove} />
       </ul>
-      {stale
-        ? <FreshLogin freshLogin={freshLogin} />
-        : <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} />}
-      {movable && stored !== null && !stale && (
-        <button type="button" onClick={move}>Add "{stored.label}" from this browser</button>)}
+      <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} gate={gate} />
+      {movable && stored !== null && (
+        <button type="button" onClick={() => { gate(move) }}>Add "{stored.label}" from this browser</button>)}
       {keys.length > 0 && <PinLine anchor={anchor} view={view} />}
       {state && <p className="homes-note" role="status">{state}</p>}
     </section>

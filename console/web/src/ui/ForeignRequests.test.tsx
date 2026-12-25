@@ -140,10 +140,10 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     storage()
     saveForeign("ann", saved())
     expect(html((f) => <ForeignCell f={f} home="shop" />)).toMatch(/home-row__value--own">People I approve</)
-    const select = html((f) => <ForeignSelect f={f} home="shop" data={data} pair={null} />)
+    const select = html((f) => <ForeignSelect f={f} home="shop" data={data} />)
     expect(select).toContain('aria-label="Take back your yes for Erin"')
     expect(select).toContain('aria-label="Take back your yes for carl"')
-    expect(html((f) => <ForeignSelect f={f} home="open" open data={data} pair={null} />)).not.toContain("Home members")
+    expect(html((f) => <ForeignSelect f={f} home="open" open data={data} />)).not.toContain("Home members")
   })
 
   it("says that someone signed elsewhere and offers nothing to change it", () => {
@@ -153,7 +153,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(box).toContain(ELSEWHERE_TEXT)
     expect(box).not.toContain('aria-label="Renew"')
     expect(box).toContain(">Start over<")
-    const select = html((f) => <ForeignSelect f={f} home="shop" data={data} pair={null} />, [agent(NOW + 1)])
+    const select = html((f) => <ForeignSelect f={f} home="shop" data={data} />, [agent(NOW + 1)])
     expect(select).toContain("disabled")
     expect(select).not.toContain("Take back")
   })

@@ -6,6 +6,7 @@ import { approvalHomes, sendAgain, signApprovals, targetsOf, type SignResult } f
 import { boxState, holding, newerElsewhere, NO_PICKS, pairHome, statedNumber, type Picks, type Setting } from "./approvalsState"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
+import { loginOld, thenFresh } from "./freshLogin"
 
 export interface ApprovalsIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
@@ -13,6 +14,8 @@ export interface ApprovalsIn {
    * they state shows in the rows. Undefined until it was read, null where the service has no such list. */
   mine?: readonly MyAgent[] | null
   now?: number
+  /** Told the person as `/v1/me` answered after a fresh login in the pop-up (freshLogin.ts). */
+  onMe?: (me: Operator) => void
 }
 
 export interface Note { text: string; login: string | null }
@@ -40,9 +43,6 @@ function useSaved(anchor: string): [SavedApprovals | null, (s: SavedApprovals | 
   }, [anchor])
   return [saved, setSaved]
 }
-
-export const oldLogin = (me: Operator): Note | null => me.loginFreshUntil !== undefined && Date.now() >= me.loginFreshUntil
-  ? { text: "Your login is older than 10 minutes: sign in again, then sign.", login: me.freshLogin ?? null } : null
 
 /** The passkey to sign with, or why none can. */
 export function signerNow(me: Operator, view: KeysView | null): { key: string; rp: string } | Note {
@@ -102,11 +102,13 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, done: () => vo
     } catch (e: unknown) { setNote({ text: failureText(e), login: null }); return false }
     finally { setBusy(false) }
   }
-  /** Whether a record was signed or sent and kept. */
+  /** Whether a record was signed or sent and kept. A login older than 10 minutes first gets a fresh one in a
+   * pop-up; then the same draft goes on (RT-6.52 step 1b). */
   const sign = (props: Signing, wanted: Wanted): Promise<boolean> => {
     if (busy) return Promise.resolve(false)
+    if (loginOld(props.me)) return thenFresh(props, { setBusy, setNote }, (me) => sign({ ...props, me }, wanted))
     const last = loadApprovals(props.me.anchor ?? "")
-    const job = oldLogin(props.me) ?? start(props, wanted, last)
+    const job = start(props, wanted, last)
     if (job instanceof Promise) return run(job, settlesPick(wanted) ? done : keepPick)
     if (job === null) setSaved(last)
     else setNote(job)

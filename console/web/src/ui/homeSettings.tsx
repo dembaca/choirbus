@@ -1,37 +1,72 @@
+import { useState } from "react"
 import type { ConsoleApi, HomesAnswer, MyAgent, Operator } from "../api/types"
-import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
+import { ApprovalsCell, ApprovalsSelect, memberApprovals, SignPair, type Pair } from "./ApprovalsHome"
 import { ForeignCell, ForeignSelect } from "./ForeignRequests"
-import { useApprovals } from "./useApprovals"
+import { NoteLine } from "./SignedApprovals"
+import { useApprovals, type Note } from "./useApprovals"
 import { useForeign } from "./useForeign"
 import { useSettingsSigning } from "./useSettingsSigning"
 
-type In = { api: ConsoleApi; me: Operator; data: HomesAnswer | null; mine: MyAgent[] | null | undefined; open: string | null }
+/** "Sign" and "Discard" below a home's settings (`pair`, null where they stand elsewhere), and beside them what
+ * the signing said there. */
+export function HomeSign({ pair, notes }: { pair: Pair | null; notes: readonly (Note | null)[] }) {
+  return (
+    <div className="homes-sign">
+      {pair && <div className="approvals-buttons"><SignPair a={pair} /></div>}
+      {notes.map((n, i) => <NoteLine key={i} note={n} />)}
+    </div>
+  )
+}
+
+type In = {
+  api: ConsoleApi; me: Operator; data: HomesAnswer | null; mine: MyAgent[] | null | undefined; open: string | null
+  onMe?: (me: Operator) => void
+}
 
 /** The two signed settings of the Manage page, signed approvals and foreign requests, and what a home's row and
- * "Edit" show of them. `open`: the own home that is open; `isPublic`: of an own home. */
-export function useHomeSettings({ api, me, data, mine, open }: In) {
-  const approvals = useApprovals({ api, me, data, mine })
-  const foreign = useForeign({ api, me, data, mine, view: approvals.view })
+ * "Edit" show of them. `open`: the own home that is open; `isPublic`: of an own home. One "Sign" and "Discard"
+ * per home, below its settings, for every change picked there (#1594); what the signing says stands beside the
+ * pair that was clicked. */
+export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
+  const approvals = useApprovals({ api, me, data, mine, onMe })
+  const foreign = useForeign({ api, me, data, mine, view: approvals.view, onMe })
   const settings = useSettingsSigning(approvals, foreign)
+  // the home whose "Sign" was clicked last; null: the box's
+  const [at, setAt] = useState<string | null>(null)
   const pairAt = settings.pairAt(open)
-  // a home's forms hold the pair beside the selector that changed there, the signed approvals' first
-  const approvalsPair = (home: string): boolean => pairAt === home && approvals.pairAt(home) === home
-  const foreignPair = (home: string) => pairAt === home && !approvalsPair(home) ? settings : null
+  const notesHere = (home: string): boolean => at === home && (open === home || approvals.editing === home)
+
+  /** "Sign" and "Discard" below a home's settings, with what the signing said. */
+  const pair = (home: string) => {
+    const shown = pairAt === home
+    if (!shown && !notesHere(home)) return null
+    const act = { busy: settings.busy, discard: settings.discard, sign: () => { setAt(home); settings.sign() } }
+    return <HomeSign pair={shown ? act : null} notes={notesHere(home) ? [approvals.note, foreign.note] : []} />
+  }
+  const boxed = (go: () => void) => (): void => { setAt(null); go() }
 
   const cells = (home: string, isPublic: boolean | undefined) =>
     <><ApprovalsCell a={approvals} home={home} /><ForeignCell f={foreign} home={home} open={isPublic} /></>
   const selects = (home: string, isPublic: boolean | undefined) => <>
-    <ApprovalsSelect a={approvals} home={home} pair={approvalsPair(home)} act={settings} />
-    <ForeignSelect f={foreign} home={home} open={isPublic} data={data} pair={foreignPair(home)} />
+    <ApprovalsSelect a={approvals} home={home} />
+    <ForeignSelect f={foreign} home={home} open={isPublic} data={data} />
   </>
   /** The same for a row of another person's home. */
   const memberParts = (home: string) => {
-    const parts = memberApprovals(approvals, home, approvalsPair(home), settings)
+    const parts = memberApprovals(approvals, home)
     return {
       ...parts,
       cell: <>{parts.cell}<ForeignCell f={foreign} home={home} /></>,
-      select: <>{parts.select}<ForeignSelect f={foreign} home={home} data={data} pair={foreignPair(home)} /></>,
+      select: <>{parts.select}<ForeignSelect f={foreign} home={home} data={data} />{pair(home)}</>,
     }
   }
-  return { approvals, foreign, settings, inRow: pairAt !== null, cells, selects, memberParts }
+  return {
+    approvals: { ...approvals, again: boxed(approvals.again) },
+    foreign: { ...foreign, again: boxed(foreign.again) },
+    settings: { ...settings, sign: boxed(settings.sign), renew: boxed(settings.renew) },
+    inRow: pairAt !== null,
+    /** The signing's notes stand beside a home's pair, not in the box. */
+    notesInRow: at !== null && notesHere(at),
+    cells, selects, pair, memberParts,
+  }
 }

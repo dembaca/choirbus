@@ -1,7 +1,6 @@
 import type { HomesAnswer } from "../api/types"
 import type { ForeignLevel } from "../trust/signedobj"
 import { approvalHomes } from "./approvalsSign"
-import { SignPair, type Pair } from "./ApprovalsHome"
 import {
   anchorNames, approvedAfter, cellOf, foreignLevelIn, FOREIGN_NAMES, offeredLevels, readLevel, type ForeignSetting,
 } from "./foreignState"
@@ -69,10 +68,8 @@ function Approved({ f, home, level, name }: { f: Foreign; home: string; level: F
 }
 
 /** The home's own level in its "Coordination Settings" and the persons approved there. */
-export function ForeignSelect({ f, home, open = false, data, pair }: {
+export function ForeignSelect({ f, home, open = false, data }: {
   f: Foreign; home: string; open?: boolean; data: HomesAnswer | null
-  /** "Sign" and "Discard", where this home's forms hold them. */
-  pair: Pair | null
 }) {
   if (f.anchor === "") return null
   const own = f.draft.own[home]
@@ -86,7 +83,6 @@ export function ForeignSelect({ f, home, open = false, data, pair }: {
           <option value="">Default</option>
           {offeredLevels(open).map((l) => <option key={l} value={l}>{FOREIGN_NAMES[l]}</option>)}
         </select>
-        {pair && <SignPair a={pair} />}
       </div>
       {data && <Approved f={f} home={home} level={foreignLevelIn(f.draft, home)} name={anchorNames(data)} />}
     </div>
