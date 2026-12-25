@@ -9604,6 +9604,28 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    session takes a login it finds in the store ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) step 10). The login service,
    its theft guard and the console's route are unchanged, and the test rig's stand-in login
    follows the protocol.
+10. **Amendment 2026-12-25 (#1617, #1618, the owner's lab test of 0.132.0): the dialog's short
+   link, and its wait.** Keycloak's authorization URL broke over several lines in the terminal, so
+   a click opened only part of it; and a session that came on the bus by the device login still
+   heard "not signed in" after 5 minutes.
+   - **The short link.** The dialog's URL is the listener's own `http://127.0.0.1:<port>/l/<token>`,
+     a 302 to the authorization URL while the sign-in waits, as often as it is opened, 410 once the
+     redirect came ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) step 3). The token
+     is a secret of its own, never `state` (16 bytes, compared in constant time, nowhere in a log,
+     `repr`, the tool's answer, a hook or the status line). It gives another process on the
+     machine nothing point 5 does not already: what it leads to carries `state` and the PKCE
+     challenge, never the verifier, and a process that starts a sign-in of its own still stops at
+     the password page. Both routes want `Host: 127.0.0.1:<port>` exactly, against DNS rebinding.
+     `state`, PKCE and `redirect_uri` are unchanged; the realm is unchanged.
+   - **The disadvantage, taken knowingly:** the dialog shows only `127.0.0.1`, no longer Keycloak's
+     address; its text names Keycloak's host, and the person checks the address in the browser
+     before the password. The MCP specification asks for `https` in URL mode only as a SHOULD
+     outside development; a loopback `http` link is what RFC 8252 uses for the redirect already.
+     Whether Claude Code's dialog takes the `http://127.0.0.1` link is tried with the owner in the
+     lab before the merge.
+   - **The wait.** The sign-in ends as soon as the login holds a token, whichever way (point 2.5
+     as amended); "I'm done" waits for it at most 20 s and then says the bus still waits, until
+     when, and that `/choirbus:join` tries again; the sign-in goes on to its 5 minutes.
 
 **Alternatives:**
 
@@ -9622,7 +9644,7 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
 **Consequences:**
 
 - In Claude Code the join is one command, one dialog and one sign-in in the browser, without a
-  code to type; under corral the person ⌘-clicks the link.
+  code to type; under corral the person ⌘-clicks or copies the short link (point 10).
 - Clients without the dialog keep the device login, now with the code in a line at every prompt
   and the waiting login in the console.
 - The bus's Keycloak client allows the standard flow too; the operator changes it at the rollout,
