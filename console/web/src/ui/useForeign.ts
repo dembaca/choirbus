@@ -10,13 +10,15 @@ import {
   type ForeignSetting,
 } from "./foreignState"
 import { failureText } from "./TrustParts"
-import { oldLogin, signerNow, type Note } from "./useApprovals"
+import { signerNow, type Note } from "./useApprovals"
+import { loginOld, thenFresh } from "./freshLogin"
 
 export interface ForeignIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
   mine?: readonly MyAgent[] | null
   view: KeysView | null
   now?: number
+  onMe?: (me: Operator) => void
 }
 
 const nowSec = (): number => Math.floor(Date.now() / 1000)
@@ -47,8 +49,6 @@ export async function signForeign(i: {
 
 const targets = ({ data, mine }: ForeignIn): Targets => targetsOf(data === null ? [] : approvalHomes(data), mine ?? null)
 
-/** The passkey to sign with now, or why none can: an old login first. */
-const signerOr = ({ me, view }: ForeignIn): { key: string; rp: string } | Note => oldLogin(me) ?? signerNow(me, view)
 
 function useSaved(anchor: string): [SavedForeign | null, (s: SavedForeign | null) => void] {
   const [saved, setSaved] = useState<SavedForeign | null>(() => loadForeign(anchor))
@@ -76,7 +76,7 @@ function useRun(setSaved: (s: SavedForeign) => void) {
     } catch (e: unknown) { setNote({ text: failureText(e), login: null }); return false }
     finally { setBusy(false) }
   }
-  return { busy, note, setNote, run }
+  return { busy, note, setNote, setBusy, run }
 }
 
 interface Acting {
@@ -97,9 +97,13 @@ function lastHere({ input, anchor, setSaved }: Acting, over = 0): SavedForeign |
  * signed elsewhere stands, `picks` apply to nothing. Nothing is awaited before it. */
 function signNext(at: Acting, picks: ForeignPicks, settled: () => void): Promise<boolean> {
   const { input, anchor, signing } = at
+  if (!signing.busy && loginOld(input.me)) {
+    // the fresh login in a pop-up first, then the same picks (RT-6.52 step 1b)
+    return thenFresh(input, signing, (me) => signNext({ ...at, input: { ...input, me } }, picks, settled))
+  }
   const last = signing.busy ? false : lastHere(at, at.over)
   if (last === false) return Promise.resolve(false)
-  const signer = signerOr(input)
+  const signer = signerNow(input.me, input.view)
   if (!("key" in signer)) { signing.setNote(signer); return Promise.resolve(false) }
   const job = signForeign({
     api: input.api, anchor, signerKey: signer.key, rp: signer.rp, now: nowSec(), targets: targets(input),

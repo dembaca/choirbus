@@ -68,7 +68,9 @@
 /* #1264: a mandate that ended (red) or ends within 24 h (yellow); the record stays */
 .homes-mandate { font-size: 12px; font-weight: 500; }
 .homes-mandate--expired { color: var(--danger); }
-.homes-mandate--soon { color: var(--warn, #9a6700); }
+.homes-mandate--soon { color: var(--warn, #9a6700); display: inline-flex; vertical-align: -1px; }
+.home-row__tasks .home-row__value { flex-wrap: wrap; column-gap: 6px; row-gap: 0; }
+.home-row__tasks .home-row__value .home-row__note { white-space: nowrap; }
 .home-row__mandate-acts { display: flex; gap: 6px; }
 .home-row__edit { display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 16px; min-width: 0; }
 
@@ -203,12 +205,12 @@
 .approvals-moves { font-weight: 600; }
 .approvals-classes { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; padding: 0; list-style: none; }
 .approvals-classes li { display: flex; align-items: center; gap: 8px; }
-.approvals-classes li[data-signed="false"] { color: var(--muted); }
+.approvals-classes li[data-signed="false"], .approvals-classes li[data-allowed="false"] { color: var(--muted); }
 .approvals-mark {
   flex: none; box-sizing: border-box; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%;
   background: var(--accent-soft); color: var(--accent); border: 1px solid transparent;
 }
-.approvals-classes li[data-signed="false"] .approvals-mark { background: transparent; color: var(--muted); border: 1px dashed var(--idle); }
+.approvals-classes li[data-signed="false"] .approvals-mark, .approvals-classes li[data-allowed="false"] .approvals-mark { background: transparent; color: var(--muted); border: 1px dashed var(--idle); }
 .approvals-class { font-weight: 500; }
 .approvals-example { color: var(--muted); }
 .approvals-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
@@ -229,3 +231,7 @@
 .foreign-after { margin: 0 0 12px; padding: 0; list-style: none; max-height: 40vh; overflow-y: auto; }
 .foreign-after li { display: flex; gap: 12px; padding: 2px 0; }
 .foreign-after__home { flex: 0 0 120px; font-weight: 600; overflow-wrap: anywhere; }
+
+/* A home's "Sign" and "Discard", once, below its settings, with what the signing said beside them (#1594). */
+.homes-sign { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-top: 8px; }
+.homes-sign .homes-card__note { padding: 0; }
