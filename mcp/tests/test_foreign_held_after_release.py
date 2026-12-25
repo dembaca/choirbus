@@ -44,16 +44,21 @@ def _states(handed: list[list[Any]], pid: str) -> list[str]:
     return out
 
 
-@pytest.mark.parametrize("interrupted", [False, True], ids=["rests", "interrupted"])
-@pytest.mark.parametrize("emoji", ["one", "two"], ids=["yes-and-here", "once"])
-@pytest.mark.parametrize("max_events", [10, 1])
+CASES = [pytest.param((emoji, max_events, interrupted),
+                      id=f"{max_events}-{eid}-{'interrupted' if interrupted else 'rests'}")
+         for interrupted in (False, True)
+         for emoji, eid in (("one", "yes-and-here"), ("two", "once"))
+         for max_events in (10, 1)]
+
+
+@pytest.mark.parametrize("case", CASES)
 def test_after_the_release_no_held_back_event_for_the_same_post(env: Any, monkeypatch: pytest.MonkeyPatch,
-                                                                 emoji: str, max_events: int,
-                                                                 interrupted: bool) -> None:
+                                                                 case: tuple[str, int, bool]) -> None:
     """RT-6.63, #1613: the post is held while the session rests (nobody calls wait_for_events), or a read that took
     its held_back event was cut and put it back (`interrupted`: the pusher's take and nack, as a cancelled
     wait_for_events does from #1583 on); the owner answers, then the agent reads the bus. It is handed the release,
     and never a held_back event for that post after it."""
+    emoji, max_events, interrupted = case
     env.wait[0] = False
     monkeypatch.setattr(WebSocketInbox, "ensure_connected", _connected)
     post = _post()
