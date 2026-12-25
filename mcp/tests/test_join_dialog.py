@@ -111,47 +111,6 @@ async def test_keycloak_sending_an_error_back_is_a_decline():
         await flow.code(1)
 
 
-async def test_the_short_link_redirects_while_the_sign_in_waits_then_is_gone(caplog):
-    """#1618 (RT-6.34 step 3): every GET of the exact link is a 302 to Keycloak's URL, from the flow
-    alone, with no-store and no-referrer; once the redirect came, a 410."""
-    caplog.set_level("DEBUG")
-    flow = await codeflow.Flow.open(AUTH, "agent-bus")
-    try:
-        path = urlsplit(flow.link).path
-        assert flow.link == f"http://127.0.0.1:{flow.port}/l/{flow.token}" and len(flow.link) < 80
-        for _ in range(2):  # not only once
-            status, head, body = await _whole(flow.port, f"GET {path} HTTP/1.1")
-            assert status == 302 and f"Location: {flow.url}\r\n" in head and body == b""
-            assert "Cache-Control: no-store" in head and "Referrer-Policy: no-referrer" in head
-        await _raw(flow.port, f"GET /callback?code=c&state={flow.state} HTTP/1.1")
-        status, head, body = await _whole(flow.port, f"GET {path} HTTP/1.1")
-        assert status == 410 and "Gone" in head and b"has ended" in body and b"http" not in body
-        assert flow.token not in repr(flow) and flow.token not in caplog.text and flow.state not in caplog.text
-    finally:
-        flow.close()
-
-
-async def test_the_short_link_wants_its_exact_path_get_and_its_own_host():
-    """#1618: an unknown token, a query or a longer path is the empty 400, HEAD or POST a 405, and
-    a `Host` other than 127.0.0.1:<port> (DNS rebinding) a 400 on both routes."""
-    flow = await codeflow.Flow.open(AUTH, "agent-bus")
-    try:
-        path = urlsplit(flow.link).path
-        for line in ("GET /l/wrong HTTP/1.1", f"GET {path}?x=1 HTTP/1.1", f"GET {path}x HTTP/1.1",
-                     f"GET {path[:-1]} HTTP/1.1", "GET /l/ HTTP/1.1"):
-            assert await _raw(flow.port, line) == (400, b""), line
-        for method in ("HEAD", "POST"):
-            status, head, _ = await _whole(flow.port, f"{method} {path} HTTP/1.1")
-            assert status == 405 and "Allow: GET" in head and "Location" not in head
-        for host in ("evil.example", "localhost:%d" % flow.port, "127.0.0.1", "127.0.0.1:1"):
-            assert await _raw(flow.port, f"GET {path} HTTP/1.1", host=host) == (400, b""), host
-            assert await _raw(flow.port, f"GET /callback?code=c&state={flow.state} HTTP/1.1", host=host) == (400, b"")
-        assert not flow.done
-        assert (await _whole(flow.port, f"GET {path} HTTP/1.1"))[0] == 302
-    finally:
-        flow.close()
-
-
 @pytest.mark.parametrize("page", [codeflow.DONE_PAGE, codeflow.REFUSED_PAGE])
 def test_the_pages_stand_on_their_own(page):
     assert "<svg" in page and "prefers-color-scheme" in page

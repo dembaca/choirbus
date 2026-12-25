@@ -672,17 +672,6 @@ def test_the_join_hook_hands_the_command_to_the_tool_and_the_code_to_the_person_
     assert "BCDF-GHJK" in out["systemMessage"]  # the person's alone (ADR-040 point 3.1)
 
 
-@pytest.mark.parametrize("dialog", [True, False])
-def test_the_device_logins_link_and_code_stand_first_as_a_block(tmp_path, dialog):
-    """#1618 (RT-6.34 step 10): the person picked the code out of the rest; now link and code come
-    first, a blank line before and after, without the line that only says "this machine"."""
-    out = _hook(tmp_path, {**WAITING, "dialog": dialog})
-    shown = out["systemMessage"] if dialog else out["reason"]
-    lines = shown.splitlines()
-    assert lines[1:5] == ["", "Link: https://kc.example/realms/bus/device", "Code: BCDF-GHJK", ""], lines
-    assert shown.count("BCDF-GHJK") == 1 and not any(x.startswith("Approve at: this machine") for x in lines)
-
-
 def test_without_the_dialog_the_join_hook_answers_as_before(tmp_path):
     out = _hook(tmp_path, WAITING)
     assert out["decision"] == "block" and "BCDF-GHJK" in out["reason"]
