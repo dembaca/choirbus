@@ -45,3 +45,9 @@ def reads(reader: Any) -> str:
         return "yes"
     late = reader.state.startswith("waiting: no record")
     return "no" if late or reader.failing.long else "wait"
+
+
+def unread_state(reader: Any, state: str) -> str:
+    """The `state` a page may give as its reason for showing nothing: plain `reading` as long as
+    records arrive, also where `state` says that a renewal fails."""
+    return "reading" if reads(reader) == "yes" else state
