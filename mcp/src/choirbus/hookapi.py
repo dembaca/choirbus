@@ -1722,7 +1722,9 @@ async def _dealt_with(client: ChatPort, listed: Sequence[Mapping[str, Any]], uid
 
 def _wakes_as_plain(p: Mapping[str, Any], uid: str, since: int, holds: bool) -> bool:
     """A listed post since `since`, another's and not gated, that wakes by the rule for a plain post."""
-    if p.get("user_id") == uid or p.get("gated") or int(p.get("create_at") or 0) < since:
+    if p.get("user_id") == uid or p.get("gated"):
+        return False
+    if int(p.get("create_at") or 0) < since:
         return False
     return lease.plain_wakes_listener(str(p.get("user_id") or ""), holds)
 
