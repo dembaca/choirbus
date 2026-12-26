@@ -131,3 +131,17 @@ async def test_at_the_bound_the_read_mark_stays_before_the_first_dm_not_kept(
     assert cursor(port) == 23  # the next process reads from 24 on
     assert len([r for r in caplog.records if "direct messages" in r.getMessage()]) == 1
     await inbox.close()
+
+
+async def test_at_the_bound_before_the_identity_is_known_nothing_is_pinned(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7 (#1608): a DM kept past the bound while the session has no NATS name yet pins no read mark: a
+    pin under the empty key would land beside the real one."""
+    monkeypatch.setattr(nats_port, "MAX_UNHEARD_DMS", 1, raising=False)
+    pinned: list[tuple[object, ...]] = []
+    monkeypatch.setattr(watermark, "pin", lambda *a: pinned.append(a) or True)
+    monkeypatch.setattr(identity, "key_now", lambda _c: "")
+    port = process()
+    await dm(port, 21)
+    await dm(port, 22)
+    assert pinned == []

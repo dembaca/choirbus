@@ -207,6 +207,22 @@ def test_a_doubt_that_passes_counts_at_the_next_use_and_the_next_doubt_waits_ane
         assert w.setting().level == "approved"
 
 
+def test_a_doubt_after_nothing_unsigned_was_there_waits_anew(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One look at which no unsigned record is known, the entry away for a moment, ends the term before it."""
+    w.send(APPROVED)
+    assert w.setting().level == "approved"                    # noted
+    unsigned.reset(unsigned.REQUESTS)
+    w.word(None)
+    clock = _clock(monkeypatch)
+    assert _held(w.setting()) and _held(_lasts(clock, rec.WAIT_SEC - 120))
+    (host / ENTRY).rename(host / "away")
+    clock[0] += 30
+    assert not w.setting().wait
+    (host / "away").rename(host / ENTRY)
+    clock[0] += 30
+    assert _held(w.setting()) and _held(_lasts(clock, rec.WAIT_SEC - 1))
+
+
 @pytest.mark.parametrize("before", [foreignterm.GAP_SEC, rec.WAIT_SEC + 1], ids=["within the wait", "past it"])
 def test_after_a_quiet_time_the_next_request_waits_the_whole_time_again(before: float,
                                                                         monkeypatch: pytest.MonkeyPatch) -> None:

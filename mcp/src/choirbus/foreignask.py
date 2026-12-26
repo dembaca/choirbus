@@ -18,6 +18,8 @@ PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 ASKED_TEXT = "This agent asked its person about this request."
 WRITE_AGAIN_TEXT = "This agent could not read your request again after a restart: please write it again."
 ONCE_TEXT = "Released once."  # after "Yes, and here" that counted as "Once" (Mattermost, no newer record)
+# in the thread of an ask closed because the post was asked about anew; the bridge links the new ask's id (RT-6.15)
+ASKED_AGAIN_TEXT = "Asked again: {ask}. Please answer there."
 ONCE_MANAGE_TEXT = "Released once. To approve this person for good: Manage {url}"
 NO_SESSION_TEXT = "An answer given while no session runs may be lost; the agent then asks anew."
 
@@ -87,12 +89,6 @@ def owner_unread(client: Any) -> bool:
 
 def _attested(client: Any) -> str:
     return anchor(getattr(_attestation(client), "owner_anchor", "") or "")
-
-
-async def gate_on(client: Any) -> bool:
-    """The gate is on (RT-6.16), also while the attestation or the owner's key list is not read: nobody is trusted
-    then, which on a host that names no trusted humans itself reads as a gate that is off."""
-    return trust.load().unread or await gate.active(client)
 
 
 async def strangers(client: Any, posts: Sequence[Post]) -> list[bool]:

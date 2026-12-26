@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import a2a, channel, identity, lease, owners, session_file, tasks
 from .model import Mark, Post
@@ -69,7 +69,8 @@ async def active(client: ChatPort) -> bool:
     are configured, whether or not a lookup resolved them now. In doubt on
     (ADR-016): a failed lookup leaves trusted_humans() empty, never the gate
     off. With trust closed (plan B piece 4 without a fresh own attestation,
-    RT-6.41 step 6) on, also without any of the host's variables."""
+    RT-6.41 step 6, or a pinned host of which no key counts now, RT-6.55 step
+    10) on, also without any of the host's variables."""
     if owners.configured() or await client.trust_closed():
         return True
     return bool(await client.trusted_humans())
@@ -359,6 +360,17 @@ def wake_reason(kind: str, post: Post, in_my_thread: bool) -> str:
     if in_my_thread:
         return "thread"
     return "broadcast" if post.to == a2a.ALL or channel.broadcast(post.message) else ""
+
+
+def digest_only(uid: str, event: Any) -> bool:
+    """Whether the push leaves an inbox event's post that addresses nobody here to the digest, as things stand now:
+    not where this session is woken for a plain post of the home (lease.plain_wake: the crown's holder and awaited
+    taker, the author's circle), which one in a guest channel or the lobby is not."""
+    if not event.unaddressed:
+        return False
+    if event.guest or event.lobby:
+        return True
+    return not lease.plain_wake(uid, event.post.user_id)
 
 
 async def author_name(client: ChatPort, post: Post) -> str:
