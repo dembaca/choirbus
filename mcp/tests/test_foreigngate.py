@@ -58,6 +58,21 @@ class Client:
 @pytest.fixture(autouse=True)
 def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:  # noqa: F811
     """The pinned host of test_foreignrequests_judge, with the gate on and everyone of another circle `other`."""
+    plain_gate(host, monkeypatch)
+    monkeypatch.setattr(foreigngate, "current", lambda now=None: foreignrecord.current(NOW + 120))
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+
+    async def nothing(*_a: Any, **_kw: Any) -> dict[str, Any]:
+        return {}
+    from choirbus import follow, mandate
+
+    monkeypatch.setattr(mandate, "judge", nothing)
+    monkeypatch.setattr(follow, "judge", nothing)
+    return host
+
+
+def plain_gate(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The gate on, everyone of another circle `other`, and what it would ask kept in `host.asked`."""
     foreignhold.reset()
     foreignview.reset()
     asked: list[tuple[Held, str, str]] = []
@@ -74,15 +89,10 @@ def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNa
     async def active(_client: Any) -> bool:
         return True
 
-    async def nothing(*_a: Any, **_kw: Any) -> dict[str, Any]:
-        return {}
-
     async def no_facts(*_a: Any, **_kw: Any) -> None:
         return None
 
     monkeypatch.setattr(foreigngate, "post_ask", post_ask)
-    monkeypatch.setattr(foreigngate, "current", lambda now=None: foreignrecord.current(NOW + 120))
-    monkeypatch.setattr(trust, "pinned", lambda: True)
     monkeypatch.setattr(gate, "active", active)
     monkeypatch.setattr(gate, "author_classes", classes)
     monkeypatch.setattr(gate, "thread_facts", no_facts)
@@ -97,12 +107,7 @@ def gatehost(host: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNa
     monkeypatch.setattr(identity, "own_names", lambda _c: frozenset())
     monkeypatch.setattr(homes, "guest_ids", no_channels)
     monkeypatch.setattr(homes, "lobby_ids", no_channels)
-    from choirbus import follow, mandate
-
-    monkeypatch.setattr(mandate, "judge", nothing)
-    monkeypatch.setattr(follow, "judge", nothing)
     host.asked = asked
-    return host
 
 
 def post_id(uid: str, n: int) -> str:
@@ -146,13 +151,13 @@ def _setting(level: str = "approved", people: tuple[str, ...] = ("alice",)) -> N
 
 # --- without a record: as today ----------------------------------------------------------------------------
 
-def test_without_a_record_or_without_pins_everything_stays_as_today(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_a_record_or_without_pins_everything_stays_as_today(gatehost: SimpleNamespace) -> None:
     client = Client()
     e = _event()
     assert _arrive(client, e) == foreigngate.PASS                 # no record: today's rule, no wait (RT-6.63 step 4)
     assert e.post.message == TEXT and not e.gated and not e.request_ok
     _setting()
-    monkeypatch.setattr(trust, "pinned", lambda: False)           # a host without pins reads no record
+    gatehost.state = trust.UNPINNED                               # a host without pins checks no signed record
     assert _arrive(client, _event(n=2)) == foreigngate.PASS
     assert not client.sent
 
@@ -359,12 +364,14 @@ def test_only_the_attested_owner_answers_never_another_trusted_human(gatehost: S
     assert [e.post.id for e in _answer(client, held, "two", user=OWNER_ID)] == [original.id]
 
 
-def test_an_answer_after_a_restart_is_taken_from_the_store() -> None:
+def test_after_a_restart_an_answer_to_the_earlier_ask_does_not_count_the_post_is_asked_anew() -> None:
     client = Client()
     original, held = _held_with_ask(client)
     foreignhold.reset()                                                      # a new session: only the store
     assert foreignhold.held_for(AGENT)[original.id].ask == held.ask          # a restart keeps the entry
-    assert [e.post.id for e in _answer(client, held, "two")] == [original.id]
+    assert _answer(client, held, "two") == []                                # RT-6.63 step 7: asked anew instead
+    kept = foreignhold.held_for(AGENT)[original.id]
+    assert not kept.answer and kept.reaskable(time.time())
 
 
 def test_an_attestation_of_another_owner_keeps_today_s_rule_one_not_read_waits(gatehost: SimpleNamespace) -> None:
@@ -384,12 +391,12 @@ def test_on_a_host_without_pins_the_ask_goes_to_the_attested_owner(monkeypatch: 
     monkeypatch.setattr(trust, "load", lambda: trust.State())               # a host without pins
     client = Client()
     client.attestation = SimpleNamespace(owner_anchor="carl.example", owner_name="carl", home_public=False)
-    assert foreigngate.owner(client) == ("carl.example", "carl")
+    assert foreignask.owner(client) == ("carl.example", "carl")
     assert asyncio.run(foreignanswer.from_owner(client, "hu:carl~example"))  # a subject's spelling
     assert not asyncio.run(foreignanswer.from_owner(client, OTHER_TRUSTED))
     assert not asyncio.run(foreignanswer.from_owner(client, "mm-dembaca"))  # another account's username
     client.attestation = None
-    assert foreigngate.owner(client) == ("", "")
+    assert foreignask.owner(client) == ("", "")
     assert not asyncio.run(foreignanswer.from_owner(client, "hu:carl.example"))
 
 

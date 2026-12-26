@@ -108,11 +108,11 @@ export const BotIcon = () => <RowIcon d="M5 9h9a2.5 2.5 0 0 1 2.5 2.5v6A2.5 2.5 
 export const PencilIcon = () => <RowIcon d="M4 20l1-4L16.5 4.5l3 3L8 19l-4 1zM14.5 6.5l3 3" />
 export const TrashIcon = () => <RowIcon d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v6M14 11v6" />
 /** A passkey's badge. */
-export const KeyIcon = () => <RowIcon size={14} d="M8 11a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM11 12l9-9M16 7l3 3" />
+export const KeyIcon = ({ size = 14 }: { size?: number }) => <RowIcon size={size} d="M8 11a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM11 12l9-9M16 7l3 3" />
 /** A badge's "Remove", and "Cancel". */
 export const CrossIcon = () => <RowIcon size={12} d="M5 5l14 14M19 5L5 19" />
-/** Something others get (the Manage page's "What others get"). */
-export const CheckIcon = () => <RowIcon size={14} d="M5 12.5l4.5 4.5L19 7.5" />
+/** Something others get (the Manage page's "What others get"), and a setting that was signed. */
+export const CheckIcon = ({ size = 14 }: { size?: number }) => <RowIcon size={size} d="M5 12.5l4.5 4.5L19 7.5" />
 export const RenewIcon = () => <RowIcon size={14} d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
 /** A clock: not yet over, or (labelled) signed and not yet taken over everywhere. */
 export const ClockIcon = ({ label }: { label?: string }) =>

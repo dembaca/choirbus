@@ -486,7 +486,7 @@ each component's pull request renames its own reads.
 | `CB_JOIN_URL` | `CB_JOIN_URL` | no | `hostjoin.py`, `joinfile.py` | new with release 0.114.0 (ADR-028, RT-6.51): no old spelling; the join URL `https://<console>/join[/<home>][?owner=<username>]`, since 0.130.0 the only source of the join: the join file (`~/.config/choirbus/join.json`) is no longer read (RT-6.57; before, the file won where it was there); its `?owner=` is the expected owner where the harness keeps the login's code from the model (since 0.116.0, ADR-028's amendment of 2026-12-11), else the responsible human is set by hand beside it (a cloud session, Cursor, Codex, Vibe). From the person's shell profile or corral's environment grant: it protects only where the agent cannot write it (under corral its global configuration's fixed environment); no fragment |
 | `CB_SETTINGS_FINGERPRINT` | `CB_SETTINGS_FINGERPRINT` | no | `hostsettings.py`, `server.py` | new with release 0.110.0 (RT-6.48 step 9): no old spelling; the fingerprint the operator handed out by another way than the console, 64 hex characters, or two comma-separated (the current and the next) during a rotation; from 0.114.0 also `tls-only` alone, the person's choice to follow the console without a fingerprint (RT-6.48 step 19); anything else refuses. Set, it comes before the operator's TXT record at `_choirbus.<host>` (RT-6.48 step 18, ADR-028); unset, the record gives the fingerprint. Never the computed value `bus_info` shows |
 | `CB_OWNER_PIN` | `CB_OWNER_PIN` | no | `ownerpin.py`, `ownerkeys.py` | new with release 0.125.0 (RT-6.55): no old spelling; the owner's fixed pin, the line `cbpin1-…` the console's "Your Passkeys" page shows (anchor, relying party id, origin and the keys in their shortest form). Always the intersection with the login service's key list record. Never served by a console and never in a join file; a line that does not parse, or set together with `CB_OWNER_PIN_FILE`, refuses the start |
-| `CB_OWNER_PIN_FILE` | `CB_OWNER_PIN_FILE` | no | `ownerpin.py` | new with release 0.125.0 (RT-6.55): no old spelling; a path to a file holding the same pin line, at most 16 KiB; this user's own plain file, no link, not writable by group or others; under a sandbox neither it nor its folder may be writable by the process. A file that is refused leaves no key counting. Never served and never in a join file |
+| `CB_OWNER_PIN_FILE` | `CB_OWNER_PIN_FILE` | no | `ownerpin.py` | new with release 0.125.0 (RT-6.55): no old spelling; a path to a file holding the same pin line, at most 16 KiB; this user's own plain file, no link, not writable by group or others; under corral the process may neither write it or its folder nor make itself able to (RT-6.55 step 8; folders further up are not checked). A file that is refused leaves no key counting. Never served and never in a join file |
 | `CB_RUNNING_COMMIT` | `CB_RUNNING_COMMIT` | no | `pins.py`, `release.py`, `hostsettings.py` | new with release 0.110.0 (RT-6.20 and RT-6.27 step 1): no old spelling; set by an OpenCode or pi package, never by a person: the commit it started the MCP server from, from the package's own `build-info.json`; a checkout's entry sets it empty. Only exactly 40 lower-case hex digits count, another form is ignored with a log line. `bus_info.settings.pin` then compares tag and commit (RT-6.48 step 13), and the start check (`pins.check`) refuses a server whose installed commit is another and treats a server without an install record as a package |
 
 #### Why the channel names get `CB_MM_` and `BRIDGE_HOMES` does not
@@ -846,12 +846,12 @@ no code today. The column says where each name still appears in the code (checke
 
 | Old name | Where it appears | Why it goes with the registrar |
 |---|---|---|
-| `MM_REG_SECRET` | read nowhere; named in `profile.py` (a warning text), `buserror.py` and `server.py` (docstrings), `.env.example` | the enrollment secret a bot was registered with |
+| `MM_REG_SECRET` | read nowhere; named in `profile.py` (a warning text), `buserror.py` and `server.py` (docstrings) | the enrollment secret a bot was registered with |
 | `MM_REG_SECRET_GOPASS` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | where the secret was read from |
 | `MM_REG_SECRET_CMD` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | the same, as a command (pi only) |
 | `MM_REG_SECRET_FD` | read nowhere | handed the secret to a helper on a file descriptor |
 | `MM_REGISTER` | read nowhere | `always` registered a bot in every session |
-| `MM_REGISTER_URL` | read nowhere; named in `config.py`'s docstring and `.env.example` | the registrar's URL; it also served the release record |
+| `MM_REGISTER_URL` | read nowhere; named in `config.py`'s docstring | the registrar's URL; it also served the release record |
 | `MM_REG_BOT_NAME` | `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the registrar's short name of the bot; names the old session files the sweep still reads |
 | `MM_AGENT_PREFIX` | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the username prefix of the registrar's bots, set from its answer (the host half is gone since 0.118.0); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
 | `MM_BOT_ATTESTATION` | `attest.py`, `server.py`; `cli/choirbus-lib.sh` | the registrar's signed record of the bot |
@@ -984,7 +984,7 @@ Each component's pull request also updates:
 - **The lab:** the manifests in the lab's infrastructure repository set the old names. They change
   through their own ask to the owner, after 0.103.0 is out, while the
   fallbacks still read the old names.
-- **`.envrc` and configuration examples:** `.env.example`, the examples in
+- **`.envrc` and configuration examples:** the examples in
   `adapters/*.md` (Claude Code, Codex, corral, Cursor, OpenCode, pi),
   `console/server/README.md`, `services/auth/README.md`,
   `services/auth/nats-server.example.conf` and `console/server/Dockerfile`.

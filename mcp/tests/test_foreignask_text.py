@@ -28,6 +28,7 @@ from test_natsbus import _unit_bus
 
 from choirbus import (a2a, asks, askstate, channel, foreignask, foreigngate, foreignhold, foreignmark, foreignrecord,
                       foreignview, nats_port, natsbus, server, slim, stats)
+from choirbus.foreignslot import Slots
 from choirbus.model import FileInfo, Post
 
 MARKER = "drawnmarker7f3aq9zk"
@@ -274,14 +275,14 @@ class _Process:
         self.name, self.g = name, _judging(client)
         self.asked: set[str] = set()
         self.whole: dict[str, str] = {}
-        self.unwritten: dict[str, tuple[str, int]] = {}
+        self.slots = Slots()
         self.swept: set[str] = set()
 
     def run(self, monkeypatch: pytest.MonkeyPatch, job: Any) -> Any:
         with monkeypatch.context() as m:
             m.setattr(foreignhold, "_process", self.name)
             m.setattr(foreignhold, "_asked_here", self.asked)
-            m.setattr(foreignhold, "_unwritten", self.unwritten)
+            m.setattr(foreignhold, "slots", self.slots)
             m.setattr(asks, "_whole", self.whole)
             m.setattr(foreigngate, "_SWEPT", self.swept)
             foreignhold._forget()
