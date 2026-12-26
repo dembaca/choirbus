@@ -1212,7 +1212,7 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     untrusted -= set(follows)
     marks = await mandate.task_marks(client, posts, untrusted) if home else {}
     return tasks.build(posts, names, untrusted=untrusted, coordinators=coordinators,
-                       mandated=marks, followed=follows)
+                       mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts))
 
 
 async def _followed_roots(client: ChatPort, roots: list[Post], untrusted: set[str], home: bool) -> dict[str, str]:
@@ -1586,7 +1586,8 @@ async def session_start(
     if compose.has_nats_side(client):
         identity.settle(client)
         return _out("session_start", {"registered": False, "no_bot": identity.NO_BOT_STATE,
-                                      **_hook_warning()})
+                                      **_joined_warning(_hook_warning().get("warning", ""),
+                                                        *hookapi.standing_notes())})
     return _out("session_start", {"registered": False, "refused": NO_REGISTRATION, **_hook_warning()})
 
 
@@ -1790,7 +1791,13 @@ def _on_the_bus(client: BusClient) -> bool:
     came): while a refused or held login waits for it, the bus has a name but the session is not
     on the bus, and `for_person` says why once the start gave up the first time (RT-6.48 step 20)."""
     port = compose.nats_port_of(client)
-    return bool(identity.key_now(client)) and (port is None or port.started)
+    return bool(identity.key_now(client)) and (port is None or port.started) and not _offline(client)
+
+
+def _offline(client: BusClient) -> str:
+    """NatsPort.offline: why a running session has been without a connection too long, else ''."""
+    port = compose.nats_port_of(client)
+    return port.offline() if port is not None else ""
 
 
 # #1326: a session with a home and no configured lobby runs without one; said once in bus_info, a
@@ -1862,7 +1869,8 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         # RT-6.34 step 8: the login's store and why it is the file, once the login chose one.
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
-        **_joined_warning(_hook_warning().get("warning", ""), sandbox.old_host_warning(), attest.keys_warning(),
+        **_joined_warning(_hook_warning().get("warning", ""), *hookapi.standing_notes(),  # #1458
+                          sandbox.old_host_warning(), attest.keys_warning(),
                           *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
@@ -1951,6 +1959,10 @@ ALONE_HOW = ("tell your human what the reason says: once the home's owner has se
              "yours, and takes a restart")
 
 
+OFFLINE_HOW = ("tell your human what the reason says; the session comes back on the bus by itself once it gets a "
+               "connection, without a restart")
+
+
 def _off_how(client: BusClient | None = None) -> str:
     """bus_info's `how` off the bus: a stale copy's, the served settings' (RT-6.48 step 11),
     while the NATS login is awaited the login's (#637), the sandbox's, else how a session
@@ -1960,6 +1972,8 @@ def _off_how(client: BusClient | None = None) -> str:
     if hostsettings.gate():
         return hostsettings.HOW
     if client is not None and compose.has_nats_side(client):
+        if _offline(client):
+            return OFFLINE_HOW
         return ALONE_HOW if _alone(client) else LOGIN_HOW
     if marker := corral_sandbox():
         return sandbox_refusal(marker)
@@ -2073,7 +2087,9 @@ def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
     if _nats_phase == "handshake":
         return HANDSHAKE_REASON
     if compose.has_nats_side(client):
-        return str(login_info()["reason"]) if login.held() else _alone(client) or _login_wait_reason()
+        if login.held():
+            return str(login_info()["reason"])
+        return _offline(client) or _alone(client) or _login_wait_reason()
     return reason
 
 
@@ -4395,7 +4411,7 @@ async def get_thread(post_id: str, raw: bool = False) -> str:
     read = getattr(client, "shown_thread", None) or client.thread
     data = await read(post_id)
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
-    held = await foreignview.hidden(client, data.posts, uid, whole=True)
+    held = await foreignview.hidden_to_read(client, data.posts, uid, whole=True)
     if raw:
         whole = data.json()
         return _out("get_thread", whole | {"posts": foreignview.shown_raw(whole["posts"], held)})
@@ -4447,7 +4463,7 @@ async def list_recent(
         since_ms=since_ms or None,
     )
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
-    held = await foreignview.hidden(client, posts, uid)
+    held = await foreignview.hidden_to_read(client, posts, uid)
     items = (foreignview.shown_raw([p.json() for p in posts], held) if raw else await slim.posts(
         client, foreignview.blanked(posts, held), drop_system=True))
     if getattr(client, "partial_read", False) is True:  # RT-6.2 step 1: the read ran out of time
@@ -4905,6 +4921,7 @@ def _foreign_marks(e: Any) -> dict[str, Any]:
 async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
     client = _get_client()
     posts = [e.post for e in events if e.kind not in OWN_EVENTS]
+    await owners.settle_posts(client, posts)  # RT-6.16 step 1, #1420
     trusted = await client.trusted_humans() if posts else {}
     agents: set[str] = set()
     try:
