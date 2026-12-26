@@ -109,7 +109,7 @@ class Gate:
     inbox: Any
     _tasks: set[asyncio.Future[Any]] = field(default_factory=set, repr=False)
     _timers: dict[str, tuple[Any, Any]] = field(default_factory=dict, repr=False)  # key -> (loop, its handle)
-    _asking: set[str] = field(default_factory=set, repr=False)    # entries whose ask is being sent now
+    _asking: list[str] = field(default_factory=list, repr=False)  # entries whose ask is being sent, once per try
     _handing: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # entry -> the events handing it on now
     _unfound: dict[str, int] = field(default_factory=dict, repr=False)  # entry marked `out` -> sweeps that missed it
     _unkept: dict[str, tuple[Any, str | None]] = field(default_factory=dict, repr=False)  # waits, no entry (wait)

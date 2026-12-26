@@ -435,7 +435,7 @@ each component's pull request renames its own reads.
 | `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | `hookapi.py`, `sandbox.py`; `cli/choirbus-lib.sh` | internal: the hook API, set by the host hook |
 | `MM_BUS_KEPT_SID` | `CB_BUS_KEPT_SID` | no |  | internal |
 | `MM_BUS_KEY` | `CB_BUS_KEY` | no | `hookapi.py`; `cli/choirbus-lib.sh` | internal |
-| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-statusline.sh` | internal |
+| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `cli/choirbus-lib.sh` | internal |
 | `MM_BUS_UNAVAILABLE` | `CB_BUS_UNAVAILABLE` | no | `sandbox.py` (the guard, RT-6.18 step 15); | internal |
 | `MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name; renamed in 0.118.0 (#815): `CB_MM_CHANNEL` was read with a notice from 0.118.0 to 0.121.x and is refused since 0.122.0 ([Renamed with a grace release](#renamed-with-a-grace-release)), `MM_CHANNEL` stays refused since 0.106.0; a console served it under both labels until 0.121.x |
 | `CB_MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the lobby: read with a notice from 0.118.0 to 0.121.x, refused since 0.122.0; the same setting as the row above |
@@ -525,7 +525,7 @@ piece 14d step 4a).
 | `MM_BUS_DEADLINE` | `CB_BUS_DEADLINE` | no | `cli/choirbus-lib.sh`, `hooks/after-compact.sh`, `hooks/stop-inbox-check.sh`, `hooks/turn-status.sh` | internal; set by `hooks/stop-inbox-check.sh`, `hooks/after-compact.sh` |
 | `MM_BUS_HOOK_DISPATCH` | `CB_BUS_HOOK_DISPATCH` | no |  | |
 | `MM_BUS_HOST_DIR` | `CB_BUS_HOST_DIR` | no | `cli/choirbus-lib.sh` | |
-| `MM_BUS_MAX_TIME` | `CB_BUS_MAX_TIME` | no | `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `cli/choirbus-statusline.sh`, `hooks/stop-inbox-check.sh` | |
+| `MM_BUS_MAX_TIME` | `CB_BUS_MAX_TIME` | no | `cli/choirbus-lib.sh`, `cli/choirbus-listen.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `cli/choirbus-statusline.sh`, `hooks/stop-inbox-check.sh` | |
 | `MM_BUS_UPLOAD` | `CB_BUS_UPLOAD` | no | `cli/choirbus-lib.sh`, `cli/choirbus-post.sh` | internal; set by `cli/choirbus-post.sh` |
 | `MM_LISTEN_POLL_SEC` | `CB_LISTEN_POLL_SEC` | no | `cli/choirbus-listen.sh` | |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
@@ -578,7 +578,7 @@ request renamed them by the same rule, without a fallback (each was the same
 name with `MM_` for `CB_`):
 
 - under `CB_…`: `CB_ANSWER`, `CB_AUTO_FILE`, `CB_AUTO_LOG`, `CB_BUS_BODY`,
-  `CB_BUS_CHANNEL`, `CB_BUS_FROM`, `CB_BUS_PROJECT`, `CB_BUS_STATUS`,
+  `CB_BUS_FROM`, `CB_BUS_PROJECT`, `CB_BUS_STATUS`,
   `CB_CREDS_FROM_FD`, `CB_CROWN`, `CB_CROWN_UNTIL`, `CB_HOLD_FILE`,
   `CB_HOOK_INPUT`, `CB_INBOX`, `CB_LISTENING`,
   `CB_SIGNOFF`, `CB_UPDATE`;
