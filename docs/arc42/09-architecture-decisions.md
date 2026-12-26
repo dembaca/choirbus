@@ -2134,7 +2134,9 @@ agent.
   each group's bus words in its tooltip.
 - **A command wraps only at spaces** (the decision's box and a permission prompt's call, values and raw text): never
   after a hyphen; only a word too long for a line breaks within. In a box, what wraps stands indented under the line's
-  start, so it does not look like a command of its own. The characters are the call's, unchanged
+  start, so it does not look like a command of its own. In a text of several lines each real line's start has a dot in
+  the margin (CSS only, no part of the text or of a copy), so a line without one always continues the line above,
+  also where the text's own leading spaces look like the indent. The characters are the call's, unchanged
   (`console/web/src/ui/wrap.tsx`).
 - A code block of an ask's context or recommendation is drawn like the decision's box.
 

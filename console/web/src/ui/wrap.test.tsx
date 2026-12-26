@@ -50,6 +50,53 @@ describe("a command wraps at spaces only, and what wraps stands indented", () =>
   })
 })
 
+describe("a real line of a text with several has a dot in the margin, a wrapped one none", () => {
+  const marked = (el: ReturnType<typeof dom>) => [all(el, "wrap-start").length, all(el, "wrap-start--marked").length]
+
+  it("marks every line start once there are several, and none in a text of one line", () => {
+    expect(marked(boxed("echo ok\n  rm -rf x\n"))).toEqual([2, 2])
+    expect(marked(boxed("echo ok\n"))).toEqual([1, 0])
+    for (const [command, want] of [["echo ok\n  rm -rf x", [2, 2]], ["echo ok", [1, 0]]] as const) {
+      expect(marked(dom(renderToStaticMarkup(<CallView tool="Bash" call={parseCall(JSON.stringify({ command }))!} />)))).toEqual(want)
+    }
+    expect(marked(dom(renderToStaticMarkup(<Drawn text="a" wrap />)))).toEqual([1, 0])
+    expect(marked(dom(renderToStaticMarkup(<Drawn text="a" wrap marked />)))).toEqual([1, 1])
+  })
+
+  it("draws the dot beside the text, not in it", () => {
+    expect(textOf(boxed("a\n  b\n"))).toBe("a\n  b\n")
+    expect(sourceText("ui/wrap.css")).toMatch(/\.wrap-start--marked::before \{\s*content: "";\s*position: absolute;/)
+  })
+})
+
+describe("a long text is drawn in time that grows with its length", () => {
+  // longer than any text the console gets: a full card holds 16,000 characters, a permission call 4,096 bytes
+  const long = "й ".repeat(10_000)
+  const lines = "й\n\n\n\n".repeat(4_000)
+  const quick = <T,>(draw: () => T): T => {
+    const from = performance.now()
+    const out = draw()
+    expect(performance.now() - from).toBeLessThan(5_000)
+    return out
+  }
+
+  it.each([["bash", long], ["", long], ["bash", lines]])("in a decision's box (%s)", (language, body) => {
+    const html = quick(() => renderToStaticMarkup(<Decision text={"Run:\n```" + language + "\n" + body + "\n```"} />))
+    expect(textOf(all(dom(html), "asks__cmd")[0])).toBe(`${body}\n`)
+  })
+
+  it("in a permission card's command and raw text", () => {
+    for (const el of [<Calm text={long} wrap />, <Drawn text={long} wrap />]) {
+      expect(readText(all(dom(quick(() => renderToStaticMarkup(el))), "bdo")[0])).toBe(long)
+    }
+  })
+
+  it("and before a box, many blank lines and then words", () => {
+    const text = "\n".repeat(20_000) + "x\n\n```sh\nls\n```"
+    expect(quick(() => renderToStaticMarkup(<Decision text={text} />))).toContain("asks__blank")
+  })
+})
+
 describe("the words before a box stand right above it", () => {
   const html = (text: string) => renderToStaticMarkup(<Decision text={text} />)
 

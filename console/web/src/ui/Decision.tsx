@@ -4,7 +4,7 @@ import { marksIn, WRITTEN, WRITTEN_RAW, written } from "./Drawn"
 import { Fold } from "./Fold"
 import { closesFence, fenceOf } from "./markdown"
 import { shellTokens } from "./shell"
-import { lineStarts, words } from "./wrap"
+import { cutter, lineStarts, words } from "./wrap"
 
 /* The decision's wording an approval counts for (RT-6.43 step 6, ADR-015): plain text,
  * never Markdown. Only its look knows one thing, a fenced block (#1691): its body
@@ -58,30 +58,28 @@ export function languageOf(open: string): string | null {
 /** `boxed`: in a box, where words stay whole (wrap.tsx). */
 function code(body: string, language: string | null, boxed = false, style = WRITTEN): ReactNode {
   const tokens = language === "bash" || language === "sh" ? shellTokens(body) : [{ kind: "plain", text: body }]
-  const part = (from: number, to: number): ReactNode => {
-    let at = 0
-    return tokens.map((t, i) => {
-      const piece = t.text.slice(Math.max(from - at, 0), Math.max(to - at, 0))
-      at += t.text.length
-      if (!piece) return null
-      return t.kind === "plain"
-        ? <Fragment key={i}>{written(piece, style)}</Fragment>
-        : <span key={i} className={`asks__t-${t.kind}`}>{written(piece, style)}</span>
-    })
-  }
+  const cut = cutter(tokens)
+  const part = (from: number, to: number): ReactNode => cut(from, to, (t, piece, i) => t.kind === "plain"
+    ? <Fragment key={i}>{written(piece, style)}</Fragment>
+    : <span key={i} className={`asks__t-${t.kind}`}>{written(piece, style)}</span>)
   if (!boxed) return gapped(body, part)
   const starts = lineStarts(body)
+  const marked = starts.size > 1
   // a run of blank lines that is named takes its own room: no line starts before it or within it
   for (const gap of gaps(body).filter((g) => g.lines)) {
-    for (const at of starts) if (at >= gap.start && at < gap.end) starts.delete(at)
+    for (let at = gap.start; at < gap.end; at++) starts.delete(at)
   }
-  return gapped(body, (from, to) => words(body, from, to, starts, part))
+  return gapped(body, (from, to) => words(body, from, to, { starts, marked }, part))
 }
 
 /** A plain stretch before a box without the blank lines at its end, which stay in the text at no size: the box
  * stands right under the words. A longer run is named as white space, as everywhere (gaps.tsx). */
 function beforeBox(text: string): ReactNode {
-  const tail = /(?<=\n)(?:[ \t]*\r?\n)+$/.exec(text)?.[0] ?? ""
+  // from the end: a pattern anchored there would try every blank line of a long run again
+  let end = text.length
+  while (end > 0 && " \t\r\n".includes(text[end - 1])) end--
+  const at = text.indexOf("\n", end)
+  const tail = at < 0 || !text.endsWith("\n") ? "" : text.slice(at + 1)
   const blank = tail.split("\n").length - 1
   if (blank === 0 || blank > BLANK_MAX) return code(text, null)
   return <>{code(text.slice(0, -tail.length), null)}<span className="asks__blank">{tail}</span></>

@@ -1,6 +1,8 @@
 // How a command and a permission card's texts wrap (wrap.css): only at spaces, so never after a hyphen; only a
-// word too long for a line breaks within. A line's start is marked, and what wraps below it stands indented, so
-// that it does not look like a command of its own. No character is added, left out or changed.
+// word too long for a line breaks within. What wraps stands indented below its line's start; in a text of several
+// lines each real line's start has a dot in the margin besides, so that a line without one always continues the
+// line above, also where the text's own leading spaces look like the indent. No character is added, left out or
+// changed.
 import { Fragment, type ReactNode } from "react"
 import "./wrap.css"
 
@@ -14,11 +16,29 @@ export function lineStarts(text: string): Set<number> {
   return new Set([0, ...[...text.matchAll(/\n/g)].map((m) => m.index + 1).filter((at) => at < text.length)])
 }
 
-/** The stretch of `text` from `from` to `to`, its words kept whole. `draw` draws any part of the text, `starts`
- * holds where its lines start. */
-export function words(text: string, from: number, to: number, starts: ReadonlySet<number>,
+/** Cuts a text made of `parts` into stretches, asked for in the text's order: `each` draws what of a part lies in
+ * the stretch. All the calls together walk the parts once. */
+export function cutter<T extends { text: string }>(parts: readonly T[]) {
+  let [first, before] = [0, 0]
+  return (from: number, to: number, each: (part: T, piece: string, i: number) => ReactNode): ReactNode[] => {
+    while (first < parts.length && before + parts[first].text.length <= from) before += parts[first++].text.length
+    const out: ReactNode[] = []
+    for (let i = first, at = before; i < parts.length && at < to; at += parts[i++].text.length) {
+      const piece = parts[i].text.slice(Math.max(from - at, 0), to - at)
+      if (piece) out.push(each(parts[i], piece, i))
+    }
+    return out
+  }
+}
+
+/** Where a text's lines start, and whether there are several, so that each start takes its dot. */
+export interface Lines { starts: ReadonlySet<number>; marked: boolean }
+
+/** The stretch of `text` from `from` to `to`, its words kept whole. `draw` draws any part of the text. */
+export function words(text: string, from: number, to: number, { starts, marked }: Lines,
   draw: (from: number, to: number) => ReactNode): ReactNode[] {
-  const start = (at: number) => (starts.has(at) ? <span className="wrap-start" /> : null)
+  const mark = marked ? "wrap-start wrap-start--marked" : "wrap-start"
+  const start = (at: number) => (starts.has(at) ? <span className={mark} /> : null)
   const out: ReactNode[] = []
   for (const { 0: run, index } of text.slice(from, to).matchAll(RUNS)) {
     const at = from + index
