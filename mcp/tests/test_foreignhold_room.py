@@ -1,0 +1,153 @@
+"""A "No" that falls out of the store for want of room leaves the mark that "No"s are lost (RT-6.63 step 5, #1545):
+until a record signed after it is in force, approved people and home members are asked about."""
+# ruff: noqa: F811 — the fixtures of test_foreigngate, imported, are taken by name
+
+from __future__ import annotations
+
+import asyncio
+import time
+from types import SimpleNamespace
+
+import pytest
+from test_follow import world  # noqa: F401 — the pinned host
+from test_foreigngate import FRIEND, HOME, Client, _arrive, _event, _setting, gatehost  # noqa: F401
+from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
+from test_pinning import NOW
+
+from choirbus import foreigngate, foreignhold, foreignrecord, natsbus
+
+LOST, NOS_MAX = foreignhold.LOST, foreignhold.NOS_MAX
+CARL = natsbus.agent_name("carl", "U" + "B" * 55)  # an agent whose owner is `carl` (test_foreigngate.Client)
+
+
+def _nos(count: int, first: int) -> dict[str, tuple[int, int]]:
+    """`count` "No"s, one a second from `first` on."""
+    return {f"p{n} {HOME}": (first + n, 1) for n in range(count)}
+
+
+def _bytes_for(count: int, first: int) -> int:
+    return len(foreignhold._encode(foreignhold._State({}, _nos(count, first))))
+
+
+def _pruned(nos: dict[str, tuple[int, int]], now: int) -> dict[str, tuple[int, int]]:
+    return foreignhold._pruned(foreignhold._State({}, nos), now).nos
+
+
+def test_the_newest_no_past_the_count_gives_the_mark_its_time() -> None:
+    now = int(time.time())
+    first = now - 1000
+    kept = _pruned(_nos(NOS_MAX + 3, first), now)
+    assert kept.pop(LOST) == (first + 2, first + 2) and len(kept) == NOS_MAX
+    assert LOST not in _pruned(_nos(NOS_MAX, first), now)                    # room for all: no mark
+
+
+def test_pruned_twice_is_pruned_once() -> None:
+    now = int(time.time())
+    once = _pruned(_nos(NOS_MAX + 3, now - 1000), now)
+    assert LOST in once and _pruned(once, now) == once
+
+
+def test_a_later_mark_stays_and_an_earlier_one_gives_way() -> None:
+    now = int(time.time())
+    first = now - 1000
+    for mark, want in ((now - 5, now - 5), (first - 5, first)):
+        assert _pruned(_nos(NOS_MAX + 1, first) | {LOST: (mark, mark)}, now)[LOST] == (want, want)
+
+
+def test_a_lapsed_no_sets_no_mark_and_the_mark_lapses_with_its_no() -> None:
+    now = int(time.time())
+    lapsed = {f"old{n} {HOME}": (now - foreignhold.NO_SEC - n, 1) for n in range(3)}
+    assert LOST not in _pruned(lapsed | _nos(NOS_MAX, now - 1000), now)
+    kept = _pruned(_nos(NOS_MAX + 1, now - 1000), now)
+    end = now - 1000 + foreignhold.NO_SEC
+    assert LOST in _pruned(kept, end - 1) and LOST not in _pruned(kept, end)
+
+
+@pytest.mark.parametrize("room", range(0, 60, 7))
+def test_an_entry_cut_to_its_size_limit_is_marked_within_it(monkeypatch: pytest.MonkeyPatch, room: int) -> None:
+    """The mark takes bytes too: the entry with it is within the limit, whatever was left before."""
+    now = int(time.time())
+    first = now - 1000
+    limit = _bytes_for(20, first) - room - 1
+    monkeypatch.setattr(foreignhold, "BYTES_MAX", limit)
+    state = foreignhold._State({}, _nos(20, first))
+    foreignhold._fit(state, now)
+    mark = state.nos.pop(LOST)
+    assert mark[0] == min(at for at, _iat in state.nos.values()) - 1          # the newest one that fell out
+    state.nos[LOST] = mark
+    assert len(foreignhold._encode(state)) <= limit
+
+
+def test_a_size_limit_below_every_entry_ends_with_the_mark_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = int(time.time())
+    monkeypatch.setattr(foreignhold, "BYTES_MAX", 1)
+    state = foreignhold._State({}, _nos(5, now - 1000))
+    foreignhold._fit(state, now)
+    assert state.nos == {LOST: (now - 996, now - 996)}
+
+
+def test_a_lapsed_no_cut_for_size_sets_no_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = int(time.time())
+    monkeypatch.setattr(foreignhold, "BYTES_MAX", _bytes_for(3, now - 1000))
+    state = foreignhold._State({}, {f"old {HOME}": (now - foreignhold.NO_SEC, 1)} | _nos(3, now - 1000))
+    foreignhold._fit(state, now)
+    assert set(state.nos) == set(_nos(3, 0))
+
+
+def _store_reads(mark: int) -> None:
+    """Read by this session, by one started anew, and after one more write: the same mark."""
+    assert foreignhold.nos_lost() == mark
+    foreignhold.reset()
+    assert foreignhold.nos_lost() == mark
+    foreignhold.dm_sent("me-agent", "hu:someone")
+    foreignhold.reset()
+    assert foreignhold.nos_lost() == mark
+
+
+def _refuse_all(nos: dict[str, tuple[int, int]]) -> None:
+    for key, (at, iat) in nos.items():
+        anchor, home = key.split(" ")
+        foreignhold.refuse(anchor, home, iat, now=at)
+
+
+def test_the_store_reads_the_mark_it_wrote_past_the_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(foreignhold, "NOS_MAX", 4)
+    first = int(time.time()) - 1000
+    _refuse_all(_nos(6, first))
+    _store_reads(first + 1)
+
+
+def test_the_store_reads_the_mark_it_wrote_past_the_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = int(time.time()) - 1000
+    monkeypatch.setattr(foreignhold, "BYTES_MAX", _bytes_for(6, first))
+    _refuse_all(_nos(7, first))
+    mark = foreignhold.nos_lost()
+    assert mark >= first
+    monkeypatch.setattr(foreignhold, "BYTES_MAX", _bytes_for(9, first))       # room for the DM of the next write
+    _store_reads(mark)
+
+
+@pytest.mark.parametrize(("level", "author", "anchor"), [("approved", FRIEND, "alice"), ("members", CARL, "carl")])
+@pytest.mark.parametrize("bound", ["count", "size"])
+def test_a_person_whose_no_fell_out_is_asked_about_until_a_record_signed_after_it(
+        monkeypatch: pytest.MonkeyPatch, gatehost: SimpleNamespace, level: str, author: str, anchor: str,
+        bound: str) -> None:
+    """At "People I approve" and at "Home members", by either bound."""
+    people = ("alice",) if level == "approved" else ()
+    client = Client()
+    client.members = {CARL}
+    monkeypatch.setattr(foreignhold.time, "time", lambda: NOW + 120.0)        # the clock the records are signed by
+    _setting(level, people=people)
+    foreignhold.refuse(anchor, HOME, NOW, now=NOW + 10)
+    with monkeypatch.context() as m:
+        m.setattr(foreignhold, *{"count": ("NOS_MAX", 4), "size": ("BYTES_MAX", _bytes_for(5, NOW + 11))}[bound])
+        _refuse_all(_nos(5, NOW + 11))
+    assert not foreignhold.refused_iat(anchor, HOME)
+    e = _event(author)
+    assert _arrive(client, e) == foreigngate.DECIDED and e.held_back and not e.request_ok
+    assert len(gatehost.asked) == 1
+    assert "no room" in asyncio.run(foreignrecord.info(NOW + 120))["warning"]
+    _offer(_record(level, at=100, people=people))
+    e = _event(author, 2)
+    assert _arrive(client, e) == foreigngate.DECIDED and e.request_ok
+    assert "warning" not in asyncio.run(foreignrecord.info(NOW + 120))

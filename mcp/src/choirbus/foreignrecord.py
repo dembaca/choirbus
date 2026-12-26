@@ -439,8 +439,8 @@ async def info(now: float | None = None) -> Mapping[str, Any]:
             **_lost_warning(got)}
 
 
-NOS_LOST = ("this host's store of held requests could not be read and was started anew: earlier \"No\" answers "
-            "are forgotten, and approved people and home members are asked about, not let through, until the "
+NOS_LOST = ("this host's store of held requests could not be read and was started anew, or had no room for every "
+            "\"No\": earlier \"No\" answers are forgotten, and approved people and home members are asked about, not let through, until the "
             "setting is signed again on the console's Manage page")
 STORE_UNREADABLE = ("this host's store of held requests cannot be read: held requests stay held, and answers to "
                     "the agent's own asks wait until it can be read")

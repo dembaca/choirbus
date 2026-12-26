@@ -40,7 +40,7 @@ class Sender:
     higher number that names them wins over it, numbers compared as `answered` does; `outside`: why the setting
     does not apply to the post, "" when it does (a followed or mandated task, an answer to the agent's own
     question, a post without a mention for the crown or a circle, a guest channel or the lobby): the caller's;
-    `nos_lost`: when the host lost the "No"s it kept (epoch s, 0 for never): until a record signed after it is in
+    `nos_lost`: since when "No"s the host kept are lost (foreignhold.nos_lost; epoch s, 0 for never): until a record signed after it is in
     force, neither "approved here" nor "an agent of the home" releases, the post is asked about."""
 
     source: str
