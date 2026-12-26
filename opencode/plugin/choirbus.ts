@@ -37,11 +37,10 @@
 // (parentID) is left alone. OpenCode 2 runs one plugin instance per location
 // in its long-running service and unloads a location after an hour without
 // use: the turn state is kept in the plugin's storage, so a reload goes on.
-// One bus session per OpenCode process (RT-6.20 step 1, RT-6.18 step 6,
-// #119): with a corral session's relay variables the first top-level session
-// that prompts carries the bus, in any server, shared or private; every other
-// top-level session is told so on its prompt, and its hooks and bus tools do
-// nothing. Without them every top-level session of the location has its server.
+// One bus session per location (RT-6.20 step 1, RT-6.18 step 6, #469): the
+// first top-level session that is created or prompts carries the bus; every
+// other one of the location is told so on its prompt, and its hooks and bus
+// tools do nothing.
 
 import type { Mcp, Plugin } from "@opencode/plugin"
 import { execFileSync } from "node:child_process"
@@ -747,24 +746,11 @@ export function busSource(options: Options, env: Env, here: string) {
   return { root, pkg, skillRoot: root ?? pkg?.dir ?? null }
 }
 
-// A corral session's relay variables (RT-6.18): the bus of this process is
-// the host's, which serves one agent with one bot.
-export function relayVars(env: Env): boolean {
-  try {
-    return Boolean(relayEnv(env, ["CB_BUS_MCP_ENDPOINT", "MM_BUS_MCP_ENDPOINT"]) ||
-                   relayEnv(env, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]))
-  } catch (e) {
-    if (!(e instanceof EnvConflict)) throw e
-    reportConflict(e)
-    return true  // a relay is there; the call reports the conflict
-  }
-}
-
-// The session that carries the bus under relay variables (RT-6.20 step 1),
-// per process. Kept on globalThis, so every plugin instance of the process,
-// and one that OpenCode loads again after an idle unload, sees the same; never
-// stored on disk: a new process binds afresh. refused: the host's hook API
-// serves another OpenCode session (RT-6.18 step 6): this process has no bus.
+// The session that carries the bus (RT-6.20 step 1), per location (#469).
+// Kept on globalThis, so a plugin instance that OpenCode loads again after an
+// idle unload sees the same; never stored on disk: a new process binds afresh.
+// refused: the host's hook API serves another OpenCode session (RT-6.18 step
+// 6): this location has no bus.
 export type Bound = { id: string; dir: string; refused?: boolean }
 const BOUND = Symbol.for("ai-agent-bus.bound")
 export function bindings(): Map<string, Bound> {
@@ -775,13 +761,13 @@ export function bindings(): Map<string, Bound> {
 // What a top-level session that does not carry the bus is told (RT-6.20 step 1).
 export const NO_BUS = "No bus in this session: this OpenCode server already carries the bus for another session " +
   "(one agent, one bot), and the shell scripts in cli/ refuse its MCP server too. Start `opencode` on its own for " +
-  "this session, in its own checkout or worktree (under corral: its own corral session; adapters/opencode.md)."
+  "this session, in its own checkout or worktree (adapters/opencode.md)."
 // What the bound session is told when the bus server it reaches serves
 // another OpenCode session (RT-6.18 step 6, #469): a restart with a new
-// session, a second process in the same workspace or corral session.
+// session, a second process in the same workspace.
 export const HOST_REFUSED = "No bus in this session: the bus server it reaches already serves another OpenCode " +
   "session (one agent, one bot). Continue that session (`opencode --continue` or `--session <id>`) or start this " +
-  "one in its own checkout or worktree (under corral: a new corral session; adapters/opencode.md)."
+  "one in its own checkout or worktree (adapters/opencode.md)."
 // The tool a refused bus tool call is pointed at (RT-6.20 step 1): it fails
 // with the reason, so the call never reaches the bus server.
 export const REFUSAL_TOOL = "choirbus_not_in_this_session"
@@ -801,19 +787,6 @@ const SERVER_NAMES = new Set([SERVER])
 // `mattermost-ai-agent-bus-mcp` is gone since 0.113.0, #356).
 const runsBus = (cfg: any): boolean =>
   Array.isArray(cfg?.command) && cfg.command.some((a: unknown) => String(a).includes("choirbus-mcp"))
-
-// The MCP transform of a location whose sessions do not carry the bus under
-// relay variables: every bus server goes, the plugin's name and a
-// hand-configured one alike, or it would relay with no session or another's
-// (RT-6.20 step 1). A host without remove() keeps them (none known: 2.1.2 has
-// it). The names removed.
-export function dropMcp(editor: any): string[] {
-  if (typeof editor?.remove !== "function") return []
-  const names = editor.list().filter(([n, cfg]: [string, any]) => SERVER_NAMES.has(n) || runsBus(cfg)).map(([n]: [string]) => n)
-  if (editor.get(SERVER) && !names.includes(SERVER)) names.push(SERVER)
-  for (const n of names) editor.remove(n)
-  return names
-}
 
 // The MCP transform: the server, unless the user has it (by name, or another
 // local entry that runs choirbus-mcp). true: the user's server
@@ -969,11 +942,9 @@ export async function setup(ctx: Plugin.Context) {
   const directory = String(ctx.location.directory)
   const realDir = real(directory) || directory
   const env = process.env as Env
-  // One bus session per process under relay variables (RT-6.20 step 1,
-  // #119), else one per location (#469): not the server's command line, which
-  // may be spelt in any way, decides, but which session prompted first.
-  const relay = relayVars(env)
-  const bindKey = relay ? "process" : `location:${realDir}`
+  // One bus session per location (RT-6.20 step 1, #469): not the server's command
+  // line, which may be spelt in any way, decides, but which session prompted first.
+  const bindKey = `location:${realDir}`
   const bound = (): Bound | undefined => bindings().get(bindKey)
   const storeKey = `${SERVER}/${sha16(realDir)}`
   let unkeyed = false // a hand-configured server without CB_WORKSPACE
@@ -1396,9 +1367,6 @@ export async function setup(ctx: Plugin.Context) {
   const listen = async () => {
     let replaced = 0
     while (!closed) {
-      // Under relay variables, before a session prompted: the host hears that
-      // a plugin waits for one and holds back its no-relay warning (RT-6.18 step 11).
-      if (relay && !bound()) void bus("POST", "/v1/waiting", {})
       await loginReport() // #788: a terminal seen, not yet told: tell the server (a no-op after)
       const id = last
       const t = id ? turns.get(id) : undefined
@@ -1504,9 +1472,9 @@ export async function setup(ctx: Plugin.Context) {
           tops.set(id, !d.parentID && ours(d.location))
           parents.set(id, String(d.parentID || ""))
           if (!d.parentID && ours(d.location)) {
-            // Without relay variables the location's first top-level session binds
+            // The location's first top-level session binds
             // its bus when it is created, so its start sees the login line (#469).
-            if (!relay && !bound()) await bind(id)
+            if (!bound()) await bind(id)
             void loginLine(id) // a waiting grant (#198)
           }
         }
@@ -1557,19 +1525,10 @@ export async function setup(ctx: Plugin.Context) {
   await keep(ctx.mcp.transform((editor: any) => {
     for (const [n, cfg] of editor.list()) if (SERVER_NAMES.has(n) || runsBus(cfg)) busNames.add(n)
     if (refused) return
-    if (!relay) {
-      // Every location runs its server from the start; once a session is bound
-      // the server gets its id (a reload restarts it), so the endpoint file names
-      // that session and no other session's shell uses it (#469, RT-6.17 step 2).
-      unkeyed = addMcp(editor, options, root, directory, env, bound()?.id || "", pkg)
-      return
-    }
-    // Under relay variables only the location of the bound session runs the
-    // server, with its id; before a session is bound, or for another
-    // location's, none (RT-6.20 step 1, RT-6.18 step 6).
-    const b = bound()
-    if (b && b.dir === realDir) unkeyed = addMcp(editor, options, root, directory, env, b.id, pkg)
-    else dropMcp(editor)
+    // Every location runs its server from the start; once a session is bound
+    // the server gets its id (a reload restarts it), so the endpoint file names
+    // that session and no other session's shell uses it (#469, RT-6.17 step 2).
+    unkeyed = addMcp(editor, options, root, directory, env, bound()?.id || "", pkg)
   }))
   {
     // A second top-level session of the bound one's location shares the
@@ -1618,7 +1577,7 @@ export async function setup(ctx: Plugin.Context) {
     if (ev?.metadata?.[MARK] || ev?.prompt?.metadata?.[MARK] || (t?.sent && ev?.prompt?.text === t.sent)) return
     const id = String(ev?.sessionID || "")
     // The first top-level session that prompts binds the bus, before its turn
-    // runs (RT-6.20 step 1; without relay variables per location, #469).
+    // runs (RT-6.20 step 1, per location, #469).
     if (!bound() && (await topLevel(id))) await bind(id)
     void humanTurn(id, String(ev?.prompt?.text ?? ""))
   }))

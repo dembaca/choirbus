@@ -78,7 +78,7 @@ export function announceFreshLogin(win: Window = window): boolean {
   return true
 }
 
-const said = (what: FreshNote): Note => ({ text: FRESH_NOTES[what], login: null })
+export const said = (what: FreshNote): Note => ({ text: FRESH_NOTES[what], login: null })
 
 /** `/v1/me` names another person than the click was made as: another username, or another anchor where one was
  * known. Nothing of the click goes on then. */
@@ -120,15 +120,15 @@ async function reread(api: Pick<ConsoleApi, "me">, me: Operator, onMe?: (me: Ope
 export const isNote = (x: Operator | Note): x is Note => "text" in x
 
 /** For the signing hooks: busy while the pop-up is open, the note where none came, else `again` with the fresh
- * login. */
+ * login. `force` as in `freshLogin`. */
 export async function thenFresh(
-  { api, me, onMe }: { api: Pick<ConsoleApi, "me">; me: Operator; onMe?: (me: Operator) => void },
+  { api, me, onMe, force }: { api: Pick<ConsoleApi, "me">; me: Operator; onMe?: (me: Operator) => void; force?: boolean },
   { setBusy, setNote }: { setBusy: (b: boolean) => void; setNote: (n: Note | null) => void },
   again: (me: Operator) => Promise<boolean>,
 ): Promise<boolean> {
   setBusy(true)
   setNote(null)
-  const got = freshLogin(api, me, onMe).catch((e: unknown): Note => ({ text: e instanceof Error ? e.message : String(e), login: null }))
+  const got = freshLogin(api, me, onMe, { force }).catch((e: unknown): Note => ({ text: e instanceof Error ? e.message : String(e), login: null }))
   const who = await got
   setBusy(false)
   if (isNote(who)) { setNote(who); return false }

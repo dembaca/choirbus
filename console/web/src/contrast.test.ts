@@ -82,6 +82,8 @@ const PAIRS: [string, string, string?][] = [
   ["task", "task-bg", "surface-2"], ["done", "done-bg", "surface-2"], ["gone", "gone-bg", "surface-2"],
   ["ask-text", "ask-bg", "surface-2"],
   ["done", "surface"], ["task", "surface"],
+  // a permission prompt's arguments (promptDraw.css), also in the row a link points at
+  ["ink", "line", "surface"], ["task", "accent-soft"], ["muted", "accent-soft"], ["ink", "accent-soft"], ["danger", "accent-soft"],
   ["state-waiting", "surface"], ["muted", "idle-bg"], ["accent", "accent-soft"],
   ["on-btn", "btn"], ["on-ask", "ask-fill"], ["on-ask", "step-check"],
   ["on-step", "done"], ["on-step", "task"],

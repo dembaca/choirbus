@@ -2,13 +2,17 @@ import { useEffect, useState, type ReactNode } from "react"
 import { TrustRefused, type ConsoleApi } from "../api/types"
 import { PasskeyError } from "../trust/passkey"
 import { SignedObjectError } from "../trust/signedobj"
+import { KEYS_UNREAD, NEEDS_KEY } from "../trust/unsigned"
+import type { Note } from "./useApprovals"
 
-/** The sentence for each refusal the server names. */
+/** The server's reasons in words; the last two are those against a setting without a signature (RT-6.64). */
 const REFUSED = new Map([
   ["login_stale", "Your login is older than 10 minutes: sign in again, then send."],
   ["refused", "The bus refused it: you have no right to send for this home (no agent of yours runs there)."],
   ["not_operator", "Only an operator may send."],
   ["rate", "Too many at once. Send again in a minute."],
+  ["passkey", NEEDS_KEY],
+  ["keys_unread", KEYS_UNREAD],
 ])
 
 /** What the person is told of a refusal or a failure; the server's own word is never guessed at. */
@@ -39,6 +43,11 @@ export function Step({ title, children }: { title: string; children: ReactNode }
   return <section className="homes-add" aria-label={title}><h3 className="homes-add__title">{title}</h3>{children}</section>
 }
 
+/** What a signing said, with the plain fresh login where the pop-up was blocked. */
+export function NoteLine({ note }: { note: Note | null }) {
+  if (note === null) return null
+  return <p className="homes-note homes-card__note" role="status">{note.text}{note.login && <> <a href={note.login}>Sign in again</a></>}</p>
+}
 
 /** Sends one envelope to a home's trust subject under the person's own login. */
 export const sender = (api: ConsoleApi) => (home: string, raw: Uint8Array): Promise<void> =>

@@ -34,3 +34,12 @@ def test_the_bridge_defuses_what_the_server_reads_as_a_mention_and_leaves_code(c
     # and no @ is defused in code
     assert all(ZWSP not in p for code, p in out_parts if code)
     assert not re.search(rf"@{ZWSP}\s", out)
+
+
+@pytest.mark.parametrize("case", VECTORS, ids=[c["why"] for c in VECTORS])
+def test_the_server_takes_the_at_of_everyone_outside_code_only(case):
+    text = case["in"]
+    got, _ = server._unbroadcast(text)
+    code = [p for is_code, p in server._prose_parts(text) if is_code]
+    assert all(p in got for p in code)  # code is left as written
+    assert not server._mentions(got, server._AT_EVERYONE), (case["why"], got)

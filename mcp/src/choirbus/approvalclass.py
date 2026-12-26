@@ -107,16 +107,18 @@ def classify(declared: askclass.Typed, held: askclass.Typed | None, read: tuple[
     return IMPACT if _impact(declared, held) and not (_wider(every) or _ends(every)) else HOST
 
 
-def line(level: str, approval: str, held: askclass.Typed) -> str:
+def line(level: str, approval: str, held: askclass.Typed, ends: str = "") -> str:
     """What the host writes at an ask whose unsigned approval is enough (point 6). A Routine object names
     its act itself ("comment on issue …"); before an Impact one stands its action, behind it the scope, which
-    the ask shows nowhere else."""
+    the ask shows nowhere else. `ends`: the day the setting ends, where it ends soon (#1493); it stands before
+    the ask's own words, which could name a day of their own."""
+    enough_here = "Your approval here is enough" + (f" until {ends}" if ends else "")
     if level == OFF:
-        return "Your approval here is enough, without a signature."
+        return f"{enough_here}, without a signature."
     what = shown(held.object if approval == ROUTINE else f"{held.action} {held.object}")
     if scope := shown(held.scope):
         what += f" (scope: {scope})"  # bounded by itself, so that a long object cuts none of it
-    return f"Your approval here is enough. It approves only: {what}"
+    return f"{enough_here}. It approves only: {what}"
 
 
 def shown(text: str) -> str:

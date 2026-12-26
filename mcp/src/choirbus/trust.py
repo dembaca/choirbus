@@ -56,7 +56,8 @@ class State:
     - `removed`: anchor -> `iat` of the latest removal (point 7), read by `pinning`.
     - `problem`: why nobody is trusted although the host pinned, '' when all is well.
     - `unread`: the problem is only that the login service's word is not read yet: this session's own attestation,
-      or the key list record of the owner it names, who is this host's own login (RT-6.63 step 4)."""
+      or the key list record of the owner it names, who is this host's own login (RT-6.63 step 4); or another
+      process holds the lock of the memory of the owner's keys right now."""
 
     pinned: bool = False
     pins: tuple[Pin, ...] = ()
@@ -125,8 +126,10 @@ def info(now: float | None = None) -> dict[str, Any]:
         out["problem"] = f"{st.problem}: nobody is trusted on this host until the owner's keys are read from the console (RT-6.55)"
     if not st.pinned:
         out["warning"] = UNPINNED_WARNING
-    from . import ownerkeys  # it imports this module
+    from . import everpinned, ownerkeys  # they import this module
 
+    # #1494: whether a key of the owner was ever pinned here
+    out["ever_pinned"] = everpinned.shown(at)
     if keys := ownerkeys.info(at):
         out["keys"] = keys  # where the owner's keys come from and which count (RT-6.55), never a key's bytes
     return out

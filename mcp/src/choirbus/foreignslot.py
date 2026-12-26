@@ -31,6 +31,8 @@ class Slots:
         self._slot: dict[str, int] = {}
         self._sent: dict[str, Sent] = {}       # the newest ask that went out for its slot
         self._unwritten: dict[str, Sent] = {}  # one whose write did not land yet
+        self._replaced: dict[str, list[str]] = {}  # asks closed to ask anew, their note owed until the new one is out
+        self._noted: set[str] = set()  # every ask that was ever among them: one note each
 
     def take(self, entry: str) -> int:
         """A new slot of `entry`, taken under the store's lock (foreignhold.reserve_ask): its number, never 0."""
@@ -70,7 +72,24 @@ class Slots:
         sent = self._sent.get(entry)
         return sent is not None and sent.ask == ask and (sent.digest, sent.edit_at) == state
 
+    def replaced(self, entry: str, ask: str) -> None:
+        """`ask` was closed and its post is asked about anew: its thread is told once the new ask is out, one time."""
+        with self._lock:
+            if ask not in self._noted:
+                self._noted.add(ask)
+                self._replaced.setdefault(entry, []).append(ask)
+
+    def due_notes(self, entry: str) -> tuple[str, list[str]]:
+        """The ask that is out for the newest slot of `entry` and the closed ones whose thread is told of it now,
+        given to one caller alone; nothing while no newer ask is out."""
+        with self._lock:
+            sent, closed = self._sent.get(entry), self._replaced.get(entry, [])
+            if sent is None or sent.slot != self._slot.get(entry) or sent.ask in closed:
+                return "", []
+            return sent.ask, self._replaced.pop(entry, [])
+
     def clear(self) -> None:
         with self._lock:
-            for kept in (self._slot, self._sent, self._unwritten):
+            self._noted.clear()
+            for kept in (self._slot, self._sent, self._unwritten, self._replaced):
                 kept.clear()

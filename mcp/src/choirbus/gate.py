@@ -69,7 +69,8 @@ async def active(client: ChatPort) -> bool:
     are configured, whether or not a lookup resolved them now. In doubt on
     (ADR-016): a failed lookup leaves trusted_humans() empty, never the gate
     off. With trust closed (plan B piece 4 without a fresh own attestation,
-    RT-6.41 step 6) on, also without any of the host's variables."""
+    RT-6.41 step 6, or a pinned host of which no key counts now, RT-6.55 step
+    10) on, also without any of the host's variables."""
     if owners.configured() or await client.trust_closed():
         return True
     return bool(await client.trusted_humans())
@@ -83,6 +84,7 @@ async def author_classes(client: ChatPort, posts: Sequence[Post], *,
     posts read from history (#438): each such post is judged on its own, by the record
     that covered its time, so one post's time never judges another post of the same
     author; a post without a time (a live post) by the live rule."""
+    await owners.settle_posts(client, posts)  # #1420: before anything is read
     trusted = await client.trusted_humans()
     agents = await client.agents({p.user_id for p in posts} - {""})
     live = await owners.foreign(client, agents)

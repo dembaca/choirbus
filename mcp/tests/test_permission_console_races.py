@@ -19,6 +19,7 @@ from prompt_host import (
     KEY,
     OTHER_KEY,
     OWNER,
+    ASKED,
     POST,
     Host,
     deny,
@@ -41,7 +42,7 @@ from choirbus import (
     ownerkeys,
     permission,
     requests,
-    server,
+    promptrelay, server,
     trust,
 )
 from choirbus.nats_port import NatsPort, NatsPortError
@@ -133,7 +134,7 @@ async def test_a_new_prompt_ends_the_old_one_of_its_id_before_it_is_relayed(host
     """While the new one is still looked at, or never goes out, a yes to the old one would reach it."""
     asked = await host.asks()
     host.fake.pieces = frozenset({7})
-    await server._permission_request(dict(BASH))
+    await promptrelay._permission_request(dict(BASH))
     host.fake.pieces = frozenset({10, 14})
     await host.answered(signed(asked))
     assert host.claude == [] and host.spent() == 0
@@ -153,7 +154,7 @@ async def test_a_refusal_after_the_prompt_closed_is_not_told(host: Host) -> None
     asked = await host.asks()
 
     def verify(*_a: Any, **_k: Any) -> None:
-        server._relay.pending.clear()
+        promptrelay._relay.pending.clear()
         raise approvals.SignedObjectError("signature", "x")
 
     host.patch.setattr(approvals, "verify_verdict", verify)
@@ -275,11 +276,79 @@ async def _while_the_request_is_out(host: Host, step: Callable[[], Awaitable[Non
 
 @pytest.mark.parametrize("how", [{"text": "danke"}, {"text": "danke", "root": POST}, {"emoji": "tada"},
                                  {"emoji": "+1", "sender": "bob"}, {"text": f"yes {ID}", "root": POST, "sender": "bob"},
-                                 {"text": "no zzzzz", "root": POST}, {"text": f"no {ID}"}], ids=str)
+                                 {"text": "no zzzzz", "root": POST}, {"text": f"no {ID}"},
+                                 {"text": f"yes {ID}", "sender": "bob"}, {"text": "yes zzzzz"}], ids=str)
 async def test_a_message_that_is_no_answer_under_the_post_waits_for_nothing(host: Host, how: Obj) -> None:
-    """A remark, another person's answer, one to another id and a message of its own: the home's other
-    messages come behind it."""
+    """A remark, another person's answer, one to another id and a no as a message of its own: the home's
+    other messages come behind it. Of the messages of their own only the asked person's yes with this very
+    id waits (RT-6.13 step 7)."""
     await _while_the_request_is_out(host, lambda: host.dm(**how))
+
+
+@pytest.mark.parametrize(("ends", "still_open"), [("named", True), ("refused", False), ("lost", True)])
+async def test_a_yes_of_its_own_from_while_the_request_is_out_never_counts(
+        host: Host, ends: str, still_open: bool) -> None:
+    """RT-6.13 step 7: a `yes <id>` as a message of its own that is there before the bridge's answer was
+    not written to this prompt, whose DM the person had not seen. It waits only so that its line lands
+    under the right post: the bridge names the post and the person is asked to answer again, or it
+    refused the prompt and nothing is open, or its answer was lost and the person is sent to the terminal."""
+    host.pins, waiting = trust.UNPINNED, []
+    host.bridge.lost, host.bridge.refuse = ends == "lost", "already open" if ends == "refused" else ""
+
+    async def says_yes() -> None:
+        waiting.append(asyncio.create_task(host.dm(f"yes {ID}")))
+        await asyncio.sleep(0.01)
+        assert host.claude == [] and not waiting[0].done()
+
+    host.bridge.before = says_yes
+    await host.asks()
+    await within(waiting[0])
+    assert host.claude == [] and host.is_open() is still_open
+    lines = [n["text"] for n in host.bridge.notes if not n["close"]]
+    assert lines == {"named": [permission.older_yes(ID)], "lost": [permission.unposted_yes(ID)], "refused": []}[ends]
+    if ends == "named":  # one line, also for a second one; a yes written after the bridge's answer counts
+        await host.dm(f"yes {ID}", at=ASKED)
+        assert len(host.bridge.notes) == 1 and host.claude == []
+        await host.dm(f"yes {ID}")
+        assert host.claude == ["allow"]
+
+
+@pytest.mark.parametrize(("how", "told"), [({"text": f"yes {ID}"}, []), ({"text": f"yes {ID}", "root": POST}, ["allow"]),
+                                           ({"emoji": "+1"}, ["allow"]), ({"text": f"no {ID}"}, ["deny"])], ids=str)
+async def test_a_yes_of_its_own_stamped_before_the_bridges_answer_and_delivered_after_it_does_not_count(
+        host: Host, how: Obj, told: list[str]) -> None:
+    """RT-6.13 step 7: for a `yes <id>` as a message of its own the prompt's time is the moment the
+    bridge's answer arrives. A reply under the post, a reaction on it and a no keep the time of the add."""
+    host.pins = trust.UNPINNED
+
+    async def time_passes() -> None:
+        host.fake.server_now = ASKED + 10
+
+    host.bridge.after = time_passes
+    await host.asks()
+    await host.dm(**how, at=ASKED + 5)
+    assert host.claude == told
+    if not told:
+        assert [n["text"] for n in host.bridge.notes] == [permission.older_yes(ID)]
+        await host.dm(**how, at=ASKED + 15)
+        assert host.claude == ["allow"]
+
+
+async def test_a_yes_of_its_own_that_waits_holds_up_no_message_that_is_handled_beside_it(host: Host) -> None:
+    """RT-6.13 step 7: only that yes waits; a remark handled meanwhile is through at once."""
+    host.pins, waiting = trust.UNPINNED, []
+
+    async def both() -> None:
+        waiting.append(asyncio.create_task(host.dm(f"yes {ID}")))
+        await asyncio.sleep(0.01)
+        await asyncio.wait_for(host.dm("danke"), 0.5)
+        await asyncio.wait_for(host.dm(f"no {ID}", sender="bob"), 0.5)
+        assert not waiting[0].done()
+
+    host.bridge.before = both
+    await host.asks()
+    await within(waiting[0])
+    assert host.claude == [] and host.is_open()
 
 
 async def test_an_answer_waits_only_for_a_request_that_could_name_its_post() -> None:
@@ -326,15 +395,19 @@ async def test_after_a_lost_answer_a_closing_line_goes_out_again_too(host: Host)
     assert [n["ok"] for n in host.bridge.notes] == [False, True]
 
 
-@pytest.mark.parametrize(("how", "told"), [({"text": f"yes {ID}"}, "allow"), ({"text": f"no {ID}", "root": POST}, "deny"),
+@pytest.mark.parametrize(("how", "told"), [({"text": f"yes {ID}"}, None), ({"text": f"no {ID}"}, "deny"),
+                                           ({"text": f"no {ID}", "root": POST}, "deny"),
                                            ({"text": f"yes {ID}", "root": POST}, None), ({"emoji": "+1"}, None),
                                            ({"emoji": "-1"}, None)])
 async def test_after_a_lost_answer_the_dm_counts_by_the_id_it_names(host: Host, how: Obj, told: str | None) -> None:
-    """Nobody knows the prompt's post: a yes under some post, or a reaction on one, does not count."""
+    """Nobody knows the prompt's post: a yes does not count, as a message of its own (RT-6.13 step 7),
+    under some post or as a reaction; a no with the id does."""
     host.pins, host.bridge.lost = trust.UNPINNED, True
     await host.asks()
     await host.dm(**how)
     assert host.claude == ([told] if told else [])
+    assert [n["text"] for n in host.bridge.notes if not n["close"]] == (
+        [permission.unposted_yes(ID)] if how == {"text": f"yes {ID}"} else [])
 
 
 async def test_only_an_explicit_refusal_takes_the_prompt_back(host: Host) -> None:
@@ -441,7 +514,7 @@ async def _after_the_turn(host: Host) -> None:
 
 async def _after_a_restart(host: Host) -> None:
     asked = await host.asks()
-    host.patch.setattr(server, "_relay", permission.Relay())
+    host.patch.setattr(promptrelay, "_relay", permission.Relay())
     await host.answered(signed(asked))
 
 
@@ -538,7 +611,7 @@ async def _yes_without_pins(host: Host) -> None:
 
 async def _unknown_in_the_dm(host: Host) -> None:
     await host.asks()
-    server._relay.pending.clear()
+    promptrelay._relay.pending.clear()
     await host.dm(f"no {ID}")
 
 
@@ -632,8 +705,8 @@ async def test_against_a_real_server_a_signed_yes_from_the_console_releases_the_
     pusher.connection = Conn()  # type: ignore[assignment]
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     monkeypatch.setattr(server, "_get_client", lambda: port)
-    monkeypatch.setattr(server, "_relay", permission.Relay())
-    monkeypatch.setattr(server, "_pusher", pusher)
+    monkeypatch.setattr(promptrelay, "_relay", permission.Relay())
+    monkeypatch.setattr(promptrelay, "_pusher", pusher)
     monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: pinned_state(anchor="alice"))
     server.wire_nats(port)
     asked: list[Obj] = []
@@ -657,7 +730,7 @@ async def test_against_a_real_server_a_signed_yes_from_the_console_releases_the_
             {"v": 1, "home": "home", "people": True, "iat": now, "exp": now + 180, "pieces": [10, 14]}).encode())
         await rig.admin.flush()
         await until(lambda: 14 in bus.bridge_pieces("home"), what="the bridge's signal naming piece 14")
-        await server._permission_request(dict(BASH))
+        await promptrelay._permission_request(dict(BASH))
         assert asked[0]["allow"] == "signed"
         good = signed(asked[0], KEY, signer="alice", agent=name) | {"agent": name}
         for body in ({k: v for k, v in good.items() if k != "proof"}, good):
