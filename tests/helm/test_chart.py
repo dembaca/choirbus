@@ -1425,3 +1425,8 @@ def test_the_exporter_writes_the_monitoring_port_also_with_the_tcp_probe():
 def test_the_exporter_image_is_pinned_by_digest():
     err = fails(*scraped("nats"), "--set", "nats.exporter.image=natsio/prometheus-nats-exporter:latest")
     assert "nats.exporter.image" in err and "pinned by digest" in err
+
+
+def test_the_exporter_without_the_charts_nats_stops_the_render():
+    err = fails("--set", "nats.bundled=false", "--set", "nats.exporter.enabled=true")
+    assert "nats.exporter.enabled" in err and "nats.bundled" in err

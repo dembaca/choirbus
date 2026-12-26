@@ -1,3 +1,6 @@
+{{- if and .Values.nats.exporter.enabled (not .Values.nats.bundled) }}
+{{- fail "nats.exporter.enabled needs nats.bundled: the exporter is a sidecar of the chart's own NATS pod; for a NATS server of your own, run an exporter beside it yourself" }}
+{{- end }}
 {{- if .Values.nats.bundled }}
 {{- $c := dict "root" . "component" "nats" -}}
 {{- $n := .Values.nats -}}

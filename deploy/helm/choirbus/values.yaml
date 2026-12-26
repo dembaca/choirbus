@@ -29,6 +29,11 @@ auth:
   probes:
     liveness: {}
     readiness: {}
+  # The Prometheus metrics page (ADR-044): GET /metrics on 8081, a listener of its own without a
+  # token (it holds counts only). enabled: true sets CB_AUTH_METRICS_LISTEN_ADDR, adds the port to
+  # the Service and needs networkPolicy.auth.metricsFrom (while networkPolicy.enabled).
+  metrics:
+    enabled: false
   # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
@@ -36,11 +41,6 @@ auth:
   # (the pod's user, group and fsGroup) for this service. extraContainers (e.g. a metrics sidecar;
   # each image pinned by digest), extraVolumes and extraVolumeMounts (mounted into the
   # login service's own container) are Kubernetes objects as they are: the chart checks nothing of them.
-  # The Prometheus metrics page (ADR-044): GET /metrics on 8081, a listener of its own without a
-  # token (it holds counts only). enabled: true sets CB_AUTH_METRICS_LISTEN_ADDR, adds the port to
-  # the Service and needs networkPolicy.auth.metricsFrom (while networkPolicy.enabled).
-  metrics:
-    enabled: false
   podLabels: {}
   podAnnotations: {}
   hostAliases: []
@@ -263,6 +263,11 @@ bridge:
   probes:
     liveness: {}
     readiness: {}
+  # The Prometheus metrics page (ADR-044): GET /metrics on 8096, a listener of its own without a
+  # token (it holds counts only). enabled: true sets CB_BRIDGE_METRICS_LISTEN_ADDR, adds the port to
+  # the Service and needs networkPolicy.bridge.metricsFrom (while networkPolicy.enabled).
+  metrics:
+    enabled: false
   # What the pod takes beyond the chart's own (all empty by default: nothing is rendered). podLabels
   # and podAnnotations add to the pod's metadata (a label or annotation the chart sets cannot be
   # replaced); hostAliases ([{ip, hostnames: []}]) and dnsConfig ({options: [{name: ndots, value: "1"}]}) are
@@ -270,11 +275,6 @@ bridge:
   # (the pod's user, group and fsGroup) for this service. extraContainers (e.g. a metrics sidecar;
   # each image pinned by digest), extraVolumes and extraVolumeMounts (mounted into the
   # bridge's own container) are Kubernetes objects as they are: the chart checks nothing of them.
-  # The Prometheus metrics page (ADR-044): GET /metrics on 8096, a listener of its own without a
-  # token (it holds counts only). enabled: true sets CB_BRIDGE_METRICS_LISTEN_ADDR, adds the port to
-  # the Service and needs networkPolicy.bridge.metricsFrom (while networkPolicy.enabled).
-  metrics:
-    enabled: false
   podLabels: {}
   podAnnotations: {}
   hostAliases: []

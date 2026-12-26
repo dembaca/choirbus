@@ -961,9 +961,10 @@ networkPolicy:
   `-varz` (connections, slow consumers) and `-jsz=streams` (messages and bytes per stream) only:
   connection and consumer names carry agent names. It reads NATS's monitoring listener on
   `127.0.0.1:8222`, which the chart then writes also with `nats.probes.readiness.tcp: true`, and
-  runs as its own user (`secretMounts.uid` + 1). Version 0.20.3 writes **no size limit per
-  stream** (`jetstream_stream_limit_bytes`) with these flags: NATS leaves a stream's
-  configuration out of the answer it asks for.
+  runs as its own user (`secretMounts.uid` + 1). Version 0.20.3 writes no size limit per
+  stream with these flags: a stream's bytes and limit come with the login service's metrics page
+  (`auth.metrics.enabled`), as `choirbus_auth_stream_bytes{stream}` and
+  `choirbus_auth_stream_limit_bytes{stream}`.
 - **Switching the exporter on or off restarts NATS** (a new container) and the login service (its
   restart annotation follows the NATS configuration): the bus is down meanwhile. A sidecar that
   crashes leaves the NATS pod not Ready, and its Service then sends it no connections.
