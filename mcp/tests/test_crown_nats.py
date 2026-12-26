@@ -1891,6 +1891,22 @@ async def test_a_view_that_stays_unknown_holds_up_one_post_only(
     assert not lease._view_gave_up
 
 
+async def test_a_view_seen_again_ends_the_give_up(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.6 step 5 (#1577): a wait that ran out is over once anything saw the view again, also
+    where no later call had to wait: the next renewal is waited for."""
+    await _holder_and_peer(w)
+    _file_crown()
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 0.3)
+    w.fake.synced = False
+    await lease.view_back(NAME_ME, anyone=True)
+    w.fake.synced = True
+    assert lease.crown_held(NAME_ME)  # a tick's look at the view, no wait
+    monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 30.0)
+    back = _renewing(w)
+    assert await lease.coordinates_in(w.port, NAME_ME, WORK)  # type: ignore[arg-type]
+    await back
+
+
 async def test_the_holders_inbox_does_not_gate_as_a_worker_during_the_renewal(w: World) -> None:
     """RT-6.16 step 2, RT-6.6 step 5 (#1577): the holder is never gated where it routes, also for a
     post that arrives while its connection is renewed."""

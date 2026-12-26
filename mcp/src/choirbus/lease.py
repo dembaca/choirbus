@@ -448,7 +448,8 @@ def use_nats(home: str, source: NatsSource | None, why: str = "") -> None:
     """Register this session's NATS home and its NATS
     side; `source` None where none was built (no login, no URL): the home then has no crown
     and no Mattermost election, logged once. use_nats("", None) clears it."""
-    global _nats_home, _nats_source, _nats_why
+    global _nats_home, _nats_source, _nats_why, _view_gave_up
+    _view_gave_up = False  # another NATS side: its view was not waited for yet
     _nats_home = home.lstrip("~").lower()
     _nats_source, _nats_why = source, why
     if _nats_home and source is None:
@@ -483,17 +484,21 @@ def _warn_down(why: str) -> None:
 
 
 def nats_state() -> NatsState:
-    """This session's home as the crown sees it (RT-6.38): see NatsState."""
+    """This session's home as the crown sees it (RT-6.38): see NatsState. A view seen again ends
+    view_back's give-up, whoever looked: the next renewal is waited for (#1577)."""
+    global _view_gave_up
     if not _nats_home:
         return NatsState("none")
     source = _nats_source
     why = (_nats_why or "no NATS side was built") if source is None else source.down()
     if why:
+        _view_gave_up = False
         _warn_down(why)
         return NatsState("down", why=why)
     assert source is not None
     view = _crown_away(source) or source.crown_view(_nats_home)
     if view is not None:
+        _view_gave_up = False
         return NatsState("ok", view)
     return NatsState("unknown")
 
