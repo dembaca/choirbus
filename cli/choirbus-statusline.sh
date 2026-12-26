@@ -22,10 +22,7 @@
 # session without a Mattermost bot shows its NATS name from the endpoint file
 # (RT-6.18 step 13). 👑 while this agent holds the coordinator crown. Prints
 # nothing off the bus.
-# Local files only, no API call: the status line runs every second. Except in a
-# keyless corral session (RT-6.18): the crown lease is on the host, so it asks
-# the session's MCP server (/v1/me, 1 s at most, loopback) and, without an
-# answer, shows no crown. Never a token.
+# Local files only, no API call: the status line runs every second. Never a token.
 #
 # Its second duty (ADR-008): the same JSON carries the context and limit
 # numbers, which no hook gets. It reports them to the session's MCP server
@@ -124,7 +121,7 @@ fi
 # shellcheck source=choirbus-symbols.sh
 source "$(cd "$(dirname "$0")" && pwd)/choirbus-symbols.sh"
 crown=""
-if [[ -n "$nats_key" && -z "${CB_BUS_MCP_ENDPOINT:-}" ]]; then
+if [[ -n "$nats_key" ]]; then
   # The NATS name keys the crown's state file; only the one read above from the endpoint file.
   coord="$(cb_bot_state_file coord "$nats_key" 2>/dev/null)" || coord=/dev/null
   until_="$(sed -n 's/^CROWN_UNTIL=//p' "$coord" 2>/dev/null | head -1)"

@@ -355,6 +355,9 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     st = _read(uid, chan)
     posts = await (client.posts_after(tasks.since_ms(now), channel_id=chan) if chan
                    else client.posts_after(tasks.since_ms(now)))
+    from . import foreignview  # late: it reads the inbox's judgement
+
+    posts = await foreignview.shown(client, posts, uid)  # RT-6.63 step 5: a held stranger's post is no item
     reactors = {r.user_id for p in posts for r in p.reactions}
     names = await client.usernames(({p.user_id for p in posts} | reactors | {uid}) - {""})
     classes = await gate.author_classes(client, posts)

@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { keepAnchor } from "./anchorWait"
 import { useLaterMe } from "./laterMe"
+import { usePolled, useWhile } from "./polled"
+import { useAsks } from "./useAsks"
+import { readEvery, usePrompts } from "./usePrompts"
 import type {
-  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, PermissionPrompt, TheftNotice,
+  AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, Reading, TheftNotice,
 } from "./api/types"
 import { AGENT_STATES } from "./api/types"
 import { SignedOutError, Unavailable, signedOutState, startLogin, watchSignedOut } from "./api/http"
@@ -13,6 +16,7 @@ import { JoinHint, JoinPendingView, useJoinPending } from "./ui/JoinPending"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
 import { PermissionPrompts, openPrompts } from "./ui/PermissionPrompts"
+import { BusNotice, ReadingContext, answerShown, type Read } from "./ui/BusReading"
 import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
@@ -117,21 +121,6 @@ function useNoticeSeen(api: ConsoleApi, fail: (what: string, error: unknown) => 
   return { seeNotice, seeAllNotices }
 }
 
-/** `effect` only while `on`: the operators' reads start once `/v1/me` says so. */
-function useWhile(on: boolean, effect: () => void | (() => void), deps: readonly unknown[]): void {
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => (on ? effect() : undefined), [on, ...deps])
-}
-
-/** `load` now and every `ms` while `on`. */
-function usePolled(on: boolean, load: () => unknown, ms: number): void {
-  useWhile(on, () => {
-    void load()
-    const timer = setInterval(load, ms)
-    return () => { clearInterval(timer) }
-  }, [load, ms])
-}
-
 /** What went wrong with the last read, until it is dismissed. */
 function PageNotice({ notice, onDismiss }: { notice: string | null; onDismiss: () => void }) {
   if (!notice) return null
@@ -146,12 +135,8 @@ function PageNotice({ notice, onDismiss }: { notice: string | null; onDismiss: (
 /** `initialMe`: null in the app; for tests, the person as if `/v1/me` had answered. */
 export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator | null }) {
   const [cards, setCards] = useState<AgentCard[]>([])
-  const [asks, setAsks] = useState<Ask[]>([])
   // The theft notices about the operator's own login key (RT-6.34), read with the asks.
   const [notices, setNotices] = useState<TheftNotice[]>([])
-  // The permission prompts of the operator's own agents (RT-6.43 step 15)
-  const [prompts, setPrompts] = useState<PermissionPrompt[]>([])
-  const [promptsLoaded, setPromptsLoaded] = useState(false)
   /** The fleet stream's first snapshot came: the cards are the whole fleet. */
   const [fleetSeen, setFleetSeen] = useState(false)
   const [me, setMe] = useState<Operator | null>(initialMe)
@@ -161,6 +146,9 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // The operator reads (fleet, asks, notices, stats, groups) start only once `me` says so;
   // a person outside the operators group is on Manage whatever the address says.
   const { readsOn, homesOnly, member, view } = roleOf(me, place.view)
+  // The permission prompts of the operator's own agents, and whether the bus is read (RT-6.43 step 15)
+  const { prompts, reading, load: loadPrompts } = usePrompts(api, readsOn)
+  const every = readEvery(reading)
   const [conn, setConn] = useState<ConnState>("connecting")
   const [notice, setNotice] = useState<string | null>(null)
   // bumped to reopen the stream and ask for the operator again after a 503
@@ -237,42 +225,18 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // today's "not known yet" line stays. A member's right to answer is waited for too (#1341).
   useLaterMe(api, me, setMe)
 
-  // Asks change at turn ends; asking every 30 s is faster than that.
   const fail = useCallback((what: string, error: unknown) => {
     if (quiet(error, syncing)) return
     setNotice(`${what}: ${error instanceof Error ? error.message : String(error)}`)
   }, [syncing])
-  // Each read is numbered: an older answer that comes late never overwrites
-  // a newer one.
-  const asksRead = useRef(0)
-  // the asks were read once: a link's ask that matches none is then "not in view" (#669)
-  const [asksLoaded, setAsksLoaded] = useState(false)
-  const loadAsks = useCallback(async () => {
-    const mine = ++asksRead.current
-    try {
-      const rows = await api.asks()
-      if (mine !== asksRead.current) return
-      setAsks(rows)
-      setAsksLoaded(true)
-      syncingSince.current = null  // a load that answered: no longer syncing
-    } catch (error: unknown) {
-      if (mine === asksRead.current) fail("asks", error)
-    }
-  }, [api, fail])
-  usePolled(readsOn, loadAsks, 30_000)
+  const answered = useCallback(() => { syncingSince.current = null }, [])  // a load that answered: no longer syncing
+  const { asks, loaded: asksLoaded, load: loadAsks } = useAsks(api, { on: readsOn, reading }, answered, fail)
   const loadNotices = useCallback(async () => {
     try {
       setNotices(await api.notices())
     } catch { /* none shown until the next read; an older server has no /v1/notices */ }
   }, [api])
-  usePolled(readsOn, loadNotices, 30_000)
-  const loadPrompts = useCallback(async () => {
-    try {
-      setPrompts(await api.prompts())
-      setPromptsLoaded(true)
-    } catch { /* none shown until the next read; an older server has no /v1/prompts */ }
-  }, [api])
-  usePolled(readsOn, loadPrompts, 30_000)
+  usePolled(readsOn, loadNotices, every)
   // the logins that wait (ADR-040 point 3.3): one poll, on every view
   const joins = useJoinPending(api, readsOn)
   const { seeNotice, seeAllNotices } = useNoticeSeen(api, fail, loadNotices, setNotices)
@@ -292,7 +256,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     }
   }, [api, fail])
   // the per-agent stats are the operators' (a member's reader reads no STATS, ADR-035)
-  usePolled(operatorReads(readsOn, member), loadAgentStats, 30_000)
+  usePolled(operatorReads(readsOn, member), loadAgentStats, every)
   // An ask opens or closes between those reads: when an agent comes, goes or
   // states a different number of open asks, the asks are read again, 250 ms
   // later, so a burst of card changes costs one read.
@@ -409,18 +373,19 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   // The groups and the panel's numbers (`GET /v1/groups`), counted by the
   // server: read again when the grouping or scope changes, when a card's state
   // or home changes (250 ms later, so a burst costs one read), when the asks
-  // change, and every 30 s.
-  const [answer, setAnswer] = useState<GroupsAnswer | null>(null)
+  // change, when the bus is read again, and every 30 s.
+  const [groups, setGroups] = useState<Read<GroupsAnswer>>({ answer: null, under: "wait" })
+  const { unread, answer, counts } = readSoFar(reading, cards, groups, readsOn)
   const groupsRead = useRef(0)
   const loadGroups = useCallback(async () => {
     const mine = ++groupsRead.current
     try {
       const got = await api.groups(prefs.by, prefs.scope)
-      if (mine === groupsRead.current) setAnswer(got)
+      if (mine === groupsRead.current) setGroups({ answer: got, under: reading })
     } catch (error: unknown) {
       if (mine === groupsRead.current) fail("groups", error)
     }
-  }, [api, fail, prefs.by, prefs.scope])
+  }, [api, fail, prefs.by, prefs.scope, reading])
   useWhile(readsOn, () => {
     const timer = setInterval(loadGroups, 30_000)
     return () => { clearInterval(timer) }
@@ -465,15 +430,16 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const warnings = openNotices(notices).length
 
   return (
-    <div className="app">
+    <ReadingContext.Provider value={reading}><div className="app">
       <TopBar
         view={view} setView={setView}
-        openAsks={open} forMe={forMe} warnings={warnings} joins={joins.count}
+        openAsks={open} asksLoaded={asksLoaded} forMe={forMe} warnings={warnings} joins={joins.count}
         conn={conn} operator={me?.username ?? "…"} homesOnly={homesOnly} member={member}
         theme={theme} onToggleTheme={toggle}
       />
       <main className="stage">
         <SignedOutNotice />
+        <BusNotice reading={reading} on={readsOn} />
         <PageNotice notice={notice} onDismiss={() => setNotice(null)} />
         {/* RT-6.34: a warning about the operator's own login key on every page;
             the Asks page lists it under its heading, with "Seen" */}
@@ -482,7 +448,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
           <div className="view">
             {view === "agents" && (
               <div className={"agents-page" + (panelFolded ? " agents-page--rail" : "")}>
-                <Glance answer={answer} asks={asks} cards={cards} folded={panelFolded}
+                <Glance answer={answer} asks={asks} asksLoaded={asksLoaded} cards={cards} folded={panelFolded}
                   onFold={(folded) => setPrefs({ panel: folded ? "folded" : "open" })}
                   onShowAsk={showAsk} joins={joins.count} onShowJoins={() => setView("asks")} />
                 <div className="agents-page__list">
@@ -504,12 +470,12 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
               notices={<><JoinPendingView waiting={joins.waiting} now={joins.now} /><Notices notices={notices} agentLogins={joins.waiting?.agent_logins} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} api={api} operator={me} onAnswered={() => { void loadPrompts() }}
                 focus={promptFocusOf(place)}
-                loaded={promptsLoaded} onClearFocus={() => { go({ view: "asks" }) }} /></>}
+                loaded={reading === "yes"} onClearFocus={() => { go({ view: "asks" }) }} /></>}
               onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
               prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} />}
-            <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={readsOn} prefs={prefs} onPrefs={setPrefs} onFail={fail}
-              onAddAgent={openAddAgent} follow={place.follow} />
+            <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={counts} unread={unread} prefs={prefs} onPrefs={setPrefs} onFail={fail}
+              onAddAgent={openAddAgent} follow={place.follow} onMe={(who) => { setMe((prev) => keepAnchor(prev, who)) }} />
           </div>
         </div>
       </main>
@@ -523,10 +489,19 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} />}
         </aside>
       )}
-      <AddAgentDrawer state={addAgent} me={me} cards={cards} reads={readsOn} />
+      <AddAgentDrawer state={addAgent} me={me} cards={cards} reads={counts} />
       <Footer build={me?.build ?? null} />
-    </div>
+    </div></ReadingContext.Provider>
   )
+}
+
+/** `unread`: no agent came and the bus is not read, so the server's counts are zeros that say nothing: no
+ * `answer` then, nor one without agents from that time once the bus is read, and the cards count no agents
+ * (`counts`). */
+export function readSoFar(reading: Reading, cards: readonly AgentCard[], groups: Read<GroupsAnswer>, on: boolean) {
+  const unread = reading !== "yes" && cards.length === 0
+  const some = (groups.answer?.glance.flock.total ?? 0) > 0
+  return { unread, answer: unread ? null : answerShown(groups, some, reading), counts: on && !unread }
 }
 
 /** A drawer the place names that nothing can fill. A link to a permission prompt names an agent and no drawer. */
@@ -555,22 +530,26 @@ function inColumnOrder(all: AgentCard[]): AgentCard[] {
 }
 
 /** The Progress (#326) or the Stats view, whichever is the place's; neither for another view. */
-function ProgressOrStats({ view, api, me, cards, reads, prefs, onPrefs, onFail, onAddAgent, follow }: {
+function ProgressOrStats({ view, api, me, cards, reads, unread, prefs, onPrefs, onFail, onAddAgent, follow, onMe }: {
   view: View
-  /** The home whose Crown form the Manage page opens (RT-6.54 step 9, nav.followPlace). */
+  /** `/v1/me` as it answered after the Manage page's fresh login in a pop-up (#1594). */
+  onMe: (me: Operator) => void
+  /** The home whose follow form the Manage page opens (RT-6.54 step 9, nav.followPlace). */
   follow?: string
   api: ConsoleApi
   me: Operator | null
   cards: AgentCard[]
   /** Whether the console reads the bus for this person: only then do the cards count agents. */
   reads: boolean
+  /** Nothing was read from the bus (readSoFar): no figure and no count of agents. */
+  unread: boolean
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
   onFail: (what: string, error: unknown) => void
   onAddAgent: (home: string) => void
 }) {
   if (view === "progress") return <Progress api={api} prefs={prefs} onPrefs={onPrefs} onFail={onFail} />
-  if (view === "stats") return <Stats api={api} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
-  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} onAddAgent={onAddAgent} follow={follow} />
+  if (view === "stats") return <Stats api={api} unread={unread} onFail={onFail} range={prefs.range} onRange={(range) => onPrefs({ range })} />
+  if (view === "homes") return <Homes api={api} me={me} cards={reads ? cards : undefined} onAddAgent={onAddAgent} follow={follow} onMe={onMe} />
   return null
 }

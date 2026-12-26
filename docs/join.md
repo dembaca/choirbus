@@ -75,8 +75,16 @@ shows you. `CB_OWNER_PIN` fixes which of your passkeys count (below).
 
 **Where they stand decides whether they protect.** In a project's `.claude/settings.json` or
 `.envrc`, and without a sandbox in `~/.zshrc` too, an agent can change them, and `CB_JOIN_URL`
-with them. They protect only in configuration the agent cannot write: under corral its global
-configuration's fixed environment ([corral adapter](../adapters/corral.md)).
+with them. They protect only where the agent cannot write and nothing it writes replaces them:
+
+- **Claude Code:** the `env` block of managed settings. An `env` block of a settings file
+  replaces the same variable from the shell, and so from corral, and the project's files stand
+  above the user's ([how `env` values interact with your shell](https://code.claude.com/docs/en/settings-reference#env));
+  only managed settings and `--settings`, given at the start, stand above the project's. The
+  Claude Desktop app and self-hosted runners keep their launch environment for most variables.
+- **The other harnesses:** the environment the harness starts from, under corral its global
+  configuration's fixed environment ([corral adapter](../adapters/corral.md)). A project file
+  that sets the server's environment (`opencode.json`, `.cursor/mcp.json`) may replace it.
 
 ## A second home on this host
 
@@ -146,11 +154,19 @@ what counts and warns when the newest record is over two days old. The memory is
 `owner_keys_<hash>` in the host's login store, one per installation (its login's issuer and
 client, from 0.131.0; before, the one file `owner_keys` served every installation): delete
 this installation's file to start anew after the console's origin changed on purpose
-(`bus_info.trust.problem` names it).
+(`bus_info.trust.problem` names it). Beside it `ever_pinned_<hash>_<hash>` only notes that a key of
+yours was once pinned or listed here ([RT-6.55 step 7b](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record));
+it pins nothing and can stay. Where it stands in the way of a setting without a passkey, first sign
+the setting with a passkey; only if you had set a pin by mistake, delete the pin (`CB_OWNER_PIN`,
+`CB_OWNER_PIN_FILE`, an old `trust.json` and `trust.pinned`), end the sessions that had it, then delete
+this file. That is yours to do, never your agent's.
 
 **The key list alone pins your host** (from 0.130.0, when the host has no `CB_OWNER_PIN`): once
-it has read your record, a 👍 or a "yes" in Mattermost approves nothing there; answer an ask on
-the console's Asks page with your passkey. Without a record and without a pin your host runs on
+it has read your record, an approval needs your signature there: answer the ask on the console's
+Asks page with your passkey, since a 👍 or a "yes" in Mattermost does not count. From 0.132.0 you
+can sign a setting on the console's Manage page ("Require Signed Approvals") by which an unsigned
+👍 is enough for some approvals; without it every approval needs the signature
+([an ask whose unsigned approval is enough](arc42/06-runtime-view.md#611-asking-a-human)). Without a record and without a pin your host runs on
 names, and `bus_info.trust.warning` says so. A host that was pinned by `trust.json` before 0.130.0
 now takes the record's current list at its first use; set `CB_OWNER_PIN` before the update to
 keep a fixed set. The server says once at its start when `trust.json` is still there: remove it
