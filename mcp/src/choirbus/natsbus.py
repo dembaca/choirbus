@@ -2802,6 +2802,8 @@ class AnswerEvent:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch: the answer's time
     answer: ConsoleAnswer
+    # as PersonEvent's: read back after a restart (RT-6.65 step 5) or late after an outage (#1363)
+    replayed: bool = False
 
 
 @dataclass(frozen=True)
@@ -5410,7 +5412,7 @@ class NatsBus:
     async def _hand_person(self, d: _Delivery, *, replayed: bool) -> None:
         """A person's event or console answer past the checks of _on_person_deliver, handed on."""
         if d.answer:
-            await self._on_answer_deliver(d.channel, d.key, d.anchor, d.ack, d.at, d.data)
+            await self._on_answer_deliver(d.channel, d.key, d.anchor, d.ack, d.at, d.data, replayed)
             return
         try:
             message = decode_person(d.data)
@@ -5454,10 +5456,11 @@ class NatsBus:
         return anchor, answer
 
     async def _on_answer_deliver(self, channel: str, key: str, anchor: str, ack: Any, at: int,
-                                 data: bytes) -> None:
+                                 data: bytes, replayed: bool = False) -> None:
         """A person's answer from the console (RT-6.11 step 8), past the subject, gap and repeat
         checks of _on_person_deliver: decoded strictly and handed to `on_answer` with the
-        stream's own time; a body that does not decode is dropped with its reason and the home,
+        stream's own time and `replayed` as a person's event has it (RT-6.65 step 5, #1653: an answer
+        read back says so to the agent); a body that does not decode is dropped with its reason and the home,
         never its content, once a minute (DropLog). A verdict on a permission prompt goes to
         `on_verdict` alone, never on as an ask's answer (RT-6.13 step 11)."""
         try:
@@ -5474,7 +5477,7 @@ class NatsBus:
         callback = self.on_answer
         if callback is not None:
             try:
-                res = callback(AnswerEvent(channel, anchor, ack.stream_seq, ack.time, got))
+                res = callback(AnswerEvent(channel, anchor, ack.stream_seq, ack.time, got, replayed))
                 if inspect.isawaitable(res):
                     await res
             except Exception as exc:

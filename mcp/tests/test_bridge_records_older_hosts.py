@@ -221,6 +221,9 @@ PROVEN = {
         # merged with the follow-up of #1538 for a dropped list above: the walk reaches both, no reader changed: again
         # #1553's fourth round (the two people marks: backlog's pins in foreigngate, nats_port, websocket_inbox) merged
         # with dev: the walk reaches them, no reader changed: again
+        # #1653 on #1553's head 0e2c1596d (whose own last rounds had left this digest behind): natsbus's
+        # AnswerEvent gained `replayed` and `_on_answer_deliver` passes it on, no reader of a bridge record
+        # changed: the tags pass again
         "0965c4052ddb94f704f6e83e9f871481757a63b64dcbf0ae90b5d82830e63f49",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

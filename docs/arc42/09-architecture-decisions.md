@@ -3582,6 +3582,9 @@ anchors stay and have to be named, not denied.
           gives it).
    - **One approval approves one ask once.** The used nonces are kept on disk
      until `exp` plus the skew, and the ask closes with its first approval.
+     Since 0.133.0 (#1653) each is kept with the one answer that spent it, and
+     only that answer, delivered again to the same session whose process ended
+     before the hand-over, passes once more (RT-6.56 step 5).
    - **The signature counter is not relied on:** synced passkeys report none.
 
 6. **Invitations**, the signed objects only, which ADR-024 refines with its
