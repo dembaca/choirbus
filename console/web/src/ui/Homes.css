@@ -46,6 +46,7 @@
 .home-row__value { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .home-row__value--default { color: var(--muted); }
 .home-row__value--own { color: var(--ink); font-weight: 600; }
+.home-row__late { display: inline-flex; flex: none; color: var(--ask-text); }
 .home-row__acts { display: flex; gap: 8px; margin-left: auto; }
 /* one grid for every home row, own and others': the fixed last column keeps the columns in line */
 .home-row__main[data-cols] {

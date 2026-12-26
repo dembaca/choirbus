@@ -12,6 +12,7 @@ import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
 import { approvalHomes, held, sendRecord } from "./approvalsSign"
+import { Sending, useSendingFocus } from "./Sending"
 import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
 import { approvalLines, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
@@ -309,8 +310,10 @@ function Request({ f }: { f: ForeignInfo }) {
 const noRepeat = (e: { repeat: boolean; preventDefault: () => void }): void => { if (e.repeat) e.preventDefault() }
 
 function Status({ note }: { note: Note | null }) {
+  const line = useRef<HTMLDivElement | null>(null)
+  useEffect(() => { if (note) line.current?.focus() }, [note])   // #1598: from "Sending…" to what came of it
   return (
-    <div role="status">
+    <div role="status" tabIndex={-1} ref={line}>
       {note && <p className="small asks__why">{note.text}
         {note.login && <> <a className="link" href={loginHref(note.login)}>Log in again</a></>}</p>}
     </div>
@@ -321,7 +324,7 @@ export function ForeignBox(props: ForeignBoxProps) {
   const { ask, me, data } = props
   const plan = usePlan(ask.foreign, me, data)
   const state = useForeignAnswer(props)
-  const off = state.busy || state.done
+  const sending = useSendingFocus(state.busy)
   const context = ask.context?.trim()
   const ready = typeof plan === "object" ? plan : null
   return (
@@ -334,10 +337,13 @@ export function ForeignBox(props: ForeignBoxProps) {
           <Markdown className="asks__text" text={context} /></details>}
       </div>
       <div className="asks__foreign-buttons">
-        {ready && <button type="button" className="asks__foreign-yes" disabled={off} onKeyDown={noRepeat}
-          onClick={() => { state.sign(ready) }}>Yes, and here</button>}
-        <button type="button" disabled={off} onKeyDown={noRepeat} onClick={() => { state.plain(1) }}>Once</button>
-        <button type="button" disabled={off} onKeyDown={noRepeat} onClick={() => { state.plain(2) }}>No</button>
+        <Sending busy={state.busy} status={sending} />
+        {!state.busy && <>
+          {ready && <button type="button" className="asks__foreign-yes" disabled={state.done} onKeyDown={noRepeat}
+            onClick={() => { state.sign(ready) }}>Yes, and here</button>}
+          <button type="button" disabled={state.done} onKeyDown={noRepeat} onClick={() => { state.plain(1) }}>Once</button>
+          <button type="button" disabled={state.done} onKeyDown={noRepeat} onClick={() => { state.plain(2) }}>No</button>
+        </>}
       </div>
     </div>
   )

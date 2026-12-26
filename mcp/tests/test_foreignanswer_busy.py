@@ -19,6 +19,7 @@ from test_foreigngate_second_write import Lock
 from test_foreignrequests_judge import host  # noqa: F401
 
 from choirbus import asks, foreignanswer, foreigngate, foreignhold, foreignpost
+from choirbus.foreignslot import Sent
 
 RETRY = 0.1  # longer than an answer meeting the lock: no retry runs while the next answer comes in
 LONGER = 1.5  # far past the five tries of the first build (each about RETRY + LOCK_SEC)
@@ -43,6 +44,14 @@ def _asked(held: foreignhold.Held, ask: str = "") -> str:
     asks.add(AGENT, ask, "dembaca", kind="question",  # as the host records the server's ask
              typed={"class": "approach", "object": held.post, "scope": asks.FOREIGN_SCOPE})
     return ask
+
+
+def _asked_anew(held: foreignhold.Held, ask: str) -> None:
+    """This process's new ask for the post is out and written."""
+    foreignhold.update(held.key, ask="", wants_ask=True)
+    sent = Sent(ask, 0, foreignhold.reserve_ask(held.key), held.digest, held.edit_at)
+    foreignhold.slots.went_out(held.key, sent)
+    assert foreignhold.asked(held.key, sent)
 
 
 async def _held_then_free(lock: Lock, sec: float) -> None:
@@ -81,7 +90,7 @@ def test_once_on_the_old_ask_then_on_the_new_one_counts_the_new(gatehost: Simple
         lock.take()
         await g.for_model(_asked(held), OWNER_ID, "two")
         lock.free()
-        foreignhold.update(held.key, ask=new)  # asked anew (an edit), the old ask closed
+        _asked_anew(held, new)  # (an edit), the old ask closed
         asks.resolve(AGENT, held.ask)
         lock.take()
         await g.for_model(_asked(held, new), OWNER_ID, "two")
