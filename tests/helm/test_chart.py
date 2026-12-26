@@ -1554,10 +1554,81 @@ def test_the_dashboard_has_no_texts_and_only_the_tiles_of_pages_that_are_on():
         "Status", "Bridge", "Bridge and asks", "Oldest undelivered post", "Stuck homes"]
 
 
-@pytest.mark.skipif(shutil.which("promtool") is None, reason="promtool is not installed")
-def test_promtool_accepts_the_rules(tmp_path):
-    path = tmp_path / "rules.yaml"
+RULES_TEST = Path(__file__).with_name("rules_test.yaml")
+needs_promtool = pytest.mark.skipif(shutil.which("promtool") is None, reason="promtool is not installed")
+
+
+def _operator_rules() -> dict:
+    """The PrometheusRule's spec with every metrics page on."""
     (obj,) = [d for d in render(*EVERY_PAGE, *CONSOLE_PAGE, *RULES) if d["kind"] == "PrometheusRule"]
-    path.write_text(yaml.safe_dump(obj["spec"]))
-    r = subprocess.run(["promtool", "check", "rules", str(path)], capture_output=True, text=True)
+    return obj["spec"]
+
+
+def test_every_alert_has_a_case_that_fires_and_one_that_stays_quiet():
+    """Holds rules_test.yaml to the rendered rules also where promtool is not installed."""
+    rules = [r for g in _operator_rules()["groups"] for r in g["rules"]]
+    fired: list[tuple] = []
+    quiet = set()
+    for t in yaml.safe_load(RULES_TEST.read_text())["tests"]:
+        for case in t["alert_rule_test"]:
+            quiet |= set() if case["exp_alerts"] else {case["alertname"]}
+            fired += [(case["alertname"], e["exp_labels"]["severity"], e["exp_annotations"]["summary"])
+                      for e in case["exp_alerts"]]
+    # every rule fires in some case (the bridge's one name stands for three), no case expects another text
+    assert set(fired) == {(r["alert"], r["labels"]["severity"], r["annotations"]["summary"]) for r in rules}
+    assert quiet == {r["alert"] for r in rules}
+
+
+@needs_promtool
+def test_promtool_checks_and_tests_the_rules(tmp_path):
+    (tmp_path / "rules.yaml").write_text(yaml.safe_dump(_operator_rules()))
+    shutil.copy(RULES_TEST, tmp_path / "rules_test.yaml")
+    for args in (["check", "rules", "rules.yaml"], ["test", "rules", "rules_test.yaml"]):
+        r = subprocess.run(["promtool", *args], cwd=tmp_path, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+
+@needs_promtool
+def test_promtool_reads_the_bridge_tile_as_down_ok_or_stuck(tmp_path):
+    expr = _bridge_tile(_dashboard(*EVERY_PAGE))["targets"][0]["expr"]
+    cases = [{"interval": "1m",
+              "input_series": [{"series": f'choirbus_bridge_connected{{to="{to}"}}', "values": f"{nats}x5"}
+                               for to in ("nats", "mattermost")]
+              + [{"series": "choirbus_bridge_failed", "values": "0x5"},
+                 {"series": "choirbus_bridge_homes_stuck", "values": f"{stuck}x5"}],
+              "promql_expr_test": [{"expr": expr, "eval_time": "2m",
+                                    "exp_samples": [{"labels": "{}", "value": want}]}]}
+             for nats, stuck, want in ((1, 0, 1), (1, 3, 2), (0, 3, 0))]
+    (tmp_path / "tile_test.yaml").write_text(yaml.safe_dump({"tests": cases}))
+    r = subprocess.run(["promtool", "test", "rules", "tile_test.yaml"], cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _bridge_tile(dashboard: dict) -> dict:
+    (tile,) = [p for p in dashboard["panels"] if p["type"] == "stat" and p["title"] == "Bridge"]
+    return tile
+
+
+def _tile_value(expr: str, nats: int, mattermost: int, failed: int, stuck: int) -> int:
+    """The Bridge tile's expression worked out for one set of the bridge's numbers."""
+    for promql, plain in (("min(choirbus_bridge_connected)", str(min(nats, mattermost))),
+                          ("max(choirbus_bridge_homes_stuck)", str(stuck)),
+                          ("max(choirbus_bridge_failed)", str(failed)),
+                          ("== bool", "=="), ("> bool", ">"), ("or vector(0)", "")):
+        expr = expr.replace(promql, plain)
+    return int(eval(expr, {"__builtins__": {}}))  # noqa: S307 - the chart's own arithmetic
+
+
+@pytest.mark.parametrize(("numbers", "text", "color"), [
+    ((1, 1, 0, 0), "OK", "green"),
+    ((1, 1, 0, 3), "STUCK", "orange"),
+    ((0, 1, 0, 0), "DOWN", "red"),
+    ((1, 0, 0, 2), "DOWN", "red"),
+    ((1, 1, 1, 0), "DOWN", "red"),
+    ((1, 1, 1, 2), "DOWN", "red"),
+])
+def test_the_bridge_tile_tells_stuck_homes_from_a_bridge_that_is_down(numbers, text, color):
+    tile = _bridge_tile(_dashboard(*EVERY_PAGE))
+    value = _tile_value(tile["targets"][0]["expr"], *numbers)
+    shown = tile["fieldConfig"]["defaults"]["mappings"][0]["options"][str(value)]
+    assert (shown["text"], shown["color"]) == (text, color)

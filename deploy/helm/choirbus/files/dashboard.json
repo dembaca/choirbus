@@ -269,7 +269,7 @@
       "type": "prometheus",
       "uid": "${datasource}"
      },
-     "expr": "(min(choirbus_bridge_connected) * (max(choirbus_bridge_homes_stuck) == bool 0) * (max(choirbus_bridge_failed) == bool 0)) or vector(0)",
+     "expr": "(min(choirbus_bridge_connected) * (max(choirbus_bridge_failed) == bool 0) * (1 + (max(choirbus_bridge_homes_stuck) > bool 0))) or vector(0)",
      "legendFormat": ""
     }
    ],
@@ -286,6 +286,10 @@
         "1": {
          "text": "OK",
          "color": "green"
+        },
+        "2": {
+         "text": "STUCK",
+         "color": "orange"
         }
        }
       }
@@ -303,6 +307,10 @@
        {
         "color": "green",
         "value": 1
+       },
+       {
+        "color": "orange",
+        "value": 2
        }
       ]
      }

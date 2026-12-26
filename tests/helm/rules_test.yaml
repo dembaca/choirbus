@@ -1,0 +1,227 @@
+# promtool unit tests of the chart's alert rules (ADR-044): for each alert a case that fires
+# and one that stays quiet. rules.yaml is what `helm template` renders with every metrics page
+# on; tests/helm/test_chart.py writes it beside a copy of this file and runs promtool there.
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: "no login metrics"
+    interval: 1m
+    input_series:
+      - {series: "up", values: "1x60"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChoirbusLoginServiceAbsent
+        exp_alerts:
+          - exp_labels: {"severity": "critical"}
+            exp_annotations: {"summary": "Look at the login service's pod and log: nobody can log in."}
+  - name: "login metrics are there"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_logins_total{result=\"issued\",reason=\"none\"}", values: "0x30"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChoirbusLoginServiceAbsent
+        exp_alerts: []
+  - name: "Keycloak does not answer"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_keycloak_up", values: "0x30"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChoirbusKeycloakDown
+        exp_alerts:
+          - exp_labels: {"severity": "critical"}
+            exp_annotations: {"summary": "Check Keycloak and the network to it."}
+  - name: "Keycloak is away for 3 minutes"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_keycloak_up", values: "1x10 0x2 1x10"}
+    alert_rule_test:
+      - eval_time: 13m
+        alertname: ChoirbusKeycloakDown
+        exp_alerts: []
+  - name: "logins refused, none issued"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_logins_total{result=\"refused\",reason=\"token\"}", values: "0+1x30"}
+      - {series: "choirbus_auth_logins_total{result=\"unanswered\",reason=\"other\"}", values: "0x30"}
+      - {series: "choirbus_auth_logins_total{result=\"issued\",reason=\"none\"}", values: "0x30"}
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ChoirbusLoginsFailing
+        exp_alerts:
+          - exp_labels: {"severity": "critical"}
+            exp_annotations: {"summary": "Read the result and reason labels of choirbus_auth_logins_total, then the login service's log."}
+  - name: "logins refused while others are issued"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_logins_total{result=\"refused\",reason=\"token\"}", values: "0+1x30"}
+      - {series: "choirbus_auth_logins_total{result=\"unanswered\",reason=\"other\"}", values: "0x30"}
+      - {series: "choirbus_auth_logins_total{result=\"issued\",reason=\"none\"}", values: "0+1x30"}
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ChoirbusLoginsFailing
+        exp_alerts: []
+  - name: "a session is blocked"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_blocked_sessions", values: "1x10"}
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ChoirbusSessionBlocked
+        exp_alerts:
+          - exp_labels: {"severity": "warning"}
+            exp_annotations: {"summary": "Ask the session's owner whether both networks are theirs (then name them in CB_AUTH_CALLOUT_SAME_NETWORKS), else treat the login as copied."}
+  - name: "no session is blocked"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_blocked_sessions", values: "0x10"}
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ChoirbusSessionBlocked
+        exp_alerts: []
+  - name: "six agents become two"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_credentials_live", values: "6x30 2x40"}
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: ChoirbusLiveAgentsDropped
+        exp_alerts:
+          - exp_labels: {"severity": "warning"}
+            exp_annotations: {"summary": "Ask a person whether their agents can log in, and check Keycloak's log."}
+  - name: "six agents become four"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_credentials_live", values: "6x30 4x40"}
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: ChoirbusLiveAgentsDropped
+        exp_alerts: []
+  - name: "a peak of two is too small to count"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_credentials_live", values: "2x30 0x40"}
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: ChoirbusLiveAgentsDropped
+        exp_alerts: []
+  - name: "a stream at 90 %"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_stream_bytes{stream=\"BUS\"}", values: "90x30"}
+      - {series: "choirbus_auth_stream_limit_bytes{stream=\"BUS\"}", values: "100x30"}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ChoirbusStreamFull
+        exp_alerts:
+          - exp_labels: {"severity": "warning", "stream": "BUS"}
+            exp_annotations: {"summary": "Raise the stream's size limit or check who writes so much."}
+  - name: "a stream at 80 %, and one at 99 % that drops the oldest by design"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_auth_stream_bytes{stream=\"BUS\"}", values: "80x30"}
+      - {series: "choirbus_auth_stream_limit_bytes{stream=\"BUS\"}", values: "100x30"}
+      - {series: "choirbus_auth_stream_bytes{stream=\"ASKCARDS\"}", values: "99x30"}
+      - {series: "choirbus_auth_stream_limit_bytes{stream=\"ASKCARDS\"}", values: "100x30"}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ChoirbusStreamFull
+        exp_alerts: []
+  - name: "no JetStream numbers"
+    interval: 1m
+    input_series:
+      - {series: "up", values: "1x60"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChoirbusNatsAbsent
+        exp_alerts:
+          - exp_labels: {"severity": "critical"}
+            exp_annotations: {"summary": "Look at the NATS pod: the bus is down."}
+  - name: "JetStream numbers are there"
+    interval: 1m
+    input_series:
+      - {series: "jetstream_server_total_streams", values: "8x30"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChoirbusNatsAbsent
+        exp_alerts: []
+  - name: "the bridge has lost NATS"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_bridge_connected{to=\"nats\"}", values: "0x30"}
+      - {series: "choirbus_bridge_connected{to=\"mattermost\"}", values: "1x30"}
+      - {series: "choirbus_bridge_homes_stuck", values: "0x30"}
+      - {series: "choirbus_bridge_oldest_undelivered_seconds", values: "0x30"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChoirbusBridge
+        exp_alerts:
+          - exp_labels: {"severity": "critical", "to": "nats"}
+            exp_annotations: {"summary": "Read the bridge's log: it is gone or has lost a connection."}
+  - name: "a home is stuck"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_bridge_connected{to=\"nats\"}", values: "1x30"}
+      - {series: "choirbus_bridge_connected{to=\"mattermost\"}", values: "1x30"}
+      - {series: "choirbus_bridge_homes_stuck", values: "1x30"}
+      - {series: "choirbus_bridge_oldest_undelivered_seconds", values: "0x30"}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ChoirbusBridge
+        exp_alerts:
+          - exp_labels: {"severity": "warning"}
+            exp_annotations: {"summary": "Read the bridge's log, which names the stuck home."}
+  - name: "a post is undelivered for 20 minutes"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_bridge_connected{to=\"nats\"}", values: "1x30"}
+      - {series: "choirbus_bridge_connected{to=\"mattermost\"}", values: "1x30"}
+      - {series: "choirbus_bridge_homes_stuck", values: "0x30"}
+      - {series: "choirbus_bridge_oldest_undelivered_seconds", values: "0+60x30"}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ChoirbusBridge
+        exp_alerts:
+          - exp_labels: {"severity": "warning"}
+            exp_annotations: {"summary": "Read the bridge's log, which names the home whose post does not arrive."}
+  - name: "the bridge is well"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_bridge_connected{to=\"nats\"}", values: "1x30"}
+      - {series: "choirbus_bridge_connected{to=\"mattermost\"}", values: "1x30"}
+      - {series: "choirbus_bridge_homes_stuck", values: "0x30"}
+      - {series: "choirbus_bridge_oldest_undelivered_seconds", values: "0x30"}
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ChoirbusBridge
+        exp_alerts: []
+  - name: "the console is not ready"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_console_ready", values: "0x30"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChoirbusConsole
+        exp_alerts:
+          - exp_labels: {"severity": "critical"}
+            exp_annotations: {"summary": "Look at the console's pod and at NATS."}
+  - name: "no console metrics"
+    interval: 1m
+    input_series:
+      - {series: "up", values: "1x60"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChoirbusConsole
+        exp_alerts:
+          - exp_labels: {"severity": "critical"}
+            exp_annotations: {"summary": "Look at the console's pod and at NATS."}
+  - name: "the console is ready"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_console_ready", values: "1x30"}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ChoirbusConsole
+        exp_alerts: []

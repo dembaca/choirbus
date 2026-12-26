@@ -1016,7 +1016,8 @@ monitoring:
   rule for your own exporter.
 - **The dashboard** (`monitoring.dashboard.enabled`) is a ConfigMap labelled
   `grafana_dashboard: "1"`, which Grafana's dashboard sidecar picks up (if it searches the
-  release's namespace): a red or green tile per component and a few curves. Its data source is
+  release's namespace): a tile per component, green OK or red DOWN (the
+  bridge's also orange STUCK: it is up and connected, but a home is stuck), and a few curves. Its data source is
   chosen at the top of the dashboard.
 
 ### Network policies
