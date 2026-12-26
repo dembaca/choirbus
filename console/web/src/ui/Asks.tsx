@@ -184,13 +184,15 @@ export function answeredText(ask: Ask): string {
  * answer (whyNotHere). The need is plain text, never markup. */
 export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null,
   onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {}, prefs = DEFAULT_PREFS,
-  onPrefs = () => {}, onFollow, onManage }: {
+  onPrefs = () => {}, onFollow, onManage, waitingPrompts }: {
   api: ConsoleApi
   /** Open a home's follow form on the Manage page (RT-6.54 step 9); without it no ask offers
    * "Yes, and accept tasks from <owner> here". */
   onFollow?: (home: string) => void
   /** Show the Manage page: where the marker of a setting that ends soon leads (#1493). */
   onManage?: () => void
+  /** The open permission prompts among the `notices`, counted as open asks here as in the tab. */
+  waitingPrompts?: number
   /** The grouping and the folded groups, remembered per person (#800). */
   prefs?: Prefs
   onPrefs?: (patch: Partial<Prefs>) => void
@@ -251,7 +253,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const missing = focus !== null && loaded && focused === null
   return (
     <FollowOffersContext.Provider value={offers}><SignerContext.Provider value={signer}>
-      <AsksHead rows={all} loaded={loaded} prefs={prefs} onPrefs={onPrefs} />
+      <AsksHead rows={all} prompts={waitingPrompts} loaded={loaded} prefs={prefs} onPrefs={onPrefs} />
       {notices}
       {missing && (
         <div className="asks__missing" role="status">
@@ -261,7 +263,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
         </div>
       )}
       <AskGroups groups={groupAsks(rows, prefs.asksBy)} prefs={prefs} onPrefs={onPrefs} focusKey={focusKey}
-        empty={rows.length === 0} loaded={loaded} state={prefs.asksState}
+        empty={rows.length === 0} prompts={waitingPrompts} loaded={loaded} state={prefs.asksState}
         row={(ask) => {
           const key = askKey(ask)
           const count = counts[key]
@@ -306,22 +308,24 @@ async function sendForeign(api: ConsoleApi, ask: Ask, at: number, onLoginStale: 
   return got
 }
 
-/** The page's head: how many asks are open, where an answer goes, and Group by (#800). */
-function AsksHead({ rows, loaded, prefs, onPrefs }: {
+/** The page's head: how many asks are open, and Group by (#800). */
+function AsksHead({ rows, prompts = 0, loaded, prefs, onPrefs }: {
   rows: readonly Ask[]
+  /** The open permission prompts, counted here as in the tab (RT-6.13). */
+  prompts?: number
   loaded: boolean
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
 }) {
   // No operator anchor yet (RT-6.43 step 6): "for you" is n/a, never guessed from a name.
   const unmarked = rows.some((a) => a.forMe === null)
-  const open = rows.filter((a) => a.end === "open" || a.end === "expired").length
+  const open = rows.filter((a) => a.end === "open" || a.end === "expired").length + prompts
   return (
     <div className="page-head">
       <div className="page-head__title">
         <h1>Asks</h1>
         {(loaded || open > 0) && <span className="page-head__sub">
-          {open} open · answer here or in the chat; an answer here counts as yours.
+          {open} open
           {unmarked && <> "For you" is n/a without your anchor.</>}
         </span>}
       </div>
@@ -368,17 +372,20 @@ const NONE: Record<AskState, string> = { open: "No ask is open.", answered: "No 
 
 /** The asks in their groups (#800), each folding, with its count and how many wait on the
  * operator; a group with one that waits on them stays open. */
-function AskGroups({ groups, prefs, onPrefs, focusKey, empty, loaded, state, row }: {
+function AskGroups({ groups, prefs, onPrefs, focusKey, empty, prompts = 0, loaded, state, row }: {
   groups: AskGroup[]
   prefs: Prefs
   onPrefs: (patch: Partial<Prefs>) => void
   focusKey: string | null
   empty: boolean
+  prompts?: number
   loaded: boolean
   state: AskState
   row: (ask: Ask) => ReactNode
 }) {
   if (empty && !loaded) return null   // nothing is known: neither rows nor "none"
+  // an open prompt stands above as an open ask: no panel then says there is none
+  if (empty && prompts > 0 && state !== "answered") return null
   return (
     <section className="panel asks" aria-label="Asks">
       {groups.map((group) => {

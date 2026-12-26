@@ -1,9 +1,10 @@
 import { Fragment, type ReactNode } from "react"
-import { gapped } from "./gaps"
+import { BLANK_MAX, gapped, gaps } from "./gaps"
 import { marksIn, WRITTEN, WRITTEN_RAW, written } from "./Drawn"
 import { Fold } from "./Fold"
 import { closesFence, fenceOf } from "./markdown"
 import { shellTokens } from "./shell"
+import { lineStarts, words } from "./wrap"
 
 /* The decision's wording an approval counts for (RT-6.43 step 6, ADR-015): plain text,
  * never Markdown. Only its look knows one thing, a fenced block (#1691): its body
@@ -54,7 +55,8 @@ export function languageOf(open: string): string | null {
   return m ? m[1] ?? "" : null
 }
 
-function code(body: string, language: string | null, style = WRITTEN): ReactNode {
+/** `boxed`: in a box, where words stay whole (wrap.tsx). */
+function code(body: string, language: string | null, boxed = false, style = WRITTEN): ReactNode {
   const tokens = language === "bash" || language === "sh" ? shellTokens(body) : [{ kind: "plain", text: body }]
   const part = (from: number, to: number): ReactNode => {
     let at = 0
@@ -67,7 +69,22 @@ function code(body: string, language: string | null, style = WRITTEN): ReactNode
         : <span key={i} className={`asks__t-${t.kind}`}>{written(piece, style)}</span>
     })
   }
-  return gapped(body, part)
+  if (!boxed) return gapped(body, part)
+  const starts = lineStarts(body)
+  // a run of blank lines that is named takes its own room: no line starts before it or within it
+  for (const gap of gaps(body).filter((g) => g.lines)) {
+    for (const at of starts) if (at >= gap.start && at < gap.end) starts.delete(at)
+  }
+  return gapped(body, (from, to) => words(body, from, to, starts, part))
+}
+
+/** A plain stretch before a box without the blank lines at its end, which stay in the text at no size: the box
+ * stands right under the words. A longer run is named as white space, as everywhere (gaps.tsx). */
+function beforeBox(text: string): ReactNode {
+  const tail = /(?<=\n)(?:[ \t]*\r?\n)+$/.exec(text)?.[0] ?? ""
+  const blank = tail.split("\n").length - 1
+  if (blank === 0 || blank > BLANK_MAX) return code(text, null)
+  return <>{code(text.slice(0, -tail.length), null)}<span className="asks__blank">{tail}</span></>
 }
 
 function Block({ block }: { block: CommandBlock }) {
@@ -75,7 +92,7 @@ function Block({ block }: { block: CommandBlock }) {
   return (<>
     {language === null && code(block.open, null)}
     {language && <div className="asks__lang">{language}</div>}
-    <div className="asks__cmd">{code(block.body, language)}</div>
+    <div className="asks__cmd">{code(block.body, language, true)}</div>
     {language === null && code(block.close, null)}
   </>)
 }
@@ -85,20 +102,23 @@ function Count({ n, what }: { n: number; what: string }) {
   return <p className="asks__count small">{n} {n === 1 ? "character" : "characters"} {what}</p>
 }
 
+/** Whether a part is a block whose fence lines are tidied away. */
+const tidiedAt = (p: string | CommandBlock | undefined): boolean => typeof p === "object" && languageOf(p.open) !== null
+
 export function Decision({ text }: { text: string }) {
   const parts = decisionParts(text)
   // "Raw" stands where the view above is not the text itself
-  const tidied = parts.some((p) => typeof p !== "string" && languageOf(p.open) !== null)
+  const tidied = parts.some(tidiedAt)
   return (<>
     <div className="asks__text asks__decision">
       {parts.map((part, i) => typeof part === "string"
-        ? <Fragment key={i}>{code(part, null)}</Fragment>
+        ? <Fragment key={i}>{tidiedAt(parts[i + 1]) ? beforeBox(part) : code(part, null)}</Fragment>
         : <Block key={i} block={part} />)}
     </div>
     <Count n={marksIn([text], WRITTEN).far} what="from another character set" />
     {tidied && (
       <Fold>
-        <div className="asks__text asks__rawtext">{code(text, null, WRITTEN_RAW)}</div>
+        <div className="asks__text asks__rawtext">{code(text, null, false, WRITTEN_RAW)}</div>
         <Count n={[...text].filter((ch) => ch.codePointAt(0)! > 0x7f).length} what="outside ASCII" />
       </Fold>
     )}

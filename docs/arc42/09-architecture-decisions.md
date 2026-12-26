@@ -2101,7 +2101,9 @@ agent.
   hash over the whole wording; else the record's wording, the v1 hash and the `cut` refusal stay.
 - **An ask's Markdown, rendered inert** (#519, the coordinator's design call of 2026-12-03). Context,
   recommendation and where render as Markdown blocks, the need inline in the detail; lists keep it plain. **The
-  decision's wording is never Markdown:** plain text exactly as written, so what is approved is what was written. A fenced block in it is only set in a monospaced box (#1691): the block's characters and line breaks unchanged, the fence lines of a known language tidied into a small name above it, the whole text as signed under "Raw" (RT-6.43 step 6).
+  decision's wording is never Markdown:** plain text exactly as written, so what is approved is what was written. A fenced block in it is only set in a monospaced box (#1691): the block's characters and line breaks unchanged, the fence lines of a known language tidied into a small name above it, the whole text as signed under "Raw" (RT-6.43 step 6). So backticks around a word
+  (``Set the tag to `0.133.0`.``) show as written. One or two blank lines right before such a block stay in the text and
+  take no room, so the block stands under the words that name it; a longer run is named as white space (#1692).
   The text is the agent's and untrusted, so a small renderer of its own (`console/web/src/ui/markdown.tsx`) makes
   React nodes and never parses HTML. Rendered: paragraphs, fenced code verbatim, lists (each item keeping its
   number), `**bold**` by CommonMark's flanking rules (#534), code spans, links, ATX headings (below the page's own
@@ -2123,6 +2125,18 @@ agent.
   stays linear (no backtracking, lists at most eight deep). Rejected: a library with an HTML sanitizer (a new
   dependency and an HTML path where none is needed), escaping everything (long asks unreadable), Markdown in the
   decision (rendering could change what an approval appears to cover).
+
+**Views that explain themselves** (the owner's rule: console views carry almost no descriptive text).
+
+- **Text off the page:** the Asks heading says only how many asks are open, the open permission prompts among them as
+  in the tab (with one open, no panel says that no ask is open). The hint of what signs a yes and the footnotes of the
+  Stats cards are an icon with the sentence in its tooltip and for a screen reader. The activity card has one legend,
+  each group's bus words in its tooltip.
+- **A command wraps only at spaces** (the decision's box and a permission prompt's call, values and raw text): never
+  after a hyphen; only a word too long for a line breaks within. In a box, what wraps stands indented under the line's
+  start, so it does not look like a command of its own. The characters are the call's, unchanged
+  (`console/web/src/ui/wrap.tsx`).
+- A code block of an ask's context or recommendation is drawn like the decision's box.
 
 **Answering an ask from the console** (#285, the owner's go of 2026-11-29 on the design, ask n1:ai-agent-bus-dev:2341,
 built 0.111.0; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 14). Way A's write:

@@ -81,7 +81,7 @@ function Copy({ p }: { p: PermissionPrompt }) {
   const lines = p.text.replaceAll("\u200b", "").split("\n")
   return (<>
     <pre className="prompts__text prompts__record">
-      {lines.map((line, i) => <Fragment key={i}>{i > 0 && "\n"}<Drawn text={line} /></Fragment>)}
+      {lines.map((line, i) => <Fragment key={i}>{i > 0 && "\n"}<Drawn text={line} wrap /></Fragment>)}
     </pre>
     {p.cut && <CutShort />}
   </>)

@@ -7,6 +7,7 @@
 // a few signs unmarked, and shows spaces at a text's start and end by their count. `WRITTEN` and `WRITTEN_RAW`, for
 // an ask's decision (#1691), mark the same characters and keep the text as written (`written`).
 import { Fragment, type ReactNode } from "react"
+import { lineStarts, words } from "./wrap"
 
 /** Never drawn as itself: controls, format and direction characters, surrogates, private and unassigned ones,
  * line and paragraph separators, spaces other than U+0020, combining marks (they lie over the letter before),
@@ -98,19 +99,41 @@ export function written(text: string, style: Style = WRITTEN): ReactNode[] {
     : <Fragment key={i}>{drawn(p, i)}</Fragment>)
 }
 
+/** The pieces with their words kept whole (wrap.tsx): `each` draws one, `starts` says where lines start. */
+function wrapped(all: Piece[], starts: (text: string) => ReadonlySet<number>,
+  each: (p: Piece, i: number) => ReactNode): ReactNode[] {
+  const text = all.map((p) => p.text).join("")
+  // only a plain piece is ever cut: any other is one character or a run of spaces
+  const part = (from: number, to: number): ReactNode[] => {
+    let at = 0
+    return all.map((p, i) => {
+      const [a, b] = [Math.max(from - at, 0), Math.min(to - at, p.text.length)]
+      at += p.text.length
+      if (a >= b) return null
+      return <Fragment key={i}>{each(p.kind === "plain" ? { kind: "plain", text: p.text.slice(a, b) } : p, i)}</Fragment>
+    })
+  }
+  return words(text, 0, text.length, starts(text), part)
+}
+
+const AT_THE_START = (): ReadonlySet<number> => new Set([0])
+
 /** The text, in the order of its characters: no direction rule reorders it (`bdo` overrides them, so that
- * letters of a right-to-left script cannot move what stands beside them). */
-export function Drawn({ text }: { text: string }) {
-  return <bdo dir="ltr" className="drawn">{pieces(text).map(drawn)}</bdo>
+ * letters of a right-to-left script cannot move what stands beside them). `wrap`: its words stay whole. */
+export function Drawn({ text, wrap = false }: { text: string; wrap?: boolean }) {
+  const all = pieces(text)
+  return <bdo dir="ltr" className="drawn">{wrap ? wrapped(all, AT_THE_START, drawn) : all.map(drawn)}</bdo>
 }
 
 /** The same for a value or a description, with fewer marks (`CALM`). A real line break is its number and then a
  * break; `flat`, for a text on one line: its number alone. */
-export function Calm({ text, flat = false }: { text: string; flat?: boolean }) {
+export function Calm({ text, flat = false, wrap = false }: { text: string; flat?: boolean; wrap?: boolean }) {
   const breaks = flat ? null : "\n"
+  const each = (p: Piece, i: number) => <Fragment key={i}>{drawn(p, i)}{p.text === breaks && <br />}</Fragment>
+  const all = pieces(text, CALM)
   return (
     <bdo dir="ltr" className="drawn">
-      {pieces(text, CALM).map((p, i) => <Fragment key={i}>{drawn(p, i)}{p.text === breaks && <br />}</Fragment>)}
+      {wrap ? wrapped(all, flat ? AT_THE_START : lineStarts, each) : all.map(each)}
     </bdo>
   )
 }
