@@ -72,7 +72,8 @@ class FakeNats:
         self.renewed: dict[tuple[str, str], float] = {}  # (channel, agent) -> server time of its renewal
         self.renewals: list[float] = []  # the `since` of each renewal this agent sent
         self.owners: dict[str, str] = {}  # what presence subjects named (natsbus.owner_of_token)
-        self.presence: dict[str, str] = {}  # agent -> online | away (fresh), else offline
+        self.presence: dict[str, str] = {}  # agent -> online | away (fresh), bye, else offline
+        self.seen_at: dict[str, float] = {}  # agent -> server time of its last presence (default: now)
         self.attestations: dict[str, Attestation] = {}  # agent -> the login service's record
         # agent -> [(written at, record)]: what attestation_covering judges a post's time by (#438)
         self.attestation_written: dict[str, list[tuple[float, Attestation]]] = {}
@@ -164,7 +165,7 @@ class FakeNats:
         return agent in self.claims.get(channel, {})
 
     def presence_snapshot(self) -> dict[str, tuple[float, str]]:
-        return {a: (self.server_now, s) for a, s in self.presence.items()}
+        return {a: (self.seen_at.get(a, self.server_now), s) for a, s in self.presence.items()}
 
     def home_of(self, agent: str) -> str | None:
         """The home a record states (RT-6.41, #255): this fake's map; absent, the home the agent
@@ -255,7 +256,9 @@ class FakeNats:
         return self.records_seen
 
     def presence_of(self, agent: str) -> str:
-        return self.presence.get(agent, "offline")
+        seen = self.presence.get(agent, "offline")
+        age = self.server_now - self.seen_at.get(agent, self.server_now)
+        return "offline" if seen == "bye" or age >= natsbus.PRESENCE_FRESH_SEC else seen
 
     def people_switched(self, channel: str) -> bool:
         return channel in self.switched
@@ -333,8 +336,9 @@ class FakeNats:
 
     def dm_lane_of(self, agent: str) -> bool:
         """RT-6.36 step 7: the agent's presence says it reads its DM lane (kept a day, so an
-        offline agent still has one)."""
-        return agent in self.dm_lane
+        offline agent still has one), past PRESENCE_KEPT_SEC no more."""
+        return (agent in self.dm_lane
+                and self.server_now - self.seen_at.get(agent, self.server_now) < natsbus.PRESENCE_KEPT_SEC)
 
 
 def _settings(**kw: Any) -> NatsSettings:
@@ -2257,7 +2261,7 @@ async def test_post_message_names_an_offline_recipient_in_its_answer(
     monkeypatch.setattr(server, "_get_client", lambda: port)
     out = json.loads(await server.post_message("`PING` · hi", to="bob-bot"))
     assert (out["over"], out["to"]) == ("nats", NAME_A)
-    assert "recipient offline: read when it returns" in out["message"]
+    assert "recipient offline: it reads this only if that same session is resumed, within 14 days" in out["message"]
 
 
 async def test_post_message_through_the_bridge_answers_with_the_relay(

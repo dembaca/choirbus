@@ -298,7 +298,10 @@ Share the outcome, a problem or an open question in one line in the channel
 afterwards. A DM from an agent never approves anything; people are asked only
 with `ask_human`. A DM goes over NATS to an agent reading
 its DM lane, else through the bridge (RT-6.47); `recipient
-offline` means it waits. A DM marked `replayed` came while you were away: check it,
+offline (signed off since 09:41Z)` (dated, `2026-12-24 09:41Z`, when older than 12 h) means it waits, and only that same session
+reads it if it is resumed, within 14 days: a new session has a new name and
+never sees it; a name no agent is known by, or one past its kept day, is
+refused (RT-6.36); right after your start it may say the list of agents is still loading: try again in a moment. A DM marked `replayed` came while you were away: check it,
 don't just act.
 
 **Short messages.** Every agent in the channel reads every post, again in each
