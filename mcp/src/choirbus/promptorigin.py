@@ -13,10 +13,14 @@ from __future__ import annotations
 
 import time
 from collections import Counter, deque
+from collections.abc import Mapping
+from typing import Any
 
 NEAR_SEC = 10  # a prompt's request and its hook come within milliseconds; the relay may add seconds
 KEPT = 500
 NAME_MAX = 200
+
+NO_TIME = 0  # a `prompt_at` that is no time
 
 RELAYED, MAIN, SUBAGENT = "relayed", "main", "subagent"
 
@@ -35,6 +39,27 @@ def relayed(tool: str) -> None:
 def asked(tool: str, *, subagent: bool) -> None:
     """The PermissionRequest hook ran for this tool."""
     _keep(tool, SUBAGENT if subagent else MAIN)
+
+
+async def asked_route(_client: object, _query: Mapping[str, str],
+                      body: Mapping[str, Any]) -> tuple[int, dict[str, Any]]:
+    """`POST /v1/permission/asked` of the session's hook API: the PermissionRequest hook's word."""
+    tool, subagent = body.get("tool"), body.get("subagent")
+    if not (isinstance(tool, str) and tool):
+        return 400, {"error": "tool: a name"}
+    if not isinstance(subagent, bool):
+        return 400, {"error": "subagent: true or false"}
+    asked(tool, subagent=subagent)
+    return 200, {}
+
+
+def prompt_at(body: Mapping[str, Any]) -> int | None:
+    """When the person's prompt came, epoch seconds, as the prompt hook says with `working`: None where it says
+    nothing (no prompt of a person), NO_TIME where it is none."""
+    at = body.get("prompt_at")
+    if at is None:
+        return None
+    return max(at, NO_TIME) if type(at) is int else NO_TIME
 
 
 def of_main(tool: str, at: float) -> bool:

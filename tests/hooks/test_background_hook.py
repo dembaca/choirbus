@@ -120,10 +120,9 @@ def test_hooks_json_runs_it_on_subagent_stop():
     assert "background_tasks" in hooks["description"] and "never a task's description or command" in hooks["description"]
 
 
-@pytest.mark.parametrize(("env", "state"), [({}, "idle"), (IN_PROJECT, "listening")])
-def test_the_stop_hook_reports_before_the_status_that_ends_the_turn(mm, run, monkeypatch, fresh_counts, env, state):
-    """RT-6.13 step 5, #1680: on both ways out the server knows of the running subagents when it is
-    told that the turn ended, and so leaves their permission prompts open."""
+@pytest.fixture
+def told(monkeypatch, fresh_counts):
+    """Each status a hook sets, with the subagents the server knows of at that moment."""
     seen = []
     real = hookapi.presence
 
@@ -132,6 +131,13 @@ def test_the_stop_hook_reports_before_the_status_that_ends_the_turn(mm, run, mon
         return await real(client, query, body)
 
     monkeypatch.setitem(hookapi._ROUTES, ("POST", "/v1/presence"), presence)
+    return seen
+
+
+@pytest.mark.parametrize("env", [{}, IN_PROJECT])
+def test_the_stop_hook_reports_before_the_status_that_ends_the_turn(mm, run, told, env):
+    """RT-6.13 step 5, #1680: on both ways out the server knows of the running subagents when it is
+    told that the turn ended, and so leaves their permission prompts open."""
     mm.own_post("IDLE done x", 1000)
     run(STOP, stdin=json.dumps({"session_id": "s", "hook_event_name": "Stop", "background_tasks": TASKS}), **env)
-    assert seen == [(state, 2)]
+    assert told == [("listening" if env else "idle", 2)]

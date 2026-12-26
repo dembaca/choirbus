@@ -1289,8 +1289,8 @@ def _turn_starts(client: ChatPort, body: Mapping[str, Any]) -> None:
     (hooks/turn-status.sh); without it nothing says that the turn before is over (RT-6.13 step 5)."""
     from . import background
 
-    at = body.get("prompt_at")
-    if at is not None and (type(at) is not int or at <= 0):
+    at = promptorigin.prompt_at(body)
+    if at == promptorigin.NO_TIME:
         raise BadRequest("prompt_at: epoch seconds")
     denials.turn_started()  # no refusal of the last one (#650)
     background.clear()  # its own state says more (#664); its Stop reports again
@@ -2031,15 +2031,6 @@ async def rebind_arm(client: ChatPort, query: Mapping[str, str], body: Mapping[s
     return 200, {"armed": rebind.arm(str(body.get("reason") or ""))}
 
 
-async def permission_asked(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
-    """Claude Code opened a permission prompt, the main conversation's or a subagent's (RT-6.13 step 5)."""
-    tool, subagent = body.get("tool"), body.get("subagent")
-    if not isinstance(tool, str) or not tool or not isinstance(subagent, bool):
-        raise BadRequest("tool: a name; subagent: true or false")
-    promptorigin.asked(tool, subagent=subagent)
-    return 200, {}
-
-
 async def denied_post(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """Auto mode refused a tool call (#650, RT-6.13 step 8): kept for this turn, bounded."""
     if not all(isinstance(body.get(k), str) for k in ("tool", "preview", "reason")):
@@ -2103,7 +2094,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/info"): info,
     ("POST", "/v1/notice/shown"): notice_shown,
     ("POST", "/v1/waiting"): waiting,
-    ("POST", "/v1/permission/asked"): permission_asked,
+    ("POST", "/v1/permission/asked"): promptorigin.asked_route,
     ("POST", "/v1/denied"): denied_post,
     ("GET", "/v1/denied"): denied_get,
     ("POST", "/v1/denied/reminded"): denied_reminded,
@@ -2113,7 +2104,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
 _NO_CLIENT_ROUTES = frozenset({instructions, login_link, login_shown, notice_shown, login_state,
                                login_again, login_rotate, client_ui, info, rebind_arm, login_prompt,
-                               permission_asked})
+                               promptorigin.asked_route})
 # The login's own routes, which the outbound check of RT-6.34 step 11 leaves alone.
 _LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again, login_rotate})
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.
