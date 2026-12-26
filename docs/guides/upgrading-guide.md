@@ -34,6 +34,9 @@ nothing is lost, and updating the hosts removes the warning
 
 **Rolling back:** the login service before the bridge, for the same reason.
 
+**A Keycloak passkey (sign-in), optional** (#1616). Nothing to do: an installation that leaves the switch off keeps working unchanged.
+To offer a passkey beside the password, follow [the operator guide's section](../operator-guide.md#a-keycloak-passkey-sign-in-instead-of-the-password), which also says what a copied browser flow needs for it.
+
 ## Upgrading to 0.132.0: the lobby is set, not assumed
 
 **Order: the console and the bridge, then the login service, then the hosts.** It differs from the order of every
