@@ -596,14 +596,14 @@ name with `MM_` for `CB_`):
   `MM_RR_KEYS`, `MM_RR_KID`, `MM_RR_STATUS`, `MM_RR_VERSION`, `MM_RR_WHY`
   (the registrar's release record).
 
-### The login service and authd (69)
+### The login service and authd (70)
 
 All in `services/auth/`. Its binary `authd` runs the service; its directory
 commands read the two `AUTHD_` names and two of the service's names (noted).
 Besides the files a row lists, every name here appears in the service's
 rename table `internal/envname/envname.go`, which maps each new name to its
 old one; `CB_AUTH_LDAP_ID_CLAIM` (#266), the three `CB_AUTH_CALLOUT_` names
-(#652) the four `CB_AUTH_HOMES_` names, the two `CB_AUTH_REALM_` names (ADR-023) and `CB_AUTH_NATS_TLS_NAME` (0.127.0) are new since the rename and give their own name as the old one, as the bridge's `CB_BRIDGE_MM_BOT_KEEP` does. One row
+(#652) the four `CB_AUTH_HOMES_` names, the two `CB_AUTH_REALM_` names (ADR-023) `CB_AUTH_NATS_TLS_NAME` (0.127.0) and `CB_AUTH_METRICS_LISTEN_ADDR` (ADR-044) are new since the rename and give their own name as the old one, as the bridge's `CB_BRIDGE_MM_BOT_KEEP` does. One row
 is not the service's own: `CB_MM_STATS_CHANNEL` is the MCP
 server's setting, listed with it above, which the login service no longer reads
 (its STATS import is gone, 0.118.0; the name stays known, so a set value is ignored).
@@ -637,6 +637,7 @@ server's setting, listed with it above, which the login service no longer reads
 | `CB_AUTH_REALM_SECRET_FILE` | `CB_AUTH_REALM_SECRET_FILE` | no | `internal/app/callout.go` | new with ADR-023: no old spelling; the file with that client's secret, read once at the start |
 | `CB_AUTH_HOME_GROUPS_FILE` | `CB_AUTH_HOME_GROUPS_FILE` | no | `internal/app/callout.go`, `internal/homegroups/allowed.go` | new with 0.132.0 (ADR-043 point 3, RT-6.61): no old spelling; a file with the Keycloak groups a home's owner may name, one full path per line (`#` comments, blank lines skipped, nothing trimmed); a bad line, or a group that is or holds the member, admin, approver or operators' group, refuses the start naming it; unset with `CB_AUTH_HOME_GROUP_PARENT`: no home names a group |
 | `CB_AUTH_HOME_GROUP_PARENT` | `CB_AUTH_HOME_GROUP_PARENT` | no | `internal/app/callout.go`, `internal/homegroups/allowed.go` | new with 0.132.0 (ADR-043 point 3, RT-6.61): no old spelling; one group's full path whose subgroups, at any depth, a home's owner may name, under the same rules |
+| `CB_AUTH_METRICS_LISTEN_ADDR` | `CB_AUTH_METRICS_LISTEN_ADDR` | no | `internal/config/config.go`, `cmd/authd/main.go` | new with 0.133.0 (ADR-044 point 3): no old spelling; `host:port` of the metrics page's own listener (`GET /metrics`, no token; [section 8.4](arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components)), checked like `CB_AUTH_LISTEN_ADDR`; unset or empty: no metrics page; an address that cannot be bound fails the start |
 | `CB_AUTH_NATS_TLS_NAME` | `CB_AUTH_NATS_TLS_NAME` | no | `internal/app/callout.go` | new with 0.127.0: no old spelling; the name the NATS server's certificate is checked against and sent as SNI, for `CB_AUTH_NATS_URL` and `CB_AUTH_JS_URL` alike, so the service can dial the cluster's internal address of a server whose certificate names only its public name; empty: each URL's own host; needs `tls://` URLs, else the start is refused |
 | `CB_AUTH_HOMES_BRIDGES` | `CB_AUTH_HOMES_BRIDGES` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; the chat products a person may bind their own home to (RT-6.50 step 2), comma-separated, only `mattermost` today; unset: none, a person's home lives on NATS. The Helm chart sets it from `auth.homes.bridges`, `mattermost` by default from 0.130.0 |
 | `CB_AUTH_HOMES_PER_PERSON` | `CB_AUTH_HOMES_PER_PERSON` | no | `internal/app/callout.go`, `internal/admin/homes.go` | new with ADR-023: no old spelling; how many homes one person holds (RT-6.50 step 3), default 3; `0` turns making homes off, accepting an offer stays |

@@ -59,6 +59,7 @@ variable (no manifest fills it in here).
 | `CB_AUTH_LISTEN_ADDR` | `:8080` | `host:port` the server listens on; the port must be 1–65535 |
 | `CB_AUTH_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `CB_AUTH_SHUTDOWN_TIMEOUT` | `10s` | how long a stop may take before it is cut off |
+| `CB_AUTH_METRICS_LISTEN_ADDR` | — | `host:port` of the metrics page's own listener (`GET /metrics`, no token), checked like `CB_AUTH_LISTEN_ADDR`; empty: no metrics page and no probe of Keycloak. An address that cannot be bound fails the start (exit 1). What the page holds: [section 8.4](../../docs/arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components) |
 
 With `CB_AUTH_NATS_URL` set the service answers the auth callout, and these
 apply. Secrets are always files, never values in the environment; example
@@ -218,6 +219,7 @@ rm "$SEED_DIR"/{callout-user,issuer,xkey}.seed
 | Path | Answer |
 | --- | --- |
 | `GET /healthz` | `200` with `{"status":"ok","service":"authd","version":"…"}`, always while the process runs |
+| `GET` or `HEAD /metrics`, on the listener of `CB_AUTH_METRICS_LISTEN_ADDR` only | `200`, Prometheus's text format 0.0.4, no token; the metrics and their labels are in [section 8.4](../../docs/arc42/08-crosscutting-concepts.md#84-metrics-of-the-central-components). Any other path there `404`, any other method `405` |
 
 `/healthz` is a liveness probe: it says the process is up and serving, not that
 a dependency is reachable. When the service learns to reach Keycloak, a separate
