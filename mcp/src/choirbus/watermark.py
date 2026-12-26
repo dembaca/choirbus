@@ -97,12 +97,18 @@ def at(uid: str, channel_id: str) -> int:
 
 def born(uid: str, started: int) -> None:
     """The session began at `started` (ms), kept once: a later server of it goes on from the first
-    one's start. The connection is up by then, so a post may have left a mark first; marks no older
-    than the start are this session's. An older mark means an older version's session, which gets no
-    start. Called once the kept state is under the session's key."""
+    one's start. Called once the kept state is under the session's key."""
     marks = read(uid)
-    if uid and BORN not in marks and all(m.at >= started - BORN_SLACK_MS for m in marks.values()):
+    if uid and not _settled(marks, started):
         _write(uid, {**marks, BORN: Mark("-", started)})
+
+
+def _settled(marks: dict[str, Mark], started: int) -> bool:
+    """No start is to be written: one is kept, or a mark is older than it, so an older version's
+    session. The connection is up before born(), so this server's own marks may be there already."""
+    if BORN in marks:
+        return True
+    return any(m.at < started - BORN_SLACK_MS for m in marks.values())
 
 
 def _write(uid: str, marks: dict[str, Mark]) -> None:
