@@ -39,8 +39,8 @@ const mayGo = async (api: ConsoleApi, anchor: string, unsigned: boolean | undefi
 }
 
 /** What a signature of the dialog asks (RT-6.64 step 8), each throws: `check` once, between the gesture and the sending,
- * where the setting is not the one shown any more; `person` before every sending, also one repeated after a wait, where
- * the page is another person's. */
+ * where the setting is not the one shown any more; `person` then too and after each wait at the console's limit, where
+ * the page is another person's. Not between two homes of one round: a host takes only what its sender signed. */
 export interface Asked { check: () => void; person: () => void }
 
 /** Signs one record with one gesture (or, for a person who never had a passkey, asks the key list once more), sends
