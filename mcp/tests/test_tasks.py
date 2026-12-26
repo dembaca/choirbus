@@ -952,7 +952,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # Merged with dev after RT-6.2 step 3: both texts.
 # #1510 (0.133.0): turnend.py: the digest's age from `queued_at` (code and docstring lines, no model text).
 # #1656 (0.133.0): a pushed tag: `expired_hint`, a signed approval that ran out before it was read (RT-6.56 step 5a).
-_MODEL_TEXT_SHA256 = "a93a52f6c231361ac7e77287ae69d4b7b9d1f2fc7854115a5f9e8b78e2b1cdbe"
+# trial 0.133.0: #1656 merged with the texts above.
+_MODEL_TEXT_SHA256 = "92bc284eb465f1eb4de5075b19b782627d60deabd044c61f9f37dce87ddb5ebf"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
