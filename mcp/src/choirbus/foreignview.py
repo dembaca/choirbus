@@ -18,6 +18,7 @@ the session already read (gate.thread_facts with no reads left), so a reply in a
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -107,10 +108,19 @@ async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = F
     try:
         got = await _hidden(client, posts, me, whole)
     except Exception as exc:  # noqa: BLE001 — in doubt held back
-        log.info("foreign requests: a read not judged, its strangers' posts held back: %s", type(exc).__name__)
+        log.info("foreign requests: a read not judged, its strangers' posts held back: %s", _where(exc))
         got = _in_doubt(client, posts, me)
     _hold_files_of(posts, got)
     return got
+
+
+def _where(exc: BaseException) -> str:
+    """The exception's type and the file and line that raised it, never its text (it may quote a post)."""
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    at = f" at {os.path.basename(tb.tb_frame.f_code.co_filename)}:{tb.tb_lineno}" if tb is not None else ""
+    return type(exc).__name__ + at
 
 
 def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
@@ -186,6 +196,7 @@ class _Read:
     names: frozenset[str] = frozenset()
     elsewhere: set[str] = field(default_factory=set)
     unsure: set[str] = field(default_factory=set)  # replies counted as addressed without knowing their thread
+    unnamed: set[str] = field(default_factory=set)  # addressed posts whose author the host cannot name: held back
 
 
 def mirrored(client: Any, post: Any) -> str:
@@ -259,6 +270,7 @@ async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> d
     originals = list({o.id: o for o in known.values()}.values())
     j = foreigngate.judging(client, me, setting)
     judged = _words_kept(await _judged(j, await _items(r, own + originals)), r.unsure)
+    judged |= dict.fromkeys(r.unnamed, COPY_WHO)
     out |= judged | {cid: judged[o.id] for cid, o in known.items() if o.id in judged}
     under = _under_copies(r, own)  # their thread's authors are copies' accounts: judged there again
     return await _own_threads_hidden(r, j, mirrors + under, known | {p.id: p for p in under}) | out
@@ -298,10 +310,11 @@ def _under_copies(r: _Read, own: list[Post]) -> list[Post]:
 
 async def _judged_there(j: foreigngate.Judging, page: list[Post], copies: list[Post],
                         known: Mapping[str, Post]) -> dict[str, str]:
-    items = {p.id: foreigngate.Item(o, foreigngate.author_of(j.client, o), False, _whole(page, p))  # type: ignore[arg-type]
-             for p in copies if (o := known.get(p.id)) is not None}
+    there = [(p, o, foreigngate.author_of(j.client, o)) for p in copies if (o := known.get(p.id)) is not None]
+    items = {p.id: foreigngate.Item(o, author, False, _whole(page, p)) for p, o, author in there if author is not None}
     judged = await _judged(j, list(items.values()))
-    return {cid: judged[i.post.id] for cid, i in items.items() if i.post.id in judged}
+    unnamed = {p.id: COPY_WHO for p, _o, author in there if author is None}
+    return unnamed | {cid: judged[i.post.id] for cid, i in items.items() if i.post.id in judged}
 
 
 async def _maybe_mine(r: _Read, page: list[Post], replies: set[str]) -> list[Post]:
@@ -343,13 +356,15 @@ def _as_original(r: _Read, copy: Post) -> Post:
 
 def original(client: Any, post: Post, page: Sequence[Post] = ()) -> Post | None:
     """The post as its author wrote it: for a bridge's copy (`mirrored`) its NATS post where the session knows it
-    (on `page` or in its memory), None where it does not; any other post itself. The one mapping the read paths and
-    the inbox's thread check (server._in_my_thread) share."""
+    (on `page` or in its memory), None where it does not; any other post itself. A copy is never an
+    original, also not where a read shows it under its bus id (NatsPort.shown_thread). The one mapping the read paths
+    and the inbox's thread check (server._in_my_thread) share."""
     nats = mirrored(client, post)
     if not nats:
         return post
     known = getattr(client, "known_post", None)
-    got: Any = next((q for q in page if q.id == nats), None) or (known(nats) if callable(known) else None)
+    found = (q for q in page if q.id == nats and not mirrored(client, q))
+    got: Any = next(found, None) or (known(nats) if callable(known) else None)
     return got if isinstance(getattr(got, "message", None), str) and isinstance(got.user_id, str) else None
 
 
@@ -401,14 +416,18 @@ def _who(author: Any) -> str:
 
 async def _items(r: _Read, rest: Sequence[Post]) -> list[foreigngate.Item]:
     """The posts the setting judges, as the inbox picks them (foreigngate.judged_here, _in_scope): in the home,
-    no system reply, addressed to the agent (a mention, a DM, a reply in its own thread)."""
+    no system reply, addressed to the agent (a mention, a DM, a reply in its own thread). One whose author the host
+    cannot name is not judged, it is held back alone (`unnamed`)."""
     out = []
     for p in rest:
         dm = ids.dm_seq(p.id) is not None
         facts = await _facts(r, p) if p.root_id and not dm else None
         if await _addressed(r, p, facts):
             author = foreigngate.author_of(r.client, p)
-            out.append(foreigngate.Item(p, author, dm=dm, facts=facts))  # type: ignore[arg-type]
+            if author is None:
+                r.unnamed.add(p.id)
+            else:
+                out.append(foreigngate.Item(p, author, dm=dm, facts=facts))
     return out
 
 
