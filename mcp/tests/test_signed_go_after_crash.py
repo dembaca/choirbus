@@ -396,30 +396,19 @@ async def test_the_bus_reads_the_crashed_signed_go_back_and_the_next_process_tel
     read back, `replayed`. It dies after the delivery and before the acknowledgement (nothing in SEEN): process 3
     tells it once more, `replayed` again, so the agent does not take it for a new go. Handed over there, process 4
     reads it back (process 3 died before the marks file was written) and tells nothing."""
-    from test_two_people_marks import _reaction_body, _wired
+    from test_two_people_marks import _reaction_body
 
     from choirbus import backlog
-    from choirbus.natsbus import NatsBus
 
     path, ns = tmp_path / "m.json", int((time.time() - 30) * 1e9)
 
-    def reply(bus: NatsBus, sseq: int, cseq: int, pending: int = 0) -> str:
-        return f"$JS.ACK.BUS.{bus.name}_hu_home.1.{sseq}.{cseq}.{ns + sseq}.{pending}"
+    def reply(bus: Any, sseq: int, cseq: int, pending: int = 0) -> str:
+        return _reply(bus, ns, sseq, cseq, pending)
 
-    def process(first: bool) -> tuple[World, NatsBus]:
-        w, bus, b = _wired(monkeypatch, path, None if first else {"home": [SEQ]}, ask=False)
-        w.port._nonces = NonceStore(keystore.HostFile(tmp_path / "login"))
-        if not first:
-            bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
-            bus._presence_read = True
-            b.cuts_id = "a" * 32
-            b.cut = (b.cuts_id, frozenset())
-        return w, bus
+    def process(first: bool) -> tuple[World, Any]:
+        return _process(monkeypatch, tmp_path, first)
 
-    seed = _world(monkeypatch, tmp_path)  # the pin, the classed ask and its approval
-    card, env = _approval(seed)
-    body = json.dumps({"v": 1, "kind": "answer", "ask": SEQ, "choice": "go", "card": card, "name": "Ann",
-                       "proof": b64u(env)}).encode()
+    body = _signed_go(monkeypatch, tmp_path)
     w, bus = process(True)
     try:
         await w.inbox.ensure_connected()
@@ -447,6 +436,79 @@ async def test_the_bus_reads_the_crashed_signed_go_back_and_the_next_process_tel
                 _pin_again(monkeypatch)
         finally:
             await w.inbox.close()
+
+
+def _reply(bus: Any, ns: int, sseq: int, cseq: int, pending: int = 0) -> str:
+    """The reply subject of the bus's people consumer of home: the same server time each time a sequence comes."""
+    return f"$JS.ACK.BUS.{bus.name}_hu_home.1.{sseq}.{cseq}.{ns + sseq}.{pending}"
+
+
+def _process(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, first: bool) -> tuple[World, Any]:
+    """A process over the bus and its backlog (marks file `m.json`), the login store shared; one after the `first`
+    finds the ask open and its backlog whole."""
+    from test_two_people_marks import _wired
+
+    w, bus, b = _wired(monkeypatch, tmp_path / "m.json", None if first else {"home": [SEQ]}, ask=False)
+    w.port._nonces = NonceStore(keystore.HostFile(tmp_path / "login"))
+    if not first:
+        bus.attestation_known = lambda agent: True
+        bus._presence_read = True
+        b.cuts_id = "a" * 32
+        b.cut = (b.cuts_id, frozenset())
+    return w, bus
+
+
+def _signed_go(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> bytes:
+    """The pin, the classed ask and the console answer `go` to it with a real signed approval, as the stream holds
+    it."""
+    seed = _world(monkeypatch, tmp_path)
+    card, env = _approval(seed)
+    return json.dumps({"v": 1, "kind": "answer", "ask": SEQ, "choice": "go", "card": card, "name": "Ann",
+                       "proof": b64u(env)}).encode()
+
+
+async def test_a_signed_go_waiting_when_a_no_was_handed_over_does_not_come_at_the_restart(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#1653 with RT-6.65 steps 4 and 7, through the bus and its backlog: process 1 takes the person's signed go 60
+    (the nonce is spent and bound to that answer) and their 👎 61 on the same ask; the 👎 is handed over, the go is
+    not, and the process dies: the durable people position stays at 59, 61 is `done`. Process 2 reads both back.
+    The 👎 is the person's last word, so the go does not come: the port never gets it, although its binding would
+    let the nonce pass once more; the cursor and the durable position pass both."""
+    from test_two_people_marks import _reaction_body
+
+    from choirbus import backlog
+
+    path, ns = tmp_path / "m.json", int((time.time() - 30) * 1e9)
+    body, no = _signed_go(monkeypatch, tmp_path), _reaction_body(SEQ, "-1")
+    w, bus = _process(monkeypatch, tmp_path, True)
+    try:
+        await w.inbox.ensure_connected()
+        await bus._on_person_deliver("home", "bus.hu.home.dembaca", _reply(bus, ns, 59, 1), _reaction_body(SEQ + 400, "eyes"))
+        await bus._on_person_deliver("home", f"bus.ans.home.{OWNER}", _reply(bus, ns, 60, 2), body)
+        await bus._on_person_deliver("home", f"bus.hu.home.{OWNER}", _reply(bus, ns, 61, 3), no)
+        go, down = await w.inbox.take(timeout_sec=1, max_events=10)
+        assert (go.raw.get("signed"), go.raw.get("via"), down.raw.get("emoji")) == (True, "console", "-1")
+        await w.inbox.ack([down])  # the 👎 reached the agent, the go did not
+        marks = backlog.load_marks(path)
+        assert marks.seq == {"home": 59} and marks.done == {"home": [61]}
+    finally:
+        await w.inbox.close()
+    (record,) = json.loads((tmp_path / "login" / approvals.BINDINGS_ENTRY).read_text()).values()
+    assert (record["ask"], record["person"], record["seq"]) == (ASK_ID, OWNER, 60)  # the go could pass once more
+    w, bus = _process(monkeypatch, tmp_path, False)
+    answers: list[AnswerEvent] = []
+    passed = bus.on_answer
+    bus.on_answer = lambda a: (answers.append(a), passed(a))[1]
+    try:
+        await w.inbox.ensure_connected()
+        await bus._on_person_deliver("home", f"bus.ans.home.{OWNER}", _reply(bus, ns, 60, 1, 1), body)
+        await bus._on_person_deliver("home", f"bus.hu.home.{OWNER}", _reply(bus, ns, 61, 2), no)
+        await bus._backlog_tick()
+        assert await w.items(timeout=0.5) == []
+        assert answers == [], "the go went on past the person's no"
+        assert bus._last_seq["hu.home"] == 61 and backlog.load_marks(path).seq == {"home": 61}
+    finally:
+        await w.inbox.close()
 
 
 def _pin_again(monkeypatch: pytest.MonkeyPatch) -> None:
