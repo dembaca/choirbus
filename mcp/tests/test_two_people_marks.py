@@ -370,6 +370,19 @@ def test_the_withdrawal_of_a_thumb_handed_over_is_told_also_after_an_earlier_one
     assert _seqs(backlog.survivors(items, frozenset({ASKED}), 0, backlog.NEVER)) == [63]
 
 
+@pytest.mark.parametrize(("items", "processed", "told"), [
+    ([_thumb(60, done=True), _thumb(61), _thumb(62, kind=backlog.UNREACTION)], 0, [62]),  # the first 👍 handed over
+    ([_thumb(60), _thumb(61), _thumb(62, kind=backlog.UNREACTION)], 60, [62]),            # the first 👍 before the mark
+    ([_thumb(60), _thumb(61), _thumb(62, kind=backlog.UNREACTION)], 0, []),               # neither handed on
+    ([_thumb(60, done=True), _go(61), _thumb(62, kind=backlog.UNREACTION)], 0, [61, 62]),  # a go between stands
+])
+def test_the_withdrawal_of_the_same_thumb_twice_is_told_when_either_was_handed_on(
+        items: list[Item], processed: int, told: list[int]) -> None:
+    """RT-6.65 step 4: dembaca's 👍 came twice, at 60 and 61, and was taken back at 62. The withdrawal takes back
+    both, so it is told when one of them was handed on (`done`, or at most `processed`), not only the newest."""
+    assert _seqs(backlog.survivors(items, frozenset({ASKED}), processed, backlog.NEVER)) == told
+
+
 def _answer_body(proof: str = "") -> bytes:
     body = {"v": 1, "kind": "answer", "ask": ASKED, "choice": "go", "card": "a" * 64, "name": "dembaca"}
     return json.dumps(body | ({"proof": proof} if proof else {})).encode()

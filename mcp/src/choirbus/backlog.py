@@ -223,20 +223,22 @@ def _standing(group: list[Item]) -> list[Item]:
 
 
 def _told_back(i: Item, group: list[Item], processed: int) -> bool:
-    """A withdrawal past `processed`, not `done`, of a reaction that was handed on before it: the newest one of that
-    emoji before it is `done` or at most `processed`, or there is none (before the backlog)."""
+    """A withdrawal past `processed`, not `done`, of a reaction that was handed on before it: one of the reactions
+    it takes back (`_taken_back`) is `done` or at most `processed`, or it takes back none (before the backlog)."""
     if i.kind != UNREACTION or i.done:
         return False
     if i.seq <= processed:
         return False
-    last = _reaction_before(i, group)
-    return last is None or last.done or last.seq <= processed
+    taken = _taken_back(i, group)
+    return not taken or any(g.done or g.seq <= processed for g in taken)
 
 
-def _reaction_before(i: Item, group: list[Item]) -> Item | None:
-    """The newest reaction of `i`'s emoji before it, which a withdrawal at `i` takes back."""
-    before = [g for g in group if g.kind == REACTION and g.emoji == i.emoji and g.seq < i.seq]
-    return max(before, key=lambda g: g.seq, default=None)
+def _taken_back(i: Item, group: list[Item]) -> list[Item]:
+    """The reactions of `i`'s emoji a withdrawal at `i` takes back: every one since the withdrawal before it
+    (`_standing`)."""
+    same = [g for g in group if g.emoji == i.emoji and g.seq < i.seq and g.kind in (REACTION, UNREACTION)]
+    since = max((g.seq for g in same if g.kind == UNREACTION), default=0)
+    return [g for g in same if g.seq > since]
 
 
 def _settled(group: list[Item], processed: int) -> list[Item]:
