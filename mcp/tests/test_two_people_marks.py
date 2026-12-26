@@ -566,3 +566,20 @@ async def test_a_thumb_waiting_in_the_queue_and_taken_back_does_not_come_after_t
         assert await w2.inbox.take(timeout_sec=0.5) == []
     finally:
         await w2.inbox.close()
+
+
+@pytest.mark.parametrize(("back", "fresh"), [
+    (0.0, True),      # the next process starts at once
+    (30.0, True),     # the clock was set back a little
+    (61.0, False),    # set back by more than a minute: no fresh crash
+])
+def test_a_crash_read_back_at_once_or_with_a_clock_set_back_a_little_is_fresh(tmp_path: Path, back: float,
+                                                                             fresh: bool) -> None:
+    """RT-6.65 step 1: the marks file keeps the last sign of life in whole ms rounded down, never ahead of it, and a
+    crash whose sign of life lies up to a minute ahead of the next start (a clock set back) is fresh still."""
+    at = 1_700_000_000.0006  # 0.6 ms past a whole ms: rounded to the nearest it would lie ahead
+    path = tmp_path / "m.json"
+    backlog.save_marks(path, backlog.Marks({"home": 59}, at, False))
+    found = backlog.load_marks(path)
+    assert found.at <= at
+    assert found.fresh_crash(at - back) is fresh
