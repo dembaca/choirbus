@@ -9,6 +9,7 @@ import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
 import { AskSigns } from "./AskSign"
+import { decisionParts } from "./Decision"
 import { PostRow } from "./Detail"
 import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
 
@@ -104,7 +105,7 @@ describe("Asks (#285)", () => {
 
   it("the answer box counts as approval of the decision's wording, never of the title", () => {
     const html = unfolded({ ...base, ...card })
-    expect(html).toMatch(/This counts as your approval of:<\/p><p class="asks__text asks__decision">Merge PR 118 into main<\/p>/)
+    expect(html).toMatch(/This counts as your approval of:<\/p><div class="asks__text asks__decision">Merge PR 118 into main<\/div>/)
     expect(html).not.toMatch(/asks__decision">Ship it\?/)
     const none = unfolded(base)
     expect(none).not.toContain("This counts as your approval of:")
@@ -138,8 +139,66 @@ describe("Asks (#285)", () => {
     const decision = "Merge **PR 118** [into](https://a.example) main\n  - then `tag`\n```x\ny\n```"
     const html = unfolded({ ...base, decision })
     const box = html.slice(html.indexOf("This counts as your approval of:"))
-    expect(box).toContain(`<p class="asks__text asks__decision">${decision.replace(/\n/g, "\n")}</p>`)
+    expect(textOf(decisionBox(html))).toBe(decision)
     expect(box).not.toMatch(/<strong>PR|<a |<code>|<pre>|<li>/)
+  })
+
+  /** The decision's element with all it holds, to its own closing tag. */
+  const decisionBox = (html: string): string => {
+    const from = html.indexOf('<div class="asks__text asks__decision">')
+    let depth = 0
+    for (const tag of html.slice(from).matchAll(/<(\/?)div\b[^>]*>/g)) {
+      depth += tag[1] ? -1 : 1
+      if (depth === 0) return html.slice(from, from + tag.index + tag[0].length)
+    }
+    throw new Error("no decision")
+  }
+  /** What the browser reads as the element's text: the tags gone, the entities back. */
+  const textOf = (html: string): string => html.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&")
+  const boxes = (html: string): string[] =>
+    [...decisionBox(html).matchAll(/<div class="asks__cmd">(.*?)<\/div>/gs)].map((m) => textOf(m[1]))
+
+  it.each<[string, string, string[]]>([
+    ["no command", "Merge PR 118 into main\nand tag it", []],
+    ["one command", "Run this:\n```sh\nmake  release \n```", ["```sh\nmake  release \n```"]],
+    ["several commands", "First\n```\na\n```\nthen\n\n~~~\nb\n~~~\n\ndone", ["```\na\n```\n", "~~~\nb\n~~~\n"]],
+    ["commands back to back", "```\na\n```\n```\nb\n```", ["```\na\n```\n", "```\nb\n```"]],
+    ["an unclosed fence", "Run:\n```\nrm x  \n\nnot closed", ["```\nrm x  \n\nnot closed"]],
+    ["an empty block", "```\n```", ["```\n```"]],
+    ["blank lines around and inside", "\n```\n\nx\n\n```\n", ["```\n\nx\n\n```\n"]],
+    ["markdown and backticks inside", "~~~\necho `date` **x** [a](https://a.example) \\| # h\n```\n~~~",
+      ["~~~\necho `date` **x** [a](https://a.example) \\| # h\n```\n~~~"]],
+    ["a longer fence around a shorter one", "````\n```\n````", ["````\n```\n````"]],
+    ["HTML inside and outside", "</div><script>x</script> &amp;\n```\n</div><img src=x onerror=alert(1)> &lt;\n```",
+      ["```\n</div><img src=x onerror=alert(1)> &lt;\n```"]],
+    ["look-alikes, direction and invisible characters", "p\u0430ypal \u202eevil\n```\ncurl \u200bx\u00a0y \u2066z\r\n```",
+      ["```\ncurl \u200bx\u00a0y \u2066z\r\n```"]],
+    ["text that only looks like a fence", "``not``\n```x``` inline\n    ```\n- ```\nsay ```\n\uff40\uff40\uff40\n'''", []],
+    ["the heading's words", "This counts as your approval of:\n```\nThis counts as your approval of:\n```",
+      ["```\nThis counts as your approval of:\n```"]],
+  ])("the decision with %s reads character for character as it is signed (#1691)", (_, decision, commands) => {
+    const html = unfolded({ ...base, decision })
+    expect(textOf(decisionBox(html))).toBe(decision)
+    expect(boxes(html)).toEqual(commands)
+    expect(decisionParts(decision).map((p) => typeof p === "string" ? p : p.open + p.body + p.close).join(""))
+      .toBe(decision)
+    expect(decisionBox(html)).not.toMatch(/<(?!\/?(div|span)[\s>])/)
+  })
+
+  it("draws a fence line small and muted only when it names no more than a language (#1691)", () => {
+    const small = decisionBox(unfolded({ ...base, decision: "```sh\nls\n```" }))
+    expect(small.match(/class="asks__fence"/g)).toHaveLength(2)
+    const words = decisionBox(unfolded({ ...base, decision: "```sh and drop the database\nls\n```" }))
+    expect(words.match(/class="asks__fence"/g)).toHaveLength(1)
+    expect(textOf(words)).toContain("and drop the database")
+  })
+
+  it("boxes a command in the monospaced font, not bold, a long line never cut (#1691)", () => {
+    expect(css).toMatch(/\.asks__cmd \{[^}]*font-family: var\(--mono\);[^}]*font-size: 16px;[^}]*line-height: 1\.5;[^}]*font-weight: 400/)
+    expect(css).not.toMatch(/\.asks__cmd \{[^}]*white-space/)  // wraps as the decision around it does
+    const long = "x".repeat(600)
+    expect(boxes(unfolded({ ...base, decision: "```\n" + long + "\n```" }))[0]).toContain(long)
   })
 
   it("answer 5: the answered state replaces the state in its column", () => {

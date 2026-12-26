@@ -97,6 +97,20 @@
 /* the card's own line breaks kept, long lines wrapped: no cut, no inner scrolling */
 .asks__text { white-space: pre-wrap; }
 .asks__decision { font-weight: 600; }
+/* a fenced block in the decision (#1691): a look only, its text and line breaks as they are */
+.asks__cmd {
+  margin: 4px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-family: var(--mono);
+  font-size: 16px;
+  line-height: 1.5;
+  font-weight: 400;
+  font-variant-ligatures: none;
+}
+.asks__fence { font-size: 12px; color: var(--muted); }
 .asks__counts { display: flex; flex-direction: column; gap: 2px; }
 .asks__answers { display: flex; gap: 8px; max-width: 78ch; }
 .asks__answers--side button { flex: 1 1 0; }

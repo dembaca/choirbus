@@ -159,7 +159,7 @@ type Fence = { marker: string; info: string }
 /** The opening fence (three or more backticks or tildes, at most three spaces in)
  * and its info string. A backtick fence whose info string holds a backtick is no
  * fence (```` ```x``` rest ```` is a line of text, as in CommonMark). */
-function fenceOf(line: string): Fence | null {
+export function fenceOf(line: string): Fence | null {
   const ind = indentOf(line)
   if (ind > 3) return null
   const ch = line[ind]
@@ -196,7 +196,7 @@ function withoutClosing(text: string): string {
   return text[end - 1] === " " || text[end - 1] === "\t" ? text.slice(0, end).trimEnd() : text
 }
 
-function closesFence(line: string, fence: Fence): boolean {
+export function closesFence(line: string, fence: Fence): boolean {
   const own = fenceOf(line)
   return own !== null && own.marker[0] === fence.marker[0] && own.marker.length >= fence.marker.length &&
     own.info === ""
