@@ -23,7 +23,8 @@ from test_mandate import HOLDER_NAME, _event, _items, _nats_post, chat  # noqa: 
 from test_natsbus import FakeMsg, _reply
 from test_people_over_nats import _hu_reply
 
-from choirbus import a2a, asks, follow, foreignhold, foreignview, gate, hookapi, receipt, server, session_file, turnend, watermark
+from choirbus import (a2a, asks, follow, foreignhold, foreignview, gate, hookapi, ownpost, receipt, server, session_file, turnend,
+                      watermark)
 from choirbus.foreignhold import Held
 from choirbus.model import Post
 from choirbus.events import PostEvent
@@ -147,6 +148,9 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
     async def begin(*history: dict[str, Any], record: tuple[str, ...] | None = None, alias: bool = True,
                     entry: int = 0) -> Host:
         p, now, records = start(), time.time(), ()
+        # RT-6.65 step 8: the HELLO an earlier process kept; without a trace of one this were a new agent, which
+        # gets no person's post from before its start (a copy whose author's look-up failed reads as one)
+        ownpost.keep_hello(p.me, task="restarted")
         if record is not None:
             await p.replayed(now)
             records = (await _set(people=record),)

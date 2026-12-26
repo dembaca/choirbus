@@ -557,6 +557,24 @@ async def test_a_brand_new_agent_gets_nothing_old(monkeypatch: pytest.MonkeyPatc
     await p.end()
 
 
+async def test_the_own_dm_mark_is_no_trace_of_an_earlier_process(monkeypatch: pytest.MonkeyPatch,
+                                                                 tmp_path: Path) -> None:
+    """RT-6.65 step 8 (#1645) with RT-6.36 step 7 (#1640): the first post a new process hands over sets its `@dm`
+    read mark. That mark is this process's own: a new agent with no trace of an earlier one still gets no
+    person's post from before its start, at the first read of the home and at the one a reconnect makes."""
+    at = now_ms() - 2 * 3_600_000
+    history = History([person_raw(at, MM), person_raw(at + 1000, "b" * 26, "lunch at twelve?")])
+    p = process(monkeypatch, tmp_path / "m.json", history)
+    assert not watermark.read(ME)
+    await _history_read(p)
+    assert watermark.DM_LANE in watermark.read(ME), "the process's own mark is written"
+    old = [i["id"] for i in lean(await p.items()) if i["id"] in (MM, "b" * 26)]
+    await p.inbox._backfill()  # the read of the home, as a reconnect makes it
+    old += [i["id"] for i in lean(await p.items()) if i["id"] in (MM, "b" * 26)]
+    assert old == [] and p.port._floor_ms() == p.port._born_ms
+    await p.end()
+
+
 # --- the bridge's history as the second path ---------------------------------------------------------
 
 async def _history_read(p: Proc) -> None:

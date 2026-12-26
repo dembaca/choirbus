@@ -1989,6 +1989,7 @@ class NatsPort:
         if not (me := identity.key_now(self)):
             return
         self._dm_mark_checked = True
+        self._earlier(me)  # RT-6.65 step 8: asked before this process's own mark: that one is no trace of an earlier process
         if watermark.DM_LANE in watermark.read(me) or not 0 < seq < 1 << 63:
             return
         if at_ms > 0:
