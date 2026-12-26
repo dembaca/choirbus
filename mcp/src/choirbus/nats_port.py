@@ -228,8 +228,9 @@ UNAPPROVED_SEC = 86400.0  # how long the reads remember an event without approve
 PEOPLE_MARGIN_MS = 60_000  # the catch-up on Mattermost reads this much before the last people event
 PERMISSION_PIECE = 10  # plan B's piece of permission prompts by DM over the bridge (RT-6.13 step 7)
 SIGNED_PROMPT_PIECE = 14  # and of prompts the console shows whole and answers (RT-6.13 step 11, #1380)
-# #1629: the bridge's history reads a thread by its bus id (RT-6.42 step 7). 13's plan B meaning,
-# a switch per channel (RT-6.39 step 5), no longer applies; hosts before 0.133.0 pass it over.
+# #1629: the bridge's history reads a thread by its bus id (RT-6.42 step 11, named in step 7's
+# signal). 13's plan B meaning, a switch per channel (RT-6.39 step 5), no longer applies; hosts
+# before 0.133.0 pass it over.
 BUS_THREAD_PIECE = 13
 _NOT_HELD = "the post or its thread's root is not in this session's NATS memory"
 PEOPLE_PIECE = 11  # plan B's piece of people's events where no bridge signal is fresh (RT-6.42 step 12)
@@ -4993,10 +4994,13 @@ class NatsPort:
 
     async def _bus_thread_of(self, ch: str, last: Mapping[str, Any] | None, got: list[Any]) -> Thread:
         """The bridge's answer to a bus id's thread, for showing only (#1629): what this session's
-        memory holds of the thread counts, never the copy, and no post stands twice. A copy the
-        memory lacks keeps Mattermost's author and props and takes its bus id (`_shown_copies`),
+        memory holds of the thread counts, never the copy, and no checked copy stands twice. A copy
+        the memory lacks keeps Mattermost's author and props and takes its bus id (`_shown_copies`),
         so an agent answers in the thread by it; it approves, assigns and confirms nothing a direct
-        read would not, and a person's reply in it is shown as the Mattermost thread read shows it."""
+        read would not, and a person's reply in it is shown as the Mattermost thread read shows it.
+        A bot's post naming a post the memory holds takes its bus id only as a checked copy
+        (`_history_copies`): any other keeps its Mattermost id, so a real copy whose author cannot
+        be checked now (the bridge bot's own, a swept bot's) stands beside its original until #1689."""
         root_mm = _text(last, "thread") if last is not None else ""
         if not _ID.fullmatch(root_mm):
             raise _HistoryError("the bridge's history thread names no root")
@@ -5006,7 +5010,7 @@ class NatsPort:
         root = shown.get(root_mm, root_mm)
         posts: dict[str, Post] = {p.id: p for p in self._memory_thread(ch, root)}
         for raw in kept:
-            post = await self._shown_post(ch, raw, shown)
+            post = await self._shown_post(ch, raw, shown, copies)
             if post is not None and post.id not in posts:
                 posts[post.id] = post
         if root not in posts:
@@ -5019,19 +5023,25 @@ class NatsPort:
 
     def _shown_copies(self, ch: str, raws: Sequence[Mapping[str, Any]]) -> dict[str, str]:
         """#1629: the bridge's copies in a bus id's thread by their `<prefix>nats_id` of `ch`,
-        Mattermost id -> bus id, for showing only. The bridge marks a bot's post (`bot`), and
-        the bridge checked the asked copy's prop itself; the author is not taken for the sender
-        (`_history_copies` alone does that, for posts the memory holds)."""
+        Mattermost id -> bus id, for showing only, of posts the memory does not hold. The bridge
+        marks a bot's post (`bot`), and the bridge checked the asked copy's prop itself; the author
+        is not taken for the sender (`_history_copies` alone does that, for posts the memory
+        holds: a bot's post naming one of those that it did not take is no copy to show as it)."""
+        held: Mapping[int, Post] = self._posts.get(ch) or {}
         out: dict[str, str] = {}
         for raw in raws:
             bus_id = _copy_bus_id(ch, raw, self._s.props_prefix)
-            if bus_id is not None and _text(raw, "id"):
-                out[_text(raw, "id")] = bus_id
+            got = parse_post_id(bus_id) if bus_id is not None else None
+            if got is not None and got[1] not in held and _text(raw, "id"):
+                out[_text(raw, "id")] = post_id(ch, got[1])
         return out
 
-    async def _shown_post(self, ch: str, raw: Mapping[str, Any], shown: Mapping[str, str]) -> Post | None:
+    async def _shown_post(self, ch: str, raw: Mapping[str, Any], shown: Mapping[str, str],
+                          copies: Mapping[str, str]) -> Post | None:
         """One post of a bus id's thread: the memory's own where it holds the copy's post, else
-        the history's under the copy's bus id (#1629)."""
+        the history's under the copy's bus id (#1629). Only the vetted `copies` reach
+        `_history_post`, which keeps a person's reply and a copy's reactions under the NATS post
+        they name; `shown` renames the post, its root and its reactions for showing only."""
         bus_id = shown.get(_text(raw, "id"))
         if bus_id is not None:
             got = parse_post_id(bus_id)
@@ -5039,12 +5049,15 @@ class NatsPort:
             mine = held.get(got[1]) if got is not None and held is not None else None
             if mine is not None:
                 return mine
-        post = self._history_post(ch, raw, shown)
-        if post is None or bus_id is None:
+        post = self._history_post(ch, raw, copies)
+        if post is None:
+            return None
+        pid, root = bus_id or post.id, shown.get(post.root_id, post.root_id)
+        if (pid, root) == (post.id, post.root_id):
             return post
-        root = shown.get(post.root_id, post.root_id)
-        return dataclasses.replace(post, id=bus_id, root_id=root,
-                                   raw=MappingProxyType({**post.raw, "id": bus_id, "root_id": root}))
+        reactions = tuple(dataclasses.replace(r, post_id=pid) for r in post.reactions)
+        return dataclasses.replace(post, id=pid, root_id=root, reactions=reactions,
+                                   raw=MappingProxyType({**post.raw, "id": pid, "root_id": root}))
 
     def known_post(self, post_id: str) -> Post | None:
         """The post `post_id` as this session's NATS memory holds it, a DM (`n1:@dm:<seq>`) too, None when it holds
