@@ -952,6 +952,7 @@ class NatsPort:
         # CHAT) and whether it was signed (#1168), by (ask id, its time) -> anchor; at most
         # MAX_ANSWERED_ASKS asks, held in memory for the session's life. The ask's time keeps a new ask under a reused number apart.
         self._answered: OrderedDict[tuple[str, int], dict[str, tuple[str, str, bool]]] = OrderedDict()
+        self._spent_before: OrderedDict[tuple[str, ...], float] = OrderedDict()  # #1596
         self._foreign = foreign_answers.ForeignAnswers()  # other sessions' asks, for reads only
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
@@ -4077,6 +4078,17 @@ class NatsPort:
             held[anchor] = (answer, via, signed)
         return True
 
+    def signed_answer(self, ask_id: str, user_id: str, emoji: str) -> bool | None:
+        """#1596: whether the last answer told of that person to the ask `ask_id` is this one, with a
+        signed approval (RT-6.56). None when this process cannot say: it was never told this answer
+        (a restart forgets them), or a signed one came again with its nonce already spent."""
+        anchor, answer = user_id.removeprefix(PERSON), _answer_key(emoji)
+        held = [got for (mm, _), by in self._answered.items() if mm == ask_id
+                if (got := by.get(anchor)) is not None and got[0] == answer]
+        if any(got[2] for got in held):
+            return True
+        return False if held and (ask_id, anchor) not in self._spent_before else None
+
     def _held_answer(self, ask: natsbus.OpenAsk, anchor: str) -> tuple[str, str, bool] | None:
         """The answer of `anchor` to `ask` _new_answer remembers, None for none (#1168)."""
         held = self._answered.get((ask.mm, int(ask.asked)))
@@ -4240,6 +4252,7 @@ class NatsPort:
         if await asyncio.to_thread(self._nonces.claim, nonce[0], nonce[1], int(time.time())):
             return ""
         self._forget_answer(ask, anchor, before)
+        _remember(self._spent_before, (ask.mm, anchor))  # #1596: signed once, not to be checked again
         return "the signed approval was used before"
 
     def _verify_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str,
