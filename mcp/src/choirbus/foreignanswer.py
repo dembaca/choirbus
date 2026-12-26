@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 ANSWER_RETRY_SEC = 2.0  # an owner's answer while the store is locked (foreignhold.Busy) is tried again so often,
 #                         as long as its ask is open (foreignanswer.apply)
+NEWER = "a newer answer took its place"
 ANSWERS = (1, 2, 3)     # the server's ask's choices: "Yes, and here", "Once", "No" (asks.choice_of)
 
 
@@ -52,10 +53,21 @@ async def counts(client: ChatPort, user: str, emoji: str) -> bool:
     return (asks.choice_of(emoji) or 0) in ANSWERS and await from_owner(client, user)
 
 
-def answerable(held: Held) -> bool:
-    """Not answered yet, its post still readable, and its ask not lapsed (HELD_SEC): a later answer releases
-    nothing."""
-    return not held.answer and not held.gone and not held.lapsed(time.time())
+def unanswerable(held: Held | None) -> str:
+    """Why an answer to the ask of `held` counts for nothing, "" where it may count: not answered yet, its post
+    still readable, and its ask not lapsed (HELD_SEC)."""
+    if held is None:
+        return "no entry names it"
+    if held.answer:
+        return foreignhold.ANSWERED
+    if held.gone:
+        return "its post is gone"
+    return "it lapsed" if held.lapsed(time.time()) else ""
+
+
+def _discarded(ask: str, why: str) -> None:
+    """The owner's answer to `ask` counts for nothing: said in the log, by the ask's id alone."""
+    log.info("foreign requests: the answer to %s counts for nothing: %s", ask, why)
 
 
 async def from_owner(client: ChatPort, user: str) -> bool:
@@ -79,7 +91,7 @@ async def apply(g: Any, a: Answer) -> None:
 
 
 def _still_open(held: Held) -> bool:
-    return answerable(held) and asks.is_open(held.agent, held.ask)
+    return not unanswerable(held) and asks.is_open(held.agent, held.ask)
 
 
 async def _attempt(g: Any, post: str) -> None:
@@ -98,10 +110,13 @@ async def _attempt(g: Any, post: str) -> None:
         log.info("foreign requests: the answer to %s waits for the store's lock", a.held.ask)
         g.once_in(" answer " + post, ANSWER_RETRY_SEC, lambda: _attempt(g, post))
         return
-    if g.answers.get(post) is a:
+    newest = g.answers.get(post) is a
+    if newest:
         del g.answers[post]
     if claimed is not None:
         await _acted(g, a, claimed)
+    else:
+        _discarded(a.held.ask, foreignhold.uncounted(a.held.key, a.held.ask) if newest else NEWER)
 
 
 def _no(a: Answer) -> tuple[str, str, int] | None:
@@ -139,14 +154,17 @@ async def answer(g: Any, r: Reaction) -> bool:
     from . import foreigngate as fg  # late: it imports this module
 
     held = foreignhold.entry_of_ask(g.me, r.ask)
-    if held is None:
-        return False
-    if not answerable(held) or not await from_owner(g.client, r.user):
-        return True
-    in_force = await fg.current()
-    a = _answer_of(held, r.emoji, in_force)
+    if not await counts(g.client, r.user, r.emoji):
+        return held is not None
+    why = unanswerable(held)
+    if held is None or why:
+        _discarded(r.ask, why)
+        return held is not None
+    a = _answer_of(held, r.emoji, await fg.current())
     if a is not None and g.newest(r):
         await apply(g, a)
+    else:
+        _discarded(r.ask, NEWER if a is not None else "the newer record in force does not name the requester")
     return True
 
 

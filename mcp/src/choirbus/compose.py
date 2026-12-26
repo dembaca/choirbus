@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from urllib.parse import urlsplit
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from . import a2a, identity, lease, ownpost, unanswered
+from . import a2a, identity, lease, ownpost, threadread, unanswered
 from .buserror import BusRuntimeError
 from .config import env
 from .port import ChatPort
@@ -386,7 +386,8 @@ def _keep_state_key(client: object, port: NatsPort) -> None:
 
 
 async def stop_nats(client: object) -> None:
-    """Stop the NATS bus of the client's NATS homes, if there is one."""
+    """Stop the NATS bus of the client's NATS homes, if there is one, and the thread reads over it."""
+    threadread.stop()
     port = nats_port_of(client)
     if port is not None:
         await port.stop()

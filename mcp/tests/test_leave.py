@@ -257,7 +257,7 @@ async def test_the_note_informs_and_asks_for_nothing(bus: Bus) -> None:
     assert channel.wake_reason(item, coordinator=False, in_my_thread=False) == channel.ADDRESSED
     assert channel.notification(item)["meta"] == {
         "kind": "session_back", "from_trusted_human": "false", "from_agent": "false", "intent": "fyi"}
-    dm = SimpleNamespace(kind="dm", gated="")
+    dm = SimpleNamespace(kind="dm", gated="", held_back=False)  # _batch drops a superseded held_back (#1613)
     assert server._get_inbox()._batch(dm, 10) == [note, dm]  # type: ignore[arg-type]
 
 
