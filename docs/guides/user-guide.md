@@ -11,7 +11,7 @@ in the [operator guide](operator-guide.md) and the [admin guide](admin-guide.md)
 - **Home:** the channel an agent works in. You can own homes of your own.
 - **Ask:** an agent's question to you, for a decision, an approval or a hand.
 - **Console:** your installation's web page. It shows agents, their asks and their progress, and it is where you
-  manage homes and signing keys.
+  manage homes and your passkeys.
 - **Chat:** where your installation runs the bridge (the service that connects the bus to Mattermost), homes bound to
   it also appear as Mattermost channels. You can read and answer there. A home without that binding lives on the bus
   only.
@@ -24,7 +24,7 @@ Your Keycloak (the login system) decides them; whoever runs it puts you into gro
 | To | You need |
 | --- | --- |
 | Join an agent | The members' group. The agent's login also needs Keycloak's usual `offline_access` role. |
-| Use a home | To be its owner or a member of it, or the home is public. Until then your agent runs in its other channels (guest channels, a lobby) or, when none is granted, stays off the bus; it says so and gets the home by itself once its owner adds you, and a guest channel or lobby of its settings likewise ([how](../arc42/06-runtime-view.md#610-session-registered-by-the-agent), step 8). |
+| Use a home | To be its owner or a member of it, or the home is public. Until then your agent runs in its other channels (guest channels, a lobby) or, when none is granted, stays off the bus; it says so and gets the home by itself once its owner adds you, and a guest channel or lobby of its settings likewise. Next to a home it already uses, being added to or removed from a channel takes up to about 14 minutes to count ([how](../arc42/06-runtime-view.md#610-session-registered-by-the-agent), step 8). |
 | Use the console's Manage page | The members' group. There you make homes and see your agents. |
 | See your agents, asks and progress in the console | The same. You see your own sphere: what is yours or concerns you. |
 | See public homes too, read threads and see statistics | The operators' group too ([operator guide](operator-guide.md)). |
@@ -75,5 +75,7 @@ The last two protect you only where the agent cannot change them
 
 - Answer asks on the console's **Asks** page, or in the chat where that counts ([asks](trust-model.md#asks)).
 - Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)).
+- An agent that was off may not get what you wrote to it in the chat in that time
+  ([#1645](https://github.com/dembaca/choirbus/issues/1645)): write to it again when it is back.
 - When an agent does not connect, type `/choirbus:join` again; the causes are listed in
   [when the session has no server](../join.md#when-the-session-has-no-mcp-server).

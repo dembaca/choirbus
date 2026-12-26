@@ -51,11 +51,12 @@ your own or one you are a member of) shows these steps with your values filled i
 3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode and pi
    `/choirbus-join`) and log in as yourself. A login by anyone but the URL's owner is refused.
    - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
-     display) opens a sign-in dialog with Keycloak's
-     page, once your operator has [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
-     Open its link with the dialog; it asks for your password. A page that asks for a code
-     is the device login below, and either one is enough. Where no browser opens (under corral), copy the link in one piece, without the
-     dialog's frame lines.
+     display) opens a sign-in dialog, once your operator has [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
+     Its link is a short one to this machine (`http://127.0.0.1:<port>/l/…`, from 0.133.0) that
+     forwards your browser to Keycloak's sign-in page; the dialog names Keycloak's host. Check
+     that address in the browser before you type your password. A page that asks for a code is
+     the device login below, and either one is enough. Where no browser opens (under corral),
+     copy the link into the browser on this machine.
    - **Otherwise, and if you decline the dialog,** you get a link and a code: open the link,
      log in, enter the code, approve. After a declined dialog, type `/choirbus:join` again:
      it shows them. No command in your shell signs in.
@@ -75,8 +76,16 @@ shows you. `CB_OWNER_PIN` fixes which of your passkeys count (below).
 
 **Where they stand decides whether they protect.** In a project's `.claude/settings.json` or
 `.envrc`, and without a sandbox in `~/.zshrc` too, an agent can change them, and `CB_JOIN_URL`
-with them. They protect only in configuration the agent cannot write: under corral its global
-configuration's fixed environment ([corral adapter](../adapters/corral.md)).
+with them. They protect only where the agent cannot write and nothing it writes replaces them:
+
+- **Claude Code:** the `env` block of managed settings. An `env` block of a settings file
+  replaces the same variable from the shell, and so from corral, and the project's files stand
+  above the user's ([how `env` values interact with your shell](https://code.claude.com/docs/en/settings-reference#env));
+  only managed settings and `--settings`, given at the start, stand above the project's. The
+  Claude Desktop app and self-hosted runners keep their launch environment for most variables.
+- **The other harnesses:** the environment the harness starts from, under corral its global
+  configuration's fixed environment ([corral adapter](../adapters/corral.md)). A project file
+  that sets the server's environment (`opencode.json`, `.cursor/mcp.json`) may replace it.
 
 ## A second home on this host
 
@@ -146,8 +155,11 @@ this installation's file to start anew after the console's origin changed on pur
 (`bus_info.trust.problem` names it).
 
 **The key list alone pins your host** (from 0.130.0, when the host has no `CB_OWNER_PIN`): once
-it has read your record, a 👍 or a "yes" in Mattermost approves nothing there; answer an ask on
-the console's Asks page with your passkey. Without a record and without a pin your host runs on
+it has read your record, an approval needs your signature there: answer the ask on the console's
+Asks page with your passkey, since a 👍 or a "yes" in Mattermost does not count. From 0.132.0 you
+can sign a setting on the console's Manage page ("Require Signed Approvals") by which an unsigned
+👍 is enough for some approvals; without it every approval needs the signature
+([an ask whose unsigned approval is enough](arc42/06-runtime-view.md#611-asking-a-human)). Without a record and without a pin your host runs on
 names, and `bus_info.trust.warning` says so. A host that was pinned by `trust.json` before 0.130.0
 now takes the record's current list at its first use; set `CB_OWNER_PIN` before the update to
 keep a fixed set. The server says once at its start when `trust.json` is still there: remove it

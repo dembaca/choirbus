@@ -215,11 +215,12 @@ func (m *Mirror) askAnswers(msg message.Msg) []string {
 		return nil
 	}
 	for i, s := range got {
-		s = DefuseMentions(unmark(linkguard.Guard(strings.Join(strings.Fields(s), " "))))
+		s = unmark(linkguard.Guard(strings.Join(strings.Fields(s), " ")))
+		// cut first; the note puts it mid-line, so no part of it counts as code (#1562)
 		if r := []rune(s); len(r) > maxAnswerText {
-			s = string(r[:maxAnswerText])
+			s = linkguard.Guard(string(r[:maxAnswerText]))
 		}
-		got[i] = s
+		got[i] = defuseAll(s)
 	}
 	return got
 }

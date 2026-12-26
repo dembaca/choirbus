@@ -9,15 +9,17 @@ import inspect
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import signal
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -40,15 +42,15 @@ from . import (
     refusals,
 )
 from .a2a import attachment_props, props_view, with_debug
-from .buserror import BusError
+from .buserror import BusError, BusRuntimeError
 from .compose import BusClient
 from .homes import guest_ids
 from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
-from .model import Answer, Mark, Post, Refused
+from .model import Answer, Mark, Post, Reaction, Refused
 from .nats_port import NatsPort, NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
-from . import jointool, sandbox, secret_scan
+from . import jointool, mdcode, sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, WebSocketInbox, channel_type
 
@@ -408,13 +410,15 @@ async def _bus_up(client: BusClient, timeout: float = ARRIVAL_WAIT_SEC) -> bool:
 
 
 async def _arrival(client: BusClient) -> None:
-    """Once the bus is up: `joined as guest` in each guest channel, then, once per process, the
-    auto-HELLO's wait. Never raises."""
+    """Once the bus is up: the note of a return (RT-6.59 step 4), `joined as guest` in each guest
+    channel, then, once per process, the auto-HELLO's wait. Never raises."""
     global _auto_hello_done
     try:
-        if not await _bus_up(client):
+        # a return is told whenever the bus comes up, however late; a first start waits its time
+        if not await _bus_up(client, math.inf if _return_untold else ARRIVAL_WAIT_SEC):
             log.info("arrival: the bus did not come up")
             return
+        _tell_return()
         home = client.work_channel_name
         told = await arrival.guests_joined(client, home)
         if told:
@@ -1092,6 +1096,7 @@ def _inbox_queued() -> list[unread.Pending]:
 
 
 hookapi.queued = _inbox_queued
+hookapi.back_waits = lambda: _inbox is not None and _inbox.waits(a2a.SESSION_BACK)
 
 
 async def _wake_connect() -> None:
@@ -1595,10 +1600,6 @@ NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a sessi
 @tool()
 async def session_end(name: str = "") -> str:
     """Close the inbox and leave the bus: bus and heartbeat stop, /choirbus:join returns (RT-6.59)."""
-    global _inbox
-    if _inbox is not None:
-        await _inbox.close()
-        _inbox = None
     await _leave_bus()
     return _out("session_end", {"ok": True, "ended": ""})
 
@@ -1642,12 +1643,48 @@ def _leave_or_join() -> asyncio.Lock:
     return _leave_lock
 
 
+async def _close_inbox() -> None:
+    """RT-6.59 step 2: the read under way ends (WebSocketInbox.close). Before the bus stops, so that the port
+    keeps a person's post that comes in meanwhile for the inbox of the join. Dropped after the close, whatever
+    becomes of it: a push under way still moves the read mark of this inbox, else the join brings its post again."""
+    global _inbox
+    if _inbox is None:
+        return
+    try:
+        await _inbox.close()
+    except Exception as exc:  # noqa: BLE001 — leaving never fails the sign-off
+        log.info("leave: closing the inbox failed: %s", type(exc).__name__)
+    finally:
+        _inbox = None
+
+
+# A join ended a leave and the agent was not told yet (RT-6.59 step 4). The prompt hook answers `/choirbus:join`
+# to the person only, so the last the model read is `/choirbus:leave`: post nothing more.
+_return_untold = False
+
+
+def _tell_return() -> None:
+    """RT-6.59 step 4: the bus is up again after a leave, and one event of the server's own says so: no task, no
+    approval, nothing of the login or of a person in it."""
+    global _return_untold
+    if not _return_untold:
+        return
+    _return_untold = False
+    _get_inbox().notify(a2a.SESSION_BACK, (
+        f"This session is back on the bus since {time.strftime('%H:%M')}: /choirbus:join signed it on again, the "
+        "leave is over. Answer messages as before, also one that came just before this note. The note itself "
+        "needs no answer."))
+
+
 async def _leave_bus() -> None:
-    """RT-6.59 step 2: a start under way ends, the heartbeat stops and the NATS bus says bye in
-    the presence. Never raises."""
+    """RT-6.59 step 2: the inbox closes, a start under way ends, the heartbeat stops and the NATS bus says
+    bye in the presence. The note of an earlier return that nobody collected goes with the inbox. Never raises."""
+    global _return_untold
     async with _leave_or_join():
         lease.set_left(True)
+        _return_untold = False
         _mark_port_left(True)
+        await _close_inbox()
         try:
             await _stop_nats_start()
             await _guests_left()  # RT-6.22 step 9: before the presence's bye
@@ -1660,11 +1697,14 @@ async def _leave_bus() -> None:
 async def rejoin() -> bool:
     """RT-6.59 step 4: `/choirbus:join` after a leave starts the NATS bus and the heartbeat again.
     False when the session had not left. The bus's start runs in the background, as at the
-    server's start (_nats_start), and only one runs at a time."""
+    server's start (_nats_start), and only one runs at a time; the agent is told once it is up (_tell_return)."""
+    global _return_untold
     async with _leave_or_join():
         if not lease.has_left():
             return False
         lease.set_left(False)
+        _return_untold = True
+        ownpost.returned()
         _mark_port_left(False)
         if _nats_task is None or _nats_task.done():
             _start_nats()
@@ -2380,33 +2420,74 @@ def _questions(text: str) -> int:
 
 
 # A mention as Mattermost reads it: after anything but a letter or digit,
-# so also in italics (_@name_); @@ and a backtick open none.
-_MENTION_RE = re.compile(r"(?<![A-Za-z0-9@`])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
-_EVERYONE = ("channel", "all", "here")
+# so also in italics (_@name_); @@ opens none.
+_MENTION_RE = re.compile(r"(?<![A-Za-z0-9@])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
 # Mattermost strips a trailing . - : _ until a keyword matches: @all_x notifies all.
-_EVERYONE_RE = re.compile(rf"(?<![A-Za-z0-9`])@+({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
-# A code span, which Mattermost takes no mention from (RT-6.11).
-_CODE_SPAN = re.compile(r"```.*?```|``.+?``|`[^`]+`", re.S)
+_EVERYONE = ("channel", "all", "here")
 
 
 def _prose_parts(text: str) -> list[tuple[bool, str]]:
     """Text as (code, part) in order, the parts joined giving it back: code is
-    a fenced block or a code span, left as written (RT-6.11 step 1)."""
+    what is code beyond doubt, left as written (RT-6.11 step 13, #1562)."""
     parts: list[tuple[bool, str]] = []
-    for code, part in _fenced(text):
-        if code:
-            parts.append((True, part))
-            continue
-        at = 0
-        for m in _CODE_SPAN.finditer(part):
-            parts += [(False, part[at:m.start()]), (True, m.group(0))]
-            at = m.end()
-        parts.append((False, part[at:]))
+    at = 0
+    for start, end in mdcode.code_ranges(text):
+        parts += [(False, text[at:start]), (True, text[start:end])]
+        at = end
+    parts.append((False, text[at:]))
     return parts
 
 
 def _in_prose(text: str, change: Callable[[str], str]) -> str:
     return "".join(p if code else change(p) for code, p in _prose_parts(text))
+
+
+# What the guard looks for in the prose as Mattermost reads it (`mdcode.seen`).
+# A run of @ is taken whole, from its first: from each @ of a long run would take minutes.
+_AT_NAME = re.compile(r"(?<!@)@++([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
+_AT_EVERYONE = re.compile(rf"(?<!@)@++({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
+
+
+def _joined(part: str, start: int, end: int) -> bool:
+    """The @s from start to end, written as themselves, stand right after a letter or digit:
+    the first is none then, a second one is."""
+    before = part[start - 1] if start else ""
+    return not part[start:end].strip("@") and before.isascii() and before.isalnum()
+
+
+def _found(part: str, pattern: re.Pattern[str]) -> list[tuple[int, int, str]]:
+    """Where the @ of each mention stands in `part`, and the name. An @ right after a letter
+    or digit is none (`a@b.example`), unless a backslash or a reference spells it: that
+    splits the word Mattermost reads."""
+    read, at = mdcode.seen(part)
+    found = []
+    for m in pattern.finditer(read):
+        start = at[m.start()]
+        end = at[m.start(1)]
+        if _joined(part, start, end):
+            if end - start == 1:
+                continue
+            start += 1  # `a@@all`: the second @ follows none, as the bridge reads it
+        found.append((start, end, m.group(1)))
+    return found
+
+
+def _mentions(text: str, pattern: re.Pattern[str]) -> set[str]:
+    """The names `pattern` finds in the prose, references and escapes read."""
+    return {name for code, p in _prose_parts(text) if not code for _, _, name in _found(p, pattern)}
+
+
+def _plain(text: str, pattern: re.Pattern[str], take: Callable[[str], bool]) -> str:
+    """The text without the @ of each mention of `pattern` whose name `take`s; the rest as
+    written."""
+    def change(part: str) -> str:
+        out, done = [], 0
+        for start, end, name in _found(part, pattern):
+            if take(name):
+                out.append(part[done:start])
+                done = end
+        return "".join(out) + part[done:]
+    return _in_prose(mdcode.spaced(text), change)
 
 
 def _name_and_prefixes(name: str) -> list[str]:
@@ -2422,9 +2503,8 @@ def _unbroadcast(text: str) -> tuple[str, list[str]]:
     Mattermost would notify every human in the channel; agents wake each other
     with to="all", which needs no @ in the text.
     """
-    found = sorted({m.group(1).lower() for code, p in _prose_parts(text) if not code
-                    for m in _EVERYONE_RE.finditer(p)})
-    return _in_prose(text, lambda p: _EVERYONE_RE.sub(lambda m: m.group(1), p)), found
+    found = sorted({n.lower() for n in _mentions(text, _AT_EVERYONE)})
+    return _plain(text, _AT_EVERYONE, lambda n: True), found
 
 
 async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
@@ -2439,8 +2519,7 @@ async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
     unchanged.
     """
     text, everyone = _unbroadcast(text)
-    names = {m.group(1) for code, p in _prose_parts(text) if not code
-             for m in _MENTION_RE.finditer(p)}
+    names = _mentions(text, _AT_NAME)
     if not names:
         return text, everyone
     try:
@@ -2453,8 +2532,7 @@ async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
     person = {n: p for n, p in person.items() if p}
     if not person:
         return text, everyone
-    out = _in_prose(text, lambda p: _MENTION_RE.sub(
-        lambda m: m.group(1) if m.group(1) in person else m.group(0), p))
+    out = _plain(text, _AT_NAME, lambda n: n in person)
     return out, sorted(set(person.values())) + everyone
 
 
@@ -3023,6 +3101,19 @@ async def _dm_away(client: ChatPort, name: str) -> bool:
     return bool(await look(name)) if look is not None else False
 
 
+async def _dm_away_note(client: ChatPort, name: str) -> str:
+    """What the answer says of a DM that waits for an offline agent (RT-6.36 step 7, #1640): it
+    reads the DM only if that same session is resumed, within 14 days (a new session has a new
+    name). '' when the agent is not offline; the port's `signed off since 09:41Z` when it can tell."""
+    if not await _dm_away(client, name):
+        return ""
+    since = ""
+    if (look := getattr(client, "dm_away_note", None)) is not None:
+        since = str(await look(name) or "")
+    return (f"; recipient offline{f' ({since})' if since else ''}: it reads this only if that "
+            "same session is resumed, within 14 days")
+
+
 async def _join_named(client: ChatPort, channel_id: str, channel_name: str, to: str) -> tuple[str, str]:
     """post_message(channel=…) without a channel_id or a DM: the channel joined (RT-6.22), as (id, refusal)."""
     if not (channel_name.strip() and not channel_id and not to.strip()):
@@ -3145,8 +3236,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
             log.info("the open direct messages were not cleared: %s", type(exc).__name__)
         stats.record("post", chars=len(message), w=_post_word(message))
-        note = ("; recipient offline: read when it returns" if await _dm_away(client, dm_sent)
-                else "")
+        note = await _dm_away_note(client, dm_sent)
         return {"posted": True, "over": "nats", "to": dm_sent,
                 "message": f"the direct message is on its way over NATS{note}"}
     if nats_dm:
@@ -4313,14 +4403,17 @@ async def get_thread(post_id: str, raw: bool = False) -> str:
     if bad := _bad_id(post=post_id or "-"):
         return _refused("get_thread", bad)
     client = _get_client()
-    data = await client.thread(post_id)
+    # #1629: the bridge's history for a bus id the memory lacks, for this tool only (RT-6.42 step 11)
+    read = getattr(client, "shown_thread", None) or client.thread
+    data = await read(post_id)
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
     held = await foreignview.hidden(client, data.posts, uid, whole=True)
     if raw:
         whole = data.json()
         return _out("get_thread", whole | {"posts": foreignview.shown_raw(whole["posts"], held)})
     posts = foreignview.blanked(data.posts, held)
-    return _out("get_thread", {"root_id": data.root_id, "posts": await slim.posts(client, posts)})
+    shown = await slim.posts(client, posts, judge=_card_judge(client))
+    return _out("get_thread", {"root_id": data.root_id, "posts": shown})
 
 
 @tool()
@@ -4369,7 +4462,7 @@ async def list_recent(
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
     held = await foreignview.hidden(client, posts, uid)
     items = (foreignview.shown_raw([p.json() for p in posts], held) if raw else await slim.posts(
-        client, foreignview.blanked(posts, held), drop_system=True))
+        client, foreignview.blanked(posts, held), drop_system=True, judge=_card_judge(client)))
     if getattr(client, "partial_read", False) is True:  # RT-6.2 step 1: the read ran out of time
         items = [*items, {"kind": "partial", "text": "the bridge answered too slowly: these are the "
                           "posts of the narrower window only; ask again or use get_thread"}]
@@ -4424,6 +4517,8 @@ async def wait_for_events(
     With an ask waiting on a human in a channel session the result ends with
     {kind: hint, text}: end the turn, the answer is pushed (RT-6.11).
     """
+    if lease.has_left():  # RT-6.59 step 2: the answer of a stopped bus, also while it still stops: a read on it
+        raise identity.NoName("no NATS name yet")  # would last its whole timeout and hold the pusher back
     inbox = _get_inbox()
     _tool_idle.clear()  # the pusher steps aside while the agent waits itself
     try:
@@ -4500,7 +4595,7 @@ def _note_heard(events: list[Any], items: list[dict[str, Any]], *, pushed: bool 
                      **({"pushed": 1} if pushed else {}))
 
 
-def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> bool:
+def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any], *, card: bool = False) -> bool:
     """Whether a trusted human's unsigned answer, a reply or a reaction (a console answer v1 is
     one too), is one that approves nothing: the host pins (ADR-024, RT-6.52), or it did when an ask
     of the thread went out (#1397), and the thread holds an open ask for an approval. A plain
@@ -4519,6 +4614,8 @@ def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> 
                                or (item.get("answer") == "no" and (not item.get("chosen")
                                                                    or asks.go_no_go(uid, root)))):
         return False  # a remark, or a plain 👎 (on a two-answer ask 👎 picks the second answer: signed)
+    if card:  # #1596: a read judges also an ask that is closed since
+        return asks.approval_or_gone(uid, root)
     return asks.approval_open(uid, root, thread=thread)
 
 
@@ -4540,37 +4637,86 @@ def _may_approve(uid: str, root: str, cls: str, item: dict[str, Any]) -> bool:
 
 
 def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any],
-                   verdict: waiver.Verdict = waiver.NO_WAIVER) -> None:
+                   verdict: waiver.Verdict = waiver.NO_WAIVER, *, card: bool = False) -> None:
     """RT-6.52: on a pinned host a trusted human's answer that is not signed approves nothing
     (ADR-022 point 5): marked `not_approver` and `unsigned`, with `unsigned_hint` saying where a
     signed answer comes from (#1153); the ask stays waiting as for any not_approver (RT-6.42 step 9).
     With the pin gone since the ask went out (#1397) it is no `unsigned`, which tells the agent to keep the
     ask open for a signature: nothing here could check one, so the hint says to ask anew. `verdict`: the
     better hint for an ask that went out needing no signature (RT-6.11 step 12), and no note to sign
-    where none is missing."""
-    if _may_approve(uid, root, cls, item) and _unsigned_approval(uid, root, kind, item):
+    where none is missing. `card`: the judgement of an answer a read shows (_card_marks), which writes
+    no note."""
+    if _may_approve(uid, root, cls, item) and _unsigned_approval(uid, root, kind, item, card=card):
         item["not_approver"] = True
         if not trust.pinned():
             item["unsigned_hint"] = WAS_PINNED_HINT
             return
         item["unsigned"] = True
         item["unsigned_hint"] = verdict.hint or UNSIGNED_HINT
-        if verdict.sign:
+        if verdict.sign and not card:
             askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
 
 
-async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[str, Any]) -> None:
+async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[str, Any], *,
+                          card: bool = False) -> None:
     """RT-6.52, RT-6.11 step 12: an unsigned answer that approves nothing is marked so (_mark_unsigned),
     unless the owner's signed setting says it is enough (waiver.at_answer): then `signature_waived` names
     the approval class, the level and the setting's number, and the item is never `signed`. The mark says
     that no signature is needed, not that the answer is a yes: a reply may say no in words."""
-    if not _may_approve(uid, root, cls, item) or not _unsigned_approval(uid, root, event.kind, item):
+    if not _may_approve(uid, root, cls, item) or not _unsigned_approval(uid, root, event.kind, item, card=card):
         return
     got = await waiver.at_answer(uid, waiver.Answer(root, event.post.user_id, event.kind, item))
     if got.waiver is not None:
         item["signature_waived"] = str(got.waiver)
         return
-    _mark_unsigned(uid, root, cls, event.kind, item, got)
+    _mark_unsigned(uid, root, cls, event.kind, item, got, card=card)
+
+
+# #1596: an answer this process cannot judge again, most often after a restart: not unsigned, and no approval.
+NOT_VERIFIED_HINT = ("this answer was not checked again here (a restart forgets it), so it is not an approval: unless "
+                     "you acted on it before, ask the person to answer again or to give the go at your terminal")
+
+
+def _not_verified() -> dict[str, Any]:
+    return {"not_verified": True, "not_verified_hint": NOT_VERIFIED_HINT}
+
+
+def _card_judge(client: ChatPort) -> Callable[[Post, Reaction, Mapping[str, Any]], Awaitable[dict[str, Any]]]:
+    """#1596 (RT-6.11): what `get_thread` and `list_recent` say on the card of an own ask's answer."""
+    async def judge(post: Post, reaction: Reaction, facts: Mapping[str, Any]) -> dict[str, Any]:
+        if "answer" not in facts:
+            return {}  # the card was edited after the reaction: no verdict is shown
+        try:
+            return await _card_marks(client, post, reaction, facts)
+        except Exception as exc:  # noqa: BLE001 — in doubt it says so rather than nothing
+            log.info("the answer on the card of %s was not judged: %s", post.id, exc)
+            return _not_verified() if trust.pinned() else {}
+    return judge
+
+
+async def _card_marks(client: ChatPort, post: Post, reaction: Reaction,
+                      facts: Mapping[str, Any]) -> dict[str, Any]:
+    """The marks the event of this answer would carry, by the same judgement (_judge_unsigned).
+    `signed` is what this process checked: where it cannot say (signed_answer None) and the answer
+    would count only signed, the card says `not_verified`, never `unsigned`."""
+    uid = (await identity.self_me(client)).id
+    emoji = reaction.emoji_name
+    answer = asks.answer_of(emoji)
+    if post.user_id != uid or facts.get("answer_not_approver"):
+        return {}  # another's ask: no event of mine is judged; a non-approver's is marked already
+    if answer == "no" and asks.go_no_go_of(facts.get("answers", [])):
+        return {}  # a refusal needs no signature, also on an ask closed since
+    port = compose.nats_port_of(client)
+    item: dict[str, Any] = {"answer": answer, "choice": asks.choice_of(emoji), "chosen": facts.get("chosen"),
+                            "emoji": emoji, "expired": facts.get("expired")}
+    signed = None if port is None else port.signed_answer(post.id, reaction.user_id, emoji)
+    if signed:
+        item["signed"] = True
+    event = SimpleNamespace(kind="reaction", post=SimpleNamespace(user_id=reaction.user_id))
+    await _judge_unsigned(uid, post.id, gate.TRUSTED, event, item, card=True)
+    marks = {"unsigned": "unsigned", "not_approver": "answer_not_approver"}  # as slim names them
+    got: dict[str, Any] = {name: True for key, name in marks.items() if item.get(key)}
+    return _not_verified() if got and signed is None else got
 
 
 def _human_task(event: Any, item: dict[str, Any]) -> bool:
@@ -5199,6 +5345,8 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     it (_push_delivered), or given back (_push_give_back), so a connection that
     ends meanwhile loses nothing and no later hand-over passes them."""
     await _tool_idle.wait()
+    if lease.has_left():  # RT-6.59 step 2: asked again every few seconds until the join
+        raise BusRuntimeError("this session left the bus, /choirbus:join brings it back")
     inbox = _get_inbox()
     events = await inbox.take(timeout_sec=timeout, max_events=10)
     try:

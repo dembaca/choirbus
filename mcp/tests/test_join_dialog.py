@@ -47,14 +47,28 @@ def mk(script, store=None, note=None):
                        notifier=note or Note(), sleep=lambda s: asyncio.sleep(0.01))
 
 
-async def _raw(port: int, line: str) -> tuple[int, bytes]:
+async def _raw(port: int, line: str, host: str | None = None) -> tuple[int, bytes]:
+    status, _, body = await _whole(port, line, host)
+    return status, body
+
+
+async def _whole(port: int, line: str, host: str | None = None) -> tuple[int, str, bytes]:
+    """One request with `Host: 127.0.0.1:<port>` (or `host`): the status, the head and the body."""
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
-    writer.write(f"{line}\r\nHost: 127.0.0.1\r\n\r\n".encode())
+    writer.write(f"{line}\r\nHost: {host or f'127.0.0.1:{port}'}\r\n\r\n".encode())
     await writer.drain()
     answer = await reader.read()
     writer.close()
     head, _, body = answer.partition(b"\r\n\r\n")
-    return int(head.split(b" ")[1]), body
+    return int(head.split(b" ")[1]), head.decode("latin-1"), body
+
+
+async def _follow(link: str) -> str:
+    """Keycloak's URL behind the dialog's short link (#1618), as a browser gets it."""
+    async with httpx.AsyncClient() as http:
+        resp = await http.get(link)
+    assert resp.status_code == 302, resp.status_code
+    return resp.headers["location"]
 
 
 # --- the listener ---------------------------------------------------------------------------
@@ -154,6 +168,18 @@ async def test_a_code_while_a_token_is_held_is_dropped_not_kept_and_not_revoked(
     assert script.revoked == [] and stored(store) == "refresh-secret-1"  # their own token (#1315, #1365)
 
 
+async def test_signed_in_wakes_on_a_token_whichever_way_and_not_before():
+    """#1617: `signed_in` ends once a token request gives a token, and at once while one is held."""
+    script = CodeScript(pending=3)
+    lg = mk(script)
+    waiter = asyncio.create_task(lg.signed_in())
+    await asyncio.sleep(0.02)
+    assert not waiter.done()
+    await lg.access_token()  # the device approval, after three polls
+    assert await asyncio.wait_for(waiter, 1) == "alice"
+    assert await asyncio.wait_for(lg.signed_in(), 1) == "alice"
+
+
 # --- the tool's two rounds ------------------------------------------------------------------
 
 class Caps:
@@ -195,7 +221,7 @@ def running(monkeypatch):
 
 
 async def _browse(url: str, code: str = "the-code") -> None:
-    query = parse_qs(urlsplit(url).query)
+    query = parse_qs(urlsplit(await _follow(url) if "/l/" in url else url).query)
     target = f"{query['redirect_uri'][0]}?{urlencode({'code': code, 'state': query['state'][0]})}"
     async with httpx.AsyncClient() as http:
         assert (await http.get(target)).status_code == 200
@@ -206,7 +232,9 @@ async def test_round_one_asks_for_the_dialog_and_round_two_signs_in(running):
     first = await _run()
     assert isinstance(first, InputRequiredResult)
     ask = first.input_requests[jointool.KEY].params
-    assert ask.mode == "url" and ask.url.startswith(AUTH) and "alice" in ask.message
+    assert ask.mode == "url" and ask.url.startswith("http://127.0.0.1:") and "/l/" in ask.url
+    assert "alice" in ask.message and "kc.example" not in ask.url and urlsplit(AUTH).hostname in ask.message
+    assert (await _follow(ask.url)).startswith(AUTH + "?")
     await _browse(ask.url)
     done = await _run(answer="accept", state=first.request_state)
     assert done == jointool.JOINED.format(user="alice") and "http" not in done
@@ -224,10 +252,138 @@ async def test_the_redirect_signs_in_even_before_the_person_answers_the_dialog(r
     assert lg.state().state == "token"
 
 
+def _port_of(first) -> int:
+    return urlsplit(first.input_requests[jointool.KEY].params.url).port
+
+
+async def test_a_device_approval_before_the_answer_ends_the_wait_and_closes_the_listener(running):
+    """#1617 (RT-6.34 step 3): the device login, shown beside the dialog, brings the token first;
+    the wait ends at once, the listener closes, and "accept" reads "signed in", not "not signed in"."""
+    lg, script = running
+    device = asyncio.create_task(lg.access_token())
+    await asyncio.sleep(0.05)
+    first = await _run()
+    script.errors.clear()  # the person approves the device login
+    await asyncio.wait_for(device, 2)
+    _, task = jointool._flows[first.request_state]
+    assert await asyncio.wait_for(asyncio.shield(task), 2) == jointool.JOINED.format(user="alice")
+    with pytest.raises(OSError):
+        await asyncio.open_connection("127.0.0.1", _port_of(first))
+    done = await _run(answer="accept", state=first.request_state)
+    assert done == jointool.JOINED.format(user="alice") and not script.exchanges
+
+
+async def test_a_device_approval_after_accept_ends_the_wait(running):
+    """#1617: the person chose "I'm done" and then approved the device login instead: round 2
+    answers "signed in" as soon as the token is there, long before the listener's limit."""
+    lg, script = running
+    device = asyncio.create_task(lg.access_token())
+    await asyncio.sleep(0.05)
+    first = await _run()
+    answer = asyncio.create_task(_run(answer="accept", state=first.request_state))
+    await asyncio.sleep(0.05)
+    assert not answer.done()  # still waiting for a sign-in
+    script.errors.clear()
+    assert await asyncio.wait_for(answer, 2) == jointool.JOINED.format(user="alice")
+    await device
+    assert not script.exchanges
+
+
+async def test_the_redirect_and_the_device_approval_at_once_make_one_login(running):
+    """#1617: both ways end at nearly the same moment: "signed in" either way, one token held, the
+    code's response (if it came second) dropped and not revoked (#1315)."""
+    lg, script = running
+    device = asyncio.create_task(lg.access_token())
+    await asyncio.sleep(0.05)
+    first = await _run()
+    query = parse_qs(urlsplit(await _follow(first.input_requests[jointool.KEY].params.url)).query)
+    target = f"{query['redirect_uri'][0]}?{urlencode({'code': 'the-code', 'state': query['state'][0]})}"
+    script.errors.clear()
+    async with httpx.AsyncClient() as http:
+        try:  # taken (200), or the device's token closed the sign-in a moment before (400, or no port)
+            assert (await http.get(target)).status_code in (200, 400)
+        except httpx.ConnectError:
+            pass
+    await asyncio.wait_for(device, 2)
+    done = await asyncio.wait_for(_run(answer="accept", state=first.request_state), 2)
+    assert done == jointool.JOINED.format(user="alice")
+    assert lg.state().state == "token" and script.revoked == [] and len(script.exchanges) <= 1
+
+
+async def test_a_refused_refresh_that_waits_for_an_approval_is_not_signed_in(running):
+    """Review of #1630: the session had a token, Keycloak refused its refresh (invalid_grant) and
+    the login waits for a new approval without an error in between: the dialog keeps waiting
+    for its redirect, and its sign-in still works."""
+    lg, script = running
+    script.errors = []
+    await lg.access_token()
+    script.invalid_grant = True
+    script.errors = ["authorization_pending"] * 10_000
+    lg._tokens = login._Tokens()  # the old token has run out
+    renewal = asyncio.create_task(lg.access_token())
+    for _ in range(200):
+        if lg.state().state == "waiting":
+            break
+        await asyncio.sleep(0.01)
+    assert lg.state().state == "waiting"
+    first = await _run()
+    assert isinstance(first, jointool.InputRequiredResult)  # a dialog, not "already signed in"
+    _, task = jointool._flows[first.request_state]
+    await asyncio.sleep(0.1)
+    assert not task.done()  # still waiting for its redirect, the listener open
+    await _browse(first.input_requests[jointool.KEY].params.url)
+    done = await asyncio.wait_for(_run(answer="accept", state=first.request_state), 2)
+    assert done == jointool.JOINED.format(user="alice") and script.exchanges
+    await asyncio.wait_for(renewal, 2)
+
+
+async def test_at_the_limit_a_token_held_by_then_is_signed_in(running, monkeypatch):
+    """#1617: at codeflow.WAIT_SEC the tool looks at the login before it says "not signed in"."""
+    lg, _ = running
+    monkeypatch.setattr(codeflow, "WAIT_SEC", 0.05)
+    monkeypatch.setattr(lg, "signed_in", lambda: asyncio.Event().wait())  # no wake-up: only the look at the end
+    first = await _run()
+    lg._ok, lg._user = True, "alice"
+    done = await asyncio.wait_for(_run(answer="accept", state=first.request_state), 2)
+    assert done == jointool.JOINED.format(user="alice")
+
+
+async def test_at_the_limit_without_a_token_it_is_not_signed_in(running, monkeypatch):
+    monkeypatch.setattr(codeflow, "WAIT_SEC", 0.05)
+    first = await _run()
+    done = await asyncio.wait_for(_run(answer="accept", state=first.request_state), 2)
+    assert done == jointool.NOT_SIGNED.format(why="no sign-in came back in time")
+
+
+async def test_accept_without_a_sign_in_answers_soon_and_the_sign_in_goes_on(running, monkeypatch):
+    """#1618: "I'm done" with nothing back from the browser answers within ACCEPT_WAIT_SEC that the
+    bus still waits; a redirect after that still signs in."""
+    lg, _ = running
+    monkeypatch.setattr(jointool, "ACCEPT_WAIT_SEC", 0.05)
+    first = await _run()
+    out = await _run(answer="accept", state=first.request_state)
+    assert out.startswith("no sign-in came back from the browser yet; the bus waits for it until ")
+    assert out.endswith("/choirbus:join") and "http" not in out
+    await _browse(first.input_requests[jointool.KEY].params.url)
+    for _ in range(100):
+        if lg.state().state == "token":
+            break
+        await asyncio.sleep(0.02)
+    assert lg.state().state == "token"
+
+
+async def test_a_second_join_shows_the_same_short_link(running):
+    """#1618: a second /choirbus:join while the sign-in waits: the same link, no new token."""
+    first = await _run()
+    second = await _run()
+    assert second.input_requests[jointool.KEY].params.url == first.input_requests[jointool.KEY].params.url
+    assert "/l/" in first.input_requests[jointool.KEY].params.url
+
+
 async def test_decline_closes_the_listener_and_leaves_the_device_login(running):
     lg, script = running
     first = await _run()
-    port = urlsplit(parse_qs(urlsplit(first.input_requests[jointool.KEY].params.url).query)["redirect_uri"][0]).port
+    port = urlsplit(first.input_requests[jointool.KEY].params.url).port
     out = await _run(answer="decline", state=first.request_state)
     assert out == jointool.DECLINED and not script.exchanges
     with pytest.raises(OSError):
@@ -301,7 +457,7 @@ def test_the_hook_is_offered_the_dialog_only_for_claude_code_here_without_a_toke
 # --- the review of #1283 --------------------------------------------------------------------
 
 async def _back(url: str, **query: str) -> None:
-    parts = parse_qs(urlsplit(url).query)
+    parts = parse_qs(urlsplit(await _follow(url) if "/l/" in url else url).query)
     target = f"{parts['redirect_uri'][0]}?{urlencode({**query, 'state': parts['state'][0]})}"
     async with httpx.AsyncClient() as http:
         assert (await http.get(target)).status_code == 200
@@ -422,6 +578,27 @@ async def test_on_2025_11_25_the_dialog_is_the_servers_own_request(running, answ
         assert out == jointool.DECLINED and lg.state().state != "token"
 
 
+async def test_on_2025_11_25_accept_without_a_sign_in_answers_soon_too(running, monkeypatch):
+    """#1618: the channel sessions' way (the server's own request) caps the wait after "I'm done"
+    as round 2 does, and shows the short link."""
+    lg, _ = running
+    monkeypatch.setattr(jointool, "ACCEPT_WAIT_SEC", 0.05)
+    links: list[str] = []
+
+    async def elicit(message: str, url: str, key: str) -> ElicitResult:
+        links.append(url)
+        return ElicitResult(action="accept")
+
+    out = await _run(protocol="2025-11-25", elicit=elicit)
+    assert out.startswith("no sign-in came back from the browser yet") and "/l/" in links[0]
+    await _browse(links[0])
+    for _ in range(100):
+        if lg.state().state == "token":
+            break
+        await asyncio.sleep(0.02)
+    assert lg.state().state == "token"
+
+
 async def test_on_2025_11_25_a_dialog_the_client_refuses_leaves_the_device_login(running):
     """#1302: a client that refuses the request (no back channel, an error) gets no dialog: the
     listener closes and the device login stays the way."""
@@ -492,11 +669,13 @@ async def test_on_2025_11_25_a_dialog_nobody_answers_ends_with_the_listener(runn
 def test_the_dialog_says_to_open_the_link_and_which_window_is_which():
     """#1302: a link copied from the wrapped box took its frame lines along; a browser page asking
     for a code (the device login, opened by itself without corral) is the other way."""
-    text = jointool._message()
-    assert "open the link with this dialog" in text
-    assert "in one piece and without the box's frame lines" in text
+    flow = codeflow.Flow(authorize=AUTH, client_id="agent-bus")
+    text = jointool._message(flow)
+    assert f"opens the sign-in at {urlsplit(AUTH).hostname}" in text  # #1618: checked in the browser
+    assert "Check that address before you type your password" in text
+    assert "copy the link into the browser on this machine" in text
     assert "either one is enough" in text
-    assert "\u2318" not in text
+    assert "\u2318" not in text and "http" not in text
 
 
 @pytest.mark.parametrize(("env", "why"), [
