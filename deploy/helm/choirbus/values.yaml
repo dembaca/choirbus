@@ -472,6 +472,48 @@ networkPolicy:
     # A NATS server that is not bundled (nats.bundled: false): where the pods reach it.
     nats: {to: [], ports: [4222]}
 
+# --- Monitoring (ADR-044) ----------------------------------------------------------------
+# Scrape objects, alert rules and a Grafana dashboard, all off by default. Each covers only the
+# metrics pages that are on (auth.metrics, bridge.metrics, nats.exporter, console.metrics).
+monitoring:
+  # Which objects scrape and rules render: prometheus-operator (ServiceMonitor, PrometheusRule)
+  # or victoriametrics (VMServiceScrape, VMRule). The cluster needs those definitions.
+  kind: prometheus-operator
+  scrape:
+    enabled: false
+    # The console's page has a switch of its own: leave it off where something else already
+    # scrapes it (a sidecar with remote write), or its numbers are counted twice. It reads the
+    # token from the Secret of console.metrics.token.
+    console: false
+    # Empty: the scraper's default.
+    interval: ""
+    # More labels on the objects, e.g. the one your Prometheus selects by.
+    labels: {}
+  rules:
+    enabled: false
+    labels: {}
+    thresholds:
+      loginAbsentFor: 5m
+      keycloakDownFor: 5m
+      # So many logins refused or unanswered in the window, and none issued.
+      failedLogins: 5
+      failedLoginsWindow: 10m
+      # Live agents at or below this share of the window's peak (only from a peak of peakMin on).
+      liveAgentsDropRatio: 0.5
+      liveAgentsPeakMin: 3
+      liveAgentsPeakWindow: 1h
+      liveAgentsDropFor: 20m
+      natsAbsentFor: 5m
+      streamFullRatio: 0.85
+      streamFullFor: 15m
+      bridgeDownFor: 5m
+      bridgeStuckFor: 15m
+      bridgeUndeliveredSeconds: 900
+      consoleDownFor: 5m
+  dashboard:
+    # A ConfigMap labelled grafana_dashboard: "1", which Grafana's sidecar picks up.
+    enabled: false
+
 # --- `helm test` (ADR-033) ---------------------------------------------------------------
 # Two Pods that run after the install: a client with no credential is refused, and the streams,
 # the bridge's buckets and its consumers exist. They render only with an image that holds the

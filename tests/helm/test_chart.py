@@ -6,6 +6,7 @@ Needs `helm` on the path; without it every test is skipped.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -1430,3 +1431,133 @@ def test_the_exporter_image_is_pinned_by_digest():
 def test_the_exporter_without_the_charts_nats_stops_the_render():
     err = fails("--set", "nats.bundled=false", "--set", "nats.exporter.enabled=true")
     assert "nats.exporter.enabled" in err and "nats.bundled" in err
+
+
+# --- scrape objects, alert rules, dashboard (ADR-044) ---------------------------------------
+
+EVERY_PAGE = ("--set", "auth.metrics.enabled=true", "--set-json", 'networkPolicy.auth.metricsFrom=[{"podSelector":{}}]',
+         "--set", "bridge.metrics.enabled=true", "--set-json", 'networkPolicy.bridge.metricsFrom=[{"podSelector":{}}]',
+         "--set", "nats.exporter.enabled=true", "--set-json", 'networkPolicy.nats.metricsFrom=[{"podSelector":{}}]')
+CONSOLE_PAGE = (*CONSOLE, *METRICS, "--set-json", 'networkPolicy.console.metricsFrom=[{"podSelector":{}}]')
+SCRAPE = ("--set", "monitoring.scrape.enabled=true")
+RULES = ("--set", "monitoring.rules.enabled=true")
+DASHBOARD = ("--set", "monitoring.dashboard.enabled=true")
+MONITORING_KINDS = {"ServiceMonitor", "VMServiceScrape", "PrometheusRule", "VMRule"}
+
+
+def _rules(*extra: str) -> list[dict]:
+    (obj,) = [d for d in render(*extra, *RULES) if d["kind"] in ("PrometheusRule", "VMRule")]
+    (group,) = obj["spec"]["groups"]
+    return group["rules"]
+
+
+def _dashboard(*extra: str) -> dict:
+    (cm,) = [d for d in render(*extra, *DASHBOARD)
+             if d["kind"] == "ConfigMap" and d["metadata"]["labels"].get("grafana_dashboard") == "1"]
+    return json.loads(cm["data"]["choirbus.json"])
+
+
+def test_monitoring_is_off_by_default_also_with_every_page_on():
+    docs = render(*EVERY_PAGE, *CONSOLE_PAGE)
+    assert not MONITORING_KINDS & {d["kind"] for d in docs}
+    assert not [d for d in docs if "grafana_dashboard" in d["metadata"].get("labels", {})]
+
+
+@pytest.mark.parametrize(("kind", "scrape", "rule", "api"), [
+    ("prometheus-operator", "ServiceMonitor", "PrometheusRule", "monitoring.coreos.com/v1"),
+    ("victoriametrics", "VMServiceScrape", "VMRule", "operator.victoriametrics.com/v1beta1"),
+])
+def test_the_kind_value_names_the_objects(kind, scrape, rule, api):
+    docs = render(*EVERY_PAGE, *CONSOLE_PAGE, *SCRAPE, *RULES, "--set", f"monitoring.kind={kind}",
+                  "--set", "monitoring.scrape.console=true")
+    ours = [d for d in docs if d["kind"] in MONITORING_KINDS]
+    assert sorted(d["kind"] for d in ours) == sorted([scrape] * 4 + [rule])
+    assert {d["apiVersion"] for d in ours} == {api}
+
+
+def test_each_scrape_object_selects_one_service_with_the_port():
+    docs = render(*EVERY_PAGE, *CONSOLE_PAGE, *SCRAPE, "--set", "monitoring.scrape.console=true")
+    services = [d for d in docs if d["kind"] == "Service"]
+    for monitor in (d for d in docs if d["kind"] == "ServiceMonitor"):
+        want = monitor["spec"]["selector"]["matchLabels"].items()
+        hit = [s for s in services if want <= s["metadata"]["labels"].items()
+               and any(p["name"] == "metrics" for p in s["spec"]["ports"])]
+        assert len(hit) == 1, monitor["metadata"]["name"]
+
+
+def test_the_consoles_scrape_is_its_own_switch_and_sends_the_token():
+    off = render(*EVERY_PAGE, *CONSOLE_PAGE, *SCRAPE)
+    assert "t-console" not in [d["metadata"]["name"] for d in off if d["kind"] == "ServiceMonitor"]
+    for kind, key in (("prometheus-operator", "authorization"), ("victoriametrics", "bearerTokenSecret")):
+        docs = render(*CONSOLE_PAGE, *SCRAPE, "--set", "monitoring.scrape.console=true",
+                      "--set", f"monitoring.kind={kind}")
+        (monitor,) = [d for d in docs if d["kind"] in MONITORING_KINDS]
+        endpoint = monitor["spec"]["endpoints"][0]
+        secret = endpoint[key].get("credentials", endpoint[key])
+        assert secret["name"] and secret["key"]
+
+
+@pytest.mark.parametrize(("extra", "says"), [
+    ((*SCRAPE,), "needs a metrics page"),
+    ((*RULES,), "needs a metrics page"),
+    ((*DASHBOARD,), "needs a metrics page"),
+    ((*EVERY_PAGE, *RULES, "--set", "monitoring.kind=prometheus"), "monitoring.kind"),
+    ((*EVERY_PAGE, *SCRAPE, "--set", "monitoring.scrape.console=true"), "monitoring.scrape.console needs"),
+    ((*CONSOLE, *METRICS, *SCRAPE, "--set", "monitoring.scrape.console=true"),
+     "networkPolicy.console.metricsFrom"),
+    ((*CONSOLE_PAGE, *SCRAPE, "--set", "monitoring.scrape.console=true",
+      "--set", "console.metrics.listenAddr=127.0.0.1:8748"), "inside the pod"),
+])
+def test_monitoring_values_that_cannot_work_stop_the_render(extra, says):
+    assert says in fails(*extra)
+
+
+def test_nine_alerts_each_with_a_sentence_and_no_job_label():
+    rules = _rules(*EVERY_PAGE, *CONSOLE_PAGE)
+    assert len({r["alert"] for r in rules}) == 9
+    for r in rules:
+        assert r["annotations"]["summary"].endswith("."), r["alert"]
+        assert "job" not in r["expr"]
+
+
+def test_rules_cover_only_the_pages_that_are_on():
+    exprs = " ".join(r["expr"] for r in _rules("--set", "bridge.metrics.enabled=true", "--set-json",
+                                               'networkPolicy.bridge.metricsFrom=[{"podSelector":{}}]'))
+    assert "choirbus_bridge_" in exprs
+    assert "choirbus_auth_" not in exprs and "jetstream_" not in exprs and "choirbus_console_" not in exprs
+
+
+def test_the_stream_rule_needs_no_exporter_and_leaves_out_the_four():
+    (rule,) = [r for r in _rules("--set", "auth.metrics.enabled=true", "--set-json",
+                                 'networkPolicy.auth.metricsFrom=[{"podSelector":{}}]')
+               if r["alert"] == "ChoirbusStreamFull"]
+    kept = '{stream!~"ASKCARDS|TRUST|KEYS|PROMPTS"}'
+    assert rule["expr"] == (f"choirbus_auth_stream_bytes{kept} / choirbus_auth_stream_limit_bytes{kept} > 0.85")
+
+
+def test_thresholds_are_values():
+    rules = _rules(*EVERY_PAGE, "--set", "monitoring.rules.thresholds.streamFullRatio=0.5",
+                   "--set", "monitoring.rules.thresholds.keycloakDownFor=1m")
+    by_name = {r["alert"]: r for r in rules}
+    assert by_name["ChoirbusStreamFull"]["expr"].endswith("> 0.5")
+    assert by_name["ChoirbusKeycloakDown"]["for"] == "1m"
+
+
+def test_the_dashboard_has_no_texts_and_only_the_tiles_of_pages_that_are_on():
+    all_on = _dashboard(*EVERY_PAGE, *CONSOLE_PAGE)
+    assert not [p for p in all_on["panels"] if "description" in p or p["type"] == "text" or "choirbusPage" in p]
+    stats = [p["title"] for p in all_on["panels"] if p["type"] == "stat"]
+    assert stats == ["Login service", "Keycloak", "NATS", "Bridge", "Console"]
+    bridge = _dashboard("--set", "bridge.metrics.enabled=true", "--set-json",
+                        'networkPolicy.bridge.metricsFrom=[{"podSelector":{}}]')
+    assert [p["title"] for p in bridge["panels"]] == [
+        "Status", "Bridge", "Bridge and asks", "Oldest undelivered post", "Stuck homes"]
+
+
+@pytest.mark.skipif(shutil.which("promtool") is None, reason="promtool is not installed")
+def test_promtool_accepts_the_rules(tmp_path):
+    path = tmp_path / "rules.yaml"
+    (obj,) = [d for d in render(*EVERY_PAGE, *CONSOLE_PAGE, *RULES) if d["kind"] == "PrometheusRule"]
+    path.write_text(yaml.safe_dump(obj["spec"]))
+    r = subprocess.run(["promtool", "check", "rules", str(path)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
