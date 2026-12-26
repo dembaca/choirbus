@@ -10,8 +10,18 @@ import { outcomeWord } from "./promptSaid"
 
 const Kind = () => <span className="chip">permission</span>
 
-/** A tool of an MCP server by its own name, the whole one beside it. */
-const shortOf = (tool: string): string => (tool.startsWith("mcp__") ? tool.slice(tool.lastIndexOf("__") + 2) : "") || tool
+/** Claude Code's own tools, as letters alone. An MCP server names its tools as it likes. */
+const BUILT_IN = new Set(["agent", "bash", "edit", "glob", "grep", "ls", "monitor", "multiedit", "notebookedit", "powershell", "read",
+  "skill", "task", "webfetch", "websearch", "write"])
+const likeBuiltIn = (name: string): boolean => !/^[a-z]/.test(name) || BUILT_IN.has(name.toLowerCase().replace(/[^a-z]/g, ""))
+
+/** A tool of an MCP server by its own name, the whole one beside it: what follows the first `__` after the server's
+ * name. The whole one alone where the short one could pass for a tool of Claude Code's, which all start with a
+ * capital letter. */
+function shortOf(tool: string): string {
+  const own = /^mcp__.+?__(.+)$/.exec(tool)?.[1]
+  return own === undefined || likeBuiltIn(own) ? tool : own
+}
 
 function Title({ tool }: { tool: string }) {
   const short = shortOf(tool)

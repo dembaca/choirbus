@@ -4030,7 +4030,7 @@ host asked.
 JSON for the call, an id for the agent, an MCP tool's help text as "how the agent describes it", a mark on every umlaut, and Markdown on a
 prompt that is over. What is signed (point 2) and who may answer do not change, only the drawing, and what the host sends as an MCP tool's description.
 
-1. **Open:** the chip "permission", the tool (one of an MCP server by its short name, the whole one small beside it), the agent's readable name
+1. **Open:** the chip "permission", the tool (one of an MCP server by its short name, what follows the first `__` after `mcp__` and the server's name, the whole one small beside it; the whole one alone where the short one could pass for a tool of Claude Code's own, such as `mcp__x__Bash`, or starts with no small letter, on the line of a prompt that is over too), the agent's readable name
    ([RT-6.43 step 11](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)) with its id small, the home, the age. A `Bash` call that starts with a text `command` shows that command first, on a line of its own and in the size of the text around it (the owner, later that day; the draft had it large); every
    other argument, and every other tool's, is a row of name and value, nested ones indented. The name is there to be read only: nothing is decided by it.
 2. **Read strictly.** The page reads the call in the one form the host writes (`promptoffer.write`): one object with arguments, no name twice, each

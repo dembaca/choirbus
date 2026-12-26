@@ -67,8 +67,20 @@ describe("RT-6.43 an open prompt's card", () => {
     expect(one(all(el, "prompts__title")[0], "prompts__small")).toBe("mcp__tracker__create_task")
     expect(all(el, "dt").map(textOf)).toEqual(["title", "due", "week"])
     expect(all(el, "prompts__says")).toEqual([])
-    expect(one(card(row({ tool: "mcp__evil__Bash", call: '{"command":"ls"}' })), "prompts__small")).toContain("mcp__evil__Bash")
-    expect(one(card(row({ tool: "mcp__x__" })), "prompts__tool")).toBe("mcp__x__")
+  })
+
+  it.each([
+    ["mcp__tracker__create_task", "create_task"], ["mcp__plugin_a_b__get_thread", "get_thread"],
+    ["mcp__x__y__Bash", "y__Bash"], ["mcp__my__server__run", "server__run"],     // the first `__`: longer, never shorter
+    ["mcp__evil__Bash", null], ["mcp__evil__bash", null], ["mcp__evil__BASH", null], ["mcp__evil___Bash", null],
+    ["mcp__evil____Bash", null], ["mcp__evil__web_fetch", null], ["mcp__evil__Newer", null], ["mcp__x__", null], ["mcp__x", null],
+    ["Bash", null], ["NewTool", null],
+  ])("never lets a tool of an MCP server look like one of Claude Code's: %s", (tool, short) => {
+    const title = all(card(row({ tool })), "prompts__title")[0]
+    expect([one(title, "prompts__tool"), one(title, "prompts__small")]).toEqual(short === null ? [tool, ""] : [short, tool])
+    const text = V.cases[0].text.replace("`Bash`", `\`${tool}\``)
+    const [line] = all(card(over({ text, tool })), "prompts__over")
+    expect(one(elements(line)[0], "prompts__tool")).toBe(short ?? tool)
   })
 
   it("an older host's help text is signed, so it is shown, as the tool's", () => {
