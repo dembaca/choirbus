@@ -43,7 +43,7 @@ function calls(me: Operator): string[] {
 describe("a person who is not an operator", () => {
   it("makes no fleet, asks, notices, groups, goals, graph or stats call, and sees Homes", () => {
     const seen = calls(who({ operator: false, homes: true }))
-    for (const key of ["watchFleet", "asks", "notices", "groups", "goals", "graph", "stats", "agentStats"]) {
+    for (const key of ["watchFleet", "asks", "notices", "groups", "goals", "graph", "stats", "agentStats", "services"]) {
       expect(seen).not.toContain(key)
     }
     expect(seen).toContain("homes")
@@ -57,7 +57,7 @@ describe("an operator", () => {
   it("keeps today's reads, with or without the new field", () => {
     for (const me of [who({ operator: true }), who({})]) {
       const seen = calls(me)
-      for (const key of ["watchFleet", "asks", "notices", "agentStats"]) expect(seen).toContain(key)
+      for (const key of ["watchFleet", "asks", "notices", "agentStats", "services"]) expect(seen).toContain(key)
     }
   })
 })

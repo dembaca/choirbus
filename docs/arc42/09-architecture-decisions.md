@@ -10132,6 +10132,13 @@ with that mark on 2026-12-23, ask
 `n1:ai-agent-bus-dev:32972`). The records need new NATS
 rights (section 8.3) and the tiles a line in "Console functions by role".
 
+The console's side (`GET /v1/services`, operators only) judges a record by its stream time: **no report**
+without a readable record, or with one older than three of its own intervals (`every`); the writing
+service's clock plays no part. A record that does not fit the format is dropped whole, and a reason
+word the console does not know shows a plain sentence, never the word. The console's own tile is a fault
+only when its release pin does not verify; an unreachable NATS is the NATS tile's. The link to Grafana
+is `CB_CONSOLE_GRAFANA_URL`; unset, there is none.
+
 **Alternatives:** the Prometheus client library (point 4); a token or TLS on every page (point 3); the
 console collecting and storing all numbers itself (a second monitoring system); `/healthz` probes alone
 (they were green on 2026-12-22).
