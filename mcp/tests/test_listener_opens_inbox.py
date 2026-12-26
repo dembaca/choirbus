@@ -19,7 +19,7 @@ from test_nats_port import ALICE, BOB, ME, make
 from test_planb_gate5_replay import History
 from test_restart_dms import cursor, dm, handed
 
-from choirbus import compose, hookapi, identity, lease, ownpost, receipt, server, stall, watermark
+from choirbus import compose, hookapi, identity, lease, ownpost, receipt, server, session_file, stall, watermark
 from choirbus.events import PostEvent
 from choirbus.model import Post, UnreadChannel
 from choirbus.nats_port import NatsEvents, NatsPort
@@ -27,6 +27,7 @@ from choirbus.natsbus import Attestation, Event, Message, PersonEvent, PersonMes
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 UID, OTHER, PERSON, HUMAN, DM = "u" * 26, "o" * 26, "p" * 26, "t" * 26, "d" * 26
+GUEST = "g" * 26
 EMPTY = {"wake": False, "reason": "", "count": 0, "text": ""}
 LISTENER, LONG_POLL = "the listener", "a long poll"
 
@@ -81,11 +82,12 @@ class Fresh:
         self.source.push(PostEvent(post=Post(id=pid, channel_id=DM, user_id=user, create_at=self.now + 1,
                                              message="hi"), channel_type="D", edited=False))
 
-    def post(self, pid: str, message: str, at: int, user: str = OTHER) -> None:
-        """A post in the home that the backfill reads (the home's newest post is past its mark)."""
+    def post(self, pid: str, message: str, at: int, user: str = OTHER, channel: str = WORK) -> None:
+        """A post in the home (or `channel`) that the backfill reads (the channel's newest post is past its mark)."""
         self.client.posts.insert(0, {"id": pid, "user_id": user, "message": message, "create_at": at,
-                                     "root_id": "", "type": "", "props": {}, "channel_id": WORK})
-        self.client.channels = [UnreadChannel(WORK, "O", last_post_at=at)]
+                                     "root_id": "", "type": "", "props": {}, "channel_id": channel})
+        others = [c for c in self.client.channels if c.channel_id != channel]
+        self.client.channels = [*others, UnreadChannel(channel, "O", last_post_at=at)]
 
 
 @pytest.fixture
@@ -220,6 +222,65 @@ async def test_a_mention_or_dm_in_the_backlog_wakes_at_once(fresh: Fresh, what: 
         fresh.dm()
     got = await fresh.woken(tries=2)
     assert (got["wake"], got["reason"], got["count"]) == (True, "dm", 1), got
+
+
+# --- what the backfill queued, counted as the push judges (RT-6.16 step 4) -----------------------------
+
+def crown() -> None:
+    """This session holds its home's 👑 (the lease's coord file, as test_gate has it)."""
+    d = session_file.state_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"coord-{UID}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
+
+
+async def test_of_what_the_backfill_read_only_the_mention_wakes_the_listener(fresh: Fresh) -> None:
+    """RT-6.2 step 4, RT-6.16 step 4, RT-6.22: the listener's check opens the inbox, and its backfill reads a post
+    in the home that addresses nobody, one in a guest channel that addresses nobody (both by a person the agent
+    does not trust) and a trusted human's mention. The guest's is no event (`_guest_drop`); the home's is queued
+    for the digest and not counted (`gate.digest_only`: this session holds no 👑); the mention is the one that
+    wakes."""
+    fresh.client.trusted = {HUMAN: "dembaca"}
+    fresh.client.guests = {GUEST}
+    at = fresh.now - 600_000
+    fresh.post("a" * 26, "the build is green again", at, user=PERSON)
+    fresh.post("c" * 26, "anyone seen the logs?", at + 1, user=PERSON, channel=GUEST)
+    fresh.post("m" * 26, "@agent-me please look", at + 2, user=HUMAN)
+    got = await fresh.woken()
+    assert (got["wake"], got["reason"], got["count"]) == (True, "dm", 1), got
+    assert await fresh.pending() == 1
+    waiting = {e.post.id: (e.kind, e.unaddressed, e.gated) for e in fresh.inbox._waiting()}
+    assert waiting == {"a" * 26: ("watched_channel", True, ""), "m" * 26: ("mention", False, "")}
+    # the guest's post is never handed over; the home's comes with the mention, after it
+    assert [e.post.id for e in await fresh.inbox.wait_for_events(timeout_sec=1)] == ["m" * 26, "a" * 26]
+    assert await fresh.wake() == EMPTY
+
+
+async def test_a_humans_plain_post_the_backfill_read_wakes_the_listener_of_the_crown(fresh: Fresh) -> None:
+    """RT-6.2 step 4, RT-6.16 step 2, RT-6.6 step 5: the same person's post in the home, naming nobody, read by
+    the backfill of the session that holds the 👑: the coordinator is not gated where it routes, so the post is
+    counted and the listener wakes."""
+    fresh.client.trusted = {HUMAN: "dembaca"}
+    crown()
+    fresh.post("a" * 26, "the build is green again", fresh.now - 600_000, user=PERSON)
+    got = await fresh.woken()
+    assert (got["wake"], got["reason"], got["count"]) == (True, "addressed", 1), got
+    assert await fresh.pending() == 1
+    assert [e.post.id for e in await fresh.inbox.wait_for_events(timeout_sec=1)] == ["a" * 26]
+
+
+async def test_a_humans_plain_post_wakes_the_listener_once_the_session_takes_the_crown(fresh: Fresh) -> None:
+    """RT-6.16 step 4 (asked at each count), RT-6.53 step 6: read by the backfill while another agent holds the
+    👑, the post waits in the queue for the digest and no check wakes for it; once this session holds the 👑
+    (`lease.plain_wake`), the next check counts it."""
+    fresh.client.trusted = {HUMAN: "dembaca"}
+    fresh.post("a" * 26, "the build is green again", fresh.now - 600_000, user=PERSON)
+    assert await fresh.woken(tries=2) == EMPTY
+    assert await fresh.pending() == 0
+    assert [(e.post.id, e.unaddressed) for e in fresh.inbox._waiting()] == [("a" * 26, True)]
+    crown()
+    got = await fresh.wake()
+    assert (got["wake"], got["reason"], got["count"]) == (True, "addressed", 1), got
+    assert await fresh.pending() == 1
 
 
 # --- what stays asleep, and opens nothing -------------------------------------------------------------
