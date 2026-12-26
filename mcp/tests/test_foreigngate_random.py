@@ -426,6 +426,8 @@ class Walk:
         kept = foreignhold.load().held
         return (self.problems + [f"{k} delivered {n} times" for k, n in self.delivered.items()
                                  if n > 1 + self.again[k]]
+                + [f"the ask {ask} was told {n} times that the post was asked about again" for ask, n in Counter(
+                    kw.get("root_id") for text, kw in self.client.sent if text.startswith("Asked again")).items() if n > 1]
                 + [f"{k} released, delivered {self.delivered[k]} times" for k, h in kept.items()
                    if self._owed(k, h)]
                 + [f"{k} of an approved person delivered {self.delivered[k]} times"

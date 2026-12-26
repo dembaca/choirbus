@@ -397,7 +397,8 @@ def test_at_each_new_start_an_open_ask_is_asked_anew_once(gatehost: SimpleNamesp
     assert (held.ask, "white_check_mark") in client.marked and len(gatehost.asked) == 2
     kept = foreignhold.held_for(AGENT)[original.id]
     assert kept.by == foreignhold.this_process() and kept.ask == "n1:projekt-x:802" and kept.at == held.at   # the 24 h from the hold
-    assert len(client.sent) == 1                                            # the requester was told once
+    told = [kw["root_id"] for _text, kw in client.sent]
+    assert told == [original.id, held.ask]                                  # the requester once, the old ask's thread
     asyncio.run(g.connected())                                              # a reconnect: no new ask
     _restart()
     asyncio.run(_gate(client).connected())                                  # another start asks anew again
