@@ -5386,8 +5386,8 @@ the host tells them apart.
 - **The open asks in the presence** (point 11) are at most 16, the newest, by the same judgement as the level beside them; when the
   presence gets too long they go first. A malformed list costs only itself on the way to the page, never the level or the number.
 
-**Amendment 2026-12-24 (accepted for 0.133.0, not built; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
-Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; not built. Decided by the owner on the way: "without a passkey"
+**Amendment 2026-12-24 (accepted for 0.133.0, the login service's part built; [#1494](https://github.com/dembaca/choirbus/issues/1494)): without a passkey, a person's own settings count unsigned.**
+Status: Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866), for 0.133.0; built so far: `owner_key_list` in the attestation (point 2). Decided by the owner on the way: "without a passkey"
 means that no key of the person was ever pinned at their hosts, so removing a passkey switches no signature off (2026-12-23);
 unsigned, only a person's settings for their own agents count, "Accept foreign requests from" (ADR-045) among them, each person
 deciding for themselves (2026-12-24). Decided with the acceptance: following ("Accept tasks from") counts unsigned
@@ -5413,12 +5413,19 @@ chat account already has on that host.
 
 2. **"Never pinned", at the host, strict.** An unsigned record counts only while all of these hold: no fixed pin; `trust.load`
    unpinned and without a `problem` (no entry for the owner in any installation's memory of the owner's keys,
-   `ownerkeys.from_memory`, and no older `trust.json`); and the presence consumer and the trust carrier read to their end with
-   **no key list record** for the owner's anchor. The login service writes that record once a person has a key list and keeps
-   it, with the removed credential ids, after every key is gone (`callout.publishKeys`; an empty one closes the host,
-   `ownerkeys._start`). So a lost store or a new machine learns "pinned once" from the server again. Only a login service that
-   drops or hides the record makes a host think "never pinned", and that host is on names then in any case. In doubt (a carrier
-   not read, a lock, an unreadable store) no unsigned record counts.
+   `ownerkeys.from_memory`, and no older `trust.json`); **no key list record** for the owner's anchor; the trust carrier read to
+   its end; and the host's own fresh attestation says `owner_key_list` `"never"` for that owner
+   ([RT-6.41](06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list) step 3). The absence of the
+   record alone proves nothing (corrected 2026-12-24: this point named the presence consumer, read to its end). The records
+   come on a stream of their own, `KEYS`, through the host's consumer `<name>_keys`; where nobody has a passkey it delivers
+   nothing, which looks like a record not read yet or a login service without the stream. So the login service says it: `"never"`
+   only when the directory was read and holds no entry for the owner, `"listed"` also after every key is gone, and nothing in
+   any doubt. **A missing value means unsure**, never "never". The login service writes the record once a person has a key list
+   and keeps it, with the removed credential ids, after every key is gone (`callout.publishKeys`; an empty one closes the host,
+   `ownerkeys._start`). So a lost store or a new machine learns "pinned once" from the server again. A record or the host's
+   memory always wins over a `"never"`, which outlives a first key by at most 15 minutes, the attestation's life. Only a login
+   service that hides the record and says `"never"` makes a host think "never pinned", and that host is on names then in any
+   case. In doubt (no fresh attestation, a carrier not read, a lock, an unreadable store) no unsigned record counts.
 3. **The path.** The same kinds on the same subject, `<trust>.<home>.<anchor>`, in an envelope with empty `proofs`; the Manage
    page sends it without the passkey gesture. Who can write it: the person's own console login within 10 minutes of a Keycloak
    sign-in (the send-only credential, [the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)), and so
