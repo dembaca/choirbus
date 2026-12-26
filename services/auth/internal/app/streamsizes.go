@@ -71,16 +71,20 @@ func (s *streamSizes) read(ctx context.Context) {
 		rctx, cancel := context.WithTimeout(ctx, streamSizesTimeout)
 		b, l, err := s.info(rctx, name)
 		cancel()
-		s.mu.Lock()
-		if s.last == nil {
-			s.last = map[string]streamSize{}
-		}
-		if err != nil {
-			delete(s.last, name)
-		} else {
-			s.last[name] = streamSize{bytes: b, limit: l}
-		}
-		s.mu.Unlock()
+		s.note(name, streamSize{bytes: b, limit: l}, err)
+	}
+}
+
+// note keeps one stream's read; a failed one drops the stream's last value.
+func (s *streamSizes) note(name string, size streamSize, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.last == nil {
+		s.last = map[string]streamSize{}
+	}
+	delete(s.last, name)
+	if err == nil {
+		s.last[name] = size
 	}
 }
 

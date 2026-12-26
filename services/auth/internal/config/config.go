@@ -61,18 +61,8 @@ func Load(env *envname.Env) (Config, error) {
 		ShutdownTimeout: DefaultShutdownTimeout,
 	}
 
-	if v := strings.TrimSpace(getenv("CB_AUTH_LISTEN_ADDR")); v != "" {
-		if err := validateListenAddr(v); err != nil {
-			return Config{}, fmt.Errorf("CB_AUTH_LISTEN_ADDR: %w", err)
-		}
-		cfg.ListenAddr = v
-	}
-
-	if v := strings.TrimSpace(getenv("CB_AUTH_METRICS_LISTEN_ADDR")); v != "" {
-		if err := validateListenAddr(v); err != nil {
-			return Config{}, fmt.Errorf("CB_AUTH_METRICS_LISTEN_ADDR: %w", err)
-		}
-		cfg.MetricsListenAddr = v
+	if err := listenAddrs(getenv, &cfg); err != nil {
+		return Config{}, err
 	}
 
 	if v := strings.TrimSpace(getenv("CB_AUTH_LOG_LEVEL")); v != "" {
@@ -95,6 +85,27 @@ func Load(env *envname.Env) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// listenAddrs reads the two listen addresses, the main one (CB_AUTH_LISTEN_ADDR,
+// its default kept when unset) and the metrics page's (CB_AUTH_METRICS_LISTEN_ADDR,
+// unset: no page), each checked by validateListenAddr; the error names the
+// variable.
+func listenAddrs(getenv func(string) string, cfg *Config) error {
+	for name, dst := range map[string]*string{
+		"CB_AUTH_LISTEN_ADDR":         &cfg.ListenAddr,
+		"CB_AUTH_METRICS_LISTEN_ADDR": &cfg.MetricsListenAddr,
+	} {
+		v := strings.TrimSpace(getenv(name))
+		if v == "" {
+			continue
+		}
+		if err := validateListenAddr(v); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		*dst = v
+	}
+	return nil
 }
 
 func validateListenAddr(addr string) error {
