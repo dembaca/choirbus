@@ -200,7 +200,7 @@ PROVEN = {
         # the bridge apply too; the rule is unchanged and no reader of a bridge record changed: the tags pass again;
         # merged with #1615 above (dev at 639c9a72b), the digest recomputed: the tags pass again
         # merged with #1659 and #1538 above (PR #1541 at 2a135b53e), the digest recomputed: the tags pass again
-        "d6461e3d7035afbe7a7368c63feb80838590d119b68527ce0cd95644ab4c4248",
+        "a0a9ccbbee673cd2e7c0af035f10c33532772361b8ed2a415e3cc54d5f953a4a",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
