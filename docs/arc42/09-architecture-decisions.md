@@ -4039,8 +4039,9 @@ prompt that is over. What is signed (point 2) and who may answer do not change, 
 4. **Two different calls never look the same.** A text that reads as a number, `true`, `false` or `null`, or that starts with a quote, stands in quotes, and a real
    value has none and another colour; an empty text, list or object is a filled mark; spaces at a text's start or end show their count; a real line break is its number and then a break
    inside the same value; the items of a list are numbered, and no name starts with a digit. A test reads each of about 70 near-identical calls back from the page's elements, and holds that they differ without the colours too.
-5. **"Raw",** closed at first on every card: the call as received, every character outside ASCII marked, the description if there is one, and the number of those characters. A second look, never the
-   only one: what cannot be drawn is not hidden behind it, and "Allow" does not depend on it.
+5. **"Raw",** closed at first on every card, except one that shows the string at once (points 2 and 3): the call as received, every character outside ASCII marked, the description if there is one, and the number of those characters. A second look, never the
+   only one: what cannot be drawn is not hidden behind it, and "Allow" does not depend on it. Opening it moves the cards below,
+   so it locks the buttons for a second, as every other change of the list does.
 6. **An MCP tool's help text** stays at the host: the description is empty, sent and hashed as such, whatever the help text holds. A description that is signed is always
    shown, so one from a host before 0.133.0 stands there after "Tool:". The direct message keeps the help text.
 7. **Over:** one line with the chip, the outcome, the tool, the command, the agent's name and the age; unfolded the agent's words, the id, the home and "Raw". The bridge has overwritten the call by
