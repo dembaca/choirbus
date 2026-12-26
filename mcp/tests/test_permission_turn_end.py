@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from prompt_host import BASH, ID, KEY, OTHER_KEY, deny, pinned_state, signed
@@ -62,6 +63,59 @@ async def test_with_a_subagent_or_no_report_only_the_main_conversations_closes(
     await _ends(turns, subagents, state=state)
     assert turns.open() == {ID, DOUBT} and turns.host.bridge.told() == [(True, "terminal")]
     assert ("closed at turn end", "answered in the terminal") in turns.host.log
+
+
+IDS = ["aaaaa", "bbbbb", "ccccc", "ddddd", "eeeee"]
+
+
+async def _five_wait(turns: Turns) -> list[dict[str, Any]]:
+    """One more prompt of subagents than may stay open, the oldest first."""
+    made = []
+    for rid in IDS:
+        made.append(await turns.asked(subagent=True, params=BASH | {"request_id": rid}))
+        turns.later(30)
+    return made
+
+
+async def test_the_fifth_that_may_wait_closes_the_oldest(turns: Turns) -> None:
+    assert permission.MAYBE_WAITING_MAX == len(IDS) - 1
+    await _five_wait(turns)
+    assert turns.open() == set(IDS)  # only a turn's end or the person's next prompt closes
+    await _ends(turns, 5)
+    assert turns.open() == set(IDS[1:]) and turns.host.bridge.told() == [(True, "terminal")]
+    line = turns.host.bridge.notes[0]["text"]
+    assert f"`{IDS[0]}`" in line and "Answered" not in line and "If it still waits, answer in the terminal" in line
+    assert ("closed at turn end", "too many that may wait") in turns.host.log
+    await _ends(turns, 5)
+    assert turns.open() == set(IDS[1:])
+
+
+async def test_the_persons_next_prompt_keeps_as_many(turns: Turns) -> None:
+    await _five_wait(turns)
+    await turns.person_prompts()
+    assert turns.open() == set(IDS[1:])
+    assert ("closed at next prompt", "too many that may wait") in turns.host.log
+
+
+async def test_the_main_conversations_take_no_place_of_those_that_may_wait(turns: Turns) -> None:
+    for rid in IDS[:4]:
+        await turns.asked(subagent=True, params=BASH | {"request_id": rid})
+        turns.later(30)
+    await turns.asked(params=BASH | {"request_id": MAIN})
+    await _ends(turns, 4)
+    assert turns.open() == set(IDS[:4])
+
+
+async def test_an_answer_to_a_prompt_closed_by_the_limit_does_nothing(turns: Turns) -> None:
+    host = turns.host
+    host.pins = pinned_state(KEY)
+    made = await _five_wait(turns)
+    await _ends(turns, 5)
+    await host.answered(signed(made[0]))
+    await host.answered(deny(request=IDS[0]))
+    await host.dm(f"yes {IDS[0]}")
+    await host.dm(f"no {IDS[0]}")
+    assert host.claude == [] and turns.open() == set(IDS[1:])
 
 
 async def test_an_old_report_says_nothing_about_this_turn(turns: Turns) -> None:

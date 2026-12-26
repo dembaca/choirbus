@@ -77,6 +77,9 @@ REPLY = re.compile(r"^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$", re.I)
 # A verdict counts as long as a yes on an ask (RT-6.11); and Claude Code says
 # nothing when the terminal answered first: forget then.
 MAX_AGE_SEC = float(asks.APPROVAL_SEC)
+# Prompts that may still wait, a subagent's or one in doubt, stay open past a turn: the newest ones only.
+# Those answered at the terminal look open too, and the bridge takes no 17th of an agent (RT-6.13 step 5).
+MAYBE_WAITING_MAX = 4
 # A post holds 16383 characters; Claude Code caps each field at 3,500.
 PREVIEW_CHARS = 12000
 CUT = " ⋯ cut"
@@ -683,6 +686,7 @@ class Pending:
     asked: asyncio.Event = field(default_factory=asyncio.Event)  # the request is over, answered or not
     again: tuple[str, str] | None = None  # a closing line (text, outcome) to send once more after it
     checking: asyncio.Lock = field(default_factory=asyncio.Lock)  # one signature at a time
+    crowded_out: bool = False  # closed by MAYBE_WAITING_MAX alone: it may still wait at the terminal
 
     def went_out(self) -> None:
         self.out = True
@@ -749,10 +753,14 @@ class Relay:
 
     def take_left(self, before: float = math.inf) -> dict[str, Pending]:
         """The prompts of the main conversation asked before the person's new prompt, or all of its own at
-        the turn's end, now closed (RT-6.13 step 5): it waits at none of them any more. One in doubt
-        stays (promptorigin.of_main)."""
+        the turn's end, now closed (RT-6.13 step 5): it waits at none of them any more. Of those that are
+        not surely its own (promptorigin.of_main) the newest MAYBE_WAITING_MAX stay."""
         self._expire()
-        taken = {r: p for r, p in self.pending.items() if p.at < before and promptorigin.of_main(p.tool, p.at)}
+        old = {r: p for r, p in self.pending.items() if p.at < before}
+        maybe = sorted((r for r, p in old.items() if not promptorigin.of_main(p.tool, p.at)), key=lambda r: old[r].at)
+        for rid in maybe[:-MAYBE_WAITING_MAX]:
+            old[rid].crowded_out = True
+        taken = {r: p for r, p in old.items() if r not in maybe[-MAYBE_WAITING_MAX:]}
         for rid in taken:
             del self.pending[rid]
         return taken
