@@ -341,7 +341,7 @@ class Gate:
         that takes it off the entry (`foreignhold.clear_ask`)."""
         now = time.time()
         if held.reaskable(now) and await _off_loop(foreignhold.clear_ask, held.key, held.ask, wants_ask=True):
-            await close_ask(self.client, held)
+            await foreignsweep.close_to_ask_anew(self, held)
             held = replace(held, ask="", wants_ask=True)
         if held.wants_ask and held.askable(now):
             return await foreignsweep.ask(self, held, post, setting)
@@ -443,7 +443,7 @@ class Gate:
         except foreignhold.Busy:  # not written: judged again, which comes back here
             self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post))
             return
-        await close_ask(self.client, held)
+        await foreignsweep.close_to_ask_anew(self, held)
         await self.ask_waiting()
 
     ask_waiting = foreignsweep.ask_waiting  # the posts that wait for a slot asked about
