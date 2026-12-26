@@ -106,7 +106,7 @@ class Gate:
     inbox: Any
     _tasks: set[asyncio.Future[Any]] = field(default_factory=set, repr=False)
     _timers: dict[str, tuple[Any, Any]] = field(default_factory=dict, repr=False)  # key -> (loop, its handle)
-    _asking: set[str] = field(default_factory=set, repr=False)    # entries whose ask is being sent now
+    _asking: list[str] = field(default_factory=list, repr=False)  # entries whose ask is being sent, once per try
     _handing: dict[str, list[Any]] = field(default_factory=dict, repr=False)  # entry -> the events handing it on now
     _unfound: dict[str, int] = field(default_factory=dict, repr=False)  # entry marked `out` -> sweeps that missed it
     _unkept: dict[str, tuple[Any, str | None]] = field(default_factory=dict, repr=False)  # waits, no entry (wait)
@@ -341,7 +341,7 @@ class Gate:
         that takes it off the entry (`foreignhold.clear_ask`)."""
         now = time.time()
         if held.reaskable(now) and await _off_loop(foreignhold.clear_ask, held.key, held.ask, wants_ask=True):
-            await close_ask(self.client, held)
+            await foreignsweep.close_to_ask_anew(self, held)
             held = replace(held, ask="", wants_ask=True)
         if held.wants_ask and held.askable(now):
             return await foreignsweep.ask(self, held, post, setting)
@@ -443,7 +443,7 @@ class Gate:
         except foreignhold.Busy:  # not written: judged again, which comes back here
             self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post))
             return
-        await close_ask(self.client, held)
+        await foreignsweep.close_to_ask_anew(self, held)
         await self.ask_waiting()
 
     ask_waiting = foreignsweep.ask_waiting  # the posts that wait for a slot asked about
@@ -555,7 +555,7 @@ def _system_here(event: Any, me: str) -> bool:
 async def _stranger(client: Any, post: Any) -> bool:
     """By someone of another circle, the gate on; in doubt (a record is in force) yes."""
     try:
-        return await foreignask.gate_on(client) and (await foreignask.strangers(client, [post]))[0]
+        return await gate.active(client) and (await foreignask.strangers(client, [post]))[0]
     except Exception as exc:  # noqa: BLE001 — a record is in force: in doubt hidden
         log.info("foreign requests: a system reply's author not read: %s", type(exc).__name__)
         return True
@@ -567,10 +567,11 @@ def _lane_type(post: str) -> str | None:
 
 
 def _undecided(v: Any) -> bool:
-    """Judged again later: a follow not settled, or a hold while the carrier is not read."""
+    """Judged again later: a follow not settled, a hold while the carrier is not read, or a setting in doubt, which
+    frees nothing (`_frees`): the ask or slot of an earlier process is looked at once it can be read again."""
     if v.got == LATER:
         return True
-    return v.setting is not None and _waits(v.got, v.setting)
+    return v.setting is not None and (_waits(v.got, v.setting) or (v.got == PASS and not v.setting.sure))
 
 
 _ASKS = " asks"  # the timer of the asks that did not go out (no post id has a space)
@@ -704,7 +705,7 @@ async def _in_scope(a: _Arrival) -> bool:
     """The gate on, and by someone of another circle; the caller saw that it is addressed to the agent, or may be.
     Not whether the host pins: `current` says as today where no record counts, and an unsigned one counts on a host
     without a pin (RT-6.64)."""
-    return await foreignask.gate_on(a.client) and (await foreignask.strangers(a.client, [a.event.post]))[0]
+    return await gate.active(a.client) and (await foreignask.strangers(a.client, [a.event.post]))[0]
 
 
 async def _as_kept(a: _Arrival, kept: Held) -> str:

@@ -14,7 +14,7 @@ from test_foreigngate import gatehost  # noqa: F401 — the fixture
 from test_foreigngate_handover import NOW, _no_home, _setting
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import foreigngate, foreignrecord
+from choirbus import foreigngate, foreignrecord, foreignunsigned
 
 WAIT, STEP = foreignrecord.WAIT_SEC, 30.0
 
@@ -60,12 +60,20 @@ def _owner(monkeypatch: pytest.MonkeyPatch) -> Any:
     return lambda: foreigngate._owner_waits(client, "agent-a", setting)
 
 
-@pytest.fixture(params=["in doubt", "carrier", "owner"])
+def _unsigned() -> bool:
+    """The doubt about an unsigned setting (RT-6.64)."""
+    return foreignunsigned._held("not certain", "home").wait
+
+
+@pytest.fixture(params=["in doubt", "carrier", "owner", "unsigned"])
 def waits(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Any:
     """A look at each of the clocks, its doubt begun by none yet."""
     _setting()
     assert not _look()
     foreigngate._OWNER_UNREAD.clear()
+    foreignunsigned._doubt.clear()
+    if request.param == "unsigned":
+        return _unsigned
     if request.param == "owner":
         return _owner(monkeypatch)
     (_no_home if request.param == "in doubt" else _carrier)(monkeypatch)
