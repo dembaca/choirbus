@@ -1268,9 +1268,12 @@ async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, 
 async def ask_reactions(client: ChatPort, query: Mapping[str, str],
                         body: Mapping[str, Any]) -> Reply:
     """Reactions to the agent's open asks it has not been handed yet (RT-6.11):
-    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16)."""
+    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16). What is
+    new goes by the person's last word that reached the agent, as in the inbox (asks.is_news,
+    RT-6.11 steps 3 and 4): the reads show a reaction, a console answer too, with its time."""
     uid = await _uid(client)
     gated = gate.gated(uid)
+    words = asks.last_words(uid)
     fresh = 0
     for pid in asks.open_asks(uid):
         try:
@@ -1280,7 +1283,8 @@ async def ask_reactions(client: ChatPort, query: Mapping[str, str],
         for r in reactions:
             who, emoji = r.user_id, r.emoji_name
             key = asks.seen_key(pid, who, emoji)
-            if who != uid and key not in gated and not asks.was_seen(uid, key):
+            if who != uid and key not in gated and asks.is_news(
+                    words.get((pid, who)), asks.word_of(emoji, r.create_at), asks.was_seen(uid, key)):
                 fresh += 1
     return 200, {"fresh": fresh}
 
