@@ -3,7 +3,7 @@
 import asyncio
 import json
 
-from choirbus import config, server
+from choirbus import compose, config, identity, server, trust
 
 
 def test_a_wrong_prefix_gets_the_swap():
@@ -64,3 +64,38 @@ def test_bus_info_off_the_bus_carries_the_warning(monkeypatch):
     monkeypatch.setenv("CB_PROJECT_CHANNEL", "agents")
     out = json.loads(asyncio.run(server.bus_info()))
     assert "unknown setting CB_PROJECT_CHANNEL (did you mean CB_AGENT_HOMES?)" in out["warning"]
+
+
+class _OnBusClient:
+    work_channel_name = "home"
+    guest_channel_names: tuple[str, ...] = ()
+    channel_name = ""
+
+
+def _on_the_bus(monkeypatch, tmp_path):
+    """A session on the bus over NATS, as far as bus_info and session_start look (RT-6.17)."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(server, "_client", _OnBusClient())
+    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
+    monkeypatch.setattr(compose, "nats_port_of", lambda client: None)
+    monkeypatch.setattr(server, "_on_the_bus", lambda client: True)
+    monkeypatch.setattr(identity, "settle", lambda client: None)
+    monkeypatch.setenv("CB_PROJECT_CHANNEL", "agents")
+
+
+UNKNOWN = "unknown setting CB_PROJECT_CHANNEL (did you mean CB_AGENT_HOMES?)"
+
+
+def test_bus_info_on_the_bus_carries_the_warning(monkeypatch, tmp_path):
+    """#1458: RT-6.17's on-bus answer keeps the unknown names and the trust line."""
+    _on_the_bus(monkeypatch, tmp_path)
+    monkeypatch.setattr(trust, "note", lambda: trust.OLD_FILE_NOTE)
+    out = json.loads(asyncio.run(server.bus_info()))
+    assert out["on_bus"] is True
+    assert UNKNOWN in out["warning"] and trust.OLD_FILE_NOTE in out["warning"]
+
+
+def test_session_start_on_nats_carries_the_warning(monkeypatch, tmp_path):
+    _on_the_bus(monkeypatch, tmp_path)
+    out = json.loads(asyncio.run(server.session_start("x")))
+    assert "no_bot" in out and UNKNOWN in out["warning"]

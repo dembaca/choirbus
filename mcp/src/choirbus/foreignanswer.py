@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -22,8 +23,9 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
-ANSWER_TRIES = 5        # an owner's answer while the store is locked (foreignhold.Busy) is tried again so often,
-ANSWER_RETRY_SEC = 2.0  # this many seconds apart
+ANSWER_RETRY_SEC = 2.0  # an owner's answer while the store is locked (foreignhold.Busy) is tried again so often,
+#                         as long as its ask is open (foreignanswer.apply)
+ANSWERS = (1, 2, 3)     # the server's ask's choices: "Yes, and here", "Once", "No" (asks.choice_of)
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,22 @@ class Answer:
     got: str
     in_force: Setting
     as_once: bool = False  # "Yes, and here" counted as "Once" (from Mattermost): the owner is told so (once_note)
+
+
+@dataclass(eq=False)
+class Reaction:
+    """A reaction to an open ask (foreigngate.Gate.for_model): `own`, the agent's own ask, not the server's;
+    `again` takes it anew. Compared by identity: the newest answer to an ask is this very one."""
+    ask: str
+    user: str
+    emoji: str
+    again: Callable[[], Awaitable[Any]] | None
+    own: bool
+
+
+async def counts(client: ChatPort, user: str, emoji: str) -> bool:
+    """One of the server's ask's three answers ("Yes, and here", "Once", "No"), by the attested owner."""
+    return (asks.choice_of(emoji) or 0) in ANSWERS and await from_owner(client, user)
 
 
 def answerable(held: Held) -> bool:
@@ -51,43 +69,80 @@ async def from_owner(client: ChatPort, user: str) -> bool:
     return anchor(user[len(PERSON):]) == mine
 
 
-async def apply(g: Any, a: Answer, tries: int = ANSWER_TRIES) -> None:
+async def apply(g: Any, a: Answer) -> None:
     """The answer set under the store's lock; only the call that set it acts (two answers at once release once).
-    A lock not free (foreignhold.Busy) loses no answer: it is tried again."""
-    held, got, in_force = a.held, a.got, a.in_force
+    A lock not free (foreignhold.Busy) loses no answer: it is tried again every ANSWER_RETRY_SEC as long as its ask
+    is open. While none is written the newest answer to the post counts (another ask of it, a "No" after a "Once"):
+    it takes the waiting one's place (`g.answers`); one whose ask lapsed meanwhile releases nothing."""
+    g.answers[a.held.post] = a
+    await _attempt(g, a.held.post)
+
+
+def _still_open(held: Held) -> bool:
+    return answerable(held) and asks.is_open(held.agent, held.ask)
+
+
+async def _attempt(g: Any, post: str) -> None:
+    """The answer waiting for `post`, written; on Busy tried again, under the post's one timer."""
+    a = g.answers.get(post)
+    if a is None:
+        return
+    if not _still_open(a.held):
+        g.answers.pop(post, None)
+        log.info("foreign requests: the answer to %s waited past its ask: nothing counts", a.held.ask)
+        return
     try:
-        no = (held.anchor, held.home, max(held.iat, in_force.iat, 1)) if got == foreignhold.NO else None
-        claimed = await off_loop(foreignhold.answer_once, held.key, held.ask, got, no=no)
+        claimed = await off_loop(foreignhold.answer_once, a.held.key, a.held.ask, a.got, no=_no(a),
+                                 still=lambda: g.answers.get(post) is a)  # decided under the lock
     except foreignhold.Busy:
-        log.info("foreign requests: the answer to %s waits for the store's lock", held.ask)
-        if tries > 1:
-            g.once_in(" answer " + held.post, ANSWER_RETRY_SEC, lambda: apply(g, a, tries - 1))
+        log.info("foreign requests: the answer to %s waits for the store's lock", a.held.ask)
+        g.once_in(" answer " + post, ANSWER_RETRY_SEC, lambda: _attempt(g, post))
         return
-    if claimed is None:
-        return
+    if g.answers.get(post) is a:
+        del g.answers[post]
+    if claimed is not None:
+        await _acted(g, a, claimed)
+
+
+def _no(a: Answer) -> tuple[str, str, int] | None:
+    """A "No": the person, home and the record's number it is kept under (foreignhold.answer_once)."""
+    if a.got != foreignhold.NO:
+        return None
+    return a.held.anchor, a.held.home, max(a.held.iat, a.in_force.iat, 1)
+
+
+async def _acted(g: Any, a: Answer, claimed: Held) -> None:
+    held = a.held
     asks.resolve(held.agent, held.ask)
     g.let_go(held.post)  # RT-6.65: answered: a released post is the store's to hand over now
     if a.as_once:
         await once_note(g.client, held)  # the record is the console's to write, never the host's
-    if got in foreignhold.RELEASED:
+    if a.got in foreignhold.RELEASED:
         await g.release(claimed)
     await g.ask_waiting()  # a slot is free
 
 
-async def answer(g: Any, ask: str, user: str, emoji: str) -> bool:
+async def answer(g: Any, r: Reaction) -> bool:
     """A reaction to an ask: True when it is the server's ask for a held post (it never reaches the model). Only
-    the attested owner's keycap answers it (Yes, and here, Once, No, by position), in the chat or the console."""
+    the attested owner's keycap answers it (Yes, and here, Once, No, by position), in the chat or the console; on
+    the server's ask only while it is the owner's newest (foreigngate.Gate.newest), also after the wait for the
+    setting in force."""
     from . import foreigngate as fg  # late: it imports this module
 
-    held = foreignhold.entry_of_ask(g.me, ask)
+    held = foreignhold.entry_of_ask(g.me, r.ask)
     if held is None:
         return False
-    if not answerable(held) or not await from_owner(g.client, user):
+    if not answerable(held) or not await from_owner(g.client, r.user):
         return True
     in_force = await fg.current()
+    a = _answer_of(held, r.emoji, in_force)
+    if a is not None and g.newest(r):
+        await apply(g, a)
+    return True
+
+
+def _answer_of(held: Held, emoji: str, in_force: Setting) -> Answer | None:
     index = (asks.choice_of(emoji) or 0) - 1
     got = fr.answered(index, Mark(held.source, requester(held), held.home, held.post, held.iat), in_force,
                       held.anchor)
-    if got:
-        await apply(g, Answer(held, got, in_force, as_once=index == 0 and got == foreignhold.ONCE))
-    return True
+    return Answer(held, got, in_force, as_once=index == 0 and got == foreignhold.ONCE) if got else None
