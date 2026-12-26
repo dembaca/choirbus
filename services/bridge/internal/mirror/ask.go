@@ -630,9 +630,9 @@ func PromptLink(console, agent, id string) string {
 }
 
 // askText is an ask's text as the copy shows it: the question on the first line (questionLine)
-// and, for an ask only a signed answer releases, the line with the console's link (#1312). With
-// that line the copy's cards, changed in place, offer no answer that would not count
-// (signedAnswer).
+// and, for an ask only a signed answer releases, the console's link (#1312): in the Answer field of
+// the copy's card, changed in place so that it offers no answer that would not count (signedAnswer),
+// or, where the copy has no such field, as a line under the text (#1718).
 func (m *Mirror) askText(ctx context.Context, sender string, seq uint64, msg message.Msg,
 	text string, cards []any) string {
 	text = m.questionLine(msg, text, cards)
@@ -646,15 +646,17 @@ func (m *Mirror) askText(ctx context.Context, sender string, seq uint64, msg mes
 	m.markHinted(ctx, seq)
 	plain := m.plainNo(msg)
 	link := AskLink(m.Console, fmt.Sprintf("n1:%s:%d", m.Home, seq), sender)
-	signedAnswer(cards, link, plain)
+	if signedAnswer(cards, link, plain) {
+		return text
+	}
 	return text + "\n\n" + SignedLine(link, plain)
 }
 
 // signedAnswer rewrites the Answer field of the copy of an ask only a signed answer releases:
 // no 👍, only the 👎 where it refuses unsigned (plainNo) and where to sign, those words being the
-// link to the ask (#1593). Only the copy's cards (cleanCards' own maps): the ask on NATS keeps its
+// link to the ask (#1593). It says whether there was such a field. Only the copy's cards (cleanCards' own maps): the ask on NATS keeps its
 // card, whose hash the host and console take.
-func signedAnswer(cards []any, link string, plainNo bool) {
+func signedAnswer(cards []any, link string, plainNo bool) (written bool) {
 	value := "[sign on the console](" + link + ")"
 	if plainNo {
 		value = "👎 = no-go · yes: " + value
@@ -664,22 +666,23 @@ func signedAnswer(cards []any, link string, plainNo bool) {
 		fields, _ := a["fields"].([]any)
 		for _, f := range fields {
 			if field, ok := f.(map[string]any); ok && field["title"] == "Answer" {
-				field["value"] = value
+				field["value"], written = value, true
 			}
 		}
 	}
+	return written
 }
 
-// sayNoConsole logs once that no ask gets a link line.
+// sayNoConsole logs once that no ask gets a link.
 func (m *Mirror) sayNoConsole() {
 	if m.noConsoleSaid {
 		return
 	}
 	m.noConsoleSaid = true
-	m.Log.Info("bridge: no console address (CB_BRIDGE_CONSOLE_URL), so an ask that needs a signature gets no link line")
+	m.Log.Info("bridge: no console address (CB_BRIDGE_CONSOLE_URL), so an ask that needs a signature gets no link")
 }
 
-// markHinted sets the mark of the note of #1265 with the line, so a person never gets the link
+// markHinted sets the mark of the note of #1265 with the link, so a person never gets the link
 // twice. A failure to set it only risks that second note.
 func (m *Mirror) markHinted(ctx context.Context, seq uint64) {
 	if m.Answers == nil {
@@ -704,7 +707,7 @@ func (m *Mirror) plainNo(msg message.Msg) bool {
 		strings.EqualFold(strings.TrimSpace(got[0]), "go") && strings.EqualFold(strings.TrimSpace(got[1]), "no-go")
 }
 
-// SignedLine tells people that a 👍 on the copy of such an ask is not counted (an unsigned
+// SignedLine, for a copy without an Answer field, tells people that a 👍 on it is not counted (an unsigned
 // approval is dropped, ADR-022) and where to sign; with plainNo also that the refusal needs no
 // signature (ADR-021).
 func SignedLine(link string, plainNo bool) string {

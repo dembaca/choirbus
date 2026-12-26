@@ -170,7 +170,7 @@ type Mirror struct {
 	people      personCache
 	mentions    mentionLimit
 	answerDrops answerDropLog
-	// Console is CB_BRIDGE_CONSOLE_URL as its origin, "" for none: the link in the signature line of
+	// Console is CB_BRIDGE_CONSOLE_URL as its origin, "" for none: the link to the console of
 	// an ask that needs one (#1312). noConsoleSaid keeps the log of its absence to one line.
 	Console       string
 	noConsoleSaid bool
