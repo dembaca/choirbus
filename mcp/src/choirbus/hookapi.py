@@ -1049,9 +1049,9 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "quiet": post.kind in a2a.QUIET and post.user_id in agents,
         "gated": post.id in gated,
         "names_agent": bool(tasks.mentions(post.message)),
-        # RT-6.14 step 8: an agent's post for the agents it names; a BLOCKED one wakes its starter too.
+        # RT-6.14 step 8: an agent's post for the agents it names; BLOCKED or NO wakes its starter too.
         "names_others": channel.names_others(post) and post.user_id in agents,
-        "blocked": channel.blocked(post),
+        "starter_too": channel.wakes_starter(post),
         # RT-6.6 step 15: another agent's new HELLO that leaves it free for a TASK wakes the holder,
         # another owner's within the budget (_joined_open).
         "joined_open": post.id in joined_open,

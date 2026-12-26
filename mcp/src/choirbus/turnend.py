@@ -169,10 +169,10 @@ def _called(p: Mapping[str, Any], username: str, coord: bool) -> bool:
 
 def _wakes_thread(p: Mapping[str, Any], mine: bool) -> bool:
     """A reply in a thread of the agent's wakes it, `mine` where it started the thread: an fyi post
-    only its starter (RT-6.14), an agent's post for the agents it names nobody but a BLOCKED one
-    the starter (step 8)."""
+    only its starter (RT-6.14), an agent's post for the agents it names nobody, but a BLOCKED or NO
+    one the starter (step 8)."""
     if p.get("names_others"):
-        return mine and bool(p.get("blocked"))
+        return mine and bool(p.get("starter_too"))
     return mine or not p.get("fyi")
 
 
@@ -185,7 +185,7 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
     its server answers (RT-6.21), one in a thread it posted in, or holding the
     👑 one that names no agent (RT-6.6 step 5), wakes it at once unless it is an agent's
     fyi post in a thread the agent did not start (RT-6.14), an agent's post that names
-    others (names_others, step 8; a BLOCKED one still wakes the starter) or gated (RT-6.16);
+    others (names_others, step 8; BLOCKED or NO still wakes the starter) or gated (RT-6.16);
     holding the 👑, a human's reply in another agent's thread (agent_thread)
     wakes it in no way but a name (RT-6.6 step 5);
     `plain` (RT-6.53 step 6, #1057) decides per post instead of `coordinator`: a person's plain

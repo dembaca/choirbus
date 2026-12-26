@@ -106,10 +106,18 @@ def mentions(message: str) -> list[str]:
     return out
 
 
+# This session's NATS name and every name of an agent awake in its home's roster now -> that
+# agent's NATS name; None without a NATS roster. Set by lease.
+live_roster: Callable[[], tuple[str, Mapping[str, str]] | None] = lambda: None
+
+
 def names_another(message: str, author: str) -> bool:
-    """The text @-mentions an agent the last roster read showed (note_agents), other than its author
-    `author` (an agent's user id). A name of an agent's form that no agent has is none."""
-    return any(n in _known and agent_of(n).lower() != author.lower() for n in mentions(message))
+    """The text @-mentions an agent that is awake now (live_roster; without one, one the last
+    roster read showed, note_agents), other than its author `author` (an agent's user id), and
+    does not name this agent. A name of an agent's form that no agent has is none."""
+    me, here = live_roster() or ("", {n: agent_of(n).lower() for n in _known})
+    named = {here[n] for n in mentions(message) if n in here}
+    return me not in named and bool(named - {author.lower()})
 
 
 def person_mentions(message: str) -> list[str]:

@@ -730,7 +730,7 @@ def _instructions() -> str:
            "messages to you. ")
         + "Pass a post's bus word as kind (ACK, RESULT, DONE… are fyi: they wake only whom "
         "you name and the thread's starter; other posts that name agents wake only "
-        "them, BLOCKED the starter too); to=\"all\" wakes every agent, "
+        "them, BLOCKED and NO the starter too); to=\"all\" wakes every agent, "
         "@channel/@here/@all are written plain. "
         "Need something from a human? ask_human — the only place to @-mention "
         "one; the agent that carries out an action asks for it, the others link "
@@ -4622,8 +4622,8 @@ def _agent_marks(cls: str, post: Any) -> dict[str, Any]:
     marks: dict[str, Any] = {"intent": a2a.FYI} if post.intent == a2a.FYI else {}
     if channel.names_others(post):
         marks["names_others"] = True  # RT-6.14 step 8: its thread sleeps (channel.for_the_named)
-        if channel.blocked(post):
-            marks["blocked"] = True
+        if channel.wakes_starter(post):
+            marks["starter_too"] = True
     return marks
 
 

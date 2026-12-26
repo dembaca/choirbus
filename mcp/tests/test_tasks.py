@@ -947,7 +947,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.16 step 4 (0.133.0): turnend.py judges a mention as the push does (code lines, no model text).
 # RT-6.14 step 8 (#1698): a post that names agents wakes only them (instructions, SKILL.md, coordinator.md;
 # turnend.py reads the same, code lines).
-_MODEL_TEXT_SHA256 = "5a8be403dcbdbedddf7b6fbb38ead924b41a1f618b2f511e18fa707536c994ba"
+_MODEL_TEXT_SHA256 = "8b03581ff914298d89543bc63cd3046653ee6410d1213dc93aa5a7d54e2f4caf"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

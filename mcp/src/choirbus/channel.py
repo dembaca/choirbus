@@ -274,15 +274,16 @@ def names_others(post: Post) -> bool:
     return tasks.names_another(post.message, post.user_id)
 
 
-def blocked(post: Post) -> bool:
-    """A `BLOCKED` post: it wakes its thread's starter also where it names others (RT-6.14 step 8)."""
-    return (post.kind or a2a.word(post.message) or "").upper() == "BLOCKED"
+def wakes_starter(post: Post) -> bool:
+    """A `BLOCKED` or `NO` post: it wakes its thread's starter, who waits on it, also where it
+    names others (RT-6.14 step 8)."""
+    return (post.kind or a2a.word(post.message) or "").upper() in ("BLOCKED", "NO")
 
 
 def for_the_named(item: Mapping[str, Any], my_root: bool) -> bool:
     """RT-6.14 step 8: the item is an agent's post for the agents it names (names_others), which
-    leaves this thread asleep; a BLOCKED one not where this agent started it (`my_root`)."""
-    return bool(item.get("names_others")) and not (my_root and item.get("blocked"))
+    leaves this thread asleep; a BLOCKED or NO one not where this agent started it (`my_root`)."""
+    return bool(item.get("names_others")) and not (my_root and item.get("starter_too"))
 
 
 # What wakes by itself: for this agent alone, or one the server raises (RT-6.19).
@@ -336,7 +337,7 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     who waits for it; the coordinator and others in the thread get it in the
     digest. An agent's post that names agents (item names_others,
     RT-6.14 step 8) wakes only those: the rest of its thread, its starter
-    included, gets it in the digest; a BLOCKED one still wakes the starter.
+    included, gets it in the digest; a BLOCKED or NO one still wakes the starter.
     In a guest channel (item guest, RT-6.22) only a mention, a DM, a
     reaction or a reply in its own thread wakes it: no broadcast, no
     coordinator, and what does not wake goes into no digest either. In the

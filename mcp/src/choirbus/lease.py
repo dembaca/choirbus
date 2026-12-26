@@ -1874,6 +1874,21 @@ def _awake(row: Mapping[str, Any]) -> bool:
     return bool(row["reachable"]) and not row.get("silent") and str(row.get("status") or "") != "idle"
 
 
+def _live_roster() -> tuple[str, dict[str, str]] | None:
+    """tasks.live_roster (RT-6.14 step 8), from the NATS rows in memory: the agents awake now
+    (_awake; one that said bye has no row) and this one, by every name of theirs."""
+    source = _nats_source
+    if source is None or not nats_roster_on(_nats_home):
+        return None
+    me = source.own_name().lower()
+    return me, {str(n).lower(): str(r["id"]).lower()
+                for r in source.roster_rows(_nats_home) if _awake(r) or str(r["id"]).lower() == me
+                for n in (r["id"], r.get("username"), *(r.get("names") or ())) if n}
+
+
+tasks.live_roster = _live_roster
+
+
 def asleep_names() -> frozenset[str]:
     """The NATS names of the home's roster that are not awake now (_awake: silent, or their card
     💤 `idle`), from the NATS roster alone, no read; empty off NATS or while it is not readable.
