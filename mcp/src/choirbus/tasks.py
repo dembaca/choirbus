@@ -119,8 +119,11 @@ def names_another(message: str, author: str) -> bool:
     """The text @-mentions an agent that is awake now (live_roster; without one, one the last
     roster read showed, note_agents), other than its author `author` (an agent's user id), and
     does not name this agent. A name of an agent's form that no agent has is none."""
+    names = mentions(message)
+    if not names:
+        return False  # most posts: no roster to build
     me, here = live_roster() or ("", {n: agent_of(n).lower() for n in _known})
-    named = {here[n] for n in mentions(message) if n in here}
+    named = {here[n] for n in names if n in here}
     return me not in named and bool(named - {author.lower()})
 
 

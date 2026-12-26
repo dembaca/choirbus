@@ -1032,7 +1032,7 @@ async def _last(client: ChatPort, query: Mapping[str, str],
 def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
           agent_threads: Collection[str] = (),
           mine: Mapping[str, tuple[bool, bool]] | None = None,
-          joined_open: Collection[str] = ()) -> dict[str, Any]:
+          joined_open: Collection[str] = (), home: bool = True) -> dict[str, Any]:
     intent = post.intent or ""
     out: dict[str, Any] = {
         "id": post.id,
@@ -1049,8 +1049,8 @@ def _slim(post: Post, agents: set[str], gated: set[str], absent: set[str],
         "quiet": post.kind in a2a.QUIET and post.user_id in agents,
         "gated": post.id in gated,
         "names_agent": bool(tasks.mentions(post.message)),
-        # RT-6.14 step 8: an agent's post for the agents it names; BLOCKED or NO wakes its starter too.
-        "names_others": channel.names_others(post) and post.user_id in agents,
+        # RT-6.14 step 8: an agent's post for the agents it names; BLOCKED, NO or CANCEL wakes its starter too.
+        "names_others": home and post.user_id in agents and channel.names_others(post),
         "starter_too": channel.wakes_starter(post),
         # RT-6.6 step 15: another agent's new HELLO that leaves it free for a TASK wakes the holder,
         # another owner's within the budget (_joined_open).
@@ -1202,6 +1202,7 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
     # RT-6.63 step 5: a post held from this agent shows only who sent it
     raw = await foreignview.shown(client, await _raw_posts(client, cid, since, limit), uid)
     agents = await _agent_authors(client, raw)
+    home = cid == await lease.home_id(client)  # RT-6.14 step 8: names_others counts only there
     for p in raw:
         gate.saw(p)  # its author posted in its thread (RT-6.6 step 5)
     with gate.thread_reads(MAX_THREAD_READS):  # RT-6.6 step 5: a busy channel, bounded cost
@@ -1215,7 +1216,7 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
     opened = await _joined_open(client, raw, agents)
     # Which channel this is, for choirbus-poll.sh to say: as asked, else the work channel's name.
     return 200, {"channel": query.get("channel", "") or client.work_channel_name,
-                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened) for p in raw]}
+                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened, home) for p in raw]}
 
 
 async def _agent_authors(client: ChatPort, raw: Sequence[Post]) -> set[str]:

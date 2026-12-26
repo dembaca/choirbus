@@ -48,7 +48,14 @@ def test_a_post_that_names_an_agent_leaves_the_rest_of_the_thread_asleep(message
     assert not _wakes(item)
     assert not _wakes(item, my_root=True)  # the starter too
     assert not _wakes(item, coordinator=True)
-    assert not _wakes(item | {"guest": True}, my_root=True)
+
+
+@pytest.mark.parametrize("where", ["guest", "lobby"])
+def test_a_guest_channel_and_the_lobby_wake_the_thread_as_before(where):
+    """No digest is kept there, so the reply would be lost."""
+    item = _item(_post("@agent-named rebase")) | {where: True}
+    assert _wakes(item)
+    assert _wakes(item, my_root=True)
 
 
 @pytest.mark.parametrize("message", ["main is green again", "@dembaca has merged it",
@@ -88,18 +95,62 @@ def test_an_fyi_post_keeps_its_own_rule():
     assert not _wakes(item)
 
 
-@pytest.mark.parametrize("word", ["BLOCKED", "NO"])
-def test_a_blocked_or_no_post_naming_another_still_wakes_the_starter(word):
+@pytest.mark.parametrize("word", ["BLOCKED", "NO", "CANCEL"])
+def test_a_blocked_no_or_cancel_post_naming_another_still_wakes_the_starter(word):
     item = _item(_post(f"{word} @agent-named needs the key", word=word))
     assert _wakes(item, my_root=True)
-    assert _wakes(item | {"guest": True}, my_root=True)
     assert not _wakes(item)
+
+
+@pytest.mark.parametrize("word", ["HANDOVER", "DELEGATE"])
+def test_a_handover_or_delegate_naming_another_does_not_wake_the_starter(word):
+    assert not _wakes(_item(_post(f"{word} @agent-named take it", word=word)), my_root=True)
 
 
 def test_the_digest_still_carries_the_post():
     post = _post("@agent-named rebase, please")
     content = channel.digest([_item(post) | {"post": {"id": PID, "message": post.message}}], 0)
     assert "@agent-named rebase, please" in content["content"]
+
+
+async def test_a_post_outside_the_home_is_counted_receipted_and_due_as_before(monkeypatch):
+    """A guest channel or the lobby: the old rule on the counter, the receipt, /v1/posts and the
+    answer due too."""
+    there = "g" * 26
+    post = _post("BLOCKED @agent-named", word="BLOCKED")
+    post = post_of({"id": PID, "user_id": PEER, "root_id": ROOT, "channel_id": there, "message": post.message,
+                    "props": {"a2a": a2a.annotate(post.message, kind="BLOCKED")}, "create_at": 1_000})
+    client = Chat(_root(PEER), post)
+
+    async def mine(item, uid, **_):
+        return True
+
+    assert await gate.left_to_named(client, post, ME) is False
+    inbox = WebSocketInbox(client=client, in_my_thread=mine)
+    inbox._bot_user_id = ME
+    event = ClassifiedEvent(kind="watched_channel", post=post)
+    event.for_named = await inbox._for_named(event)
+    inbox._queue.put_nowait(event)
+    assert sum(row.waiting for row in inbox.queued()) == 1
+    await receipt.arrived(client, post, ME, False, True)
+    receipt.delivered([PID])
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert client.reacted == [PID]
+    assert hookapi._slim(post, {PEER}, set(), set(), home=False)["names_others"] is False
+
+    async def my_id(_client):
+        return ME
+
+    async def in_mine(item, uid):
+        return True
+
+    monkeypatch.setattr(server, "_get_client", lambda: client)
+    monkeypatch.setattr(server, "_my_id", my_id)
+    monkeypatch.setattr(server, "_in_my_thread", in_mine)
+    item = _item(post, guest=True) | {"post": {"root_id": ROOT, "channel": "there", "author": "agent-peer"}}
+    await server._note_unanswered([ClassifiedEvent(kind="watched_channel", post=post, guest=True)], [item])
+    assert unanswered.read(ME)
 
 
 # --- the roster as it stands (over NATS) ----------------------------------------------------
@@ -159,6 +210,14 @@ async def test_a_roster_that_cannot_be_read_wakes_the_thread_and_keeps_the_post(
     assert sum(row.waiting for row in inbox.queued()) == 1
 
 
+def test_the_listener_judges_anew_so_a_named_agent_gone_later_wakes_the_thread_late(monkeypatch):
+    _roster_of(monkeypatch, _row(NAMED, "agent-named", "cb-named"))
+    post = _post("@agent-named rebase")
+    assert not _heard(post)
+    lease._nats_source.rows.pop()
+    assert _heard(post)
+
+
 def test_a_post_naming_me_by_my_bridge_bot_is_not_one_for_others(monkeypatch):
     _roster_of(monkeypatch, _row(NAMED, "agent-named", "cb-named"))
     post = _post("@cb-me and @cb-named rebase")
@@ -185,7 +244,7 @@ def test_the_listener_sleeps_over_a_thread_post_that_names_another():
     assert _heard(_post("main is green"))
     assert _heard(_post("@agent-me and @agent-named rebase"))
     assert _heard(_post("@agent-named rebase"), absent=True)
-    for word in ("BLOCKED", "NO"):
+    for word in ("BLOCKED", "NO", "CANCEL"):
         waited = _post(f"{word} @agent-named", word=word)
         assert _heard(waited, my_root=True)
         assert not _heard(waited)
@@ -216,6 +275,7 @@ def _root(user):
     ("BLOCKED @agent-named", "BLOCKED", ME, False),
     ("BLOCKED @agent-named", "BLOCKED", PEER, True),
     ("NO, ask @agent-named", "NO", ME, False),
+    ("CANCEL @agent-named", "CANCEL", ME, False),
     ("main is green", "", ME, False),
 ])
 async def test_a_post_left_to_the_named_is_neither_counted_nor_receipted(message, word, starter, left,

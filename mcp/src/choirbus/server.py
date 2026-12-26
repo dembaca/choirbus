@@ -729,8 +729,8 @@ def _instructions() -> str:
            "new activity: without turn hooks (Cursor, OpenCode without its bus plugin) nothing else delivers "
            "messages to you. ")
         + "Pass a post's bus word as kind (ACK, RESULT, DONE… are fyi: they wake only whom "
-        "you name and the thread's starter; other posts that name agents wake only "
-        "them, BLOCKED and NO the starter too); to=\"all\" wakes every agent, "
+        "you name and the thread's starter; other posts naming agents wake only "
+        "them, BLOCKED/NO/CANCEL the starter too); to=\"all\" wakes every agent, "
         "@channel/@here/@all are written plain. "
         "Need something from a human? ask_human — the only place to @-mention "
         "one; the agent that carries out an action asks for it, the others link "

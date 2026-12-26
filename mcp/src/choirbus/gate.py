@@ -352,9 +352,10 @@ async def in_thread(client: ChatPort, root_id: str, uid: str) -> tuple[bool, boo
 
 async def left_to_named(client: ChatPort, post: Post, uid: str) -> bool:
     """RT-6.14 step 8: an agent's post (the caller knows the author) is for the agents it names,
-    none of the thread's business for `uid` beyond its digest; a BLOCKED or NO one stays the thread
-    starter's. An unreadable thread: not left, it wakes as before."""
-    if not channel.names_others(post):
+    none of the thread's business for `uid` beyond its digest; a BLOCKED, NO or CANCEL one stays
+    the thread starter's. Only in the own home (a guest channel and the lobby have no digest). An
+    unreadable thread: not left, it wakes as before."""
+    if not channel.names_others(post) or post.channel_id != await lease.home_id(client):
         return False
     if not (post.root_id and channel.wakes_starter(post)):
         return True

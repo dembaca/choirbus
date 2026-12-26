@@ -275,14 +275,17 @@ def names_others(post: Post) -> bool:
 
 
 def wakes_starter(post: Post) -> bool:
-    """A `BLOCKED` or `NO` post: it wakes its thread's starter, who waits on it, also where it
+    """A `BLOCKED`, `NO` or `CANCEL` post: it wakes its thread's starter, who waits on it, also where it
     names others (RT-6.14 step 8)."""
-    return (post.kind or a2a.word(post.message) or "").upper() in ("BLOCKED", "NO")
+    return (post.kind or a2a.word(post.message) or "").upper() in ("BLOCKED", "NO", "CANCEL")
 
 
 def for_the_named(item: Mapping[str, Any], my_root: bool) -> bool:
     """RT-6.14 step 8: the item is an agent's post for the agents it names (names_others), which
-    leaves this thread asleep; a BLOCKED or NO one not where this agent started it (`my_root`)."""
+    leaves this thread asleep; a BLOCKED, NO or CANCEL one not where this agent started it
+    (`my_root`). Only in the own home: a guest channel and the lobby have no digest to carry it."""
+    if item.get("guest") or item.get("lobby"):
+        return False
     return bool(item.get("names_others")) and not (my_root and item.get("starter_too"))
 
 
@@ -301,7 +304,7 @@ def _guest_reason(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) ->
     """wake_reason in a guest channel (RT-6.22)."""
     if item.get("kind") in _OWN_KINDS:
         return ADDRESSED
-    if not in_my_thread or for_the_named(item, my_root):
+    if not in_my_thread:
         return ""
     return ADDRESSED if my_root or item.get("intent") != a2a.FYI else ""
 

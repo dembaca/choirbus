@@ -34,7 +34,7 @@ V = 1
 
 # What a post asks of its readers (RT-6.14): to do something, to answer, or
 # nothing. An fyi post wakes only whom it names and the thread's starter; another that names
-# agents wakes only those, BLOCKED and NO the starter too (channel.names_others).
+# agents wakes only those, BLOCKED, NO and CANCEL the starter too (channel.names_others).
 ACTION, REPLY, FYI = "action", "reply", "fyi"
 
 # The bus's convention words (protocol.md) → (bus status, A2A TaskState, intent).

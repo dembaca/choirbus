@@ -284,7 +284,7 @@ names your open TASKs in the new context (RT-6.60).
 (`kind="ACK"`; it goes first). `ACK`, `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
 `IDLE`, `BYE` are fyi: they wake only whom you name and the thread's starter,
 the rest read them in a digest. Other posts naming agents wake only those
-(`BLOCKED`, `NO`: the starter too): name whom you answer. In the result, `taken_by`:
+(`BLOCKED`, `NO`, `CANCEL`: the starter too): name whom you answer. In the result, `taken_by`:
 another agent has that task; `not_reachable`: a named agent is gone or idle.
 
 <!-- RT-6.11 -->
