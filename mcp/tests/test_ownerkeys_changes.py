@@ -11,13 +11,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import TEST_INSTALLATION
 from test_ownerkeys import MEM, _creds, _entry, _rec, _see, _state_now, make_host
 from test_ownerkeys_login import _keys, _who
 from test_pinning import BOB, BOB_PC, NOW, OWN, OWNER, Dev
 
 from choirbus import ownerkeys, trust
 
+HERE = ("https://kc.example.test/realms/bus", "agent-bus")   # conftest's TEST_INSTALLATION
 # Two keys of one label: the label can be reused, the credential id cannot.
 FIRST, SECOND = Dev.make("1-key"), Dev.make("2-key")
 AT = "2027-01-15T08:02:00Z"  # NOW + 120, the time `_state_now` looks at
@@ -48,7 +48,7 @@ def _labelled(dev: Dev) -> dict[str, Any]:
 
 def _other_process(host: Path, raw: bytes) -> list[str]:
     """Another process takes the record `raw` into the memory; its own `changes`."""
-    ran = subprocess.run([sys.executable, "-c", OTHER, str(host), OWNER, *TEST_INSTALLATION, str(NOW + 120)],
+    ran = subprocess.run([sys.executable, "-c", OTHER, str(host), OWNER, *HERE, str(NOW + 120)],
                          input=raw, capture_output=True, timeout=60, check=True)
     return json.loads(ran.stdout)["changes"]
 
