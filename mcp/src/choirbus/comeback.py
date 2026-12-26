@@ -4,7 +4,8 @@ What comes back from the people's consumer: a mention of the agent, a reply in a
 the thread of an ask of its own. A plain post in the home, a reply in somebody else's thread, a remark and a
 verdict on a permission prompt never do by that path. What the bridge's history brings at the inbox's backfill
 (the read mark's posts, a day back) comes whatever its kind (`Entry.plain`): the crown holder's plain posts and a
-person's reply in another agent's thread too, as before. By the post's age, now (the later of the host's clock
+person's reply in another agent's thread too, as before; so does a post of the people's consumer that counts as
+today after a crash (`backlog.TODAY`), which is judged here all the same. By the post's age, now (the later of the host's clock
 and the server's) minus its server time:
 
 - up to TRUST_SEC: as a live post, marked `replayed`;
@@ -102,7 +103,8 @@ class Entry:
     """One post to judge: its id, its age (s), whether it names the agent, whether it comes from a backlog that
     is not whole (`cut`: a mention alone goes on), and of a reply its thread as the session's own records know it
     (`local`: None where they do not) with the channel and the Mattermost root to read it by ("" none). `plain`:
-    the bridge's history brought it, so it goes on whatever its kind, as a post that names the agent does."""
+    the bridge's history brought it, or it counts as today after a crash (`backlog.TODAY`), so it goes on whatever
+    its kind, as a post that names the agent does."""
 
     post_id: str
     age: float
@@ -116,7 +118,7 @@ class Entry:
 
     @property
     def goes(self) -> bool:
-        """It goes on without a thread of the agent's: it names the agent, or the history brought it."""
+        """It goes on without a thread of the agent's: it names the agent, or it goes on whatever its kind."""
         return self.mention or self.plain
 
 

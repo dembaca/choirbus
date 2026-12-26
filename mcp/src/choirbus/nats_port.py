@@ -203,6 +203,7 @@ _NONCE = "nats_nonce"  # after the props prefix: tells a post its own copy
 _ROOT = "nats_root"  # after the props prefix: the NATS post a Mattermost post answers
 _NATS_ID = MIRROR_PROP  # after the props prefix: the NATS post the bridge's copy mirrors (RT-6.36 step 4)
 _A2A_KIND = "a2a_kind"  # after the props prefix: the kind of the NATS post a bridge's copy mirrors (a2a.BRIDGE_KEYS)
+_OWN = "@own"  # `NatsPort._copy_sender`: the copy stands under this session's own bot (no NATS name has an @)
 # Plan B piece 6 (RT-6.11): an ask over NATS carries its card, its alternatives and the one person it
 # mentions as flat props after the props prefix; the bridge posts the card and keeps that one mention.
 _ASK_CARD = "ask_card"  # the ask's attachments (its card, a debug card after it) as JSON text
@@ -3907,34 +3908,39 @@ class NatsPort:
 
     async def _back_copy(self, root: Post, nats: str, ch: str, key: str) -> comeback.Thread:
         """The thread of the bridge's copy `root` of the NATS post `nats`: the session's own records first
-        (`_back_local`), then the copy's sender and kind: under the session's own bot it is the session's, an
-        ask (no longer in its asks file) a closed ask; a guest thread the session took part in is its thread
-        unless it is an ask whose sender nothing names; a copy under the bridge's bot whose sender nothing
-        names is not read (comeback.UNREAD: never trusted)."""
+        (`_back_local`), then the copy's sender (`_copy_sender`) and kind: under the session's own bot it is the
+        session's, an ask (no longer in its asks file) a closed ask; a guest thread the session took part in is
+        its thread unless it is an ask whose sender nothing names; a copy whose sender nothing names is not
+        read (comeback.UNREAD: never trusted, since it may be the session's own); only one under another
+        agent's bot is somebody else's."""
         local = self._back_local([nats])
         if local is not None:
             return local
         ask = a2a.ASK in (root.kind, root.props.get(f"{self._s.props_prefix}{_A2A_KIND}"))
-        if await self._under_my_bot(root, ch):
+        sender = await self._copy_sender(root, ch)
+        if sender == _OWN:
             return comeback.Thread(comeback.CLOSED_ASK if ask else comeback.MINE)
         guest = bool(key) and nats in ownpost.guest_threads(key)
         if guest and not ask:
             return comeback.Thread(comeback.MINE)
-        if await self._under_bridge(root):
+        if not sender:
             return comeback.Thread(comeback.UNREAD)
         return comeback.Thread(comeback.MINE if guest else comeback.NOT_MINE)
 
-    async def _under_my_bot(self, root: Post, ch: str) -> bool:
-        """Whether the bridge's copy `root` in `ch` stands under the bot of this session's own NATS name."""
+    async def _copy_sender(self, root: Post, ch: str) -> str:
+        """Whose bot the bridge's copy `root` in `ch` stands under, by the records `_agent_bot` reads: _OWN for
+        this session's own, the NATS name of another agent whose bot it is, "" where nothing names the bot (no
+        bus, no record of the bridge for that id, the bridge's own bot: no session can tell it, ADR-032)."""
         bus = self._live()
         if bus is None or not bus.name:
-            return False
-        return bool(await self._agent_bot(root.user_id, ch, {bus.name}))
-
-    async def _under_bridge(self, root: Post) -> bool:
-        """Whether the copy `root` stands under the bridge's own bot."""
-        bridge = await self._bridge()
-        return bool(bridge) and root.user_id == bridge
+            return ""
+        if await self._agent_bot(root.user_id, ch, {bus.name}):
+            return _OWN
+        rec = bus.recorded_agent(root.user_id)
+        other = rec.agent if rec is not None else ""
+        if other and await self._agent_bot(root.user_id, ch, {other}):
+            return other
+        return ""
 
     def _back_entry(self, post: Post, ch: str, names: tuple[str, str, frozenset[str]], *, cut: bool = False,
                     nats_root: str = "", mm_root: str = "", plain: bool = False) -> comeback.Entry:
@@ -3959,7 +3965,7 @@ class NatsPort:
         m = ev.message
         return self._back_entry(post, ev.where, names, cut=ev.off == backlog.CUT,
                                 nats_root=post_id(ev.where, m.root) if m.root is not None else "",
-                                mm_root=m.mm_root or "")
+                                mm_root=m.mm_root or "", plain=ev.off == backlog.TODAY)
 
     async def _on_people_off(self, events: list[natsbus.PersonEvent]) -> None:
         """The bus's posts from while no process ran, all of a channel's verdict before any is handed on
@@ -3979,16 +3985,25 @@ class NatsPort:
             self._back[entries[pid]] = verdict
 
     async def _came_back(self, ev: natsbus.PersonEvent, post: Post) -> comeback.Verdict:
-        """The verdict on a person's post the bus hands on (RT-6.65 step 8): kept as it is unless it goes on
-        only as one from while the session was off (`ev.off`); then as `_on_people_off` judged it, or judged
-        now where the bus did not ask ahead."""
+        """The verdict on a person's post the bus hands on (RT-6.65 step 8): kept as it is where it is live or
+        on an open ask; one of the backlog that is neither (`ev.off`: from while the session was off, or one that
+        counts as today after a crash) as `_on_people_off` judged it, or judged now where the bus did not ask
+        ahead. Where it cannot be judged it comes all the same, `stale` (comeback.UNJUDGED), as `read_back`'s:
+        `_on_person` took its key already, so a hand-over tried again would drop it. Never raises."""
         if not ev.off:
             return comeback.Verdict(True)
         got = self._back.pop((ev.where, ev.stream_seq), None)
         if got is not None:
             return got
-        entry = self._person_entry(ev, post, await self._own_names())
-        return (await comeback.judge([entry], self._reads()))[post.id]
+        try:
+            entry = self._person_entry(ev, post, await self._own_names())
+            return (await comeback.judge([entry], self._reads()))[post.id]
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — not judged: handed over, never trusted
+            log.warning("nats: a person's post read back in ~%s could not be judged (%s): it is handed over "
+                        "as stale", ev.where, type(exc).__name__)
+            return self._unjudged(post)
 
     def _floor_ms(self) -> int:
         """The time before which the bridge's history hands no person's post over (RT-6.65 step 8): this

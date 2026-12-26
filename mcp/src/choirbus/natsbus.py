@@ -2718,8 +2718,9 @@ class PersonEvent:
     message: PersonMessage
     # #1363: older than the connection's setup by PEOPLE_LATE_SEC: a replay after an outage
     replayed: bool = False
-    # RT-6.65 step 8 (#1645): a post that goes on only as one from while no process ran, backlog.OFF or backlog.CUT
-    # (`Backlog.off`): the port keeps of them what is for the agent; "" for every other event
+    # RT-6.65 step 8 (#1645): a post of the backlog that is not live, on no open ask: backlog.OFF or backlog.CUT
+    # (from while no process ran) or backlog.TODAY (it counts as today after a crash), as `Backlog.off` says: the
+    # port judges each by its age and its thread; "" for every other event
     off: str = ""
 
 
@@ -3218,8 +3219,8 @@ class NatsBus:
     on_people_off: Callable[[list[PersonEvent]], Awaitable[None]] | None = None
 
     async def _backlog_off(self, keep: list[BacklogItem]) -> dict[int, str]:
-        """Stream sequence -> backlog.OFF or backlog.CUT for the kept posts that go on only as ones from while no
-        process ran (`Backlog.off`). The port gets them all at once first (`on_people_off`), so it reads the
+        """Stream sequence -> backlog.OFF, backlog.CUT or backlog.TODAY for the kept posts the port judges before
+        they go on (`Backlog.off`). The port gets them all at once first (`on_people_off`), so it reads the
         threads of the newest replies first (comeback.judge); a failure there leaves each to its own hand-over."""
         b = self.backlog
         if b is None:

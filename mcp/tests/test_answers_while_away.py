@@ -163,10 +163,11 @@ def test_the_crash_rule(tmp_path: Path, ago: float, clean: bool, others: bool) -
         b.add("home", item, pending=2 - i)
     b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
     [(_ch, keep, _dropped)] = b.due(1001.0, ready=True)
-    # the post on no ask goes on either way: as today after a fresh crash, else as one from while no process ran,
-    # of which the port keeps what is for the agent (step 8, #1645)
+    # the post on no ask goes on either way: as today after a fresh crash (whatever its kind), else as one from
+    # while no process ran, of which the port keeps what is for the agent; the port judges both by age and thread
+    # (step 8, #1645)
     assert _seqs(keep) == [ASK + 1, ASK + 2]
-    assert b.off("home", ASK + 2) == ("" if others else backlog.OFF) and b.off("home", ASK + 1) == ""
+    assert b.off("home", ASK + 2) == (backlog.TODAY if others else backlog.OFF) and b.off("home", ASK + 1) == ""
 
 
 def test_the_marks_follow_the_handled_events_and_a_bye_is_a_clean_end(tmp_path: Path) -> None:

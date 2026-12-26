@@ -62,8 +62,22 @@ class Threads(History):
         return [a["thread"] for a in self.asked if a.get("thread")]
 
 
-def copy_raw(mm: str, nats_id: str, at_ms: int, kind: str = "", by: str = ME) -> dict[str, Any]:
-    """The bridge's copy of the NATS post `nats_id`, as its history answers it: under the agent's own bot."""
+# The bridge's bots, as its copies carry them: a Mattermost bot's id, never an agent's NATS name. The bridge's bot
+# records name the session's own (MY_BOT) and another agent's (OTHER_BOT); nothing names NO_BOT.
+BOT_PREFIX, OTHER = "bb-", "other-agent"
+MY_BOT, OTHER_BOT, NO_BOT = "w" * 26, "o" * 26, "u" * 26
+
+
+def bot_records(fake: Any) -> None:
+    """The bridge's signal names its bot prefix, and its bot records the two agents' bots (RT-6.44 step 3)."""
+    fake.prefixes["home"] = BOT_PREFIX
+    for agent, bot in ((ME, MY_BOT), (OTHER, OTHER_BOT)):
+        fake.records_by_bot_id[bot] = natsbus.BotRecord(agent, bot, f"{BOT_PREFIX}{agent}", "c" * 26, 1e12)
+
+
+def copy_raw(mm: str, nats_id: str, at_ms: int, kind: str = "", by: str = MY_BOT) -> dict[str, Any]:
+    """The bridge's copy of the NATS post `nats_id`, as its history answers it: under the agent's own bot (its
+    Mattermost bot's id, as a real copy carries it)."""
     props = {f"{P}nats_id": nats_id} | ({f"{P}a2a_kind": kind} if kind else {})
     return {"id": mm, "channel_id": WORK, "user_id": by, "root_id": "", "type": "", "message": "a post",
             "create_at": at_ms, "anchor": "", "bot": True, "props": props}
@@ -132,6 +146,7 @@ def process(monkeypatch: pytest.MonkeyPatch, path: Path, history: History | None
     """One server process of the session (no bot, ADR-032): its port and inbox, its bus and its backlog wired as
     nats_port does (`_backlog_of`, `use_bus`), the first login done."""
     port, _inner, fake = _world(monkeypatch)
+    bot_records(fake)
     port._people_ids["home"] = WORK
     port._history = history if history is not None else Threads([])  # type: ignore[method-assign]
     stats.set_user(ME)
@@ -532,12 +547,13 @@ async def test_a_mention_the_history_handed_over_does_not_come_again_from_the_co
     await p3.end()
 
 
-@pytest.mark.parametrize("ahead_ms", [0, 2000])
 async def test_a_mention_the_consumer_handed_over_does_not_come_again_from_the_history_in_the_next_process(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ahead_ms: int) -> None:
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """RT-6.65 (#1645): process 2 hands the mention over from the people's consumer; process 3's backfill reads the
-    bridge's history, which holds it under Mattermost's own time (`ahead_ms`: Mattermost's clock ahead of the NATS
-    server's): handed over already, it does not reach the agent twice."""
+    bridge's history, which holds it under Mattermost's own time, two seconds past the NATS server's (Mattermost's
+    clock ahead), so past the read mark the hand-over left: the read brings it, and only the marks file's `told`
+    keeps it from reaching the agent twice (at the very same time the read mark alone would)."""
+    ahead_ms = 2000
     path = tmp_path / "m.json"
     history = History([])
     await away(monkeypatch, path, "crash", history)  # a crash of a moment ago: this head reads the post back
@@ -551,9 +567,18 @@ async def test_a_mention_the_consumer_handed_over_does_not_come_again_from_the_h
 
     history.posts.append(person_raw(int(stored * 1000) + ahead_ms))
     p3 = process(monkeypatch, path, history)
+    asked: list[list[str]] = []
+    real = p3.inbox._queues
+
+    async def queues(post: Any, channel_type: str) -> bool:
+        asked.append([post.id, str(post.id in p3.inbox._seen_ids)])
+        return await real(post, channel_type)
+
+    monkeypatch.setattr(p3.inbox, "_queues", queues)
     await p3.port._on_event(Event("home", ALICE, 91, time.time(), Message("post", "nothing for you")))
     again = [i for i in await p3.items() if i["post"]["id"] == MM]
     assert again == [], lean(again)
+    assert [MM, "True"] in asked, f"the read brought it past the read mark, and `told` names it: {asked}"
     await p3.end()
 
 
@@ -716,7 +741,7 @@ async def test_a_reply_in_a_kept_guest_thread_that_is_no_ask_is_the_agents(monke
     """RT-6.65 step 8 (#1645): a guest thread the session took part in whose root is another agent's post, no
     ask: read once, and the reply there comes back trusted as in any thread of the agent's."""
     path = tmp_path / "m.json"
-    history = Threads([copy_raw(MM_COPY, "n1:home:7", now_ms() - 2 * HOUR_MS, by="o" * 26)])
+    history = Threads([copy_raw(MM_COPY, "n1:home:7", now_ms() - 2 * HOUR_MS, by=OTHER_BOT)])
     p1 = await first(monkeypatch, path, history)
     server.ownpost.record_guest(ME, "home", nats_port.Post(id="n1:home:7", message="DONE"))
     await p1.end()
@@ -746,6 +771,146 @@ async def test_a_reply_under_a_closed_ask_the_memory_holds_is_not_trusted(monkey
     assert item["from_trusted_human"] is False and item.get("expired") is True
     assert item.get(STALE) is True and item.get(STALE_HINT) == comeback.HINTS[comeback.ASK]
     assert history.threads_read() == []
+    await p2.end()
+
+
+@pytest.mark.parametrize("path_", ["the consumer", "the history"])
+async def test_a_reply_under_a_copy_whose_sender_nothing_names_is_not_trusted(monkeypatch: pytest.MonkeyPatch,
+                                                                              tmp_path: Path, path_: str) -> None:
+    """RT-6.65 step 8 (#1645, review finding): the ask no longer open is not the session's last post, and the
+    bot its copy stands under is one no record names (the bridge's record of the session's bot is gone): the
+    thread is read once, and whose it is stays unknown. The "go ahead" there is neither dropped as a reply in
+    somebody else's thread (the consumer's path) nor trusted as one (the history's): it comes `replayed` and
+    `stale`, with the hint of a thread not matched, and approves nothing."""
+    history = Threads([])
+    p1, p2, ask = await _closed_ask_reply(monkeypatch, tmp_path / "m.json", history, "none")
+    (copy,) = [p for p in history.posts if p["id"] == MM_COPY]
+    copy["user_id"] = NO_BOT
+    if path_ == "the consumer":
+        item = await _reply_to(p2, ask)
+    else:
+        history.posts.append(person_raw(now_ms() - 600_000, MM_REPLY, "go ahead", root=MM_COPY))
+        await _history_read(p2)
+        await p2.inbox._backfill()
+        (item,) = [i for i in await p2.items() if i["post"]["id"] == MM_REPLY]
+    assert item.get("replayed") is True and item["from_trusted_human"] is False
+    assert item.get(STALE) is True and item.get(STALE_HINT) == comeback.HINTS[comeback.UNMATCHED]
+    assert history.threads_read() == [MM_COPY], "read once"
+    assert asks.chosen_answers(ME).get(ask, "") == ""
+    await p2.end()
+
+
+# --- a crash after a part of the backlog was handed over (review finding) --------------------------
+
+async def _killed_before_the_second(monkeypatch: pytest.MonkeyPatch, path: Path, seq: int, second: bytes,
+                                    age: float, history: History | None = None) -> Proc:
+    """The session was off for three days. Process 2 hands the mention at `seq` over (the durable position moves
+    there, and what lies past it counts as today after a crash of its own); the post `second` after it still
+    waits in its queue when it is killed. Returns process 3, started within the consumer's hour, which gets
+    `second` again."""
+    ended(path, ago=3 * DAY + HOUR)
+    p2 = await back(monkeypatch, path, history)
+    await p2.deliver(seq, post_body("b" * 26), age=3 * DAY, pending=1)
+    await p2.deliver(seq + 1, second, age=age)
+    await p2.verdict()
+    got = await p2.inbox.wait_for_events(timeout_sec=0.4, max_events=1)
+    assert [e.post.id for e in got] == ["b" * 26]
+    m = backlog.load_marks(path)
+    assert m.seq == {"home": seq} and m.today["home"] <= seq + 1 and not m.clean  # `second` counts as today
+    await p2.end("kill")
+    p3 = await back(monkeypatch, path, history)
+    assert p3.backlog.fresh and p3.backlog.starts() == {"home": seq}
+    await p3.deliver(seq + 1, second, age=age)
+    await p3.verdict()
+    return p3
+
+
+async def test_an_old_mention_left_waiting_at_a_crash_comes_back_stale(monkeypatch: pytest.MonkeyPatch,
+                                                                       tmp_path: Path) -> None:
+    """RT-6.65 step 8 (#1645, review finding): two mentions of three days ago. Process 2 hands the first over
+    and is killed while the second waits; process 3 starts within the hour, where what lies past the position
+    counts as today. The second is still judged by its age: `replayed` and `stale`, never `from_trusted_human`."""
+    path = tmp_path / "m.json"
+    await away(monkeypatch, path, "bye")
+    p3 = await _killed_before_the_second(monkeypatch, path, 41, post_body(), 3 * DAY)
+    (item,) = await p3.items()
+    assert item["post"]["id"] == MM and item.get("replayed") is True
+    assert item["from_trusted_human"] is False and "trusted_human" not in item
+    assert item.get(STALE) is True and item.get(STALE_HINT) == comeback.HINTS[comeback.OLD]
+    assert backlog.load_marks(path).seq == {"home": 42}
+    await p3.end()
+
+
+async def test_a_yes_under_a_closed_ask_left_waiting_at_a_crash_comes_back_stale(monkeypatch: pytest.MonkeyPatch,
+                                                                                tmp_path: Path) -> None:
+    """RT-6.65 step 8 (#1645, review finding): as above, the second post a "yes" of an hour ago in the thread of
+    an ask of the session's no longer open: after the crash it is still judged by its thread, `stale` and
+    `expired`, and approves nothing."""
+    path = tmp_path / "m.json"
+    history = Threads([])
+    p1 = await first(monkeypatch, path, history)
+    ask = await _old_ask(p1)
+    asks.resolve(ME, ask)
+    await p1.end()
+    got = parse_post_id(ask)
+    assert got is not None
+    history.posts.append(ask_copy(ask, now_ms() - 25 * HOUR_MS))
+    seq = max(41, got[1] + 1)
+    yes = post_body(MM_REPLY, "yes", root=got[1], mm_root=MM_COPY)
+    p3 = await _killed_before_the_second(monkeypatch, path, seq, yes, HOUR, history)
+    (item,) = await p3.items()
+    assert item["post"]["id"] == MM_REPLY and item.get("replayed") is True
+    assert item["from_trusted_human"] is False and item.get("expired") is True
+    assert item.get(STALE) is True and item.get(STALE_HINT) == comeback.HINTS[comeback.ASK]
+    assert asks.chosen_answers(ME).get(ask, "") == ""
+    await p3.end()
+
+
+async def test_a_plain_post_left_waiting_at_a_crash_still_comes_back(monkeypatch: pytest.MonkeyPatch,
+                                                                    tmp_path: Path) -> None:
+    """RT-6.65 steps 4 and 8: the crash rule stays for what is young. A plain home post (no mention) that the
+    process got live and had not handed over when it was killed goes on in the next one, started within the
+    hour, as it would have today: `replayed` and trusted, whatever its kind."""
+    path = tmp_path / "m.json"
+    await away(monkeypatch, path, "bye")
+    p2 = await back(monkeypatch, path)
+    await p2.verdict()
+    await p2.deliver(41, post_body(MM, "lunch at twelve?"), age=1.0)
+    m = backlog.load_marks(path)
+    assert m.seq == {"home": 40} and m.today == {"home": 41}
+    await p2.end("kill")
+    p3 = await back(monkeypatch, path)
+    assert p3.backlog.fresh
+    await p3.deliver(41, post_body(MM, "lunch at twelve?"), age=30.0)
+    await p3.verdict()
+    (item,) = await p3.items()
+    assert item["post"]["id"] == MM and item["kind"] == "watched_channel" and item.get("replayed") is True
+    assert item["from_trusted_human"] is True and STALE not in item
+    await p3.end()
+
+
+# --- a verdict that cannot be had on the consumer's path (review point c) ---------------------------
+
+async def test_a_post_of_the_consumer_that_cannot_be_judged_comes_once_stale(monkeypatch: pytest.MonkeyPatch,
+                                                                            tmp_path: Path) -> None:
+    """RT-6.65 step 8 (#1645): the verdict on a mention the people's consumer reads back cannot be had (the
+    session's own names are not to be had). It is not lost to the retry (the port took its key before it asked):
+    it comes at once, `replayed` and `stale` with the hint of its own (comeback.UNJUDGED), and once."""
+    path = tmp_path / "m.json"
+    await away(monkeypatch, path, "bye")
+    p2 = await back(monkeypatch, path)
+    calls = await _unjudged(monkeypatch, p2)
+    await p2.deliver(41, post_body())
+    await p2.verdict()
+    items = await p2.items()
+    assert calls, "the verdict was asked for"
+    assert [i["post"]["id"] for i in items] == [MM], lean(items)
+    (item,) = items
+    assert item.get("replayed") is True and item["from_trusted_human"] is False and "trusted_human" not in item
+    assert item.get(STALE) is True and item.get(STALE_HINT) == comeback.HINTS[comeback.UNJUDGED]
+    assert backlog.load_marks(path).seq == {"home": 41}
+    await p2.deliver(41, post_body())  # a repeat
+    assert await p2.items() == []
     await p2.end()
 
 
@@ -779,7 +944,7 @@ async def test_an_ask_mode_post_read_back_stale_switches_nothing(monkeypatch: py
 async def test_a_stale_post_is_shown_to_neither_the_ask_mode_nor_the_mandate(monkeypatch: pytest.MonkeyPatch,
                                                                             tmp_path: Path) -> None:
     """RT-6.65 step 8 (#1645, review finding 2): the inbox asks neither `askroute.observe` nor `mandate.observe`
-    about a post read back `stale`, by either path; one not stale is shown to both as before."""
+    about a post the people's consumer read back `stale`; one not stale is shown to both as before."""
     import choirbus.websocket_inbox as wi
 
     seen: list[str] = []
@@ -791,21 +956,56 @@ async def test_a_stale_post_is_shown_to_neither_the_ask_mode_nor_the_mandate(mon
     monkeypatch.setattr(wi.askroute, "observe", observe)
     monkeypatch.setattr(wi.mandate, "observe", observe)
     path = tmp_path / "m.json"
-    history = Threads([])
-    await away(monkeypatch, path, "bye", history)
+    await away(monkeypatch, path, "bye")
     ended(path, ago=3 * DAY)
-    history.posts.append(person_raw(now_ms() - 2 * 86_400_000, "b" * 26))  # the history's, two days old
-    p2 = await back(monkeypatch, path, history)
-    await p2.deliver(41, post_body(MM), age=2 * DAY, pending=1)   # the consumer's, two days old
+    p2 = await back(monkeypatch, path)
+    await p2.deliver(41, post_body(MM), age=2 * DAY, pending=1)   # two days old
     await p2.deliver(42, post_body("c" * 26), age=600.0)          # and one of ten minutes ago
     await p2.verdict()
-    await _history_read(p2)
-    await p2.inbox._backfill()
     items = {i["post"]["id"]: i for i in await p2.items()}
     assert items[MM].get(STALE) is True and items["c" * 26]["from_trusted_human"] is True
-    assert MM not in seen and "b" * 26 not in seen and seen.count("c" * 26) == 2, seen
-    if "b" * 26 in items:
-        assert items["b" * 26].get(STALE) is True
+    assert MM not in seen and seen.count("c" * 26) == 2, seen
+    await p2.end()
+
+
+@pytest.mark.parametrize("judged", [True, False])
+async def test_a_stale_post_of_the_history_is_shown_to_neither_the_ask_mode_nor_the_mandate(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, judged: bool) -> None:
+    """RT-6.65 step 8 (#1645, review finding 2), RT-6.25 step 2: the bridge's history brings a trusted human's
+    `ask-mode coordinator` post of ten minutes ago (its read reaches a day back, so only a post that young). Where
+    the port judges it, it is the server's as ever: shown to `askroute.observe`, kept, no item. Where the port
+    cannot judge it, it comes `stale` (comeback.UNJUDGED): the backfill shows it to neither `askroute.observe`
+    nor `mandate.observe`, the home's mode stays, and the post reaches the agent as data."""
+    import choirbus.websocket_inbox as wi
+
+    seen: list[str] = []
+    real = wi.askroute.observe
+
+    async def observe(client: Any, post: Any, uid: str) -> bool:
+        seen.append(post.id)
+        return await real(client, post, uid)
+
+    monkeypatch.setattr(wi.askroute, "observe", observe)
+    path = tmp_path / "m.json"
+    history = Threads([])
+    await away(monkeypatch, path, "bye", history)
+    ended(path)
+    history.posts.append(person_raw(now_ms() - 600_000, "b" * 26, f"ask-mode coordinator\n@{ME} from now on"))
+    p2 = process(monkeypatch, path, history)
+    if not judged:
+        await _unjudged(monkeypatch, p2)
+    before = await server.askroute.mode(p2.client, ME)
+    await _history_read(p2)
+    items = [i for i in await p2.items() if i["post"]["id"] == "b" * 26]
+    if judged:
+        assert items == [] and "b" * 26 in seen
+        assert (await server.askroute.mode(p2.client, ME))[0] == "coordinator"
+    else:
+        (item,) = items
+        assert item.get(STALE) is True and item.get(STALE_HINT) == comeback.HINTS[comeback.UNJUDGED]
+        assert item["from_trusted_human"] is False
+        assert "b" * 26 not in seen, "a stale post is shown to no observer"
+        assert await server.askroute.mode(p2.client, ME) == before and before[0] == "direct"
     await p2.end()
 
 
@@ -845,7 +1045,7 @@ async def test_a_reply_in_another_agents_thread_comes_back_only_with_a_mention(m
     """RT-6.65 step 8 (#1645): the thread's root is the copy of another agent's post: a reply there that names
     this agent comes back as a mention, one that does not stays away."""
     path = tmp_path / "m.json"
-    history = Threads([copy_raw(MM_COPY, "n1:home:7", now_ms() - 2 * HOUR_MS, by="o" * 26)])
+    history = Threads([copy_raw(MM_COPY, "n1:home:7", now_ms() - 2 * HOUR_MS, by=OTHER_BOT)])
     await away(monkeypatch, path, "bye", history)
     p2 = await back(monkeypatch, path, history)
     await p2.deliver(41, post_body("s" * 26, "fine by me", root=7, mm_root=MM_COPY), pending=1)
@@ -1056,12 +1256,44 @@ async def test_a_reply_in_another_agents_thread_still_comes_from_the_history(mon
     await away(monkeypatch, path, "bye", history)
     ended(path)
     at = now_ms() - 600_000
-    history.posts += [copy_raw(MM_COPY, "n1:home:7", at - HOUR_MS, by="o" * 26),
+    history.posts += [copy_raw(MM_COPY, "n1:home:7", at - HOUR_MS, by=OTHER_BOT),
                       person_raw(at, MM_REPLY, "fine by me", root=MM_COPY)]
     p2 = process(monkeypatch, path, history)
     await _history_read(p2)
     (item,) = [i for i in await p2.items() if i["post"]["id"] == MM_REPLY]
     assert item.get("replayed") is True and item["from_trusted_human"] is True and STALE not in item
+    await p2.end()
+
+
+@pytest.mark.parametrize("judged", [True, False])
+async def test_a_stale_reply_in_another_agents_thread_is_not_the_crowns(monkeypatch: pytest.MonkeyPatch,
+                                                                       tmp_path: Path, judged: bool) -> None:
+    """RT-6.65 step 8 (#1645, review point d), RT-6.6 step 5: the crown holder returns, and the bridge's history
+    brings a trusted human's reply in a thread of a reachable peer. That reply is the peer's to answer: no
+    `for_crown`, and it does not wake the holder. Read back `stale` (here: not judged) it is the peer's just the
+    same: that it is no longer `from_trusted_human` does not make it the crown's task, with the gate on either."""
+    path = tmp_path / "m.json"
+    history = Threads([])
+    await away(monkeypatch, path, "bye", history)
+    ended(path)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
+
+    async def peers(_client: Any, root: str, _uid: str, *, circle: bool = False) -> bool:
+        return root == MM_COPY  # the thread of a peer that is reachable now (gate.other_agents_thread)
+
+    monkeypatch.setattr(server.gate, "other_agents_thread", peers)
+    at = now_ms() - 600_000
+    history.posts += [copy_raw(MM_COPY, "n1:home:7", at - HOUR_MS, by=OTHER_BOT),
+                      person_raw(at, MM_REPLY, "fine by me", root=MM_COPY)]
+    p2 = process(monkeypatch, path, history)
+    assert await server.gate.active(p2.client)
+    if not judged:
+        await _unjudged(monkeypatch, p2)
+    await _history_read(p2)
+    (item,) = [i for i in await _crown_items(p2) if i["post"]["id"] == MM_REPLY]
+    assert (item.get(STALE) is True) is not judged and item["from_trusted_human"] is judged
+    assert "for_crown" not in item, lean([item])
+    assert await server._push_addressed(dict(item), unsure=False) is False, "it does not wake the holder"
     await p2.end()
 
 
@@ -1077,7 +1309,7 @@ async def test_a_reply_of_the_history_left_without_a_thread_read_comes_stale(
     at = now_ms() - 600_000
     roots = [f"{k:02d}".rjust(26, "t") for k in range(22)]
     history.out = tuple(roots)
-    history.posts += [copy_raw(r, f"n1:home:{k + 1}", at - HOUR_MS, by="o" * 26) for k, r in enumerate(roots)]
+    history.posts += [copy_raw(r, f"n1:home:{k + 1}", at - HOUR_MS, by=OTHER_BOT) for k, r in enumerate(roots)]
     history.posts += [person_raw(at + 1000 * k, f"{k:02d}".rjust(26, "y"), "and this?", root=r)
                       for k, r in enumerate(roots)]
     p2 = process(monkeypatch, path, history)

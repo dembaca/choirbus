@@ -173,8 +173,8 @@ async def _switched(monkeypatch: pytest.MonkeyPatch, away: bool, where: str, sig
     taken = []
     ask_mode = inbox._ask_mode
 
-    async def watched(post: Any) -> bool:
-        if got := await ask_mode(post):
+    async def watched(post: Any, stale: str = "") -> bool:
+        if got := await ask_mode(post, stale):
             taken.append(post.message)
         return got
 

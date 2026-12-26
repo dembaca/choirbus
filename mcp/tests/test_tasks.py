@@ -944,7 +944,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1380 (0.132.0): instructions and runtime-claude-code.md: a permission prompt is answered by DM or in the console; ask for none (RT-6.13).
 # Merged with dev after #1380 and #1521's review: both texts.
 # #1521's smoke run (0.132.0): turnend.py reads a mention through a2a.visible (a code line, no model text).
-_MODEL_TEXT_SHA256 = "df8b76b508ee0327eda348039fcd32e2c7b215bf7df31143a26b69eb47b4f4d7"
+_MODEL_TEXT_SHA256 = "678e5858df0bdcf6bcca9acda46d464daeaefcf158e36a9cfd20a54b55354eea"
 # RT-6.65 step 8 (#1645): `stale` and `stale_hint` in the instructions, wait_for_events' docstring, SKILL.md and the
 # pushed tag.
 # 0.119.0 (the version in the instructions, the bump).

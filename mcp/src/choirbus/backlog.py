@@ -18,7 +18,9 @@ the presences are read is it evaluated (`Backlog.due`):
 The crash rule: after a crash (no clean `bye`) whose last sign of life is under CRASH_SEC old, what came past
 the durable position counts as it would have today, every post and reaction; after a clean `bye`, or
 later, only answers to open asks count, and a post on no open ask goes on marked as one from while no process ran
-(`Backlog.off`, #1645): the port keeps of those what is for the agent (comeback). What the server stored after the process's first login began (up to
+(`Backlog.off`, #1645): the port keeps of those what is for the agent (comeback). A post that counts as today is
+marked too (TODAY): it goes on whatever its kind, but the port still judges it by its age and its thread, so one
+that was old already when the process before got it is no instruction after that process's crash either. What the server stored after the process's first login began (up to
 SKEW_SEC before it only past the handled position) is live and goes on whatever the verdict, on an open ask by the latest state per person; SETTLE_SEC runs from the last login that succeeded. What is held is never
 handed out before the verdict, and a verdict goes on in stream order; the server judges each released event as
 every other, the 24 h by its delivery too (RT-6.11).
@@ -60,7 +62,9 @@ SKEW_SEC = 5.0           # stored up to this long before the login is new still:
 DONE_CAP = 256           # the events past the durable position the file names as handled; past it the position moves
 TOLD_SEC = 14 * 86400.0  # a person's post handed over is named so long (`Marks.told`): the stream's and the history's 14 days
 TOLD_CAP = 1024          # and at most so many of them, the newest
-OFF, CUT = "off", "cut"  # a post from while no process ran (`Backlog.off`): of a whole backlog, of one that is not
+# A post that is not live, on no open ask (`Backlog.off`): from while no process ran, of a whole backlog (OFF) or
+# of one that is not (CUT); or one that counts as today after a crash (TODAY). The port judges each (comeback).
+OFF, CUT, TODAY = "off", "cut", "today"
 NEVER = 1 << 62          # no sequence: nothing past the position counts as today
 POST, REACTION, UNREACTION, ANSWER, OTHER = "post", "reaction", "unreaction", "answer", "other"
 
@@ -225,6 +229,17 @@ def _while_off(i: Item, processed: int) -> bool:
     never handed over by the one before (#1645); never one that process handed over or dropped past a held
     event (`done`), in a whole backlog and in one that is not."""
     return i.kind == POST and not i.live and not i.done and i.seq > processed
+
+
+def _how_off(i: Item, asks: frozenset[int], today: int) -> str:
+    """How a kept event goes on where the port must judge it first (`Backlog.off`): a post that is not live, on
+    no open ask. TODAY where it counts as today (a fresh crash: at `today` or later), else OFF; "" for every
+    other event."""
+    if i.kind != POST or i.live:
+        return ""
+    if i.target in asks:
+        return ""
+    return TODAY if i.seq >= today else OFF
 
 
 def lapsed(items: Iterable[Item], today: int) -> list[Item]:
@@ -578,7 +593,7 @@ class Backlog:
         processed, today = self._processed(ch)
         keep = survivors(c.items, c.asks, processed, today) if whole else self._lapsed(c, processed, today)
         if whole:
-            c.off.update({i.seq: OFF for i in keep if i.target not in c.asks and not _goes_on(i, today)})
+            c.off.update({i.seq: how for i in keep if (how := _how_off(i, c.asks, today))})
         self._note(ch, keep, whole)
         dropped = _others(c.items, keep)
         c.items, c.judged = [], True
@@ -611,9 +626,10 @@ class Backlog:
         return sorted([*keep, *cut], key=lambda i: i.seq)
 
     def off(self, ch: str, seq: int) -> str:
-        """Why a kept event of `ch` goes on, where only as a person's post from while no process ran (#1645): OFF
-        (a whole backlog: the port keeps a mention of the agent and a reply in its thread), CUT (not whole: a
-        mention alone); "" for every other event, which goes the usual way."""
+        """How a kept event of `ch` goes on where it is a person's post that is not live, on no open ask (#1645),
+        which the port judges by its age and its thread: OFF (from while no process ran, a whole backlog: the port
+        keeps a mention of the agent and a reply in its thread), CUT (not whole: a mention alone), TODAY (it counts
+        as today after a crash: whatever its kind); "" for every other event, which goes the usual way."""
         c = self._chans.get(ch)
         return c.off.get(seq, "") if c is not None else ""
 
