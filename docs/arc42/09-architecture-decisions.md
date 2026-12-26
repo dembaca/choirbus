@@ -9994,8 +9994,8 @@ Later: removal from the Mattermost channel (point 10), as its own decision.
 ## ADR-044: Monitoring of the central components with Prometheus and Grafana, then service health in the console
 
 **Status:** Accepted 2026-12-26 by the owner; proposed 2026-12-23, updated 2026-12-23 against the code it
-would change, targeted at 0.133.0. Asked for by the owner that day (#1406). Settles the scrape question left open in #190. Nothing
-here is built.
+would change, targeted at 0.133.0. Asked for by the owner that day (#1406). Settles the scrape question left open in #190. Built in
+0.133.0.
 
 **Context** (checked against `dev`): the console serves `/metrics`, and an unattended variant behind a
 scrape token (RT-6.43). The login service and the bridge serve `/healthz` only; the login service's

@@ -43,7 +43,7 @@ const FAULTS: Record<ServiceTile["id"], Record<string, string>> = {
     nats: "The bridge has lost its connection to NATS, so no posts are delivered.",
     stuck: "The bridge cannot deliver the posts of some homes.",
   },
-  console: { pin: "The release pin does not verify, so the console serves none." },
+  console: { pin: "The signature of the pinned release does not verify, so agents get no version from the console." },
 }
 
 export function sentence(tile: ServiceTile): string | null {
