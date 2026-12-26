@@ -2585,6 +2585,10 @@ request's "Yes, and here", "Once" and "No", a permission prompt's "Allow" and "D
 buttons give way to "Sending…", announced to screen readers; a failure brings them back with its reason. Nothing that is
 signed, sent or checked changes.
 
+**Note 2026-12-26: a connection that did not answer a send is replaced.** The console's server used it on, and the late
+answer ended its reading unseen; now it counts as a lost one
+([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
 ## ADR-016: The bus without a chat as its source
 
 **Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points
