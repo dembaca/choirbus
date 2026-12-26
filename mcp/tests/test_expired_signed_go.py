@@ -453,3 +453,57 @@ async def test_a_second_signature_that_also_runs_out_gives_no_second_notice(monk
         await w2.inbox.close()
     _ask_still_open()
     assert _store_files(tmp_path) == {}
+
+
+async def test_a_go_that_ran_out_waiting_when_a_no_was_handed_over_gives_no_notice_at_the_restart(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#1656 with RT-6.65 steps 4 and 7, through the bus and its backlog, with a real signed approval. The person
+    signs the go 60 and gives 👎 61 on the same ask; process 1 reads both 11 minutes after the signature: the go
+    has run out and waits as the notice, the 👎 is handed over, and the process dies (the durable people position
+    stays at 59, 61 is `done`). Process 2 reads both back. The 👎 is the person's last word (`backlog._last_word`),
+    so the go does not reach the port: neither a go nor an `expired` notice comes, and the cursor and the durable
+    position pass both. The ask stays open and no nonce is spent."""
+    from test_signed_go_after_crash import _process, _signed_go
+    from test_two_people_marks import _reaction_body
+
+    from choirbus import backlog
+
+    path, signed_at = tmp_path / "m.json", time.time()
+    ns, go_ns = int((signed_at - 60) * 1e9), int((signed_at + 1) * 1e9)
+
+    def reply(bus: Any, sseq: int, cseq: int, at_ns: int, pending: int = 0) -> str:
+        return f"$JS.ACK.BUS.{bus.name}_hu_home.1.{sseq}.{cseq}.{at_ns}.{pending}"
+
+    body, no = _signed_go(monkeypatch, tmp_path), _reaction_body(SEQ, "-1")
+    _later(monkeypatch)
+    w, bus = _process(monkeypatch, tmp_path, True)
+    try:
+        await w.inbox.ensure_connected()
+        await bus._on_person_deliver("home", "bus.hu.home.dembaca", reply(bus, 59, 1, ns), _reaction_body(SEQ + 400, "eyes"))
+        await bus._on_person_deliver("home", f"bus.ans.home.{OWNER}", reply(bus, 60, 2, go_ns), body)
+        await bus._on_person_deliver("home", f"bus.hu.home.{OWNER}", reply(bus, 61, 3, go_ns + 10**9), no)
+        notice, down = await w.inbox.take(timeout_sec=1, max_events=10)
+        assert (notice.raw.get("expired"), notice.raw.get("via"), notice.raw.get("signed")) == (True, "console", None)
+        assert down.raw.get("emoji") == "-1"
+        await w.inbox.ack([down])  # the 👎 reached the agent, the notice did not
+        marks = backlog.load_marks(path)
+        assert marks.seq == {"home": 59} and marks.done == {"home": [61]}
+    finally:
+        await w.inbox.close()
+    assert not asks.was_seen(ME, _key().replace(f"@{ANSWER_SEQ}", "@60"))  # the notice was not handed over
+    w, bus = _process(monkeypatch, tmp_path, False)
+    answers: list[AnswerEvent] = []
+    passed = bus.on_answer
+    bus.on_answer = lambda a: (answers.append(a), passed(a))[1]
+    try:
+        await w.inbox.ensure_connected()
+        await bus._on_person_deliver("home", f"bus.ans.home.{OWNER}", reply(bus, 60, 1, go_ns, 1), body)
+        await bus._on_person_deliver("home", f"bus.hu.home.{OWNER}", reply(bus, 61, 2, go_ns + 10**9), no)
+        await bus._backlog_tick()
+        got = await w.items(timeout=0.5)
+        assert [(i.get("kind"), i.get("expired"), i.get("signed"), i.get("emoji")) for _e, i in got] == []
+        assert answers == [], "the go that ran out went on past the person's no"
+        assert bus._last_seq["hu.home"] == 61 and backlog.load_marks(path).seq == {"home": 61}
+    finally:
+        await w.inbox.close()
+    assert _store_files(tmp_path) == {}
