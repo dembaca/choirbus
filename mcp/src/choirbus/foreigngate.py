@@ -567,10 +567,11 @@ def _lane_type(post: str) -> str | None:
 
 
 def _undecided(v: Any) -> bool:
-    """Judged again later: a follow not settled, or a hold while the carrier is not read."""
+    """Judged again later: a follow not settled, a hold while the carrier is not read, or a setting in doubt, which
+    frees nothing (`_frees`): the ask or slot of an earlier process is looked at once it can be read again."""
     if v.got == LATER:
         return True
-    return v.setting is not None and _waits(v.got, v.setting)
+    return v.setting is not None and (_waits(v.got, v.setting) or (v.got == PASS and not v.setting.sure))
 
 
 _ASKS = " asks"  # the timer of the asks that did not go out (no post id has a space)
