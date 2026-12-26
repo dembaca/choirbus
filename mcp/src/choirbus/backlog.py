@@ -222,8 +222,9 @@ def _goes_on(i: Item, today: int) -> bool:
 
 def _while_off(i: Item, processed: int) -> bool:
     """A person's post past the previous process's position that is not live: written while no process ran, or
-    never handed over by the one before (#1645)."""
-    return i.kind == POST and not i.live and i.seq > processed
+    never handed over by the one before (#1645); never one that process handed over or dropped past a held
+    event (`done`), in a whole backlog and in one that is not."""
+    return i.kind == POST and not i.live and not i.done and i.seq > processed
 
 
 def lapsed(items: Iterable[Item], today: int) -> list[Item]:

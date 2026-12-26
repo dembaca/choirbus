@@ -950,6 +950,38 @@ async def test_a_mention_survives_a_backlog_that_is_not_whole(monkeypatch: pytes
     await p2.end()
 
 
+@pytest.mark.parametrize("whole", [True, False])
+async def test_a_post_the_previous_process_handed_over_past_a_held_one_does_not_come_again(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, whole: bool) -> None:
+    """RT-6.65 steps 7 and 8 (#1645 on #1524's `done`): the previous process handed mention 42 over while 41 was
+    still held, so the durable position stayed at 40 and the marks file names 42 as done. The next process's
+    consumer delivers both: 41 comes back, 42 does not, in a whole backlog and in one that is not whole; by the
+    `done` list alone (`told` is emptied here: it would only catch it by the way)."""
+    path = tmp_path / "m.json"
+    await away(monkeypatch, path, "bye")
+    m = backlog.load_marks(path)
+    assert m.seq == {"home": 40}
+    m.done, m.told = {"home": [42]}, {}
+    backlog.save_marks(path, m)
+    p2 = await back(monkeypatch, path)
+    assert p2.backlog.told_ids() == frozenset()
+    await p2.deliver(41, post_body(MM), pending=1)
+    await p2.deliver(42, post_body("b" * 26))
+    if whole:
+        await p2.verdict()
+    else:
+        b = p2.backlog
+        b.cut = (b.cuts_id, frozenset({"home"}))
+        b.login_at = time.time() - backlog.SETTLE_SEC - 1
+        p2.bus._see(time.time())
+        await p2.bus._backlog_tick()
+    assert p2.backlog.whole is whole
+    items = await p2.items()
+    assert [i["id"] for i in lean(items)] == [MM], lean(items)
+    assert p2.backlog.off("home", 42) == ""
+    await p2.end()
+
+
 # --- the floor of the history path ---------------------------------------------------------------------
 
 async def test_the_history_brings_what_the_previous_process_never_handed_over(
