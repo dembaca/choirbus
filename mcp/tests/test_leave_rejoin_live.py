@@ -25,7 +25,7 @@ from test_natsbus import Rig, _api, _consumer_specs, until
 from test_planb_gate5_replay import _raw
 from test_planb_piece5b import Bridge
 
-from choirbus import channel, compose, hookapi, identity, lease, login, server
+from choirbus import channel, compose, hookapi, identity, lease, login, server, unanswered
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import HU_SINCE, NatsBus
 
@@ -193,6 +193,7 @@ def _session(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
         monkeypatch.setattr(server, name, None)
     for name in ("_adopt_tried", "_client_named", "_handshake_done"):
         monkeypatch.setattr(server, name, True)
+    monkeypatch.setattr(server, "_return_untold", False)
     monkeypatch.setattr(server, "_pusher", channel.Pusher(digest_sec=3600.0))
 
 
@@ -258,6 +259,7 @@ async def pushed(world: World) -> World:
     return world
 
 
+BACK = "This session is back on the bus"  # the server's own note of the return (#1668)
 AWAY, NEW = ("away-mention", "away-dm"), ("new-mention", "new-dm", "new-person")
 
 
@@ -287,7 +289,7 @@ async def test_a_channel_is_pushed_what_waits_soon_after_the_join(
     await _away_and_back(pushed)
     await pushed.arrived(*AWAY, *NEW)
     await asyncio.sleep(0.3)
-    assert [pushed.times(t) for t in (*AWAY, *NEW)] == [1] * 5
+    assert [pushed.times(t) for t in (*AWAY, *NEW, BACK)] == [1] * 6
     await pushed.mention("late-mention")
     await pushed.arrived("late-mention", timeout=RETRY)
 
@@ -387,4 +389,41 @@ async def test_a_session_without_a_channel_is_woken_and_reads_all(world: World) 
     query = {"since": str(since), "until": str(int(time.time()) + 600)}
     assert (await hookapi.wake(server._get_client(), query, {}))[1]["wake"] is True
     await world.read(1.0)
-    assert [world.times(t) for t in (*AWAY, *NEW)] == [1] * 5
+    assert [world.times(t) for t in (*AWAY, *NEW, BACK)] == [1] * 6
+
+
+async def test_the_channel_is_told_of_each_return_and_of_no_start(pushed: World) -> None:
+    """RT-6.59 step 4 (#1668): with nothing else waiting, one note per return within seconds of the join, by the
+    push alone; none for the server's start. It leaves nothing to answer."""
+    assert pushed.times(BACK) == 0
+    owed = unanswered.due(pushed.me)
+    for n in (1, 2):
+        await pushed.leave()
+        await pushed.back()
+        await until(lambda n=n: pushed.times(BACK) == n, timeout=SOON, what="the note")  # type: ignore[misc]
+    await asyncio.sleep(RETRY + 0.3)
+    assert pushed.times(BACK) == 2
+    assert unanswered.due(pushed.me) == owed and not hookapi.back_waits()
+    await pushed.person("after-person")
+    await pushed.dm("after-dm")
+    await pushed.arrived("after-person", "after-dm")
+
+
+async def test_a_session_without_a_channel_is_woken_for_the_note_alone(world: World) -> None:
+    """RT-6.59 step 4 (#1668): /v1/wake wakes for the note, /v1/pending and the turn end do not count it, and
+    wait_for_events brings it once."""
+    await world.start()
+    assert json.loads(await server.post_message("BYE · done, open, next"))
+    await world.leave()
+    since = int(time.time() * 1000)
+    await world.back()
+    await until(hookapi.back_waits, timeout=SOON, what="the note")
+    client = server._get_client()
+    query = {"since": str(since), "until": str(int(time.time()) + 600)}
+    assert (await hookapi.wake(client, query, {}))[1]["reason"] == "session_back"
+    assert (await hookapi.pending(client, {}, {}))[1]["count"] == 0
+    assert (await hookapi._turn_end(client, {}, {}))[1]["action"] == "idle"
+    await world.read(0.5)
+    assert world.times(BACK) == 1
+    assert (await hookapi.wake(client, query, {}))[1]["wake"] is False
+    assert (await hookapi._turn_end(client, {"unanswered": "1"}, {}))[1]["action"] == "idle"

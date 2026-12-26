@@ -240,6 +240,13 @@ def wake_crown_ctx() -> dict[str, Any]:
                     "(a handover), and finish your turn."}
 
 
+def wake_back() -> dict[str, Any]:
+    """`/choirbus:join` signed the session on again (RT-6.59 step 4)."""
+    return {"wake": True, "reason": "session_back", "count": 1,
+            "text": "Bus: this session is back on the bus. Collect the note with "
+                    "wait_for_events(timeout_sec=1); it needs no answer. Then finish your turn."}
+
+
 def wake_reactions(count: int) -> dict[str, Any]:
     return {"wake": True, "reason": "reaction", "count": count,
             "text": f"Bus: {count} reaction(s) to your ask(s). {COLLECT}, act on the "

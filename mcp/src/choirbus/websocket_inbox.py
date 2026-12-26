@@ -36,9 +36,10 @@ log = logging.getLogger(__name__)
 # crownmove.py; never a post's: a crown_moved post is QUIET).
 OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhandover.KIND,
               refusals.KIND,
-              a2a.HOME_ACCESS)  # ... the own home, a guest or the lobby came or went (RT-6.10 step 8)
+              a2a.HOME_ACCESS,  # ... the own home, a guest or the lobby came or went (RT-6.10 step 8)
+              a2a.SESSION_BACK)  # ... the session is back after a leave (RT-6.59 step 4)
 # Of these, the ones that only inform (RT-6.14 step 8): a stall wakes the 👑, they do not.
-FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND)
+FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND, a2a.SESSION_BACK)
 
 
 @dataclass
@@ -1259,8 +1260,10 @@ class WebSocketInbox:
                 break
         # Mentions and DMs first: a backlog of channel posts must never push the
         # one message that wants an answer past max_events. Gated posts, data
-        # only, come last (RT-6.16).
-        queued.sort(key=lambda e: (bool(e.gated), e.kind not in ("mention", "dm", "reaction", "stall")))
+        # only, come last (RT-6.16). The note that the session is back goes before all: the
+        # agent answers nothing until it has read that note (RT-6.59 step 4).
+        queued.sort(key=lambda e: (e.kind != a2a.SESSION_BACK, bool(e.gated),
+                                   e.kind not in ("mention", "dm", "reaction", "stall")))
         events, rest = queued[:max(1, max_events)], queued[max(1, max_events):]
         for e in rest:
             self._queue.put_nowait(e)

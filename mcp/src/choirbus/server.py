@@ -9,6 +9,7 @@ import inspect
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import signal
@@ -408,13 +409,15 @@ async def _bus_up(client: BusClient, timeout: float = ARRIVAL_WAIT_SEC) -> bool:
 
 
 async def _arrival(client: BusClient) -> None:
-    """Once the bus is up: `joined as guest` in each guest channel, then, once per process, the
-    auto-HELLO's wait. Never raises."""
+    """Once the bus is up: the note of a return (RT-6.59 step 4), `joined as guest` in each guest
+    channel, then, once per process, the auto-HELLO's wait. Never raises."""
     global _auto_hello_done
     try:
-        if not await _bus_up(client):
+        # a return is told whenever the bus comes up, however late; a first start waits its time
+        if not await _bus_up(client, math.inf if _return_untold else ARRIVAL_WAIT_SEC):
             log.info("arrival: the bus did not come up")
             return
+        _tell_return()
         home = client.work_channel_name
         told = await arrival.guests_joined(client, home)
         if told:
@@ -1092,6 +1095,7 @@ def _inbox_queued() -> list[unread.Pending]:
 
 
 hookapi.queued = _inbox_queued
+hookapi.back_waits = lambda: _inbox is not None and _inbox.waits(a2a.SESSION_BACK)
 
 
 async def _wake_connect() -> None:
@@ -1653,11 +1657,31 @@ async def _close_inbox() -> None:
         _inbox = None
 
 
+# A join ended a leave and the agent was not told yet (RT-6.59 step 4). The prompt hook answers `/choirbus:join`
+# to the person only, so the last the model read is `/choirbus:leave`: post nothing more.
+_return_untold = False
+
+
+def _tell_return() -> None:
+    """RT-6.59 step 4: the bus is up again after a leave, and one event of the server's own says so: no task, no
+    approval, nothing of the login or of a person in it."""
+    global _return_untold
+    if not _return_untold:
+        return
+    _return_untold = False
+    _get_inbox().notify(a2a.SESSION_BACK, (
+        f"This session is back on the bus since {time.strftime('%H:%M')}: /choirbus:join signed it on again, the "
+        "leave is over. Answer messages as before, also one that came just before this note. The note itself "
+        "needs no answer."))
+
+
 async def _leave_bus() -> None:
     """RT-6.59 step 2: the inbox closes, a start under way ends, the heartbeat stops and the NATS bus says
-    bye in the presence. Never raises."""
+    bye in the presence. The note of an earlier return that nobody collected goes with the inbox. Never raises."""
+    global _return_untold
     async with _leave_or_join():
         lease.set_left(True)
+        _return_untold = False
         _mark_port_left(True)
         await _close_inbox()
         try:
@@ -1672,11 +1696,13 @@ async def _leave_bus() -> None:
 async def rejoin() -> bool:
     """RT-6.59 step 4: `/choirbus:join` after a leave starts the NATS bus and the heartbeat again.
     False when the session had not left. The bus's start runs in the background, as at the
-    server's start (_nats_start), and only one runs at a time."""
+    server's start (_nats_start), and only one runs at a time; the agent is told once it is up (_tell_return)."""
+    global _return_untold
     async with _leave_or_join():
         if not lease.has_left():
             return False
         lease.set_left(False)
+        _return_untold = True
         ownpost.returned()
         _mark_port_left(False)
         if _nats_task is None or _nats_task.done():

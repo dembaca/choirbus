@@ -311,7 +311,8 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
         if item.get("kind") in ("mention", "dm", "reaction", "stall"):
             return ADDRESSED
         return ADDRESSED if in_my_thread and (my_root or item.get("intent") != a2a.FYI) else ""
-    if (item.get("kind") in ("mention", "dm", "reaction", "stall", a2a.HOME_ACCESS) or item.get("to") == a2a.ALL
+    if (item.get("kind") in ("mention", "dm", "reaction", "stall", a2a.HOME_ACCESS, a2a.SESSION_BACK)
+            or item.get("to") == a2a.ALL
             or item.get("departed") or item.get("not_here")
             or broadcast(str((item.get("post") or {}).get("message", "")))):
         return ADDRESSED

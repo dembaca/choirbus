@@ -943,7 +943,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # Merged with dev after #1380 and #1521's review: both texts.
 # #1521's smoke run (0.132.0): turnend.py reads a mention through a2a.visible (a code line, no model text).
 # RT-6.2 step 3 (0.132.0): turnend.py takes `back`, the BYE of an earlier server process (code lines, no model text).
-_MODEL_TEXT_SHA256 = "666a196b53844772c9199235b4e237301b3e3d240206a40c1b2f05bc22b80745"
+# #1668 (0.133.0): turnend.wake_back, the line that wakes a session without a channel for the note that it is back (RT-6.59).
+_MODEL_TEXT_SHA256 = "8cc77b872e0eae434df5cbe8ef847f02d9dd2fff6f8a5e5af0c5a7d2525089a1"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

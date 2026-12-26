@@ -5,18 +5,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fakes import FakeBus, FakeEvents, FakeRegistrar
 
-from choirbus import compose, hookapi, lease, server
+from choirbus import channel, compose, hookapi, lease, server
 from choirbus.websocket_inbox import WebSocketInbox
 
 
 @pytest.fixture(autouse=True)
-def _in_again() -> Any:
+def _in_again(monkeypatch: pytest.MonkeyPatch) -> Any:
     lease.set_left(False)
+    monkeypatch.setattr(server, "_return_untold", False)  # a rejoin here is no other test's return
     yield
     lease.set_left(False)
 
@@ -162,6 +164,101 @@ async def test_a_leave_ends_a_start_under_way(monkeypatch: pytest.MonkeyPatch) -
     assert again is not task and again is not None and not again.done()
     await server._stop_nats_start()
     assert again.cancelled()
+
+
+class Bus:
+    """A session whose bus comes up when the test says so: the real rejoin, _leave_bus and _arrival around it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.port = SimpleNamespace(started=False, left=False)
+        self.chat = FakeBus(FakeRegistrar())
+
+        async def start() -> None:
+            server._arrive(self.chat)  # type: ignore[arg-type]
+
+        async def stop(client: object) -> None:
+            self.port.started = False
+
+        for name, value in {"_client": self.chat, "_inbox": None, "_nats_task": None, "_arrival_task": None,
+                            "_auto_hello_done": True, "_nats_start": start, "ARRIVAL_WAIT_SEC": 0.0}.items():
+            monkeypatch.setattr(server, name, value)
+        monkeypatch.setattr(compose, "nats_port_of", lambda client: self.port)
+        monkeypatch.setattr(compose, "stop_nats", stop)
+
+    async def join(self, up: bool = True) -> None:
+        """What `/choirbus:join` runs, and the bus up or not after it."""
+        self.port.started = up
+        if not await server.rejoin():
+            server._start_nats()  # as a server's start: a join without a leave starts none itself
+        assert server._nats_task is not None
+        await server._nats_task
+        await asyncio.sleep(0.05)
+
+    def notes(self) -> list[Any]:
+        return [] if server._inbox is None else [e for e in server._inbox._waiting() if e.kind == "session_back"]
+
+
+@pytest.fixture
+async def bus(monkeypatch: pytest.MonkeyPatch) -> Any:
+    yield Bus(monkeypatch)
+    await server._guests_left()  # ends an arrival that still waits
+
+
+async def test_a_return_is_told_once_and_a_join_without_a_leave_never(bus: Bus) -> None:
+    """RT-6.59 step 4 (#1668): one note per return, none for a start or a join with no leave before it."""
+    await bus.join()
+    assert bus.notes() == []
+    await server.session_end()
+    await bus.join()
+    assert len(bus.notes()) == 1 and await server.rejoin() is False
+    await bus.join()
+    assert len(bus.notes()) == 1
+    await server.session_end()
+    assert bus.notes() == []        # not collected: a leave drops it
+    await bus.join()
+    assert len(bus.notes()) == 1
+
+
+async def test_a_return_is_told_only_once_the_bus_is_up(bus: Bus) -> None:
+    """RT-6.59 step 4: no note while the bus is not up, also past the first start's wait; one when it comes up."""
+    await server.session_end()
+    await bus.join(up=False)
+    assert bus.notes() == [] and server._arrival_task is not None and not server._arrival_task.done()
+    bus.port.started = True
+    await asyncio.sleep(0.6)
+    assert len(bus.notes()) == 1
+
+
+async def test_a_leave_before_the_bus_is_up_drops_the_note(bus: Bus) -> None:
+    """RT-6.59 step 4: the return that never came up is not told by a later start of the bus."""
+    await server.session_end()
+    await bus.join(up=False)
+    await server.session_end()
+    assert server._return_untold is False
+    bus.port.started = True
+    await asyncio.sleep(0.6)
+    assert bus.notes() == []
+
+
+async def test_the_note_informs_and_asks_for_nothing(bus: Bus) -> None:
+    """RT-6.59 step 4: it wakes a channel and /v1/wake, but is no task, approval, unread message or post to
+    answer, and goes before what waited."""
+    from choirbus import a2a, turnend
+
+    await server.session_end()
+    await bus.join()
+    assert hookapi.back_waits() and turnend.wake_back()["reason"] == "session_back"
+    assert server._get_inbox().queued() == []
+    (note,) = bus.notes()
+    (item,) = await server._event_items([note])
+    assert item | {"post": None} == {"kind": "session_back", "from_trusted_human": False, "from_agent": False,
+                                     "intent": a2a.FYI, "post": None}
+    assert "back on the bus since" in item["post"]["message"]
+    assert channel.wake_reason(item, coordinator=False, in_my_thread=False) == channel.ADDRESSED
+    assert channel.notification(item)["meta"] == {
+        "kind": "session_back", "from_trusted_human": "false", "from_agent": "false", "intent": "fyi"}
+    dm = SimpleNamespace(kind="dm", gated="")
+    assert server._get_inbox()._batch(dm, 10) == [note, dm]  # type: ignore[arg-type]
 
 
 async def test_after_a_leave_the_turn_ends_idle_and_the_port_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
