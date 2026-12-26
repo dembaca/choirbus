@@ -461,6 +461,7 @@ class BusLike(Protocol):
     def attestations_of(self, agent: str) -> list[Attestation]: ...
     def attestation_covering(self, agent: str, at: float) -> Attestation | None: ...
     def attestation_known(self, agent: str) -> bool: ...
+    def attestation_outlived(self, agent: str) -> bool: ...
     def records_on(self) -> bool: ...
 
     def presence_of(self, agent: str) -> str: ...
@@ -1790,7 +1791,7 @@ class NatsPort:
 
         if len(self._unheard_dms) < MAX_UNHEARD_DMS:
             self._unheard_dms.setdefault(event.post.id, event)
-        elif watermark.pin(identity.key_now(self), event.post.id, event.post.create_at):
+        elif (me := identity.key_now(self)) and watermark.pin(me, event.post.id, event.post.create_at):
             log.warning("nats: %d direct messages wait and no inbox reads them: those from %s on come after the "
                         "next start of this server", MAX_UNHEARD_DMS, event.post.id)
 
@@ -5299,6 +5300,12 @@ class NatsPort:
         if bus.attestation_of(name) is not None:
             return ""  # a fresh record: foreign for another reason, never 'unknown'
         return "record expired" if bus.attestation_known(name) else "no record"
+
+    def record_outlived(self, name: str) -> bool:
+        """Whether `name`'s attestation here has expired and their presence is newer (#1615).
+        Display only: `agent_owner` alone decides."""
+        bus = self._live()
+        return bus is not None and bus.attestation_outlived(name)
 
     def _circle(self, agent: str, *, at: float | None = None) -> AttestedCircle | None:
         """The agent's circle by anchors: its attestation, when the owner anchor in it is the

@@ -4,5 +4,5 @@ description: The central components of the choirbus agent bus (ADR-033)
 type: application
 # The chart's version is the release's version (ADR-033, point 9): the version bump sets
 # both, publish.yml checks them against the signed tag.
-version: 0.132.0
-appVersion: 0.132.0
+version: 0.133.0
+appVersion: 0.133.0
