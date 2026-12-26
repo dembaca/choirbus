@@ -116,7 +116,11 @@ type startAt struct {
 // and the making is not lost (#1351). The other consumers keep the policy config gave them.
 func (m *Manager) startOf(ctx context.Context, cfg *nats.ConsumerConfig, at startAt) error {
 	if at.restart {
-		return m.start(ctx, cfg, at.seq)
+		cut, err := m.start(ctx, cfg, at.seq)
+		if cut {
+			noteCut(ctx, at.key) // RT-6.65: the people's backlog there is not whole
+		}
+		return err
 	}
 	if at.key == "" {
 		return nil
@@ -149,13 +153,15 @@ func (w spec) sinceKey() string {
 // is older (BUS keeps at most MaxHistory, checked at start, so only while
 // the server has not yet expired it), the start is by time at now minus
 // MaxHistory, which may replay a little more than asked but never older.
-func (m *Manager) start(ctx context.Context, cfg *nats.ConsumerConfig, last uint64) error {
+// It says whether the start moved past last+1 (cut, RT-6.65): the stream's first message is
+// after it, or last is another stream's; the messages in between are gone.
+func (m *Manager) start(ctx context.Context, cfg *nats.ConsumerConfig, last uint64) (cut bool, err error) {
 	si, err := m.js.StreamInfo(BusStream, nats.Context(ctx))
 	if err != nil {
-		return fmt.Errorf("stream %s: %w", BusStream, err)
+		return false, fmt.Errorf("stream %s: %w", BusStream, err)
 	}
 	if last > si.State.LastSeq {
-		return nil // another stream's sequence (BUS made anew): from the next message on
+		return true, nil // another stream's sequence (BUS made anew): from the next message on
 	}
 	seq := last + 1
 	if last == si.State.LastSeq {
@@ -163,10 +169,10 @@ func (m *Manager) start(ctx context.Context, cfg *nats.ConsumerConfig, last uint
 		// read and the consumer's creation would be before its start and never
 		// delivered (#1351). The server takes a sequence that is still to come.
 		cfg.DeliverPolicy, cfg.OptStartSeq = nats.DeliverByStartSequencePolicy, seq
-		return nil
+		return false, nil
 	}
 	if seq < si.State.FirstSeq {
-		seq = si.State.FirstSeq
+		seq, cut = si.State.FirstSeq, true
 	}
 	cfg.DeliverPolicy, cfg.OptStartSeq = nats.DeliverByStartSequencePolicy, seq
 	// The server expires old messages only every few hundred ms, and the two
@@ -175,5 +181,5 @@ func (m *Manager) start(ctx context.Context, cfg *nats.ConsumerConfig, last uint
 	if cutoff := m.cfg.Now().Add(-MaxHistory); si.State.FirstTime.Before(cutoff.Add(-ExpiryTolerance)) {
 		cfg.DeliverPolicy, cfg.OptStartSeq, cfg.OptStartTime = nats.DeliverByStartTimePolicy, 0, &cutoff
 	}
-	return nil
+	return cut, nil
 }

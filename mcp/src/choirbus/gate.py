@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, channel, identity, lease, owners, session_file, tasks
+from . import a2a, channel, identity, lease, owners, session_file, tasks, threadread
 from .model import Mark, Post
 
 log = logging.getLogger(__name__)
@@ -69,7 +69,8 @@ async def active(client: ChatPort) -> bool:
     are configured, whether or not a lookup resolved them now. In doubt on
     (ADR-016): a failed lookup leaves trusted_humans() empty, never the gate
     off. With trust closed (plan B piece 4 without a fresh own attestation,
-    RT-6.41 step 6) on, also without any of the host's variables."""
+    RT-6.41 step 6, or a pinned host of which no key counts now, RT-6.55 step
+    10) on, also without any of the host's variables."""
     if owners.configured() or await client.trust_closed():
         return True
     return bool(await client.trusted_humans())
@@ -83,6 +84,7 @@ async def author_classes(client: ChatPort, posts: Sequence[Post], *,
     posts read from history (#438): each such post is judged on its own, by the record
     that covered its time, so one post's time never judges another post of the same
     author; a post without a time (a live post) by the live rule."""
+    await owners.settle_posts(client, posts)  # #1420: before anything is read
     trusted = await client.trusted_humans()
     agents = await client.agents({p.user_id for p in posts} - {""})
     live = await owners.foreign(client, agents)
@@ -213,7 +215,7 @@ async def _read_root(client: ChatPort, root_id: str) -> _Root | None:
         budget[0] -= 1
     old = _roots.get(root_id)
     try:
-        thread = await client.thread(root_id)
+        thread = await threadread.read(client, root_id)
         root = next((p for p in thread.posts if p.id == root_id), None)
         if root is None:
             raise LookupError("no root in the thread")

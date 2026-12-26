@@ -385,7 +385,7 @@ def test_the_late_retry_of_a_failed_ask_never_frees_the_slot_of_the_next_try(
         t = asyncio.ensure_future(g.inbox._classified(e, None))
         await box["sending"].wait()
         held = foreignhold.held_for(AGENT)[e.post.id]
-        await foreignsweep.free_slot(g, held, again=True)             # the timer of try 1 (" free " + post)
+        await foreignsweep.free_slot(g, held, foreignhold.slots.number(held.key) - 1, again=True)  # the timer of try 1 (" free " + post)
         most.append(foreignhold.held_for(AGENT)[e.post.id].ask)
         await g.inbox._classified(e2, None)                 # the same person writes again
         box["go"].set()

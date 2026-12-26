@@ -142,7 +142,7 @@ async def test_a_person_outside_the_group_logs_in_with_a_members_reader(console:
         status, _h, _b = await get(console, path, cookie=cookie)
         assert status == 200, path
     # the stats, the metrics, the threads stay the operators'
-    for path in ("/v1/stats", "/v1/agent-stats", "/metrics", "/v1/threads/x"):
+    for path in ("/v1/stats", "/v1/agent-stats", "/v1/services", "/metrics", "/v1/threads/x"):
         status, _h, body = await get(console, path, cookie=cookie)
         assert status == 403, path
         assert json.loads(body) == {"error": "the operators group's view"}, path

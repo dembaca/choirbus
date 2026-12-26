@@ -130,6 +130,13 @@ type Hello struct {
 	// service before it ignores the field (json.Unmarshal keeps no unknown field), and a
 	// host before it sends none: no pause, as before.
 	Lost bool `json:"lost,omitempty"`
+	// Cuts asks for the channel record's "cut" (RT-6.65, #1524): a random id of this login, 16 to
+	// 64 characters a-z0-9, that the record's cut names as "for", with the people channels whose
+	// start this login could not keep, since the stream no longer holds the position after it.
+	// Only on request, since a host before it decodes the record strictly and refuses an unknown
+	// key. Raw, so that an id of the wrong type, length or characters counts as none (cutID) and
+	// never refuses the login.
+	Cuts json.RawMessage `json:"cuts,omitempty"`
 	// Session is the session's own part of the agent name (#163): 26 characters
 	// of lower-case base32, sent only while the host key is shared. Absent is
 	// valid; a present one that does not fit refuses the login, since ignoring
@@ -278,7 +285,8 @@ type Service struct {
 	log      *slog.Logger
 	now      func() time.Time
 	pending  chan struct{}
-	limit    *sources // the requests per source (#652, limit.go)
+	limit    *sources   // the requests per source (#652, limit.go)
+	stats    loginStats // the metrics page's logins and live agents (ADR-044, loginmetrics.go)
 
 	subMu    sync.Mutex          // guards subLocks
 	subLocks map[string]*subLock // one lock per identity while its account record is written
@@ -379,19 +387,7 @@ func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 		// Counted before the answer can be sent, so whoever waits after a
 		// login finds its request.
 		s.bg.add()
-		go func() {
-			defer s.bg.done()
-			select {
-			case s.pending <- struct{}{}:
-			case <-time.After(s.cfg.Timeout):
-				s.log.Warn("auth callout", "event", "dropped", "reason", "too many requests at once")
-				return
-			case <-ctx.Done():
-				return
-			}
-			defer func() { <-s.pending }()
-			s.handle(ctx, m)
-		}()
+		go s.serveOne(ctx, m)
 	})
 	if err != nil {
 		return err
@@ -406,53 +402,90 @@ func (s *Service) Serve(ctx context.Context, nc *nats.Conn) error {
 	return err
 }
 
+// serveOne waits for a free slot (MaxPending) and answers m. A request that
+// finds none within its timeout is dropped and the server times it out: it
+// counts as unanswered on the metrics page, without a duration (ADR-044 point
+// 1). A request not answered because the service is stopping (ctx ended, also
+// when the timeout fires in the same instant) is no drop and is not counted.
+func (s *Service) serveOne(ctx context.Context, m *nats.Msg) {
+	defer s.bg.done()
+	select {
+	case s.pending <- struct{}{}:
+	case <-time.After(s.cfg.Timeout):
+		if ctx.Err() != nil {
+			return // stopping, not a load
+		}
+		s.log.Warn("auth callout", "event", "dropped", "reason", "too many requests at once")
+		s.stats.dropped()
+		return
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-s.pending }()
+	s.handle(ctx, m)
+}
+
+// handle answers one request and counts it for the metrics page: its result,
+// the reason of a refusal and how long it took (ADR-044 point 1).
 func (s *Service) handle(ctx context.Context, m *nats.Msg) {
+	start := time.Now()
+	result, err := s.reply(ctx, m)
+	s.stats.login(result, err, time.Since(start))
+}
+
+// reply answers one request and says what it came to: issued, refused (with
+// the refusal) or unanswered (with why). An issued credential's agent counts as
+// live until the credential expires.
+func (s *Service) reply(ctx context.Context, m *nats.Msg) (string, error) {
 	now := s.now()
 	data, serverXKey, err := s.open(m)
 	if err != nil {
 		s.log.Warn("auth callout", "event", "unanswered", "reason", err.Error())
-		return // without a readable request there is nobody to answer
+		return resultUnanswered, err // without a readable request there is nobody to answer
 	}
 	req, err := s.request(data, now)
 	if err != nil {
 		s.log.Warn("auth callout", "event", "unanswered", "reason", err.Error())
-		return
+		return resultUnanswered, err
 	}
 	who := []any{"server_id", req.Server.ID, "client_host", req.ClientInformation.Host, "user_nkey", req.UserNkey}
 
 	ctx, cancel := context.WithDeadline(ctx, deadline(now, s.cfg.Timeout, req.Expires))
 	defer cancel()
-	userJWT, more, err := s.answer(ctx, req, now)
+	userJWT, more, refusal := s.answer(ctx, req, now)
 	who = append(who, more...)
 
 	resp := jwt.NewAuthorizationResponseClaims(req.UserNkey)
 	resp.Audience = req.Server.ID
 	resp.IssuedAt = now.Unix()
+	result := resultRefused
 	switch {
-	case errors.Is(err, ErrTooMany):
-		resp.Error = err.Error() // logged by the limit, not once per request
-	case err != nil:
-		resp.Error = err.Error()
-		s.log.Info("auth callout", append([]any{"event", "refused"}, append(who, "reason", err.Error())...)...)
+	case errors.Is(refusal, ErrTooMany):
+		resp.Error = refusal.Error() // logged by the limit, not once per request
+	case refusal != nil:
+		resp.Error = refusal.Error()
+		s.log.Info("auth callout", append([]any{"event", "refused"}, append(who, "reason", refusal.Error())...)...)
 	default:
-		resp.Jwt = userJWT
+		result, resp.Jwt = resultIssued, userJWT
 		s.log.Info("auth callout", append([]any{"event", "issued"}, who...)...)
+		s.stats.credential(agentOf(who), now.Add(Lifetime), now)
 	}
 	out, err := resp.Encode(s.issuer)
 	if err != nil {
 		s.log.Error("auth callout", "event", "unanswered", "reason", "cannot sign the response: "+err.Error())
-		return
+		return resultUnanswered, err
 	}
 	if serverXKey != "" {
 		sealed, err := s.xkey.Seal([]byte(out), serverXKey)
 		if err != nil {
 			s.log.Error("auth callout", "event", "unanswered", "reason", "cannot encrypt the response: "+err.Error())
-			return
+			return resultUnanswered, err
 		}
 		_ = m.Respond(sealed)
-		return
+		return result, refusal
 	}
 	_ = m.Respond([]byte(out))
+	return result, refusal
 }
 
 // answer is authorize behind the limit per source (#652): a source over its
@@ -562,6 +595,16 @@ func (s *Service) request(data []byte, now time.Time) (*jwt.AuthorizationRequest
 	return req, nil
 }
 
+// grantedHome is the hello's home as granted (RT-6.41): the record states the home the
+// credential's crown claim is for, and "" when the hello named none or the human is no member of
+// it - the same datum grant checked, never a claim of the agent beyond it.
+func grantedHome(home string, channels []string) string {
+	if home != "" && slices.Contains(channels, home) {
+		return home
+	}
+	return ""
+}
+
 // authorize returns the user JWT for req, and log attributes without secrets.
 func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestClaims, now time.Time) (string, []any, error) {
 	if userJWT, who, handled, err := s.otherPath(ctx, req, now); handled {
@@ -628,13 +671,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		}
 	}
 	who = append(who, "channels", channels)
-	// The hello's home as granted (RT-6.41): the record states the home the credential's crown
-	// claim is for, and "" when the hello named none or the human is no member of it - the same
-	// datum grant checked, never a claim of the agent beyond it.
-	home := ""
-	if hello.Home != "" && slices.Contains(channels, hello.Home) {
-		home = hello.Home
-	}
+	home := grantedHome(hello.Home, channels)
 
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = agent
@@ -657,6 +694,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 	if errs := vr.Errors(); len(errs) > 0 {
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
+	ctx, cuts := consumers.WithCuts(ctx) // the people channels whose start moved (RT-6.65)
 	if err := s.reconcile(consumers.AfterLoss(ctx, hello.Lost), uc, agent, id.Owner, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello.Since); err != nil {
 		return "", who, err
 	}
@@ -674,7 +712,7 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 			return "", who, fmt.Errorf("attestation: %w", err)
 		}
 		// The channels granted, with the chat's ids (RT-6.39 step 6).
-		if err := s.channelRecord(ctx, at, agent, channels, now.Unix(), uc.Expires); err != nil {
+		if err := s.channelRecord(ctx, at, chanRecordIn{agent, channels, cutOf(cutID(hello.Cuts), cuts), now.Unix(), uc.Expires}); err != nil {
 			return "", who, fmt.Errorf("%w: channel record: %v", token.ErrDirectory, err)
 		}
 		// Beside it, after it: why an asked-for home was not granted, when it is

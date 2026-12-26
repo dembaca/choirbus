@@ -51,6 +51,15 @@ else
   dialog=$?
 fi
 [[ -n "$lines" ]] || lines="The bus gave no answer."
+# #1618: the device login's link and code as a block of their own, first, with a blank line before
+# and after, so the person picks them out at once; the line that only repeats "this machine" goes.
+# Here alone: the script's lines are shared with OpenCode and pi (tests/vectors/login-lines.json).
+link_line="$(grep -m1 -E '^Link: https://' <<<"$lines")"
+code_line="$(grep -m1 -E '^Code: ' <<<"$lines")"
+if [[ -n "$link_line" && -n "$code_line" ]]; then
+  rest="$(grep -v -E '^(Link: https://|Code: |Approve at: this machine)' <<<"$lines")"
+  lines=$'\n'"$link_line"$'\n'"$code_line"$'\n\n'"$rest"
+fi
 # ADR-040: the server offers the sign-in dialog (Claude Code on this machine, a login without a
 # token). The prompt goes on to the model with one instruction, to call the tool `join`, which
 # opens the harness's dialog; the lines, the device login's link and code among them, go to the

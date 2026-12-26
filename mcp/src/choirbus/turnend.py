@@ -147,7 +147,9 @@ def named(post: Mapping[str, Any], username: str) -> bool:
     """A mention of the agent, @channel/@all/@here, or a post for all agents."""
     if post.get("to") == "all":
         return True
-    words = {w.rstrip(".") for w in _MENTION.findall(a2a.visible(str(post.get("message") or "")).lower())}
+    # RT-6.2 step 4: a bridge's copy is read as it stands: a name behind its zero-width mark wakes nobody
+    text = str(post.get("message") or "")
+    words = {w.rstrip(".") for w in _MENTION.findall((text if post.get("copy") else a2a.visible(text)).lower())}
     return bool(words & {"@" + username.lower(), *_BROADCAST})
 
 
@@ -155,7 +157,9 @@ def _coordinator_of(coordinator: bool, plain: Callable[[Mapping[str, Any]], bool
                     ) -> Callable[[Mapping[str, Any]], bool]:
     """Whether a post counts as the coordinator's (RT-6.6 step 5): `plain`'s answer per post
     (RT-6.53 step 6, #1057), else the one flag."""
-    return plain if plain is not None else (lambda _post: coordinator)
+    # RT-6.2 step 4: a bridge's copy is nobody's to route
+    decides = plain if plain is not None else (lambda _post: coordinator)
+    return lambda post: not post.get("copy") and decides(post)
 
 
 def _called(p: Mapping[str, Any], username: str, coord: bool) -> bool:

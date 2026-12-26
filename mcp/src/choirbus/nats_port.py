@@ -143,6 +143,7 @@ from . import (
     files,
     foreign_answers,
     hostsettings,
+    outage,
     identity,
     lease,
     links,
@@ -192,6 +193,8 @@ MAX_UNHEARD_DMS = 1000  # direct messages kept while no inbox listens (RT-6.36 s
 START_RETRY_SEC = 1.0  # first wait of a start that failed; doubles up to START_RETRY_MAX_SEC
 START_RETRY_MAX_SEC = 30.0
 RENEW_KEEPS_PLACE = (0, 131, 0)  # the first release that reads a renewal as keeping its place (RT-6.38 step 1)
+SENDER_WAIT_SEC = 5.0  # how long a judgement waits for a sender not read yet (#1420)
+SENDER_GRACE_SEC = 0.5  # how long after `synced` an unread sender is still waited for
 CLAIM_ECHO_SEC = 2.0  # how long a claim waits for its own copy (RT-6.38)
 ECHO_WAIT_SEC = 10.0  # how long a send waits for its own copy from the stream
 _NOTE = "a2a_"  # after the props prefix: the bus's own note, flat
@@ -210,6 +213,7 @@ _REQUEST_ID = re.compile(r"n1:[a-z0-9][a-z0-9_-]{0,63}:[0-9]{1,18}|[a-z0-9]{26}"
 _ASK_ANSWERS = "ask_answers"  # the alternatives by position as JSON text (props.ask_answers)
 _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the one mention kept
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
+MAX_SEEN_BOTS = 1000  # bot -> agent links once read from fresh records, for task rows only (bot_agents); the oldest forgotten
 BRIDGE_TTL_SEC = 300.0  # how long "CB_MM_BRIDGE_BOT is no bot account" holds before it is read again
 COPY_READ_CAP = 1000  # Mattermost's most posts in one read after a time: a read this long may be cut
 COPY_SETTLE_SEC = 5.0  # a copy younger than this is not passed by the count (a replica may lag)
@@ -511,6 +515,8 @@ class BusLike(Protocol):
     @property
     def synced(self) -> bool: ...
 
+    def synced_for(self) -> float | None: ...
+
     def is_member(self, channel: str, agent: str) -> bool: ...
 
     def claimed(self, channel: str, agent: str) -> bool: ...
@@ -541,6 +547,8 @@ class BusLike(Protocol):
 
     @property
     def server_now(self) -> float: ...
+
+    def server_clock(self) -> float: ...
 
     def ask_states(self) -> dict[str, list[askstate.AskState]]: ...
 
@@ -778,6 +786,15 @@ def _json_list(value: object) -> list[Any] | None:
     return got if isinstance(got, list) else None
 
 
+def _ask_question(raw: Mapping[str, Any]) -> str:
+    """RT-6.11 step 1: an ask's question stands in its card, its text is the mention alone; "" for no
+    ask, and for a person's post, which is no ask of ours."""
+    from .mmjson import ask_title  # as with_links: mmjson is the Mattermost adapter's
+
+    ask = a2a.kind_of(raw) == a2a.ASK and not is_person(str(raw.get("user_id") or ""))
+    return ask_title(raw) if ask else ""
+
+
 def read_props(wire: Mapping[str, natsbus.Prop], prefix: str, asks: bool = False) -> dict[str, Any]:
     """The inverse: props as a Mattermost post carries them, the note under `a2a`; with `asks`
     (plan B piece 6 on in the post's home), on a post of kind ask, its card and alternatives
@@ -928,6 +945,7 @@ class NatsPort:
         self.on_others: Callable[[dict[str, str], dict[str, str]], Awaitable[None]] | None = None
         self._came_at: dict[str, int] = {}  # guest or lobby -> server ms it last came or went: no replay before
         self._up = False  # the bus is started: once it is synced the switch can be read
+        self._sender_gave_up = float("-inf")  # #1420: when a wait for a sender last ran out
         self._ids: dict[str, str] | None = None  # channel name -> Mattermost id
         self._ids_shut: frozenset[str] = frozenset()  # the closed homes left out of _ids (RT-6.50 step 8)
         # Plan B piece 12 (RT-6.22 step 7): the guests and the lobby switched to NATS whose id the
@@ -952,6 +970,7 @@ class NatsPort:
         # CHAT) and whether it was signed (#1168), by (ask id, its time) -> anchor; at most
         # MAX_ANSWERED_ASKS asks, held in memory for the session's life. The ask's time keeps a new ask under a reused number apart.
         self._answered: OrderedDict[tuple[str, int], dict[str, tuple[str, str, bool]]] = OrderedDict()
+        self._spent_before: OrderedDict[tuple[str, ...], float] = OrderedDict()  # #1596
         self._foreign = foreign_answers.ForeignAnswers()  # other sessions' asks, for reads only
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
@@ -980,6 +999,10 @@ class NatsPort:
         # RT-6.47: the bot ids a relayed DM named, so a bot-less session can show and answer it,
         # and the bot description the bridge stated, for the owner's rule
         self._relay_names: dict[str, str] = {}
+        # bot id -> NATS name, from every fresh bot record this session read (_bots2), newest last,
+        # kept after the record expires: only for the task rows' authors (bot_agents), never for
+        # rights, owners or approvals (RT-6.14 step 3, #1586)
+        self._seen_bots: dict[str, str] = {}
         self._relay_descriptions: dict[str, str] = {}
         self._relay_owners: dict[str, str] = {}  # bot id -> the owner the bridge checked (RT-6.47)
         self._relay_anchors: dict[str, str] = {}  # bot id -> the checked owner's anchor (#472)
@@ -1047,7 +1070,7 @@ class NatsPort:
         self.unmention: Callable[[Any, str], Awaitable[str]] | None = None
         # Plan B piece 10 (RT-6.13 step 7): a person's direct message carried by the bridge,
         # (anchor, message), for the permission relay's verdict; nothing else reads the lane.
-        self.on_permission: Callable[[str, natsbus.PersonMessage], Awaitable[None]] | None = None
+        self.on_permission: Callable[[str, natsbus.PersonMessage, float], Awaitable[None]] | None = None
         # An answer to a permission prompt from the console, (anchor, verdict); it must not wait (step 11).
         self.on_permission_verdict: Callable[[str, natsbus.ConsoleVerdict], None] | None = None
         # The session's channel names: the composition root gives them (the home, the lobby, the
@@ -1375,6 +1398,22 @@ class NatsPort:
                 f"lobby, so it gets in only with its home ~{self._s.home}, and access to that is missing: its owner "
                 "can add your person on the console's Homes page; the session keeps trying, without a restart")
 
+
+    def offline(self) -> str:
+        """Why a running session is not on the bus: without a connection for outage.NEUTRAL_SEC,
+        '' below that; from outage.CAUSE_SEC with refused tries and no other channel, with the two
+        likely causes, which look alike from here (#1419, RT-6.10 step 9)."""
+        state = getattr(self._live(), "outage", None)
+        sec, refused = state.read() if state is not None else (0.0, False)
+        if sec < outage.NEUTRAL_SEC:
+            return ""
+        said = f"no connection to the bus for {int(sec // 60)} min; the server keeps trying"
+        refused_long = refused and sec >= outage.CAUSE_SEC
+        if not refused_long or self.others():
+            return said
+        return (f"{said}. The login is refused, likely because either access to your home ~{self._s.home}, this "
+                "session's only channel, was removed (its owner can add your person again on the console's Homes "
+                "page), or the login service is not answering")
 
     def _home_grant(self) -> str:
         """The live bus's verdict on the own home (natsbus.HOME_*), '' for none (yet)."""
@@ -2034,7 +2073,17 @@ class NatsPort:
                 if rec is not None and rec.bot:
                     out[rec.bot] = (agent, rec)
                     break
+        self._see_bots(out)
         return out
+
+    def _see_bots(self, bots: Mapping[str, tuple[str, natsbus.BotRecord]]) -> None:
+        """Remembers each bot -> agent link of these fresh records (the newest read wins and moves
+        last), at most MAX_SEEN_BOTS, the oldest forgotten. Read by bot_agents alone."""
+        for bot, (agent, _rec) in bots.items():
+            self._seen_bots.pop(bot, None)
+            self._seen_bots[bot] = agent
+        for bot in list(self._seen_bots)[:max(0, len(self._seen_bots) - MAX_SEEN_BOTS)]:
+            del self._seen_bots[bot]
 
     def readable(self) -> bool:
         """The bus is attached, not failed, connected and has read the stored presences: what
@@ -2452,6 +2501,10 @@ class NatsPort:
         """The bridge's bot prefix for the home ("" none known), for the mention rule
         (tasks.is_agent_name, RT-6.6 step 5)."""
         return self._bot_prefix(home)
+
+    def bot_prefixes(self) -> frozenset[str]:
+        """The bot prefixes the bridge's signals named for this session's homes (RT-6.63, #1610)."""
+        return frozenset(filter(None, map(self._bot_prefix, self._homes)))
 
     def _bot_prefix(self, home: str) -> str:
         """The bridge's bot prefix for the home, from its signal (natsbus.bridge_prefix); ""
@@ -3437,6 +3490,8 @@ class NatsPort:
             intent=a2a.intent_of(raw), to=a2a.ALL if a2a.to_all(raw) else "",
             pr=a2a.pr_of(raw), branch=a2a.branch_of(raw), crowned=False,
             props=MappingProxyType(props), raw=MappingProxyType(raw),
+            # RT-6.11 step 1: an ask's question stands in its card, the text is the mention alone
+            title=_ask_question(raw),
             # Plan B piece 8 (RT-6.23, #411): the files the sender names, which the bridge attaches
             # to its copy. Their channel is kept, so get_file takes the bridge's download; the
             # bridge checks there that the file is in that channel. A DM carries none.
@@ -4077,6 +4132,17 @@ class NatsPort:
             held[anchor] = (answer, via, signed)
         return True
 
+    def signed_answer(self, ask_id: str, user_id: str, emoji: str) -> bool | None:
+        """#1596: whether the last answer told of that person to the ask `ask_id` is this one, with a
+        signed approval (RT-6.56). None when this process cannot say: it was never told this answer
+        (a restart forgets them), or a signed one came again with its nonce already spent."""
+        anchor, answer = user_id.removeprefix(PERSON), _answer_key(emoji)
+        held = [got for (mm, _), by in self._answered.items() if mm == ask_id
+                if (got := by.get(anchor)) is not None and got[0] == answer]
+        if any(got[2] for got in held):
+            return True
+        return False if held and (ask_id, anchor) not in self._spent_before else None
+
     def _held_answer(self, ask: natsbus.OpenAsk, anchor: str) -> tuple[str, str, bool] | None:
         """The answer of `anchor` to `ask` _new_answer remembers, None for none (#1168)."""
         held = self._answered.get((ask.mm, int(ask.asked)))
@@ -4240,6 +4306,7 @@ class NatsPort:
         if await asyncio.to_thread(self._nonces.claim, nonce[0], nonce[1], int(time.time())):
             return ""
         self._forget_answer(ask, anchor, before)
+        _remember(self._spent_before, (ask.mm, anchor))  # #1596: signed once, not to be checked again
         return "the signed approval was used before"
 
     def _verify_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str,
@@ -5372,6 +5439,11 @@ class NatsPort:
         out = {i: self._name2(i, bots) for i in known} | unread
         return relayed | out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
 
+    async def bot_agents(self, user_ids: set[str]) -> dict[str, str]:
+        bots, _known = self._known2(set(user_ids))  # the fresh records, which _bots2 remembers
+        fresh = {i: bots[i][0] for i in user_ids if i in bots}
+        return {i: self._seen_bots[i] for i in user_ids if i in self._seen_bots} | fresh
+
     async def username(self, user_id: str) -> str:
         if user_id in self._relay_names:
             return self._relay_names[user_id]  # RT-6.47: a bot a relayed DM came from
@@ -5383,6 +5455,36 @@ class NatsPort:
         if known:
             return self._name2(user_id, bots)
         return user_id  # no Mattermost read (#479): an id in no record is named by itself
+
+    async def await_senders(self, user_ids: set[str]) -> None:
+        """RT-6.16 step 1, #1420: hold a judgement while a sender of it, or this session's own
+        attestation (it names the trusted humans), is not read and the presence stream is not
+        read through, at most SENDER_WAIT_SEC. One wait that ran out stands for SENDER_WAIT_SEC:
+        the checks that follow do not each add theirs. Only postpones; changes no verdict."""
+        end = time.monotonic() + SENDER_WAIT_SEC
+        while self._senders_unread(user_ids):
+            now = time.monotonic()
+            if now < self._sender_gave_up + SENDER_WAIT_SEC:
+                return
+            if now >= end:
+                self._sender_gave_up = now
+                log.info("nats: judging senders whose records were not read within %.0f s", SENDER_WAIT_SEC)
+                return
+            await asyncio.sleep(0.02)
+
+    def _senders_unread(self, user_ids: set[str]) -> bool:
+        """Whether waiting can still tell more of these senders. A known one (its attestation
+        and presence agree, and the own attestation is read) is never waited for. SENDER_GRACE_SEC
+        holds on after `synced`: the server has said "nothing pending" before the last record."""
+        bus = self._live()
+        if bus is None:
+            return False
+        read_for = bus.synced_for()
+        if read_for is not None and read_for >= SENDER_GRACE_SEC:
+            return False
+        if bus.attestation_of(bus.name) is None:
+            return True
+        return any(self._circle(u) is None for u in user_ids if is_nats_user(u))
 
     async def agents(self, user_ids: set[str]) -> set[str]:
         nats = {i for i in user_ids if is_nats_user(i)}
@@ -5627,9 +5729,15 @@ class NatsPort:
         return bool(self._account_anchor(user_id))
 
     async def trust_closed(self) -> bool:
-        """Piece 4 on and no fresh own attestation (RT-6.41 step 6): the gate and the owner
+        """Piece 4 on and no fresh own attestation (RT-6.41 step 6), or a pinned host of which
+        no key counts now, so that nobody is trusted (RT-6.55 step 10): the gate and the owner
         split stay on and nobody is a peer, whatever the host configured (fail closed)."""
-        return self._piece4() and self._own_attestation() is None
+        if not self._piece4():
+            return False
+        att = self._own_attestation()  # on a pinned host its trusted list is the live pins'
+        if att is None:
+            return True
+        return not att.trusted and trust.pinned()
 
     def _judge_on_mattermost(self, event: ChatEvent) -> None:
         """Piece 4: a post or reaction that comes on Mattermost (a DM, a channel without the
@@ -5922,22 +6030,47 @@ class NatsPort:
         its own or where _renews_everywhere says a renewal would not keep its place on every host."""
         if mine is None:
             return 0.0
-        return mine[1] if self._renews_everywhere(bus, home, mine[1]) else 0.0
+        if self._renews_everywhere(bus, home, mine[1]):
+            return mine[1]
+        if held := self._held_back_by(bus, home):
+            log.warning("crown over NATS: the renewal goes out as a plain claim, held back by %s (RT-6.38 step 1)",
+                        ", ".join(f"{agent} (version {version})" for agent, version in held))
+        return 0.0
+
+    def renewal_held_by(self, home: str) -> list[tuple[str, str]]:
+        """_held_back_by as the bus says it now, for bus_info; [] while that cannot be read."""
+        bus = self._bus
+        return self._held_back_by(bus, home) if self._members_read(bus, home) else []
+
+    def _members_read(self, bus: BusLike | None, home: str) -> bool:
+        """Whether the bus's claims, memberships and cards of `home` can be read now."""
+        if bus is None or self._fatal is not None:
+            return False
+        if not bus.connected or not bus.synced:
+            return False
+        return home in self._homes
 
     @staticmethod
-    def _renews_everywhere(bus: Any, home: str, place: float) -> bool:
-        """Whether a renewal that keeps its place may go out (RT-6.38 step 1): the claim is no
-        older than natsbus.RENEW_SINCE_MAX_SEC (past that it renews as a plain claim, the rule of
-        every host), and every agent with a claim or a membership in the home (the stream keeps
-        both 24 h, so one whose presence lapsed a minute ago still counts) runs 0.131.0 or newer;
-        a host before it reads the renewal as a plain claim, and the two orders would differ."""
-        if bus.server_now - place > natsbus.RENEW_SINCE_MAX_SEC:
-            return False
+    def _held_back_by(bus: Any, home: str) -> list[tuple[str, str]]:
+        """(agent, the version its card states or "none") of each agent because of which a renewal of
+        `home`'s crown goes out plain: every one with a claim or a membership in the home (the stream
+        keeps both 24 h, so one whose presence lapsed a minute ago still counts) that does not show
+        0.131.0 or newer."""
+        held = []
         for agent in sorted(set(bus.claim_info(home)) | set(bus.member_names(home))):  # held 24 h, not 90 s
             version = release.from_status(bus.card_of(agent).release or "").get("version", "")
             if release._key(version) < RENEW_KEEPS_PLACE:
-                return False
-        return True
+                held.append((agent, version or "none"))
+        return held
+
+    def _renews_everywhere(self, bus: Any, home: str, place: float) -> bool:
+        """Whether a renewal that keeps its place may go out (RT-6.38 step 1): the claim is no
+        older than natsbus.RENEW_SINCE_MAX_SEC (past that it renews as a plain claim, the rule of
+        every host), and no agent holds it back (_held_back_by): a host before 0.131.0 reads the
+        renewal as a plain claim, and the two orders would differ."""
+        if bus.server_now - place > natsbus.RENEW_SINCE_MAX_SEC:
+            return False
+        return not self._held_back_by(bus, home)
 
     async def claim(self, home: str, take: bool = False, to: str = "", renew: bool = False) -> None:
         """Claim the crown of `home` (again): the claim moves behind every other; take marks a
@@ -6041,6 +6174,14 @@ class NatsPort:
         """Whether this host pins the key of a verdict that passed, now that its check is over."""
         return approvals.still_pinned(verdict, trust.load(), int(time.time()))
 
+    def permission_now(self) -> float:
+        """The NATS server's time now, for a prompt that is added or whose post the bridge has just named
+        (RT-6.13 step 7): `NatsBus.server_clock`, a live stamp of this connection carried on by the host's
+        clocks and never behind a stamp the bus has seen, a person's direct message included. 0.0 when
+        it is not known: no live stamp on this connection yet, or none for too long."""
+        bus = self._live()
+        return float(bus.server_clock()) if bus is not None else 0.0
+
     def permission_body(self, request_id: str, anchor: str, name: str, text: str) -> dict[str, str]:
         """The keys every `prompt` request has."""
         return {"op": "prompt", "channel": self._s.home, "id": request_id,
@@ -6107,7 +6248,7 @@ class NatsPort:
         if callback is None:
             log.debug("nats: dropped a person's direct message: no permission relay")
             return
-        await callback(ev.anchor, ev.message)
+        await callback(ev.anchor, ev.message, ev.time)  # the server's time of it: what it may answer
 
     async def _on_relay_dm(self, ev: natsbus.RelayEvent) -> None:
         """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):

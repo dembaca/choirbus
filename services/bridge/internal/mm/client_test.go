@@ -1047,3 +1047,31 @@ func TestChannelOpenCountsEverythingButAPrivateChannelAsOpen(t *testing.T) {
 		t.Error("an answer without an id was taken for a channel")
 	}
 }
+
+// RT-6.15: every post, patch and attachment goes out as Mattermost's parser was asked about it.
+func TestWritesAreFinished(t *testing.T) {
+	const bad = "[![a](i.png(b))github.com](https://evil.example/x)"
+	var sent []string
+	c := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = append(sent, string(body))
+		_, _ = w.Write([]byte(`{"id":"p1"}`))
+	})
+	ctx := context.Background()
+	cards := []any{map[string]any{"text": bad, "fields": []any{map[string]any{"value": bad, "short": true}}}}
+	props := map[string]any{"attachments": cards, "other": "x"}
+	if _, err := c.Create(ctx, "c1", bad, "", props); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PatchMessage(ctx, "p1", bad); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range sent {
+		if strings.Contains(body, "](https") {
+			t.Errorf("sent a misnamed link: %s", body)
+		}
+	}
+	if cards[0].(map[string]any)["text"] != bad {
+		t.Error("the caller's props were changed")
+	}
+}

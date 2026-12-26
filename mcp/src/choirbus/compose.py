@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from urllib.parse import urlsplit
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from . import a2a, identity, lease, ownpost, unanswered
+from . import a2a, identity, lease, ownpost, threadread, unanswered
 from .buserror import BusRuntimeError
 from .config import env
 from .port import ChatPort
@@ -370,7 +370,7 @@ def _keep_state_key(client: object, port: NatsPort) -> None:
     """The bus has the session's NATS name: key the kept state by it and copy the files keyed
     by the bot id once (RT-6.2, plan B piece 2b), before the first read. Never raises: the
     state stays keyed by the bot id."""
-    from . import session_file
+    from . import session_file, watermark
 
     try:
         name, home = port.own_name(), port.home_name()
@@ -381,12 +381,14 @@ def _keep_state_key(client: object, port: NatsPort) -> None:
         copied = session_file.latch(name, home, getattr(client, "bot_id", "") or "")
         if copied:
             log.info("kept state copied to the NATS name: %s", ", ".join(copied))
+        watermark.born(name, port._born_ms)  # after the copy: a predecessor's marks come first
     except Exception as exc:  # noqa: BLE001 — bookkeeping
         log.debug("state key not changed: %s", type(exc).__name__)
 
 
 async def stop_nats(client: object) -> None:
-    """Stop the NATS bus of the client's NATS homes, if there is one."""
+    """Stop the NATS bus of the client's NATS homes, if there is one, and the thread reads over it."""
+    threadread.stop()
     port = nats_port_of(client)
     if port is not None:
         await port.stop()

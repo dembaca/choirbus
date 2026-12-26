@@ -329,3 +329,17 @@ func TestRunClosesItsListenerOnReturn(t *testing.T) {
 	}
 	_ = fresh.Close()
 }
+
+// ADR-044 point 3: the metrics page's listener has the main listener's
+// timeouts and serves the handler it is given.
+func TestNewMetricsHasTheMainTimeouts(t *testing.T) {
+	h := http.NotFoundHandler()
+	m, s := NewMetrics(Config{}, h), New(Config{})
+	if m.ReadHeaderTimeout != s.ReadHeaderTimeout || m.ReadTimeout != s.ReadTimeout ||
+		m.WriteTimeout != s.WriteTimeout || m.IdleTimeout != s.IdleTimeout || m.ErrorLog == nil {
+		t.Fatalf("metrics %+v, main %+v", m, s)
+	}
+	if m.ReadHeaderTimeout == 0 || m.WriteTimeout == 0 {
+		t.Fatal("no timeouts")
+	}
+}
