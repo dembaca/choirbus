@@ -1439,3 +1439,110 @@ def test_admin_expose_node_ports_only_behind_the_policies():
     none = admin_service(render(*EXPOSE, "--set", f"{key}=false"))["spec"]
     assert none["allocateLoadBalancerNodePorts"] is False
     assert "true, false or empty" in fails(*EXPOSE, "--set-string", f"{key}=false")
+
+
+# --- metrics pages and the NATS exporter (ADR-044, #1406): off by default --------------------
+
+PEER = {"ipBlock": {"cidr": "10.9.0.0/24"}}
+PAGES = {"auth": ("CB_AUTH_METRICS_LISTEN_ADDR", ":8081", 8081),
+         "bridge": ("CB_BRIDGE_METRICS_LISTEN_ADDR", "0.0.0.0:8096", 8096)}
+
+
+def scraped(who: str) -> list[str]:
+    switch = "nats.exporter.enabled" if who == "nats" else f"{who}.metrics.enabled"
+    return ["--set", f"{switch}=true", "--set", f"networkPolicy.{who}.metricsFrom[0].ipBlock.cidr=10.9.0.0/24"]
+
+
+def workload(docs: list[dict], who: str) -> dict:
+    return of_kind(docs, "StatefulSet" if who == "nats" else "Deployment", who)["spec"]["template"]["spec"]
+
+
+def container_ports(docs: list[dict], who: str) -> list[int]:
+    return [p["containerPort"] for c in workload(docs, who)["containers"] for p in c.get("ports", [])]
+
+
+def service_ports(docs: list[dict], who: str) -> list[int]:
+    return [p["port"] for p in of_kind(docs, "Service", who)["spec"]["ports"]]
+
+
+def ingress_from(docs: list[dict], who: str, port: int) -> list[list[dict] | None]:
+    spec = next(d["spec"] for d in docs if d["kind"] == "NetworkPolicy"
+                and d["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == f"choirbus-{who}")
+    return [r.get("from") for r in spec["ingress"] or [] if port in [p["port"] for p in r["ports"]]]
+
+
+def test_no_metrics_page_and_no_exporter_by_default():
+    docs = render()
+    for who, port in (("auth", 8081), ("bridge", 8096), ("nats", 7777)):
+        assert port not in container_ports(docs, who) + service_ports(docs, who)
+        assert ingress_from(docs, who, port) == []
+    for who, (name, _, _) in PAGES.items():
+        assert name not in env_of(docs, who)
+    assert [c["name"] for c in workload(docs, "nats")["containers"]] == ["nats", "reloader"]
+    # A peer list alone opens nothing.
+    docs = render("--set", "networkPolicy.auth.metricsFrom[0].ipBlock.cidr=10.9.0.0/24")
+    assert ingress_from(docs, "auth", 8081) == []
+
+
+@pytest.mark.parametrize("who", PAGES)
+def test_a_services_metrics_page_listens_and_only_its_peers_reach_it(who):
+    name, addr, port = PAGES[who]
+    docs = render(*scraped(who))
+    assert env_of(docs, who)[name] == addr
+    assert port in container_ports(docs, who) and port in service_ports(docs, who)
+    assert ingress_from(docs, who, port) == [[PEER]]
+    (other,) = set(PAGES) - {who}
+    assert PAGES[other][2] not in container_ports(docs, other)
+
+
+def test_the_metrics_page_leaves_the_admin_api_rule_alone():
+    docs = render(*ADMIN, *scraped("auth"))
+    assert ingress_from(docs, "auth", 8081) == [[PEER]]
+    assert ingress_from(docs, "auth", 8443) == [[{"ipBlock": {"cidr": "10.8.0.0/24"}}]]
+
+
+@pytest.mark.parametrize("who", ["auth", "bridge", "nats"])
+def test_metrics_need_their_peers_while_policies_are_on(who):
+    switch = scraped(who)[:2]
+    assert f"networkPolicy.{who}.metricsFrom" in fails(*switch)
+    render(*switch, "--set", "networkPolicy.enabled=false")
+
+
+@pytest.mark.parametrize("who", PAGES)
+def test_the_metrics_address_is_the_charts_own_setting(who):
+    name = PAGES[who][0]
+    assert f"{name} is set by the chart" in fails("--set", f"{who}.extraEnv.{name}=:9")
+
+
+def test_the_exporter_reads_totals_and_streams_and_nothing_that_names_agents():
+    docs = render(*scraped("nats"))
+    c = next(c for c in workload(docs, "nats")["containers"] if c["name"] == "exporter")
+    assert c["args"] == ["-varz", "-jsz=streams", "-port=7777", "http://127.0.0.1:8222"]
+    assert re.fullmatch(r"natsio/prometheus-nats-exporter:[\w.]+@sha256:[0-9a-f]{64}", c["image"])
+    assert c["securityContext"]["runAsUser"] == 65533  # not the server's: the process namespace is shared
+    assert "volumeMounts" not in c and "readinessProbe" not in c and "livenessProbe" not in c
+    assert 7777 in container_ports(docs, "nats") and 7777 in service_ports(docs, "nats")
+    assert ingress_from(docs, "nats", 7777) == [[PEER]]
+    assert not any(p["port"] == 8222 for d in docs if d["kind"] == "Service" for p in d["spec"]["ports"])
+
+
+def test_the_external_nats_service_never_carries_the_exporter():
+    docs = render(*scraped("nats"), "--set", "nats.expose.type=LoadBalancer")
+    (ext,) = [d for d in docs if d["kind"] == "Service" and d["metadata"]["name"] == "t-nats-external"]
+    assert [p["port"] for p in ext["spec"]["ports"]] == [4222]
+
+
+def test_the_exporter_writes_the_monitoring_port_also_with_the_tcp_probe():
+    tcp = ["--set", "nats.probes.readiness.tcp=true"]
+    assert "127.0.0.1:8222" not in nats_conf(*tcp)
+    assert 'http: "127.0.0.1:8222"' in nats_conf(*tcp, *scraped("nats"))
+
+
+def test_the_exporter_image_is_pinned_by_digest():
+    err = fails(*scraped("nats"), "--set", "nats.exporter.image=natsio/prometheus-nats-exporter:latest")
+    assert "nats.exporter.image" in err and "pinned by digest" in err
+
+
+def test_the_exporter_without_the_charts_nats_stops_the_render():
+    err = fails("--set", "nats.bundled=false", "--set", "nats.exporter.enabled=true")
+    assert "nats.exporter.enabled" in err and "nats.bundled" in err
