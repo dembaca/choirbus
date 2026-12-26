@@ -8,9 +8,10 @@ import json
 from typing import Any
 
 import pytest
-from fakes import FakeBus, FakeRegistrar
+from fakes import FakeBus, FakeEvents, FakeRegistrar
 
 from choirbus import compose, hookapi, lease, server
+from choirbus.websocket_inbox import WebSocketInbox
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +45,70 @@ async def test_session_end_survives_a_bus_that_will_not_stop(monkeypatch: pytest
     monkeypatch.setattr(compose, "stop_nats", stop)
     assert json.loads(await server.session_end())["ok"] is True
     assert lease.has_left()
+
+
+@pytest.fixture
+def events(monkeypatch: pytest.MonkeyPatch) -> FakeEvents:
+    """A session whose inbox is open on these events, which come from a bus still up."""
+    chat, source = FakeBus(FakeRegistrar()), FakeEvents()
+    monkeypatch.setattr(server, "_client", chat)
+    monkeypatch.setattr(server, "_inbox", WebSocketInbox(client=chat, source=source))  # type: ignore[arg-type]
+    return source
+
+
+def _stopping(monkeypatch: pytest.MonkeyPatch, stop: Any) -> None:
+    monkeypatch.setattr(compose, "stop_nats", stop)
+
+
+@pytest.mark.parametrize("read", [server._push_wait, lambda sec: server._get_inbox().wait_for_events(timeout_sec=sec)])
+async def test_session_end_ends_the_read_under_way(
+        monkeypatch: pytest.MonkeyPatch, events: FakeEvents, read: Any) -> None:
+    """RT-6.59 step 2, RT-6.12 (#1667): the pusher's read, or a wait_for_events, returns with the leave, not at its
+    timeout on an inbox nothing feeds any more."""
+    async def stop(client: object) -> None:
+        return None
+
+    _stopping(monkeypatch, stop)
+    reading = asyncio.create_task(read(60.0))
+    await asyncio.sleep(0.01)
+    await server.session_end()
+    assert await asyncio.wait_for(reading, 1) == []
+    assert server._inbox is None and events.closed
+
+
+@pytest.mark.parametrize("read", [server._push_wait, server.wait_for_events])
+async def test_no_read_begins_while_the_bus_stops(
+        monkeypatch: pytest.MonkeyPatch, events: FakeEvents, read: Any) -> None:
+    """RT-6.59 step 2 (#1667): the inbox is closed before the bus stops; a read that begins meanwhile is refused at
+    once, instead of waiting for its whole timeout on a new inbox of that bus."""
+    seen: list[object] = []
+
+    async def stop(client: object) -> None:
+        seen.extend([server._inbox, events.closed])
+        with pytest.raises(RuntimeError, match="left the bus|no NATS name"):
+            await asyncio.wait_for(read(60.0), 1)
+        seen.append(server._inbox)
+
+    _stopping(monkeypatch, stop)
+    await server.session_end()
+    assert seen == [None, True, None] and server._tool_idle.is_set()
+
+
+async def test_a_close_that_fails_keeps_no_session_on_the_bus(
+        monkeypatch: pytest.MonkeyPatch, events: FakeEvents) -> None:
+    """RT-6.59 step 2: the inbox is dropped and the bus stops all the same."""
+    stopped: list[object] = []
+
+    async def stop(client: object) -> None:
+        stopped.append(client)
+
+    async def close() -> None:
+        raise OSError("gone")
+
+    _stopping(monkeypatch, stop)
+    monkeypatch.setattr(events, "close", close)
+    assert '"ok":true' in (await server.session_end()).replace(" ", "")
+    assert stopped == [server._client] and server._inbox is None and lease.has_left()
 
 
 async def test_join_after_a_leave_starts_the_bus_again(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -20,6 +20,7 @@ from typing import Any
 
 from . import (a2a, askroute, asks, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost,
                receipt, stats, unread, watermark, refusals)
+from .buserror import BusRuntimeError
 from .channel import broadcast
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
@@ -200,6 +201,8 @@ class WebSocketInbox:
     # The connect and its backfill run in a task of their own, never in the call that asked
     # (RT-6.2 step 1): a call the harness cuts leaves it running, the next call joins it.
     _connect_task: asyncio.Task[None] | None = field(default=None, repr=False, init=False)
+    # How often close() ran: whoever waited for the connect meanwhile is told, not left on a closed inbox.
+    _closes: int = field(default=0, repr=False, init=False)
     # Why the last background connect failed, until a call has been told: nobody may be waiting
     # when it fails, and the next call must not take the failure for a clean start.
     _connect_error: BaseException | None = field(default=None, repr=False, init=False)
@@ -358,7 +361,9 @@ class WebSocketInbox:
         that a call the harness cuts does not cut the backfill: it goes on and the next call joins
         it (RT-6.2 step 1). Waits at most `wait` seconds (None: until it is through); True when it
         is, False while it still catches up. A failed connect raises to whoever waits for it, and
-        to the next caller when nobody did (once)."""
+        to the next caller when nobody did (once). When close() ends the connect, whoever waits for it
+        gets an ordinary error, never the connect's CancelledError: that one would end the channel's
+        pusher for good (RT-6.59 step 2)."""
         if (failed := self._connect_error) is not None:
             self._connect_error = None
             raise failed
@@ -368,7 +373,10 @@ class WebSocketInbox:
                 return True
             task = self._connect_task = asyncio.ensure_future(self._connect_once())
             task.add_done_callback(self._connect_done)
+        closes = self._closes
         done, _ = await asyncio.wait({task}, timeout=wait)
+        if self._closes != closes or task.cancelled():
+            raise BusRuntimeError("the inbox was closed: this session left the bus, /choirbus:join brings it back")
         if not done:
             return False
         self._connect_error = None  # this caller gets it: result() raises it
@@ -589,10 +597,15 @@ class WebSocketInbox:
             await asyncio.sleep(self.typing_interval)
 
     async def close(self) -> None:
+        self._closes += 1
         self._foreign.ended()  # RT-6.63 step 7: the next session hands over again what this one did not collect
         self.stop_typing()
         if self._connect_task is not None and not self._connect_task.done():
             self._connect_task.cancel()
+        # The read under way, the pusher's or a wait_for_events, returns [], as one a newer call supersedes:
+        # nothing feeds the queue from here. An event its getter already took is still handed over.
+        if self._getter is not None and not self._getter.done():
+            self._getter.cancel()
         if self._reader:
             self._reader.cancel()
             try:
