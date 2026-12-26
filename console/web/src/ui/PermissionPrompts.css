@@ -3,12 +3,13 @@
 .prompts { margin-bottom: 12px; }
 .prompts__item { padding: 12px 14px; min-width: 0; }
 .prompts__card { container-type: inline-size; }
-.prompts__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; overflow-wrap: anywhere; }
+.prompts__head { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; padding-right: 68px; overflow-wrap: anywhere; }
 .prompts__title, .prompts__who { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
 .prompts__tool { font-size: 15px; font-weight: 600; }
 .prompts__small { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .prompts__name { font-weight: 600; }
-.prompts__age { margin-left: auto; }
+.prompts__age { margin-left: auto; white-space: nowrap; }
+.prompts__head .prompts__age { position: absolute; top: 2px; right: 0; }   /* on the first line, however long the names are */
 
 .prompts__text {
   margin: 8px 0 0;
@@ -24,18 +25,21 @@
 }
 
 /* one that is over: a line that unfolds */
-.prompts__over summary { display: flex; align-items: baseline; gap: 4px 10px; padding: 10px 14px; cursor: pointer; list-style: none; }
-.prompts__over summary::-webkit-details-marker { display: none; }
-.prompts__over summary:hover { background: var(--surface-2); }
-.prompts__over summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.prompts__over > summary { display: flex; align-items: baseline; gap: 4px 10px; padding: 10px 14px; cursor: pointer; list-style: none; }
+.prompts__over > summary::-webkit-details-marker { display: none; }
+.prompts__over > summary:hover { background: var(--surface-2); }
+.prompts__over > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .prompts__state { min-width: 54px; text-align: center; }
 .prompts__line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
 .prompts__over[open] .prompts__line { white-space: normal; overflow-wrap: anywhere; }
 .prompts__name-of { color: var(--muted); }
 .prompts__more { padding: 0 14px 10px; }
 .prompts__more p { margin: 0 0 2px; overflow-wrap: anywhere; }
+.prompts__more .prompts__far { margin-top: 8px; }
 @container (max-width: 560px) {
-  .prompts__over summary { flex-wrap: wrap; }
+  .prompts__head { padding-right: 0; }
+  .prompts__title { flex-basis: 100%; }   /* so the age stands beside the chip alone */
+  .prompts__over > summary { flex-wrap: wrap; }
   .prompts__line { flex-basis: 100%; order: 1; white-space: normal; overflow-wrap: anywhere; }
 }
 
