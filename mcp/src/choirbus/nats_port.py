@@ -1773,10 +1773,14 @@ class NatsPort:
         existing mark stays; nothing on the bus yet is a loss (no start to name)."""
         from . import watermark
 
-        if self._dm_mark_checked or at_ms < self._born_ms or not (me := identity.key_now(self)):
+        if self._dm_mark_checked or at_ms < self._born_ms:
             return  # a post from before this process started is a replay: it says nothing of this session's start
+        if not (me := identity.key_now(self)):
+            return
         self._dm_mark_checked = True
-        if watermark.DM_LANE not in watermark.read(me) and 0 < seq < 1 << 63 and at_ms > 0:
+        if watermark.DM_LANE in watermark.read(me) or not 0 < seq < 1 << 63:
+            return
+        if at_ms > 0:
             watermark.advance(me, watermark.DM_LANE, dm_post_id(seq), at_ms)
 
     def _keep_dm(self, event: PostEvent) -> None:
@@ -2139,7 +2143,7 @@ class NatsPort:
         if fresh:
             return ""
         loading = not getattr(bus, "synced", True)  # the presences are not read yet (start, reconnect)
-        if loading and (hits or (is_nats_user(want) and not self.bridge_part(want))):
+        if loading and self._waits_for_presences(hits, want):
             return (f"the list of agents is still loading: nothing sent to {want}; "
                     "try again in a moment")
         if len(hits) > 1:
@@ -2148,12 +2152,20 @@ class NatsPort:
         if hits:  # exactly one: `named_signed_off` sends it over NATS, nothing to say
             return ""
         snap = bus.presence_snapshot()
-        if not is_nats_user(want) or self.bridge_part(want):  # a bridge bot is dm_relay's to judge
+        if not self._is_agent_name(want):  # a bridge bot is dm_relay's to judge
             return ""
         if want not in snap:
             return f"no agent of that name is known: nothing sent to {want}"
         return (f"{want} was last seen {_clock_of(snap[want][0], bus.server_now or time.time())}, more than a day ago or without a DM lane: "
                 "nothing sent; a session that returns has another name unless it is resumed")
+
+    def _is_agent_name(self, want: str) -> bool:
+        """The form of a NATS name that no bridge bot has."""
+        return is_nats_user(want) and not self.bridge_part(want)
+
+    def _waits_for_presences(self, hits: Iterable[str], want: str) -> bool:
+        """A signed-off hit, or an agent's name, that only the presences not read yet can settle."""
+        return bool(hits) or self._is_agent_name(want)
 
     def names_of(self, name: str) -> list[str]:
         """The names a NATS name is reached by that only its session owns (#402, #413): the
@@ -2995,7 +3007,9 @@ class NatsPort:
         """What the answer says of an offline recipient (RT-6.36 step 7, #1640): `signed off since
         09:41Z` or `not seen since 09:41Z` (the server's clock; with the date when older than 12 h or of another day), '' when it is not offline."""
         bus = self._bus if self._fatal is None else None
-        if bus is None or not bus.connected or bus.presence_of(name) != "offline":
+        if bus is None or not bus.connected:
+            return ""
+        if bus.presence_of(name) != "offline":
             return ""
         seen = bus.presence_snapshot().get(name)
         if seen is None:
