@@ -1,21 +1,24 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import type { ConsoleApi, Operator, PermissionPrompt, PromptSent } from "../api/types"
-import { since } from "../clock"
+import { parseCall } from "../trust/promptCall"
 import { unb64u, type Bytes } from "../trust/signedobj"
 import { PROMPT_MAX_BYTES, PROMPT_SALT_BYTES, promptRef, verdictProof } from "../trust/verdict"
 import { holdKeyRepeat } from "./Asks"
 import { HostKeyPick, useHostKey, useSigner, type Picker } from "./AskSign"
-import { Drawn, outsideAscii } from "./Drawn"
+import { Body, Head, Over } from "./PromptCard"
+import { CallNote, RawFold } from "./promptDraw"
 import { changedSince, LineWatch, ordered, ShiftLock, shownFor, signatureOf } from "./promptGuards"
-import { failedOf, GONE, listIsOld, outcomeWord, saidOf, shownSaid, UNCONFIRMED_MS, type Said } from "./promptSaid"
+import { shownOf, toolOf, type Shown } from "./promptRecord"
+import { failedOf, GONE, listIsOld, saidOf, shownSaid, UNCONFIRMED_MS, type Said } from "./promptSaid"
 import { Sending, useSendingFocus } from "./Sending"
 import "./PermissionPrompts.css"
 
 // The permission prompts on the Asks page (RT-6.13, RT-6.43 step 15; ADR-022's amendment of 2026-12-23,
-// points 6 and 9 to 12, #1380): the tool permission prompts of the operator's own agents. A prompt whose
-// whole text is here is drawn whole; where the row is `answerable` and the host takes a signature, it is
-// allowed with a fresh passkey gesture or denied with a click. Anything less is read only: the terminal (or,
-// for a host without pins, the DM) answers. What is signed is made from the same strings the page draws.
+// points 6 and 9 to 12, #1380, #1680): the tool permission prompts of the operator's own agents. A prompt whose
+// whole text is here is drawn whole (PromptCard.tsx, promptDraw.tsx); where the row is `answerable` and the host
+// takes a signature, it is allowed with a fresh passkey gesture or denied with a click. Anything less is read
+// only: the terminal (or, for a host without pins, the DM) answers. What is signed is made from the strings as
+// they came, never from the drawing; a call the page cannot read back to that very text gets no button.
 // An allow without a signature does not exist here, whatever a host's level of signed approvals.
 
 /** The prompts still to count as asks: the open ones. */
@@ -24,10 +27,6 @@ export function openPrompts(prompts: readonly PermissionPrompt[]): PermissionPro
 }
 
 const NO_ASKS: never[] = []
-export const NOTE = "Line breaks arrive here as spaces. What is sent or run may be laid out differently from what you see, "
-  + "and what follows a # in a command may still run."
-export const NOTE_SHORT = "Line breaks show as spaces."
-export const NOTE_HASH = "What follows # may still run."
 export const CHANGED = "Changed. Answer at the terminal."
 
 const ID = /^[a-km-z]{5}$/
@@ -44,9 +43,11 @@ function saltOf(text: string | null): Bytes | null {
   }
 }
 
-const signableText = (call: string, description: string): boolean =>
-  call !== "" && call !== "{}" && !/\p{Cs}/u.test(call + description)
-  && new TextEncoder().encode(call + description).length <= PROMPT_MAX_BYTES
+const fits = (text: string): boolean =>
+  !/\p{Cs}/u.test(text) && new TextEncoder().encode(text).length <= PROMPT_MAX_BYTES
+
+/** Arguments in the host's own form (never `{}`), and no more than is signed. */
+const signableText = (call: string, description: string): boolean => fits(call + description) && parseCall(call) !== null
 
 /** The server's word and the host's: both are needed. */
 const offered = (p: PermissionPrompt): boolean => p.state === "open" && p.answerable === true && p.allow === "signed"
@@ -62,10 +63,6 @@ export function offerOf(p: PermissionPrompt): Offer | null {
   const salt = saltOf(p.salt)
   if (salt === null || call === null || description === null) return null
   return signableText(call, description) ? { tool: tool!, salt, call, description } : null
-}
-
-function stateWord(p: PermissionPrompt): string {
-  return p.state === "closed" ? outcomeWord(p.outcome) : p.state
 }
 
 /** Where an open prompt without buttons is answered. */
@@ -205,78 +202,38 @@ const spoken = (text: string): string => text.replace(/[^\x20-\x7e]/gu, (ch) => 
 function Prompt({ focused, scrolled, nowMs, ...row }: RowProps & { focused: boolean; scrolled: Set<string>; nowMs: number }) {
   const { p } = row
   const item = useScrollOnce(focused, `${p.agent}/${p.id}`, scrolled)
-  const whole = p.call !== null && p.description !== null
+  const { said, status, busy, off, answer } = useAnswer(row)
+  const shown = shownOf(p)
+  const open = p.state === "open"
+  const cls = ["asks__item", ...(open ? ["prompts__item"] : []), ...(focused ? ["asks__item--focus"] : [])]
   return (
-    <li ref={item} className={"asks__item prompts__item" + (focused ? " asks__item--focus" : "")}>
-      <div role="group" aria-label={spoken(`${p.tool ?? "tool"}, ${p.agent}, ${p.id}`)}>
-        <Head p={p} nowMs={nowMs} />
-        {whole ? <Whole call={p.call!} description={p.description!} /> : <Cut p={p} />}
-        <Answer {...row} />
+    <li ref={item} className={cls.join(" ")}>
+      <div role="group" className="prompts__card" aria-label={spoken(`${toolOf(p, shown) ?? "tool"}, ${p.agent}, ${p.id}`)}>
+        {open ? <Open {...row} said={said} busy={busy} off={off} answer={answer} shown={shown} nowMs={nowMs} />
+          : <Over p={p} shown={shown} nowMs={nowMs} />}
+        {/* the same element open and over, so that the focus it took after a click stays */}
+        <SaidLine said={said} status={status} quiet={!open} />
+        {open && <Original shown={shown} onToggle={row.onShift} />}
       </div>
     </li>
   )
 }
 
-/** The tool, the agent and the home on top, then the age and what became of it. */
-function Head({ p, nowMs }: { p: PermissionPrompt; nowMs: number }) {
+/** "Raw" on every open card that is not that text already. It moves the rows below, so it locks the buttons. */
+function Original({ shown, onToggle }: { shown: Shown | null; onToggle: () => void }) {
+  return shown?.call ? <RawFold shown={shown} onToggle={onToggle} /> : null
+}
+
+function Open({ nowMs, ...row }: AnswerProps & { nowMs: number }) {
+  const { p, shown } = row
+  const buttons = !row.changed && offerOf(p) !== null
   return (
-    <div className="prompts__head">
-      <span className="chip">permission</span>
-      {p.tool !== null && <strong className="prompts__tool"><Drawn text={p.tool} /></strong>}
-      <Who p={p} />
-      <span className="prompts__age num muted">{since(p.asked * 1000, nowMs)}</span>
-      <span className={p.state === "open" ? "chip" : "chip chip--muted"}>{stateWord(p)}</span>
+    <div>
+      <Head p={p} shown={shown} nowMs={nowMs} />
+      <Body p={p} shown={shown} counted={buttons} />
+      <Answer {...row} buttons={buttons} />
     </div>
   )
-}
-
-/** The agent's name, its id where that differs (it is what is signed), and the home. */
-function Who({ p }: { p: PermissionPrompt }) {
-  const name = p.name || p.agent
-  return (<>
-    <span><Drawn text={name} /></span>
-    {name !== p.agent && <span className="muted small"><Drawn text={p.agent} /></span>}
-    {p.home && <span className="muted">in <Drawn text={p.home} /></span>}
-  </>)
-}
-
-/** The call first, the description after it, both whole, in no box that scrolls or folds. */
-function Whole({ call, description }: { call: string; description: string }) {
-  return (<>
-    <pre className="prompts__text prompts__call" aria-label="Call"><Drawn text={call} /></pre>
-    <Note call={call} />
-    {description !== "" && (
-      <div className="prompts__description">
-        <h3>This is how the agent describes it</h3>
-        <pre className="prompts__text"><Drawn text={description} /></pre>
-      </div>
-    )}
-  </>)
-}
-
-/** Under every call: a few words to see, the whole sentence in the tooltip and for a screen reader. */
-function Note({ call }: { call: string }) {
-  return (
-    <p className="prompts__note" title={NOTE}>
-      <span aria-hidden="true">{NOTE_SHORT}{call.includes("#") && ` ${NOTE_HASH}`}</span>
-      <span className="sr-only">{NOTE}</span>
-    </p>
-  )
-}
-
-/** Without the whole text: the record's cut copy, or nothing. It is never signed, so its line breaks are
- * breaks and the zero-width space that defuses a mention in the DM is left out. */
-function Cut({ p }: { p: PermissionPrompt }) {
-  if (p.text === "") return null
-  const lines = p.text.replaceAll("\u200b", "").split("\n")
-  return (<>
-    <pre className="prompts__text prompts__record">
-      {lines.map((line, i) => <Fragment key={i}>{i > 0 && "\n"}<Drawn text={line} /></Fragment>)}
-    </pre>
-    {p.cut && (
-      <p className="small muted" title="The whole text is in the DM">cut<span className="sr-only">: the whole text is in the DM</span></p>
-    )}
-  </>)
 }
 
 /** The status line. A line that came or went moves the rows below; after a click it takes the focus, as
@@ -303,7 +260,7 @@ function useComeBack(kept: Said | null, setSaid: (said: Said) => void, onAnswere
 }
 
 /** One click at a time on one prompt, and what it came to. */
-function useAnswer({ p, api, anchor, keys, onAnswered, onShift }: RowProps) {
+export function useAnswer({ p, api, anchor, keys, onAnswered, onShift }: RowProps) {
   const [busy, setBusy] = useState(false)
   const [kept, setSaid] = useState<Said | null>(null)
   const said = shownSaid(kept, p)
@@ -326,17 +283,21 @@ function useAnswer({ p, api, anchor, keys, onAnswered, onShift }: RowProps) {
   return { said, status, busy, off: said?.again === false, answer }
 }
 
-export function Answer(row: RowProps) {
-  const { p, keys, changed, locked } = row
-  const offer = changed ? null : offerOf(p)
-  const { said, status, busy, off, answer } = useAnswer(row)
+interface AnswerProps extends RowProps {
+  said: Said | null
+  busy: boolean
+  off: boolean
+  answer: (behavior: "allow" | "deny") => Promise<void>
+  shown: Shown | null
+}
+
+export function Answer({ p, keys, changed, locked, said, busy, off, answer, shown, buttons }: AnswerProps & { buttons: boolean }) {
   const disabled = off || locked
   const sending = useSendingFocus(busy)
   return (
     <div className="prompts__answer">
-      {offer !== null && <Far p={p} />}
-      {p.state === "open" && <OpenNote p={p} buttons={offer !== null} changed={changed} said={said} />}
-      {offer !== null && (<>
+      <OpenNote p={p} buttons={buttons} changed={changed} said={said} />
+      {buttons && (<>
         {keys.pick && <HostKeyPick pick={keys.pick} />}
         <div className="prompts__buttons">
           <Sending busy={busy} status={sending} />
@@ -346,18 +307,11 @@ export function Answer(row: RowProps) {
             <button type="button" className="prompts__deny" disabled={disabled} onKeyDown={holdKeyRepeat}
               onClick={() => { void answer("deny") }}>Deny</button>
           </>}
+          {shown && <CallNote shown={shown} />}
         </div>
       </>)}
-      <SaidLine said={said} status={status} />
     </div>
   )
-}
-
-/** The count of characters outside ASCII, above the buttons. */
-function Far({ p }: { p: PermissionPrompt }) {
-  const far = p.call === null ? 0 : outsideAscii(p.call, p.description ?? "")
-  if (far === 0) return null
-  return <p className="prompts__far small">{far} {far === 1 ? "character" : "characters"} outside ASCII</p>
 }
 
 function OpenNote({ p, buttons, changed, said }: {
@@ -371,9 +325,12 @@ function OpenNote({ p, buttons, changed, said }: {
   </>)
 }
 
-function SaidLine({ said, status }: { said: Said | null; status: { current: HTMLParagraphElement | null } }) {
+/** `quiet`: under a prompt that is over the line is there for a screen reader alone, the outcome being on it. */
+function SaidLine({ said, status, quiet }: {
+  said: Said | null; status: { current: HTMLParagraphElement | null }; quiet: boolean
+}) {
   return (
-    <p className="prompts__said small" role="status" tabIndex={-1} ref={status}>
+    <p className={quiet ? "sr-only" : "prompts__said small"} role="status" tabIndex={-1} ref={status}>
       {said?.text}
       {said?.login && <> <a href={said.login}>Sign in again</a></>}
     </p>

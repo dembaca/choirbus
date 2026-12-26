@@ -1,7 +1,8 @@
 // The objects the Manage page signs: the person's keys on the login service's key list (RT-6.55: the
 // first one, another device's) and the follow record (ADR-030 point 3, RT-6.54); and the `chat-approvals`
 // record (#1379) and the `foreign-requests` record (ADR-045, #1495), which the Manage page sends. Built here, checked by
-// `checkObject` before anyone is asked for a gesture, signed by the person's own passkey and sent as an
+// `checkObject` before anyone is asked for a gesture, signed by the person's own passkey (the follow and the
+// `foreign-requests` record of a person who never had one: without a signature, RT-6.64) and sent as an
 // envelope its reader judges again from its bytes. From 0.130.0 the page builds no `owner-key` and no
 // `key-removed` (ADR-038): no host takes a key from its carrier, and a key leaves the list on "Your Passkeys".
 import {
@@ -9,6 +10,7 @@ import {
   SignedObjectError, type Bytes, type Json,
 } from "./signedobj"
 import { sign, type PinKey } from "./passkey"
+import { checkUnsigned, NO_KEY, UNSIGNED, type SignerKey, type UnsignedKind } from "./unsigned"
 
 export type Proofs = Record<string, Json>
 
@@ -39,14 +41,27 @@ export async function firstKeyEnvelope(i: FirstKeyIn): Promise<Bytes> {
   return envelope(obj, { new_key_assertion: await sign(i.rp, i.key.cred, canonical(obj)) })
 }
 
-const owner = (i: { signer: string; signerKey: string; now: number }): Record<string, Json> => ({
-  v: V, signer: i.signer, signer_key: i.signerKey, iat: i.now, exp: i.now + KEY_ADDED_LIFE, nonce: nonce(),
+const owner = (i: { signer: string; signerKey: SignerKey; now: number }): Record<string, Json> => ({
+  v: V, signer: i.signer, signer_key: i.signerKey === UNSIGNED ? NO_KEY : i.signerKey, iat: i.now, exp: i.now + KEY_ADDED_LIFE, nonce: nonce(),
 })
 
 async function signed(kind: string, obj: Record<string, Json>, rp: string, cred: string): Promise<Bytes> {
   const full = { ...obj, kind }
   checkObject(full)
   return envelope(full, { assertion: await sign(rp, cred, canonical(full)) })
+}
+
+/** An envelope without a signature: the empty `signer_key` and empty proofs together, all else checked as in the
+ * signed record. */
+function unsigned(kind: UnsignedKind, obj: Record<string, Json>): Bytes {
+  const full = { ...obj, kind }
+  checkUnsigned(full)
+  return envelope(full, {})
+}
+
+/** One of the two settings that a person without a passkey may send too. */
+async function own(kind: UnsignedKind, obj: Record<string, Json>, by: { rp: string; signerKey: SignerKey }): Promise<Bytes> {
+  return by.signerKey === UNSIGNED ? unsigned(kind, obj) : signed(kind, obj, by.rp, by.signerKey)
 }
 
 export type KeyAddedIn = { signer: string; signerKey: string; key: PinKey; now: number; rp: string }
@@ -63,18 +78,18 @@ export async function keyAddedEnvelope(i: KeyAddedIn): Promise<Bytes> {
 }
 
 export type FollowIn = {
-  signer: string; signerKey: string; home: string; persons: string[]; anyOwner: boolean; sandboxed: boolean
+  signer: string; signerKey: SignerKey; home: string; persons: string[]; anyOwner: boolean; sandboxed: boolean
   repo: string; hosts: string[]; now: number; until: number; rp: string
 }
 
 /** A `follow` (ADR-030 point 3, RT-6.54): the person's agents in `home`, a home of another person, follow
  * its crown under these conditions; with no person and not `anyOwner` it ends the follow. Signed by a listed
- * key of the person; each host judges it against its own pin (the key list, or `CB_OWNER_PIN`). */
+ * key of the person, or unsigned; each host judges it against its own pin (the key list, or `CB_OWNER_PIN`). */
 export function followEnvelope(i: FollowIn): Promise<Bytes> {
-  return signed("follow", {
+  return own("follow", {
     ...owner(i), home: i.home, persons: [...i.persons], owner: i.anyOwner ? "any" : "named",
     sandboxed: i.sandboxed ? "yes" : "no", repo: i.repo, hosts: [...i.hosts], until: i.until,
-  }, i.rp, i.signerKey)
+  }, i)
 }
 
 export type ChatApprovalsIn = {
@@ -91,15 +106,15 @@ export function chatApprovalsEnvelope(i: ChatApprovalsIn): Promise<Bytes> {
 }
 
 export type ForeignRequestsIn = {
-  signer: string; signerKey: string; default: string; homes: { home: string; level: string; people: string[] }[]
+  signer: string; signerKey: SignerKey; default: string; homes: { home: string; level: string; people: string[] }[]
   now: number; until: number; rp: string
 }
 
 /** A `foreign-requests` (ADR-045 point 2; #1495): whose foreign requests the person's agents answer without an
- * ask, a default, per home a level and the approved persons. It replaces the whole record before. */
+ * ask, a default, per home a level and the approved persons. It replaces the whole record before. Signed, or unsigned. */
 export function foreignRequestsEnvelope(i: ForeignRequestsIn): Promise<Bytes> {
-  return signed("foreign-requests", {
+  return own("foreign-requests", {
     ...owner(i), default: i.default, homes: i.homes.map(({ home, level, people }) => ({ home, level, people: [...people] })),
     until: i.until,
-  }, i.rp, i.signerKey)
+  }, i)
 }

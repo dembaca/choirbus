@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import a2a, foreignask, foreigngate, foreignnames, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, trust, unread
+from . import a2a, foreignask, foreigngate, foreignnames, foreignrequests as fr, foreignhold, gate, homes, identity, ids, tasks, unread
 from .foreignrecord import AS_TODAY
 from .model import Post
 
@@ -148,7 +148,7 @@ def _names(client: Any) -> frozenset[str] | None:
 
 
 def _may_address(client: Any, p: Post, me: str, names: frozenset[str] | None) -> bool:
-    if names is None or foreignnames.by_bot_name(client, p.message):
+    if names is None or foreignnames.by_bot_name(client, me, p.message):
         return True
     return bool(p.root_id) or ids.dm_seq(p.id) is not None or unread.names_me(p.message, me, me, names)
 
@@ -238,11 +238,11 @@ def _judged_here(client: Any, p: Post, me: str, copies: Mapping[str, str]) -> bo
 
 async def _in_force(client: Any) -> Any:
     """The setting in force for the read paths, None where nothing beyond the store holds: no record (and no
-    wait), a host without pins, the gate off."""
+    wait), the gate off."""
     setting = await foreigngate.in_force()
     if setting.level == AS_TODAY and not setting.wait:
         return None
-    return setting if trust.pinned() and await foreignask.gate_on(client) else None
+    return setting if await gate.active(client) else None
 
 
 async def _hidden(client: Any, posts: Sequence[Post], me: str, whole: bool) -> dict[str, str]:
@@ -421,7 +421,7 @@ async def _addressed(r: _Read, p: Post, facts: Any = _UNREAD) -> bool:
         return False
     if ids.dm_seq(p.id) is not None or unread.names_me(p.message, r.me, r.username, r.names):
         return True
-    if foreignnames.by_bot_name(r.client, p.message):
+    if foreignnames.by_bot_name(r.client, r.me, p.message):
         return True
     if foreignnames.may_name_it(r.client, r.me, p.message):
         return True  # by a name not read now: judged as one that names the agent (RT-6.63 step 4)

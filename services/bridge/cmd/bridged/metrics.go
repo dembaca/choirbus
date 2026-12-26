@@ -33,10 +33,7 @@ func gauge(name, help string, v float64) metrics.Family {
 }
 
 func (m bridgeMetrics) families() []metrics.Family {
-	var age float64
-	if since, ok := m.oldest(); ok {
-		age = max(0, time.Since(since).Seconds())
-	}
+	age := undeliveredAge(m.oldest, time.Now())
 	to := func(name string, on bool) metrics.Sample {
 		return metrics.Sample{Labels: []metrics.Label{{Name: "to", Value: name}}, Value: flag(on)}
 	}

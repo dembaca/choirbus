@@ -7,6 +7,9 @@ this release changes that their own code reads.
   (v1), so a console answer carrying v2 approves nothing on an older host; the console sends
   v2 only to agents on 0.113.0 or later.
 
+- #1493: the host's line under the `Answer` field may name the end of the signed setting; their
+  `a2a.ask_card` and `a2a.ask_answers` read the same alternatives from it.
+
 Without the tags PROVEN stands in (older_hosts.py); CI fails once a reader changed.
 """
 
@@ -14,17 +17,19 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 from types import ModuleType
 
 import pytest
-from older_hosts import RENAMED_HOSTS, SRC, check_proven, older, reader_digest
+from older_hosts import RENAMED_HOSTS, SRC, check_proven, load, older, reader_digest, tag_source
 
-from choirbus import asks, natsbus
+import choirbus
+from choirbus import a2a, asks, natsbus
 
 TEST = "mcp/tests/test_askcards_older_hosts.py"
 HOSTS = ("today", *RENAMED_HOSTS)
 TODAY = {"asks": asks, "natsbus": natsbus}
-READERS = {"asks": ("card_of",), "natsbus": ("clean_ask", "ask_card_sha256")}
+READERS = {"asks": ("card_of",), "natsbus": ("clean_ask", "ask_card_sha256", "decode_ask_record")}
 PROVEN = {
     "asks.py card_of": "1d312e2287608fe61f9cb3fd9bfa07dbcbd935a1f588d3269053a639d3f23e77",
     # moved with #1108: OpenAsk gained the class fields and the v3 card; v1's hash and clean_ask read as before;
@@ -33,7 +38,9 @@ PROVEN = {
     # foreign_request/1 whose last line reads as a mark loses it, an older host's never: the tags pass again;
     # #1521's review: the mark also names a Mattermost id, which no older host's card carries: the tags pass again;
     # the mark also carries the held post's text (#1495), which no older host's card has, and such an ask always counts as cut: the tags pass again
-    "natsbus.py clean_ask+ask_card_sha256": "56bc7bbc6c3f42e9bea6c7064decddc2ac27182fdcf4b9f22fce0ba976bcedf9",
+    # #1692: clean_ask collapses with card_flat, card_block's former body, and marks an ask with spacing in a
+    # code block `cut`; decode_ask_record joined the readers: the tags pass
+    "natsbus.py clean_ask+ask_card_sha256+decode_ask_record": "c3cea39be1228c27a16e60bda688db26046016208a11aee5362b5f3b27fbdc20",
 }
 
 
@@ -71,3 +78,44 @@ def test_an_older_host_takes_no_v2_hash_for_a_long_ask(host: str, monkeypatch: p
     assert old.clean_ask(old_ask).cut
     assert old.ask_card_sha256(old_ask) != natsbus.ask_card_sha256_v2(ask)
     check_proven(from_tag, _digests, PROVEN)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_every_host_reads_the_record_of_an_ask_with_a_code_block(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1692: the record stays collapsed, so an older console or host drops nothing."""
+    mods, from_tag = _readers(host, monkeypatch)
+    ask = natsbus.OpenAsk("n1:home:7", "approval", natsbus.NO_OWNER, "Run it?", 100,
+                          decision="```py\nif x:\n\ty = 'a  b'\n\n\n\n    z()\n```")
+    (got,) = mods["natsbus"].decode_ask_record(natsbus.encode_ask_record([ask], 5, home="home"), home="home").asks
+    assert got.cut and got.decision == "```py\nif x:\ny = 'a b'\n\nz()\n```"
+    check_proven(from_tag, _digests, PROVEN)
+
+
+# the readers of an ask's `Answer` field (#1493), apart: a2a needs its own tag's `symbols`
+ANSWER_PROVEN = {"a2a.py ask_card+ask_answers": "e641c8b9bab765fcbd4f46efa5324f9aa68118e98ecd42b14fa8da9a809d4b75"}
+
+
+def _answer_digests() -> dict[str, str]:
+    return {"a2a.py ask_card+ask_answers": reader_digest(SRC, "a2a", ("ask_card", "ask_answers"))}
+
+
+def _answer_reader(host: str, monkeypatch: pytest.MonkeyPatch) -> tuple[ModuleType, bool]:
+    if host == "today":
+        return a2a, False
+    if src := tag_source(host, "symbols"):
+        symbols = load(host, "symbols", src, monkeypatch)
+        monkeypatch.setitem(sys.modules, "choirbus.symbols", symbols)
+        monkeypatch.setattr(choirbus, "symbols", symbols)
+    mods, from_tag = older(host, {"a2a": a2a}, ANSWER_PROVEN, _answer_digests, monkeypatch, TEST)
+    return mods["a2a"], from_tag
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_an_older_host_reads_the_answers_of_a_line_that_names_an_end(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    reader, from_tag = _answer_reader(host, monkeypatch)
+    answer = ("👍 = go · 👎 = no-go · or reply in this thread\n"
+              "Your approval here is enough until 3 Sept. It approves only: merge org/app#118 (scope: a · b = c)")
+    post = {"props": {"attachments": [{"fields": [{"title": "Answer", "value": answer}]}]}}
+    card = reader.ask_card(post)
+    assert card["answer"] == answer and reader.ask_answers(card["answer"]) == ["go", "no-go"]
+    check_proven(from_tag, _answer_digests, ANSWER_PROVEN)

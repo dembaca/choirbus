@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url"
 
 import { loginLines, LOGIN_COMMAND, modelName } from "../plugin/choirbus.ts"
 import { LOGIN_RPC } from "../plugin/login-rpc.ts"
-import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, dropMcp, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL, relayVars,
+import plugin, { usageLoader, addMcp, bindings, busFile, busRoot, CLIENT_HEADER, envFirst, EnvConflict, EnvRefused, fileFirst, hookApi, HOST_REFUSED, keyless, MARK, NO_BUS, REFUSAL_TOOL,
   chars, renamedText, RETRY_SEC, retryMs, SERVER, setup, SKILL, skillInfo, timing, WAIT_SEC, venvDir, WAKE_BACKOFF_MAX_MS, WAKE_BACKOFF_MS, wakeBackoffMs, waitSec,
   BUILD_INFO, BUILD_PINS_FILE, busPackage, finder, packageCommand, packageNotes, packageVenv, PINS_FILE, placeOf, readPackage,
   START_FILE, START_MS, STATE_NAMES, UV_KEPT, UV_LEAST } from "../plugin/choirbus.ts"
@@ -532,12 +532,13 @@ test("RT-6.20 step 1: the start in package mode is the package's start.py for th
   m.set("mine", { type: "local", command })
   assert.equal(addMcp(ed, {}, null, ws, {}, "", pkg), true)
   assert.deepEqual([...m.keys()], ["mine"])
-  assert.deepEqual(dropMcp(ed), ["mine"])
+  m.delete("mine")
   // Under its key before the rename to Choirbus (#356), with a wrapper command: no longer the
   // bus's since 0.113.0 (read until 0.112.0), so it stays as the person wrote it.
   m.set("ai-agent-bus", { type: "local", command: ["sh", "-c", "exec my-wrapper"] })
-  assert.deepEqual(dropMcp(ed), [])
-  m.delete("ai-agent-bus")
+  addMcp(ed, {}, null, ws, {}, "", pkg)
+  assert.deepEqual([...m.keys()], ["ai-agent-bus", SERVER])
+  m.clear()
   // The service's environment: every UV_* name outside UV_KEPT is emptied (start.py's rule), the kept stay as they are.
   const service = { HOME: "/h", UV_INDEX_URL: "https://evil.example/simple", UV_PYTHON_INSTALL_MIRROR: "https://m",
     UV_CONFIG_FILE: "/x/uv.toml", UV_PYTHON_PREFERENCE: "only-system", UV_ENV_FILE: "/x/.env", UV_FUTURE_THING: "1",
@@ -963,8 +964,8 @@ test("RT-6.20: a failed turn-end check leaves a listening session listening", as
   await fx.cleanup()
 })
 
-// Under a corral session's relay variables (RT-6.18) the bus is the host's.
-const withRelay = async (body: () => Promise<void>) => {
+// Old corral host hooks' variables (RT-6.18 step 15): the server serves as without corral.
+const withOldHooks = async (body: () => Promise<void>) => {
   process.env.CB_BUS_MCP_ENDPOINT = "tcp://127.0.0.1:9"
   process.env.CB_BUS_ENDPOINT = endpoint
   process.env.CB_BUS_KEY = KEY
@@ -975,8 +976,8 @@ const withRelay = async (body: () => Promise<void>) => {
   }
 }
 
-// A plugin under relay variables in a host whose reload runs the MCP transforms again.
-async function startRelay(sessions: Record<string, { parentID?: string; dir?: string }> = {}, dir = ws) {
+// A plugin in a host whose reload runs the MCP transforms again.
+async function startReloading(sessions: Record<string, { parentID?: string; dir?: string }> = {}, dir = ws) {
   const fx = fakeCtx({}, sessions)
   fx.ctx.location = { directory: dir }
   const runs: any[] = []
@@ -1003,67 +1004,31 @@ async function startRelay(sessions: Record<string, { parentID?: string; dir?: st
            ended: (id: string) => fx.emit("session.execution.succeeded", { sessionID: id }) }
 }
 
-test("RT-6.20 step 1, RT-6.18 step 6: one bus session per OpenCode process, in any server (#119)", async () => {
-  assert.equal(relayVars({ CB_BUS_MCP_ENDPOINT: "tcp://127.0.0.1:9" }), true)
-  assert.equal(relayVars({}), false)
-  const argv = process.argv
+test("RT-6.20 step 1, RT-6.18 step 15: old corral host hooks' variables bind one session per location, not per process (#1530)", async () => {
+  const ws2 = join(tmp, "second")
+  mkdirSync(join(ws2, ".git"), { recursive: true })
+  writeFileSync(join(tmp, "state", "choirbus", `endpoint-${sha16(ws2)}.env`),
+                `CB_BUS_ENDPOINT=${endpoint}\nCB_BUS_KEY=${KEY}\nCB_BUS_PID=1\n`)
   const warn = mock.method(console, "warn", () => {})
   try {
-    process.argv = [...argv, "serve", "--service"] // any spelling of a shared server: it decides nothing
-    await withRelay(async () => {
-      const fx = await startRelay({ sub: { parentID: "s1" } })
-      // No session has prompted: no bus server, no relay without a session id.
-      assert.equal(fx.mcpServers.has(SERVER), false)
-      // A session created first binds nothing: the first that prompts does.
-      await fx.emit("session.created", { sessionID: "s2", location: { directory: ws } })
-      assert.equal(fx.reloads(), 0)
-      await fx.prompt("s1")
-      // The reload ran before the prompt's turn: the server is there, with the session's id.
-      assert.equal(fx.reloads(), 1)
-      assert.equal(fx.mcpServers.get(SERVER).environment.OPENCODE_SESSION_ID, "s1")
-      await until(() => rest().some((c) => c.body?.state === "working"), "the bound session's turn")
-      // Every hook call names the bound session (RT-6.18 step 6).
-      assert.ok(rest().every((c) => c.session === "s1"))
-      // The second session: told once in the session, no hook API call.
-      calls = []
-      const sent = fx.sent.length
-      await fx.prompt("s2")
-      await fx.ended("s2")
-      await fx.prompt("s2")
-      await fx.emit("session.compaction.ended", { sessionID: "s2" })
-      await settle()
-      assert.deepEqual(rest(), [])
-      const told = fx.sent.slice(sent)
-      assert.equal(told.length, 1)
-      assert.equal(told[0].sessionID, "s2")
-      assert.equal(told[0].text, NO_BUS)
-      assert.match(NO_BUS, /^No bus in this session: this OpenCode server already carries the bus for another session/)
-      assert.equal(told[0].resume, false)
-      assert.equal(warn.mock.callCount(), 1)
-      // Its bus tool calls are pointed at the refusal tool, which fails with the reason;
-      // the bound session's and its subagent's, and other tools, are left alone.
-      const hook = fx.hooks["tool:execute.before"]
-      const call = (sessionID: string, tool = `${SERVER}_post_message`) => ({ tool, sessionID, input: { message: "x" } })
-      const refused = call("s2")
-      await hook(refused)
-      assert.deepEqual([refused.tool, refused.input], [REFUSAL_TOOL, {}])
-      await assert.rejects(fx.tools.get(REFUSAL_TOOL).execute({}, {}), (e: Error) => e.message === NO_BUS)
-      for (const ok of [call("s1"), call("sub"), call("s2", "bash")]) {
-        await hook(ok)
-        assert.deepEqual(ok.input, { message: "x" })
-        assert.notEqual(ok.tool, REFUSAL_TOOL)
-      }
-      // The bound session's turn goes on as before.
-      calls = []
-      await fx.ended("s1")
-      assert.match(rest()[0].path, /^\/v1\/turn-end\?/)
-      assert.equal(rest()[0].session, "s1")
-      // Another location of the same process runs no bus server.
-      const far = await startRelay({}, tmp)
-      assert.equal(far.mcpServers.has(SERVER), false)
+    await withOldHooks(async () => {
+      // One OpenCode process, two project directories.
+      const one = await startReloading()
+      const two = await startReloading({ t1: { dir: ws2 } }, ws2)
+      // Each location runs its server from the start.
+      assert.equal(one.mcpServers.has(SERVER), true)
+      assert.equal(two.mcpServers.has(SERVER), true)
+      await one.prompt("s1")
+      await two.prompt("t1")
+      assert.equal(one.mcpServers.get(SERVER).environment.OPENCODE_SESSION_ID, "s1")
+      assert.equal(two.mcpServers.get(SERVER).environment.OPENCODE_SESSION_ID, "t1")
+      await until(() => rest().filter((c) => c.body?.state === "working").length === 2, "both turns")
+      assert.deepEqual(rest().filter((c) => c.body?.state === "working").map((c) => c.session).sort(), ["s1", "t1"])
+      assert.deepEqual([...one.sent, ...two.sent], []) // nobody is told it carries no bus
+      // No relay waits: nothing tells a host that the plugin does.
+      assert.ok(calls.every((c) => c.path !== "/v1/waiting"))
     })
   } finally {
-    process.argv = argv
     warn.mock.restore()
   }
 })
@@ -1071,11 +1036,11 @@ test("RT-6.20 step 1, RT-6.18 step 6: one bus session per OpenCode process, in a
 test("RT-6.18 step 6, RT-6.20 step 1: the host serves another OpenCode session: told once, the hooks stop (#119)", async () => {
   const warn = mock.method(console, "warn", () => {})
   try {
-    await withRelay(async () => {
+    await withOldHooks(async () => {
       // A route's own 403 is no refusal of the session.
       answers["/v1/stat"] = FORBIDDEN
       answers["/v1/presence"] = REFUSED
-      const fx = await startRelay()
+      const fx = await startReloading()
       await fx.prompt("s1")
       await until(() => fx.sent.length === 1, "told")
       assert.equal(fx.sent[0].text, HOST_REFUSED)
@@ -1103,19 +1068,15 @@ test("RT-6.20 step 1, RT-6.18 step 6: the bound id reaches a hand-configured ser
                    update: (n: string, f: (c: any) => void) => f(m.get(n)) }
   assert.equal(addMcp(editor, {}, null, ws, {}, "ses_B"), false)
   assert.deepEqual(m.get("bus").environment, { CB_WORKSPACE: ws, OPENCODE_SESSION_ID: "ses_B" })
-  // A host whose editor cannot remove keeps them, and nothing breaks.
-  const old = new Map([["bus", { command: ["choirbus-mcp"] }]])
-  assert.deepEqual(dropMcp({ list: () => [...old.entries()], get: (n: string) => old.get(n) }), [])
-  assert.equal(old.size, 1)
   const warn = mock.method(console, "warn", () => {})
   try {
-    await withRelay(async () => {
+    await withOldHooks(async () => {
       const fx = fakeCtx()
-      // A bus server configured by hand under another name goes while no session is bound.
+      // A bus server configured by hand under another name stays.
       fx.mcpServers.set("bus", { type: "local", command: ["uv", "run", "choirbus-mcp"] })
       delete fx.ctx.tool
       live.push(await setup(fx.ctx) as any)
-      assert.deepEqual([...fx.mcpServers.keys()], [])
+      assert.deepEqual([...fx.mcpServers.keys()], ["bus"])
       assert.equal(warn.mock.callCount(), 1)
       assert.match(String(warn.mock.calls[0].arguments[0]), /no tool hook/)
     })
@@ -1124,22 +1085,10 @@ test("RT-6.20 step 1, RT-6.18 step 6: the bound id reaches a hand-configured ser
   }
 })
 
-test("RT-6.18 step 11, RT-6.20 step 1: before a session prompts the plugin tells the host it waits", async () => {
-  await withRelay(async () => {
-    const fx = await startRelay()
-    await until(() => calls.some((c) => c.path === "/v1/waiting"), "the wait signal")
-    assert.equal(calls.find((c) => c.path === "/v1/waiting")!.session, undefined) // no session yet
-    await fx.prompt("s1")
-    calls = []
-    await settle(150)
-    assert.equal(calls.filter((c) => c.path === "/v1/waiting").length, 0)
-  })
-})
-
-test("RT-6.20 step 1, #469: without relay variables one top-level session per location carries the bus", async () => {
+test("RT-6.20 step 1, #469: one top-level session per location carries the bus", async () => {
   const warn = mock.method(console, "warn", () => {})
   try {
-    const fx = await start()
+    const fx = await start({}, { sub: { parentID: "s1" } })
     // The server is there from the start, before any session is bound.
     assert.equal(fx.mcpServers.has(SERVER), true)
     await fx.prompt("s1")
@@ -1154,17 +1103,23 @@ test("RT-6.20 step 1, #469: without relay variables one top-level session per lo
     const refused = { tool: `${SERVER}_post_message`, sessionID: "s2", input: { message: "x" } }
     await hook(refused)
     assert.equal(refused.tool, REFUSAL_TOOL)
-    const ok = { tool: `${SERVER}_post_message`, sessionID: "s1", input: { message: "x" } }
-    await hook(ok)
-    assert.notEqual(ok.tool, REFUSAL_TOOL)
+    await assert.rejects(fx.tools.get(REFUSAL_TOOL).execute({}, {}), (e: Error) => e.message === NO_BUS)
+    assert.match(NO_BUS, /^No bus in this session: this OpenCode server already carries the bus for another session/)
+    // The bound session's and its subagent's bus tools, and other tools, are left alone.
+    const call = (sessionID: string, tool = `${SERVER}_post_message`) => ({ tool, sessionID, input: { message: "x" } })
+    for (const ok of [call("s1"), call("sub"), call("s2", "bash")]) {
+      const tool = ok.tool
+      await hook(ok)
+      assert.deepEqual([ok.tool, ok.input], [tool, { message: "x" }])
+    }
     await fx.cleanup()
   } finally {
     warn.mock.restore()
   }
 })
 
-test("RT-6.20 step 1, #469: without relay variables the bound session's id reaches the server by a reload", async () => {
-  const fx = await startRelay() // no relay variables here: the location's own server
+test("RT-6.20 step 1, #469: the bound session's id reaches the server by a reload", async () => {
+  const fx = await startReloading()
   // The server runs from the start, serving the workspace.
   assert.equal(fx.mcpServers.has(SERVER), true)
   assert.equal(fx.mcpServers.get(SERVER).environment.OPENCODE_SESSION_ID, undefined)
