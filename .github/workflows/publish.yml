@@ -31,7 +31,7 @@ name: publish packages
 #
 # GitHub runs this file from the tagged commit, so the verify job cannot guard against
 # a tag someone else pushed: that guard is the tag ruleset and the environment's
-# reviewer, outside the tree (docs/operator-guide.md, "Publishing the packages").
+# reviewer, outside the tree (docs/releasing.md, "Publishing the packages").
 # No NPM_TOKEN and no token in an .npmrc: npm trusts this workflow file, this
 # repository and the environment, as the trusted publisher set on npmjs.com names them.
 on:
