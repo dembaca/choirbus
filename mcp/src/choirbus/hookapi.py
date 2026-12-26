@@ -8,7 +8,7 @@ instead, served next to the WebSocket inbox in the server's event loop:
     GET  /v1/me             {user_id, username, project, crown_until, channel, state_key?}
     GET  /v1/pending        {count[, stall: 1][, channels: [{id, type, pending, fyi}]]}
                             (?detail=1: up to 5 channels, with fyi counts)
-    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered][, card]}: the own latest
+    GET  /v1/last-post      {at, message, signed_off[, release][, unanswered][, card][, back]}: the own latest
                             post in the work channel; release {newest, line}: the notice of a
                             release the bridge's signed record names (CB_RECORDS_URL), for
                             the turn-end banner (RT-6.30);
@@ -944,7 +944,8 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
     that wait for an answer in their thread, not reminded of yet; the hook marks
     those it blocks for (POST /v1/reminded), so a dropped read marks nothing.
     card: the one reminder to announce while the card states no task (RT-6.14 step 1), until
-    the hook marks it given (POST /v1/card/reminded)."""
+    the hook marks it given (POST /v1/card/reminded).
+    back: true when that post is a BYE the session is back from (_back)."""
     at, message, signed_off = await _last(client, query, body)
     out: dict[str, Any] = {"at": at, "message": message, "signed_off": signed_off, **_release()}
     uid = await _uid(client)
@@ -952,7 +953,20 @@ async def last_post(client: ChatPort, query: Mapping[str, str], body: Mapping[st
         out["unanswered"] = rows
     if text := card_due(uid):
         out["card"] = text
+    if _back(uid, message):
+        out["back"] = True
     return 200, out
+
+
+def _back(uid: str, message: str) -> bool:
+    """The latest own post `message` is the BYE of an earlier server process: the same session is back (RT-6.2 step 3);
+    never while it has left, where nothing wakes a listener (RT-6.59, #1608)."""
+    return a2a.status_word(message) == "BYE" and not ownpost.posted_here(uid) and not lease.has_left()
+
+
+def _listens(client: ChatPort, uid: str, message: str) -> bool:
+    """The gates of /v1/wake: turnend.listens, and never for a session that left the bus (RT-6.59 step 3)."""
+    return not lease.has_left() and turnend.listens(message, project=_project(client), back=_back(uid, message))
 
 
 def card_due(uid: str) -> str:
@@ -1070,6 +1084,10 @@ edits: Callable[[], list[unread.Pending]] = _no_edits
 # Set by server.py: what waits in the inbox's queue per channel (WebSocketInbox.queued), the
 # count of a session without a bot (#812).
 queued: Callable[[], list[unread.Pending]] = _no_edits
+
+# Set by server.py: the note that the session is back still waits in the inbox (RT-6.59 step 4).
+# It wakes, but is no unread message: neither /v1/pending nor the turn end counts it.
+back_waits: Callable[[], bool] = lambda: False  # noqa: E731
 
 # Set by server.py: opens the inbox's WebSocket if it is not open, so a post
 # rings a waiting long poll (ADR-009 phase 2, RT-6.17 step 7). Called before a
@@ -1250,9 +1268,12 @@ async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, 
 async def ask_reactions(client: ChatPort, query: Mapping[str, str],
                         body: Mapping[str, Any]) -> Reply:
     """Reactions to the agent's open asks it has not been handed yet (RT-6.11):
-    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16)."""
+    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16). What is
+    new goes by the person's last word that reached the agent, as in the inbox (asks.is_news,
+    RT-6.11 steps 3 and 4): the reads show a reaction, a console answer too, with its time."""
     uid = await _uid(client)
     gated = gate.gated(uid)
+    words = asks.last_words(uid)
     fresh = 0
     for pid in asks.open_asks(uid):
         try:
@@ -1262,7 +1283,8 @@ async def ask_reactions(client: ChatPort, query: Mapping[str, str],
         for r in reactions:
             who, emoji = r.user_id, r.emoji_name
             key = asks.seen_key(pid, who, emoji)
-            if who != uid and key not in gated and not asks.was_seen(uid, key):
+            if who != uid and key not in gated and asks.is_news(
+                    words.get((pid, who)), asks.word_of(emoji, r.create_at), asks.was_seen(uid, key)):
                 fresh += 1
     return 200, {"fresh": fresh}
 
@@ -1640,7 +1662,7 @@ async def _turn_end(client: ChatPort, query: Mapping[str, str],
         return 200, turnend.answer(due)
     start, until = turnend.listen_window(message, at, project=_project(client),
                                          coordinator=lease.crown_until(uid) > time.time(),
-                                         since=int(since))
+                                         since=int(since), back=_back(uid, message))
     return 200, {"action": "idle", **({"listen_since": start, "listen_until": until} if until else {})}
 
 
@@ -1694,7 +1716,7 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     whenever the inbox queues something (HookAPI._long_poll, RT-6.17 step 7)."""
     since, until = _wake_query(query)
     _, message, _ = await _last(client, query, body)
-    if (until is not None and until <= time.time()) or not turnend.listens(message, project=_project(client)):
+    if (until is not None and until <= time.time()) or not _listens(client, await _uid(client), message):
         return 200, turnend.no_wake()
     count = sum(r.waiting for r in await counted(client)) + _home_waits()
     waits = 1 if stall.waiting() else 0  # a stall event for the coordinator (RT-6.19)
@@ -1705,6 +1727,8 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
         return 200, turnend.wake_stall()
     if ctx_waits:
         return 200, turnend.wake_crown_ctx()
+    if back_waits():
+        return 200, turnend.wake_back()
     _, fresh = await ask_reactions(client, query, body)
     if fresh["fresh"] > 0:
         return 200, turnend.wake_reactions(fresh["fresh"])

@@ -68,9 +68,12 @@ describe("RT-6.55 the Manage page's keys: the key list only (ADR-038)", () => {
     expect(show(me, { owned: [], offered: [], names: {}, join: {} })).toBe("")
   })
 
-  it("asks for a fresh login when the window is over", () => {
+  it("keeps Add passkey when the window is over, without a notice: the click opens the fresh login (#1594)", () => {
     const stale = { ...me, loginFreshUntil: Date.now() - 1, freshLogin: "/login?fresh=1" }
-    expect(renderToStaticMarkup(<TrustPanel api={mockApi()} me={stale} cards={[]} homes={[]} />)).toContain("/login?fresh=1")
+    const html = renderToStaticMarkup(<TrustPanel api={mockApi()} me={stale} cards={[]} homes={[]} />)
+    expect(html).toContain("Add passkey")
+    expect(html).not.toContain("/login?fresh=1")
+    expect(html).not.toContain("10 minutes")
   })
 
   it("words each refusal and never the server's guess", () => {
