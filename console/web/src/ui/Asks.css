@@ -136,6 +136,7 @@
 }
 .asks__far { background: var(--ask-bg); color: var(--ask-text); border-bottom: 2px solid var(--ask-fill); }
 .asks__count { margin: 2px 0; color: var(--ask-text); }
+.asks__rawtext + .asks__count { margin-top: 8px; }    /* clear of the box's frame */
 .asks__raw summary { width: fit-content; cursor: pointer; font-size: 12px; color: var(--muted); }
 .asks__raw summary:hover { color: var(--ink); }
 .asks__rawtext {
