@@ -3,11 +3,11 @@
 A host of 0.131.0 takes no JSON text for a claim that is not an object (`_obj`: "body is not an
 object"): it drops the withdrawal with a warning, without a crash, and counts it as no claim; the
 claim before it stays in its view until it ages out (24 h). That is why coordinator("release") does
-not withdraw yet (#807). The older host is 0.131.0's own `natsbus`, loaded from its release tag
-(older_hosts.py); 0.132.0 has no tag yet, and its row follows once it has. Without the tag PROVEN
+not withdraw yet (#807). The older hosts are 0.131.0's and 0.132.0's own `natsbus`, each loaded from its release tag
+(older_hosts.py). Without the tag PROVEN
 (the digest of today's writer of the withdrawal) stands in: the older host's code never changes,
 so the proof holds while the writer does, and CI fails once it changed until the row runs again with
-the tag (`git fetch origin tag v0.131.0`).
+the tags (`git fetch origin tag v0.131.0 tag v0.132.0`).
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from test_natsbus import FakeLogin, FakeMsg, _presence_reply
 from choirbus import natsbus, ownerkeys
 
 TEST = "mcp/tests/test_crown_withdraw_older_hosts.py"
-HOST = "v0.131.0"  # the last release before the withdrawal; 0.132.0's row follows once it is tagged
+HOSTS = ("v0.131.0", "v0.132.0")  # the releases before the withdrawal
 WRITERS = ("encode_withdrawal",)
 PROVEN = {"natsbus": "14cb347de977d2c3b10fc98aef93655a9a846ebc75ce60d1ca8af72f956d23e0"}
 
@@ -30,9 +30,10 @@ def _digests() -> dict[str, str]:
     return {"natsbus": reader_digest(SRC, "natsbus", WRITERS)}
 
 
+@pytest.mark.parametrize("host", HOSTS)
 async def test_an_older_host_drops_the_withdrawal_and_counts_no_claim(
-        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    mods, from_tag = older(HOST, {"natsbus": natsbus}, PROVEN, _digests, monkeypatch, TEST)
+        host: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    mods, from_tag = older(host, {"natsbus": natsbus}, PROVEN, _digests, monkeypatch, TEST)
     if not from_tag:  # proven with the tag while today's writer is as it was
         return
     old = mods["natsbus"]

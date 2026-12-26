@@ -1069,14 +1069,15 @@ def _fleet_at(tag: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     return mod
 
 
-def test_the_console_of_0_131_drops_a_withdrawal_and_keeps_the_claim(monkeypatch: pytest.MonkeyPatch) -> None:
-    """#1573: a console of 0.131.0 reads a withdrawal as a claim that does not decode (no JSON
-    object, `decode_claim`): counted, dropped, no claim; the claim before it stays until it ages
-    out. 0.132.0's row follows once it is tagged. It runs with today's natsbus, whose decode_claim refuses
-    a JSON text that is no object as 0.131.0's did (`_obj`)."""
-    old = _fleet_at("v0.131.0", monkeypatch)
+@pytest.mark.parametrize("tag", ["v0.131.0", "v0.132.0"])
+def test_an_older_console_drops_a_withdrawal_and_keeps_the_claim(tag: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1573: a console of 0.131.0 or 0.132.0 reads a withdrawal as a claim that does not decode (no
+    JSON object, `decode_claim`): counted, dropped, no claim; the claim before it stays until it ages
+    out. It runs with today's natsbus, whose decode_claim refuses a JSON text that is no object as
+    theirs did (`_obj`)."""
+    old = _fleet_at(tag, monkeypatch)
     if old is None:
-        pytest.skip("v0.131.0 is not in this checkout: git fetch origin tag v0.131.0 --no-tags")
+        pytest.skip(f"{tag} is not in this checkout: git fetch origin tag {tag} --no-tags")
     errors: list[int] = []
     f = old.Fleet(count=lambda: errors.append(1))
     feed(f, ("presence.crown.home.a", encode_claim(), ack("PRESENCE", "console", 1, 1, 1000.0)),
