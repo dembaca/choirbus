@@ -71,12 +71,13 @@ if [[ -n "$CHANNEL_ID" && ! "$CHANNEL_ID" =~ ^[a-z0-9]{26}$ ]]; then
 fi
 command -v jq >/dev/null 2>&1 || { echo "choirbus-post.sh: jq is required" >&2; exit 2; }
 (( ${#FILES[@]} <= 10 )) || { echo "choirbus-post.sh: at most 10 files per post" >&2; exit 2; }
-for f in "${FILES[@]}"; do
+# macOS's own bash 3.2 with set -u: no empty "${FILES[@]}" (#1705).
+for f in ${FILES[@]+"${FILES[@]}"}; do
   [[ -f "$f" && -r "$f" ]] || { echo "choirbus-post.sh: --file $f: no readable file" >&2; exit 2; }
 done
 # Over the server's 10 MiB the server refuses before it reads (413), but curl may
 # see the closed connection instead: say it here, before anything is uploaded.
-for f in "${FILES[@]}"; do
+for f in ${FILES[@]+"${FILES[@]}"}; do
   size="$(wc -c <"$f" | tr -d ' ')"
   (( size <= 10485760 )) || { echo "choirbus-post.sh: --file $f: over 10 MiB" >&2; exit 1; }
 done

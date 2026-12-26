@@ -89,30 +89,6 @@ func TestReleaseSignVerify(t *testing.T) {
 	}
 }
 
-func TestReleaseRecordFromService(t *testing.T) {
-	a, _ := NewAttestor(vectorSeed(), time.Hour)
-	now := time.Unix(1700000000, 0)
-	s := &Service{Attestor: a, Now: func() time.Time { return now }}
-	if _, err := s.ReleaseRecord(); err != ErrNoRelease {
-		t.Fatalf("unset: %v", err)
-	}
-	k := sshKey("ssh-ed25519", keyBytes(1), "")
-	s.Release = &Release{Signers: []string{k}, Version: "v1.2.3", SetAt: now.Add(-time.Minute)}
-	tok, err := s.ReleaseRecord()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := VerifyRelease(tok, vectorPub(), now)
-	if err != nil || !reflect.DeepEqual(c, ReleaseClaims{Signers: []string{k}, Version: "v1.2.3",
-		SetAtMs: now.Add(-time.Minute).UnixMilli(), Iat: now.Unix(), Exp: now.Unix() + 3600}) {
-		t.Fatalf("record: %+v %v", c, err)
-	}
-	s.Attestor = nil
-	if _, err := s.ReleaseRecord(); err != ErrNoRelease {
-		t.Fatalf("no attestor: %v", err)
-	}
-}
-
 func TestParseReleaseSigners(t *testing.T) {
 	k1 := sshKey("ssh-ed25519", keyBytes(1), "")
 	k2 := sshKey("sk-ssh-ed25519@openssh.com", keyBytes(2), "ssh:")

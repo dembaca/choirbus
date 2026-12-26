@@ -341,7 +341,7 @@ class Gate:
         that takes it off the entry (`foreignhold.clear_ask`)."""
         now = time.time()
         if held.reaskable(now) and await _off_loop(foreignhold.clear_ask, held.key, held.ask, wants_ask=True):
-            await close_ask(self.client, held)
+            await foreignsweep.close_to_ask_anew(self, held)
             held = replace(held, ask="", wants_ask=True)
         if held.wants_ask and held.askable(now):
             return await foreignsweep.ask(self, held, post, setting)
@@ -443,7 +443,7 @@ class Gate:
         except foreignhold.Busy:  # not written: judged again, which comes back here
             self.once_in(held.post, RETRY_SEC, lambda: self.safely(held.post))
             return
-        await close_ask(self.client, held)
+        await foreignsweep.close_to_ask_anew(self, held)
         await self.ask_waiting()
 
     ask_waiting = foreignsweep.ask_waiting  # the posts that wait for a slot asked about
@@ -567,10 +567,11 @@ def _lane_type(post: str) -> str | None:
 
 
 def _undecided(v: Any) -> bool:
-    """Judged again later: a follow not settled, or a hold while the carrier is not read."""
+    """Judged again later: a follow not settled, a hold while the carrier is not read, or a setting in doubt, which
+    frees nothing (`_frees`): the ask or slot of an earlier process is looked at once it can be read again."""
     if v.got == LATER:
         return True
-    return v.setting is not None and _waits(v.got, v.setting)
+    return v.setting is not None and (_waits(v.got, v.setting) or (v.got == PASS and not v.setting.sure))
 
 
 _ASKS = " asks"  # the timer of the asks that did not go out (no post id has a space)
