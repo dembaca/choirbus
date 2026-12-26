@@ -2,7 +2,8 @@
 (RT-6.11 steps 3 and 4, #1651), also over a restart of the server process.
 
 What is told goes by the person's last word on the ask (asks.is_news): its answer, its time,
-signed or not. Older than it: known. Newer and another answer: told. Newer and the same: a
+signed or not. Older than it: known, but for a no up to 5 s older that takes back another answer
+(the two clocks). Newer and another answer: told. Newer and the same: a
 repeat, unless signed after unsigned. What reached the agent is in the asks file (`LAST`), what
 only waited in a queue is not. The `SEEN` line (`<ask id>:<person>:<emoji>`, a console answer's
 with `@<its stream sequence>`) is still written, and decides for a remark and where no time
@@ -159,9 +160,22 @@ YES, NO, GO = _w("yes"), _w("no"), _w("yes", via=True)
 @pytest.mark.parametrize("last, word, key_seen, told", [
     (None, YES, False, True),  # the first word
     (None, YES, True, False),  # a file of a host before 0.133.0: its SEEN line stands
-    (YES, _w("no", 1999), False, False),  # older: a replayed 👎 never comes after the 👍
+    (NO, _w("yes", 1999), False, False),  # older: a replayed 👍 never comes after the 👎
     (YES, _w("yes", 1999), False, False),
-    (GO, _w("no", 1999, via=True), False, False),  # ... a replayed console answer neither
+    (NO, _w("yes", 1999, via=True), False, False),  # ... a replayed console answer neither
+    (NO, _w("choice 2", 1999), False, False),
+    # a no up to NO_SLACK_MS older than a last other answer, not told yet: the two clocks, a withdrawal
+    (YES, _w("no", 1999), False, True),
+    (GO, _w("no", 1999, via=True), False, True),
+    (_w("choice 2"), _w("no", 1999), False, True),
+    (_w("yes", signed=True, via=True), _w("no", 1999), False, True),
+    (YES, _w("no", 1999), True, False),  # ... told already: a replayed 👎 never comes after the 👍
+    (_w("yes", 7000), _w("no", 2000), False, True),  # ... 5 000 ms older: still told
+    (_w("yes", 7001), _w("no", 2000), False, False),  # ... 5 001 ms: older, known
+    (NO, _w("no", 1999), False, False),  # ... the last word is a no already (❌ behind 👎)
+    (asks.Word("yes", 2000, since=1999), _w("no", 1999), False, False),  # ... the no told before the yes, another key
+    (asks.Word("yes", 2000, since=1998), _w("no", 1999), False, True),  # ... a no after the one told before the yes
+    (asks.Word("no", 2001, since=2000), _w("yes", 1999, True, True), False, False),  # no signed go behind a told no
     (YES, _w("no", 2001), True, True),  # newer, another answer: told, whatever SEEN says (#1651)
     (GO, _w("no", 2001), True, True),
     (YES, _w("yes", 2001), False, True),  # chat after chat, the same answer: as without a console, by the key (✅)
@@ -205,8 +219,48 @@ def test_the_last_word_after_one_is_told() -> None:
     assert yes == asks.Word("yes", 2005, since=2003)
     assert asks.after(yes, _w("yes", 2007, via=True)) == asks.Word("yes", 2007, via=True, since=2003)
     assert asks.after(yes, _w("yes", 2004, True, True)) == asks.Word("yes", 2005, signed=True, since=2003)
-    assert asks.after(yes, _w("no", 2004)) == yes  # an older word of another answer changes nothing
+    assert asks.after(no, _w("yes", 2002)) == no  # an older yes changes nothing
     assert asks.after(YES, _w("yes", 2000, True, True)) == _w("yes", 2000, True, True)  # of one time: the signed one
+
+
+def test_a_no_told_behind_another_answer_is_the_last_word_just_after_it() -> None:
+    """RT-6.11 step 3, the two clocks: a no told though its time is before the person's last other
+    answer (asks.NO_SLACK_MS) stands, one ms after that answer. The answer it withdrew, with its
+    own time or the other clock's smaller one, is older and never told again, nor is the no; a
+    signed go before it signs nothing; a new yes later is told and knows the no as the last other
+    answer."""
+    assert asks.NO_SLACK_MS == 5000
+    go = _w("yes", 2000, True, True)
+    no = asks.after(go, _w("no", 1000))
+    assert no == asks.Word("no", 2001, since=2000)
+    assert asks.after(_w("choice 2"), _w("no", 1000, via=True)) == asks.Word("no", 2001, via=True, since=2000)
+    for again in (go, YES, _w("yes", 900), _w("yes", 1500, True, True), _w("no", 1000), _w("no", 1700)):
+        assert not asks.is_news(no, again, True) and not asks.is_news(no, again, False), again
+        assert asks.after(no, again) == no
+    assert not asks.is_news(no, _w("no", 2500), True)  # its second copy with the other clock's time: by its key
+    assert asks.is_news(no, _w("yes", 2500), True)
+    yes = asks.after(no, _w("yes", 2500))
+    assert yes == asks.Word("yes", 2500, since=2001)
+    assert not asks.is_news(yes, go, False)  # the signed go the no took back is not behind the new 👍
+
+
+@pytest.mark.parametrize("last, word, key_seen, behind", [
+    (_w("yes", 7001), _w("no", 2000), False, 5001),
+    (_w("choice 1", 90_000), _w("no", 2000, via=True), False, 88_000),
+    (_w("yes", 7000), _w("no", 2000), False, 0),  # told
+    (_w("yes", 7001), _w("no", 2000), True, 0),  # told before
+    (_w("no", 7001), _w("no", 2000), False, 0),  # no other answer
+    (_w("no", 7001), _w("yes", 2000), False, 0),  # no no
+    (asks.Word("yes", 7001, since=2000), _w("no", 2000), False, 0),  # the no told before the yes
+    (YES, _w("no", 2001), False, 0),  # newer
+    (None, NO, False, 0),
+    (YES, None, False, 0),
+])
+def test_how_far_a_dropped_no_is_behind(last: asks.Word | None, word: asks.Word | None, key_seen: bool,
+                                        behind: int) -> None:
+    """RT-6.11 step 3: asks.no_behind, what the inbox logs for a no it drops as too old."""
+    assert asks.no_behind(last, word, key_seen) == behind
+    assert not (behind and asks.is_news(last, word, key_seen))
 
 
 def test_the_word_of_a_reaction() -> None:
@@ -748,6 +802,157 @@ async def test_a_remark_displaces_no_answer_and_a_removed_emoji_changes_nothing(
     await p.thumb(ask, "-1", seq=606)
     assert [i["answer"] for i in await p.reactions()] == ["no"]
     await p.inbox.close()
+
+
+# --- a no whose time is before the yes it takes back (the two clocks) ------------------------------
+
+async def test_a_thumbs_down_one_second_before_the_console_go_it_takes_back_arrives(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.11 step 3: a go from the console, then a 👎 in the chat whose time is one second
+    smaller (the clock stepped back): the agent gets the no, and it is the last word. The go
+    delivered again and read again is told no more, nor the 👎; a new 👍 later is told."""
+    caplog.set_level("INFO", logger="choirbus.websocket_inbox")
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    go = time.time()
+    await p.console(ask, "go", 700, at=go)
+    assert [(i.get("via"), i["answer"]) for i in await p.reactions()] == [("console", "yes")]
+    _when("hu", 601, at=go - 1)
+    await p.thumb(ask, "-1", seq=601)
+    (item,) = await p.reactions()
+    assert item["answer"] == "no" and "via" not in item and item["from_trusted_human"] is True
+    assert last_word(ask) == asks.Word("no", int(go * 1000) + 1, since=int(go * 1000))
+    assert asks.chosen_answers(ME)[ask] == "no-go"
+    await p.console(ask, "go", 700)
+    await p.thumb(ask, "-1", seq=601)
+    await p.inbox._backfill()  # the reads show both, the 👎 before the go
+    assert await p.reactions() == []
+    await p.inbox.close()
+
+    p2 = process(monkeypatch)
+    await p2.inbox.ensure_connected()
+    await p2.console(ask, "go", 700)
+    await p2.thumb(ask, "-1", seq=601)
+    assert await p2.reactions() == []
+    _when("hu", 602, at=go + 2)
+    await p2.thumb(ask, seq=602)
+    assert [i["answer"] for i in await p2.reactions()] == ["yes"]
+    assert last_word(ask) == asks.Word("yes", int((go + 2) * 1000), since=int(go * 1000) + 1)
+    assert "older" not in caplog.text
+    await p2.inbox.close()
+
+
+async def test_a_thumbs_down_more_than_five_seconds_before_the_go_is_dropped_and_logged(
+        monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.11 step 3: a 👎 not told yet whose time is more than asks.NO_SLACK_MS before the
+    person's go stays known (a replay), and the inbox logs it with the ask, so clocks that run
+    apart are found. One within the slack is told and one told before is known: neither is logged."""
+    caplog.set_level("INFO", logger="choirbus.websocket_inbox")
+    p = process(monkeypatch)
+    ask = await ask_over_nats()
+    await p.inbox.ensure_connected()
+    go = time.time()
+    await p.console(ask, "go", 700, at=go)
+    assert len(await p.reactions()) == 1
+    _when("hu", 601, at=go - 5.25)
+    await p.thumb(ask, "-1", seq=601)
+    assert await p.reactions() == []
+    (line,) = [r.getMessage() for r in caplog.records if "older" in r.getMessage()]
+    assert line == (f"a 👎 on ask {ask} not told: 5250 ms older than its person's last other answer, "
+                    "more than the 5000 ms a no may be")
+    assert "dembaca" not in line
+    caplog.clear()
+    _when("hu", 602, at=go - 4)
+    await p.thumb(ask, "x", seq=602)  # ❌ within the slack: told
+    assert [i["answer"] for i in await p.reactions()] == ["no"]
+    await p.thumb(ask, "x", seq=602)  # ... and known
+    await p.inbox._backfill()  # the 👎 is read again: a no after the told no, no other answer
+    assert await p.reactions() == []
+    assert "older" not in caplog.text
+    await p.inbox.close()
+
+
+async def test_a_thumbs_down_read_from_the_history_with_mattermosts_smaller_time_takes_back_the_console_go(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.11 step 3, the two clocks, one way: a go from the console comes live with the NATS
+    server's time and is handed over. The 👎 the person gives after it reaches the next process
+    only through the bridge's history (RT-6.35 step 3), with Mattermost's time, 1.5 s smaller:
+    the agent gets the no. The process after it, delivered the go and reading the 👎 again,
+    tells neither."""
+    history = History([])
+    p1 = await first(monkeypatch, history)
+    time.sleep(0.02)
+    before = now_ms() - 5
+    ask = await ask_over_nats()
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    no_at = now_ms() + 50
+    await p1.console(ask, "go", 700, at=(no_at + 1500) / 1000)
+    assert [(i.get("via"), i["answer"]) for i in await p1.reactions()] == [("console", "yes")]
+    down = {"emoji_name": "-1", "create_at": no_at, "anchor": "dembaca", "user_id": HUMAN}
+    history.posts += [{"id": "m" * 26, "channel_id": WORK, "user_id": HUMAN, "create_at": before,
+                       "message": "a remark", "anchor": "dembaca", "root_id": ""},
+                      copy_raw(ask, no_at - 40, [down])]
+    assert await ownpost.bye(p1.client, ME) == "BYE posted"
+    await p1.inbox.close()
+
+    time.sleep(0.02)
+    p2 = process(monkeypatch, history)
+    assert seq in await replay(p1, p2)
+    (item,) = await p2.reactions()
+    assert item["ask"] == ask and item["answer"] == "no" and "via" not in item
+    assert last_word(ask) == asks.Word("no", no_at + 1501, since=no_at + 1500)
+    assert asks.chosen_answers(ME)[ask] == "no-go"
+    await p2.inbox.close()
+
+    time.sleep(0.02)
+    p3 = process(monkeypatch, history)
+    await p3.console(ask, "go", 700)
+    assert seq in await replay(p1, p3)
+    assert await p3.reactions() == []
+    assert last_word(ask) == asks.Word("no", no_at + 1501, since=no_at + 1500)
+    await p3.inbox.close()
+
+
+async def test_a_console_no_with_the_servers_smaller_time_takes_back_the_thumbs_up_read_from_the_history(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.11 step 3, the two clocks, the other way: the 👍 in the chat is read from the bridge's
+    history, with Mattermost's time, and handed over. The person's no from the console comes
+    live with the NATS server's time, 1.5 s smaller: the agent gets the no. The process after
+    it, reading the 👍 again and delivered the no again, tells neither."""
+    history = History([])
+    p1 = await first(monkeypatch, history)
+    time.sleep(0.02)
+    before = now_ms() - 5
+    ask = await ask_over_nats()
+    seq = parse_post_id(ask)[1]  # type: ignore[index]
+    at = now_ms() + 50
+    thumb = {"emoji_name": "+1", "create_at": at, "anchor": "dembaca", "user_id": HUMAN}
+    history.posts += [{"id": "m" * 26, "channel_id": WORK, "user_id": HUMAN, "create_at": before,
+                       "message": "a remark", "anchor": "dembaca", "root_id": ""},
+                      copy_raw(ask, at - 40, [thumb])]
+    assert await ownpost.bye(p1.client, ME) == "BYE posted"
+    await p1.inbox.close()
+
+    time.sleep(0.02)
+    p2 = process(monkeypatch, history)
+    assert seq in await replay(p1, p2)
+    assert [i["answer"] for i in await p2.reactions()] == ["yes"]
+    assert last_word(ask) == asks.Word("yes", at)
+    await p2.console(ask, "no", 701, at=(at - 1500) / 1000)
+    (item,) = await p2.reactions()
+    assert item["answer"] == "no" and item["via"] == "console"
+    assert last_word(ask) == asks.Word("no", at + 1, via=True, since=at)
+    assert asks.chosen_answers(ME)[ask] == "no-go"
+    await p2.inbox.close()
+
+    time.sleep(0.02)
+    p3 = process(monkeypatch, history)
+    assert seq in await replay(p1, p3)
+    await p3.console(ask, "no", 701)
+    assert await p3.reactions() == []
+    assert last_word(ask) == asks.Word("no", at + 1, via=True, since=at)
+    await p3.inbox.close()
 
 
 # --- a signed go behind a later 👍 of the chat (RT-6.56) ------------------------------------------

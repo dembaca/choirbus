@@ -797,7 +797,9 @@ class WebSocketInbox:
         nothing). A remark and a reaction without a time go by their key, as before. A console
         answer of the time and answer of a reaction that still waits in the queue is that
         reaction (the reads show a console answer as one, and the backfill may read it before
-        the reader has the answer): it gets the answer's `via` and signature there."""
+        the reader has the answer): it gets the answer's `via` and signature there. A no not
+        told because it is too old to take back the person's last other answer is logged
+        (asks.no_behind): clocks further apart than asks.NO_SLACK_MS lose a withdrawal."""
         who = (reaction.post_id, reaction.user_id)
         word = asks.word_of(reaction.emoji_name, reaction.create_at, signed, bool(via))
         last = _later(self._words.get(who), asks.last_words(self._bot_user_id).get(who))
@@ -806,6 +808,9 @@ class WebSocketInbox:
             return False
         seen = key in self._seen_ids or asks.was_seen(self._bot_user_id, key)
         if not asks.is_news(last, word, seen):
+            if behind := asks.no_behind(last, word, seen):
+                log.warning("a 👎 on ask %s not told: %d ms older than its person's last other answer, "
+                            "more than the %d ms a no may be", reaction.post_id, behind, asks.NO_SLACK_MS)
             return False
         if word is not None:
             self._words[who] = asks.after(last, word)

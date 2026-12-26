@@ -14,7 +14,8 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        it decides for a remark (an emoji that answers
                                        nothing) and where no time orders two reactions
     LAST=<post_id> <user_id> <ms> <0|1> <0|1> <ms> <answer>  that person's last word on
-                                       the open ask that reached the agent: its time,
+                                       the open ask that reached the agent: its time
+                                       (a no told behind another answer: that one's + 1 ms),
                                        signed or not, from the console or not, the time
                                        of the person's last other answer (0: none), and
                                        yes, no or `choice <n>`; what is told after it
@@ -82,6 +83,10 @@ MAX_AGE_SEC = 7 * 86400
 # A yes approves only this long after the ask (RT-6.11): a day later the
 # situation it names may have changed. Kept until MAX_AGE_SEC to say so.
 APPROVAL_SEC = 86400
+# RT-6.11 step 3: a no not told yet is told though its time is up to this many ms before its
+# person's last other answer. The two times may come from two clocks (the NATS server's, and
+# Mattermost's for a reaction read from the bridge's history), and a withdrawal must not be lost.
+NO_SLACK_MS = 5000
 # Headlines kept, open asks or resolved: an IDLE right after resolve_ask still
 # links `ask <id>` by its headline (RT-6.15 step 2). Not an open ask.
 TITLES = 50
@@ -733,7 +738,11 @@ def word_of(emoji: str, at_ms: int, signed: bool = False, via: bool = False) -> 
 def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
     """Whether a reaction is told after its person's `last` word on that ask (RT-6.11 step 3).
     Older than the last word: known, so a replayed reaction never comes after a newer one;
-    but for a signed answer behind an unsigned last word of its answer (_signed_behind).
+    but for a signed answer behind an unsigned last word of its answer (_signed_behind), and
+    for a no not told yet (its key) that is at most NO_SLACK_MS older than a last word of
+    another answer and newer than the person's last other answer before that (`last.since`):
+    the two times may come from two clocks, and a withdrawal must not be lost. A yes and a
+    choice get no such slack.
     Newer and another answer: told, whatever its SEEN key says, so the person's last word
     always arrives (#1651). Newer and the same answer: told when it is signed and the last one
     was not (#1168), and when it is a console answer, whose repeats the port drops itself,
@@ -745,6 +754,8 @@ def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
     if word is None or last is None:
         return not key_seen
     if word.at < last.at:
+        if _takes_back(last, word):
+            return not key_seen and last.at - word.at <= NO_SLACK_MS
         return _signed_behind(last, word, key_seen)
     same = word.answer == last.answer
     if same and word.signed and not last.signed:
@@ -754,6 +765,23 @@ def is_news(last: Word | None, word: Word | None, key_seen: bool) -> bool:
     if not same or word.via:
         return True
     return not last.via and not key_seen
+
+
+def _takes_back(last: Word, word: Word) -> bool:
+    """Whether `word` is a no that takes back `last`, another answer (a yes or a choice): the
+    person said no other word since it (`last.since`). A no up to that time is one that was told
+    before `last`, also under another key: a console no the reads show as a 👎."""
+    return word.answer == Answer.NO.value and last.answer != word.answer and word.at > last.since
+
+
+def no_behind(last: Word | None, word: Word | None, key_seen: bool) -> int:
+    """By how many ms a no not told yet is older than its person's last other answer when that is
+    more than NO_SLACK_MS, so is_news drops it; 0 for anything else. The inbox logs it: clocks
+    that run further apart than the slack lose a withdrawal (RT-6.11 step 3)."""
+    if last is None or word is None or key_seen or not _takes_back(last, word):
+        return 0
+    behind = last.at - word.at
+    return behind if behind > NO_SLACK_MS else 0
 
 
 def _signed_behind(last: Word, word: Word, key_seen: bool) -> bool:
@@ -769,12 +797,17 @@ def _signed_behind(last: Word, word: Word, key_seen: bool) -> bool:
 def after(last: Word | None, word: Word) -> Word:
     """The person's last word once `word` was told after `last` (RT-6.11 step 3). A later word,
     or one of the same time, stands, with the time of the person's last other answer: `last`'s
-    own time when it said something else. An older word is told only as the signed answer
-    behind an unsigned last word of its answer (is_news): it signs that one and moves no time."""
+    own time when it said something else. An older word is told in two cases only (is_news).
+    As the signed answer behind an unsigned last word of its answer it signs that one and moves
+    no time. As a no behind another answer (NO_SLACK_MS) it stands, one ms after that answer: the
+    answer it took back, under either clock's time, stays older than it and is never told again,
+    and a later yes is newer."""
     if last is None:
         return word
     same = word.answer == last.answer
     if word.at < last.at:
+        if _takes_back(last, word):
+            return dataclasses.replace(word, at=last.at + 1, since=last.at)
         return dataclasses.replace(last, signed=last.signed or (same and word.signed))
     return dataclasses.replace(word, since=last.since if same else last.at)
 
