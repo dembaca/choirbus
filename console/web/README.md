@@ -39,7 +39,7 @@ image.
   its card when the server hands it (only to the asked human and to those the asking
   agent trusts): Context, Recommendation and Where, each with its caption above the
   plain text, an empty one left out; "This counts as your approval of:" with the
-  decision's wording (a fenced block in it in a monospaced box, its text unchanged); the ask's own answers, two side by side and more as rows with
+  decision's wording (a fenced block in it in a monospaced box, `bash` and `sh` coloured, the whole text under "Raw"); the ask's own answers, two side by side and more as rows with
   the key caps A to D, go / no-go for an approval with none. Everyone else reads the
   title and the answers as plain text, with no answer box.
 - **The look**: the design the owner agreed on 2026-11-25, in the DG-I style

@@ -9,7 +9,8 @@ import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
 import { AskSigns } from "./AskSign"
-import { decisionParts } from "./Decision"
+import { decisionParts, languageOf } from "./Decision"
+import { shellTokens } from "./shell"
 import { PostRow } from "./Detail"
 import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
 
@@ -158,40 +159,104 @@ describe("Asks (#285)", () => {
     .replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&")
   const boxes = (html: string): string[] =>
     [...decisionBox(html).matchAll(/<div class="asks__cmd">(.*?)<\/div>/gs)].map((m) => textOf(m[1]))
+  const rawOf = (html: string): string | null => {
+    const m = html.match(/<div class="asks__text asks__rawtext">(.*?)<\/div>/s)
+    return m ? textOf(m[1]) : null
+  }
+  const whole = (decision: string): string =>
+    decisionParts(decision).map((p) => typeof p === "string" ? p : p.open + p.body + p.close).join("")
 
-  it.each<[string, string, string[]]>([
-    ["no command", "Merge PR 118 into main\nand tag it", []],
-    ["one command", "Run this:\n```sh\nmake  release \n```", ["```sh\nmake  release \n```"]],
-    ["several commands", "First\n```\na\n```\nthen\n\n~~~\nb\n~~~\n\ndone", ["```\na\n```\n", "~~~\nb\n~~~\n"]],
-    ["commands back to back", "```\na\n```\n```\nb\n```", ["```\na\n```\n", "```\nb\n```"]],
-    ["an unclosed fence", "Run:\n```\nrm x  \n\nnot closed", ["```\nrm x  \n\nnot closed"]],
-    ["an empty block", "```\n```", ["```\n```"]],
-    ["blank lines around and inside", "\n```\n\nx\n\n```\n", ["```\n\nx\n\n```\n"]],
+  // [case, the decision, what each box holds, what the normal view reads as; null: the decision itself]
+  it.each<[string, string, string[], string | null]>([
+    ["no command", "Merge PR 118 into main\nand tag it", [], null],
+    ["one command", "Run this:\n```sh\nmake  release \n```", ["make  release \n"], "Run this:\nshmake  release \n"],
+    ["several commands", "First\n```\na\n```\nthen\n\n~~~\nb\n~~~\n\ndone", ["a\n", "b\n"], "First\na\nthen\n\nb\n\ndone"],
+    ["an unclosed fence", "Run:\n```bash\nrm x # y\n\n~~~\nz\n~~~\nnot closed", [], null],
+    ["an empty block", "```\n```", [""], ""],
     ["markdown and backticks inside", "~~~\necho `date` **x** [a](https://a.example) \\| # h\n```\n~~~",
-      ["~~~\necho `date` **x** [a](https://a.example) \\| # h\n```\n~~~"]],
-    ["a longer fence around a shorter one", "````\n```\n````", ["````\n```\n````"]],
+      ["echo `date` **x** [a](https://a.example) \\| # h\n```\n"], "echo `date` **x** [a](https://a.example) \\| # h\n```\n"],
+    ["a longer fence around a shorter one", "````\n```\n````", ["```\n"], "```\n"],
+    ["words after the language", "```bash approved by the owner\nls\n```", ["ls\n"], null],
+    ["one word that is no language", "```APPROVED\nls\n```", ["ls\n"], null],
+    ["a hidden character in the fence line", "```sh\u200b\nls\n```", ["ls\n"], null],
     ["HTML inside and outside", "</div><script>x</script> &amp;\n```\n</div><img src=x onerror=alert(1)> &lt;\n```",
-      ["```\n</div><img src=x onerror=alert(1)> &lt;\n```"]],
-    ["look-alikes, direction and invisible characters", "p\u0430ypal \u202eevil\n```\ncurl \u200bx\u00a0y \u2066z\r\n```",
-      ["```\ncurl \u200bx\u00a0y \u2066z\r\n```"]],
-    ["text that only looks like a fence", "``not``\n```x``` inline\n    ```\n- ```\nsay ```\n\uff40\uff40\uff40\n'''", []],
-    ["the heading's words", "This counts as your approval of:\n```\nThis counts as your approval of:\n```",
-      ["```\nThis counts as your approval of:\n```"]],
-  ])("the decision with %s reads character for character as it is signed (#1691)", (_, decision, commands) => {
+      ["</div><img src=x onerror=alert(1)> &lt;\n"], "</div><script>x</script> &amp;\n</div><img src=x onerror=alert(1)> &lt;\n"],
+    ["look-alikes, direction and invisible characters", "p\u0430ypal \u202eevil\n```bash\ncurl \u200bx\u00a0y \u2066z\r\n# \u202e\n```",
+      ["curl \u200bx\u00a0y \u2066z\r\n# \u202e\n"], "p\u0430ypal \u202eevil\nbashcurl \u200bx\u00a0y \u2066z\r\n# \u202e\n"],
+  ])("the decision with %s: the box holds the block's body, Raw what is signed (#1691)", (_, decision, commands, seen) => {
     const html = unfolded({ ...base, decision })
-    expect(textOf(decisionBox(html))).toBe(decision)
     expect(boxes(html)).toEqual(commands)
-    expect(decisionParts(decision).map((p) => typeof p === "string" ? p : p.open + p.body + p.close).join(""))
-      .toBe(decision)
+    expect(textOf(decisionBox(html))).toBe(seen ?? decision)
+    expect(rawOf(html)).toBe(textOf(decisionBox(html)) === decision ? null : decision)
+    expect(whole(decision)).toBe(decision)
     expect(decisionBox(html)).not.toMatch(/<(?!\/?(div|span)[\s>])/)
   })
 
-  it("draws a fence line small and muted only when it names no more than a language (#1691)", () => {
-    const small = decisionBox(unfolded({ ...base, decision: "```sh\nls\n```" }))
-    expect(small.match(/class="asks__fence"/g)).toHaveLength(2)
-    const words = decisionBox(unfolded({ ...base, decision: "```sh and drop the database\nls\n```" }))
-    expect(words.match(/class="asks__fence"/g)).toHaveLength(1)
-    expect(textOf(words)).toContain("and drop the database")
+  it("marks hidden and look-alike characters without changing them (#1691)", () => {
+    const html = unfolded({ ...base, decision: "```bash\ncurl p\u0430y\u200b.example \u202e # Grüße\n```" })
+    const box = decisionBox(html)
+    expect(box).toContain('<span class="asks__hid" data-cp="200B"><span class="asks__ch">\u200b</span></span>')
+    expect(box).toContain('data-cp="202E"')
+    expect(box).toContain('<span class="asks__far" title="U+0430">\u0430</span>')
+    expect(box).not.toContain('title="U+00FC"')
+    expect(html.replaceAll("<!-- -->", "")).toContain("1 character from another character set")
+    expect(css).toMatch(/\.asks__cmd \{[^}]*unicode-bidi: isolate-override/)
+    expect(css).toMatch(/\.asks__ch \{[^}]*display: inline-block; font-size: 0/)
+  })
+
+  it("names only a language it knows above the box (#1691)", () => {
+    expect([languageOf("```sh\n"), languageOf("~~~ bash \n"), languageOf("```\n")]).toEqual(["sh", "bash", ""])
+    for (const open of ["```approved\n", "```bash x\n", "```sh\u00a0\n", "```Sh\n"]) expect(languageOf(open)).toBeNull()
+  })
+
+  const comments = (src: string): string[] => shellTokens(src).filter((t) => t.kind === "comment").map((t) => t.text)
+
+  it.each<[string, string]>([
+    ["inside a word", "echo a#b; rm x"],
+    ["inside quotes", "echo 'a # b' \"c # d\""],
+    ["after an escaped quote", "echo \"a \\\" # b\""],
+    ["inside quotes over lines", "echo 'a\n# b'"],
+    ["after an escaped space", "echo a\\ #b"],
+    ["after a no-break space", "echo a\u00a0#b"],
+    ["in a heredoc", "cat <<EOF\n# rm x\nEOF"],
+    ["in an indented heredoc", "cat <<-'E'\n\t# $(rm x)\nE"],
+    ["after a backslash-newline", "echo a\\\n#b"],
+    ["in $'...'", "echo $'\\' # not; rm x'"],
+    ["a length", "echo ${#x} ${x#y} $#"],
+    ["a base", "echo $((16#ff)) $[16#ff] (( 2#1 ))"],
+    ["a substitution in quotes", "echo \"$(echo \" # \")\""],
+    ["backticks", "echo `echo a` \"`x \" # `\""],
+    ["a quote never closed", "echo \"a\n # b"],
+    ["comments turned off", "shopt -u interactive_comments\necho # $x"],
+  ])("colours no comment %s (#1691)", (_, src) => {
+    expect(comments(src)).toEqual([])
+    expect(shellTokens(src).map((t) => t.text).join("")).toBe(src)
+  })
+
+  it("colours comments, strings, variables and commands where they are plain (#1691)", () => {
+    const src = "# first\nA=1 deploy --to \"$ENV # x\" $HOME # it's last\nls | wc -l 2>&1;# x"
+    expect(comments(src)).toEqual(["# first", "# it's last"])
+    const of = (kind: string) => shellTokens(src).filter((t) => t.kind === kind).map((t) => t.text)
+    expect(of("string")).toEqual(['"$ENV # x"'])
+    expect(of("var")).toEqual(["$HOME"])
+    expect(of("command")).toEqual(["ls", "wc"])
+  })
+
+  it("loses no character of any command (#1691)", () => {
+    const alphabet = ["a", " ", "\n", "#", "'", '"', "\\", "$", "{", "}", "(", "<", ">", "&", "|", ";", "=", "~", "`", "\u202e", "😀"]
+    let seed = 7
+    const pick = () => alphabet[(seed = (seed * 48271) % 2147483647) % alphabet.length]
+    for (let n = 0; n < 3000; n++) {
+      const src = Array.from({ length: n % 30 }, pick).join("")
+      expect(shellTokens(src).map((t) => t.text).join("")).toBe(src)
+    }
+  })
+
+  it("colours bash and sh only (#1691)", () => {
+    const of = (lang: string) => decisionBox(unfolded({ ...base, decision: "```" + lang + "\n# x\n```" }))
+    expect(of("bash")).toContain("asks__t-comment")
+    expect(of("sh")).toContain("asks__t-comment")
+    for (const lang of ["", "python", "bash now"]) expect(of(lang)).not.toContain("asks__t-")
   })
 
   it("boxes a command in the monospaced font, not bold, a long line never cut (#1691)", () => {

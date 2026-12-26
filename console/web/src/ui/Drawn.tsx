@@ -8,7 +8,7 @@ import type { ReactNode } from "react"
 /** Never drawn as itself: controls, format and direction characters, surrogates, private and unassigned ones,
  * line and paragraph separators, spaces other than U+0020, combining marks (they lie over the letter before),
  * what a browser may draw as nothing, and the blank braille pattern. */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u
+export const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u
 export const SPACES_MAX = 8
 
 export type Piece =
