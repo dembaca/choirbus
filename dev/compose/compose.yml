@@ -191,9 +191,12 @@ services:
       CB_AUTH_KEYCLOAK_CLIENT_ID: agent-bus
       CB_AUTH_APPROVER_GROUP: approvers
       # The bus's members (ADR-032 point 3): the realm's group of everyone who may log in; seed.sh
-      # puts bob and carol in it, the test realm has alice and mallory in it.
+      # puts bob, carol and dana in it, the test realm has alice and mallory in it.
       CB_AUTH_MEMBER_GROUP: members
       CB_AUTH_CONSOLE_CLIENT_ID: choirbus-console
+      # What a person's first passkey is made for (RT-6.55 step 4): the console's address (row 22)
+      CB_AUTH_CONSOLE_RP_ID: localhost
+      CB_AUTH_CONSOLE_ORIGIN: "http://localhost:${DEV_PORT_CONSOLE:-8747}"
       # A person's own homes (RT-6.50) may be bound to Mattermost, whose channel the
       # bridge makes (smoke row 14: the Homes page end to end)
       CB_AUTH_HOMES_BRIDGES: mattermost

@@ -1,6 +1,6 @@
 """RT-6.52 step 12, #1379: which approvals need a signature by the person's own signed setting, as this
 host judges and remembers it (ADR-025's amendment of 2026-12-23, points 1, 2, 3 and 10). In doubt `all`,
-an older record never comes back, and nothing is loosened by it yet."""
+an older record never comes back. What a level loosens: test_waiver.py."""
 from __future__ import annotations
 
 import asyncio
@@ -16,7 +16,7 @@ import pytest
 from test_follow import _deliver, _obj, _raw, world  # noqa: F401 — the pinned host, for every test here
 from test_pinning import ANN_PC, DAY, NOW, OWN, OWN_PHONE, _chat_approvals_obj, _pin, _state, _times
 
-from choirbus import approvallevel, follow, keystore, ownerkeys, pinning, server, signedobj, trust
+from choirbus import approvallevel, follow, keystore, natsbus, ownerkeys, pinning, server, signedobj, trust
 from choirbus.approvallevel import Level
 
 ME, ANN = "owner", "ann"  # anchors as a subject's token spells them
@@ -74,7 +74,7 @@ def host(world: SimpleNamespace) -> SimpleNamespace:  # noqa: F811
 
 def test_the_signed_setting_gives_this_home_its_level() -> None:
     _offer(_record("host"))
-    assert _now() == Level("host", "", False, HOME, NOW + 30 * DAY, NOW)
+    assert _now() == Level("host", "", False, HOME, NOW + 30 * DAY, NOW, NOW)
     assert _entry() == (NOW, _digest(_record("host")))
     _offer(_record(homes=[{"home": "elsewhere", "level": "none"}], default="most", at=1))
     assert _now().level == "most"                               # the home the record does not name
@@ -341,6 +341,30 @@ def test_a_denied_carrier_is_all_until_it_was_read_anew() -> None:
     assert _now().level == "none"
 
 
+@pytest.mark.parametrize("gap", ["lost", "denied", "none"])
+def test_a_message_of_the_old_connection_never_ends_the_reading_after_a_loss(
+        gap: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The connection goes while the carrier's only message is judged in its thread: it is neither the first
+    nor the last of the reading that follows. The follow takes it as ever."""
+    take = natsbus._take_trust_object
+
+    def meanwhile(*a: Any) -> bool:
+        if gap == "lost":
+            follow.lost()
+        elif gap == "denied":
+            follow.carrier(False)
+            follow.carrier(True)
+        return take(*a)
+
+    monkeypatch.setattr(natsbus, "_take_trust_object", meanwhile)
+    _deliver(_record("none"), 1, pending=0, subject=f"trust.{HOME}.{ME}")
+    assert follow._caught_up and follow._delivered
+    assert _now().level == ("none" if gap == "none" else "all")
+    monkeypatch.setattr(natsbus, "_take_trust_object", take)
+    _deliver(_record("none"), 1, pending=0, subject=f"trust.{HOME}.{ME}")   # the new connection's replay
+    assert _now().level == "none"
+
+
 # --- rule 6: several sessions of one installation -------------------------------------------------
 
 def test_sessions_that_write_at_once_lose_no_update(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -416,8 +440,35 @@ def test_what_went_before_the_owners_keys_were_read_lets_no_older_one_count(host
     assert _now().level == "host"
 
 
+def test_a_withdrawal_that_came_while_the_pins_could_not_be_read_is_not_lost(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing older counts until it comes again or a newer one is signed. One of the future, or on another
+    person's subject, does not do that, and the handler never raises."""
+    def broken() -> trust.State:
+        raise OSError("the trust store is busy")
+
+    def unread(raw: bytes, sender: str = ME) -> None:
+        with monkeypatch.context() as m:
+            m.setattr(trust, "load", broken)
+            _offer(raw, sender=sender)
+
+    _offer(_record("none"))
+    unread(_record("all", 5), sender=ANN)
+    unread(_record("all", 5), sender="")
+    unread(_record("all", 60 + signedobj.SKEW_SEC + 1))
+    assert _now().level == "none"
+    unread(_record("all", 5))
+    assert _now().level == "all" and "could not check" in _now().why
+    _offer(_record("none"))                                     # the older one again
+    assert _now().level == "all"
+    _offer(_record("host", 10))                                 # signed again
+    assert _now().level == "host"
+
+
 @pytest.mark.parametrize("raw", [b"", b"[]", b"not json", b'"x"', bytes(9000), b'{"object":1,"proofs":[]}',
-                                 _raw(_obj()), _record()[:-20], signedobj.canonical({"object": signedobj.b64u(b"[1]"), "proofs": {}})])
+                                 _raw(_obj()), _record()[:-20], signedobj.canonical({"object": signedobj.b64u(b"[1]"), "proofs": {}})],
+                         # signed anew in each process: named here, so every xdist worker collects the same ids
+                         ids=["empty", "list", "no-json", "string", "too-long", "no-object", "unsigned-kind", "cut-short",
+                              "object-is-a-list"])
 def test_what_is_no_setting_is_not_taken(raw: bytes) -> None:
     assert approvallevel.offer(raw, sender=ME) is False
 
@@ -448,14 +499,15 @@ def _shown(at: int = 120) -> Any:
 
 
 def test_bus_info_shows_the_level_until_when_and_what_a_person_can_do(host: SimpleNamespace) -> None:
-    note = {"note": approvallevel.NOT_YET}
+    every, impact = ({"note": approvallevel.HOLDS[level]} for level in ("all", "host"))
     follow.delivered(0, first=True)
-    assert _shown() == {"level": "all"} | note                  # nothing signed: nothing to put right
+    assert _shown() == {"level": "all"} | every                  # nothing signed: nothing to put right
     _offer(_record("host"))
     until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW + 30 * DAY))
-    assert _shown() == {"level": "host", "until": until} | note
+    assert _shown() == {"level": "host", "until": until} | impact
     assert "ended on" in _shown(31 * DAY)["why"] and _shown(31 * DAY)["level"] == "all"
-    assert "no host acts on it yet" in approvallevel.NOT_YET
+    assert _shown(31 * DAY)["note"] == approvallevel.HOLDS["all"] == "every approval needs a signature"
+    assert set(approvallevel.HOLDS) == set(signedobj.APPROVAL_LEVELS)
     host.state = trust.State()
     assert _shown() is None
 

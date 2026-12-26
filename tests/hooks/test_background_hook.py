@@ -9,7 +9,7 @@ import json
 import subprocess
 
 import pytest
-from conftest import ROOT
+from hook_rig import ROOT
 
 from choirbus import background
 

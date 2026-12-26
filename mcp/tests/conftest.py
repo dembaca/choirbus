@@ -107,10 +107,11 @@ def _forget_the_no_bot_decision():
 @pytest.fixture(autouse=True)
 def _session_not_left():
     """A test that ends its session (`session_end`) must not take the next one off the bus: the
-    left mark is process-wide state (RT-6.59)."""
-    from choirbus import lease
+    left mark is process-wide state (RT-6.59), as is which own post this process made (RT-6.2 step 3)."""
+    from choirbus import lease, ownpost
 
     lease.set_left(False)
+    ownpost.returned()
     yield
     lease.set_left(False)
 
@@ -203,7 +204,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # ADR-007 amendment 2 points 2 and 3 (#539): the moves this server saw and has to tell.
     from choirbus import crownmove as _crownmove
 
-    for _name in ("_seen", "_came_from", "_went_to"):
+    for _name in ("_seen", "_came_from", "_went_to", "_held_at"):
         monkeypatch.setattr(_crownmove, _name, None)
     monkeypatch.setattr(_crownmove, "_left", False)
     monkeypatch.setattr(_crownmove, "sink", lambda text, fields: None)
@@ -358,11 +359,13 @@ TEST_INSTALLATION = ("https://kc.example.test/realms/bus", "agent-bus")
 @pytest.fixture(autouse=True)
 def _signed_approvals_forgotten() -> Iterator[None]:
     """The signed approvals records and the bound home of one test never reach the next (RT-6.52 step 12)."""
-    from choirbus import approvallevel
+    from choirbus import approvallevel, foreignrecord
 
     approvallevel.reset()
+    foreignrecord.reset()
     yield
     approvallevel.reset()
+    foreignrecord.reset()
 
 
 @pytest.fixture(autouse=True)

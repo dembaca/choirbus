@@ -129,6 +129,14 @@ def chat_approvals_entry(issuer: str, client_id: str, owner: str) -> str:
     return "chat_approvals_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
 
 
+def foreign_requests_entry(issuer: str, client_id: str, owner: str) -> str:
+    """The entry that remembers a person's newest signed setting whose foreign requests their agents answer
+    (ADR-045 point 2, #1495), named as chat_approvals_entry's with its own prefix."""
+    raw = "\0".join((issuer.rstrip("/"), client_id, owner))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+    return "foreign_requests_" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
 def device_seed(store: KeyStore, entry: str, valid: Callable[[str], bool], make: Callable[[], str]) -> str:
     """The installation's seed from its own entry (#1266, RT-6.34 step 4), under that entry's lock.
     An entry never written takes the shared `NKEY_SEED` over once, so an installation keeps the
@@ -438,6 +446,15 @@ class HostFile:
         path = self._path(name)
         try:
             os.unlink(path)
+        except FileNotFoundError:
+            return
+        self._fsync_dir()
+
+    def set_aside(self, name: str, to: str) -> None:
+        """Move the entry `name` to `to` (an earlier `to` replaced), for one that cannot be read; none: nothing."""
+        target = self._path(to)
+        try:
+            os.replace(self._path(name), target)
         except FileNotFoundError:
             return
         self._fsync_dir()

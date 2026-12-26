@@ -355,6 +355,9 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     st = _read(uid, chan)
     posts = await (client.posts_after(tasks.since_ms(now), channel_id=chan) if chan
                    else client.posts_after(tasks.since_ms(now)))
+    from . import foreignview  # late: it reads the inbox's judgement
+
+    posts = await foreignview.shown(client, posts, uid)  # RT-6.63 step 5: a held stranger's post is no item
     reactors = {r.user_id for p in posts for r in p.reactions}
     names = await client.usernames(({p.user_id for p in posts} | reactors | {uid}) - {""})
     classes = await gate.author_classes(client, posts)
@@ -374,7 +377,8 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
         untrusted = {p.id for p, c in zip(posts, classes, strict=True)
                      if c in (gate.OTHER, gate.FOREIGN) and not p.root_id}
     rows = tasks.build(posts, names, now_ms=now_ms, untrusted=untrusted,
-                       coordinators={r.username for r in roster if r.coordinator})
+                       coordinators={r.username for r in roster if r.coordinator},
+                       bots=await lease.bot_agents(client, posts))
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
     found = items(posts, names, classes, rows, _reachable(roster), now_ms, trusted,

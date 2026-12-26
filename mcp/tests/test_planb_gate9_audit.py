@@ -46,6 +46,7 @@ from test_natsbus import (
     _server_binary,
     live_nats,
     until,
+    server_has_subs,
 )
 from test_planb_piece12 import Rig
 
@@ -159,7 +160,7 @@ async def rig(tmp_path: Path, request: pytest.FixtureRequest) -> Any:
         for _ in range(100):
             try:
                 await admin.connect(
-                    url, user="admin", password=admin_pw, allow_reconnect=False
+                    url, user="admin", password=admin_pw, allow_reconnect=False, reconnect_time_wait=0.1
                 )
                 break
             except Exception:
@@ -194,7 +195,7 @@ class Bridge:
 
     async def start(self) -> None:
         self.sub = await self.admin.subscribe("req.>", cb=self._on)
-        await self.admin.flush()  # the server holds it before another connection sends
+        await server_has_subs(self.admin)
 
     async def stop(self) -> None:
         if self.sub is not None:

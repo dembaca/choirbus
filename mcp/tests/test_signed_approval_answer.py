@@ -59,7 +59,7 @@ def _approval(w: World, **kw: Any) -> tuple[str, bytes]:
 
 
 async def _send(w: World, choice: str, card: str, proof: bytes = b"", seq: int = 900) -> None:
-    await w.port._on_console_answer(AnswerEvent("home", OWNER, seq, time.time(), ConsoleAnswer(SEQ, choice, card, proof)))
+    await w.port._on_console_answer(AnswerEvent("home", OWNER, seq, w.when(), ConsoleAnswer(SEQ, choice, card, proof)))
 
 
 def test_the_decoder_takes_a_proof_up_to_8_kib_and_nothing_else_over_1_kib() -> None:
@@ -136,10 +136,11 @@ async def test_a_proof_that_does_not_hold_approves_nothing_and_is_dropped(
         await w.inbox.close()
 
 
-async def test_a_chat_approvals_record_loosens_no_approval_and_is_no_proof(
+async def test_a_chat_approvals_record_is_no_proof_and_loosens_no_ask_that_went_out_before_it(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """#1379: the owner's own well signed "no approval needs a signature", delivered on the trust carrier: no
-    host acts on it yet, so an unsigned yes still approves nothing; nor does the record as an answer's proof."""
+    """#1379: the owner's own well signed "no approval needs a signature", delivered on the trust carrier
+    after the ask went out: an unsigned yes to it approves nothing (RT-6.11 step 12); nor does the record as an
+    answer's proof."""
     follow.reset()
     w = _world(monkeypatch, tmp_path)
     try:

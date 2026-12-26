@@ -84,12 +84,14 @@ type ConsoleAnswer struct {
 // Choice is "" after the person took their reaction back. Pending is the
 // console answer's stream sequence while its note is being posted; Noted says
 // a note named this person for this ask already (the later ones mention them
-// defused).
+// defused). Reaction is the emoji the bridge's bot holds on the ask for this
+// person's console answer (answer_reaction.go), "" for none.
 type Answer struct {
-	Post    string `json:"post"`
-	Choice  string `json:"choice"`
-	Pending uint64 `json:"pending,omitempty"`
-	Noted   bool   `json:"noted,omitempty"`
+	Post     string `json:"post"`
+	Choice   string `json:"choice"`
+	Pending  uint64 `json:"pending,omitempty"`
+	Noted    bool   `json:"noted,omitempty"`
+	Reaction string `json:"reaction,omitempty"`
 }
 
 // Fold is one person's console answers counted beyond their notes of a
@@ -175,11 +177,8 @@ var (
 // the signature, the note names the choice alone, and a body whose proof the
 // host refuses makes a note too many, never one too few.
 func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
-	if len(data) > MaxProofAnswer {
-		return ConsoleAnswer{}, "answer too big"
-	}
-	if !utf8.Valid(data) {
-		return ConsoleAnswer{}, "body is not UTF-8"
+	if reason := bodyReason(data); reason != "" {
+		return ConsoleAnswer{}, reason
 	}
 	fields, reason := answerFields(data)
 	if reason != "" {
@@ -206,6 +205,35 @@ func DecodeAnswer(data []byte) (ConsoleAnswer, string) {
 		return ConsoleAnswer{}, "card is not a SHA-256 in hex"
 	}
 	return ConsoleAnswer{Ask: ask, Choice: choice}, ""
+}
+
+// ReasonVerdict is DecodeAnswer's reason for a permission verdict (`kind` `verdict`, ADR-022's
+// amendment of 2026-12-23, point 7): the console sends it to the asking host, which checks it; the
+// bridge neither copies, judges nor carries it, and skips it without a warning.
+const ReasonVerdict = "a permission verdict"
+
+// bodyReason is why a body is no answer before its keys are read: its size, its encoding, or a
+// permission verdict; "" for none.
+func bodyReason(data []byte) string {
+	switch {
+	case len(data) > MaxProofAnswer:
+		return "answer too big"
+	case !utf8.Valid(data):
+		return "body is not UTF-8"
+	case isVerdict(data):
+		return ReasonVerdict
+	}
+	return ""
+}
+
+// isVerdict says whether a body is a JSON object whose kind is verdict.
+func isVerdict(data []byte) bool {
+	var head map[string]json.RawMessage // the key in this spelling only
+	if json.Unmarshal(data, &head) != nil {
+		return false
+	}
+	var kind string
+	return json.Unmarshal(head["kind"], &kind) == nil && kind == "verdict"
 }
 
 // answerProof checks a console answer's `proof`, if any, and its body's size:
@@ -306,19 +334,31 @@ func (m *Mirror) ChatAnswer(ctx context.Context, token string, ask uint64, post,
 	if err != nil {
 		return err
 	}
-	noted := last.Noted && last.Post == post
-	if added {
-		return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post, Choice: choice, Noted: noted})
-	}
-	if last.Post != post || last.Choice != choice {
+	now := last.on(post)
+	switch {
+	case added:
+		now.Choice = choice
+		now.Reaction = m.keptReaction(ctx, askShare{token: token, ask: ask, post: post}, now.Reaction, choice)
+	case last.Post != post || last.Choice != choice:
 		return nil
 	}
-	return m.Answers.SetAnswer(ctx, m.Home, ask, token, Answer{Post: post, Noted: noted})
+	return m.Answers.SetAnswer(ctx, m.Home, ask, token, now)
+}
+
+// on is what of the last answer still holds for the ask's post, its Choice and
+// Pending left empty: after a stream reset the number names another post, and
+// nothing does.
+func (a Answer) on(post string) Answer {
+	if a.Post != post {
+		return Answer{Post: post}
+	}
+	return Answer{Post: post, Noted: a.Noted, Reaction: a.Reaction}
 }
 
 // ConsoleAnswer copies the console answer data of the stream sequence seq,
 // published at `at` by the anchor token, into the ask's thread as a note
-// (RT-6.42 step 14). A body the MCP server would not take makes no note and is
+// (RT-6.42 step 14), and shows its choice on the ask as a reaction of the
+// bridge's bot (showAnswer). A body the MCP server would not take makes no note and is
 // logged once a minute per reason; the same answer again (the console's
 // resend, or after the same reaction in the chat) makes none either, and
 // beyond AnswerNotesPerMinute a person's answers are counted, not noted one by
@@ -348,10 +388,13 @@ func (m *Mirror) ConsoleAnswer(ctx context.Context, channelID func(context.Conte
 	if err != nil {
 		return err
 	}
-	now := Answer{Post: post, Choice: a.Choice, Noted: last.Noted && last.Post == post}
+	now := last.on(post)
+	now.Choice = a.Choice
 	if now.Noted, err = m.noteAnswer(ctx, channelID, token, seq, a, last, now, who, thread, at); err != nil {
 		return err
 	}
+	// after the note, so no failure here holds it back
+	now.Reaction = m.showAnswer(ctx, token, a, now.Reaction)
 	if err := m.Answers.SetAnswer(ctx, m.Home, a.Ask, token, now); err != nil {
 		return err
 	}
@@ -847,13 +890,17 @@ func (l *noteLimit) giveBack(token string) {
 	}
 }
 
-// answerDropLog logs a dropped console answer once a minute per reason.
+// answerDropLog logs a dropped console answer once a minute per reason; a permission verdict, no
+// answer at all, gets no line.
 type answerDropLog struct {
 	mu sync.Mutex
 	at map[string]time.Time
 }
 
 func (d *answerDropLog) warn(m *Mirror, reason string) {
+	if reason == ReasonVerdict { // no answer at all: the host's line under the prompt is the note
+		return
+	}
 	d.mu.Lock()
 	now := time.Now()
 	if last, ok := d.at[reason]; ok && now.Sub(last) < time.Minute {

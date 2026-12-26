@@ -1,0 +1,297 @@
+{
+  "about": "RT-6.38 step 1, #1573: the claim order and the holder after a crown claim's withdrawal, the JSON text \"withdrawn\" on the claim's subject, the same answer from the MCP server (natsbus.NatsBus._on_withdrawal, withdrawn_before), the console (fleet.Fleet._on_withdrawal) and the bridge (presence.Claims.withdraw, withdrawnBefore). Each case's events are messages on presence.crown.home.<name> in the order delivered: `at` the stream's time in seconds since the epoch, `seq` its stream sequence (default: the event's place, from 1), a claim's `take`, `to` and `since` as natsbus.encode_claim writes them, `withdrawn` the withdrawal, `body` a raw body that every reader must refuse (`error`). Every name is a member from the first event's time and has a fresh presence at each event's time and at `now`. `order` is the claim order then, `holder` the crown's holder with a handover counted (the console counts none, so every case ends without one that counts). A withdrawal drops the agent's claim, its place and any handover it gave or took; a claim not newer than the withdrawal (by time, then sequence), or a renewal whose since is not after it, counts for nothing.",
+  "cases": [
+    {
+      "name": "a plain withdrawal",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 1010,
+          "name": "b"
+        },
+        {
+          "at": 1020,
+          "name": "a",
+          "withdrawn": true
+        }
+      ],
+      "now": 1030,
+      "order": [
+        "b"
+      ],
+      "holder": "b"
+    },
+    {
+      "name": "a late claim from before the withdrawal, by its sequence, counts not again",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a",
+          "seq": 1
+        },
+        {
+          "at": 1010,
+          "name": "b",
+          "seq": 2
+        },
+        {
+          "at": 1020,
+          "name": "a",
+          "seq": 3,
+          "withdrawn": true
+        },
+        {
+          "at": 1000,
+          "name": "a",
+          "seq": 1
+        }
+      ],
+      "now": 1030,
+      "order": [
+        "b"
+      ],
+      "holder": "b"
+    },
+    {
+      "name": "a late claim from before the withdrawal, by its time, counts not again",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a",
+          "seq": 1
+        },
+        {
+          "at": 1010,
+          "name": "b",
+          "seq": 2
+        },
+        {
+          "at": 1020,
+          "name": "a",
+          "seq": 3,
+          "withdrawn": true
+        },
+        {
+          "at": 1015,
+          "name": "a",
+          "seq": 4
+        }
+      ],
+      "now": 1030,
+      "order": [
+        "b"
+      ],
+      "holder": "b"
+    },
+    {
+      "name": "a new claim after the withdrawal counts at the back",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 1010,
+          "name": "b"
+        },
+        {
+          "at": 1020,
+          "name": "a",
+          "withdrawn": true
+        },
+        {
+          "at": 1030,
+          "name": "a"
+        }
+      ],
+      "now": 1040,
+      "order": [
+        "b",
+        "a"
+      ],
+      "holder": "b"
+    },
+    {
+      "name": "a renewal with a since from before the withdrawal counts not",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 2000,
+          "name": "b"
+        },
+        {
+          "at": 3000,
+          "name": "a",
+          "withdrawn": true
+        },
+        {
+          "at": 83800,
+          "name": "a",
+          "since": 1000
+        }
+      ],
+      "now": 84000,
+      "order": [
+        "b"
+      ],
+      "holder": "b"
+    },
+    {
+      "name": "a renewal of a claim after the withdrawal keeps that claim's place",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 2000,
+          "name": "b"
+        },
+        {
+          "at": 3000,
+          "name": "a",
+          "withdrawn": true
+        },
+        {
+          "at": 4000,
+          "name": "a"
+        },
+        {
+          "at": 86000,
+          "name": "a",
+          "since": 4000
+        }
+      ],
+      "now": 86100,
+      "order": [
+        "b",
+        "a"
+      ],
+      "holder": "b"
+    },
+    {
+      "name": "the giver withdraws during a handover: the claim order decides",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 1005,
+          "name": "c"
+        },
+        {
+          "at": 1010,
+          "name": "b",
+          "take": true
+        },
+        {
+          "at": 1020,
+          "name": "a",
+          "to": "b"
+        },
+        {
+          "at": 1030,
+          "name": "a",
+          "withdrawn": true
+        }
+      ],
+      "now": 1040,
+      "order": [
+        "c",
+        "b"
+      ],
+      "holder": "c"
+    },
+    {
+      "name": "the receiver that sent take withdraws: the claim order decides",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 1005,
+          "name": "c"
+        },
+        {
+          "at": 1010,
+          "name": "b",
+          "take": true
+        },
+        {
+          "at": 1020,
+          "name": "a",
+          "to": "b"
+        },
+        {
+          "at": 1030,
+          "name": "b",
+          "withdrawn": true
+        }
+      ],
+      "now": 1040,
+      "order": [
+        "c",
+        "a"
+      ],
+      "holder": "c"
+    },
+    {
+      "name": "an empty body is an error, no withdrawal",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 1010,
+          "name": "b"
+        },
+        {
+          "at": 1020,
+          "name": "a",
+          "body": "",
+          "error": true
+        }
+      ],
+      "now": 1030,
+      "order": [
+        "a",
+        "b"
+      ],
+      "holder": "a"
+    },
+    {
+      "name": "another JSON text is an error, no withdrawal",
+      "events": [
+        {
+          "at": 1000,
+          "name": "a"
+        },
+        {
+          "at": 1010,
+          "name": "b"
+        },
+        {
+          "at": 1020,
+          "name": "a",
+          "body": "\"withdraw\"",
+          "error": true
+        }
+      ],
+      "now": 1030,
+      "order": [
+        "a",
+        "b"
+      ],
+      "holder": "a"
+    }
+  ]
+}

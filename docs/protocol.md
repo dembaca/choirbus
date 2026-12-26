@@ -166,7 +166,10 @@ username is an active person's account; the three props never reach Mattermost. 
 signed answer releases (a class of effect or host on a host that pins keys, RT-6.56) adds a fourth, `ask_signed` =
 `"1"` (0.132.0, [#1312](https://github.com/dembaca/choirbus/issues/1312)): the bridge ends the copy's text with a line
 holding the link to the ask in the console, offers no 👍 on the copy's card, and the prop does not reach Mattermost either (a bridge before 0.132.0 copies
-it into the post's hidden props and writes no line). A post
+it into the post's hidden props and writes no line). A host's own ask about a held foreign request adds
+`ask_request`, the held post's id (0.132.0, never a direct message's): the bridge shows that id, where the card has it as
+code, as a link called "the request" ([arc42 §6.15 step 7](arc42/06-runtime-view.md#615-references-as-links)); this prop does
+not reach Mattermost either. A post
 that is no ask carries its debug card, if any, as `debug_card`, JSON text of the one grey
 card, which the bridge posts under its copy
 ([arc42 §6.31 step 5](arc42/06-runtime-view.md#631-mcp-debug)). People's answers come back as their events
@@ -544,8 +547,13 @@ envelope (kind `permission`), in one of two payloads, strict JSON:
 | `name` | prompt | The anchor's attested name; the record must name the account so |
 | `text` | both | At most 16 000 characters (a note 2 000); every mention is made plain |
 | `close` | note | `true`: the bridge forgets the prompt once the line is posted |
+| `tool`, `salt`, `allow` | prompt | Since 0.132.0, all three or none, only to a bridge whose signal names piece 14: the tool, 16 random bytes and where a yes counts (`plain`, `signed`, `terminal`) |
+| `call`, `description` | prompt | With them, where the console may show the call: both texts whole, together at most 4096 bytes |
+| `outcome` | note | Since 0.132.0, to such a bridge: `allowed`, `denied`, `lapsed` or `terminal` with `close` true, `refused` with `close` false |
 
-The answers are `{"v": 1, "post": "<Mattermost post id>"}` and `{"v": 1, "posted": true}`.
+The answers are `{"v": 1, "post": "<Mattermost post id>"}` and `{"v": 1, "posted": true}`. `"posted": false` answers a
+note that was taken without a line of its own now: the prompt's DM is still being sent and the line follows it, or the
+line on a refused signature stands there already.
 The bridge takes either only from an agent whose fresh attestation states `channel` as
 its home, with a fresh membership there, and a prompt only for `to` its attested owner
 or one of its trusted humans, within its limits (§6.13 step 7).
@@ -553,6 +561,11 @@ The person's answer comes back on `<bus>.hu.dm.<agent>.<anchor>` in the format o
 person's event above, with `mm` the person's post, or the prompt post for a reaction,
 and `mm_root` the prompt post for a reply in its thread; only the bridge may publish
 there and only that agent's DM consumer reads it.
+
+An answer from the console goes to the host alone, on `<bus>.ans.<home>.<anchor>` with `kind` `verdict` (since 0.132.0,
+at most 8 KiB); the bridge skips it. What the host and the console check is
+[arc42 §6.13 steps 10 and 11](arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost); every body, good
+and bad, is in [`tests/vectors/permission-prompt.json`](../tests/vectors/permission-prompt.json).
 
 ## Over NATS: the bridge's bot record
 
@@ -581,7 +594,7 @@ steps 1 to 4). Both sides are built: the login service's, and the console's serv
 | Name | `<CB_AUTH_PERSON_PREFIX><anchor>`, default `person-`, the anchor the directory holds for the token's `sub` with `.` written as `~` |
 | `<login>` | The login's whole public key, in lower case (56 characters): no other login's token can be ground |
 | Rights | Publish the owner's "Seen" on their own theft notice (RT-6.34) and, from a fresh login only, an answer and a remark (#285, #770) and the person's own trust objects (RT-6.52); subscribe only on `deliver.person.<login>.>`; 15 minutes, or until `auth_time` + 600 s when it carries an answer or trust subject. Every subject, its condition and the limits: [the rights matrix (arc42 §8.3)](arc42/08-crosscutting-concepts.md#rights-matrix) |
-| Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …, "answer_until": …}`, the anchor in its subject form (as an ask's `human`), `answer_until` the end of the credential's answer right in Unix seconds (its `exp` when it carries one, else 0; #628, absent from a login service before 0.111.0). The console takes the name and anchor from it, never from the token, and refuses an answer from `answer_until` on. Only this login's consumer filters on the subject |
+| Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …, "answer_until": …}`, the anchor in its subject form (as an ask's `human`), `answer_until` the end of the credential's answer right in Unix seconds (its `exp` when it carries one, else 0; #628, absent from a login service before 0.111.0). The console takes the name and anchor from it, never from the token, and refuses an answer from `answer_until` on. The console from 0.133.0 also accepts `answer_grace`, an integer of seconds from 0 to 7 days, and ignores it until 0.134.0 (#1547); any other value drops the record. Only this login's consumer filters on the subject |
 | Consumers | One on `PRESENCE`, delivering to `deliver.person.<login>.presence`, last per subject; one on `STATS`, delivering to `deliver.person.<login>.stats`, from 365 days back; one on the notices bucket `KV_BUS_NOTICES`, delivering to `deliver.person.<login>.notices` the records of the person's own anchor (`$KV.BUS_NOTICES.<anchor in hex>.<key>`), last per notice; one each on `GOALS`, `ASKCARDS` and `PROMPTS`, delivering to `.goals`, `.askcards` and `.prompts` ([the resource directory (arc42 §8.3)](arc42/08-crosscutting-concepts.md#resource-directory)); their names are the service's own business. All ack none, gone 15 minutes after nobody listens |
 | Renewal | Connect again with the same key and a fresh access token, also on every NATS reconnect (it runs the callout again): the consumers keep their position while the visible channels are the same |
 | Refused | Another client's token, one whose `aud` names both clients, an expired one, one without the operators' group, a `sub` without an anchor in the directory, a new login above `CB_AUTH_PERSON_MAX_LOGINS` (default 8) of one person: no credential, the reason in the login service's log |

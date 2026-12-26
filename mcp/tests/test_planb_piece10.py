@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 from fakes import WORK
 from test_nats_port import ME
-from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, until
+from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, until, server_has_subs
 from test_planb_piece1 import _record
 from test_planb_piece6 import _att
 from test_planb_piece7 import Carrier, _world
@@ -87,7 +87,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
         assert kind == "permission" and bus is fake
         w.requests.append(dict(payload or {}))
         if w.refuse:
-            raise requests.RequestError(w.refuse)
+            raise requests.RequestError(w.refuse, refused=True)  # the bridge's own word
         return {"v": 1, "post": PROMPT} if payload and payload["op"] == "prompt" else {"v": 1, "posted": True}
 
     monkeypatch.setattr(requests, "request", request)
@@ -363,8 +363,8 @@ async def test_a_pin_that_goes_while_the_prompt_is_on_its_way_still_counts_for_i
     monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: state[0])
     real = world.port.permission_prompt
 
-    async def unpins(*a: Any) -> str:
-        post = await real(*a)
+    async def unpins(*a: Any, **kw: Any) -> str:
+        post = await real(*a, **kw)
         state[0] = trust.UNPINNED
         return post
 
@@ -560,7 +560,7 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
             {"v": 1, "request": body["request"], "kind": body["kind"], "part": 1, "last": True,
              "result": result}).encode())
     sub = await rig.admin.subscribe(f"req.permission.{name}", cb=bridge)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     await _record(rig, "alice", {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(rig.logins["alice"], owner="alice")
     try:

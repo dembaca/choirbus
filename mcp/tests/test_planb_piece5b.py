@@ -28,7 +28,7 @@ from choirbus import a2a
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.model import ChannelUser, Post, Reaction
 from choirbus.nats_port import NatsPort
-from choirbus.natsbus import NatsSettings, OpenAsk
+from choirbus.natsbus import NatsBus, NatsSettings, OpenAsk
 from choirbus.requests import RequestError
 
 HOME = "home"
@@ -142,9 +142,10 @@ class Bridge:
                                          json.dumps(envelope).encode())
 
         self.sub = await self.rig.admin.subscribe("req.history.>", cb=answer)
-        # The port asks on another connection: until the PONG the server may not hold this
-        # subscription yet, and a request sent before it is lost (a 35 s wait in CI).
-        await self.rig.admin.flush()
+        # The port asks on another connection: a request that gets to the server before this
+        # subscription is lost (a 35 s wait in CI). One flush does not rule that out, its PING
+        # goes ahead of the pending SUB; `_sync`'s second PING follows it (#1699).
+        await NatsBus._sync(self.rig.admin)
         return self
 
     async def __aexit__(self, *exc: Any) -> None:
@@ -197,6 +198,14 @@ def _no_wait(port: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
 
     port._thread_ready_waited = True
     monkeypatch.setattr(nats_port, "THREAD_RETRY_SEC", (0.01,))
+
+
+def _short_ready_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#856's wait for the session's bot record, which no bridge in the rig makes: it still
+    runs to its end, but for half a second instead of THREAD_READY_SEC (#1484)."""
+    from choirbus import nats_port
+
+    monkeypatch.setattr(nats_port, "THREAD_READY_SEC", 0.5)
 
 
 async def test_with_the_switch_on_the_reads_come_from_the_bridge_and_no_mattermost(
@@ -598,6 +607,48 @@ async def test_copies_through_reads_the_history_with_the_switch_on(
             await port.stop()
 
 
+def _late_subscribe(nc: Any, monkeypatch: pytest.MonkeyPatch, held: float = 0.5) -> None:
+    """`nc`'s SUB of the history subject, and whatever it writes after, reaches the server
+    `held` seconds late and in order, as on a loaded server. nats-py writes a flush's PING
+    past its own pending commands, so the first PING still goes ahead of the SUB (#1699)."""
+    transport = nc._transport
+    write, writelines = transport.write, transport.writelines
+    queued: list[bytes] = []
+
+    def release() -> None:
+        writelines(queued)
+        queued.clear()
+
+    def late(chunks: list[bytes]) -> None:
+        if not queued:
+            if not any(c.startswith(b"SUB req.history.") for c in chunks):
+                writelines(chunks)
+                return
+            asyncio.get_running_loop().call_later(held, release)
+        queued.extend(chunks)
+
+    monkeypatch.setattr(transport, "writelines", late)
+    monkeypatch.setattr(transport, "write", lambda data: queued.append(data) if queued else write(data))
+
+
+async def test_the_fake_bridge_is_subscribed_once_it_is_entered(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.42 step 11: a request sent right after the fake bridge is up reaches it, also when
+    its subscription gets to the server late (#1699: the request was lost and waited out)."""
+    from choirbus import requests
+
+    port, inner = await _setup(rig, monkeypatch)
+    await _own_bot(rig, port, monkeypatch)  # without it the copy pass asks nothing
+    monkeypatch.setattr(requests, "HISTORY_SEC", 3.0)  # a lost request fails here, not in 35 s
+    _late_subscribe(rig.admin, monkeypatch)
+    async with Bridge(rig, lambda _payload: _result([])) as fake:
+        try:
+            await port.copies_through(WORK, _now() * 1000 - 120_000)
+            assert fake.asked
+        finally:
+            await port.stop()
+
+
 async def test_two_history_reads_do_not_overlap(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.42 step 11: one history request runs at a time (the bridge answers `busy` to a
@@ -722,6 +773,7 @@ async def test_an_unknown_post_id_asks_the_bridge_before_mattermost(
     because its channel is unknown and the bridge's request needs one; a thread and its
     reactions come from there and no Mattermost read is made."""
     port, inner = await _setup(rig, monkeypatch)
+    _short_ready_wait(monkeypatch)
     unknown, react_unknown = "y" * 26, "z" * 26
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
@@ -807,6 +859,7 @@ async def test_an_unknown_post_id_raises_on_another_bridge_failure(
     """RT-6.42 step 11: any bridge failure other than "the thread is not in" raises; an
     unknown id is never quietly read on Mattermost instead."""
     port, inner = await _setup(rig, monkeypatch)
+    _short_ready_wait(monkeypatch)
     unknown = "w" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
@@ -916,6 +969,7 @@ async def test_a_reaction_without_a_channel_does_not_mark_a_home_post(
     id (or an empty one) and so overwrite a home post's entry from a history read; the post
     still reads through the bridge."""
     port, inner = await _setup(rig, monkeypatch)
+    _short_ready_wait(monkeypatch)
     post_id = "w" * 26
     base = _now() * 1000
     alice = _account("alice-anchor", ALICE, name="alice")
@@ -975,6 +1029,7 @@ async def test_an_unknown_post_id_raises_when_the_answer_is_no_not_this_channel(
     """RT-6.42 step 11: a text that is none of the three, and no code, raises - a reworded or
     forged text falls into no Mattermost read."""
     port, inner = await _setup(rig, monkeypatch)
+    _short_ready_wait(monkeypatch)
     unknown = "y" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
@@ -995,6 +1050,7 @@ async def test_an_unknown_post_id_raises_on_another_code(
     """RT-6.42 step 11: only the one code falls back; any other code, such as a busy bridge,
     raises, never Mattermost's read."""
     port, inner = await _setup(rig, monkeypatch)
+    _short_ready_wait(monkeypatch)
     unknown = "z" * 26
 
     def bridge(_payload: dict[str, Any]) -> Any:
