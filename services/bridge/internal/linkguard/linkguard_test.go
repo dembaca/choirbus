@@ -2,7 +2,9 @@ package linkguard
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -78,10 +80,41 @@ func TestKnownDifferencesFromPythonIDNA(t *testing.T) {
 	}
 }
 
+// linear fails when Guard of a text takes more than three times as long as of the same
+// shape at half the size: linear work doubles, quadratic work takes four times as long.
+// A ratio, not a time, so -race and a slow runner do not move it. The sizes are
+// message.MaxBody and twice that: below it Go's regexp still backtracks on some inputs,
+// which costs a fraction per byte of what longer ones do, a step that is no growth. A
+// short time below the floor counts as the floor, and only a miss is timed again. Do not
+// raise the limit: a quadratic mutant (a linear scan in cursor.following) measured only
+// 3.2 times.
+func linear(t *testing.T, name string, text func(size int) string) {
+	t.Helper()
+	const floor = 10 * time.Millisecond
+	short, long := text(message.MaxBody), text(2*message.MaxBody)
+	half, full := guardTime(short), guardTime(long)
+	for range 2 {
+		if full <= 3*max(half, floor) {
+			return
+		}
+		half, full = min(half, guardTime(short)), min(full, guardTime(long))
+	}
+	if full > 3*max(half, floor) {
+		t.Errorf("Guard of %s: %d bytes took %v, %d bytes %v, want linear time", name, len(short), half, len(long), full)
+	}
+}
+
+func guardTime(text string) time.Duration {
+	runtime.GC()
+	start := time.Now()
+	Guard(text)
+	return time.Since(start)
+}
+
 // TestStaysFastOnLongHostileInput: the guard runs on every agent text the mirror
-// posts, and a bus message may be message.MaxBody long, so no text of that size
-// may take more than a loose bound (RT-6.15 step 4, #627). Each pattern is
-// repeated to the size; its short form must come out as it went in.
+// posts, and a bus message may be message.MaxBody long, so its time on such a text
+// grows no faster than the text (RT-6.15 step 4, #627). Each pattern is repeated to
+// the size; its short form must come out as it went in.
 func TestStaysFastOnLongHostileInput(t *testing.T) {
 	patterns := []string{
 		"[a](", "[x](<", "`", "```", "[a][", "<http", "[", "](<", "](", "![", "[\\", "[\\]", "[\\](",
@@ -94,12 +127,68 @@ func TestStaysFastOnLongHostileInput(t *testing.T) {
 		if got := Guard(short); got != short {
 			t.Errorf("Guard(%q) = %q, want it unchanged", short, got)
 		}
-		long := strings.Repeat(p, message.MaxBody/len(p)+1)[:message.MaxBody]
-		start := time.Now()
-		Guard(long)
-		if d := time.Since(start); d > 500*time.Millisecond {
-			t.Errorf("Guard of %d bytes of %q took %v, want linear time", len(long), p, d)
+		linear(t, fmt.Sprintf("%q repeated", p), func(size int) string {
+			return strings.Repeat(p, size/len(p)+1)[:size]
+		})
+	}
+}
+
+// TestStaysFastWithManyBadgesAndDefinitions: the definitions are read once, however many
+// badges name them: k labels, or one label with k URLs (#1562).
+func TestStaysFastWithManyBadgesAndDefinitions(t *testing.T) {
+	for _, k := range []int{1, 1066} {
+		for _, name := range []string{"labels", "urls of one label"} {
+			linear(t, fmt.Sprintf("badges with %d %s", k, name), func(size int) string {
+				badge := "[![a.example][i]][r0] "
+				defs := manyDefinitions(max(1, k*size/message.MaxBody))[name]
+				text := defs + "\n" + strings.Repeat(badge, size/len(badge))
+				return text[:size]
+			})
 		}
+	}
+}
+
+// manyDefinitions are k definitions, of k labels and of one label with k URLs.
+func manyDefinitions(k int) map[string]string {
+	var labels, urls strings.Builder
+	for i := range k {
+		fmt.Fprintf(&labels, "[r%d]: https://a.example/%d\n", i, i)
+		fmt.Fprintf(&urls, "[r0]: https://h%d.a.example/\n", i)
+	}
+	return map[string]string{"labels": labels.String(), "urls of one label": urls.String()}
+}
+
+// hostileShapes are texts of about n bytes that once took seconds, or nearly: no short
+// pattern repeated.
+func hostileShapes(n int) []string {
+	eighth := strings.Repeat("[a](", n/8)
+	return []string{
+		strings.Repeat("~", n-1) + "`",
+		"- " + strings.Repeat("~", n-3) + "`",
+		"- a\n" + strings.Repeat("\n      b\n\n  c\n", n/13),
+		"- a\n" + strings.Repeat("      ```\n", n/11),
+		"- a\n" + strings.Repeat("  ```\n  ```\n", n/13),
+		"[a](" + strings.Repeat("(", n-5),
+		eighth + strings.Repeat("\n", n/2),
+		strings.Repeat("![a](", n/8) + strings.Repeat("\n", n*3/8),
+		eighth + strings.Repeat(" ", n/2),
+		strings.Repeat("[a](x", n/11) + strings.Repeat("\n>", n/4),
+		eighth + ` "` + strings.Repeat("x", n/2),
+		strings.Repeat("[a](x (", n/16) + ")" + strings.Repeat(" ", n*15/32),
+		"[a](b)" + strings.Repeat(`\`, n*15/16),
+		strings.Repeat("[a](x", n/6) + strings.Repeat(")", n/6),
+		strings.Repeat("[github.com](https://github.com/", n/33) + strings.Repeat(")", n/33),
+		strings.Repeat("![a](x[", n/8) + strings.Repeat(")", n/8),
+		"[a](x \"" + strings.Repeat("[a](x \"", n/8),
+	}
+}
+
+// TestStaysFastOnTextsThatOnceTookSeconds: the same ratio for shapes that are no short
+// pattern repeated: a long run before a backtick, and one list item with very many
+// fences or indented blocks in it (#1562).
+func TestStaysFastOnTextsThatOnceTookSeconds(t *testing.T) {
+	for i, text := range hostileShapes(message.MaxBody) {
+		linear(t, fmt.Sprintf("%.40q", text), func(size int) string { return hostileShapes(size)[i] })
 	}
 }
 
@@ -110,11 +199,12 @@ func TestReferenceUsagesCannotAmplifyTheOutput(t *testing.T) {
 	url := "https://evil.example/" + strings.Repeat("x", 30000)
 	const usages = 2500
 	text := strings.Repeat("[github.com] ", usages) + "\n\n[github.com]: " + url
-	start := time.Now()
+	linear(t, "many usages of a long definition", func(size int) string {
+		share := func(n int) int { return n * size / message.MaxBody }
+		return strings.Repeat("[github.com] ", share(usages)) + "\n\n[github.com]: https://evil.example/" +
+			strings.Repeat("x", share(30000))
+	})
 	out := Guard(text)
-	if d := time.Since(start); d > 500*time.Millisecond {
-		t.Errorf("took %v, want linear time", d)
-	}
 	if n := utf8.RuneCountInString(out); n > utf8.RuneCountInString(text)+refGrowthMax+15*usages {
 		t.Errorf("output of %d characters from %d", n, utf8.RuneCountInString(text))
 	}
