@@ -36,6 +36,11 @@ anew). The next process's first hello sends it, after a clean `bye` too, so the 
 comes back goes through the evaluation above. The file also names the people's posts handed over to the agent
 (`told`: post id -> the time of the hand-over, for TOLD_SEC and at most TOLD_CAP), whichever path brought them, the
 people's consumer or the bridge's history: no later process hands one of them over again (#1645).
+
+Where the file holds no position for a channel, the first post of it the process hands over gives one (`Backlog.begin`:
+an agent's, its own HELLO included), so a session no person wrote to yet has a start to name at its next login. A
+leave (`/choirbus:leave`, RT-6.59) counts as a process's end: the port forgets the marks its first start found, and
+the start a `/choirbus:join` makes reads the file as the leave left it (`nats_port.NatsPort._off_the_bus`).
 """
 
 from __future__ import annotations
@@ -681,6 +686,25 @@ class Backlog:
         if not any(p.seq == seq for p in self._pins.get(ch, ())):
             self._done(ch, seq)
         self._advance(ch)
+
+    def begin(self, ch: str, seq: int, at: float) -> None:
+        """The first post of `ch` this process handed over (an agent's, its own included; `at` its server time,
+        epoch s) gives the people's position where the file holds none (#1645): people's and agents' posts share
+        the stream, and without a position the consumer made anew at the next start begins at the stream's next
+        message, so a session that got no person's post yet would lose what a person writes while it is off. A
+        position the file holds stays: never back, never forward by this."""
+        if seq <= 0 or self._placed(ch):
+            return
+        self.marks.seq[ch] = seq
+        self.marks.stamp[ch] = max(at, self.marks.stamp.get(ch, 0.0))
+        self.alive()
+
+    def _placed(self, ch: str) -> bool:
+        """`ch` has its position, or gets it from the people's events of this process: a backlog still held, an
+        event the cursor passed or one still pinned (`begin` must not put the position past any of them)."""
+        if ch in self.marks.seq or self.holds(ch):
+            return True
+        return ch in self._cursor or bool(self._pins.get(ch))
 
     def renewed(self, ch: str, seq: int, at: float) -> None:
         """A delivery of `ch` at or below the durable position, stored after the newest event handled there

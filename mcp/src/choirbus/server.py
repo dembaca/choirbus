@@ -1627,6 +1627,12 @@ def _mark_port_left(left: bool) -> None:
         port.left = left
 
 
+def _mark_port_rejoined() -> None:
+    port = compose.nats_port_of(_client) if _client is not None else None
+    if port is not None:
+        port.rejoined()
+
+
 _leave_lock: asyncio.Lock | None = None
 _leave_lock_loop: asyncio.AbstractEventLoop | None = None
 
@@ -1666,6 +1672,7 @@ async def rejoin() -> bool:
             return False
         lease.set_left(False)
         _mark_port_left(False)
+        _mark_port_rejoined()  # RT-6.65 step 8: what people wrote until now was written while it was off
         if _nats_task is None or _nats_task.done():
             _start_nats()
         return True

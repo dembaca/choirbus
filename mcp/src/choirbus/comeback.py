@@ -1,5 +1,8 @@
 """A person's post from while the agent's session was off, read back at its return (RT-6.65 step 8, #1645).
 
+Off is while no process of the session ran, and while it had left the bus in a running process (`/choirbus:leave`
+until `/choirbus:join`, RT-6.59): a leave counts as a process's end here (`NatsPort._off_the_bus`, `rejoined`).
+
 What comes back from the people's consumer: a mention of the agent, a reply in a thread of the agent's, a reply in
 the thread of an ask of its own. A plain post in the home, a reply in somebody else's thread, a remark and a
 verdict on a permission prompt never do by that path. What the bridge's history brings at the inbox's backfill

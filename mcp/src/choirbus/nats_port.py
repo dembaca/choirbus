@@ -1016,6 +1016,11 @@ class NatsPort:
         self._back: dict[tuple[str, int], comeback.Verdict] = {}
         self._back_floor: int | None = None
         self._was_here: bool | None = None  # whether anything was left of an earlier process, as the first start found it
+        # RT-6.59 with RT-6.65 step 8: a leave counts as a process's end for the people's posts. The floor as the
+        # process's first start had it (kept at the first leave: the marks a rejoin reads are this process's own),
+        # and the time of the last `/choirbus:join` after a leave (ms; 0 none): never a reconnect's.
+        self._floor_first: int | None = None
+        self._rejoined_ms = 0
         # Events that came over NATS from a person without a fresh approver record, judged as
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -1750,6 +1755,8 @@ class NatsPort:
         self.fail(exc)
 
     async def stop(self) -> None:
+        if self.left:
+            self._keep_floor()  # while the bus still has the marks its first start found
         bus, self._bus = self._bus, None
         for t in [*self._catching_up, *([self._watch] if self._watch is not None else []),
                   *([self._homes_task] if self._homes_task is not None else []), *self._home_moves]:
@@ -1762,6 +1769,40 @@ class NatsPort:
                 await bus.stop()
             except Exception as exc:  # noqa: BLE001 — going away anyway, but not silently
                 log.warning("nats: stopping the bus failed: %s", type(exc).__name__)
+        if self.left:
+            self._off_the_bus()
+
+    def _off_the_bus(self) -> None:
+        """A leave counts as a process's end for the people's posts (RT-6.65 step 8 with RT-6.59): the start a
+        `/choirbus:join` makes reads the marks file as this stop left it (the positions this process reached, a
+        clean `bye` or none), not the marks the process's first start found. A start tried again keeps the
+        marks its first try found (`_backlog_of`). The keys of the people's events go too, as at a process's end:
+        the consumer the join starts after the durable position delivers again what the closed inbox still had
+        in its queue, never handed over, and a key would drop it; what was handed over is behind the position,
+        named `done` or `told`, and the replay's own memory (`_replay_seen`) stays."""
+        self._backlog_prior = {}
+        self._keys = _Keys()
+
+    def _keep_floor(self) -> None:
+        """The history's floor of this process, kept at its first leave: a new agent's rejoin reads marks of its
+        own, and still gets nothing from before its first start (`_floor_ms`). Never raises."""
+        if self._floor_first is not None:
+            return
+        try:
+            self._floor_first = self._floor_ms()
+        except Exception as exc:  # noqa: BLE001 — the leave still stops the bus; the floor as the next start finds it
+            log.info("nats: the history's floor was not kept at the leave: %s", type(exc).__name__)
+
+    def rejoined(self) -> None:
+        """`/choirbus:join` brought the session back after a leave (server.rejoin, RT-6.59 step 4): what people
+        wrote before now was written while it was off (`read_back`). Never called for a reconnect or a start
+        tried again: what came in an outage is live."""
+        self._rejoined_ms = int(time.time() * 1000)
+
+    def _back_since_ms(self) -> int:
+        """Before this a person's post is from before the session was (again) on the bus: the process's start,
+        or its last return after a leave."""
+        return max(self._born_ms, self._rejoined_ms)
 
     def _require(self) -> BusLike:
         if self._fatal is not None:
@@ -3343,6 +3384,7 @@ class NatsPort:
 
     def _hand_post(self, post: Post, ch: str, seq: int) -> None:
         """The post to the inbox, unless the rewound consumer replays it (RT-6.63 step 7)."""
+        self._begin_people(ch, seq, post.create_at)
         if self._replayed_for_gate(ch, seq, post.create_at):
             return
         self._tell(PostEvent(post=self.with_links(post),
@@ -3351,6 +3393,17 @@ class NatsPort:
                              # a DM written before this session started, read back by the `@dm`
                              # read mark after a restart (#460): an old TASK is to check, not do
                              replayed=ch == DM_SINCE and post.create_at < self._born_ms))
+
+    def _begin_people(self, ch: str, seq: int, at_ms: int) -> None:
+        """A channel's post this process hands over gives the people's position where the marks file holds none
+        (`backlog.Backlog.begin`, RT-6.65 step 1): the session's own HELLO does, for a session no person wrote to
+        yet. Not a direct message (no channel), and not a post from before this process, which the read mark
+        replays: a new agent gets nothing from before its first start."""
+        if ch == DM_SINCE or at_ms < self._born_ms:
+            return
+        b = self._backlog()
+        if b is not None:
+            b.begin(ch, seq, at_ms / 1000)
 
     def _on_reaction(self, ev: Event, channel_id: str) -> None:
         m, ch = ev.message, ev.where
@@ -4010,11 +4063,17 @@ class NatsPort:
         process's start where nothing at all is left of an earlier one (no marks, no read mark, no own post
         kept): a new agent gets nothing old. 0 for any other: what the read mark still brings (a day back) comes,
         a post the previous process took and never handed over too."""
+        if self._floor_first is not None:
+            return self._floor_first  # a leave was: as the process's first start had it
         if self._back_floor is None:
-            b = self._backlog()
-            earlier = (b is not None and b.prior.at > 0) or self._earlier(identity.key_now(self))
+            earlier = self._had_marks() or self._earlier(identity.key_now(self))
             self._back_floor = 0 if earlier else self._born_ms
         return self._back_floor
+
+    def _had_marks(self) -> bool:
+        """Whether the marks this start's backlog found show a sign of life of a process before it."""
+        b = self._backlog()
+        return b is not None and b.prior.at > 0
 
     def _earlier(self, key: str) -> bool:
         """Whether anything is left of an earlier process of this session: a read mark or a kept own post under
@@ -4026,13 +4085,14 @@ class NatsPort:
 
     async def read_back(self, posts: Sequence[Post]) -> dict[str, comeback.Verdict]:
         """For the inbox's backfill (RT-6.65 step 8): post id -> the verdict on each person's post of `posts`
-        written before this process began, which the bridge's history brings: none before `_floor_ms` (a new
+        written before this process began or, after a leave, before its `/choirbus:join` (`_back_since_ms`), which
+        the bridge's history brings: none before `_floor_ms` (a new
         agent), the rest whatever their kind (`plain`: the crown holder's plain posts too), by their age and
         their thread as the people consumer's (comeback.judge). Where they cannot be judged (the session's
         names or its channels are not to be had) they come all the same, `stale` (comeback.UNJUDGED): none is
         lost, none waits before its read mark, none counts as an instruction. A post not named is live and
         goes on as before. Never raises."""
-        old = [p for p in posts if is_person(p.user_id) and p.create_at < self._born_ms]
+        old = self._from_before(posts)
         if not old:
             return {}
         floor = self._floor_ms()
@@ -4046,6 +4106,11 @@ class NatsPort:
             log.warning("nats: %d posts of people from before this process could not be judged (%s): they "
                         "are handed over as stale", len(rest), type(exc).__name__)
             return out | {p.id: self._unjudged(p) for p in rest}
+
+    def _from_before(self, posts: Sequence[Post]) -> list[Post]:
+        """The people's posts of `posts` written before the session was (again) on the bus (`_back_since_ms`)."""
+        since = self._back_since_ms()
+        return [p for p in posts if is_person(p.user_id) and p.create_at < since]
 
     async def _judged_back(self, posts: Sequence[Post]) -> dict[str, comeback.Verdict]:
         names = await self._own_names()
