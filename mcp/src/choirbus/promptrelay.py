@@ -6,11 +6,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from typing import Any
 
-from . import (a2a, approvals, asks, channel, compose, config, natsbus, permission, promptoffer, requests,
-               signedobj, stats, trust)
+from . import (a2a, approvals, asks, background, channel, compose, config, natsbus, permission, promptoffer,
+               promptorigin, requests, signedobj, stats, trust)
 from .compose import BusClient
 from .model import Mark
 from .natsbus import NatsBusError
@@ -19,15 +19,18 @@ from .port import ChatPort
 
 log = logging.getLogger("choirbus.server")  # the logger these lines had in server.py
 
-_get_client: Callable[[], BusClient]  # the three the server hands over, set once at its import
+_get_client: Callable[[], BusClient]  # the four the server hands over, set once at its import
 _pusher: channel.Pusher
 _done_typing: Callable[[], None]
+_in_background: Callable[[Coroutine[Any, Any, None]], object]
 
 
-def hand_over(get_client: Callable[[], BusClient], pusher: channel.Pusher, done_typing: Callable[[], None]) -> None:
-    """The server's client, the pusher a verdict goes out through and what ends the typing indicator."""
-    global _get_client, _pusher, _done_typing
-    _get_client, _pusher, _done_typing = get_client, pusher, done_typing
+def hand_over(get_client: Callable[[], BusClient], pusher: channel.Pusher, done_typing: Callable[[], None],
+              in_background: Callable[[Coroutine[Any, Any, None]], object]) -> None:
+    """The server's client, the pusher a verdict goes out through, what ends the typing indicator and
+    what runs the closing lines without holding up an answer."""
+    global _get_client, _pusher, _done_typing, _in_background
+    _get_client, _pusher, _done_typing, _in_background = get_client, pusher, done_typing, in_background
 
 
 _relay = permission.Relay()
@@ -39,6 +42,7 @@ async def _permission_request(params: dict[str, Any]) -> None:
     rid = str(params.get("request_id", ""))
     tool = str(params.get("tool_name", ""))
     permission.note("request received", rid, tool)  # RT-6.13 step 6: the relay log
+    promptorigin.relayed(tool)  # step 5: whose it is, the hook says
     _relay.drop(rid)
     try:
         client = _get_client()
@@ -84,7 +88,7 @@ async def _permission_over_nats(port: Any, params: dict[str, Any], rid: str, too
         _, offer = promptoffer.request(port.permission_body(rid, anchor, name, text), offer)
     stats.record("post", chars=len(text), w="other")
     # #1397: kept with the prompt, so a pin that goes away never makes an unsigned yes to it count
-    pending = _relay.add(rid, tool, to=anchor, name=name, offer=offer,
+    pending = _relay.add(rid, tool, to=anchor, name=name, offer=offer, since=port.permission_now(),
                          pinned=pinned or (offer is not None and offer.allow != promptoffer.PLAIN))
     await _ask_bridge(port, rid, pending, text)
     permission.note("dm posted", rid, tool, "over the bridge")
@@ -118,6 +122,7 @@ async def _prompt_request(port: Any, rid: str, pending: permission.Pending, text
     try:
         pending.post_id = await port.permission_prompt(rid, pending.to, pending.name, text, pending.offer,
                                                        written=pending.went_out)
+        pending.named = port.permission_now()  # RT-6.13 step 7: no message of its own before this is an answer
     except Exception as exc:  # noqa: BLE001 — the caller raises it again
         return exc
     finally:
@@ -172,6 +177,24 @@ async def _tell_unsigned_yes(port: Any, rid: str, pending: permission.Pending) -
 
 
 UNSIGNED_VERDICT = "an unsigned verdict approves nothing on a host that pins keys (RT-6.52)"
+OLDER_VERDICT = "older than the prompt"
+UNTIMED_PROMPT = "the prompt's time is not known"
+UNPOSTED_PROMPT = "the prompt's post is not known"
+# RT-6.13 step 7: the line for a yes of the person asked that did not count for one of these reasons
+_YES_LINES = {OLDER_VERDICT: permission.older_yes, UNTIMED_PROMPT: permission.untimed_yes,
+              UNPOSTED_PROMPT: permission.unposted_yes}
+
+
+async def _tell_refused_yes(port: Any, rid: str, pending: permission.Pending, refused: str) -> None:
+    """Says once per prompt and reason why a yes did not count; the prompt stays open (RT-6.13 steps 7
+    and 10). A line that failed is forgotten, so a later yes tries again. Nothing is said about a prompt
+    whose request is still out: the bridge may not have it."""
+    if refused == UNSIGNED_VERDICT:
+        await _tell_unsigned_yes(port, rid, pending)
+    elif refused in _YES_LINES and refused not in pending.said and pending.asked.is_set():
+        pending.said.add(refused)
+        if not await _permission_line(port, rid, _YES_LINES[refused](rid), close=False):
+            pending.said.discard(refused)
 
 
 def _meant(emoji: str | None) -> str | None:
@@ -181,15 +204,22 @@ def _meant(emoji: str | None) -> str | None:
 
 async def _post_known(anchor: str, message: natsbus.PersonMessage) -> None:
     """Waits for the bridge's word which prompt a post is, when an answer to a prompt hangs on that post
-    and the request for one to this very person is out (RT-6.13 step 11). The home's other messages come
-    behind it, so a remark, a message of its own and anyone else's wait for nothing."""
+    and the request for one to this very person is out (RT-6.13 step 11). A `yes <id>` as a message of
+    its own waits the same way for the request of the prompt with that id. It does not count then, being
+    older than the bridge's answer (step 7); it waits so that the line about it lands under the prompt's
+    post. The home's other messages come behind it, so a remark, a no as a message of its own and anyone
+    else's wait for nothing."""
     if message.kind == "reaction":
         if _meant(message.emoji):
             await _relay.settled(message.mm, anchor)
         return
     named = permission.parse(message.text)
-    if message.mm_root is not None and named is not None:
+    if named is None:
+        return
+    if message.mm_root is not None:
         await _relay.settled(message.mm_root, anchor, named[1])
+    elif named[0] == "allow":
+        await _relay.settled("", anchor, named[1])
 
 
 def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
@@ -210,27 +240,52 @@ def _verdict_of(message: natsbus.PersonMessage) -> tuple[str, str] | None:
     return parsed
 
 
-def _verdict_refused(port: Any, anchor: str, message: natsbus.PersonMessage, behavior: str,
+def _verdict_refused(port: Any, anchor: str, answer: tuple[natsbus.PersonMessage, float], behavior: str,
                      pending: permission.Pending) -> str:
-    """Why this verdict on an open prompt does not count, "" when it does (RT-6.13 steps 7 and 10).
-    Only a deny goes without `permission_approves`: a refusal needs no signature (ADR-022 point 2). A
-    prompt that went out while the host pinned takes no unsigned yes after the pin is gone either (#1397)."""
+    """Why this verdict on an open prompt does not count, "" when it does (RT-6.13 steps 7 and 10);
+    `answer` is the message and the server's time of it. Only a deny goes without `permission_approves`:
+    a refusal needs no signature (ADR-022 point 2). A prompt that went out while the host pinned takes no
+    unsigned yes after the pin is gone either (#1397)."""
+    message, at = answer
     if anchor != pending.to:
         return "not the responsible human"
     if _elsewhere(message, behavior, pending):
         return "not under the prompt"
     if not port.permission_refuses(anchor):
         return "not a trusted approver"
+    if not_for_it := _not_for_this_prompt(answer, behavior, pending):
+        return not_for_it
     if behavior == "deny":
         return ""
     return "" if _unsigned_yes_counts(port, anchor, pending) else UNSIGNED_VERDICT
 
 
+def _not_for_this_prompt(answer: tuple[natsbus.PersonMessage, float], behavior: str,
+                         pending: permission.Pending) -> str:
+    """Why an answer (the message and the server's time of it) is none to this prompt, "" when it may be
+    (RT-6.13 step 7). A verdict counts only for a prompt that was asked before it: Claude Code's ids come
+    again, so the id alone says not which prompt was meant. Both times are the NATS server's. The prompt's
+    is the one of its add; for a yes as a message of its own, which names the id alone, the one of the
+    bridge's answer that names the post, since the person saw no DM before. Where that time is not known,
+    or the post is not, a yes does not count; a no still denies."""
+    message, at = answer
+    asked = pending.since
+    if behavior == "allow" and message.kind == "post" and message.mm_root is None:
+        if not pending.post_id:
+            return UNPOSTED_PROMPT
+        asked = pending.named
+    if asked and not at > asked:
+        return OLDER_VERDICT
+    return "" if asked or behavior == "deny" else UNTIMED_PROMPT
+
+
 def _elsewhere(message: natsbus.PersonMessage, behavior: str, pending: permission.Pending) -> bool:
     """Whether an answer hangs on another post than the prompt's. A reply counts in the prompt's own
-    thread only. A top-level `yes <id>` names the id alone: one bridge serves the home, and it carries
-    such a post only from the DM of that very prompt (RT-6.13 step 7). When the bridge's answer was lost
-    nobody knows the prompt's post: a reply that denies counts by its id then, one that allows does not."""
+    thread only. A top-level `yes <id>` or `no <id>` names the id alone: one bridge serves the home, and
+    it carries such a post only from the DM of that very prompt (RT-6.13 step 7); whether it is newer than
+    the prompt, and for a yes than the bridge's word on its post, `_not_for_this_prompt` says. When the
+    bridge's answer was lost nobody knows the prompt's post: a reply that denies counts by its id then,
+    one that allows does not."""
     under = message.mm if message.kind == "reaction" else message.mm_root
     if under is None or (behavior == "deny" and not pending.post_id):
         return False
@@ -242,12 +297,12 @@ def _unsigned_yes_counts(port: Any, anchor: str, pending: permission.Pending) ->
     return not pending.pinned and bool(port.permission_approves(anchor))
 
 
-async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> None:
-    """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7): a verdict
-    only from the very person the prompt went to, one of this session's attested trusted
-    anchors who approves (RT-6.42 step 9), within the prompt's 24 h; on a host that pins keys a
-    refusal alone (step 10). Anything else approves nothing and reaches no agent. Never a
-    Mattermost call."""
+async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: float) -> None:
+    """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7), with the bus
+    server's time of it: a verdict only from the very person the prompt went to, one of this session's
+    attested trusted anchors who approves (RT-6.42 step 9), within the prompt's 24 h and newer than
+    the prompt; on a host that pins keys a refusal alone (step 10). Anything else approves nothing and
+    reaches no agent. Never a Mattermost call."""
     port = compose.nats_port_of(_get_client())
     if port is None:
         return
@@ -263,11 +318,11 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage) -> Non
                                           "or more than 24 h old.",
                                outcome=permission.LAPSED if rid in _relay.lapsed else "")
         return
-    refused = _verdict_refused(port, anchor, message, behavior, pending)
+    refused = _verdict_refused(port, anchor, (message, at), behavior, pending)
     if refused:
         permission.note("verdict refused", rid, pending.tool, refused)
-        if refused == UNSIGNED_VERDICT:  # the right person: say why, the prompt stays open
-            await _tell_unsigned_yes(port, rid, pending)
+        if behavior == "allow":  # where the right person's yes did not count: say why, the prompt stays open
+            await _tell_refused_yes(port, rid, pending, refused)
         return
     await _permission_sent(port, rid, pending, behavior)
 
@@ -417,11 +472,30 @@ def _changed_meanwhile(port: Any, pending: permission.Pending, anchor: str, got:
 
 
 async def permissions_obsolete(client: ChatPort) -> None:
-    """The turn ended (RT-6.13 step 5; hookapi.presence, idle or listening):
-    no prompt can still be open, the terminal answered each one left. The bridge writes
-    the line under each (RT-6.13 step 7) and a late `yes <id>` gets the unknown-id reply."""
-    for rid, pending in _relay.take_all().items():
-        permission.note("closed at turn end", rid, pending.tool, "answered in the terminal")
+    """The turn ended (RT-6.13 step 5; hookapi.presence, idle or listening): the terminal answered
+    every prompt of the main conversation. A background subagent may wait on at its own, so all
+    close only when the turn's report names none; without a report in doubt. The bridge writes the
+    line under each (RT-6.13 step 7) and a late `yes <id>` gets the unknown-id reply."""
+    ended = _relay.take_all() if background.subagents() == 0 else _relay.take_left()
+    await _close_answered(client, ended, "closed at turn end")
+
+
+def permissions_left(client: ChatPort, prompt_at: float) -> None:
+    """The person sent a new prompt (RT-6.13 step 5, #1680; hookapi.presence, working): the prompts the
+    turn before left open are over, also when it was interrupted and no Stop hook ran. They are closed at
+    once; the lines under them go out in the background, since the person's prompt waits for this answer."""
+    if left := _relay.take_left(prompt_at):
+        _in_background(_close_answered(client, left, "closed at next prompt"))
+
+
+async def _close_answered(client: ChatPort, taken: dict[str, permission.Pending], step: str) -> None:
+    """The log's and the DM's line for prompts just taken out of the open ones. Allows nothing."""
+    for rid, pending in taken.items():
+        reason, line, outcome = "answered in the terminal", "Answered in the terminal", permission.TERMINAL
+        if pending.crowded_out:
+            reason, line = "too many that may wait", "Closed here, more recent ones are open. If it still waits, answer in the terminal"
+            outcome = permission.LAPSED  # nobody has answered it that this host knows of
+        permission.note(step, rid, pending.tool, reason)
         if (port := compose.nats_port_of(client)) is not None:
-            await _closing_line(port, rid, pending, f"{a2a.symbol(Mark.DESKTOP)} Answered in the terminal · "
-                                                    f"`{rid}`: this prompt is closed.", permission.TERMINAL)
+            await _closing_line(port, rid, pending, f"{a2a.symbol(Mark.DESKTOP)} {line} · "
+                                                    f"`{rid}`: this prompt is closed.", outcome)

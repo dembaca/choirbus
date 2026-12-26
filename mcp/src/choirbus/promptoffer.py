@@ -9,6 +9,8 @@ pins no key gives `plain`: an unsigned yes counts there, as today, whatever was 
 - **The call** is Claude Code's `input_preview`, read strictly (`read`) and written out again (`write`): the keys
   in the order they came, numbers as they were written, no blanks, characters outside ASCII as they are. File
   content stands in it as its size. It is not the DM's preview, which shortens long values too.
+- **The description** of a tool of an MCP server is that tool's help text, not the agent's word on the call: it
+  stays here, and an empty one travels and is hashed (#1680).
 - **What travels is what is hashed:** `Offer.digest` is made of the very strings `Offer.keys` sends.
 - **Nothing here logs,** and an `Offer`'s repr leaves out the salt and both texts: only `reasons`, fixed words,
   may go into a log.
@@ -219,8 +221,9 @@ class Offer:
 async def offer(params: Mapping[str, Any], asked: Asked) -> Offer:
     """What Claude Code's prompt `params` offers the person in `asked`, with a new salt. Takes at most
     `permission.CHECK_SEC` for the look at the file system and never raises for what `params` holds."""
-    name, description = params.get("tool_name"), params.get("description", "")
+    name = params.get("tool_name")
     tool, args, call = name if isinstance(name, str) else "", _args(params), ""
+    description = _agents_words(tool, params.get("description", ""))
     reasons = _of_the_rest(tool, description)
     if args is None:
         reasons.append(UNREADABLE)
@@ -235,6 +238,12 @@ async def offer(params: Mapping[str, Any], asked: Asked) -> Offer:
     return Offer(allow=_allow(asked, reasons), tool=_sendable(tool), reasons=tuple(dict.fromkeys(reasons)),
                  salt=secrets.token_bytes(signedobj.PROMPT_SALT_BYTES),
                  call=call if goes else None, description=description if goes else None)
+
+
+def _agents_words(tool: str, description: Any) -> Any:
+    """The description without the help text of an MCP server's tool, which Claude Code gives as one. One that is
+    no text stays, for the checks to refuse."""
+    return "" if permission.of_mcp_server(tool) and isinstance(description, str) else description
 
 
 def _args(params: Mapping[str, Any]) -> dict[str, Any] | None:

@@ -435,3 +435,19 @@ describe("the detail view's ask need (#519)", () => {
     expect(need).not.toMatch(/<img|<p>|<a /)
   })
 })
+
+describe("blank lines that hold characters (#1692)", () => {
+  it.each<[string, string]>([
+    ["between paragraphs", "a\n\u3164\u3164\u3164\n\u3164\u3164\u3164\nb"],
+    ["at the start and end", "\u2800\nx\n\u00a0"],
+    ["inside a list item", "- a\n\u00a0\u3164\n\n  b"],
+  ])("keeps them %s, below the thresholds too", (_, text) => {
+    const shown = md(text).replace(/<[^>]*>/g, "")
+    for (const ch of ["\u3164", "\u2800", "\u00a0"]) expect(shown.split(ch).length).toBe(text.split(ch).length)
+    expect(md(text)).not.toContain("data-gap")
+  })
+
+  it("makes nothing of lines of spaces and tabs", () => {
+    expect(md("a\n  \n\t\n\nb")).toBe(md("a\n\nb"))
+  })
+})

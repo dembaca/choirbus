@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any
 
@@ -29,12 +29,17 @@ from . import files, asks, a2a
 if TYPE_CHECKING:
     from .foreign_answers import ForeignAnswer
     from .port import ChatPort
-    from .model import Post
+    from .model import Post, Reaction
+
+    # #1596: the marks a card's answer takes, by the server's own judgement of its event.
+    Judge = Callable[[Post, Reaction, Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
 
 
 # Pushed and delivered posts are cut here (RT-6.12 step 3): about 7% of the
 # measured pushes are longer, Mattermost allows 16,383 (#68).
 BODY_MAX = 2000
+# the decision of the agent's own ask, which it may run (#1692): whole up to here
+SIGNED_MAX = 6000
 
 
 # A cut's note as this module writes it, anchored at the **end** of the text: an author
@@ -143,14 +148,15 @@ def _cut_bytes(text: str, budget: int, post_id: str, where: str,
 
 # The card cannot reach POST_MAX on its own: every field in it is cut to BODY_MAX
 # first - need, decision, each of at most four answers, and `chosen`, which is one
-# of those answers again - so a card is at most 7 x BODY_MAX = 14 000 bytes.
+# of those answers again - so a card is at most 7 x BODY_MAX = 14 000 bytes, or with the
+# agent's own decision (SIGNED_MAX in its place) 18 000.
 # (`answer`, `expired` and `card_edited_after` are a few bytes each.) Only
 # `message` can push a post over, and only it is cut here. Asserted by
 # test_a_card_cannot_reach_the_bound_by_itself so a later field cannot quietly
 # break the arithmetic (issue #42). The console answers on another session's ask (#1405) stand
 # beside the card: FOREIGN_MAX rows, each choice cut as it is stored, under 2 000 bytes.
 CARD_MAX_FIELDS = 7  # need, decision, four answers, chosen
-assert CARD_MAX_FIELDS * BODY_MAX < POST_MAX
+assert (CARD_MAX_FIELDS - 1) * BODY_MAX + SIGNED_MAX < POST_MAX
 
 
 def _bounded(out: dict[str, Any], pid: str, message_total: int | None = None) -> dict[str, Any]:
@@ -239,8 +245,8 @@ def _foreign_fields(got: Mapping[str, Any]) -> dict[str, Any]:
     return {k: got[k] for k in _FOREIGN_KEYS if k in got}
 
 
-async def _facts(client: ChatPort, posts: Sequence[Post],
-                 users: dict[str, str]) -> dict[str, Any]:
+async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
+                 judge: Judge | None = None) -> dict[str, Any]:
     """What a slim post carries beyond its text (RT-6.11, issue #30): per post id
     {"reactions"?} for every post, plus {"ask_card"?} for an ask from an agent.
 
@@ -280,6 +286,7 @@ async def _facts(client: ChatPort, posts: Sequence[Post],
         classes = await gate.author_classes(client, asks_only)
     except Exception:  # noqa: BLE001 — unsure whether agent or person: no card at all
         return out
+    uid = await _own_id(client)
     for p, cls in zip(asks_only, classes, strict=True):
         if cls not in gate.AGENTS:
             continue  # a person's post, whatever its props claim
@@ -288,46 +295,79 @@ async def _facts(client: ChatPort, posts: Sequence[Post],
         if p.title:
             facts["need"] = _cut_bytes(p.title, BODY_MAX, p.id, "get_thread with raw=true")
         if card.get("decision"):
-            facts["decision"] = _cut_bytes(card["decision"], BODY_MAX, p.id,
-                                          "get_thread with raw=true")
+            facts["decision"] = _decision(uid, p.id, card["decision"])
         answers = [_cut_bytes(a, BODY_MAX, p.id, "get_thread with raw=true")
                    for a in a2a.ask_answer_list(p)]
         if answers:
             facts["answers"] = answers
-        # the newest trusted human's answer wins, as the live event counts it. The sort
-        # is stable, so reactions in the same millisecond keep Mattermost's own order:
-        # that is the order a reader of the card would have seen (RT-6.11). An answer
-        # past APPROVAL_SEC approves nothing and is flagged `expired`, as the live
-        # event flags it (the verdict stays readable, the reader is told)
-        for r in sorted(p.reactions, key=lambda r: r.create_at, reverse=True):
-            if r.user_id not in trusted:
-                continue
-            if (choice := asks.choice_of(r.emoji_name)) is not None:
-                # a keycap the ask never offered expresses nothing: keep looking at
-                # older reactions rather than letting it end the search (a 👍 on a
-                # yes/no ask stays readable when a stray keycap follows)
-                if not answers or not 0 < choice <= len(answers):
-                    continue
-                facts["answer"] = "yes" if choice == 1 else "no"
-                facts["chosen"] = answers[choice - 1]
-            elif (answer := asks.answer_of(r.emoji_name)) is not None:
-                facts["answer"] = answer
-                if len(answers) == 2:
-                    facts["chosen"] = answers[0 if answer == "yes" else 1]
-            else:
-                continue
-            if ("reaction", p.id, r.emoji_name, r.user_id) in unapproved:
-                facts["answer_not_approver"] = True  # RT-6.42 step 9: no approver: approves nothing
-            if p.edit_at and r.create_at < p.edit_at:
-                # The card was edited after this reaction: what it approved is not what
-                # the human saw. Keep the fact that an answer exists, drop the verdict.
-                for k in ("answer", "chosen"):
-                    facts.pop(k, None)
-                facts["card_edited_after"] = True
-            elif r.create_at - p.create_at >= asks.APPROVAL_SEC * 1000:
-                facts["expired"] = True  # RT-6.11: a late answer approves nothing
-            break
+        counted = _card_answer(p, answers, trusted, unapproved, facts)
+        if judge is not None and counted is not None:
+            facts.update(await judge(p, counted, facts))  # #1596: does that answer count here?
     return {pid: facts for pid, facts in out.items() if facts}
+
+
+async def _own_id(client: ChatPort) -> str:
+    """This bot's id, '' when it cannot be read: then no ask counts as its own."""
+    from . import identity
+
+    try:
+        return str((await identity.self_me(client)).id)
+    except Exception:  # noqa: BLE001 — unknown: the post's own card is shown
+        return ""
+
+
+def _decision(uid: str, pid: str, posted: str) -> str:
+    """The `decision` of an ask's `ask_card`. Of this agent's own ask it is the signed form
+    (asks.signed_decision), not the post's, so that what it runs is what was approved (#1692);
+    the post's where the ask is another's."""
+    if signed := (asks.signed_decision(uid, pid) if uid else ""):
+        return _cut_bytes(signed, SIGNED_MAX, pid, "not the whole signed text: run nothing from it")
+    return _cut_bytes(posted, BODY_MAX, pid, "get_thread with raw=true")
+
+
+def _card_answer(p: Post, answers: list[str], trusted: Mapping[str, str],
+                 unapproved: AbstractSet[tuple[str, ...]], facts: dict[str, Any]) -> Reaction | None:
+    """Put the card's answer into `facts` and return the reaction that gave it, None for none. The
+    newest trusted human's answer wins, as the live event counts it. The sort is stable, so reactions
+    in the same millisecond keep Mattermost's own order: that is the order a reader of the card would
+    have seen (RT-6.11). An answer past APPROVAL_SEC approves nothing and is flagged `expired`, as
+    the live event flags it (the verdict stays readable, the reader is told)."""
+    for r in sorted(p.reactions, key=lambda r: r.create_at, reverse=True):
+        if r.user_id in trusted and (said := _said(r.emoji_name, answers)) is not None:
+            facts.update(said)
+            _card_caveats(p, r, unapproved, facts)
+            return r
+    return None
+
+
+def _said(emoji: str, answers: list[str]) -> dict[str, str] | None:
+    """What a reaction answers on an ask that offers `answers`; None for none."""
+    if (choice := asks.choice_of(emoji)) is not None:
+        # a keycap the ask never offered expresses nothing: the search goes on with
+        # older reactions rather than ending on it (a 👍 on a yes/no ask stays readable
+        # when a stray keycap follows)
+        if not 0 < choice <= len(answers):
+            return None
+        return {"answer": "yes" if choice == 1 else "no", "chosen": answers[choice - 1]}
+    if (answer := asks.answer_of(emoji)) is None:
+        return None
+    pair = {"chosen": answers[0 if answer == "yes" else 1]} if len(answers) == 2 else {}
+    return {"answer": answer, **pair}
+
+
+def _card_caveats(p: Post, r: Reaction, unapproved: AbstractSet[tuple[str, ...]],
+                  facts: dict[str, Any]) -> None:
+    """Mark in `facts` why the answer `r` gave approves nothing, where the card can tell."""
+    if ("reaction", p.id, r.emoji_name, r.user_id) in unapproved:
+        facts["answer_not_approver"] = True  # RT-6.42 step 9: no approver: approves nothing
+    if p.edit_at and r.create_at < p.edit_at:
+        # The card was edited after this reaction: what it approved is not what
+        # the human saw. Keep the fact that an answer exists, drop the verdict.
+        for k in ("answer", "chosen"):
+            facts.pop(k, None)
+        facts["card_edited_after"] = True
+    elif r.create_at - p.create_at >= asks.APPROVAL_SEC * 1000:
+        facts["expired"] = True  # RT-6.11: a late answer approves nothing
 
 
 # How many reactions one slim post carries: enough to see who answered, small
@@ -393,12 +433,12 @@ def _one(p: Post, users: dict[str, str], channels: dict[str, str],
     return _bounded(out, p.id, _nbytes(p.text))
 
 
-async def posts(client: ChatPort, items: Sequence[Post],
-                *, drop_system: bool = False) -> list[dict[str, Any]]:
+async def posts(client: ChatPort, items: Sequence[Post], *, drop_system: bool = False,
+                judge: Judge | None = None) -> list[dict[str, Any]]:
     if drop_system:
         items = [p for p in items if not p.type]
     users, channels = await _names(client, items)
-    facts = await _facts(client, items, users)
+    facts = await _facts(client, items, users, judge)
     await _add_foreign(client, items, facts)
     from . import lease  # lease imports this module's neighbours; late, as elsewhere
 

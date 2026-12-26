@@ -16,9 +16,10 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -45,12 +46,13 @@ from .buserror import BusError, BusRuntimeError
 from .compose import BusClient
 from .homes import guest_ids
 from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
-from .model import Answer, Mark, Post, Refused
+from .model import Answer, Mark, Post, Reaction, Refused
 from .nats_port import NatsPort, NatsPortError
 from .natsbus import NatsBusError
 from .port import ChatPort
-from .promptrelay import permissions_obsolete as permissions_obsolete  # hookapi calls it
-from . import jointool, sandbox, secret_scan
+from .promptrelay import permissions_left as permissions_left  # hookapi calls both
+from .promptrelay import permissions_obsolete as permissions_obsolete
+from . import jointool, mdcode, sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, WebSocketInbox, channel_type
 
@@ -2382,7 +2384,9 @@ def _card_too_long(need: str, context: str, recommendation: str, decision: str, 
     probe = natsbus.OpenAsk(mm=f"n1:{'h' * 64}:{'9' * 18}", kind="approval", human=natsbus.NO_OWNER,
                             title=head, asked=2**40, context=ctx, recommendation=recommendation,
                             decision=decision, where=where, answers=tuple(answers))
-    chars = sum(len(t) for t in (head, ctx, recommendation, decision, where, *answers))
+    # also as the card carries them: an indented ``` line keeps four spaces there, a tab's too (#1692)
+    chars = max(sum(len(t) for t in (head, ctx, recommendation, decision, where, *answers)),
+                natsbus.ask_card_text_len(probe))
     if chars > natsbus.ASK_CARD_TEXT_MAX:
         return (f"the ask is {chars} characters long, over {natsbus.ASK_CARD_TEXT_MAX}: say it "
                 "shorter, link the details (a file, an issue) instead of pasting them")
@@ -2420,33 +2424,74 @@ def _questions(text: str) -> int:
 
 
 # A mention as Mattermost reads it: after anything but a letter or digit,
-# so also in italics (_@name_); @@ and a backtick open none.
-_MENTION_RE = re.compile(r"(?<![A-Za-z0-9@`])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
-_EVERYONE = ("channel", "all", "here")
+# so also in italics (_@name_); @@ opens none.
+_MENTION_RE = re.compile(r"(?<![A-Za-z0-9@])@([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
 # Mattermost strips a trailing . - : _ until a keyword matches: @all_x notifies all.
-_EVERYONE_RE = re.compile(rf"(?<![A-Za-z0-9`])@+({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
-# A code span, which Mattermost takes no mention from (RT-6.11).
-_CODE_SPAN = re.compile(r"```.*?```|``.+?``|`[^`]+`", re.S)
+_EVERYONE = ("channel", "all", "here")
 
 
 def _prose_parts(text: str) -> list[tuple[bool, str]]:
     """Text as (code, part) in order, the parts joined giving it back: code is
-    a fenced block or a code span, left as written (RT-6.11 step 1)."""
+    what is code beyond doubt, left as written (RT-6.11 step 13, #1562)."""
     parts: list[tuple[bool, str]] = []
-    for code, part in _fenced(text):
-        if code:
-            parts.append((True, part))
-            continue
-        at = 0
-        for m in _CODE_SPAN.finditer(part):
-            parts += [(False, part[at:m.start()]), (True, m.group(0))]
-            at = m.end()
-        parts.append((False, part[at:]))
+    at = 0
+    for start, end in mdcode.code_ranges(text):
+        parts += [(False, text[at:start]), (True, text[start:end])]
+        at = end
+    parts.append((False, text[at:]))
     return parts
 
 
 def _in_prose(text: str, change: Callable[[str], str]) -> str:
     return "".join(p if code else change(p) for code, p in _prose_parts(text))
+
+
+# What the guard looks for in the prose as Mattermost reads it (`mdcode.seen`).
+# A run of @ is taken whole, from its first: from each @ of a long run would take minutes.
+_AT_NAME = re.compile(r"(?<!@)@++([a-z0-9][a-z0-9._-]*[a-z0-9]|[a-z0-9])", re.I)
+_AT_EVERYONE = re.compile(rf"(?<!@)@++({'|'.join(_EVERYONE)})(?![A-Za-z0-9])", re.I)
+
+
+def _joined(part: str, start: int, end: int) -> bool:
+    """The @s from start to end, written as themselves, stand right after a letter or digit:
+    the first is none then, a second one is."""
+    before = part[start - 1] if start else ""
+    return not part[start:end].strip("@") and before.isascii() and before.isalnum()
+
+
+def _found(part: str, pattern: re.Pattern[str]) -> list[tuple[int, int, str]]:
+    """Where the @ of each mention stands in `part`, and the name. An @ right after a letter
+    or digit is none (`a@b.example`), unless a backslash or a reference spells it: that
+    splits the word Mattermost reads."""
+    read, at = mdcode.seen(part)
+    found = []
+    for m in pattern.finditer(read):
+        start = at[m.start()]
+        end = at[m.start(1)]
+        if _joined(part, start, end):
+            if end - start == 1:
+                continue
+            start += 1  # `a@@all`: the second @ follows none, as the bridge reads it
+        found.append((start, end, m.group(1)))
+    return found
+
+
+def _mentions(text: str, pattern: re.Pattern[str]) -> set[str]:
+    """The names `pattern` finds in the prose, references and escapes read."""
+    return {name for code, p in _prose_parts(text) if not code for _, _, name in _found(p, pattern)}
+
+
+def _plain(text: str, pattern: re.Pattern[str], take: Callable[[str], bool]) -> str:
+    """The text without the @ of each mention of `pattern` whose name `take`s; the rest as
+    written."""
+    def change(part: str) -> str:
+        out, done = [], 0
+        for start, end, name in _found(part, pattern):
+            if take(name):
+                out.append(part[done:start])
+                done = end
+        return "".join(out) + part[done:]
+    return _in_prose(mdcode.spaced(text), change)
 
 
 def _name_and_prefixes(name: str) -> list[str]:
@@ -2462,9 +2507,8 @@ def _unbroadcast(text: str) -> tuple[str, list[str]]:
     Mattermost would notify every human in the channel; agents wake each other
     with to="all", which needs no @ in the text.
     """
-    found = sorted({m.group(1).lower() for code, p in _prose_parts(text) if not code
-                    for m in _EVERYONE_RE.finditer(p)})
-    return _in_prose(text, lambda p: _EVERYONE_RE.sub(lambda m: m.group(1), p)), found
+    found = sorted({n.lower() for n in _mentions(text, _AT_EVERYONE)})
+    return _plain(text, _AT_EVERYONE, lambda n: True), found
 
 
 async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
@@ -2479,8 +2523,7 @@ async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
     unchanged.
     """
     text, everyone = _unbroadcast(text)
-    names = {m.group(1) for code, p in _prose_parts(text) if not code
-             for m in _MENTION_RE.finditer(p)}
+    names = _mentions(text, _AT_NAME)
     if not names:
         return text, everyone
     try:
@@ -2493,8 +2536,7 @@ async def _unmention(client: ChatPort, text: str) -> tuple[str, list[str]]:
     person = {n: p for n, p in person.items() if p}
     if not person:
         return text, everyone
-    out = _in_prose(text, lambda p: _MENTION_RE.sub(
-        lambda m: m.group(1) if m.group(1) in person else m.group(0), p))
+    out = _plain(text, _AT_NAME, lambda n: n in person)
     return out, sorted(set(person.values())) + everyone
 
 
@@ -4374,7 +4416,8 @@ async def get_thread(post_id: str, raw: bool = False) -> str:
         whole = data.json()
         return _out("get_thread", whole | {"posts": foreignview.shown_raw(whole["posts"], held)})
     posts = foreignview.blanked(data.posts, held)
-    return _out("get_thread", {"root_id": data.root_id, "posts": await slim.posts(client, posts)})
+    shown = await slim.posts(client, posts, judge=_card_judge(client))
+    return _out("get_thread", {"root_id": data.root_id, "posts": shown})
 
 
 @tool()
@@ -4423,7 +4466,7 @@ async def list_recent(
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's post the setting holds shows only who sent it
     held = await foreignview.hidden(client, posts, uid)
     items = (foreignview.shown_raw([p.json() for p in posts], held) if raw else await slim.posts(
-        client, foreignview.blanked(posts, held), drop_system=True))
+        client, foreignview.blanked(posts, held), drop_system=True, judge=_card_judge(client)))
     if getattr(client, "partial_read", False) is True:  # RT-6.2 step 1: the read ran out of time
         items = [*items, {"kind": "partial", "text": "the bridge answered too slowly: these are the "
                           "posts of the narrower window only; ask again or use get_thread"}]
@@ -4556,7 +4599,7 @@ def _note_heard(events: list[Any], items: list[dict[str, Any]], *, pushed: bool 
                      **({"pushed": 1} if pushed else {}))
 
 
-def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> bool:
+def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any], *, card: bool = False) -> bool:
     """Whether a trusted human's unsigned answer, a reply or a reaction (a console answer v1 is
     one too), is one that approves nothing: the host pins (ADR-024, RT-6.52), or it did when an ask
     of the thread went out (#1397), and the thread holds an open ask for an approval. A plain
@@ -4575,6 +4618,8 @@ def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any]) -> 
                                or (item.get("answer") == "no" and (not item.get("chosen")
                                                                    or asks.go_no_go(uid, root)))):
         return False  # a remark, or a plain 👎 (on a two-answer ask 👎 picks the second answer: signed)
+    if card:  # #1596: a read judges also an ask that is closed since
+        return asks.approval_or_gone(uid, root)
     return asks.approval_open(uid, root, thread=thread)
 
 
@@ -4596,37 +4641,86 @@ def _may_approve(uid: str, root: str, cls: str, item: dict[str, Any]) -> bool:
 
 
 def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any],
-                   verdict: waiver.Verdict = waiver.NO_WAIVER) -> None:
+                   verdict: waiver.Verdict = waiver.NO_WAIVER, *, card: bool = False) -> None:
     """RT-6.52: on a pinned host a trusted human's answer that is not signed approves nothing
     (ADR-022 point 5): marked `not_approver` and `unsigned`, with `unsigned_hint` saying where a
     signed answer comes from (#1153); the ask stays waiting as for any not_approver (RT-6.42 step 9).
     With the pin gone since the ask went out (#1397) it is no `unsigned`, which tells the agent to keep the
     ask open for a signature: nothing here could check one, so the hint says to ask anew. `verdict`: the
     better hint for an ask that went out needing no signature (RT-6.11 step 12), and no note to sign
-    where none is missing."""
-    if _may_approve(uid, root, cls, item) and _unsigned_approval(uid, root, kind, item):
+    where none is missing. `card`: the judgement of an answer a read shows (_card_marks), which writes
+    no note."""
+    if _may_approve(uid, root, cls, item) and _unsigned_approval(uid, root, kind, item, card=card):
         item["not_approver"] = True
         if not trust.pinned():
             item["unsigned_hint"] = WAS_PINNED_HINT
             return
         item["unsigned"] = True
         item["unsigned_hint"] = verdict.hint or UNSIGNED_HINT
-        if verdict.sign:
+        if verdict.sign and not card:
             askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
 
 
-async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[str, Any]) -> None:
+async def _judge_unsigned(uid: str, root: str, cls: str, event: Any, item: dict[str, Any], *,
+                          card: bool = False) -> None:
     """RT-6.52, RT-6.11 step 12: an unsigned answer that approves nothing is marked so (_mark_unsigned),
     unless the owner's signed setting says it is enough (waiver.at_answer): then `signature_waived` names
     the approval class, the level and the setting's number, and the item is never `signed`. The mark says
     that no signature is needed, not that the answer is a yes: a reply may say no in words."""
-    if not _may_approve(uid, root, cls, item) or not _unsigned_approval(uid, root, event.kind, item):
+    if not _may_approve(uid, root, cls, item) or not _unsigned_approval(uid, root, event.kind, item, card=card):
         return
     got = await waiver.at_answer(uid, waiver.Answer(root, event.post.user_id, event.kind, item))
     if got.waiver is not None:
         item["signature_waived"] = str(got.waiver)
         return
-    _mark_unsigned(uid, root, cls, event.kind, item, got)
+    _mark_unsigned(uid, root, cls, event.kind, item, got, card=card)
+
+
+# #1596: an answer this process cannot judge again, most often after a restart: not unsigned, and no approval.
+NOT_VERIFIED_HINT = ("this answer was not checked again here (a restart forgets it), so it is not an approval: unless "
+                     "you acted on it before, ask the person to answer again or to give the go at your terminal")
+
+
+def _not_verified() -> dict[str, Any]:
+    return {"not_verified": True, "not_verified_hint": NOT_VERIFIED_HINT}
+
+
+def _card_judge(client: ChatPort) -> Callable[[Post, Reaction, Mapping[str, Any]], Awaitable[dict[str, Any]]]:
+    """#1596 (RT-6.11): what `get_thread` and `list_recent` say on the card of an own ask's answer."""
+    async def judge(post: Post, reaction: Reaction, facts: Mapping[str, Any]) -> dict[str, Any]:
+        if "answer" not in facts:
+            return {}  # the card was edited after the reaction: no verdict is shown
+        try:
+            return await _card_marks(client, post, reaction, facts)
+        except Exception as exc:  # noqa: BLE001 — in doubt it says so rather than nothing
+            log.info("the answer on the card of %s was not judged: %s", post.id, exc)
+            return _not_verified() if trust.pinned() else {}
+    return judge
+
+
+async def _card_marks(client: ChatPort, post: Post, reaction: Reaction,
+                      facts: Mapping[str, Any]) -> dict[str, Any]:
+    """The marks the event of this answer would carry, by the same judgement (_judge_unsigned).
+    `signed` is what this process checked: where it cannot say (signed_answer None) and the answer
+    would count only signed, the card says `not_verified`, never `unsigned`."""
+    uid = (await identity.self_me(client)).id
+    emoji = reaction.emoji_name
+    answer = asks.answer_of(emoji)
+    if post.user_id != uid or facts.get("answer_not_approver"):
+        return {}  # another's ask: no event of mine is judged; a non-approver's is marked already
+    if answer == "no" and asks.go_no_go_of(facts.get("answers", [])):
+        return {}  # a refusal needs no signature, also on an ask closed since
+    port = compose.nats_port_of(client)
+    item: dict[str, Any] = {"answer": answer, "choice": asks.choice_of(emoji), "chosen": facts.get("chosen"),
+                            "emoji": emoji, "expired": facts.get("expired")}
+    signed = None if port is None else port.signed_answer(post.id, reaction.user_id, emoji)
+    if signed:
+        item["signed"] = True
+    event = SimpleNamespace(kind="reaction", post=SimpleNamespace(user_id=reaction.user_id))
+    await _judge_unsigned(uid, post.id, gate.TRUSTED, event, item, card=True)
+    marks = {"unsigned": "unsigned", "not_approver": "answer_not_approver"}  # as slim names them
+    got: dict[str, Any] = {name: True for key, name in marks.items() if item.get(key)}
+    return _not_verified() if got and signed is None else got
 
 
 def _human_task(event: Any, item: dict[str, Any]) -> bool:
@@ -5320,7 +5414,7 @@ def _push_give_back(items: list[dict[str, Any]]) -> None:
         _get_inbox().nack(events)
 
 
-promptrelay.hand_over(lambda: _get_client(), _pusher, _done_typing)
+promptrelay.hand_over(lambda: _get_client(), _pusher, _done_typing, _in_background)
 
 
 async def _push_intercept(item: dict[str, Any]) -> bool:

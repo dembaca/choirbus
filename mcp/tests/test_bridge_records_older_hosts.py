@@ -206,7 +206,15 @@ PROVEN = {
         # changed: the tags pass again
         # merged with #1482 (fix/1416-crown-since at bdb46a83e) above, the digest recomputed: the tags pass again
         # merged with #1626 (fix/early-presence-twice at 42c9358f8) above, the digest recomputed: the tags pass again
-        "eb0bcefd8c0eb4d75ea2095adf2452ab09238922e284d38247998d6a5d674f27",
+        # #1692: card_block's former body is card_flat (the record's); card_block, which keeps code blocks, is new
+        # beside it, both reached through natsbus; no reader of a bridge record changed: the tags pass
+        # merged with a00c3a8b9 (#1697, through #1691) above, the digest recomputed: the tags pass again
+        # 0.133.0 (RT-6.13 step 7): NatsBus sends its own presence with the header `Cb-Send`, keeps the stamp
+        # of its echo and says the server's time from it (`server_clock`, `_sending`, `_note_echo`; an echo that took
+        # more than ECHO_MAX_SEC says nothing), which this walk reaches; no body and no reader of a bridge record changed: the tags pass again
+        # merged with #1600 (at 46adfd6c2, dev 30ca3a4a9 in it) above, the digest recomputed: the tags pass again
+        # merged with #1697 (283160c09, through #1691) above, the digest recomputed: the tags pass again
+        "56cfe812f8542802e95f0c0340df3e1a23f3eec8bba28325aa0317c4fffe9ec6",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

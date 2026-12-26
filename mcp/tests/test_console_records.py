@@ -779,3 +779,16 @@ async def test_a_cancel_during_the_flush_gives_the_connection_up_never_a_deaf_se
     with pytest.raises(asyncio.CancelledError):
         await task
     assert bus._connected is False and (bus._wake.is_set() or bus._flush_task is not None)
+
+
+def test_a_new_start_publishes_an_open_asks_card_with_the_block_as_written() -> None:
+    """#1692: which cards went out is the process's memory, so the server started after a version
+    change publishes each open ask's card again, from the asks file, the code block as written."""
+    script = "```sh\nif true; then\n    echo 'a  b'\nfi\n```"
+    asks.add(UID, "n1:home:7", "dembaca", "n1:home:7", title="Run it?", card={"decision": script})
+    for _start in range(2):
+        bus, sent = _bus_with_capture()
+        bus.ask_source = lambda: [OpenAsk("n1:home:7", "approval", "carol", "Run it?", 100,
+                                          decision=asks.card(UID, "n1:home:7")["decision"])]
+        assert asyncio.run(bus.publish_cards()) == 1
+        assert json.loads(sent[0][1])["decision"] == script

@@ -7,7 +7,7 @@ export const GONE = "No open prompt with this id for you. It may be answered or 
 export const UNCONFIRMED_MS = 10_000
 
 const OUTCOME: Record<PromptOutcome, string> = {
-  allowed: "allowed", denied: "denied", lapsed: "lapsed", terminal: "answered at the terminal" }
+  allowed: "allowed", denied: "denied", lapsed: "no longer open", terminal: "answered at the terminal" }
 export const outcomeWord = (o: PromptOutcome | null): string => (o === null ? "closed" : OUTCOME[o])
 
 /** What the row says after a click, and whether the buttons may be used again. `waits`: sent, with no word

@@ -9,7 +9,9 @@ import { answerDisabled, overNats } from "./ThreadDrawer"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
 import { SpeechBubbleIcon } from "./icons"
+import { running } from "./gaps"
 import { Markdown } from "./markdown"
+import { Decision } from "./Decision"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
 import { FollowOffersContext, useFollowOffer, useFollowOffers, type FollowOffer } from "./AskFollow"
@@ -451,7 +453,7 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
       <div className="asks__row" {...(box ? {} : toggling(open, onToggle))}>
         <RowChips ask={ask} />
         <span className="asks__main">
-          <span className="asks__need">{title ?? ask.need}</span>
+          <span className="asks__need">{running(title ?? ask.need)}</span>
           <span className="asks__meta small muted">
             <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
             {ask.human ?? "no listed human"} · {ask.kind}
@@ -507,7 +509,8 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * the answers an approval always has (go / no-go) as plain text. Context,
  * recommendation and where are the ask's Markdown, rendered inert (#519,
  * markdown.tsx); the decision's wording, which an approval counts for, is plain
- * text exactly as written, white space and line breaks kept. Long texts wrap,
+ * text exactly as written, white space and line breaks kept, a fenced block in it set
+ * in a monospaced box (Decision.tsx). Long texts wrap,
  * never cut. The box's buttons send where the console may answer (AnswerHere); while
  * the server refused an answer as `login_stale`, "Log in again" stands in their place
  * (LoginAgain).
@@ -537,7 +540,8 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
       <UnsignedNote ask={ask} />
       <div className="asks__unfolded-main">
         {CARD_PARTS.map(([caption, key]) => {
-          const text = ask[key]?.trim()
+          // the start is kept: an indented ``` there is text, and trimmed it would open a block (#1692)
+          const text = ask[key]?.trimEnd()
           return text ? (
             <div key={key} className="asks__part">
               <p className="small muted asks__caption">{caption}</p>
@@ -616,7 +620,7 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
       {ask.kind === "approval" && (decision
         ? <div className="asks__counts">
             <p>{approvalHeading(expired)}</p>
-            <p className="asks__text asks__decision">{ask.decision}</p>
+            <Decision text={ask.decision ?? ""} />
           </div>
         : <p className="asks__counts muted">The ask states no decision of its own; read {threads ? "its thread" : "it in the chat"} before you answer.</p>
       )}

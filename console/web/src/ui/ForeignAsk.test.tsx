@@ -319,6 +319,46 @@ describe("RT-6.63 the request's text on the Asks page", () => {
     expect(revealed("❤\ufe0f\ufe0f")).toBe("❤\ufe0f\ufffd")
   })
 
+  it("keeps what follows in sight when the request opens a code block and floods it (#1692)", () => {
+    const html = row({ text: `hi\n\`\`\`\n${"\n".repeat(900)}${" \u3000\n".repeat(300)}${" ".repeat(2000)}end`, cut: true, files: 2 })
+    expect([...quote(html).matchAll(/data-gap="([^"]*)"/g)].map((m) => m[1])).toEqual(["1200 blank lines", "2000 spaces"])
+    expect(quote(html).replace(/<span class="asks__ch">[^<]*<\/span>/g, "")).not.toMatch(/\s{3}/)
+    // the block ends inside the quote; the marking, the files and the answers come after it
+    const after = html.slice(html.indexOf("</blockquote>"))
+    expect(quote(html)).toMatch(/end<\/code><\/pre><\/div><span class="chip chip--for-me asks__cut">cut<\/span>$/)
+    for (const part of [">2 files<", ">Once<", ">No<"]) expect(after).toContain(part)
+  })
+
+  it.each<[string, string]>([
+    ["one line", "\u2800".repeat(3900)],
+    ["a line each", "\u2800\n".repeat(1900)],
+    ["paragraphs", "\u2800\n\n".repeat(1200)],
+    ["two long lines", `${"\u2800".repeat(1900)}\n${"\u2800".repeat(1900)}`],
+    ["within a sentence", `a${"\u2800".repeat(3900)}b`],
+    ["inline code", `\`${"\u2800".repeat(3900)}\``],
+    ["a heading", `# a${"\u2800".repeat(3900)}`],
+    ["list items", `- a\n\n${"  \u2800\n".repeat(900)}  b`],
+    ["a table cell", `|a|b|\n|-|-|\n|${"\u2800".repeat(3900)}|c|`],
+    ["other wide spaces", `a${"\u3000\xa0".repeat(1900)}b`],
+  ])("keeps what follows close when the request floods its running text: %s (#1692)", (_, flood) => {
+    const html = row({ text: `hi\n\n${flood}\n\nend`, cut: true, files: 2 })
+    expect(quote(html)).toContain("data-gap=")
+    const left = quote(html).replace(/<span class="asks__ch">[^<]*<\/span>/g, "")
+    expect(left).not.toMatch(/[\u2800\u3000\xa0]{9}/)
+    expect((left.match(/\u2800/g) ?? []).length).toBeLessThan(40)
+    for (const part of ["end", ">2 files<", ">Once<", ">No<"]) expect(html).toContain(part)
+  })
+
+  it.each<[string, string]>([
+    ["headings", "# \u2800\n".repeat(900)],
+    ["bold", "**\u2800**\n".repeat(600)],
+    ["list items", "- \u2800\n".repeat(900)],
+  ])("leaves no room without a sign: %s of nothing seen (#1692)", (_, text) => {
+    const shown = quote(row({ text }))
+    expect(shown).not.toMatch(/<(h\d|strong|ul)[ >]/)
+    expect(shown).toContain(text.slice(0, 2).trim())
+  })
+
   it("renders every mark of the shared vectors", () => {
     const { marks } = JSON.parse(readFileSync(fileURLToPath(
       new URL("../../../../tests/vectors/foreign-requests.json", import.meta.url)), "utf8")) as {
