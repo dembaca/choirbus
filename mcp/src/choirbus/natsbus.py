@@ -81,6 +81,9 @@ HANDOVER_SEC = 300.0
 PRESENCE_KEPT_SEC = 86400.0
 OWN_ECHO_SEC = 75.0  # the echo of this agent's own presence must be younger than this (monotonic), else the view is unknown
 GAP_RECONNECT_SEC = 30.0  # at most one reconnect for a gap within this time
+# A jump in the presence consumer's delivery number (#1401, RT-6.38 step 2) reconnects as lost, at
+# most once within this time; one within it marks the next login lost (at the latest the renewal).
+PRESENCE_GAP_SEC = 120.0
 # The wait between reconnect attempts doubles from a second, but a server that comes
 # back must be noticed soon: with a cap of 30 s a restarted nats-server was unreachable
 # for up to 20 s beyond its downtime (#222). 5 s keeps a long outage to ~16 attempts a
@@ -109,7 +112,9 @@ RENEW_SINCE_MAX_SEC = 7 * 86400.0  # how long a claim may keep its place by rene
 RENEW_MIN_AGE_SEC = 22 * 3600.0  # an honest renewal is older than this (23 h less a slack): a younger one is plain
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
 MEMBER_RENEW_SEC = 6 * 3600.0  # a membership is announced again this often (the stream keeps 24 h)
-MEMBER_SYNC_WAIT_SEC = 10.0  # how long an announcement waits for the bus to be synced
+# How long an announcement waits for the bus to be synced: past the presence consumer's pause after a
+# lost connection (10 s, #1401) and its replay.
+MEMBER_SYNC_WAIT_SEC = 20.0
 PRESENCE_FRESH_KEY = "@presence"  # key of the hello's `since`: this session has not read the presence stream
 # key of the hello's `since` (value 1): every lane of the credential it names no start for has handed
 # nothing in this session (#1446, consumers.SinceUnhandled); sent only at a later login of a process
@@ -210,6 +215,11 @@ def owner_of_token(token: str) -> str:
     """The owner a presence subject's owner token names, '' for none."""
     owner = token.replace("~", ".")
     return owner if token != NO_OWNER and "." not in token and OWNER_RE.fullmatch(owner) else ""
+
+
+def _jumped(last: int, seq: int) -> bool:
+    """Whether delivery seq skips one after last, a delivery before it (0: none yet)."""
+    return bool(last) and seq > last + 1
 
 
 def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
@@ -2906,6 +2916,7 @@ class NatsBus:
         # Notices already told (replay, redelivery): (anchor, kind, sid, iat) -> monotonic.
         self._notice_seen: dict[tuple[str, str, str, float], float] = {}
         self.on_person_gap: Callable[[str], None] | None = None  # a gap on a person's consumer (RT-6.42)
+        self.on_synced: Callable[[], None] | None = None  # the presence replay read again (#1401)
         # A person's direct message to this agent (plan B piece 10, RT-6.13): `where` is DM_SINCE.
         self.on_person_dm: PersonCallback | None = None
         # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
@@ -2955,6 +2966,7 @@ class NatsBus:
         self._denied: list[str] = []  # subjects the server refused a publish on
         self._gaps = GapTracker()
         self._last_gap_reconnect = -1e18
+        self._last_presence_gap = -1e18  # the last reconnect for a presence gap (PRESENCE_GAP_SEC)
         self._last_flush_reconnect = -1e18  # storm control for flush-triggered reconnects
         self._flush_task: asyncio.Task[None] | None = None
         self._last_echo_reconnect = -1e18
@@ -3021,6 +3033,7 @@ class NatsBus:
         # beside that level, read in a thread; the MCP server sets it, None states none.
         self.waived_source: Callable[[Any], list[str]] | None = None
         self._presence_soon = asyncio.Event()  # presence_soon: the heartbeat sends now
+        self._open_presences = 0  # the presences _open has set out to send: each covers the asks before it
         self._dm: dict[str, bool] = {}  # agent -> its newest presence states DMs over NATS
         # agent -> its newest presence states that it reads its DM lane (RT-6.36 step 7): a
         # sender without a Mattermost path of its own may DM it over NATS
@@ -3061,6 +3074,10 @@ class NatsBus:
         # afterwards (its own release) ends the handover, so a later take does not count it again
         self._handover_taken: set[str] = set()
         self._presence_cseq = 0  # the presence consumer's last delivery number: a lower one is a consumer made anew
+        # that delivery's (delivery number, stream sequence, server time): the same again is a duplicate
+        self._presence_last: tuple[int, int, float] = (0, 0, 0.0)
+        # The login said lost: its first presence delivery is no jump (_presence_order, #1401)
+        self._presence_after_loss = False
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
         self._own_echo_wall = time.time()  # the same moment by the wall clock, which runs on through a sleep (#539)
         self._open_wall = self._own_echo_wall  # when the current connection was set up (#1363)
@@ -3350,6 +3367,7 @@ class NatsBus:
             # #699: this presence states the status now, so an early one still kept from the
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
+            self._open_presences += 1
             await nc.publish(self._presence_subject, self._presence_body("online", approvals))
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
@@ -3379,10 +3397,12 @@ class NatsBus:
         """#1350 (RT-6.54 step 3): whether this login can prove a replaying login service, and after
         a lost connection no kept follow record counts until the trust carrier's replay is through
         (follow.lost, which waits for that proof). The old connection is closed by now: nothing it
-        still held can mark the carrier read."""
+        still held can mark the carrier read. A login that says lost remakes the presence consumer
+        (#1401): its first delivery is no jump (_presence_order)."""
         from . import follow  # as in _on_trust_msg
 
         self._later_login = self._stood and self._presence_read
+        self._presence_after_loss = self._lost and self._stood
         if self._lost and self._stood:
             follow.lost()
 
@@ -3717,10 +3737,12 @@ class NatsBus:
                 pass
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
+            opened = self._open_presences
             approvals = await self._watch_level()  # before the presence, which states what holds now
             nc = self._nc
-            sent = False
-            if nc is not None and self._connected:
+            # an ask taken before a reconnect's own presence went out is sent by that one
+            sent = soon and opened != self._open_presences
+            if not sent and nc is not None and self._connected:
                 try:
                     await nc.publish(self._presence_subject, self._presence_body("online", approvals))
                     sent = True
@@ -5368,25 +5390,85 @@ class NatsBus:
     def _home_away(self) -> bool:
         return self._home_grant in (HOME_CLOSED, HOME_MISSING)
 
+    def _presence_order(self, ack: Ack) -> None:
+        """The presence consumer's delivery number `seq` against the last (RT-6.38 step 2, #1401).
+
+        Not above the last: the consumer was made anew (a new session, a login after a lost
+        connection, a stream made anew), and what comes now is what the stream holds. Remembered
+        claims may not be in it: they are forgotten, so that an own claim that is gone is claimed
+        again, and the view is unknown until a delivery with nothing pending. Memberships, owners
+        and attestations stay: the replay brings them again, and until then a sender stays known.
+
+        More than one above the last: a delivery this connection lost (one the server pushed to a
+        dead socket it still counted alive). A reconnect that says lost makes the consumer anew,
+        so the replay heals it (_presence_gap). The first delivery after a login that said lost is
+        no jump: the login service made the consumer anew (it starts at 1), or it is one before
+        #1401 that kept it, which a further reconnect would not cure either.
+
+        Not above the last but above 1: a consumer made anew whose first deliveries went to a dead
+        connection again (a login slower than its pause). That is a gap too, the first delivery
+        after a lost login included.
+
+        The last delivery once more (the same delivery number, stream sequence and server time: the
+        same message on a second subscription of the process) changes nothing: no claim is forgotten,
+        no gap. A stream made anew with the same numbers has another time, so it is no duplicate."""
+        seq, key = ack.consumer_seq, (ack.consumer_seq, ack.stream_seq, ack.time)
+        last, judged = self._presence_cseq, not self._presence_after_loss
+        again = key == self._presence_last
+        self._presence_last = key
+        self._presence_after_loss = False
+        self._presence_cseq = seq
+        if again:
+            return
+        if seq <= last:
+            self._forget_claims()
+            if seq > 1:  # a new consumer starts at 1: its first deliveries went elsewhere
+                self._presence_gap(last, seq)
+        elif judged and _jumped(last, seq):
+            self._presence_gap(last, seq)
+
+    def _forget_claims(self) -> None:
+        """The presence consumer was made anew (_presence_order): the claims go, the view is unknown
+        until a delivery with nothing pending."""
+        self._claims.clear()
+        self._claim_at.clear()
+        self._claim_seen.clear()
+        self._claim_flags.clear()
+        self._synced = False  # until a delivery with pending 0: the replay is not read yet
+
+    def _replay_read(self) -> None:
+        """A presence delivery with nothing pending: the stored presences and claims are read. When
+        the view was unknown before (a reconnect, a consumer made anew), on_synced is told, so the
+        posts held while it was unknown are judged again (lease.view_returned, #1401)."""
+        was = self._synced
+        self._synced = True
+        self._presence_read = True
+        if not was and self.on_synced is not None:
+            self.on_synced()
+
+    def _presence_gap(self, last: int, seq: int) -> None:
+        """A jump in the presence consumer's delivery numbers (_presence_order): the next login says
+        lost; a reconnect at once, at most one within PRESENCE_GAP_SEC, so a replay that jumps again
+        does not loop. One within it waits for the next login (at the latest the renewal)."""
+        self._lost = True
+        now = time.monotonic()
+        if now - self._last_presence_gap < PRESENCE_GAP_SEC:
+            log.warning("nats bus: gap on presence (delivery %d after %d) within %.0f s of the last: "
+                        "the next login says lost", seq, last, PRESENCE_GAP_SEC)
+            return
+        log.warning("nats bus: gap on presence (delivery %d after %d), reconnecting as lost", seq, last)
+        self._last_presence_gap = now
+        self._wake.set()
+
     async def _on_presence_msg(self, msg: Any) -> None:
         ack = parse_ack(msg.reply, PRESENCE_STREAM, f"{self.name}_presence")
         if ack is None:
             log.warning("nats bus: dropped a presence message without this consumer's JetStream metadata")
             return
         self._see(ack.time)
-        if ack.consumer_seq <= self._presence_cseq:
-            # The consumer was made anew (the login service at a credential, a stream made
-            # anew): what is delivered now is what the stream holds. Remembered claims may
-            # not be in it: forget them, so that an own claim that is gone is claimed again.
-            self._claims.clear()
-            self._claim_at.clear()
-            self._claim_seen.clear()
-            self._claim_flags.clear()
-            self._synced = False  # until a delivery with pending 0: the replay is not read yet
-        self._presence_cseq = ack.consumer_seq
+        self._presence_order(ack)
         if ack.pending == 0:
-            self._synced = True
-            self._presence_read = True
+            self._replay_read()
         t = msg.subject.split(".")
         p = self._s.presence
         try:

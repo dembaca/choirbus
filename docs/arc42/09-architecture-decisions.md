@@ -41,7 +41,7 @@ code does today and point here where a decision will change them.
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); the addition of 2026-12-18 (the console's login rule by the member group, no realm role) built 0.130.0 (#1191); point 5 (no Mattermost setting served to hosts) not met | #828 |
-| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open; amended 2026-12-17 (NATS behind an HTTPS gateway, 0.129.0) and 2026-12-19 (same-network groups for the watch against a stolen token, for 0.131.0) | — |
+| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open; amended 2026-12-17 (NATS behind an HTTPS gateway, 0.129.0) and 2026-12-19 (same-network groups for the watch against a stolen token, for 0.131.0) and 2026-12-24 (the admin API from outside the cluster, off by default, #1075) | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
 | ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats; she publishes her notices' "Seen" and, since 0.131.0, answers in the homes of her sphere where an agent that is hers or trusts her asks; the console shows her Agents, Asks and Progress, and the answer box for those asks | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0; amended 2026-12-22 for the answer (#1341) | #927, #1341 |
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
@@ -2163,7 +2163,9 @@ from the login's own record, never from the browser.
   "Für remarks 10 min Fenster auch rausnehmen. Keys bleibt."), in the same release: the login service grants
   `<bus>.remark` in the same homes as `<bus>.ans`, for the credential's life. Rollout: the login service before the console, or the console's answers after 10 minutes
   end as `login_stale` from the old service's `answer_until`; an older console against a new login service keeps
-  its own 10-minute check.
+  its own 10-minute check. The console from 0.133.0 accepts `answer_grace` in the own record (an integer of seconds,
+  0 to 7 days) and ignores it, so the login service of 0.134.0 may add it; a console before 0.133.0 drops such a
+  record (#1547).
 - **The risk it makes real:** a captured console server can approve as every logged-in trusted human inside that
   window (RISK-12); then only the asking agent's checks (trusted list, approver's record, 24 h, its own open ask, the
   card hash) and the person's publish right remain. So the bridge's note "answered in the console by <name>" under
@@ -2566,6 +2568,9 @@ renewal is made for the gap. More renewals reach Keycloak and the login service,
 by two limits (the trigger's and the safety net's, each 5 at once, then one every 4 s), so with very many
 sessions some wait minutes; an answer meanwhile is "try again", and the scheduled renewal brings the right
 regardless.
+The new login's record may arrive on the replaced connection only (#1453): that connection is therefore
+drained before it closes (unsubscribed, what it got processed, 2 s at most). Rejected: a second read of the
+record from the stream, and a right to do so.
 
 **Addition (2026-12-23): the open home on the Manage page, and members removed by id (0.132.0).** The
 owner approved a new layout of an own home's forms (RT-6.50 step 10): members as chips with a × each, and
@@ -2573,6 +2578,11 @@ the home opening and closing by pointer and Escape. A chip's × removes by id, s
 `members` act also passes `remove` on to the login service's members route (RT-6.40 step 5), which already
 takes it and keeps members the owner's alone; a member without a resolved name has no username to remove
 by. Unsaved input keeps the home open with no confirmation dialog.
+
+**Note 2026-12-25 (#1598): a send under way is shown.** From the tap on a button that answers (an ask's "Send", a foreign
+request's "Yes, and here", "Once" and "No", a permission prompt's "Allow" and "Deny") until the console's answer, the
+buttons give way to "Sending…", announced to screen readers; a failure brings them back with its reason. Nothing that is
+signed, sent or checked changes.
 
 ## ADR-016: The bus without a chat as its source
 
@@ -3747,9 +3757,10 @@ host asked.
      point 13 hides as a credential become a size here too. A `Bash` call carries the agent's
      description among its arguments; the host takes it out of the call. If it is not the same text as the
      description below, it stays in the call and no signature is offered.
-   - **the description:** the agent's own words about the call.
+   - **the description:** the agent's own words about the call. For a tool of an MCP server (`mcp__…`) Claude Code gives
+     the tool's help text there instead, so the host sends and hashes an empty one (0.133.0, [the addition of 2026-12-26](#permission-prompt-cards)).
 
-   Tool, request id, agent and home are fields of their own, signed as such (point 3). The DM keeps its text and order.
+   Tool, request id, agent and home are fields of their own, signed as such (point 3). The DM keeps its text and order; since 0.133.0 it leaves that help text out too.
    - The bridge rewrites its copy for Mattermost (odd links written out, a zero-width space in mentions:
      `linkguard.Guard`, `mirror.DefuseMentions`). The console gets **the bytes as the host sent them**, before both,
      and the host sends them without its own link guard (`for_people`).
@@ -3815,7 +3826,9 @@ host asked.
      "description", or the agent's words into the call, and the hash would stay the same.
    - The salt binds the verdict to this one prompt, also when an id and a text come again. It also keeps the hash from
      confirming a guessed command: the verdict lies on the stream `BUS` for 14 days, readable by the home's agents.
-   - **The browser computes the hash from the two strings it draws**, never from a hash it was given. It refuses a salt
+   - **The browser computes the hash from the two strings as it received them**, never from a hash it was given, nor from a string
+     it wrote again. It draws every name and value of the call, and offers an "Allow" only when the call it read, written again in the host's
+     form, is the received string (point 11). It refuses a salt
      of any other length: with a longer one a bridge could move the start of the call into the salt and hide it.
 
 3. **What is signed.** `signed-verdict`, canonical JSON by point 3's rules, with exactly these keys: `v` 1, `kind`,
@@ -3855,7 +3868,7 @@ host asked.
      the bridge they are gone 35 minutes after the last write. The record beside them is not overwritten: it keeps the DM's text,
      cut to 500 characters, for 30 minutes after the closing, as before this amendment.
      *Settled:* the body is `v` 1, `kind`, `outcome`, `closed` (when), `iat` and `exp` (30 minutes), written once. `outcome` is
-     `allowed`, `denied`, `lapsed` or `terminal`; a prompt that ran out after 24 hours gets `lapsed`. After a closing note without one it
+     `allowed`, `denied`, `lapsed` or `terminal`; a prompt that ran out after 24 hours gets `lapsed`, and since 0.133.0 one the host closed because newer ones wait. After a closing note without one it
      is left out, and the page says only "closed".
    - **Where there is a text message, it says that the prompt is open, not the record's `state`:** the record turns `answered` from an
      unsigned yes on, which counts nothing on a host that pins keys.
@@ -3938,19 +3951,21 @@ host asked.
     *Contract:* the page adds the `prompt_ref` of the prompt it shows.
 
 11. **What the page draws.**
-    - **The call first, the description after it.** On top the tool, the agent and the home; then the call; then, in a
-      box of its own under the page's heading "This is how the agent describes it", the description. The heading is the page's,
-      not part of either string, so a call that imitates it stays inside the call's box.
-    - Both parts whole and wrapped, in no box that scrolls or folds; the buttons stand below the last line. Every
-      byte that is hashed is drawn, apart from the salt and the length.
+    - **The call first, the description after it.** On top the chip "permission", the tool, the agent and the home; then the call as its
+      arguments ([the addition of 2026-12-26](#permission-prompt-cards)); then the description on a line of its own after the page's words
+      "Agent intent:" ("Tool:" for a tool of an MCP server). Those words are the page's, not part of either string, and an argument's value
+      never leaves its own column, so a call that imitates them stays inside the call.
+    - Both parts whole and wrapped, in no box that scrolls or folds; the buttons stand below them. Every
+      name and value of the call and the whole description are drawn. The strings themselves, byte for byte, stand in the fold-out "Raw" below.
     - The console's server passes the text on unchanged. The page draws every control, format and direction character
       and every unusual space as an element of its own, not as characters, so that the typed letters `‹U+202E›` and a real
-      direction mark look different. A run of more than 8 spaces shows its count. Letters outside ASCII are marked, with
-      their number above the button. *Settled* (n1:ai-agent-bus-dev:36400): the number only where there is an "Allow"; the
-      marks in the text stay everywhere. The drawn elements of each part, joined, are that part's string; a test holds that.
-    - One fixed note under every call: "Line breaks arrive here as spaces. What is sent or run may be laid out differently
+      direction mark look different. A run of more than 8 spaces shows its count. Characters from another character set (outside ASCII,
+      the letters of Latin-1 and `· … § € °`) are marked, with their number above the button. *Settled* (n1:ai-agent-bus-dev:36400): the
+      number only where there is an "Allow"; the marks in the text stay everywhere. In "Raw" every character outside ASCII is marked, with a
+      number of its own. The call read back from what is drawn is the call's string, and the drawn elements of each text, joined, are that text; tests hold both.
+    - One note beside the buttons, only where a value holds a space or a `#`: "Line breaks arrive here as spaces. What is sent or run may be laid out differently
       from what you see, and what follows a `#` in a command may still run." *Settled* (bus post
-      n1:ai-agent-bus-dev:36400): to be seen are only "Line breaks show as spaces." and, where the call holds a `#`, "What
+      n1:ai-agent-bus-dev:36400): to be seen are only "Line breaks show as spaces." and, where a value holds a `#`, "What
       follows # may still run."; the whole sentence is the tooltip and what a screen reader reads.
     - Where content is left out the page says so ("file content, ‹1234 chars›, is not shown here") and points to the terminal.
     - One gesture answers one prompt. There is no "allow all", no shortcut key, and nothing happens on loading the page.
@@ -3973,7 +3988,8 @@ host asked.
       could still ask for the Keycloak password.
     - A prompt that is gone, never was, or belongs to another person gives one and the same sentence: "No open prompt
       with this id for you. It may be answered or expired; look at the terminal." A prompt closed in the last 30
-      minutes shows its outcome, to its owner only.
+      minutes shows its outcome, to its owner only. *Changed (0.133.0, #1520):* while the console does not read the
+      bus for this login it says that, not this sentence ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 15).
     - Answered or expired: the line under the prompt in the DM stays as today.
     - *Settled:* the bridge adds its line after the link guard and the defused mentions, so its own link stays whole. The line under an unsigned yes says
       for `signed`: "Allow it at the terminal, or on the console's Asks page": it holds without a link too.
@@ -4018,6 +4034,43 @@ host asked.
       Nor is a relative path after a `cd`, or a name in some rarer spellings of the shell (`.e[[:alpha:]]v`, `.e${X:-${Y:-n}}v`, `.en$'v'`, `.e@(n)v`).
     - *Settled:* **the description is judged too,** for every tool: when `secret_scan.findings` finds a credential in it, that counts as left out (point 1),
       and neither call nor description is sent for the console.
+
+#### Permission prompt cards
+
+**Addition 2026-12-26 (accepted by the owner that day, bus ask n1:ai-agent-bus-dev:46160; built for 0.133.0;
+[#1680](https://github.com/dembaca/choirbus/issues/1680)): the call drawn as its arguments.** The owner found the cards hard to read:
+JSON for the call, an id for the agent, an MCP tool's help text as "how the agent describes it", a mark on every umlaut, and Markdown on a
+prompt that is over. What is signed (point 2) and who may answer do not change, only the drawing, and what the host sends as an MCP tool's description.
+
+1. **Open:** the chip "permission", the tool (one of an MCP server by its short name, what follows the first `__` after `mcp__` and the server's name, the whole one small beside it; the whole one alone where the short one could pass for a tool of Claude Code's own, such as `mcp__x__Bash`, or starts with no small letter, on the line of a prompt that is over too), the agent's readable name
+   ([RT-6.43 step 11](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)) with its id small, the home, the age. A `Bash` call that starts with a text `command` shows that command first, on a line of its own and in the size of the text around it (the owner, later that day; the draft had it large); every
+   other argument, and every other tool's, is a row of name and value, nested ones indented. The name is there to be read only: nothing is decided by it.
+2. **Read strictly.** The page reads the call in the one form the host writes (`promptoffer.write`): one object with arguments, no name twice, each
+   number as written. It writes the result again. **If that is not the received string, the page shows the string and no "Allow":** no host sends such a call.
+3. **Drawn only where that is safe:** names of the form `[A-Za-z_][A-Za-z0-9_.-]{0,63}`, at most 4 levels. Any other call is shown at once as the string it is, with "Allow".
+4. **Two different calls never look the same.** A text that reads as a number, `true`, `false` or `null`, or that starts with a quote, stands in quotes, and a real
+   value has none and another colour; an empty text, list or object is a filled mark; spaces at a text's start or end show their count; a real line break is its number and then a break
+   inside the same value; the items of a list are numbered, and no name starts with a digit. A test reads each of about 70 near-identical calls back from the page's elements, and holds that they differ without the colours too.
+5. **"Raw",** closed at first on every card, except one that shows the string at once (points 2 and 3): the call as received, every visible character outside ASCII marked, the description if there is one, and the numbers of its marks. A second look, never the
+   only one: what cannot be drawn is not hidden behind it, and "Allow" does not depend on it. Opening it moves the cards below,
+   so it locks the buttons for a second, as every other change of the list does.
+   The numbers, here and above the buttons, come from the drawn pieces, so they say what the marks show: one for the visible characters that are marked,
+   one, in the colour of their boxes, for the "hidden" ones, which stand there by their number (controls of ASCII too).
+6. **An MCP tool's help text** stays at the host: the description is empty, sent and hashed as such, whatever the help text holds. A description that is signed is always
+   shown, so one from a host before 0.133.0 stands there after "Tool:". The direct message leaves the help text out too, with its code block; the description of
+   every other tool stays in both. **This is deliberate:** the help text is not the agent's word on this call, it is never run, and it is no longer signed, so it decides nothing. It
+   describes the tool, the same at each call, in words of the MCP server's author. So its length or a word in it (`password`) takes the "Allow" away no more.
+   What the call itself holds is judged as before (points 1 and 13 of the amendment): a credential, file content, a part left out or an odd key there still leaves only the terminal.
+7. **Over:** one line with the chip, the outcome, the tool, the command, the agent's name and the age; unfolded the agent's words, the id, the home and "Raw". The bridge has overwritten the call by
+   then, and nothing keeps it anywhere else. So the page reads the record's copy of the direct message (at most 500 characters), strictly by the host's form of it
+   (`permission.prompt`; `tests/vectors/permission-dm.json` holds both to it); a copy in any other form is shown as plain text, as before. For an MCP tool it reads two forms: the
+   call alone, and an older host's with the help text above it. A copy cut inside its only block is the call's start when it begins with `{"`, else the help text; the
+   first is shown as text without a label and never drawn as arguments, since an older host's help text can begin so too. One cut right after that block is shown as plain text.
+8. **What the quiet letters cost:** a Latin-1 letter in the place of an ASCII one (`é` for `e`) is no longer marked in the drawing, only in "Raw".
+9. **Older and newer parts:** a console before 0.133.0 draws an empty description as none and signs the same digest; the page of 0.133.0 reads what an older host sends in the same form.
+10. **Closed by the limit:** of the prompts that may still wait the host keeps the newest 4 ([RT-6.13 step 5](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). One it closes for that gets the outcome
+   `lapsed`, not `terminal`: nobody is known to have answered it, and the terminal still can. The page says "no longer open" for `lapsed`, which holds after 24 hours and for an answer that came too late as well. Bridge and console of 0.132.0 take this pair (`close` true with `lapsed`)
+   already; a bridge before 0.132.0 names no piece 14, so it gets the line without an outcome, as before.
 
 #### Settled before building (the signed permission verdict)
 
@@ -4134,6 +4187,16 @@ know whole, so its owner would see no prompt at all until the console is updated
 7. **Docs:** RT-6.13, RT-6.43 steps 14 and 15, RT-6.56, Section 8.1 and 8.3, the console functions by role, `protocol.md`,
    `env-names.md`, the website, and the risks of a captured console server (RISK-12), a captured bridge (RISK-36) and the
    prompt's text on NATS (RISK-38).
+
+**Amendment 2026-12-26 (the coordinator's, #1680; built for 0.133.0): whose prompt it is.** The person's next prompt
+closes the prompts that an interrupted turn left open, but not a subagent's, which may still wait. Claude Code's request
+to the channel does not say who asks, so the plugin has one more hook, `PermissionRequest`
+(`hooks/permission-request.sh`). It runs `async`, so it can neither answer nor delay the dialog, and tells the session's own
+server the tool's name and whether a subagent asks, never the call
+([RT-6.13 step 5](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)). It decides only which prompts
+close, and closing allows nothing: which answer counts stays as above. One risk remains: when a subagent's report is
+lost and the main conversation has, within 10 s, one report more than requests for the same tool, the subagent's prompt
+closes on the bus too early; the terminal's dialog stays.
 
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
@@ -5381,6 +5444,8 @@ the host tells them apart.
    hands this out with the person's own agents, like the follow flags (RT-6.54 step 8). Agents of one home that differ, a new host
    still at "All" for example (point 2), show as each level they state ("Host only, All"), and "Renew" brings the new host in. An
    older agent, or one silent for 90 seconds, states nothing; a home where none states a level shows a dash.
+   In the browser that signed last, a home that took the record shows the level signed at once, and a clock names the level an
+   agent there still works with until each has taken the record over (from 0.133.0, #1567; RT-6.52 step 1c).
    **What gets signed never comes from the agents:** a steered one can state anything about itself. It comes from what this browser
    signed last, or "All" for every home where it signed nothing or an agent states a newer number. A row whose level would change
    shows both, old and new, before the gesture. "Renew" is there only in a browser that knows the last signed setting.
@@ -7654,8 +7719,8 @@ the place to offboard).
 **Status:** Accepted 2026-12-13 (scope: the owner, thread of bus post n1:ai-agent-bus-dev:17290;
 publishing: the owner, ask n1:ai-agent-bus-dev:17383); the chart built since 0.120.0, images and the OCI
 chart from the signed tag since 0.124.0 (#811); open: the emergency brake's file (point 7), the kind
-smoke test in CI (point 11), the roll-out (point 12). Amended 2026-12-17 and 2026-12-19 (the blocks at
-the end).
+smoke test in CI (point 11), the roll-out (point 12). Amended 2026-12-17, 2026-12-19 and 2026-12-24
+(the blocks at the end).
 
 How to install with it is [the setup guide's chapter 13](../operator-guide.md#install-with-the-chart).
 
@@ -7901,6 +7966,12 @@ again; the amendment of 2026-12-17 stands.
   address in a group makes everyone behind it one network with the group, so a group names the
   installation's own addresses only, never a shared NAT of others. Who may set the variable is who may
   configure the login service (the chart's `auth.extraEnv`), as for every setting of the watch.
+
+**Amendment, accepted 2026-12-24** (the owner, ask n1:ai-agent-bus-dev:39559; #1075): the admin API
+from outside the cluster. Point 1 keeps the login service's admin API to the VPN's range;
+`auth.admin.expose.type: LoadBalancer`, off by default, lets an operator put the admin port alone on a Service of its own. The chart refuses it
+unless `networkPolicy.adminFrom` or, with the policies off, `loadBalancerSourceRanges` restricts the
+sources ([the risk register](11-risks-and-technical-debt.md#111-risk-register), RISK-55).
 
 ## ADR-034: A person's own agents steered by ACP through NATS
 
@@ -8964,6 +9035,8 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
    whether they protect:** in the project's `.claude/settings.json` the agent can change them; they
    protect only from configuration the agent cannot write, under corral its global configuration's
    fixed environment (RISK-50, RISK-48). The docs say that place, not a command.
+   *Addendum 2026-12-24:* the place depends on the harness, since a Claude Code project's `env`
+   replaces the environment's value ([checked values](../join.md#checked-values)).
 3. **No command at the host.** `choirbus join` and `choirbus-trust` are removed, code and docs:
    README, `docs/join.md`, the setup guide, SKILL.md, the hook and start texts and the site.
    `~/.config/choirbus` holds nothing the server reads.

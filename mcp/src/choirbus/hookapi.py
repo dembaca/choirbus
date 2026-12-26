@@ -25,9 +25,13 @@ instead, served next to the WebSocket inbox in the server's event loop:
                             channel, else 403), newest first (?limit=N, at
                             most 200, or ?since=MS)
     GET  /v1/ask-reactions  {fresh}: reactions to open asks not handed over yet
-    POST /v1/presence       {state: working|idle|listening|bus, label?, until?} → {ok}
+    POST /v1/presence       {state: working|idle|listening|bus, label?, until?, prompt_at?} → {ok}
                             (idle, listening: the turn ended, open permission
-                            prompts close, RT-6.13)
+                            prompts close, a subagent's only when the turn's
+                            /v1/background names none; working with prompt_at, epoch s: the person's
+                            prompt, the main conversation's older ones close, RT-6.13)
+    POST /v1/permission/asked {tool, subagent} → {}: Claude Code opened a permission prompt
+                            (PermissionRequest hook, RT-6.13 step 5)
     POST /v1/rebind/arm     {reason?: clear|resume} → {armed}: /clear, /resume or /branch under
                             this server's id; the hidden tool `rebind_session` may take the new id
                             once, within `armed` seconds or (resume, null) at the next prompt (RT-6.60)
@@ -112,7 +116,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost,
+    a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost, promptorigin,
     rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -1085,6 +1089,10 @@ edits: Callable[[], list[unread.Pending]] = _no_edits
 # count of a session without a bot (#812).
 queued: Callable[[], list[unread.Pending]] = _no_edits
 
+# Set by server.py: the note that the session is back still waits in the inbox (RT-6.59 step 4).
+# It wakes, but is no unread message: neither /v1/pending nor the turn end counts it.
+back_waits: Callable[[], bool] = lambda: False  # noqa: E731
+
 # Set by server.py: opens the inbox's WebSocket if it is not open, so a post
 # rings a waiting long poll (ADR-009 phase 2, RT-6.17 step 7). Called before a
 # check of a long poll, never raises into it.
@@ -1264,9 +1272,12 @@ async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, 
 async def ask_reactions(client: ChatPort, query: Mapping[str, str],
                         body: Mapping[str, Any]) -> Reply:
     """Reactions to the agent's open asks it has not been handed yet (RT-6.11):
-    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16)."""
+    a reaction raises no unread counter. One the server gated wakes nobody (RT-6.16). What is
+    new goes by the person's last word that reached the agent, as in the inbox (asks.is_news,
+    RT-6.11 steps 3 and 4): the reads show a reaction, a console answer too, with its time."""
     uid = await _uid(client)
     gated = gate.gated(uid)
+    words = asks.last_words(uid)
     fresh = 0
     for pid in asks.open_asks(uid):
         try:
@@ -1276,9 +1287,25 @@ async def ask_reactions(client: ChatPort, query: Mapping[str, str],
         for r in reactions:
             who, emoji = r.user_id, r.emoji_name
             key = asks.seen_key(pid, who, emoji)
-            if who != uid and key not in gated and not asks.was_seen(uid, key):
+            if who != uid and key not in gated and asks.is_news(
+                    words.get((pid, who)), asks.word_of(emoji, r.create_at), asks.was_seen(uid, key)):
                 fresh += 1
     return 200, {"fresh": fresh}
+
+
+def _turn_starts(client: ChatPort, body: Mapping[str, Any]) -> None:
+    """A new turn: what the last one left goes. `prompt_at` comes only with a prompt of the person
+    (hooks/turn-status.sh); without it nothing says that the turn before is over (RT-6.13 step 5)."""
+    from . import background
+
+    at = promptorigin.prompt_at(body)
+    if at == promptorigin.NO_TIME:
+        raise BadRequest("prompt_at: epoch seconds")
+    denials.turn_started()  # no refusal of the last one (#650)
+    background.clear()  # its own state says more (#664); its Stop reports again
+    tools = _tools()
+    if at is not None and tools is not None:
+        tools.permissions_left(client, min(at, time.time()))
 
 
 async def presence(client: ChatPort, query: Mapping[str, str],
@@ -1303,10 +1330,7 @@ async def presence(client: ChatPort, query: Mapping[str, str],
         if len(arg) > MAX_LABEL or any(c < " " or c == "\x7f" for c in arg):
             raise BadRequest(f"label: one line, at most {MAX_LABEL} characters")
     if state == "working":
-        from . import background
-
-        denials.turn_started()  # a new turn: no refusal of the last one (#650)
-        background.clear()  # a new turn: its own state says more (#664); its Stop reports again
+        _turn_starts(client, body)
     await lease.set_status(client, state, arg)
     tools = _tools()
     if state in ("idle", "listening") and tools is not None:
@@ -1719,6 +1743,8 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
         return 200, turnend.wake_stall()
     if ctx_waits:
         return 200, turnend.wake_crown_ctx()
+    if back_waits():
+        return 200, turnend.wake_back()
     _, fresh = await ask_reactions(client, query, body)
     if fresh["fresh"] > 0:
         return 200, turnend.wake_reactions(fresh["fresh"])
@@ -2079,6 +2105,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/info"): info,
     ("POST", "/v1/notice/shown"): notice_shown,
     ("POST", "/v1/waiting"): waiting,
+    ("POST", "/v1/permission/asked"): promptorigin.asked_route,
     ("POST", "/v1/denied"): denied_post,
     ("GET", "/v1/denied"): denied_get,
     ("POST", "/v1/denied/reminded"): denied_reminded,
@@ -2087,7 +2114,8 @@ _ROUTES: dict[tuple[str, str], Route] = {
 # Routes that need no chat client: a session asks before its server is up or a bot is registered,
 # and gets the answer whatever the bus session's state (#153, #155, #198, RT-6.34).
 _NO_CLIENT_ROUTES = frozenset({instructions, login_link, login_shown, notice_shown, login_state,
-                               login_again, login_rotate, client_ui, info, rebind_arm, login_prompt})
+                               login_again, login_rotate, client_ui, info, rebind_arm, login_prompt,
+                               promptorigin.asked_route})
 # The login's own routes, which the outbound check of RT-6.34 step 11 leaves alone.
 _LOGIN_ROUTES = frozenset({login_link, login_shown, login_state, login_again, login_rotate})
 # Routes that make several Mattermost calls: at most MAX_HEAVY_RUNS at once.

@@ -15,7 +15,8 @@ import { placeOfSearch, searchOf } from "../nav"
 import { PasskeyError, sign } from "../trust/passkey"
 import { loads, unb64u, type Json } from "../trust/signedobj"
 import { Drawn, pieces } from "./Drawn"
-import { allowProof, answerPrompt, CHANGED, NOTE, NOTE_HASH, NOTE_SHORT, offerOf, openPrompts, PermissionPrompts, whereOf } from "./PermissionPrompts"
+import { allowProof, answerPrompt, CHANGED, offerOf, openPrompts, PermissionPrompts, whereOf } from "./PermissionPrompts"
+import { NOTE } from "./promptDraw"
 import { changedSince, LineWatch, LOCK_MS, ordered, ShiftLock, signatureOf, type Shown } from "./promptGuards"
 import { failedOf, GONE, listIsOld, saidOf, shownSaid } from "./promptSaid"
 
@@ -93,37 +94,25 @@ describe("RT-6.43 untrusted text is drawn whole and neutralized", () => {
 })
 
 describe("RT-6.43 the whole prompt on the page", () => {
-  it.each(CHAINS)("%s: the call and the description are drawn as signed, the call first", (_why, c) => {
+  it.each(CHAINS)("%s: the call and the description stand in \"Raw\" as signed, the call first", (_why, c) => {
     const html = render([c.row])
-    const texts = bdos(html).map(readBack)
-    const at = texts.indexOf(c.row.call!)
-    expect(at).toBeGreaterThan(-1)
-    if (c.row.description) expect(texts.indexOf(c.row.description)).toBeGreaterThan(at)
+    const texts = bdos(html.slice(html.indexOf("<summary>Raw</summary>"))).map(readBack)
+    expect(texts).toEqual([c.row.call, c.row.description])
     expect(html).toContain(NOTE)
     expect(html).toContain(">Allow<")
     expect(html).toContain(">Deny<")
   })
 
-  it("the buttons stand below the last line, the heading is the page's, the outside-ASCII count above them", () => {
-    const html = render([row({ description: "This is how the agent describes it: ä" })])
-    expect(html.indexOf(">Allow<")).toBeGreaterThan(html.indexOf("describes it: "))
-    expect(html).toContain("<h3>This is how the agent describes it</h3>")
-    expect(html.indexOf("1 character outside ASCII")).toBeLessThan(html.indexOf(">Allow<"))
-    expect(html).not.toContain("<details")
+  it("the buttons stand below the last line, with the marked characters' count above them", () => {
+    const html = render([row({ description: "Agent intent: \u0430" })])
+    expect(html.indexOf(">Allow<")).toBeGreaterThan(html.indexOf("Agent intent: <"))
+    expect(html.indexOf("1 character from another character set")).toBeGreaterThan(html.indexOf("U+0430"))
+    expect(html.indexOf("1 character from another character set")).toBeLessThan(html.indexOf(">Allow<"))
   })
 
-  it("shows a few words under the call, the # warning only where the call has one, the whole sentence aside", () => {
-    const seen = (html: string) => /<span aria-hidden="true">(.*?)<\/span>/.exec(html)![1]
-    expect(seen(render([row()]))).toBe(NOTE_SHORT)
-    const hashed = render([row({ call: '{"command":"ls # x"}' })])
-    expect(seen(hashed)).toBe(`${NOTE_SHORT} ${NOTE_HASH}`)
-    expect(hashed).toContain(`title="${NOTE}"`)
-    expect(hashed).toContain(`<span class="sr-only">${NOTE}</span>`)
-  })
-
-  it("counts characters outside ASCII only where there is an Allow", () => {
-    const html = render([row({ call: '{"command":"ä"}', allow: "terminal", answerable: false })])
-    expect(html).not.toContain("outside ASCII")
+  it("counts the marked characters only where there is an Allow", () => {
+    const html = render([row({ call: '{"command":"\u0430\u200b"}', allow: "terminal", answerable: false })])
+    expect(html.slice(0, html.indexOf("<summary>Raw"))).not.toMatch(/another character set|hidden character/)
     expect(html).toContain("drawn__far")
   })
 
@@ -180,7 +169,8 @@ describe("RT-6.13 in doubt no button, only the terminal", () => {
     ["no description", { description: null }], ["an empty call", { call: "{}" }], ["no text in the call", { call: "" }],
     ["too long", { call: "x".repeat(4000), description: "ä".repeat(49) }], ["no UTF-8", { description: "\ud800" }],
     ["no tool", { tool: null }], ["a tool name outside its form", { tool: "Bash\u202e" }], ["a bad id", { id: "abcdl" }],
-    ["no home", { home: "" }],
+    ["no home", { home: "" }], ["a name twice", { call: '{"command":"ls","command":"rm"}' }], ["blanks between the parts", { call: '{"command": "ls"}' }],
+    ["an escape the host does not write", { call: '{"command":"\\u006cs"}' }], ["no JSON", { call: "ls -la" }], ["a list", { call: '["ls"]' }],
   ]
 
   it.each(doubts)("%s", async (_why, over) => {
@@ -322,9 +312,9 @@ describe("RT-6.43 the console's route", () => {
 
   it("the mock serves the prompts and ends the one it was answered", async () => {
     const api = mockApi()
-    expect((await api.prompts()).map((p) => p.state)).toEqual(["open", "open", "open", "closed"])
+    expect((await api.prompts()).prompts.map((p) => p.state)).toEqual(["open", "open", "open", "closed"])
     await api.answerPrompt({ agent: "x", request: "abcde", behavior: "deny", promptRef: "0".repeat(64) })
-    expect((await api.prompts())[0]).toMatchObject({ state: "closed", outcome: "denied", call: null })
+    expect((await api.prompts()).prompts[0]).toMatchObject({ state: "closed", outcome: "denied", call: null })
   })
 })
 
@@ -424,11 +414,11 @@ describe("RT-6.43 a click lands on what was read", () => {
       text: "**Permission** @\u200bann\nBash: ls" })])
     expect(record).not.toContain("data-cp")
     expect(record).toContain('</bdo>\n<bdo dir="ltr" class="drawn">Bash: ls')
-    expect(render([row({ call: "a\nb\u200b" })])).toContain('data-cp="000A"')
+    expect(render([row({ call: '{"command":"a\\nb\u200b"}' })])).toContain('data-cp="000A"')
   })
 
   it("5: each row is a group named by tool, agent and id", () => {
-    expect(render([row()])).toContain('role="group" aria-label="Bash, agent1, abcde"')
+    expect(render([row()])).toContain('role="group" class="prompts__card" aria-label="Bash, agent1, abcde"')
     expect(render([row({ agent: "a\u202e" })])).toContain('aria-label="Bash, a U+202E , abcde"')
   })
 

@@ -7,7 +7,8 @@ For the person who installs choirbus. The normal way is the Helm chart
 2. [Install with the chart](../operator-guide.md#install-with-the-chart).
 3. [Check that it works](../operator-guide.md#check-that-it-works), set up the directory and give people access.
 
-The [setup guide](../operator-guide.md) has every step. The rest of this page is for a NATS server of your own
+The [setup guide](../operator-guide.md) has every step. The directory's admin API stays inside the cluster
+unless you choose otherwise ([the admin API from outside the cluster](../operator-guide.md#the-admin-api-from-outside-the-cluster)). The rest of this page is for a NATS server of your own
 beside the chart, and for running the services without it. Keycloak, Mattermost, the keys, the directory and a
 person's access are the same either way.
 

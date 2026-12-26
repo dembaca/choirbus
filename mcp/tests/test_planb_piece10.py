@@ -22,12 +22,13 @@ from typing import Any
 import pytest
 from fakes import WORK
 from test_nats_port import ME
-from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, until
+from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, until, server_has_subs
 from test_planb_piece1 import _record
 from test_planb_piece6 import _att
 from test_planb_piece7 import Carrier, _world
 
 from choirbus import (
+    background,
     channel,
     compose,
     lease,
@@ -473,6 +474,7 @@ async def test_on_a_yes_read_on_mattermost_never_answers_a_prompt_the_bridge_dme
 async def test_on_the_turns_end_closes_the_prompt_through_the_bridge(world: World) -> None:
     """RT-6.13 step 5 with piece 10: the line goes to the bridge, Mattermost is not called."""
     await _prompted(world)
+    background.record((0, 0))  # the Stop hook: no subagent runs on
     await server.permissions_obsolete(world.port)
     (note,) = world.ops("note")
     assert note["close"] is True and "Answered in the terminal" in note["text"]
@@ -560,7 +562,7 @@ async def test_against_a_real_server_the_prompt_goes_out_and_the_answer_comes_ba
             {"v": 1, "request": body["request"], "kind": body["kind"], "part": 1, "last": True,
              "result": result}).encode())
     sub = await rig.admin.subscribe(f"req.permission.{name}", cb=bridge)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     await _record(rig, "alice", {"home": WORK})  # the credential's channel record (piece 1)
     await port.start(rig.logins["alice"], owner="alice")
     try:
@@ -645,6 +647,7 @@ async def test_the_relay_over_nats_leaves_one_line_per_step_in_the_real_log(real
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="hello"))
     await server._permission_answer("dembaca", PersonMessage("post", ANSWER, "dembaca", text="Yes abcde"))
     await server._permission_request(secret | {"request_id": "klmno"})
+    background.record((0, 0))
     await server.permissions_obsolete(w.port)  # closed at turn end
     write = {"request_id": "pqrst", "tool_name": "Write", "description": "DESCRIPTION-TEXT",
              "input_preview": '{"file_path": "/r/.env", "content": "PW=x"}'}

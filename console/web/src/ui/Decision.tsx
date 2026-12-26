@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react"
-import { HIDDEN } from "./Drawn"
 import { gapped } from "./gaps"
+import { marksIn, WRITTEN, WRITTEN_RAW, written } from "./Drawn"
+import { Fold } from "./Fold"
 import { closesFence, fenceOf } from "./markdown"
 import { shellTokens } from "./shell"
 
@@ -53,26 +54,7 @@ export function languageOf(open: string): string | null {
   return m ? m[1] ?? "" : null
 }
 
-/** Letters of Latin-1 and · … § € °, which the permission cards leave unmarked too. */
-const KNOWN = /[\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff\u00b7\u2026\u00a7\u20ac\u00b0]/
-const isHidden = (ch: string): boolean => ch !== " " && ch !== "\n" && ch !== "\t" && HIDDEN.test(ch)
-const outsideAscii = (ch: string): boolean => ch.codePointAt(0)! > 0x7e
-const foreign = (ch: string): boolean => outsideAscii(ch) && !KNOWN.test(ch) && !isHidden(ch)
-
-/** Printable ASCII, tabs and line breaks: nothing of it is ever marked. */
-const UNMARKED = /([^\t\n -~])/u
-
-/** `text` with its hidden characters and those `far` names each in an element of its own. */
-function marked(text: string, far: (ch: string) => boolean): ReactNode[] {
-  return text.split(UNMARKED).map((piece, i) => {
-    if (i % 2 === 0) return piece
-    const code = piece.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")
-    if (isHidden(piece)) return <span key={i} className="asks__hid" data-cp={code}><span className="asks__ch">{piece}</span></span>
-    return far(piece) ? <span key={i} className="asks__far" title={`U+${code}`}>{piece}</span> : piece
-  })
-}
-
-function code(body: string, language: string | null, far = foreign): ReactNode {
+function code(body: string, language: string | null, style = WRITTEN): ReactNode {
   const tokens = language === "bash" || language === "sh" ? shellTokens(body) : [{ kind: "plain", text: body }]
   const part = (from: number, to: number): ReactNode => {
     let at = 0
@@ -81,8 +63,8 @@ function code(body: string, language: string | null, far = foreign): ReactNode {
       at += t.text.length
       if (!piece) return null
       return t.kind === "plain"
-        ? <Fragment key={i}>{marked(piece, far)}</Fragment>
-        : <span key={i} className={`asks__t-${t.kind}`}>{marked(piece, far)}</span>
+        ? <Fragment key={i}>{written(piece, style)}</Fragment>
+        : <span key={i} className={`asks__t-${t.kind}`}>{written(piece, style)}</span>
     })
   }
   return gapped(body, part)
@@ -98,8 +80,7 @@ function Block({ block }: { block: CommandBlock }) {
   </>)
 }
 
-function Count({ text, counts, what }: { text: string; counts: (ch: string) => boolean; what: string }) {
-  const n = [...text].filter(counts).length
+function Count({ n, what }: { n: number; what: string }) {
   if (n === 0) return null
   return <p className="asks__count small">{n} {n === 1 ? "character" : "characters"} {what}</p>
 }
@@ -114,13 +95,12 @@ export function Decision({ text }: { text: string }) {
         ? <Fragment key={i}>{code(part, null)}</Fragment>
         : <Block key={i} block={part} />)}
     </div>
-    <Count text={text} counts={foreign} what="from another character set" />
+    <Count n={marksIn([text], WRITTEN).far} what="from another character set" />
     {tidied && (
-      <details className="asks__raw">
-        <summary>Raw</summary>
-        <div className="asks__text asks__rawtext">{code(text, null, outsideAscii)}</div>
-        <Count text={text} counts={(ch) => ch.codePointAt(0)! > 0x7f} what="outside ASCII" />
-      </details>
+      <Fold>
+        <div className="asks__text asks__rawtext">{code(text, null, WRITTEN_RAW)}</div>
+        <Count n={[...text].filter((ch) => ch.codePointAt(0)! > 0x7f).length} what="outside ASCII" />
+      </Fold>
     )}
   </>)
 }
