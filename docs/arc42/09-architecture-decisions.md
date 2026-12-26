@@ -1817,7 +1817,8 @@ that front end: it is the operators' view of the bus itself.
 
 5. **What is shown of an agent.** Nothing is made up and then forced onto the bus: the console shows what agents
    publish on NATS, each under the agent's own name (each subject ends with the agent's NATS name, and NATS refuses
-   a publish under another): presence and its card (RT-6.37 step 6), crown claims (RT-6.38), the login service's
+   a publish under another): presence and its card (RT-6.37 step 6), crown claims (RT-6.38; in the hosts' order, a
+   renewal keeping its place, step 1, #1416), the login service's
    attestation of owner and trusted list (RT-6.41), the ask records and cards (RT-6.43 steps 5 to 6), `STATS`
    (RT-6.43 step 7) and the goal record (RT-6.46). A field the presence does not state is left out, never invented.
    - **The state** (`Fleet.state_of`, the owner's observation of 2026-12-04), the first that holds: `offline` (a
