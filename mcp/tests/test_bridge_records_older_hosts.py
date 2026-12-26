@@ -216,9 +216,12 @@ PROVEN = {
         # #1674 (0.133.0): ownerkeys dates its reports for `bus_info` and drops one whose key is gone, which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # merged with #1494 above (#1546 at 621737276), the digest recomputed: the tags pass again
+        # #1533 (0.133.0): ownerpin judges the opened pin file and folder (`_can_write`), which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # merged with #1494 and #1674 above (#1682 at 46399a3ff), the digest recomputed: the tags pass again
         # #1579 (0.132.0, RT-6.55 step 6): a held lock of the memory of the owner's keys is `unread` too, and closed pins
         # keep the gate on, which this walk reaches; no reader of a bridge record changed: the tags pass again
-        "a82ce327c21dd84802a217ea4dfe2f94e530f373100b09b3f24f6fb817f812fe",
+        "50983ce0bd7b69e09de6b1a9a4dcb91f8664d401697f792c829da17ac6657021",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
