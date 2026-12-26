@@ -17,7 +17,26 @@ func oddHost(url string) bool {
 }
 
 // odd is a link that is not what it shows (links.py _odd, no permalinks).
+// emphasis is what a label may wear inside a host without hiding it.
+var emphasis = strings.NewReplacer("`", "", "*", "", "~", "")
+
+// quoteRE is the `>` of a quote at the start of a label's line.
+var quoteRE = regexp.MustCompile(`\n(?:[ \t]*>)+`)
+
+// imageRE: an image in a label (`[![text]()host](…)`): the label is read without it and
+// with its text in its place.
+var imageRE = regexp.MustCompile(`!\[([^\[\]]*)\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\[\]\n]*\])?`)
+
+// target is a destination as Mattermost reads its references and escapes, without the
+// blanks a reference may spell before it.
+func target(url string) string { return strings.TrimLeft(Unescape(url), " \t\r\n\f\v") }
+
+// aroundHost: what a label may wear around the host without hiding it: brackets, `_` and
+// blanks of any script.
+func aroundHost(c rune) bool { return c == '_' || c == '[' || c == ']' || isSpace(c) }
+
 func odd(label, url string) bool {
+	url = target(url)
 	if hidden.MatchString(label) || oddHost(url) {
 		return true
 	}
@@ -33,10 +52,27 @@ func odd(label, url string) bool {
 	if strings.Contains(p.netloc, "@") {
 		return true
 	}
-	label = strings.Trim(trimSpace(label), "`*_~ \t")
+	label = quoteRE.ReplaceAllString(label, "\n")
+	return oddShown(imageRE.ReplaceAllString(label, ""), url, p.path) ||
+		imageRE.MatchString(label) && oddShown(imageRE.ReplaceAllString(label, "$1"), url, p.path)
+}
+
+// oddShown: the text shown names a post or a host that the target is not.
+func oddShown(label, url, path string) bool {
+	label = labelText(Unescape(label))
 	if isPostID(label) {
 		return url != label
 	}
+	return misnames(label, url, path)
+}
+
+// labelText is a label without what it may wear around a host.
+func labelText(label string) string {
+	return strings.TrimFunc(emphasis.Replace(label), aroundHost)
+}
+
+// misnames: the label names another host than url, with the path `path`, goes to.
+func misnames(label, url, path string) bool {
 	name := isName(label)
 	if !name && !isAddress(label) {
 		return false
@@ -46,12 +82,28 @@ func odd(label, url string) bool {
 		return false
 	}
 	// `README.md` is a file name, not a host, where the link ends in it.
-	return !(name && strings.HasSuffix(p.path, label))
+	return !(name && isFile(label) && strings.HasSuffix(path, label))
+}
+
+// fileExtensions are those a file name in a post really has (filenames.py),
+// never `com` or `zip`. `md`, `py` and `sh` are top-level domains too: accepted (RT-6.15).
+var fileExtensions = map[string]bool{
+	"cfg": true, "conf": true, "css": true, "csv": true, "docx": true, "gif": true,
+	"go": true, "gz": true, "html": true, "ini": true, "jpeg": true, "jpg": true,
+	"js": true, "json": true, "lock": true, "log": true, "md": true, "mjs": true,
+	"mod": true, "pdf": true, "png": true, "pptx": true, "py": true, "rst": true,
+	"sh": true, "sql": true, "sum": true, "svg": true, "tgz": true, "toml": true,
+	"ts": true, "tsv": true, "tsx": true, "txt": true, "xlsx": true, "xml": true,
+	"yaml": true, "yml": true,
+}
+
+func isFile(name string) bool {
+	return fileExtensions[strings.ToLower(name[strings.LastIndexByte(name, '.')+1:])]
 }
 
 // writtenOut is the label plus the full ASCII URL.
 func writtenOut(label, url string) string {
-	label, full := trimSpace(hidden.ReplaceAllString(label, "")), ascii(url)
+	label, full := trimSpace(hidden.ReplaceAllString(label, "")), ascii(target(url))
 	if label != "" && label != full {
 		return label + " (" + full + ")"
 	}
@@ -126,7 +178,7 @@ func isIPv4(segs []string) bool {
 			return false
 		}
 		for _, c := range seg {
-			if !unicode.IsDigit(c) {
+			if c < '0' || c > '9' {
 				return false
 			}
 		}
