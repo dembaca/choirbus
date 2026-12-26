@@ -219,8 +219,10 @@ PROVEN = {
         # the review of #1553 (the backlog in stream order, live after the login, the mark reset): the same, again;
         # its second round (`more` asked once, live events on an ask by the latest state, 5 s skew): again;
         # its third round (the 5 s only past the handled position): again; CodeScene's six findings (no behaviour): again
-        # merged with the crown chain (#1539 at 036069782) into #1553, the digest recomputed: the tags pass again
-        "099bcef1ced8111aef58d35eac29baad5af00fb1dfd8caffc7258dca4080de5e",
+        # merged with the crown chain (#1539 at 036069782) and dev (356d8e4e7) into #1553, the rule of #1707 taken
+        # over (no answer read back for a held foreign request's ask; no reader of a bridge record changed), the
+        # digest recomputed: the tags pass again
+        "d0c19cf257d0213de51f506593f2f6b35faab36ec57b097fefc4ef0e2f2108a4",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
