@@ -31,7 +31,7 @@ from . import a2a, asks, foreignanswer, foreignask, foreignhold, foreignnames, f
 from .backlog import Retry
 from .foreignhold import Held
 from .foreignask import PERSON, owner, public
-from .foreignmark import ANSWERS, anchor
+from .foreignmark import anchor
 from .foreignpost import UNREAD, close_ask, lost, off_loop as _off_loop, original
 from .foreignrecord import AS_TODAY, Setting
 from .ids import dm_seq
@@ -359,23 +359,12 @@ class Gate:
         process's own: not at a start, not at a reconnect) closed and asked anew by this one, once, by the one path
         that takes it off the entry (`foreignhold.clear_ask`)."""
         now = time.time()
-        if held.reaskable(now) and await self._answered_meanwhile(held):
-            return ""  # RT-6.65: its answer came while no process ran, and goes the answer's way
         if held.reaskable(now) and await _off_loop(foreignhold.clear_ask, held.key, held.ask, wants_ask=True):
             await foreignsweep.close_to_ask_anew(self, held)
             held = replace(held, ask="", wants_ask=True)
         if held.wants_ask and held.askable(now):
             return await foreignsweep.ask(self, held, post, setting)
         return ""
-
-    async def _answered_meanwhile(self, held: Held) -> bool:
-        """Whether the people's backlog, read back whole before the old ask is closed, holds the owner's answer
-        to it (RT-6.65): then no new ask. Another person's, or not whole, or no such port: asked anew as before."""
-        answered = getattr(self.client, "backlog_answered", None)
-        mine, _name = owner(self.client)
-        if not callable(answered) or not mine:
-            return False
-        return bool(await answered(held.ask, lambda who, emoji: owners_answer(mine, who, emoji)))
 
     async def release(self, held: Held, tries: int = RELEASE_TRIES, *, last: bool = False) -> bool:
         """"Once" (or "Yes, and here") releases exactly the held post, read again unchanged, marked request_ok;
@@ -562,12 +551,6 @@ def _retry_waits(again: Any) -> None:
     """RT-6.65: a reaction taken anew later holds the durable people position while it waits."""
     if isinstance(again, Retry):
         again.wait()
-
-
-def owners_answer(mine: str, who: str, emoji: str) -> bool:
-    """An answer to the server's ask that counts (RT-6.63 step 7): the owner's anchor and one of its three
-    keycaps (Yes, and here, Once, No), in the chat or the console's."""
-    return anchor(who) == mine and (asks.choice_of(emoji) or 0) in range(1, len(ANSWERS) + 1)
 
 
 def _open_entry(me: str, pid: str) -> Held | None:

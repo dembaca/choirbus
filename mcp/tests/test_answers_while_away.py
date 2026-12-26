@@ -1,8 +1,8 @@
 """RT-6.65 (#1524): answers to open asks are read back after a restart, whole or not at all.
 
 The pure evaluation (`backlog`), the hello's start, `lost` and `cuts`, the record's `cut`, the crash rule, the
-24 h, the signature on a pinned host, and, for a held foreign request (RT-6.63 step 7), the backlog read before
-the old ask is closed and asked anew. Three cases run against a real nats-server (CB_TEST_NATS=1)."""
+24 h and the signature on a pinned host; that an answer read back for the ask of a held foreign request releases
+nothing is in test_foreignslot (RT-6.63 step 7). Three cases run against a real nats-server (CB_TEST_NATS=1)."""
 
 from __future__ import annotations
 
@@ -223,7 +223,7 @@ async def test_a_read_back_answer_from_someone_no_longer_trusted_approves_nothin
         await w.inbox.close()
 
 
-# --- a held foreign request: the backlog before a new ask (RT-6.63 step 7) --------------------------
+# --- a held foreign request: an answer read back releases nothing (RT-6.63 step 7, #1707) -----------
 
 def _held_request() -> foreignhold.Held:
     return foreignhold.Held(post="p1", root="", channel="home", kind="mention", source="person", who="erin",
@@ -232,22 +232,20 @@ def _held_request() -> foreignhold.Held:
 
 
 @pytest.mark.parametrize("case", [
-    ("dembaca", "two", True),     # the owner's keycap: no new ask
-    ("bob", "two", False),        # another person's: the owner is asked anew
-    ("dembaca", YES, False),      # no answer of the server's ask
-    ("dembaca", "four", False),   # a keycap the ask does not offer
+    ("dembaca", "two"),     # the owner's keycap: it counts only in the process that sent the ask
+    ("bob", "two"),         # another person's
+    ("dembaca", YES),       # no answer of the server's ask
+    ("dembaca", "four"),    # a keycap the ask does not offer
 ])
-async def test_a_held_requests_old_ask_is_asked_anew_only_when_the_backlog_holds_no_answer(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: tuple[str, str, bool]) -> None:
-    """Only the owner's valid answer counts (RT-6.63 step 7): `take_answered` hears who and what."""
-    who, emoji, answered = case
+async def test_a_held_requests_old_ask_is_asked_anew_whatever_the_backlog_holds(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: tuple[str, str]) -> None:
+    """An ask an earlier process sent is closed and asked anew by the new one, also where a whole backlog holds the
+    owner's answer to it (RT-6.65, RT-6.63 step 7): only the process that sent an ask knows its slot."""
+    who, emoji = case
     cleared: list[str] = []
     asked: list[str] = []
     b = Backlog(tmp_path / "m.json", {}, now=1000.0)
     b.answered[("home", 40)] = [(who, emoji)]
-
-    async def backlog_answered(ask: str, counts: Any) -> bool:
-        return b.take_answered("home", 40, counts)
 
     async def close_ask(client: Any, held: Any) -> None:
         pass
@@ -260,22 +258,10 @@ async def test_a_held_requests_old_ask_is_asked_anew_only_when_the_backlog_holds
     monkeypatch.setattr(foreignhold, "clear_ask", lambda key, ask, **kw: cleared.append(ask) or True)
     monkeypatch.setattr(foreigngate, "close_ask", close_ask)
     monkeypatch.setattr(foreigngate.foreignsweep, "ask", ask)
-    client = SimpleNamespace(backlog_answered=backlog_answered)
-    g = foreigngate.Gate(inbox=SimpleNamespace(client=client, _bot_user_id="bot1"))
+    g = foreigngate.Gate(inbox=SimpleNamespace(client=SimpleNamespace(), _bot_user_id="bot1"))
     await g._ask_again(_held_request(), SimpleNamespace(), SimpleNamespace())
-    assert (cleared, asked) == (([], []) if answered else (["n1:home:40"], ["p1"]))
-
-
-async def test_the_port_waits_for_the_verdict_and_tells_an_answer_once(tmp_path: Path) -> None:
-    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=time.time())
-    b.answered[("home", ASK)] = [("dembaca", "one")]
-    port = SimpleNamespace(_bus=SimpleNamespace(backlog=b))
-    waiting = asyncio.ensure_future(nats_port.NatsPort.backlog_answered(port, f"n1:home:{ASK}", ANY))  # type: ignore[arg-type]
-    await asyncio.sleep(0.05)
-    assert not waiting.done()  # no verdict yet: it waits
-    b.settled.set()
-    assert await waiting
-    assert not await nats_port.NatsPort.backlog_answered(port, f"n1:home:{ASK}", ANY)  # type: ignore[arg-type]
+    assert (cleared, asked) == (["n1:home:40"], ["p1"])
+    assert b.answered  # the backlog's record of it is read by nobody
 
 
 # --- the record's `cut` and the hello --------------------------------------------------------------

@@ -4120,19 +4120,6 @@ class NatsPort:
         own = bool(me) and post.user_id == me
         return own and abs(post.create_at / 1000 - ask.asked) <= ASK_AT_SLACK_SEC
 
-    async def backlog_answered(self, ask: str, counts: Callable[[str, str], bool]) -> bool:
-        """Whether the people's backlog, read back whole, held an answer to the ask `ask` that `counts`
-        (the person's anchor, the emoji) takes (RT-6.65, RT-6.63 step 7): waits for its verdict, at most
-        backlog.SETTLE_SEC after a login and a little; once per ask. False when it was not whole, or this
-        session reads none."""
-        bus, got = self._bus, parse_post_id(ask)
-        b = bus.backlog if bus is not None else None
-        if b is None or got is None:
-            return False
-        with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(b.settled.wait(), backlog.SETTLE_SEC + 5)
-        return b.take_answered(got[0], got[1], counts)
-
     def _own_open_ask(self, ch: str, seq: int) -> natsbus.OpenAsk | None:
         """This session's open ask `n1:<ch>:<seq>` (ask_source), None for none: when the memory
         holds that number it must be the session's own post at the ask's time (_own_at), as for
