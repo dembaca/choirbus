@@ -948,7 +948,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # the text got no longer: two other lines of that paragraph shortened to stay within the budget.
 # #1668 (0.133.0): turnend.wake_back, the line that wakes a session without a channel for the note that it is back (RT-6.59).
 # #1494 (0.133.0): SKILL.md and the instructions: `followed` by your human's follow, which may be unsigned (RT-6.64).
-_MODEL_TEXT_SHA256 = "a801ab56c389e092a2994489752803a43610cecb9b24385e2e67627a354ad33e"
+# #1695 (0.133.0): bus_info's docstring: "Your Passkeys" is a box on the console's page "Manage", no page of its own.
+_MODEL_TEXT_SHA256 = "7132154d2482798f498fa10c9fa53addf44f73dbd51cf590f96dfbdce7bfe477"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

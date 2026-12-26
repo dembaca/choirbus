@@ -83,7 +83,7 @@ export async function allowProof({ api, anchor, hostKey }: Answerer, p: Permissi
   const view = await api.keysList()
   const listed = view.keys.map((k) => k.credential_id)
   const key = hostKey !== null && listed.includes(hostKey) ? hostKey : listed[0]
-  if (!view.rp_id || key === undefined) throw new Error("no passkey is listed for you: add one on the page \"Your Passkeys\"")
+  if (!view.rp_id || key === undefined) throw new Error("no passkey is listed for you: add one on the Manage page, under \"Your Passkeys\"")
   return verdictProof({
     home: p.home, agent: p.agent, request: p.id, tool: o.tool, salt: o.salt, call: o.call, description: o.description,
     anchor, key, rp: view.rp_id, now: Math.floor(Date.now() / 1000),

@@ -2431,7 +2431,7 @@ class _Signed:
         return got
 
     async def register(self) -> bool:
-        """dana's first passkey, by the console's route of her keys page; it pins her running host."""
+        """dana's first passkey, by the console's route for her "Your Passkeys"; it pins her running host."""
         homes_list(self.browser)  # a member's anchor may come with the login service's answer to it
         me = await _until(lambda: console_fetch(self.browser, "GET", "/v1/me")[1].get("anchor"), 30)
         if not check(self.row, bool(me), "the console states dana's anchor"):

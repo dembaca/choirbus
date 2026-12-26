@@ -8984,7 +8984,8 @@ q5tipixxgpf6pe8p6xian1s5dr): the device id is `CB_OWNER_PIN`, `join.json` is no 
 - **Commands at the host are not wanted.** `choirbus join` and `choirbus-trust` run in the
   person's shell outside the sandbox; the owner wants none of them from 0.130.0. The settings'
   fingerprint (`CB_SETTINGS_FINGERPRINT`, RT-6.48) and the owner's fixed pin (`CB_OWNER_PIN`, the
-  line `cbpin1-…` of the console's "Your signing keys" page, "Your keys" until 0.129.x, RT-6.55) are already environment values.
+  line `cbpin1-…` on the console's page "Manage", under "Your Passkeys", "Your keys" until 0.129.x
+  and "Your signing keys" until 0.131.x, RT-6.55) are already environment values.
 
 **Decision:**
 

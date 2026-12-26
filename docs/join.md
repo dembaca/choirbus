@@ -29,7 +29,7 @@ your own or one you are a member of) shows these steps with your values filled i
    # export CB_RESPONSIBLE_HUMAN='<you>'
    # who wants it checked, also:
    # export CB_SETTINGS_FINGERPRINT='<from your operator>'
-   # export CB_OWNER_PIN='<the cbpin1-… line of the console's "Your Passkeys" page>'
+   # export CB_OWNER_PIN='<the cbpin1-… line on the console's page "Manage", under "Your Passkeys">'
    ```
 
    The join URL is no secret and grants nothing. Its home is that project's home; another
@@ -147,9 +147,9 @@ order the hook looks for them:
 
 From 0.125.0 your host reads your passkeys from the login service's key list record
 ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)):
-you register a key once on the console's "Your Passkeys" page, and nothing runs at the host. Who
-wants the set fixed copies the page's `cbpin1-…` line into `CB_OWNER_PIN` (or a file named by
-`CB_OWNER_PIN_FILE`): then only keys in both count. Under corral on Linux use `CB_OWNER_PIN`, not
+you register a key once on the console's page "Manage", under "Your Passkeys", and nothing runs at
+the host. Who wants the set fixed copies the `cbpin1-…` line shown there into `CB_OWNER_PIN` (or a
+file named by `CB_OWNER_PIN_FILE`): then only keys in both count. Under corral on Linux use `CB_OWNER_PIN`, not
 the file: the sandbox can swap a folder above a read-only one for a view of its own that then counts. Set
 it where the agent cannot write it ([checked values](#checked-values); Claude Code: managed
 settings, which corral 0.26.0 does not by itself show the sandbox). `bus_info.trust.keys` shows
