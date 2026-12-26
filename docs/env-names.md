@@ -31,7 +31,7 @@ The renames, in 0.103.0:
   grammar ([#180](https://github.com/dembaca/choirbus/pull/180));
 - the central bridge ([#176](https://github.com/dembaca/choirbus/pull/176)),
   in `services/bridge`, `internal/config/env.go`; the names of
-  [its table](#the-bridge-39);
+  [its table](#the-bridge-40);
 - the OpenCode and pi plugins ([#181](https://github.com/dembaca/choirbus/pull/181)),
   `envFirst`/`fileFirst` in both files;
 - the console ([#188](https://github.com/dembaca/choirbus/pull/188)),
@@ -443,7 +443,7 @@ each component's pull request renames its own reads.
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `cli/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
 | `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
-| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-39), #597) |
+| `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-40), #597) |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
 | `CB_IDLE_ASK_SEC` | `CB_IDLE_ASK_SEC` | no | `ownpost.py`; `hooks/hooks.json` | new with 0.119.0 (#869): no old spelling; at most one IDLE request per session in this many seconds, default 1800, `0` = at every turn end with news |
@@ -684,13 +684,13 @@ server's setting, listed with it above, which the login service no longer reads
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (39)
+### The bridge (40)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
 ([#166](https://github.com/dembaca/choirbus/pull/166), not merged when
 this was written); the sweep's keep time (#151 step 2), the slash commands'
-ten (#151 step 3, eight of them removed again in 0.115.0), the release record's two (#151 step 4) and the TLS name (0.127.0) are new after the
+ten (#151 step 3, eight of them removed again in 0.115.0), the release record's two (#151 step 4), the TLS name (0.127.0) and the metrics page's address (0.133.0) are new after the
 rename and have no old spelling. The bridge as a whole exists for
 Mattermost; the column says whether the setting itself is about Mattermost.
 
@@ -706,6 +706,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `BRIDGE_INBOX` | `CB_BRIDGE_INBOX` | no | `internal/config/config.go` | only `_INBOX_bridge` since 0.115.0: the callout grants no other (#318) |
 | `BRIDGE_KV_BUCKET` | `CB_BRIDGE_KV_BUCKET` | no | `internal/config/config.go` | only `BUS_BRIDGE` since 0.115.0: the callout grants no other (#318) |
 | `BRIDGE_LISTEN_ADDR` | `CB_BRIDGE_LISTEN_ADDR` | no | `internal/config/config.go` | |
+| `CB_BRIDGE_METRICS_LISTEN_ADDR` | `CB_BRIDGE_METRICS_LISTEN_ADDR` | no | `internal/config/config.go`, `cmd/bridged/metrics.go` | new with 0.133.0: no old spelling; the metrics page's listener (ADR-044), empty = off |
 | `BRIDGE_MM_ALLOW_HTTP` | `CB_BRIDGE_MM_ALLOW_HTTP` | yes | `internal/config/config.go`, `cmd/bridged/main.go`, `internal/mmws/mmws.go`, `internal/registrar/mattermost/adapter.go` | |
 | `BRIDGE_MM_TEAM` | `CB_BRIDGE_MM_TEAM` | yes | `internal/config/config.go` | |
 | `BRIDGE_MM_TOKEN_FILE` | `CB_BRIDGE_MM_TOKEN_FILE` | yes | `internal/config/config.go` | |

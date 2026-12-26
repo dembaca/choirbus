@@ -91,9 +91,10 @@ listener. The slash commands' `POST` routes and their listener are gone since 0.
 | `GET /register/v1/release`, `GET /register/v1/modes/<channel id>`, `/mandates/<channel id>`, `/debug/<channel id>`, `/crowns/<channel id>` | the bridge's main listener (`CB_BRIDGE_LISTEN_ADDR`): its signed records | the hosts, `CB_RECORDS_URL` = `https://<host name>` |
 | every other path | the operator console | browsers and the hosts' `CB_SETTINGS_URL` |
 
-Nothing else comes in from outside by default: the bridge's `/healthz`, the login service's admin API,
-its health answer and its metrics page (`CB_AUTH_METRICS_LISTEN_ADDR`, off unless set, without a
-token, [section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)) stay inside (the admin API from the VPN only). The chart's
+Nothing else comes in from outside by default: the bridge's `/healthz` and its metrics page
+(`CB_BRIDGE_METRICS_LISTEN_ADDR`), the login service's admin API, its health answer and its metrics
+page (`CB_AUTH_METRICS_LISTEN_ADDR`) stay inside (the admin API from the VPN only; each metrics page
+is a listener of its own, off unless set, without a token, [section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)). The chart's
 `auth.admin.expose.type: LoadBalancer` (#1075, off by default) is the one exception an operator
 can choose: a second Service, `<release>-auth-admin`, with the admin port alone,
 `externalTrafficPolicy: Local`, refused unless `networkPolicy.adminFrom` (or, with the policies

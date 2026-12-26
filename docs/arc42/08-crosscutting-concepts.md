@@ -365,7 +365,7 @@ A member reads the bus only where the login service gives their session a reader
 
 The central components' metrics pages, decided in
 [ADR-044](09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console).
-Built so far: the login service's page (0.133.0, #1406 part 1). The console's own page, behind a
+Built so far: the login service's page and the bridge's (0.133.0, #1406 parts 1 and 2). The console's own page, behind a
 scrape token, is RT-6.43's and stays as it is.
 
 **The rules for every page.** No label names a person, an agent or a home: every label value comes
@@ -405,3 +405,18 @@ reaches the callout without that mark); `not_member`, `no_home`, `copied_session
 `rate_limited` from `callout.ErrNotMember`, `ErrNoHome`, `ErrCopiedUse`, `ErrStopped` and
 `ErrTooMany`; anything else `other`. A restart starts every count at 0 and forgets the live agents and
 the blocks, as the service itself does. Without `CB_AUTH_NATS_URL` (no callout) the page is empty.
+
+**The bridge** (`CB_BRIDGE_METRICS_LISTEN_ADDR`, with the main listener's timeouts;
+`cmd/bridged/metrics.go`). Every metric is a gauge, read at each scrape:
+
+| Metric | Type, labels | Read in |
+| --- | --- | --- |
+| `choirbus_bridge_connected` | gauge; `to` = `nats`, `mattermost`: 1 while that connection is up, else 0 | the NATS connection's state; the Mattermost websocket's (`ws.Up`) |
+| `choirbus_bridge_homes_stuck` | gauge: homes that have been retrying for too long or whose reader stopped; a paused home does not count | `cmd/bridged/health.go`: the count `/healthz` answers from |
+| `choirbus_bridge_failed` | gauge: 1 once a part the bridge cannot run without has stopped | the same, `health.failed` |
+| `choirbus_bridge_oldest_undelivered_seconds` | gauge: age of the oldest bus post not yet in Mattermost, 0 with none | `cmd/bridged/carrier.go`: `carrier.oldestUndelivered`, over the carried homes |
+
+A post's age runs from its first attempt once that attempt failed or found its home paused. A reader
+that starts again keeps it (the same unacked post comes back), and a home no longer carried takes its
+age with it. A refused post whose skip cannot be stored counts too.
+
