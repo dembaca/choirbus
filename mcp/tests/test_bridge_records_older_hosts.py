@@ -190,8 +190,16 @@ PROVEN = {
         # #1495 (0.132.0, RT-6.63 step 4): trust.State says that the login service's word is only not read yet
         # (`unread`), ownerkeys sets it and foreignrecord counts its wait by foreignterm's clock, which this walk
         # reaches; no reader of a bridge record changed: the tags pass again
+        # #1615: natsbus says an outlived attestation at the heartbeat (`_note_stale_records`), which
+        # this walk reaches; no reader of a bridge record changed: the tags pass again
+        # #1659 (0.133.0): natsbus gained STOP_SEND_WAIT_SEC and STOP_BYE_FLUSH_SEC (NatsBus.stop's bye),
+        # module names this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1538 (0.133.0): ownerkeys never drops the owner's key list record and remembers whose it dropped, which
-        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again;
+        # this walk reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # #1416 (0.133.0): natsbus's renewal rule became the function `renewal_place`, which the console and
+        # the bridge apply too; the rule is unchanged and no reader of a bridge record changed: the tags pass again;
+        # merged with #1615 above (dev at 639c9a72b), the digest recomputed: the tags pass again
+        # merged with #1659 and #1538 above (PR #1541 at 2a135b53e), the digest recomputed: the tags pass again
         # #1494 (0.133.0): decode_attestation reads the optional `owner_key_list` (absent or unknown: says nothing)
         # and everpinned.py judges it, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # the merge of #1521 with #1494 and #1538 (0.133.0): the walk reaches both, no reader changed: again
@@ -201,7 +209,8 @@ PROVEN = {
         # the merge of #1494 part 2 with dev's step 4 of RT-6.63 (`unread`, foreignterm): the walk reaches both, no
         # reader changed: again; the unsigned setting's doubt goes by foreignterm's clock too, the same: again
         # merged with the follow-up of #1538 for a dropped list above: the walk reaches both, no reader changed: again
-        "e03bba5f77142ada40842315c917012afde35a0017eff0b11e2c481244401fb9",
+        # merged with dev at 39fbb8118 (#1615, #1659, #1416 and #1538 there; #1494 and #1635 here), the digest recomputed: the tags pass again
+        "1f52f591e0c0d1e97154c0dc11771b8669c6a60b6a2b3bbd54741508e1ce4e3d",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

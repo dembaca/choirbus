@@ -945,7 +945,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.2 step 3 (0.132.0): turnend.py takes `back`, the BYE of an earlier server process (code lines, no model text).
 # #1494 (0.133.0): SKILL.md and the instructions: `followed` by your human's follow, which may be unsigned (RT-6.64).
 # Merged with dev after RT-6.2 step 3: both texts.
-_MODEL_TEXT_SHA256 = "73562cb4ae20ddc88caf2cfd6a1cc61ae81d84f879cc265d027bd577b7a2c4f1"
+# RT-6.16 step 4 (0.133.0): turnend.py judges a mention as the push does (code lines, no model text).
+# Merged with dev after RT-6.16 step 4: both texts.
+_MODEL_TEXT_SHA256 = "5173f424d6f773910fb6a2c74fc1f1c181dd4c568b92e37e79b22cfe86675dc9"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

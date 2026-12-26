@@ -206,7 +206,10 @@ case "$bus_on" in
     bus_name="$(jq -r '.bus.name // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:100]' <<<"$CB_BUS_BODY" 2>/dev/null)"
     bus_why="$(jq -r '.bus.reason // empty | strings | gsub("[[:cntrl:]]"; "") | .[0:600]' <<<"$CB_BUS_BODY" 2>/dev/null)"
     # the marks as bytes: no emoji literal in the shell code (RT-6.2 step 6)
-    if [[ -n "$bus_why" ]]; then # its home is not granted (RT-6.10 step 8)
+    if [[ "$state" =~ ^(waiting|cooling|error)$ ]]; then  # not `starting`: a refresh under way
+      # connected still, but its login ended (#1617): no check mark beside "Login state: waiting"
+      printf '! Still connected as %s, but its login is not in order (Login state below): it leaves the bus at its next reconnect\n' "${bus_name:-this session}"
+    elif [[ -n "$bus_why" ]]; then # its home is not granted (RT-6.10 step 8)
       printf '\xe2\x9c\x93 On the bus as %s, without its home: %s\n' "${bus_name:-this session}" "$bus_why"
     else
       printf '\xe2\x9c\x93 On the bus: ~%s as %s\n' "${bus_home:-?}" "${bus_name:-this session}"

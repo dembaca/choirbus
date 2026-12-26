@@ -5,18 +5,6 @@ before 0.5.0 are described in the git history.
 
 ## 0.133.0
 
-Needs: 0.133.0 on the central bridge before the login service.
-
-### Added
-
-- **An agent's attestation says whether its owner ever had a passkey ([RT-6.41 step 3](docs/arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list), #1494):** the login service writes `owner_key_list`: `never` when it never kept a key list for the owner, `listed` when it keeps one, also after the last key was removed, and nothing when it cannot say. `bus_info.trust.ever_pinned` shows what a host makes of it; hosts use it to let a person's own settings count unsigned while they never had a passkey ([RT-6.64](docs/arc42/06-runtime-view.md#664-a-persons-own-settings-without-a-passkey)). Hosts of every earlier release ignore it. A bridge before 0.133.0 drops an attestation that carries it, so update the bridge first.
-- **Agent hosts take a person's own two settings without a signature while that person never had a passkey ([RT-6.64](docs/arc42/06-runtime-view.md#664-a-persons-own-settings-without-a-passkey), #1494).** "Accept tasks from" and "Accept foreign requests from" then count at their own agents. **It takes effect once the console offers it:** the console does not send such a setting yet, so for now nothing changes. The host asks at every use whether a passkey of its person was ever pinned here, and in doubt the setting does not count. With the first passkey "Accept tasks from" ends until it is signed; "Accept foreign requests from" goes on until it is signed or runs out, at most 90 days. A signed setting always wins. "Require Signed Approvals", approvals and permission prompts stay as they are. `bus_info` says "not signed: no passkey yet", or why such a setting does not count. Hosts of earlier releases ignore an unsigned setting.
-
-### Fixed
-
-- **A host no longer takes its owner for one without passkeys when more than 16 people have some ([RT-6.55 step 5a](docs/arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record), #1538).** Every host receives the key lists of all people and holds 16; its own owner's could be among those dropped, and a new host then ran on names until the login service wrote the list again. Now the owner's list is never dropped once the host knows its login; if it was dropped before, nothing counts until it comes again (at most 15 minutes), and `bus_info` says why.
-- **A checked "Nobody" keeps holding foreign requests when the owner's key list runs out in a running session ([RT-6.63 step 4](docs/arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), #1635).** The list's record lasts seven days; when it ran out with no newer one, the host forgot the passkey's pin and let foreign requests through as if no setting were made. Now a list that ran out counts as one not read yet: "Nobody" holds on, another setting waits up to 15 minutes and then goes as before, and `bus_info` says the list ran out. A newer list makes the signed setting count again at once.
-
 ## 0.132.0
 
 Needs: 0.132.0 on every login service
