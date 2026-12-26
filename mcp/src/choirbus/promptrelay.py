@@ -314,8 +314,8 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: fl
     pending = _relay.get(rid)
     if pending is None or not pending.to:
         permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
-        await _permission_line(port, rid, f"No open permission prompt `{rid}`: answered in the terminal, "
-                                          "or more than 24 h old.",
+        await _permission_line(port, rid, f"No open permission prompt `{rid}`: it was answered or closed, "
+                                          "or is more than 24 h old.",
                                outcome=permission.LAPSED if rid in _relay.lapsed else "")
         return
     refused = _verdict_refused(port, anchor, (message, at), behavior, pending)

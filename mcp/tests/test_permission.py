@@ -653,7 +653,8 @@ async def test_unknown_id(relay):
     another agent's prompt, so it passes on untouched."""
     c, conn = relay
     assert await server._push_intercept(_item("yes zzzzz"))
-    assert "No open permission prompt `zzzzz`" in c.posted[-1]["message"]
+    assert c.posted[-1]["message"] == ("No open permission prompt `zzzzz`: it was answered or closed, "
+                                       "or is more than 24 h old.")
     n = len(c.posted)
     assert not await server._push_intercept(_item("yes zzzzz", kind="watched_channel"))
     assert len(c.posted) == n and conn.sent == []

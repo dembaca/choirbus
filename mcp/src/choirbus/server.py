@@ -5432,8 +5432,8 @@ async def _push_intercept(item: dict[str, Any]) -> bool:
         behavior, rid = parsed
         client = _get_client()
         permission.note("unknown id", rid, reason=f"{behavior} for an id that is not open")
-        text = (f"No open permission prompt `{rid}`: answered in the terminal, or more "
-                "than 24 h old.")
+        text = (f"No open permission prompt `{rid}`: it was answered or closed, or is "
+                "more than 24 h old.")
         stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
         with unanswered.server_line():  # RT-6.2 step 2: the server's line, no answer
             await _posted(client, await client.post(text, root_id=post.get("id")))
