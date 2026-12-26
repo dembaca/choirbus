@@ -28,10 +28,6 @@ YES, NO = "+1", "-1"
 ASK = 40
 
 
-def ANY(who: str, emoji: str) -> bool:
-    return True
-
-
 def _r(seq: int, emoji: str = YES, kind: str = REACTION, anchor: str = "dembaca") -> Item:
     return Item(seq, anchor, kind, ASK, emoji)
 
@@ -74,7 +70,7 @@ def test_more_than_two_hundred_events_are_all_held_and_evaluated(tmp_path: Path)
     [(ch, keep, dropped)] = b.due(1001.0, ready=True)
     assert ch == "home" and len(keep) == 300 and dropped == []
     b.finish()
-    assert b.settled.is_set() and b.whole and b.take_answered("home", ASK, ANY) and not b.take_answered("home", ASK, ANY)
+    assert b.settled.is_set() and b.whole and {(i.target, i.answer) for i in keep} == {(ASK, True)}
 
 
 # --- whole or lapsed -----------------------------------------------------------------------------
@@ -100,7 +96,7 @@ def test_a_backlog_not_known_to_be_whole_lets_its_answers_lapse(tmp_path: Path,
     [(_ch, keep, dropped)] = b.due(1000.0 + backlog.SETTLE_SEC, ready=True)
     assert keep == [] and _seqs(dropped) == [ASK + 1]
     b.finish()
-    assert b.settled.is_set() and not b.whole and not b.take_answered("home", ASK, ANY)
+    assert b.settled.is_set() and not b.whole and not any(i.answer for i in keep)  # its answer lapsed
 
 
 def test_a_start_of_zero_is_never_whole(tmp_path: Path) -> None:
@@ -231,21 +227,12 @@ def _held_request() -> foreignhold.Held:
                             by="an earlier process")
 
 
-@pytest.mark.parametrize("case", [
-    ("dembaca", "two"),     # the owner's keycap: it counts only in the process that sent the ask
-    ("bob", "two"),         # another person's
-    ("dembaca", YES),       # no answer of the server's ask
-    ("dembaca", "four"),    # a keycap the ask does not offer
-])
 async def test_a_held_requests_old_ask_is_asked_anew_whatever_the_backlog_holds(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: tuple[str, str]) -> None:
+        monkeypatch: pytest.MonkeyPatch) -> None:
     """An ask an earlier process sent is closed and asked anew by the new one, also where a whole backlog holds the
     owner's answer to it (RT-6.65, RT-6.63 step 7): only the process that sent an ask knows its slot."""
-    who, emoji = case
     cleared: list[str] = []
     asked: list[str] = []
-    b = Backlog(tmp_path / "m.json", {}, now=1000.0)
-    b.answered[("home", 40)] = [(who, emoji)]
 
     async def close_ask(client: Any, held: Any) -> None:
         pass
@@ -261,7 +248,6 @@ async def test_a_held_requests_old_ask_is_asked_anew_whatever_the_backlog_holds(
     g = foreigngate.Gate(inbox=SimpleNamespace(client=SimpleNamespace(), _bot_user_id="bot1"))
     await g._ask_again(_held_request(), SimpleNamespace(), SimpleNamespace())
     assert (cleared, asked) == (["n1:home:40"], ["p1"])
-    assert b.answered  # the backlog's record of it is read by nobody
 
 
 # --- the record's `cut` and the hello --------------------------------------------------------------
@@ -418,8 +404,7 @@ async def test_a_backlog_that_comes_before_the_channel_record_is_held_not_droppe
     assert people == [] and not bus.backlog.settled.is_set()
     await _publish_record(rig, bus, bus.backlog.cuts_id)
     await until(lambda: len(people) == 1, timeout=5, what="the held answer")
-    assert people[0].stream_seq == yes and people[0].replayed and bus.backlog.whole
-    assert bus.backlog.take_answered("home", ask, ANY)
+    assert people[0].stream_seq == yes and people[0].replayed and bus.backlog.whole  # the answer handed on
 
 
 
@@ -591,7 +576,7 @@ def test_a_yes_withdrawn_after_the_login_is_no_answer(tmp_path: Path) -> None:
     [(_ch, keep, dropped)] = b.due(1005.0, ready=True)
     assert _seqs(keep) == [61] and _seqs(dropped) == [45, 60]
     b.finish()
-    assert not b.take_answered("home", ASK, ANY)
+    assert not any(i.answer for i in keep)  # no answer handed on
 
 
 def test_a_new_streams_new_posts_below_the_start_arrive(tmp_path: Path) -> None:
@@ -638,7 +623,7 @@ def test_a_quick_restart_hands_on_nothing_the_previous_process_handled(tmp_path:
     [(_ch, keep, dropped)] = b.due(1001.0 if whole else 1000.5 + backlog.SETTLE_SEC, ready=True)
     assert _seqs(keep) == [ASK + 5] and _seqs(dropped) == [ASK + 3, ASK + 4]
     b.finish()
-    assert not b.take_answered("home", ASK, ANY)
+    assert not any(i.answer for i in keep)  # the yes 43 the previous process handled: not handed on again
 
 
 # --- the fourth review of #1553 -----------------------------------------------------------------------
@@ -662,6 +647,7 @@ def test_a_backlog_is_whole_only_where_each_logins_consumer_begins_at_number_1(t
         d = _delivery(ASK + 1 + n, "reaction")
         assert bus._backlog_holds(d._replace(ack=natsbus.Ack(ASK + 1 + n, cseq, now - 99, 0)))
     b.cut = (b.cuts_id, frozenset())
-    assert len(b.due(now + backlog.SETTLE_SEC, ready=True)) == 1
+    [(_ch, keep, _dropped)] = b.due(now + backlog.SETTLE_SEC, ready=True)
     b.finish()
-    assert b.whole == whole and b.take_answered("home", ASK, ANY) == whole
+    read_back = [i for i in keep if i.answer and not i.live]  # what came live after a later login goes on anyway
+    assert b.whole == whole and _seqs(read_back) == ([ASK + 1] if whole else [])

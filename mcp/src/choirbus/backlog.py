@@ -422,7 +422,6 @@ class Backlog:
                        for ch, start in starts(asks, self.prior, self.now).items()}
         self.cuts_id = ""  # the id of the login the record must name; "" once no hello asks any more
         self.cut: tuple[str, frozenset[str]] | None = None  # the record's `cut` as read last
-        self.answered: dict[tuple[str, int], list[tuple[str, str]]] = {}
         self.settled = asyncio.Event()
         self.whole = True  # every channel's backlog was whole (`due`)
         self.login_at = 0.0   # the last login that succeeded: SETTLE_SEC runs from it
@@ -552,7 +551,7 @@ class Backlog:
         c = self._chans[ch]
         processed, today = self._processed(ch)
         keep = survivors(c.items, c.asks, processed, today) if whole else lapsed(c.items, today)
-        self._note(ch, keep, whole)
+        self._note(ch, whole)
         dropped = _others(c.items, keep)
         c.items, c.judged = [], True
         self.whole = self.whole and whole
@@ -579,13 +578,10 @@ class Backlog:
         """The channel's verdict and what came meanwhile are handed on: its deliveries go the usual way."""
         self._chans[ch].done = True
 
-    def _note(self, ch: str, keep: list[Item], whole: bool) -> None:
-        """The asks a whole backlog answered (`take_answered`); a lapse is logged."""
-        if whole:
-            for i in keep:
-                if i.answer and i.kind != UNREACTION:
-                    self.answered.setdefault((ch, i.target), []).append((i.anchor, i.emoji))
-        else:
+    @staticmethod
+    def _note(ch: str, whole: bool) -> None:
+        """A lapse is logged."""
+        if not whole:
             log.info("backlog: the answers read back in %s lapse: the backlog is not known to be whole", ch)
 
     def finish(self) -> None:
@@ -595,11 +591,6 @@ class Backlog:
         if not self._open():
             self.cuts_id = ""
             self.settled.set()
-
-    def take_answered(self, ch: str, seq: int, counts: Callable[[str, str], bool]) -> bool:
-        """Whether the whole backlog held an answer to that ask that `counts` (person's anchor, emoji or
-        choice) takes: the asked person's valid answer alone (once: a second call says no)."""
-        return any(counts(who, emoji) for who, emoji in self.answered.pop((ch, seq), []))
 
     def handled(self, ch: str, seq: int, at: float = 0.0) -> None:
         """The bus's cursor of `ch` passed `seq` (a person's event handed on or dropped; `at` its server time,
