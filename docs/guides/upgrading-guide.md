@@ -34,6 +34,15 @@ nothing is lost, and updating the hosts removes the warning
 
 **Rolling back:** the login service before the bridge, for the same reason.
 
+**One new NATS right, with a NATS of your own.** The login service and the bridge now each write a small status record
+for the console's Stats page ([RT-6.66](../arc42/06-runtime-view.md#666-the-central-services-status-records)). Give the
+login service's JetStream user the publish right `presence.service.auth.v1`
+([`nats-server.example.conf`](../../services/auth/nats-server.example.conf)) and reload NATS; the chart's NATS has it.
+Without it nothing else fails: NATS refuses the record, the login service says "the status record was not published"
+once in its log and goes on, and the console's tile for it, once built, says "no report". The bridge's right
+(`presence.service.bridge.v1`) comes with its credential from the new login service: a bridge updated first logs the
+same line once and writes its record from its next credential on, within the hour.
+
 ## Upgrading to 0.132.0: the lobby is set, not assumed
 
 **Order: the console and the bridge, then the login service, then the hosts.** It differs from the order of every

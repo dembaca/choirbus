@@ -24,6 +24,7 @@
     "presence.bot.*.v1",
     "bridge.members.mattermost.*",
     "bridge.chatid.mattermost.*",
+    "presence.service.bridge.v1",
     "bus.hu.<HOME>.*",
     "presence.bridge.<HOME>.v1",
     "goals.<HOME>.v1",

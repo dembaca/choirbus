@@ -3521,3 +3521,38 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 2 | The trust carrier not read to its end, a lock, an unreadable store, a key list record (an empty one too) | No unsigned record counts; the signed defaults hold |
 | 2 | A host before this release | It refuses the envelope and keeps what holds without a record |
 | 4 | A host that has not read the key list record yet | It acts on the unsigned record until it reads the key list record, at most 15 minutes after the key was stored: then the attestation that said `"never"` has ended, and the next one says `"listed"` |
+
+## 6.66 The central services' status records
+
+**Purpose:** The login service and the bridge each say how they are in a small record on NATS, which the console's Stats page will show operators as a tile ([ADR-044, part 2](09-architecture-decisions.md#adr-044-monitoring-of-the-central-components-with-prometheus-and-grafana-then-service-health-in-the-console), #1406 part 6). Built: the two writers and the rights; the console's reader and tiles are not (part 7).
+
+**Trigger:** Every 60 s in each service, and at once when its state changes.
+
+**Participants:** Login service, Central bridge; NATS server (the stream `PRESENCE`), Operator console (reader, not built)
+
+**Quality goal illustrated:** `#robust` A dead or faulty central service shows without a monitoring stack; `#secure` No agent can write or read a service's record
+
+### Sequence
+
+1. **The record.** JSON on `<presence>.service.auth.v1` (login service) and `<presence>.service.bridge.v1` (bridge), the last per subject in `PRESENCE`, under 512 bytes: `v` (1), `service` (`auth`, `bridge`), `iat`, `every` (60, the interval in seconds), `started` (the process's start), `state` (`ok`, `fault`), `since` (the last change of `state`), `reason` (always set) and two numbers. All times are Unix seconds. It names no home, agent, person, login or host. Exactly one instance of each service runs ([ADR-033](09-architecture-decisions.md#adr-033-a-helm-chart-for-the-central-components) points 1 and 5), so there is no instance id. The subject has four tokens: `<presence>.*.*`, which every presence consumer carries, does not match it.
+2. **State and reason** come from the checks each service already has; the record judges one thing itself, how long the bridge may be without Mattermost. `reason` is one word of a closed list, never free text, and `none` while `state` is `ok`. `since` moves when `state` changes, not when only the reason does.
+
+   | Service | `reason` | From | Numbers |
+   | --- | --- | --- | --- |
+   | Login service | `none`; `keycloak`: Keycloak did not answer the last probe | the minute's probe of the signing keys' address (`token.Probe`, [section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)), which now runs whether or not the metrics page is on; nothing is written before its first result | `logins_1h`: credentials issued in the last hour; `refused_1h`: requests refused or left unanswered in it. Both from the increments of `choirbus_auth_logins_total`, kept in 60 buckets of a minute (`callout/loginmetrics.go`: `hourWindow`), 0 after a restart |
+   | Bridge | `none`; `failed`: a part it cannot run without stopped; `mattermost`: no connection to Mattermost for 60 s, so a short reconnect is no fault, and `since` is then when the connection went; `homes_stuck`: a home retries for too long or its reader stopped. Of several the first in this order: Mattermost explains stuck homes, not the other way round | `failed` and `homes_stuck`: what `/healthz` answers 503 for (`cmd/bridged/health.go`). `mattermost`: the value of `choirbus_bridge_connected{to="mattermost"}`; the probe does not follow it, since a restart mends no outage of Mattermost | `oldest_undelivered_sec` and `homes_stuck`, the values of `choirbus_bridge_oldest_undelivered_seconds` (whole seconds) and `choirbus_bridge_homes_stuck` |
+
+3. **Writing.** Each service looks at its state once a second in a goroutine of its own and publishes when the reason changed or 60 s have passed (`internal/app/statusrecord.go`, `cmd/bridged/statusrecord.go`); the bridge also writes a `failed` it has not written yet as it stops. The login service publishes with its JetStream user, the bridge with its credential, each only its own record. Each publish waits for the server's answer to a flush, at most 5 s, which is how a refusal is seen (the stream acknowledges nothing).
+4. **Reading.** An operator's presence consumer carries the filter `<presence>.service.*.v1` (`consumers/person.go`: `personFilters`), which overlaps none of its other filters. No agent's consumer, no member's reader, not the bridge's nor the metrics consumer delivers the records, and no credential but the two writers' may publish them ([section 8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)). A record's `iat` and `every` let a reader tell one that stopped coming (the tile's "no report"). Hosts never get these records, so older hosts have no row in [section 8.1](08-crosscutting-concepts.md#81-records-across-versions).
+5. **Fixtures.** `tests/vectors/status-records/auth.json` and `bridge.json` are what the two writers emit; each writer's test compares its file byte for byte (`go test ./internal/app` in `services/auth`, `./cmd/bridged` in `services/bridge`, each with `-run ConsolesFixture -update-status-records` to rewrite it).
+
+### Error Handling
+
+| Step | Failure | System Response |
+|------|---------|----------------|
+| 3 | The NATS server's configuration lacks the login service's publish right (a NATS of one's own, not updated) | NATS refuses the record. The login service logs "the status record was not published" once per process, leaves the refusal out of its connection's error log, and tries again every 60 s, so a reload that grants the right needs no restart. Logins are untouched: the writer shares only the connection with them |
+| 3 | A login service before this release: the bridge's credential lacks the right | The same in the bridge: one line, then silence, and it tries again every 60 s; the mirroring of posts and the people's posts go on. The right comes with the bridge's next credential from a newer login service, within the hour |
+| 3 | No connection to NATS | The publish fails after at most 5 s in the writer's goroutine, logged like a refusal; nothing else waits for it |
+| 3 | The login service's probe of Keycloak cannot be made | No record; the log says "no probe of Keycloak" |
+| 4 | A service is down, or older than this release | No record, or one that grows old: the reader's "no report" |
+| 4 | A console before part 7, or a login service before this release serving a newer console | Nothing reads the records; an older login service's consumer has no filter for them |
