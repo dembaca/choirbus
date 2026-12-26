@@ -229,7 +229,9 @@ PROVEN = {
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # trial 0.133.0 round 7: #1666 (NatsBus.stop: no drain, `_let_the_send_end`), which the walk reaches; no
         # reader of a bridge record changed: the tags pass again
-        "5677f55b4961eb8a9af793c2179eceb1ac997f7f14c7ca0acca17000a88b1410",
+        # trial 0.133.0 round 7: #1664 (ownerkeys.overlay: RAN_OUT, #1635), which the walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        "10144adca1bcd0c04a9666feeb1b7381afb3037f1dad610abc8a0dc8ecce65a4",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
