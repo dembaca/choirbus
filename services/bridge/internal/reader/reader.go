@@ -171,7 +171,7 @@ func (r *Reader) retry(ctx context.Context, m *nats.Msg,
 		if errors.As(err, &refused) {
 			r.Log.Warn("bridge: refused, skipped", "home", r.Home,
 				"subject", m.Subject, "error", err)
-			return r.delivered(r.skipRefused(ctx, m, refused.Status))
+			return r.skip(ctx, m, refused.Status, since)
 		}
 		if ctx.Err() != nil {
 			return nil
@@ -195,6 +195,16 @@ func (r *Reader) retry(ctx context.Context, m *nats.Msg,
 			wait *= 2
 		}
 	}
+}
+
+// skip ends the wait of a refused post. A skip that cannot be stored stops the
+// reader with the post still undelivered, so it counts in the age from since.
+func (r *Reader) skip(ctx context.Context, m *nats.Msg, status int, since time.Time) error {
+	err := r.skipRefused(ctx, m, status)
+	if err != nil {
+		r.MarkUndelivered(since)
+	}
+	return r.delivered(err)
 }
 
 // skipRefused moves past a message Mattermost refused for good and then reports it to

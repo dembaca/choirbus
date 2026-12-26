@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,9 +41,10 @@ func TestTheMetricsPage(t *testing.T) {
 		return w
 	}
 	w := ask(http.MethodGet, "/metrics")
-	if w.Code != http.StatusOK || w.Body.String() != quietPage ||
-		w.Header().Get("Content-Type") != "text/plain; version=0.0.4; charset=utf-8" {
-		t.Fatalf("%d %q\n%s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	got := []string{http.StatusText(w.Code), w.Header().Get("Content-Type"), w.Body.String()}
+	want := []string{"OK", "text/plain; version=0.0.4; charset=utf-8", quietPage}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%q, want %q", got, want)
 	}
 	h.stuckOn(true)
 	h.failed.Store(true)
@@ -81,37 +83,44 @@ func freeAddr(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-func TestTheMetricsListenerOffOnAndUnbindable(t *testing.T) {
-	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	page := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "page") })
-	answers := func(addr string) bool {
-		client := &http.Client{Timeout: time.Second}
-		res, err := client.Get("http://" + addr + "/metrics")
-		if err != nil {
-			return false
-		}
-		_ = res.Body.Close()
-		return true
+// answers says whether something serves /metrics on addr.
+func answers(addr string) bool {
+	client := &http.Client{Timeout: time.Second}
+	res, err := client.Get("http://" + addr + "/metrics")
+	if err != nil {
+		return false
 	}
-	addr := freeAddr(t)
-	stop, err := serve(config.Config{Listen: "127.0.0.1:0"}, http.NotFoundHandler(), page, quiet)
+	_ = res.Body.Close()
+	return true
+}
+
+var (
+	quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+	page  = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "page") })
+)
+
+// served says whether addr answers while the bridge serves with metrics on listen.
+func served(t *testing.T, listen, addr string) bool {
+	t.Helper()
+	stop, err := serve(config.Config{Listen: "127.0.0.1:0", MetricsListen: listen}, http.NotFoundHandler(), page, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if answers(addr) {
+	defer stop()
+	return answers(addr)
+}
+
+func TestTheMetricsListenerOffAndOn(t *testing.T) {
+	addr := freeAddr(t)
+	if served(t, "", addr) {
 		t.Fatal("off, yet something answers")
 	}
-	stop()
-
-	stop, err = serve(config.Config{Listen: "127.0.0.1:0", MetricsListen: addr}, http.NotFoundHandler(), page, quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !answers(addr) {
+	if !served(t, addr, addr) {
 		t.Fatal("on, yet nothing answers")
 	}
-	stop()
+}
 
+func TestAnUnbindableMetricsListenerFailsTheStart(t *testing.T) {
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +138,7 @@ func TestTheMetricsListenerOffOnAndUnbindable(t *testing.T) {
 
 // The oldest across the carried homes; a home that is stopped takes its age with it.
 func TestCarrierOldestUndelivered(t *testing.T) {
-	c := &carrier{log: slog.New(slog.NewTextHandler(io.Discard, nil)), running: map[string]*carried{}}
+	c := &carrier{log: quiet, running: map[string]*carried{}}
 	if _, ok := c.oldestUndelivered(); ok {
 		t.Fatal("no home, yet a post waits")
 	}
