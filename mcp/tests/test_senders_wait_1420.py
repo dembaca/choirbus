@@ -120,6 +120,16 @@ def test_synced_for_counts_from_the_turn_to_synced() -> None:
     assert bus._synced_at == first and bus.synced_for() < 1
 
 
+def test_the_sync_time_is_noted_before_on_synced_judges_again() -> None:
+    """#1401 and #1420: what on_synced judges again must see a fresh sync, so it gets the grace."""
+    bus = object.__new__(natsbus.NatsBus)
+    bus._synced, bus._synced_at, bus._presence_read = False, 0.0, False
+    seen: list[float | None] = []
+    bus.on_synced = lambda: seen.append(bus.synced_for())
+    bus._replay_read()
+    assert len(seen) == 1 and seen[0] is not None and seen[0] < 1
+
+
 # --- with a real nats-server -------------------------------------------------------------------
 
 

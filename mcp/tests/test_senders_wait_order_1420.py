@@ -32,3 +32,20 @@ async def test_a_post_waiting_for_its_sender_holds_the_posts_behind_it_in_their_
 
     assert p.reached() == posts  # per sender and overall: the order they came in
     assert first >= WAIT * 0.9  # STRANGER's post, its sender known, did not get ahead of the unread sender
+
+
+async def test_many_unread_senders_in_a_row_hold_the_inbox_for_one_wait_not_one_each(
+        start: Callable[[], Process], monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setattr(nats_port, "SENDER_WAIT_SEC", WAIT)
+    p, now = start(), time.time()
+    await p.replayed(now)
+    monkeypatch.setattr(p.bus, "synced_for", lambda: None)
+    await p.inbox.ensure_connected()
+
+    began = time.monotonic()
+    posts = [await p.dm(seq, now + seq, "agent-" + letter * 26) for seq, letter in enumerate("cdefgh", 1)]
+    await until(lambda: len(p.reached()) == len(posts), timeout=len(posts) * WAIT + 5, what="all posts")
+    took = time.monotonic() - began
+
+    assert p.reached() == posts
+    assert WAIT * 0.9 <= took < WAIT * 2  # one wait each would be six
