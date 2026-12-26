@@ -112,12 +112,22 @@ func DecodeClaim(body []byte) (Claim, error) {
 	if to, ok := obj["to"].(string); ok && agentOK(to) {
 		c.To = to
 	}
-	// natsbus.decode_claim_since: a number in (0, 1e12) seconds, else none.
-	if since, ok := obj["since"].(float64); ok && since > 0 && since < 1e12 {
-		whole := math.Floor(since)
-		c.Since = time.Unix(int64(whole), int64(math.Round((since-whole)*1e9)))
-	}
+	c.Since = claimSince(obj["since"])
 	return c, nil
+}
+
+// claimSince is natsbus.decode_claim_since: a number in (0, 1e12) seconds,
+// else none (the zero time).
+func claimSince(v any) time.Time {
+	since, ok := v.(float64)
+	if !ok {
+		return time.Time{}
+	}
+	if since <= 0 || since >= 1e12 {
+		return time.Time{}
+	}
+	whole := math.Floor(since)
+	return time.Unix(int64(whole), int64(math.Round((since-whole)*1e9)))
 }
 
 // renewalPlace is natsbus.renewal_place (RT-6.38 step 1, #1416): the place a
@@ -133,7 +143,10 @@ func renewalPlace(since, at, kept time.Time, inView bool) (time.Time, bool) {
 	if inView {
 		place = kept
 	}
-	if at.Sub(place) > RenewSinceMax || place.After(at) || !inView && at.Sub(since) < RenewMinAge {
+	if at.Sub(place) > RenewSinceMax || place.After(at) {
+		return time.Time{}, false
+	}
+	if !inView && at.Sub(since) < RenewMinAge {
 		return time.Time{}, false
 	}
 	return place, true

@@ -66,6 +66,25 @@ type renewalVector struct {
 
 func epoch(s float64) time.Time { return time.Unix(0, 0).Add(secs(s)) }
 
+// replayVector feeds a vector's claims and renewals to c and marks each
+// claimant fresh in snap at now.
+func replayVector(t *testing.T, c *Claims, snap *Snapshot, now time.Time, v renewalVector) {
+	t.Helper()
+	for i, ev := range v.Events {
+		msg := map[string]any{"v": 1}
+		if ev.Since != nil {
+			msg["since"] = *ev.Since
+		}
+		data, _ := json.Marshal(msg)
+		body, err := DecodeClaim(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.ObservedClaim("home", ev.Name, uint64(i+1), epoch(ev.At), body)
+		fresh(snap, now, ev.Name)
+	}
+}
+
 func TestTheRenewalVectorsOrderAsOnTheMCPServer(t *testing.T) {
 	raw, err := os.ReadFile("../../../../tests/vectors/crown-renewal.json")
 	if err != nil {
@@ -84,19 +103,7 @@ func TestTheRenewalVectorsOrderAsOnTheMCPServer(t *testing.T) {
 			c.Begin()
 			c.Commit()
 			snap := New()
-			for i, ev := range v.Events {
-				msg := map[string]any{"v": 1}
-				if ev.Since != nil {
-					msg["since"] = *ev.Since
-				}
-				data, _ := json.Marshal(msg)
-				body, err := DecodeClaim(data)
-				if err != nil {
-					t.Fatal(err)
-				}
-				c.ObservedClaim("home", ev.Name, uint64(i+1), epoch(ev.At), body)
-				fresh(snap, now, ev.Name)
-			}
+			replayVector(t, c, snap, now, v)
 			c.Seed(now)
 			var got []string
 			for _, k := range c.Qualified("home", snap, CrownWindow, nil) {
