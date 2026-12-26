@@ -24,17 +24,8 @@ export function CrownIcon({ size = 13, label }: { size?: number; label?: string 
 
 /** A guest's mark (an agent that visits a channel it does not call home): a doorframe with
  * an arrow going in from the left. */
-export function GuestIcon({ size = 13, label }: { size?: number; label?: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-      role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
-      {label && <title>{label}</title>}
-      <path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5" />
-      <path d="M3 12h11M10 8l4 4-4 4" />
-    </svg>
-  )
-}
+export const GuestIcon = ({ size = 13, label }: { size?: number; label?: string }) =>
+  <RowIcon size={size} label={label} d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5M3 12h11M10 8l4 4-4 4" />
 
 export function SunIcon() {
   return (
@@ -42,6 +33,17 @@ export function SunIcon() {
       strokeWidth="2" strokeLinecap="round" aria-hidden="true">
       <circle cx="12" cy="12" r="4" />
       <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+    </svg>
+  )
+}
+
+/** A mandate's last 24 h (#1264): an hourglass, a mark of its own (no other one means "ends soon").
+ * Decorative: its wrapper carries the label. */
+export function HourglassIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 2h12M6 22h12M7 2v4l5 6-5 6v4M17 2v4l-5 6 5 6v4" />
     </svg>
   )
 }
@@ -90,11 +92,13 @@ export function SpeechBubbleIcon({ size = 14, label = "Thread" }: { size?: numbe
   )
 }
 
-/** A row's actions as marks; decorative, the button carries the name and the tooltip. */
-function RowIcon({ d, size = 16 }: { d: string; size?: number }) {
+/** A mark of one line: labelled, or decorative where its button carries the name and the tooltip. */
+function RowIcon({ d, size = 16, label }: { d: string; size?: number; label?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      {label && <title>{label}</title>}
       <path d={d} />
     </svg>
   )
@@ -107,7 +111,12 @@ export const TrashIcon = () => <RowIcon d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M1
 export const KeyIcon = () => <RowIcon size={14} d="M8 11a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM11 12l9-9M16 7l3 3" />
 /** A badge's "Remove", and "Cancel". */
 export const CrossIcon = () => <RowIcon size={12} d="M5 5l14 14M19 5L5 19" />
+/** Something others get (the Manage page's "What others get"). */
+export const CheckIcon = () => <RowIcon size={14} d="M5 12.5l4.5 4.5L19 7.5" />
 export const RenewIcon = () => <RowIcon size={14} d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
+/** A clock: something is signed and not yet taken over everywhere. */
+export const ClockIcon = ({ label }: { label: string }) =>
+  <RowIcon size={13} label={label} d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 7v5l3.5 2" />
 /** An approval class: a pencil where it needs a signature, struck through where it does not. */
 export const SignIcon = ({ signed }: { signed: boolean }) =>
   <RowIcon d={`M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4${signed ? "" : "M3 3l18 18"}`} />

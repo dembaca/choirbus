@@ -7,7 +7,7 @@ import { OtherHomes } from "./TrustFollow"
 import { useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
-import { BotIcon, CrossIcon, Crown, PencilIcon, TrashIcon } from "./icons"
+import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon } from "./icons"
 import "./Homes.css"
 
 /** A home's name: `[a-z0-9][a-z0-9_-]{0,63}` (the login service's rule). */
@@ -126,12 +126,18 @@ export function mandateLook(m: NonNullable<HomeAgents["mandate"]>, now: number):
   return { text: `expires in ${hours > 0 ? `${hours} h` : `${Math.max(1, Math.ceil(left / 60_000))} min`}`, tone: "soon" }
 }
 
-/** The mark beside a mandate (#1264): red when it ended, yellow within its last 24 h. `now` is the
+/** The mark beside a mandate (#1264), inline so its line keeps one line's height: `expired <date>` in red once
+ * it ended, a yellow hourglass with `expires in …` as its label and tooltip within its last 24 h. `now` is the
  * page's clock, renewed each minute (`useNow` in HomesPage), so an open page turns it by itself. */
 function MandateMark({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
   const look = m ? mandateLook(m, now) : null
   if (look === null) return null
-  return <span className={`homes-mandate homes-mandate--${look.tone}`} role="status">{look.text}</span>
+  if (look.tone === "expired") return <span className="homes-mandate homes-mandate--expired" role="status">{look.text}</span>
+  return (
+    <span className="homes-mandate homes-mandate--soon" role="img" aria-label={look.text} title={look.text}>
+      <HourglassIcon />
+    </span>
+  )
 }
 
 /** How the page names the ask modes; the values and the chat command stay. */
@@ -160,8 +166,10 @@ function AskModeSetting({ h, a, d, set, onAct }: SettingProps) {
 function MandateNow({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
   return (
     <>
-      <span className="homes-setting__now">Accept tasks from: {m ? <><Crown /> of {mandateText(m)} (<SetBy who={m} />)</> : "Coordinator"}</span>
-      <MandateMark m={m} now={now} />
+      <span className="homes-setting__now">
+        Accept tasks from: {m ? <><Crown /> of {mandateText(m)} (<SetBy who={m} />)</> : "Coordinator"}
+        {m && <> <MandateMark m={m} now={now} /></>}
+      </span>
     </>
   )
 }
@@ -269,8 +277,9 @@ interface SectionProps {
 const settingProps = ({ home, draft, setDraft, onAct }: SectionProps): SettingProps =>
   ({ h: home.name, a: home.agents, d: draft ?? AGENTS_EMPTY, set: setDraft ?? (() => {}), onAct })
 
-/** One home's ask mode and mandate, side by side. No hooks: the drafts live in the page. */
-export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; homes?: TaskHomes }) {
+/** One home's ask mode and mandate, side by side, and below them the signed settings' "Sign" and "Discard"
+ * (`pair`, #1594). No hooks: the drafts live in the page. */
+export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; pair?: ReactNode; homes?: TaskHomes }) {
   const s = settingProps(p)
   return (
     <section className="homes-section" aria-label={`Coordination Settings of ${s.h}`}>
@@ -280,6 +289,7 @@ export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; ho
         {p.signing}
         <MandateSetting {...s} now={p.now ?? Date.now()} homes={p.homes ?? NO_TASK_HOMES} />
       </div>
+      {p.pair}
     </section>
   )
 }
@@ -523,16 +533,18 @@ function MandateActs({ home, open, now, onEdit, onAct }: CellProps) {
 }
 
 /** "Tasks from": the home's own coordinator, or under a mandate the coordinator of the home it names, its end
- * date on a line of its own. */
+ * date and mark on the same line where they fit. */
 function TasksCell(p: CellProps) {
   const m = p.home.agents?.mandate
   const dated = m?.until && mandateLook(m, p.now)?.tone !== "expired"
   return (
     <div className="home-row__cell home-row__tasks">
       <span className="home-row__label">Tasks from</span>
-      <span className="home-row__value">{m ? <span><Crown /> of {m.home}</span> : "Coordinator"}</span>
-      {dated && <span className="home-row__note">until {m.until}</span>}
-      <MandateMark m={m} now={p.now} />
+      <span className="home-row__value">
+        {m ? <span><Crown /> of {m.home}</span> : "Coordinator"}
+        {dated && <span className="home-row__note">until {m.until}</span>}
+        <MandateMark m={m} now={p.now} />
+      </span>
       <MandateActs {...p} />
     </div>
   )
@@ -862,7 +874,7 @@ function draftsAfter(was: Record<string, Draft>, body: HomeAct): Record<string, 
 }
 
 /** The forms of one open home, in their order. No hooks: the drafts live in the page. */
-function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now, signing, homes }: {
+function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now, signing, pair, homes }: {
   home: HomeRecord
   names: Record<string, string>
   draft?: Draft
@@ -872,6 +884,7 @@ function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgent
   onAct: Act
   now: number
   signing?: ReactNode
+  pair?: ReactNode
   homes: TaskHomes
 }) {
   const typed = { home, draft, setDraft, onAct }
@@ -880,7 +893,7 @@ function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgent
     <>
       <PurposeSetting {...typed} />
       <MembersSetting {...typed} names={names} />
-      <CoordinationSettings {...agents} signing={signing} homes={homes} />
+      <CoordinationSettings {...agents} signing={signing} pair={pair} homes={homes} />
       <HomeActions {...typed} />
       <DebugSection {...agents} />
     </>
@@ -889,16 +902,19 @@ function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgent
 
 /** The Manage page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
  * for the agent count per home. */
-export function Homes({ api, me, cards, onAddAgent, follow }: {
+export function Homes({ api, me, cards, onAddAgent, follow, onMe }: {
   api: ConsoleApi; me: Operator | null; cards?: AgentCard[]; onAddAgent?: (home: string) => void
   /** The home of another person whose follow form is open from the start (RT-6.54 step 9). */
   follow?: string
+  /** `/v1/me` as it answered after a fresh login in the pop-up (#1594). */
+  onMe?: (me: Operator) => void
 }) {
-  return me === null ? null : <HomesPage api={api} me={me} cards={cards} onAddAgent={onAddAgent} follow={follow} />
+  return me === null ? null : <HomesPage api={api} me={me} cards={cards} onAddAgent={onAddAgent} follow={follow} onMe={onMe} />
 }
 
-function HomesPage({ api, me, cards, onAddAgent, follow }: {
+function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
   api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void; follow?: string
+  onMe?: (me: Operator) => void
 }) {
   const on = me.homes !== false
   // Administration has no action for anyone but the operators (#927): no tab for the others
@@ -942,8 +958,8 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
   }, [])
 
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
-  const { approvals, foreign, settings, inRow, cells, selects, memberParts } =
-    useHomeSettings({ api, me, data, mine, open: openHome.open })
+  const { approvals, foreign, settings, inRow, notesInRow, cells, selects, pair, memberParts } =
+    useHomeSettings({ api, me, data, mine, open: openHome.open, onMe })
 
   const count = agentCounts(cards)
   return (
@@ -961,7 +977,8 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
         <div className="homes">
           {error && <div className="notice" role="alert"><span>{error}</span></div>}
           {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
-          <TrustSection a={approvals} f={foreign} s={settings} api={api} me={me} cards={cards} data={data} inRow={inRow} />
+          <TrustSection a={approvals} f={foreign} s={settings} api={api} me={me} cards={cards} data={data} inRow={inRow}
+            notesInRow={notesInRow} onMe={onMe} />
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
@@ -971,7 +988,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow }: {
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
                 <HomeForms home={home} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
-                  signing={selects(home.name, home.public)}
+                  signing={selects(home.name, home.public)} pair={pair(home.name)}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
               </HomeRow>
