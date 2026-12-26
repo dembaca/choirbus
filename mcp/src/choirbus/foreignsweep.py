@@ -17,7 +17,7 @@ from .foreignask import ASKED_TEXT, PERSON, ask_texts, owner, showable
 from .foreignhold import Held
 from .foreignrecord import Setting
 from .foreignslot import Sent
-from .foreignpost import UNREAD, close_open, lost, off_loop, original, system_reply
+from .foreignpost import UNREAD, again_note, close_ask, close_open, lost, off_loop, original, system_reply
 
 log = logging.getLogger(__name__)
 
@@ -154,8 +154,24 @@ async def write_asked(g: Any, held: Held, sent: Sent) -> bool:
     except foreignhold.Busy:
         g.once_in(f" asked {held.post} {sent.slot}", fg.RETRY_SEC, lambda: write_asked(g, held, sent))
         return True
-    await close_open(g.client, replace(held, ask=sent.ask))
+    if closed := await close_open(g.client, replace(held, ask=sent.ask)):
+        _tell_of_the_next(g, held.key, closed)
     return False
+
+
+async def close_to_ask_anew(g: Any, held: Held) -> None:
+    """The ask for `held`, taken off its entry to ask about the post anew, closed; its thread is told of the next."""
+    _tell_of_the_next(g, held.key, await close_ask(g.client, held))
+
+
+def _tell_of_the_next(g: Any, entry: str, closed: str = "") -> None:
+    """The threads of the closed asks of `entry`, `closed` among them, told once where the post was asked about anew
+    (`Slots.due_notes`): from here once the next ask is out, whichever comes later. In a task: no ask waits for it."""
+    if closed:
+        foreignhold.slots.replaced(entry, closed)
+    ask, olds = foreignhold.slots.due_notes(entry)
+    for old in olds:
+        g.shielded(again_note(g.client, old, ask))
 
 
 async def free_slot(g: Any, held: Held, slot: int, again: bool = False) -> None:
@@ -236,6 +252,7 @@ async def _send_ask(g: Any, a: _Asking) -> str:
     foreignhold.slots.went_out(held.key, sent)
     if not await write_asked(g, held, sent):
         return fg.WAITS
+    _tell_of_the_next(g, held.key)
     if not foreignhold.held_for(held.agent).get(held.post, held).told:
         await system_reply(client, held, ASKED_TEXT)
         await write_later(g, held.key, foreignhold.update, told=True)

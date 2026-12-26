@@ -18,6 +18,8 @@ PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 ASKED_TEXT = "This agent asked its person about this request."
 WRITE_AGAIN_TEXT = "This agent could not read your request again after a restart: please write it again."
 ONCE_TEXT = "Released once."  # after "Yes, and here" that counted as "Once" (Mattermost, no newer record)
+# in the thread of an ask closed because the post was asked about anew; the bridge links the new ask's id (RT-6.15)
+ASKED_AGAIN_TEXT = "Asked again: {ask}. Please answer there."
 ONCE_MANAGE_TEXT = "Released once. To approve this person for good: Manage {url}"
 NO_SESSION_TEXT = "An answer given while no session runs may be lost; the agent then asks anew."
 
