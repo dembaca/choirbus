@@ -71,6 +71,20 @@ async def test_a_cancelled_call_does_not_cut_the_connect(inbox, monkeypatch):
     assert inbox.connected and inbox.events.opens == 1
 
 
+async def test_a_quiet_caller_gets_false_when_the_inbox_is_closed_under_its_connect(inbox, monkeypatch):
+    """#1700: a wake check hands the agent nothing, so a close is no error to it."""
+    never = asyncio.Event()
+
+    async def hang():
+        await never.wait()
+
+    monkeypatch.setattr(inbox, "_open", hang)
+    quiet = asyncio.ensure_future(inbox.ensure_connected(quiet=True))
+    await asyncio.sleep(0.05)
+    await inbox.close()
+    assert await quiet is False
+
+
 async def test_closing_the_inbox_ends_a_connect_under_way(inbox, monkeypatch):
     """The connect's task is cancelled with the inbox, and a cancelled connect leaves nothing that
     reads as connected."""
