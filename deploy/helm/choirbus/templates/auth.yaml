@@ -180,3 +180,58 @@ spec:
     {{- if $a.admin.enabled }}
     - {name: admin, port: {{ int $a.admin.port }}, targetPort: admin}
     {{- end }}
+{{- /*
+  The admin API from outside the cluster (#1075): a Service of its own with the admin port alone, never
+  the health port 8080, and only where the sources are restricted.
+*/ -}}
+{{- $x := default dict $a.admin.expose }}
+{{- $type := default "None" $x.type }}
+{{- if not (has $type (list "None" "LoadBalancer")) }}{{ fail (printf "auth.admin.expose.type: None or LoadBalancer, not %v" $type) }}{{ end }}
+{{- if eq $type "LoadBalancer" }}
+{{- if not $a.admin.enabled }}{{ fail "auth.admin.expose.type: the admin API is off (auth.admin.enabled), there is nothing to expose" }}{{ end }}
+{{- $port := 443 }}
+{{- if hasKey $x "port" }}{{ $port = int $x.port }}{{ end }}
+{{- if or (lt $port 1) (gt $port 65535) }}{{ fail "auth.admin.expose.port: a port from 1 to 65535 (e.g. 443)" }}{{ end }}
+{{- $np := .Values.networkPolicy }}
+{{- $ranges := default list $x.loadBalancerSourceRanges }}
+{{- if not (or $np.enabled $ranges) }}{{ fail "auth.admin.expose.loadBalancerSourceRanges: required with networkPolicy.enabled false, or the admin API is open to everyone" }}{{ end }}
+{{- /* A prefix of length 0 is everyone, whatever its address. */ -}}
+{{- $everyone := "/\\s*0+\\s*$" }}
+{{- range $r := $ranges }}
+{{- if regexMatch $everyone (toString $r) }}{{ fail (printf "auth.admin.expose.loadBalancerSourceRanges: %v is everyone, no restriction" $r) }}{{ end }}
+{{- end }}
+{{- if $np.enabled }}
+{{- range $p := $np.adminFrom }}
+{{- with $p.ipBlock }}
+{{- if regexMatch $everyone (toString .cidr) }}{{ fail (printf "networkPolicy.adminFrom: %v is everyone, no restriction for an exposed admin API (auth.admin.expose)" .cidr) }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* Node ports: unset, none where no NetworkPolicy guards them. */ -}}
+{{- $nodePorts := $x.allocateLoadBalancerNodePorts }}
+{{- if or (kindIs "invalid" $nodePorts) (eq (toString $nodePorts) "") }}{{ $nodePorts = $np.enabled }}
+{{- else if not (kindIs "bool" $nodePorts) }}{{ fail (printf "auth.admin.expose.allocateLoadBalancerNodePorts: true, false or empty, not %v" $nodePorts) }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-admin
+  labels: {{- include "choirbus.podLabels" (dict "c" $c "extra" $x.labels "path" "auth.admin.expose" "key" "labels") | nindent 4 }}
+  {{- with $x.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: LoadBalancer
+  # The caller's own address reaches the pod: the network policy and the per-address limit act on it.
+  externalTrafficPolicy: Local
+  {{- if not $nodePorts }}
+  allocateLoadBalancerNodePorts: false
+  {{- end }}
+  {{- with $ranges }}
+  loadBalancerSourceRanges: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector: {{- include "choirbus.selector" $c | nindent 4 }}
+  ports:
+    - {name: admin, port: {{ $port }}, targetPort: admin}
+{{- end }}
