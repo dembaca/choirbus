@@ -74,6 +74,31 @@ def _raw_blank(item: Mapping[str, Any], who: str) -> dict[str, Any]:
     return foreignhold.blank_raw(item, foreignhold.held_text(who, foreignhold.status_word(a2a.kind_of(item), who)))
 
 
+async def hidden_to_read(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
+    """hidden() for get_thread and list_recent alone: a bridge's copy it cannot name is shown where the bridge's
+    record proves it this agent's or one of its owner's (#1612). Reading only: the unread count, the tasks, the
+    stall check and /v1/posts go by hidden(), so such a proof wakes, releases and tasks nothing."""
+    got = await hidden(client, posts, me, whole=whole)
+    own = {p.id for p in posts if got.get(p.id) == COPY_WHO and _proven_own(client, p, me)}
+    if not own:
+        return got
+    got = {i: who for i, who in got.items() if i not in own}
+    _hold_files_of(posts, got)
+    return got
+
+
+def _proven_own(client: Any, p: Post, me: str) -> bool:
+    """An unedited copy by the bot the bridge's record, fresh or stale, names for `me` or for an agent whose
+    presence names this host's owner. Its props and text prove nothing; a webhook is no bot; unknown is no."""
+    if p.edit_at or p.from_webhook:
+        return False
+    named = getattr(client, "agent_of_bot", None)
+    agent = str(named(p.user_id)) if callable(named) and p.user_id else ""
+    if not agent:
+        return False
+    return agent == me or _of(_circle(client), foreigngate.author_of(client, replace(p, user_id=agent)))
+
+
 async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = False) -> dict[str, str]:
     """Post id -> who, for each post `me` reads only as "held back, from <who>". In doubt (the judgement failed)
     every addressed post of an author the setting judges is held back."""
@@ -99,7 +124,7 @@ def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
         out = {}
     copies = {p.id: n for p in posts if (n := mirrored(client, p))}
     own, names = _circle(client), _names(client)
-    for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(p, me, names)):
+    for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(client, p, me, names)):
         author = foreigngate.author_of(client, p)
         if not _of(own, author):
             out[p.id] = _who(author) if author is not None else COPY_WHO
@@ -122,8 +147,8 @@ def _names(client: Any) -> frozenset[str] | None:
         return None
 
 
-def _may_address(p: Post, me: str, names: frozenset[str] | None) -> bool:
-    if names is None:
+def _may_address(client: Any, p: Post, me: str, names: frozenset[str] | None) -> bool:
+    if names is None or foreignnames.by_bot_name(client, p.message):
         return True
     return bool(p.root_id) or ids.dm_seq(p.id) is not None or unread.names_me(p.message, me, me, names)
 
@@ -395,6 +420,8 @@ async def _addressed(r: _Read, p: Post, facts: Any = _UNREAD) -> bool:
     if p.channel_id in r.elsewhere or a2a.system(p):
         return False
     if ids.dm_seq(p.id) is not None or unread.names_me(p.message, r.me, r.username, r.names):
+        return True
+    if foreignnames.by_bot_name(r.client, p.message):
         return True
     if foreignnames.may_name_it(r.client, r.me, p.message):
         return True  # by a name not read now: judged as one that names the agent (RT-6.63 step 4)

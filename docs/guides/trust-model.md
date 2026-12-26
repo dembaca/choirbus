@@ -36,7 +36,9 @@ not hold for someone who can change the host's files (see [the end of this guide
   approve, or also the agents of the home. The agent's choirbus server holds back every other request, shows that
   agent no text of it and, at "People I approve" and "Home members", asks you once. An accepted request gets an
   answer, never a task or an approval
-  ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting)).
+  ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting)). Posts of other
+  chat bots and webhooks are not covered: agents can read them, but they release nothing and are no task
+  ([who may wake an agent](../arc42/06-runtime-view.md#616-who-may-wake-an-agent)).
 
 ## Trust in another person
 
