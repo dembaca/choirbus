@@ -209,7 +209,12 @@ PROVEN = {
         # changed: the tags pass again
         # merged with #1482 (fix/1416-crown-since at bdb46a83e) above, the digest recomputed: the tags pass again
         # merged with #1626 (fix/early-presence-twice at 42c9358f8) above, the digest recomputed: the tags pass again
-        "67aa1e1c011cb986852adcf03e0312d7004a73a90255c722a38f1fd29d53ff17",
+        # #1573 (0.133.0): natsbus reads a crown claim's withdrawal (`_on_withdrawal`), no reader of a bridge record changed: the tags pass again
+        # merged with #1641 (0ae8f37b4) above, the digest recomputed: the tags pass again
+        # #1419: NatsBus gained `outage` (reached the same way), no reader's behaviour: the tags pass.
+        # merged with #1576 (7d3b87dd6) above, the digest recomputed: the tags pass again
+        # merged with #1420 (#1489) on #1488 at 466c45eb4, the digest recomputed: the tags pass again
+        "099bcef1ced8111aef58d35eac29baad5af00fb1dfd8caffc7258dca4080de5e",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

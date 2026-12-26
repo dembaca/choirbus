@@ -213,6 +213,7 @@ _REQUEST_ID = re.compile(r"n1:[a-z0-9][a-z0-9_-]{0,63}:[0-9]{1,18}|[a-z0-9]{26}"
 _ASK_ANSWERS = "ask_answers"  # the alternatives by position as JSON text (props.ask_answers)
 _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the one mention kept
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
+MAX_SEEN_BOTS = 1000  # bot -> agent links once read from fresh records, for task rows only (bot_agents); the oldest forgotten
 BRIDGE_TTL_SEC = 300.0  # how long "CB_MM_BRIDGE_BOT is no bot account" holds before it is read again
 COPY_READ_CAP = 1000  # Mattermost's most posts in one read after a time: a read this long may be cut
 COPY_SETTLE_SEC = 5.0  # a copy younger than this is not passed by the count (a replica may lag)
@@ -231,8 +232,9 @@ UNAPPROVED_SEC = 86400.0  # how long the reads remember an event without approve
 PEOPLE_MARGIN_MS = 60_000  # the catch-up on Mattermost reads this much before the last people event
 PERMISSION_PIECE = 10  # plan B's piece of permission prompts by DM over the bridge (RT-6.13 step 7)
 SIGNED_PROMPT_PIECE = 14  # and of prompts the console shows whole and answers (RT-6.13 step 11, #1380)
-# #1629: the bridge's history reads a thread by its bus id (RT-6.42 step 7). 13's plan B meaning,
-# a switch per channel (RT-6.39 step 5), no longer applies; hosts before 0.133.0 pass it over.
+# #1629: the bridge's history reads a thread by its bus id (RT-6.42 step 11, named in step 7's
+# signal). 13's plan B meaning, a switch per channel (RT-6.39 step 5), no longer applies; hosts
+# before 0.133.0 pass it over.
 BUS_THREAD_PIECE = 13
 _NOT_HELD = "the post or its thread's root is not in this session's NATS memory"
 PEOPLE_PIECE = 11  # plan B's piece of people's events where no bridge signal is fresh (RT-6.42 step 12)
@@ -254,6 +256,15 @@ _NO_NEWEST = ("unknown field", '"newest"')
 REPLAY_TRIES = 3  # how often the replay of one outage is asked of the bridge at most (RT-6.42 step 12)
 REPLAY_SEEN_MAX = 5000  # people's events the replay remembers by count, not time (RT-6.42 step 12)
 MM_CHANNEL_MAX = 10_000  # Mattermost post ids whose channel is kept for thread and reactions
+
+
+def _clock_of(server_time: float, now: float) -> str:
+    """A server time as `09:41Z` for what an answer says of an agent that is gone (RT-6.36 step 7):
+    `2026-12-24 09:41Z` when it is more than 12 hours before `now` or of another UTC day."""
+    seen = datetime.fromtimestamp(server_time, timezone.utc)
+    today = datetime.fromtimestamp(now, timezone.utc)
+    dated = now - server_time > 12 * 3600 or seen.date() != today.date()
+    return seen.strftime("%Y-%m-%d %H:%MZ" if dated else "%H:%MZ")
 
 
 def _holder_owner(circle: owners.Owner | None) -> tuple[str, str, str]:
@@ -976,6 +987,10 @@ class NatsPort:
         # RT-6.47: the bot ids a relayed DM named, so a bot-less session can show and answer it,
         # and the bot description the bridge stated, for the owner's rule
         self._relay_names: dict[str, str] = {}
+        # bot id -> NATS name, from every fresh bot record this session read (_bots2), newest last,
+        # kept after the record expires: only for the task rows' authors (bot_agents), never for
+        # rights, owners or approvals (RT-6.14 step 3, #1586)
+        self._seen_bots: dict[str, str] = {}
         self._relay_descriptions: dict[str, str] = {}
         self._relay_owners: dict[str, str] = {}  # bot id -> the owner the bridge checked (RT-6.47)
         self._relay_anchors: dict[str, str] = {}  # bot id -> the checked owner's anchor (#472)
@@ -1013,6 +1028,7 @@ class NatsPort:
         # for the gate's release and handed to nobody: channel -> that sequence.
         self._rewound: dict[str, int] = {}
         self._rewind_done = False  # once per process: a reconnect reads nothing again
+        self._dm_mark_checked = False  # the `@dm` mark is looked at once, at the first channel post (#1640)
         # Events that came over NATS from a person without a fresh approver record, judged as
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -1840,6 +1856,24 @@ class NatsPort:
         if me := identity.key_now(self):
             watermark.hold(me, watermark.DM_LANE, event.post.create_at, event.post.id)
 
+    def _start_dm_mark(self, seq: int, at_ms: int) -> None:
+        """The first event this process hands over, with no `@dm` mark yet, sets it to that event (RT-6.36 step 7,
+        #1640): the login service deletes the `_dm` consumer at a bye and makes it anew from the hello's `@dm`
+        start, which only a mark gives; a session that never got a DM has none. DMs and channel posts share the
+        BUS stream, so the sequence is the DM lane's unit too; a DM sent after it is replayed after a return. An
+        existing mark stays; nothing on the bus yet is a loss (no start to name)."""
+        from . import watermark
+
+        if self._dm_mark_checked or at_ms < self._born_ms:
+            return  # a post from before this process started is a replay: it says nothing of this session's start
+        if not (me := identity.key_now(self)):
+            return
+        self._dm_mark_checked = True
+        if watermark.DM_LANE in watermark.read(me) or not 0 < seq < 1 << 63:
+            return
+        if at_ms > 0:
+            watermark.advance(me, watermark.DM_LANE, dm_post_id(seq), at_ms)
+
     def _keep_dm(self, event: PostEvent) -> None:
         """Kept, the oldest MAX_UNHEARD_DMS; the later ones are left to the next server process, which reads on
         from the first of them: the read mark stops there."""
@@ -2027,7 +2061,17 @@ class NatsPort:
                 if rec is not None and rec.bot:
                     out[rec.bot] = (agent, rec)
                     break
+        self._see_bots(out)
         return out
+
+    def _see_bots(self, bots: Mapping[str, tuple[str, natsbus.BotRecord]]) -> None:
+        """Remembers each bot -> agent link of these fresh records (the newest read wins and moves
+        last), at most MAX_SEEN_BOTS, the oldest forgotten. Read by bot_agents alone."""
+        for bot, (agent, _rec) in bots.items():
+            self._seen_bots.pop(bot, None)
+            self._seen_bots[bot] = agent
+        for bot in list(self._seen_bots)[:max(0, len(self._seen_bots) - MAX_SEEN_BOTS)]:
+            del self._seen_bots[bot]
 
     def readable(self) -> bool:
         """The bus is attached, not failed, connected and has read the stored presences: what
@@ -2162,6 +2206,67 @@ class NatsPort:
         found |= {n for n in fresh if self.alias_of(n).lower() == want}
         found |= self._named_by_bot(fresh, want)
         return next(iter(found)) if len(found) == 1 else ""
+
+    def _kept_hits(self, bus: BusLike, want: str) -> tuple[list[str], bool]:
+        """(the kept, not fresh names `want` names, whether a fresh agent names it too): by the
+        NATS name itself or by the readable name of any record the bus kept (attestations_of,
+        24 h; alias_of knows the fresh one only), RT-6.36 step 7 (#1640)."""
+        snap = bus.presence_snapshot()
+        named = [n for n in snap
+                 if (n.lower() == want and is_nats_user(n))
+                 or any((a.alias or "").lower() == want for a in bus.attestations_of(n))]
+        fresh = any(bus.presence_of(n) != "offline" for n in named)
+        return [n for n in named if bus.presence_of(n) == "offline" and bus.dm_lane_of(n)], fresh
+
+    def named_signed_off(self, to: str) -> str:
+        """The one signed-off or lapsed NATS name `to` names (RT-6.36 step 7, #1640): a kept
+        presence that states a DM lane (a day), by its NATS name or its readable name. '' for
+        none, for two, and whenever a fresh agent names it too (`named` decides then)."""
+        bus = self._live()
+        want = to.strip().lstrip("@").lower()
+        if bus is None or not want:
+            return ""
+        if not getattr(bus, "synced", True):  # a running agent of the name may not be read yet: it must win
+            return ""
+        hits, fresh = self._kept_hits(bus, want)
+        return hits[0] if len(hits) == 1 and not fresh else ""
+
+    def dm_unreachable(self, to: str) -> str:
+        """Why a DM to `to` cannot wait for a signed-off agent, '' when it is no such case and
+        the DM goes on as before (RT-6.36 step 7, #1640): the name fits two signed-off agents; its
+        presence is past the kept day (or states no DM lane); or it has the form of a NATS name that no
+        agent is known by. Person names and other usernames are none of these."""
+        bus = self._live()
+        want = to.strip().lstrip("@").lower()
+        if bus is None or not want:
+            return ""
+        hits, fresh = self._kept_hits(bus, want)
+        if fresh:
+            return ""
+        loading = not getattr(bus, "synced", True)  # the presences are not read yet (start, reconnect)
+        if loading and self._waits_for_presences(hits, want):
+            return (f"the list of agents is still loading: nothing sent to {want}; "
+                    "try again in a moment")
+        if len(hits) > 1:
+            return (f"{to.strip()} is ambiguous: it names {len(hits)} signed-off agents "
+                    f"({', '.join(sorted(hits))}); nothing sent: address one by its NATS name")
+        if hits:  # exactly one: `named_signed_off` sends it over NATS, nothing to say
+            return ""
+        snap = bus.presence_snapshot()
+        if not self._is_agent_name(want):  # a bridge bot is dm_relay's to judge
+            return ""
+        if want not in snap:
+            return f"no agent of that name is known: nothing sent to {want}"
+        return (f"{want} was last seen {_clock_of(snap[want][0], bus.server_now or time.time())}, more than a day ago or without a DM lane: "
+                "nothing sent; a session that returns has another name unless it is resumed")
+
+    def _is_agent_name(self, want: str) -> bool:
+        """The form of a NATS name that no bridge bot has."""
+        return is_nats_user(want) and not self.bridge_part(want)
+
+    def _waits_for_presences(self, hits: Iterable[str], want: str) -> bool:
+        """A signed-off hit, or an agent's name, that only the presences not read yet can settle."""
+        return bool(hits) or self._is_agent_name(want)
 
     def names_of(self, name: str) -> list[str]:
         """The names a NATS name is reached by that only its session owns (#402, #413): the
@@ -2384,6 +2489,10 @@ class NatsPort:
         """The bridge's bot prefix for the home ("" none known), for the mention rule
         (tasks.is_agent_name, RT-6.6 step 5)."""
         return self._bot_prefix(home)
+
+    def bot_prefixes(self) -> frozenset[str]:
+        """The bot prefixes the bridge's signals named for this session's homes (RT-6.63, #1610)."""
+        return frozenset(filter(None, map(self._bot_prefix, self._homes)))
 
     def _bot_prefix(self, home: str) -> str:
         """The bridge's bot prefix for the home, from its signal (natsbus.bridge_prefix); ""
@@ -2999,6 +3108,19 @@ class NatsPort:
         bus = self._bus if self._fatal is None else None
         return bus is not None and bus.connected and bus.presence_of(name) == "offline"
 
+    async def dm_away_note(self, name: str) -> str:
+        """What the answer says of an offline recipient (RT-6.36 step 7, #1640): `signed off since
+        09:41Z` or `not seen since 09:41Z` (the server's clock; with the date when older than 12 h or of another day), '' when it is not offline."""
+        bus = self._bus if self._fatal is None else None
+        if bus is None or not bus.connected:
+            return ""
+        if bus.presence_of(name) != "offline":
+            return ""
+        seen = bus.presence_snapshot().get(name)
+        if seen is None:
+            return ""
+        return f"{'signed off' if seen[1] == 'bye' else 'not seen'} since {_clock_of(seen[0], bus.server_now or time.time())}"
+
     async def dm_relay(self, to: str, message: str, *, props: dict[str, Any] | None = None) -> str:
         """A direct message through the bridge with this session's own bot (RT-6.36 step 7,
         #460): for a session with no Mattermost path of its own, the bridge posts into the DM
@@ -3025,6 +3147,8 @@ class NatsPort:
         username = to.strip().lstrip("@").lower()
         if a2a.kind_of({"props": props or {}, "message": message}) == a2a.ASK:
             raise ValueError("an ask is for a person: use ask_human")
+        if why := self.dm_unreachable(username):  # RT-6.36 step 7 (#1640): said, not relayed
+            raise ValueError(why)
         if name := self.bridge_part(username):
             raise ValueError(f"@{username} is the bridge's bot of {name}, which reads no DM lane "
                              "yet (a release before #460): mention it in its home")
@@ -3075,6 +3199,8 @@ class NatsPort:
             return ""
         if found := self.named(name):
             return found
+        if found := self.named_signed_off(name):
+            return found  # kept presence, no fresh agent of the name (RT-6.36 step 7, #1640)
         if self.bridge_part(name):
             return ""  # the bridge's bot of no fresh name: direct_channel_with_bot refuses it
         return ""  # no Mattermost read: direct_channel_with_bot refuses it
@@ -3384,6 +3510,8 @@ class NatsPort:
 
     def _hand_post(self, post: Post, ch: str, seq: int) -> None:
         """The post to the inbox, unless the rewound consumer replays it (RT-6.63 step 7)."""
+        if ch != DM_SINCE:
+            self._start_dm_mark(seq, post.create_at)
         if self._replayed_for_gate(ch, seq, post.create_at):
             return
         tell = self._tell_dm if ch == DM_SINCE else self._tell
@@ -5015,10 +5143,13 @@ class NatsPort:
 
     async def _bus_thread_of(self, ch: str, last: Mapping[str, Any] | None, got: list[Any]) -> Thread:
         """The bridge's answer to a bus id's thread, for showing only (#1629): what this session's
-        memory holds of the thread counts, never the copy, and no post stands twice. A copy the
-        memory lacks keeps Mattermost's author and props and takes its bus id (`_shown_copies`),
+        memory holds of the thread counts, never the copy, and no checked copy stands twice. A copy
+        the memory lacks keeps Mattermost's author and props and takes its bus id (`_shown_copies`),
         so an agent answers in the thread by it; it approves, assigns and confirms nothing a direct
-        read would not, and a person's reply in it is shown as the Mattermost thread read shows it."""
+        read would not, and a person's reply in it is shown as the Mattermost thread read shows it.
+        A bot's post naming a post the memory holds takes its bus id only as a checked copy
+        (`_history_copies`): any other keeps its Mattermost id, so a real copy whose author cannot
+        be checked now (the bridge bot's own, a swept bot's) stands beside its original until #1689."""
         root_mm = _text(last, "thread") if last is not None else ""
         if not _ID.fullmatch(root_mm):
             raise _HistoryError("the bridge's history thread names no root")
@@ -5028,7 +5159,7 @@ class NatsPort:
         root = shown.get(root_mm, root_mm)
         posts: dict[str, Post] = {p.id: p for p in self._memory_thread(ch, root)}
         for raw in kept:
-            post = await self._shown_post(ch, raw, shown)
+            post = await self._shown_post(ch, raw, shown, copies)
             if post is not None and post.id not in posts:
                 posts[post.id] = post
         if root not in posts:
@@ -5041,19 +5172,25 @@ class NatsPort:
 
     def _shown_copies(self, ch: str, raws: Sequence[Mapping[str, Any]]) -> dict[str, str]:
         """#1629: the bridge's copies in a bus id's thread by their `<prefix>nats_id` of `ch`,
-        Mattermost id -> bus id, for showing only. The bridge marks a bot's post (`bot`), and
-        the bridge checked the asked copy's prop itself; the author is not taken for the sender
-        (`_history_copies` alone does that, for posts the memory holds)."""
+        Mattermost id -> bus id, for showing only, of posts the memory does not hold. The bridge
+        marks a bot's post (`bot`), and the bridge checked the asked copy's prop itself; the author
+        is not taken for the sender (`_history_copies` alone does that, for posts the memory
+        holds: a bot's post naming one of those that it did not take is no copy to show as it)."""
+        held: Mapping[int, Post] = self._posts.get(ch) or {}
         out: dict[str, str] = {}
         for raw in raws:
             bus_id = _copy_bus_id(ch, raw, self._s.props_prefix)
-            if bus_id is not None and _text(raw, "id"):
-                out[_text(raw, "id")] = bus_id
+            got = parse_post_id(bus_id) if bus_id is not None else None
+            if got is not None and got[1] not in held and _text(raw, "id"):
+                out[_text(raw, "id")] = post_id(ch, got[1])
         return out
 
-    async def _shown_post(self, ch: str, raw: Mapping[str, Any], shown: Mapping[str, str]) -> Post | None:
+    async def _shown_post(self, ch: str, raw: Mapping[str, Any], shown: Mapping[str, str],
+                          copies: Mapping[str, str]) -> Post | None:
         """One post of a bus id's thread: the memory's own where it holds the copy's post, else
-        the history's under the copy's bus id (#1629)."""
+        the history's under the copy's bus id (#1629). Only the vetted `copies` reach
+        `_history_post`, which keeps a person's reply and a copy's reactions under the NATS post
+        they name; `shown` renames the post, its root and its reactions for showing only."""
         bus_id = shown.get(_text(raw, "id"))
         if bus_id is not None:
             got = parse_post_id(bus_id)
@@ -5061,12 +5198,15 @@ class NatsPort:
             mine = held.get(got[1]) if got is not None and held is not None else None
             if mine is not None:
                 return mine
-        post = self._history_post(ch, raw, shown)
-        if post is None or bus_id is None:
+        post = self._history_post(ch, raw, copies)
+        if post is None:
+            return None
+        pid, root = bus_id or post.id, shown.get(post.root_id, post.root_id)
+        if (pid, root) == (post.id, post.root_id):
             return post
-        root = shown.get(post.root_id, post.root_id)
-        return dataclasses.replace(post, id=bus_id, root_id=root,
-                                   raw=MappingProxyType({**post.raw, "id": bus_id, "root_id": root}))
+        reactions = tuple(dataclasses.replace(r, post_id=pid) for r in post.reactions)
+        return dataclasses.replace(post, id=pid, root_id=root, reactions=reactions,
+                                   raw=MappingProxyType({**post.raw, "id": pid, "root_id": root}))
 
     def known_post(self, post_id: str) -> Post | None:
         """The post `post_id` as this session's NATS memory holds it, a DM (`n1:@dm:<seq>`) too, None when it holds
@@ -5272,6 +5412,11 @@ class NatsPort:
         unread = {i: i for i in rest}
         out = {i: self._name2(i, bots) for i in known} | unread
         return relayed | out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
+
+    async def bot_agents(self, user_ids: set[str]) -> dict[str, str]:
+        bots, _known = self._known2(set(user_ids))  # the fresh records, which _bots2 remembers
+        fresh = {i: bots[i][0] for i in user_ids if i in bots}
+        return {i: self._seen_bots[i] for i in user_ids if i in self._seen_bots} | fresh
 
     async def username(self, user_id: str) -> str:
         if user_id in self._relay_names:

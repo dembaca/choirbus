@@ -15,7 +15,7 @@ code does today and point here where a decision will change them.
 | ADR-004 | Ask delegates (never built); kept as a stub | Obsolete (stub): proposed 2026-11-01, never built | #83 |
 | ADR-005 | Ask routing modes: workers ask their coordinator first; the coordinator answers questions, never grants approvals; a mode per home, set by the home's owner in the console | Accepted 2026-11-01; `direct` and `coordinator` built 0.67.0 and 0.68.0 (RT-6.25), set by the console since 0.115.0 (ADR-029); `delegated` obsolete with ADR-004; standing approvals not built (ADR-025) | #83 |
 | ADR-006 | Mandate for a role: a signed record per home, set by the home's owner in the console, lets the holder of a named crown (`👑 of ~<home>`) give tasks and priorities there; never approvals, never over another owner's agents | Accepted 2026-11-04; built 0.71.0 and 0.71.18 (RT-6.26), the signed record the only source since 0.106.0, set by the console since 0.115.0 (ADR-029) | #141 |
-| ADR-007 | A dead 👑 is found in seconds: a short crown lease for the holder only, a 👀 acknowledgement on demand, the crown stays with the new holder; amended: reachable only with a sign of life of the agent, the 👀 once the agent has the post, stale server copies stay off the bus, the crown only for peers (replaced by ADR-030 point 1 in 0.123.0, RT-6.53) | Accepted 2026-11-04, amended 2026-11-04, 2026-11-24 and 2026-12-03 (#539, built 0.110.0); built 0.75.0 to 0.80.0 (RT-6.6, RT-6.38); the ping and the prompt rule not built | – |
+| ADR-007 | A dead 👑 is found in seconds: a short crown lease for the holder only, a 👀 acknowledgement on demand, the crown stays with the new holder; amended: reachable only with a sign of life of the agent, the 👀 once the agent has the post, stale server copies stay off the bus, the crown only for peers (replaced by ADR-030 point 1 in 0.123.0, RT-6.53) | Accepted 2026-11-04, amended 2026-11-04, 2026-11-24 and 2026-12-03 (#539, built 0.110.0); built 0.75.0 to 0.80.0 (RT-6.6, RT-6.38); a withdrawn claim read alike by hosts, bridge and console for 0.133.0 (#1573, RT-6.38 step 1); the ping and the prompt rule not built | – |
 | ADR-008 | Context and limits of the agents in the chat: the status line's numbers reach the server, the bot's status, the roster and one fyi line per threshold; a blocked agent is marked, answered for and not reachable | Decided 2026-11-04; built in part: the status line's report, the status text and the roster (0.71.6, 0.71.17), the cost (0.71.14), the context line (0.76.0, RT-6.6 steps 8 and 9); the window lines, the blocked state and the status table not built | – |
 | ADR-009 | Push for plugin runtimes: a long-poll wake endpoint, OpenCode without a listen window, a pi adapter | Decided 2026-11-04; built 0.71.8 to 0.79.0 (RT-6.17 step 7, RT-6.20, RT-6.27) | – |
 | ADR-010 | MCP debug: the home's owner switches, per home, which categories of its own MCP server's decisions show (in the console, additive, an hour by default, a signed record); the agent's own post carries them as a grey `debug` attachment, the agent gets them in its channel tag and `wait_for_events`; never in a guest channel or the lobby | Accepted 2026-11-09; built 0.85.0 (RT-6.31); set by the console since 0.115.0 (ADR-029); in the home only since 0.118.0 | – |
@@ -41,7 +41,7 @@ code does today and point here where a decision will change them.
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
 | ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); the addition of 2026-12-18 (the console's login rule by the member group, no realm role) built 0.130.0 (#1191); point 5 (no Mattermost setting served to hosts) not met | #828 |
-| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open; amended 2026-12-17 (NATS behind an HTTPS gateway, 0.129.0) and 2026-12-19 (same-network groups for the watch against a stolen token, for 0.131.0) | — |
+| ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open; amended 2026-12-17 (NATS behind an HTTPS gateway, 0.129.0) and 2026-12-19 (same-network groups for the watch against a stolen token, for 0.131.0) and 2026-12-24 (the admin API from outside the cluster, off by default, #1075) | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
 | ADR-035 | A member's own view in the console: a member who is no operator gets, when the console asks for it, a reading credential of her own, cut by the login service at each issue to her sphere (the homes she owns or belongs to; her agents and the agents of those homes), with the asks, goal records, memberships and crown claims there and her own prompts and notices; no stats; she publishes her notices' "Seen" and, since 0.131.0, answers in the homes of her sphere where an agent that is hers or trusts her asks; the console shows her Agents, Asks and Progress, and the answer box for those asks | Accepted 2026-12-15 (ask n1:ai-agent-bus-dev:23416); the login service's part built for 0.125.0; amended 2026-12-22 for the answer (#1341) | #927, #1341 |
 | ADR-036 | The start service: the ACP host's `start` plus a start rule the owner signs with a fresh gesture; templates listed at the host by the owner only; a listed template's start within the rule counts as `effect`, an unlisted one stays `host`; a listed start without a rule stays `host`, and no standing rule or mandate covers a start; who may ask (only the owner's own agents, never a crown as a role), the quota (concurrent sessions, starts, lifetime, restarts, depth 1) and the term are the rule's, counted and enforced by the host; a request carries only a template's name and a reference of a fixed form; the session is the owner's; one program for laptop and cluster with a starter per environment, in the cluster one instance per owner with a template list the owner signs | Proposed 2026-12-16; not built; its six questions decided by the owner on 2026-12-16 | — |
@@ -2163,7 +2163,9 @@ from the login's own record, never from the browser.
   "Für remarks 10 min Fenster auch rausnehmen. Keys bleibt."), in the same release: the login service grants
   `<bus>.remark` in the same homes as `<bus>.ans`, for the credential's life. Rollout: the login service before the console, or the console's answers after 10 minutes
   end as `login_stale` from the old service's `answer_until`; an older console against a new login service keeps
-  its own 10-minute check.
+  its own 10-minute check. The console from 0.133.0 accepts `answer_grace` in the own record (an integer of seconds,
+  0 to 7 days) and ignores it, so the login service of 0.134.0 may add it; a console before 0.133.0 drops such a
+  record (#1547).
 - **The risk it makes real:** a captured console server can approve as every logged-in trusted human inside that
   window (RISK-12); then only the asking agent's checks (trusted list, approver's record, 24 h, its own open ask, the
   card hash) and the person's publish right remain. So the bridge's note "answered in the console by <name>" under
@@ -2566,6 +2568,9 @@ renewal is made for the gap. More renewals reach Keycloak and the login service,
 by two limits (the trigger's and the safety net's, each 5 at once, then one every 4 s), so with very many
 sessions some wait minutes; an answer meanwhile is "try again", and the scheduled renewal brings the right
 regardless.
+The new login's record may arrive on the replaced connection only (#1453): that connection is therefore
+drained before it closes (unsubscribed, what it got processed, 2 s at most). Rejected: a second read of the
+record from the stream, and a right to do so.
 
 **Addition (2026-12-23): the open home on the Manage page, and members removed by id (0.132.0).** The
 owner approved a new layout of an own home's forms (RT-6.50 step 10): members as chips with a × each, and
@@ -2573,6 +2578,11 @@ the home opening and closing by pointer and Escape. A chip's × removes by id, s
 `members` act also passes `remove` on to the login service's members route (RT-6.40 step 5), which already
 takes it and keeps members the owner's alone; a member without a resolved name has no username to remove
 by. Unsaved input keeps the home open with no confirmation dialog.
+
+**Note 2026-12-25 (#1598): a send under way is shown.** From the tap on a button that answers (an ask's "Send", a foreign
+request's "Yes, and here", "Once" and "No", a permission prompt's "Allow" and "Deny") until the console's answer, the
+buttons give way to "Sending…", announced to screen readers; a failure brings them back with its reason. Nothing that is
+signed, sent or checked changes.
 
 ## ADR-016: The bus without a chat as its source
 
@@ -7657,8 +7667,8 @@ the place to offboard).
 **Status:** Accepted 2026-12-13 (scope: the owner, thread of bus post n1:ai-agent-bus-dev:17290;
 publishing: the owner, ask n1:ai-agent-bus-dev:17383); the chart built since 0.120.0, images and the OCI
 chart from the signed tag since 0.124.0 (#811); open: the emergency brake's file (point 7), the kind
-smoke test in CI (point 11), the roll-out (point 12). Amended 2026-12-17 and 2026-12-19 (the blocks at
-the end).
+smoke test in CI (point 11), the roll-out (point 12). Amended 2026-12-17, 2026-12-19 and 2026-12-24
+(the blocks at the end).
 
 How to install with it is [the setup guide's chapter 13](../operator-guide.md#install-with-the-chart).
 
@@ -7904,6 +7914,12 @@ again; the amendment of 2026-12-17 stands.
   address in a group makes everyone behind it one network with the group, so a group names the
   installation's own addresses only, never a shared NAT of others. Who may set the variable is who may
   configure the login service (the chart's `auth.extraEnv`), as for every setting of the watch.
+
+**Amendment, accepted 2026-12-24** (the owner, ask n1:ai-agent-bus-dev:39559; #1075): the admin API
+from outside the cluster. Point 1 keeps the login service's admin API to the VPN's range;
+`auth.admin.expose.type: LoadBalancer`, off by default, lets an operator put the admin port alone on a Service of its own. The chart refuses it
+unless `networkPolicy.adminFrom` or, with the policies off, `loadBalancerSourceRanges` restricts the
+sources ([the risk register](11-risks-and-technical-debt.md#111-risk-register), RISK-55).
 
 ## ADR-034: A person's own agents steered by ACP through NATS
 

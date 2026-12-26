@@ -1226,6 +1226,12 @@ async def _login_service(admin: NatsClient, agent: str, channels: list[str],
         await _api(admin, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
 
 
+async def server_has_subs(nc: NatsClient) -> None:
+    """Returns once the server holds `nc`'s subscriptions, so another connection's request finds
+    them: two flushes, since nats-py writes a flush's PING past the pending SUB (#1699)."""
+    await NatsBus._sync(nc)
+
+
 class Rig:
     def __init__(self, url: str, admin: NatsClient, names: dict[str, str], logins: dict[str, FakeLogin],
                  ws_url: str = "") -> None:
@@ -1294,6 +1300,7 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '
+            f'"presence.ask.home.{n}", "presence.askhint.home.{n}", "presence.askstate.home.{n}", '
             f'"req.*.{n}", '
             f'"{f"presence.{n}" if w == "carol" else f"presence.{w}.{n}"}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]{deny}}}}}}}')
@@ -2965,7 +2972,7 @@ async def test_a_request_goes_to_the_bridge_and_its_answer_comes_back(rig: Rig) 
                         "result": {"ok": True}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     try:
         out = await requests.request(bus, "history", {"channel": "home"}, timeout=5)
     finally:
@@ -2993,7 +3000,7 @@ async def test_a_not_built_answer_is_an_error_not_a_success(rig: Rig) -> None:
                         "error": "not built"}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     try:
         with pytest.raises(requests.RequestError, match="not built"):
             await requests.request(bus, "file", timeout=5)
@@ -3057,7 +3064,7 @@ async def test_request_itself_takes_the_kinds_default_timeout(
                         "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     try:
         await requests.request(bus, "history")
         await requests.request(bus, "file", timeout=5)
@@ -3083,7 +3090,7 @@ async def test_a_multi_part_answer_is_collected_until_its_last_part(rig: Rig) ->
                             "part": part, "last": last, "result": {"part": part}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=bridge)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     try:
         out = await requests.request(bus, "file", timeout=5)
     finally:
@@ -3104,7 +3111,7 @@ async def test_a_part_gap_or_a_missing_last_is_an_error(rig: Rig) -> None:
                         "part": 2, "last": True, "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=gap)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     try:
         with pytest.raises(requests.RequestError, match="expected 1"):
             await requests.request(bus, "history", timeout=5)
@@ -3119,7 +3126,7 @@ async def test_a_part_gap_or_a_missing_last_is_an_error(rig: Rig) -> None:
                         "part": 1, "last": False, "result": {}}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=never_last)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     try:
         with pytest.raises(requests.RequestError, match="stopped after part 1"):
             await requests.request(bus, "history", timeout=1)
@@ -3146,7 +3153,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 
     monkeypatch.setattr(requests, "MAX_PARTS", 3)
     sub = await rig.admin.subscribe("req.>", cb=too_many)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     try:
         with pytest.raises(requests.RequestError, match="more than 3 parts"):
             await requests.request(bus, "file", timeout=5)
@@ -3166,7 +3173,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
                             "result": "x" * 30}).encode())
 
     sub = await rig.admin.subscribe("req.>", cb=too_big)
-    await rig.admin.flush()  # the server holds it before another connection sends
+    await server_has_subs(rig.admin)
     try:
         with pytest.raises(requests.RequestError, match="file answer is larger than its kind may be"):
             await requests.request(bus, "file", timeout=5)
@@ -3681,16 +3688,24 @@ async def test_a_connect_over_the_servers_control_line_live(tmp_path: Path) -> N
             proc.wait(10)
 
 
-_RENEWAL_VECTORS = Path(__file__).resolve().parents[2] / "tests" / "vectors" / "crown-renewal.json"
+_VECTORS = Path(__file__).resolve().parents[2] / "tests" / "vectors"
+_RENEWAL_CASES = [*json.loads((_VECTORS / "crown-renewal.json").read_text())["cases"],
+                  *json.loads((_VECTORS / "crown-since.json").read_text())["cases"]]
 
 
-@pytest.mark.parametrize("case", json.loads(_RENEWAL_VECTORS.read_text())["cases"], ids=lambda c: c["name"])
+def _since_claim(ev: dict[str, Any]) -> bytes:
+    """A vector event's claim body: `since` as it stands (any JSON value); without one a plain claim."""
+    return json.dumps({"v": 1, "since": ev["since"]}).encode() if "since" in ev else encode_claim()
+
+
+@pytest.mark.parametrize("case", _RENEWAL_CASES, ids=lambda c: c["name"])
 async def test_the_renewal_vectors_order_as_on_the_bridge(case: dict[str, Any]) -> None:
     """#1416 (RT-6.38 step 1): the claim order after claims and renewals, from the cases the
-    bridge's presence.Claims and the console's fleet view read too (tests/vectors/crown-renewal.json)."""
+    bridge's presence.Claims and the console's fleet view read too (tests/vectors/crown-renewal.json,
+    and crown-since.json for how a reader takes a claim's `since`, #1573's review)."""
     bus, _ = _unit_bus()
     for seq, ev in enumerate(case["events"], 1):
-        body = encode_claim(since=float(ev.get("since", 0.0)))
+        body = _since_claim(ev)
         await bus._on_presence_msg(FakeMsg(f"presence.crown.home.{ev['name']}",
                                            _presence_reply(bus, seq, seq, float(ev["at"])), body))
     now, n = float(case["now"]), len(case["events"])
