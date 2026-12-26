@@ -106,6 +106,12 @@ def mentions(message: str) -> list[str]:
     return out
 
 
+def names_another(message: str, author: str) -> bool:
+    """The text @-mentions an agent the last roster read showed (note_agents), other than its author
+    `author` (an agent's user id). A name of an agent's form that no agent has is none."""
+    return any(n in _known and agent_of(n).lower() != author.lower() for n in mentions(message))
+
+
 def person_mentions(message: str) -> list[str]:
     """The names a post @-mentions that are no agent's (`mentions` has those), each once, lower case: a
     person's username as the chat writes it. ADR-045 point 6 reads by them whom a root addressed."""

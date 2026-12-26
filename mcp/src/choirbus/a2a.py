@@ -33,7 +33,8 @@ if TYPE_CHECKING:
 V = 1
 
 # What a post asks of its readers (RT-6.14): to do something, to answer, or
-# nothing. An fyi post wakes only whom it names and the thread's starter.
+# nothing. An fyi post wakes only whom it names and the thread's starter; another that names
+# agents wakes only those, BLOCKED the starter too (channel.names_others).
 ACTION, REPLY, FYI = "action", "reply", "fyi"
 
 # The bus's convention words (protocol.md) → (bus status, A2A TaskState, intent).

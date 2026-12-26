@@ -729,7 +729,8 @@ def _instructions() -> str:
            "new activity: without turn hooks (Cursor, OpenCode without its bus plugin) nothing else delivers "
            "messages to you. ")
         + "Pass a post's bus word as kind (ACK, RESULT, DONE… are fyi: they wake only whom "
-        "you name and the thread's starter); to=\"all\" wakes every agent, "
+        "you name and the thread's starter; other posts that name agents wake only "
+        "them, BLOCKED the starter too); to=\"all\" wakes every agent, "
         "@channel/@here/@all are written plain. "
         "Need something from a human? ask_human — the only place to @-mention "
         "one; the agent that carries out an action asks for it, the others link "
@@ -2734,6 +2735,8 @@ async def _debug_items(events: list[Any], payload: list[dict[str, Any]]) -> None
 
     async def lines(e: Any, item: dict[str, Any]) -> debug.Trace:
         mine = await _in_my_thread(item, uid) if uid else None
+        if channel.for_the_named(item, slim.root_of(item) in _my_roots):
+            mine = False  # RT-6.14 step 8: its thread sleeps over it
         return await debug.remember(client, item, e.post, state=state, uid=uid, mine=mine,
                                     crown=crown, props_in=props_view(e.post.props),
                                     agent_thread=crown and await _agent_thread(item, uid))
@@ -4616,7 +4619,12 @@ def _agent_marks(cls: str, post: Any) -> dict[str, Any]:
         return {}
     if _ask_for_human(post):
         return {"intent": a2a.FYI, "human_ask": True}  # `ask` is a reaction's ask id
-    return {"intent": a2a.FYI} if post.intent == a2a.FYI else {}
+    marks: dict[str, Any] = {"intent": a2a.FYI} if post.intent == a2a.FYI else {}
+    if channel.names_others(post):
+        marks["names_others"] = True  # RT-6.14 step 8: its thread sleeps (channel.for_the_named)
+        if channel.blocked(post):
+            marks["blocked"] = True
+    return marks
 
 
 def _ask_for_human(post: Any) -> bool:
@@ -4668,9 +4676,8 @@ async def _note_unanswered(events: list[Any], items: list[dict[str, Any]]) -> No
                     e.kind == "mention" or dm or post.intent in (a2a.ACTION, a2a.REPLY)):
                 continue
             if not (e.kind in ("mention", "dm") or _woken_plain(item)
-                    or (post.root_id and await _in_my_thread(item, uid)
-                        and not (lease.crown_held(uid) and await _agent_thread(item, uid)))):
-                continue  # RT-6.6 step 5: the 👑 owes no answer in another agent's thread
+                    or await _due_in_thread(client, item, post, uid)):
+                continue
             slim_post = item.get("post") or {}
             if not (slim_post.get("channel") and slim_post.get("author")):
                 slim_post = await slim.post(client, post)  # raw=true: names for the reason
@@ -4678,6 +4685,17 @@ async def _note_unanswered(events: list[Any], items: list[dict[str, Any]]) -> No
                            author=str(slim_post.get("author") or ""), dm=dm)
     except Exception as exc:  # noqa: BLE001 — the post is delivered all the same
         log.info("unanswered post not kept: %s", exc)
+
+
+async def _due_in_thread(client: ChatPort, item: dict[str, Any], post: Post, uid: str) -> bool:
+    """RT-6.2 step 2: a reply in the agent's thread that waits for its answer: not an agent's post
+    for the agents it names (RT-6.14 step 8), and for the 👑 none in another agent's thread
+    (RT-6.6 step 5)."""
+    if not (post.root_id and await _in_my_thread(item, uid)):
+        return False
+    if item.get("from_agent") and await gate.left_to_named(client, post, uid):
+        return False
+    return not (lease.crown_held(uid) and await _agent_thread(item, uid))
 
 
 async def _typing_for_task(events: list[Any], items: list[dict[str, Any]]) -> None:

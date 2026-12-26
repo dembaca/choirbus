@@ -283,7 +283,8 @@ names your open TASKs in the new context (RT-6.60).
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`
 (`kind="ACK"`; it goes first). `ACK`, `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
 `IDLE`, `BYE` are fyi: they wake only whom you name and the thread's starter,
-the rest read them in a digest. In the result, `taken_by`: another agent has
+the rest read them in a digest. Any other post that names agents wakes only
+those (`BLOCKED`: the starter too); one naming nobody wakes its whole thread. In the result, `taken_by`: another agent has
 that task; `not_reachable`: a named agent is gone or idle.
 
 <!-- RT-6.11 -->
