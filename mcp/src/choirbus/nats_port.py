@@ -1815,7 +1815,7 @@ class NatsPort:
 
         if len(self._unheard_dms) < MAX_UNHEARD_DMS:
             self._unheard_dms.setdefault(event.post.id, event)
-        elif watermark.pin(identity.key_now(self), event.post.id, event.post.create_at):
+        elif (me := identity.key_now(self)) and watermark.pin(me, event.post.id, event.post.create_at):
             log.warning("nats: %d direct messages wait and no inbox reads them: those from %s on come after the "
                         "next start of this server", MAX_UNHEARD_DMS, event.post.id)
 

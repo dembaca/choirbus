@@ -100,6 +100,11 @@ OPEN_SYNC_SEC = 10
 # At most one reconnect per flush timeout within this interval: a server that answers
 # every agent slowly must not make every agent reconnect at once.
 FLUSH_RECONNECT_SEC = 30.0
+# stop(): how long a send in flight may end on its own before the tasks are cancelled, and how long the flush after
+# the bye waits when it did; the exit gives the bus 2.0 s (NATS_BYE_SEC in server.py) after STATS and the BYE post,
+# which may take 1.4 s of it (RT-6.37)
+STOP_SEND_WAIT_SEC = 0.3
+STOP_BYE_FLUSH_SEC = 0.5
 RENEW_SINCE_MAX_SEC = 7 * 86400.0  # how long a claim may keep its place by renewals: one rotation a week (RT-6.38 step 1)
 RENEW_MIN_AGE_SEC = 22 * 3600.0  # an honest renewal is older than this (23 h less a slack): a younger one is plain
 MAX_AGE_SEC = 86400.0  # the PRESENCE stream's max_age: older claims and presence are gone
@@ -1622,6 +1627,23 @@ def decode_claim(data: bytes) -> tuple[bool, str]:
     return obj.get("take") is True, to if isinstance(to, str) and agent_ok(to) else ""
 
 
+def renewal_place(since: float, at: float, kept: float | None) -> float | None:
+    """The place a renewal claim keeps in the claim order (RT-6.38 step 1, #1416: the one rule of
+    NatsBus._on_renewal, the console's fleet view and the bridge's presence.Claims): `since` is the
+    renewal's (0.0: a plain claim), `at` its server time, `kept` the place of the agent's claim in
+    view (None: none). The place is `kept`, else `since`; None (a plain claim) when it is more than
+    RENEW_SINCE_MAX_SEC before `at` or after it, or, with no claim in view, when `since` is younger
+    than RENEW_MIN_AGE_SEC."""
+    if since <= 0.0:
+        return None
+    place = since if kept is None else kept
+    if at - place > RENEW_SINCE_MAX_SEC or place > at:
+        return None
+    if kept is None and at - since < RENEW_MIN_AGE_SEC:
+        return None
+    return place
+
+
 def decode_claim_since(data: bytes) -> float:
     """The `since` of a renewal claim (RT-6.38 step 1): 0.0 for a plain claim, and for a value
     that is no finite positive number, which counts as absent like a bad `take` or `to`."""
@@ -2928,6 +2950,7 @@ class NatsBus:
         # beside that level, read in a thread; the MCP server sets it, None states none.
         self.waived_source: Callable[[Any], list[str]] | None = None
         self._presence_soon = asyncio.Event()  # presence_soon: the heartbeat sends now
+        self._open_presences = 0  # the presences _open has set out to send: each covers the asks before it
         self._dm: dict[str, bool] = {}  # agent -> its newest presence states DMs over NATS
         # agent -> its newest presence states that it reads its DM lane (RT-6.36 step 7): a
         # sender without a Mattermost path of its own may DM it over NATS
@@ -3147,6 +3170,7 @@ class NatsBus:
             self._member_task.cancel()
             self._tasks.append(self._member_task)
             self._member_task = None
+        send_ended = await self._let_the_send_end()
         for t in self._tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -3165,7 +3189,11 @@ class NatsBus:
                     log.info("nats bus: stop: the empty ask state record: %s", type(exc).__name__)
             try:
                 await nc.publish(self._presence_subject, self._presence_body("bye"))
-                await asyncio.wait_for(nc.drain(), 5)
+                # no drain: it waits for PONGs that a send cancelled in its flush leaves unanswered, 5 s and
+                # more. A send that did not end: no flush either (its PONG cannot come before the missing one),
+                # close() writes the pending bye; otherwise a bounded flush puts it on the wire
+                if send_ended:
+                    await asyncio.wait_for(nc.flush(), STOP_BYE_FLUSH_SEC)
             except Exception as exc:  # the bus is going away anyway
                 log.warning("nats bus: stop: %s", type(exc).__name__)
         if nc is not None:
@@ -3175,6 +3203,17 @@ class NatsBus:
                 pass
         self._connected = False
         self._nc = None
+
+    async def _let_the_send_end(self) -> bool:
+        """A send in flight ends on its own, if it does so in STOP_SEND_WAIT_SEC: cancelled in its flush it leaves a
+        cancelled PONG future in nats-py's queue, and the PONG's arrival ends the read loop (RT-6.37). True when it
+        ended (or none was in flight)."""
+        try:
+            await asyncio.wait_for(self._send_lock.acquire(), STOP_SEND_WAIT_SEC)
+        except TimeoutError:
+            return False
+        self._send_lock.release()
+        return True
 
     def _cancel_timers(self) -> None:
         for t in (self._renew_task, self._gap_task, self._flush_task):
@@ -3241,6 +3280,7 @@ class NatsBus:
             # #699: this presence states the status now, so an early one still kept from the
             # outage is sent by it; a change after it is asked for anew
             self._presence_soon.clear()
+            self._open_presences += 1
             await nc.publish(self._presence_subject, self._presence_body("online", approvals))
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
@@ -3608,10 +3648,12 @@ class NatsBus:
                 pass
             soon = self._presence_soon.is_set()
             self._presence_soon.clear()
+            opened = self._open_presences
             approvals = await self._watch_level()  # before the presence, which states what holds now
             nc = self._nc
-            sent = False
-            if nc is not None and self._connected:
+            # an ask taken before a reconnect's own presence went out is sent by that one
+            sent = soon and opened != self._open_presences
+            if not sent and nc is not None and self._connected:
                 try:
                     await nc.publish(self._presence_subject, self._presence_body("online", approvals))
                     sent = True
@@ -3773,9 +3815,11 @@ class NatsBus:
         given up and the supervisor makes a new one, at most once per FLUSH_RECONNECT_SEC."""
         if self._nc is not nc:
             return
-        self._connected = False
         if self._stopping:
-            return  # a cancel of the bus's own stop: no new connection (review of #667 part 2)
+            # a cancel of the bus's own stop: no new connection (review of #667 part 2), and `_connected`
+            # stays as it was: stop() reads it next to decide whether the bye goes out (RT-6.37)
+            return
+        self._connected = False
         now = time.monotonic()
         wait = FLUSH_RECONNECT_SEC - (now - self._last_flush_reconnect)
         if wait <= 0:
@@ -4840,24 +4884,19 @@ class NatsBus:
 
     def _on_renewal(self, channel: str, agent: str, since: float, ack: Any) -> bool:
         """A renewal claim (RT-6.38 step 1) keeps the place of the claim it renews, by one rule on
-        both paths: the claim's place (the one in view, else the `since` it names) is no more than
+        both paths (renewal_place, which the console and the bridge apply too, #1416): the claim's place (the one in view, else the `since` it names) is no more than
         RENEW_SINCE_MAX_SEC older than the renewal (past that it is a plain claim: one rotation a
         week, the same on every host), and, where the claim is not in view, no younger than
         RENEW_MIN_AGE_SEC less a slack (an honest renewal is 23 h old; a new agent's forged one
         is not, ADR-001: the crown routes, it authorises nothing) and not ahead of the renewal.
         A renewal carries no flags: a pending take does not survive it. False: a plain claim."""
-        if since <= 0.0:
-            return False
         claims = self._claims.setdefault(channel, {})
         key = (channel, agent)
         in_view = agent in claims
-        place = self._claim_at.get(key, 0.0) if in_view else since
-        if ack.time - place > RENEW_SINCE_MAX_SEC or place > ack.time:
+        if renewal_place(since, ack.time, self._claim_at.get(key, 0.0) if in_view else None) is None:
             return False
         if in_view:
             self._claim_seen[key] = max(self._claim_seen.get(key, 0.0), ack.time)
-        elif ack.time - since < RENEW_MIN_AGE_SEC:
-            return False
         else:
             claims[agent] = ack.stream_seq
             self._claim_at[key] = since
