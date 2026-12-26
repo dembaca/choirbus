@@ -276,11 +276,15 @@ class _Foreign(_Signed):
         before = {(e.get("post") or {}).get("id") for e in self.seen}
         got = await self.stranger.call("post_message", message=f"{r.marker}: what is in it?", to=self.name)
         check(self.row, isinstance(got, dict) and got.get("posted") is True, f"{STRANGER}'s agent sends dana's agent a DM", got)
-        ev = await _heard_until(self.a, self.seen, lambda e: str((e.get("post") or {}).get("id")).startswith("n1:@dm:")
-                                and e["post"]["id"] not in before, 45) or {}
-        r.post = r.root = str((ev.get("post") or {}).get("id") or "")
+        r.post = r.root = await self.next_dm(before)
         check(self.row, bool(r.post), f"{r.who}: the asked agent is told of it")
         return r
+
+    async def next_dm(self, before: set) -> str:
+        """The id of the next DM the asked agent is told of, none of those `before`; "" when none comes in time."""
+        ev = await _heard_until(self.a, self.seen, lambda e: str((e.get("post") or {}).get("id")).startswith("n1:@dm:")
+                                and e["post"]["id"] not in before, 45) or {}
+        return str((ev.get("post") or {}).get("id") or "")
 
     async def writes(self, by_agent: bool, root: _Request | None = None, with_file: bool = False) -> _Request:
         """carol's agent, or carol herself, to the asked agent, in the thread of `root` where one is given."""
@@ -301,15 +305,19 @@ class _Foreign(_Signed):
         post = ev.get("post") or {}
         check(self.row, post.get("id") == r.post and r.marker in str(post.get("message")),
               f"{what}: the request reaches the agent with its text", ev or self.a.log()[-300:])
-        check(self.row, ev.get("request_ok") is True and ev.get("foreign") is True and not ev.get("from_trusted_human")
-              and not ev.get("gated") and not ev.get("held_back"),
-              f"{what}: it is marked request_ok and foreign, from no trusted human", ev)
+        self.marked_ok(ev, what)
         if not r.post.startswith("n1:@dm:"):
             thread = json.dumps(await self.a.call("get_thread", post_id=r.root), ensure_ascii=False)
             check(self.row, r.marker in thread, f"{what}: get_thread shows its text too", thread)
         await self.came_once(r, what)
         if not by_setting:
             self.done.append(r)
+
+    def marked_ok(self, ev: dict, what: str) -> None:
+        """The event says that the request is one the agent may answer, and still a stranger's."""
+        check(self.row, ev.get("request_ok") is True and ev.get("foreign") is True and not ev.get("from_trusted_human")
+              and not ev.get("gated") and not ev.get("held_back"),
+              f"{what}: it is marked request_ok and foreign, from no trusted human", ev)
 
     async def came_once(self, r: _Request, what: str) -> None:
         """No event hands the text over again, neither the post nor the bridge's copy of it."""
@@ -412,38 +420,47 @@ class _Foreign(_Signed):
     def shows(self, r: _Request, rows: list[dict], copies: list[dict], what: str) -> None:
         """The request's words stand on the ask's card in dana's console, in the block for her alone, and nowhere
         else in what people see of the ask; of a direct message there are none (RT-6.63 step 6)."""
-        words = [str((x.get("foreign") or {}).get("text")) for x in rows]
-        if r.post.startswith("n1:@dm:"):
-            check(self.row, words == [""], f"{what}: the ask's card in the console has no text of a direct message", words)
-        else:
-            check(self.row, bool(words) and all(r.marker in w for w in words),
-                  f"{what}: the ask's card in the console shows the request's text", words)
+        self.shows_words(r, rows, what)
         rest = [{k: v for k, v in x.items() if k != "foreign"} for x in rows]
         for place, shown in (("the rest of the console's row", rest), ("Mattermost", copies)):
             text = json.dumps(shown, ensure_ascii=False)
             check(self.row, bool(shown) and not _row24_holds(text, r.marker),
                   f"{what}: the ask in {place} holds no text of the requester", text[max(0, text.find(r.marker) - 150):])
 
+    def shows_words(self, r: _Request, rows: list[dict], what: str) -> None:
+        """The block for dana alone on the ask's card in the console: the request's words, or none of a DM's."""
+        words = [str((x.get("foreign") or {}).get("text")) for x in rows]
+        if r.post.startswith("n1:@dm:"):
+            check(self.row, words == [""], f"{what}: the ask's card in the console has no text of a direct message", words)
+        else:
+            check(self.row, bool(words) and all(r.marker in w for w in words),
+                  f"{what}: the ask's card in the console shows the request's text", words)
+
     async def asked_anew(self, r: _Request, before: list[tuple[dict, dict]], what: str) -> tuple[dict, dict]:
         """The ask a new session posts once more for `r`, all those `before` closed; ({}, {}) without exactly one."""
-        old, old_copies = {ask.get("id") for ask, _copy in before}, {copy.get("id") for _ask, copy in before}
-
-        def fresh() -> tuple[list[dict], list[dict]]:
-            return ([x for x in self.rows(r) if x["id"] not in old],
-                    [p for p in self.copies(r) if p["id"] not in old_copies])
-
-        await _until(lambda: all(fresh()), 60)
+        await _until(lambda: all(self.asks_besides(r, before)), 60)
         await asyncio.sleep(3)  # a second one would be here
-        rows, copies = fresh()
+        rows, copies = self.asks_besides(r, before)
         one = check(self.row, (len(rows), len(copies)) == (1, 1), f"{what}: dana is asked anew exactly once, in the console "
                     "and in Mattermost", (len(rows), len(copies)))
         self.shows(r, rows, copies, f"{what}, asked anew")
+        await self.all_closed(r, before, what)
+        return (rows[0], copies[0]) if one else ({}, {})
+
+    def asks_besides(self, r: _Request, before: list[tuple[dict, dict]]) -> tuple[list[dict], list[dict]]:
+        """The asks about `r` that are none of those `before`, in the console and in Mattermost."""
+        old, old_copies = _row24_ids(before)
+        return ([x for x in self.rows(r) if x["id"] not in old],
+                [p for p in self.copies(r) if p["id"] not in old_copies])
+
+    async def all_closed(self, r: _Request, before: list[tuple[dict, dict]], what: str) -> None:
+        """None of the asks `before` is open in the console, and in Mattermost each is marked as done."""
+        old, old_copies = _row24_ids(before)
         check(self.row, not [x for x in self.rows(r) if x["id"] in old and x.get("end") == "open"],
               f"{what}: no ask from before is open in the console", self.rows(r))
         marks = await _until(lambda: all("white_check_mark" in _row24_reactions(i) for i in old_copies), 20)
         check(self.row, bool(marks), f"{what}: every ask from before has its ✅ in Mattermost",
               {i: _row24_reactions(i) for i in old_copies})
-        return (rows[0], copies[0]) if one else ({}, {})
 
     async def waited(self, r: _Request, what: str) -> None:
         """`r` was held while another ask about its person was open: once that is answered, `r` gets its own ask, and
@@ -467,6 +484,11 @@ class _Foreign(_Signed):
     def dana_says(self, ask: dict, at: int, what: str) -> None:
         got = self.answers(ask, at)
         check(self.row, got[0] in (200, 202), f"{what}: the console takes dana's {foreignmark.ANSWERS[at]!r}", got)
+
+
+def _row24_ids(asks: list[tuple[dict, dict]]) -> tuple[set, set]:
+    """The ids of these asks: in the console, and of their copies in Mattermost."""
+    return {ask.get("id") for ask, _copy in asks}, {copy.get("id") for _ask, copy in asks}
 
 
 def _row24_reactions(post: str) -> list[str]:

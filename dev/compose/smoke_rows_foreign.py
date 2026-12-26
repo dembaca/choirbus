@@ -406,11 +406,7 @@ async def _row24_away(s: _Foreign, how: str) -> None:
     if not ask:
         return
 
-    lost = lost_ask = None
-    if how == "the console":
-        lost = await s.person_writes(OTHER_TRUSTED, to=s.name)
-        await s.told_held(lost, f"{what}: a person's")
-        lost_ask, _ = await s.asked(lost, f"{what}: a person's")
+    lost = await _row24_person_held(s, what) if how == "the console" else None
 
     async def meanwhile() -> None:
         if how == "the console":
@@ -420,14 +416,27 @@ async def _row24_away(s: _Foreign, how: str) -> None:
 
     await _row24_next_session(s, meanwhile, [r, kept, *s.older], what)
     if lost is not None:
-        await _row24_lost(s, lost, lost_ask or {})
-    if how == "Mattermost" and await s.comes(r, QUIET_SEC):
+        await _row24_lost(s, *lost)
+    if await _row24_took(s, how, r):
         say("   (the answer was applied by the next session)")
         await _row24_applied(s, r, ask, copy, what)
     else:
         say("   (the answer is lost: the next session asks anew)")
         await _row24_anew(s, how, r, ask, copy, what)
     await s.waited(kept, f"{what}: the second request in the next session")
+
+
+async def _row24_person_held(s: _Foreign, what: str) -> tuple[_Request, dict]:
+    """A person's post held back beside the agent's, and the ask about it."""
+    r = await s.person_writes(OTHER_TRUSTED, to=s.name)
+    await s.told_held(r, f"{what}: a person's")
+    ask, _copy = await s.asked(r, f"{what}: a person's")
+    return r, ask
+
+
+async def _row24_took(s: _Foreign, how: str, r: _Request) -> bool:
+    """The next session applied the answer given while it was away; only one in Mattermost can be there for it."""
+    return how == "Mattermost" and bool(await s.comes(r, QUIET_SEC))
 
 
 async def _row24_applied(s: _Foreign, r: _Request, ask: dict, copy: dict, what: str) -> None:
@@ -615,24 +624,33 @@ async def _row24_pushed(s: _Foreign, p: _Signed) -> None:
         check(s.row, bool(came), f"{what}: after dana's 'Once' a tag hands it the request", a.tags[-3:])
 
 
+def _row24_open(s: _Foreign, r: _Request) -> dict[str, dict]:
+    """The open asks about `r`, by the agent that asks."""
+    return {x["by"]: x for x in s.rows(r) if x.get("end") == "open"}
+
+
+async def _row24_asked_for_each(s: _Foreign, r: _Request, agents: set[str], what: str) -> dict[str, dict]:
+    """The one ask of each of these two agents about `r`, by agent; {} when dana was not asked exactly so."""
+    await _until(lambda: len(_row24_open(s, r)) == 2 and len(s.copies(r)) == 2, 60)
+    await asyncio.sleep(3)  # a third one would be here
+    got, rows, copies = _row24_open(s, r), s.rows(r), s.copies(r)
+    s.shows(r, rows, copies, what)
+    if check(s.row, (set(got), len(rows), len(copies)) == (agents, 2, 2), f"{what}: dana is asked once for each",
+             (list(got), len(rows), len(copies))):
+        return got
+    for x in got.values():  # the next case needs none open
+        s.dana_says(x, ONCE, what)
+    return {}
+
+
 async def _row24_both(s: _Foreign, p: _Signed, by_agent: bool) -> None:
     """One post that names two agents of dana's: each server asks for its own, and each answer releases it to one."""
     r = await (s.agent_writes(beside=p.name) if by_agent else s.person_writes(STRANGER, to=f"{s.name} @{p.name}"))
     what, tags = f"a post of {r.who} that names two agents", p.a.tags
     first, second = [str((await x.a.on_bus()).get("nats_name")) for x in (s, p)]
     await s.told_held(r, what)
-
-    def asks() -> dict[str, dict]:
-        return {x["by"]: x for x in s.rows(r) if x.get("end") == "open"}
-
-    await _until(lambda: len(asks()) == 2 and len(s.copies(r)) == 2, 60)
-    await asyncio.sleep(3)  # a third one would be here
-    got, rows, copies = asks(), s.rows(r), s.copies(r)
-    s.shows(r, rows, copies, what)
-    if not check(s.row, (set(got), len(rows), len(copies)) == ({first, second}, 2, 2), f"{what}: dana is asked once for each",
-                 (list(got), len(rows), len(copies))):
-        for x in got.values():  # the next case needs none open
-            s.dana_says(x, ONCE, what)
+    got = await _row24_asked_for_each(s, r, {first, second}, what)
+    if not got:
         return
     s.dana_says(got[first], ONCE, f"{what}, for the first")
     await s.released(r, f"{what}, 'Once' for the first")
@@ -640,8 +658,8 @@ async def _row24_both(s: _Foreign, p: _Signed, by_agent: bool) -> None:
     def came() -> list[str]:
         return [t for t in tags if r.marker in t]
 
-    check(s.row, not came() and second in asks(), f"{what}: the second has nothing of it yet, its ask is open",
-          (tags[-3:], list(asks())))
+    check(s.row, not came() and second in _row24_open(s, r), f"{what}: the second has nothing of it yet, its ask is open",
+          (tags[-3:], list(_row24_open(s, r))))
     s.dana_says(got[second], ONCE, f"{what}, for the second")
     await _until(came, 45)
     await s.came_once(r, f"{what}, the first after the second's answer")
