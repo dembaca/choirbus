@@ -9,7 +9,7 @@ import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
 import { AskSigns } from "./AskSign"
-import { decisionParts, languageOf } from "./Decision"
+import { decisionParts, gaps, languageOf } from "./Decision"
 import { shellTokens } from "./shell"
 import { PostRow } from "./Detail"
 import { ANSWER_DISABLED, ANSWER_IN_MATTERMOST, answerDisabled, overNats, ThreadDrawer } from "./ThreadDrawer"
@@ -202,6 +202,30 @@ describe("Asks (#285)", () => {
     expect(html.replaceAll("<!-- -->", "")).toContain("1 character from another character set")
     expect(css).toMatch(/\.asks__cmd \{[^}]*unicode-bidi: isolate-override/)
     expect(css).toMatch(/\.asks__ch \{[^}]*display: inline-block; font-size: 0/)
+  })
+
+  it.each<[string, string, string[]]>([
+    ["spaces within a line", `ls${" ".repeat(9)}x`, ["9 spaces"]],
+    ["as many as pass", `ls${" ".repeat(8)}x\n${" ".repeat(32)}y\n\tz\tq\n\n\nend`, []],
+    ["deep indentation", `${" ".repeat(33)}rm -rf .`, ["33 spaces"]],
+    ["tabs", "ok\t\trm\n\t\t\t\t\tx", ["2 tabs", "5 tabs"]],
+    ["trailing spaces and tabs", `a${" ".repeat(5)}\t\nb`, ["6 spaces and tabs"]],
+    ["blank lines, with spaces on them", "a\n\n  \n\t\nrm x", ["3 blank lines"]],
+    ["blank lines before all", "\n\n\n\nx", ["4 blank lines"]],
+  ])("names long white space in a box: %s (#1692)", (_, body, labels) => {
+    expect(gaps(`${body}\n`).map((g) => g.label)).toEqual(labels)
+    for (const language of ["bash", ""]) {
+      const decision = `\`\`\`${language}\n${body}\n\`\`\``
+      const box = decisionBox(unfolded({ ...base, decision }))
+      expect([...box.matchAll(/data-gap="([^"]*)"/g)].map((m) => m[1])).toEqual(labels)
+      expect(boxes(unfolded({ ...base, decision }))).toEqual([`${body}\n`])  // no character lost
+    }
+  })
+
+  it("wraps a box's lines and draws long white space at no size (#1692)", () => {
+    expect(css).toMatch(/\.asks__text \{ white-space: pre-wrap; \}/)  // the box inherits it
+    expect(css).not.toMatch(/\.asks__cmd \{[^}]*overflow(-x)?: (auto|scroll)/)
+    expect(css).toMatch(/\.asks__gap--lines > \.asks__ch \{[^}]*line-height: 0/)
   })
 
   it("names only a language it knows above the box (#1691)", () => {

@@ -8,7 +8,7 @@ import { shellTokens } from "./shell"
  * stands in a monospaced box, the language name small above it instead of the fence lines,
  * bash and sh coloured (shell.ts). "Raw" below holds the whole decision as it is signed.
  * From a fence that is never closed on, the box holds the text as written, fence line and
- * all. A fence line that says more than a language name stays as written. A character that is not seen keeps its place in the text
+ * all. In a box, long white space is named instead of shown (gaps). A fence line that says more than a language name stays as written. A character that is not seen keeps its place in the text
  * and is shown by its number (CSS), and no character is ever replaced. */
 
 /** A closed fenced block's lines, each with its own line break; for a fence never closed,
@@ -69,11 +69,66 @@ function marked(text: string, far: (ch: string) => boolean): ReactNode[] {
   })
 }
 
+/* White space long enough to hide what comes after it is named and takes no room
+ * (#1692): the characters stay in the text, at no size. */
+
+/** Spaces or tabs within a line, a tab counted as 8, before they are named. */
+export const GAP_MAX = 8
+/** The same at a line's start, where code is indented. */
+export const INDENT_MAX = 32
+/** Blank lines in a row before they are named. */
+export const BLANK_MAX = 2
+
+export interface Gap { start: number; end: number; label: string; lines: boolean }
+
+const BLANKS_OR_SPACE = /(?<![^\n])(?:[ \t]*\r?\n)+|[ \t]+/g
+
+function blankGap(run: string): string | null {
+  const n = run.split("\n").length - 1
+  return n > BLANK_MAX ? `${n} blank lines` : null
+}
+
+function spaceGap(run: string, indent: boolean): string | null {
+  const tabs = run.split("\t").length - 1
+  if (run.length + 7 * tabs <= (indent ? INDENT_MAX : GAP_MAX)) return null
+  if (tabs === 0) return `${run.length} spaces`
+  return tabs === run.length ? `${tabs} tabs` : `${run.length} spaces and tabs`
+}
+
+/** The stretches of `body` to name, in order. */
+export function gaps(body: string): Gap[] {
+  return [...body.matchAll(BLANKS_OR_SPACE)].flatMap((m) => {
+    const run = m[0]
+    const lines = run.endsWith("\n")
+    const label = lines ? blankGap(run) : spaceGap(run, m.index === 0 || body[m.index - 1] === "\n")
+    return label === null ? [] : [{ start: m.index, end: m.index + run.length, label, lines }]
+  })
+}
+
 function code(body: string, language: string | null): ReactNode {
-  if (language !== "bash" && language !== "sh") return marked(body, foreign)
-  return shellTokens(body).map((t, i) => t.kind === "plain"
-    ? <Fragment key={i}>{marked(t.text, foreign)}</Fragment>
-    : <span key={i} className={`asks__t-${t.kind}`}>{marked(t.text, foreign)}</span>)
+  const tokens = language === "bash" || language === "sh" ? shellTokens(body) : [{ kind: "plain", text: body }]
+  const part = (from: number, to: number): ReactNode => {
+    let at = 0
+    return tokens.map((t, i) => {
+      const piece = t.text.slice(Math.max(from - at, 0), Math.max(to - at, 0))
+      at += t.text.length
+      if (!piece) return null
+      return t.kind === "plain"
+        ? <Fragment key={i}>{marked(piece, foreign)}</Fragment>
+        : <span key={i} className={`asks__t-${t.kind}`}>{marked(piece, foreign)}</span>
+    })
+  }
+  let at = 0
+  const out: ReactNode[] = []
+  for (const gap of gaps(body)) {
+    out.push(<Fragment key={`to${gap.start}`}>{part(at, gap.start)}</Fragment>,
+      <span key={gap.start} className={gap.lines ? "asks__gap asks__gap--lines" : "asks__gap"} data-gap={gap.label}>
+        <span className="asks__ch">{body.slice(gap.start, gap.end)}</span>
+      </span>)
+    at = gap.end
+  }
+  out.push(<Fragment key="rest">{part(at, body.length)}</Fragment>)
+  return out
 }
 
 function Block({ block }: { block: CommandBlock }) {

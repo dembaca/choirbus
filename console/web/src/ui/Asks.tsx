@@ -533,7 +533,8 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
       <UnsignedNote ask={ask} />
       <div className="asks__unfolded-main">
         {CARD_PARTS.map(([caption, key]) => {
-          const text = ask[key]?.trim()
+          // the start is kept: an indented ``` there is text, and trimmed it would open a block (#1692)
+          const text = ask[key]?.trimEnd()
           return text ? (
             <div key={key} className="asks__part">
               <p className="small muted asks__caption">{caption}</p>

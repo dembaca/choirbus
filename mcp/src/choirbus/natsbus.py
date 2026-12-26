@@ -573,6 +573,10 @@ BRANCH_RE = re.compile(r"[A-Za-z0-9#][A-Za-z0-9._/+#-]{0,99}")
 # plain text on one line.
 _CARD_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\xad\u061c\u180e\u200b-\u200f\u2028-\u202e"
                            "\u2060-\u2069\ufeff\ufff9-\ufffb\ud800-\udfff\U000e0000-\U000e007f]")
+# The same inside a code block of a card, but for the tab, which stays there (#1692); and the
+# spaces other than U+0020, each a plain space in the full card (card_block).
+_BLOCK_CONTROL = re.compile(_CARD_CONTROL.pattern.replace("\x00-\x1f", "\x00-\x08\x0a-\x1f"))
+_ODD_SPACE = re.compile("[\xa0\u1680\u2000-\u200a\u202f\u205f\u3000]")
 
 
 @dataclass(frozen=True)
@@ -637,16 +641,79 @@ def card_text(v: object, limit: int) -> str | None:
     return " ".join(_CARD_CONTROL.sub(" ", v).split())[:limit].rstrip()
 
 
-def card_block(v: object, limit: int) -> str | None:
-    """A card text of several lines (an ask's context, recommendation or decision): line
-    breaks kept, control characters out, the spaces of each line collapsed, a run of blank
-    lines made one, the ends trimmed, at most `limit` characters; None for no string."""
+def card_flat(v: object, limit: int) -> str | None:
+    """A card text of several lines as the ask's record carries it (and as the record's readers
+    check it, _card_field): line breaks kept, control characters out, the spaces of each line
+    collapsed, a run of blank lines made one, the ends trimmed, at most `limit` characters;
+    None for no string. A console before #1692 drops a record whose text is otherwise."""
     if not isinstance(v, str):
         return None
     lines = (" ".join(_CARD_CONTROL.sub(" ", line).split())
              for line in v.replace("\r\n", "\n").replace("\r", "\n").split("\n"))
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     return text[:limit].rstrip()
+
+
+def card_block(v: object, limit: int) -> str | None:
+    """A card text of several lines (an ask's context, recommendation or decision) as its full
+    card carries it, and so as it is signed: card_flat's, but the lines of a fenced code block
+    stay character for character, tabs, spaces and blank lines included (#1692). In a block a
+    control or direction character is still a space, and so is every other space character, one
+    for one. A block never closed runs to the end. The ends of the whole text are trimmed; None
+    for no string. Applied twice it gives the same (a console encodes what it decoded)."""
+    if not isinstance(v, str):
+        return None
+    text = _keep_blocks(v)
+    cut = text[:limit].rstrip()
+    # a cut can end a line in the middle and so change what it is: normalised again
+    return cut if cut == text else _keep_blocks(cut)
+
+
+def _fence_of(line: str) -> str:
+    """The marker of the code fence `line` opens, '' for none: the console's fenceOf
+    (console/web/src/ui/markdown.tsx), which draws what is signed."""
+    body = line.lstrip(" ")
+    ch = body[:1]
+    if len(line) - len(body) > 3 or ch not in ("`", "~"):
+        return ""
+    info = body.lstrip(ch)
+    n = len(body) - len(info)
+    return "" if n < 3 or (ch == "`" and "`" in info) else ch * n
+
+
+def _closes_fence(line: str, fence: str) -> bool:
+    """The console's closesFence: the same mark, at least as long, nothing after it."""
+    own = _fence_of(line)
+    return own.startswith(fence) and not line.lstrip(" ")[len(own):].strip()
+
+
+def _outside_line(line: str) -> str:
+    """A line outside a block: its spaces collapsed. One indented too far to open a block keeps
+    four spaces, so that collapsing does not make it open one."""
+    flat = " ".join(line.split())
+    return "    " + flat if _fence_of(flat) else flat
+
+
+def _keep_blocks(v: str) -> str:
+    out: list[str] = []
+    fence = ""
+    blank = False  # the line written last is a blank one outside a block
+    for raw in v.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = _ODD_SPACE.sub(" ", _BLOCK_CONTROL.sub(" ", raw))  # before any fence is looked for
+        if fence:
+            fence = "" if _closes_fence(line, fence) else fence
+        elif not (fence := _fence_of(line)):
+            line = _outside_line(line)
+            if blank and not line:
+                continue
+            blank = not line
+        else:
+            blank = False
+        out.append(line)
+    text = "\n".join(out).lstrip("\n")
+    if _fence_of(text.partition("\n")[0]):
+        text = text.lstrip(" ")
+    return text.rstrip()
 
 
 # A repository as an agent names it: a bare name (`bus`) or one owner and one repository
@@ -1308,16 +1375,20 @@ _UNBOUNDED = 10**9  # a bound no text reaches: normalised, never cut
 def card_cut(a: OpenAsk) -> bool:
     """Whether the record's bounds cut the ask's wording (RT-6.11 step 8): a title, context,
     recommendation, decision, where or answer longer than its bound once normalised the same
-    way (spaces collapsed, ends trimmed: that changes no word), or answers the record cannot
-    carry at all. A console showing such an ask showed less than the chat. The ask for a held foreign request is
+    way (spaces collapsed, ends trimmed: that changes no word), a code block whose spacing the
+    record does not keep (#1692), or answers the record cannot carry at all. A console showing such an ask showed less than the chat. The ask for a held foreign request is
     always one: its mark, with the request's text, stands only in the full card (RT-6.63 step 6)."""
     if foreignmark.shown_context(a.context, a.scope) != a.context:
         return True
-    texts = ((a.title, ASK_TITLE_MAX, card_text), (a.context, ASK_CONTEXT_MAX, card_block),
-             (a.recommendation, ASK_RECOMMENDATION_MAX, card_block),
-             (a.decision, ASK_DECISION_MAX, card_block), (a.where, ASK_WHERE_MAX, card_text),
+    texts = ((a.title, ASK_TITLE_MAX, card_text), (a.context, ASK_CONTEXT_MAX, card_flat),
+             (a.recommendation, ASK_RECOMMENDATION_MAX, card_flat),
+             (a.decision, ASK_DECISION_MAX, card_flat), (a.where, ASK_WHERE_MAX, card_text),
              *((x, ASK_ANSWER_MAX, card_text) for x in a.answers))
     if any(norm(v, _UNBOUNDED) != norm(v, limit) for v, limit, norm in texts):
+        return True
+    # a code block the record collapsed stands as written only in the full card (#1692)
+    if any(card_block(v, _UNBOUNDED) != card_flat(v, _UNBOUNDED)
+           for v in (a.context, a.recommendation, a.decision)):
         return True
     return bool(a.answers) and not _clean_answers(a.answers, a.chosen)[0]
 
@@ -1333,9 +1404,9 @@ def clean_ask(a: OpenAsk) -> OpenAsk:
         title=card_text(a.title, ASK_TITLE_MAX) or "",
         asked=max(0, int(a.asked)), answered=bool(a.answered),
         # the mark's line of a held foreign request (ADR-045) only in the full card, never in the record
-        context=card_block(foreignmark.shown_context(a.context, a.scope), ASK_CONTEXT_MAX) or "",
-        recommendation=card_block(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
-        decision=card_block(a.decision, ASK_DECISION_MAX) or "",
+        context=card_flat(foreignmark.shown_context(a.context, a.scope), ASK_CONTEXT_MAX) or "",
+        recommendation=card_flat(a.recommendation, ASK_RECOMMENDATION_MAX) or "",
+        decision=card_flat(a.decision, ASK_DECISION_MAX) or "",
         where=card_text(a.where, ASK_WHERE_MAX) or "", answers=answers, chosen=chosen,
         cut=bool(a.cut) or card_cut(a))
 
@@ -1376,8 +1447,8 @@ _SEQ_RE = re.compile(r"[0-9]{1,18}")  # a NATS ask's sequence: ASCII digits (isd
 
 def ask_card_v2(a: OpenAsk) -> dict[str, Any]:
     """The full card of an ask (#667 part 2, RT-6.11 step 8): ask_card_bytes' ten keys with
-    `v` 2, every text normalised as the record normalises it (card_text, card_block) but never
-    cut, the answers by the record's own rule (two to four, each at most ASK_ANSWER_MAX)."""
+    `v` 2, every text normalised as the record normalises it (card_text) but never cut, context,
+    recommendation and decision with their code blocks as written (card_block, #1692), the answers by the record's own rule (two to four, each at most ASK_ANSWER_MAX)."""
     answers, _chosen = _clean_answers(a.answers, "")
     return {"v": 2, "mm": a.mm, "kind": a.kind if a.kind in ASK_KINDS else "approval",
             "title": card_text(a.title, _UNBOUNDED) or "", "asked": max(0, int(a.asked)),
@@ -1596,7 +1667,7 @@ def _card_field(a: dict[str, Any], key: str, limit: int, *, lines: bool) -> str:
     v = a[key]
     if not _card_line(v.replace("\n", " ") if lines and isinstance(v, str) else v, limit):
         raise MessageError(f"ask {key}")
-    if v != (card_block if lines else card_text)(v, limit):
+    if v != (card_flat if lines else card_text)(v, limit):
         raise MessageError(f"ask {key}")
     return str(v)
 

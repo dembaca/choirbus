@@ -388,7 +388,8 @@ whose records they read):
 ```
 
 The body is the object above with `"v": 2`, every text normalised as the record
-normalises it (spaces collapsed, ends trimmed) but never cut, `answers` two to four of at
+normalises it (spaces collapsed, ends trimmed) but never cut, except in a fenced code
+block of `context`, `recommendation` and `decision` (below), `answers` two to four of at
 most 120 characters (else `[]`), as UTF-8 JSON with sorted keys and no whitespace: its
 bytes are exactly what the v2 hash covers (`natsbus.ask_card_bytes_v2`,
 `ask_card_sha256_v2`). A console that read an ask's card answers with that hash; the
@@ -397,6 +398,24 @@ a cut ask. A host before 0.113.0 has no v2 and takes none. The operator console 
 from its login's own consumer and sends the v2 hash for an ask whose card (same id, kind and
 time as the record's ask) it read, when the agent states release 0.113.0 or later. An ask's texts together hold at
 most 16 000 characters and its card at most 20 480 bytes: `ask_human` refuses a longer one.
+
+**Code blocks in the full card** (#1692, `natsbus.card_block`; the v3 card too). In
+`context`, `recommendation` and `decision` the lines of a fenced block stay as written:
+indentation, repeated spaces, tabs and blank lines. A fence is what the console's Markdown
+takes for one (`fenceOf`): at most three spaces in, three or more backticks or tildes (no
+backtick in a backtick fence's info string), closed by the same mark at least as long with
+nothing after it; a block never closed runs to the end. In a block a control or direction
+character is a space, one for one, but the tab stays, and every other space character
+(U+00A0, U+1680, U+2000 to U+200A, U+202F, U+205F, U+3000) is a space too; line ends are
+LF. Control characters go before fences are looked for. Outside a block the text is as
+the record's; a line indented too far to open a block, which collapsed would open one,
+keeps four spaces. The ends of the whole text are trimmed. The result normalised again is
+the same, so a console hashes what it decoded.
+
+The record is not changed by this: it carries the block collapsed, so a console or host
+from before reads it, and the ask is `cut` whenever the two differ. A console from before
+drops such a full card (its own encoding differs) and shows the record, without answer
+buttons.
 
 **A cut card answers nothing.** The hash binds what the console showed, so the
 console must have shown the ask's whole wording. When the record does not carry it,
@@ -709,7 +728,7 @@ the empty one at the agent's bye:
 | `decision` | ask | Optional, the card: the decision's wording, what a yes approves, as `context`, 1 to 400 characters |
 | `answers` | ask | Optional, the card: the ask's own answers in the order it was posted with (the first is the go), two to four one-line texts of 1 to 120 characters each |
 | `chosen` | ask | Optional, only with `answers`: the answer a trusted human's reaction picked, one of them word for word; absent for a reply or none yet |
-| `cut` | ask | Optional, only `true`: the record does not carry the ask's whole wording (a part over its bound, or its card or answers shed to fit), so no answer from the console counts for it ([below](#over-nats-a-persons-answer-from-the-operator-console)); a console points to the chat |
+| `cut` | ask | Optional, only `true`: the record does not carry the ask's whole wording (a part over its bound, or its card or answers shed to fit), so no answer from the console counts for it ([below](#over-nats-a-persons-answer-from-the-operator-console)); a console points to the chat; also when a fenced code block of a text is collapsed here and stands as written only in the full card (#1692) |
 
 The six card keys and `cut` are sent only when the ask has that part (an empty one is
 left out), so the record of an ask without a card keeps the shape a reader

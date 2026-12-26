@@ -2343,7 +2343,9 @@ def _card_too_long(need: str, context: str, recommendation: str, decision: str, 
     probe = natsbus.OpenAsk(mm=f"n1:{'h' * 64}:{'9' * 18}", kind="approval", human=natsbus.NO_OWNER,
                             title=head, asked=2**40, context=ctx, recommendation=recommendation,
                             decision=decision, where=where, answers=tuple(answers))
-    chars = sum(len(t) for t in (head, ctx, recommendation, decision, where, *answers))
+    # also as the card carries them: an indented ``` line keeps four spaces there, a tab's too (#1692)
+    chars = max(sum(len(t) for t in (head, ctx, recommendation, decision, where, *answers)),
+                natsbus.ask_card_text_len(probe))
     if chars > natsbus.ASK_CARD_TEXT_MAX:
         return (f"the ask is {chars} characters long, over {natsbus.ASK_CARD_TEXT_MAX}: say it "
                 "shorter, link the details (a file, an issue) instead of pasting them")
