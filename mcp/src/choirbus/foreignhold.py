@@ -1,9 +1,10 @@
 """The held foreign requests and the kept "No"s (ADR-045 point 3, RT-6.63 step 5): what the host remembers of a
 stranger's request it held back from one of its agents.
 
-One entry of the login store per installation (`entry_name`), which every session of the owner on
-this host shares, so a restart keeps it and the next session of an agent applies an answer that came after its own
-ended. It holds no secret and no text of a request: per held post its id, its thread, how it reached the agent, the
+One entry of the login store per installation (`entry_name`), which every session of the owner on this host shares, so
+a restart keeps it and the next session of an agent hands over what an answer released before its own ended; an answer
+to an ask counts only in the process that sent it (`answer_once`). It holds no secret and no text of a request: per
+held post its id, its thread, how it reached the agent, the
 requester (an agent's name or a person's anchor, and the anchor the setting judges), the home, the agent, the time,
 the ask and its answer; per person and home a "No" with the number of the record in force as it was given; per agent
 and recipient the time of its own last DM to them (an answer to it passes, ADR-045 point 6). The ask of an entry
@@ -30,6 +31,7 @@ from types import MappingProxyType
 from typing import Any
 
 from . import a2a, keystore, ownerkeys
+from .foreignslot import Sent, Slots
 from .model import Post
 
 log = logging.getLogger(__name__)
@@ -50,6 +52,7 @@ TEXT_MAX = 16_000        # the bridge cuts a person's live post here (inbound Ma
 # What an answer did to the held post: ONCE and YES_HERE released it, NO keeps it held.
 ONCE, YES_HERE, NO = "once", "yes_here", "no"
 RELEASED = (ONCE, YES_HERE)
+ANSWERED = "another answer came first"  # why a later one counts for nothing (`uncounted`)
 
 
 @dataclass(frozen=True)
@@ -185,7 +188,7 @@ _process = secrets.token_hex(8)  # this process, as an ask's `by` names it
 _asked_here: set[str] = set()  # the entries this process asked about (`reserve_ask`)
 _handed: set[str] = set()  # the released posts this process handed to its agent (`take`), not collected yet maybe
 _settled: set[str] = set()  # the entries marked `out` whose post this process put in its agent's queue (`queued`)
-_unwritten: dict[str, tuple[str, int]] = {}  # post -> (its ask, the record's number) sent, not written (`not_written`)
+slots = Slots()  # the asks this process sent: their slots, what each card shows, the writes still owed
 _memo: tuple[float, _State] | None = None  # the last read of the store, for the read paths (MEMO_SEC)
 MEMO_SEC = 1.0
 
@@ -218,7 +221,7 @@ def reset() -> None:
         _asked_here.clear()
         _handed.clear()
         _settled.clear()
-        _unwritten.clear()
+        slots.clear()
         _memo = None
         _process = secrets.token_hex(8)
 
@@ -672,71 +675,56 @@ def held_for(agent: str, now: float | None = None) -> dict[str, Held]:
 
 
 def entry_of_ask(agent: str, ask: str) -> Held | None:
-    """The entry whose ask is `ask`, also one whose ask went out while its write waits (`not_written`)."""
+    """The entry whose ask is `ask`, also one whose ask went out while its write waits (`slots`)."""
     return next((got for h in held_for(agent).values() if (got := _as_asked(h)).ask == ask), None)
 
 
-def asked(entry: str, ask: str, iat: int) -> bool:
-    """The server's ask for the held post went out; False where the slot is no longer this process's (another
-    process took it over meanwhile, or the entry is gone): the caller closes its ask."""
+def asked(entry: str, sent: Sent) -> bool:
+    """The server's ask for the held post went out; written only on the slot it was sent for. False where that slot
+    is gone (another process or a later ask of the post took it, or the entry is gone): the caller closes its ask."""
     got: list[bool] = []
 
-    def sent(s: _State) -> None:
+    def write(s: _State) -> None:
         h = s.held.get(entry)
-        if h is not None and h.reserved_here:
-            s.held[entry] = replace(h, ask=ask, iat=iat, wants_ask=False)
-        got.append(entry in s.held and s.held[entry].ask == ask)  # an answer may have written it already
-    _change(sent, strict=True)
-    _unwritten.pop(entry, None)
+        if h is not None and h.reserved_here and slots.number(entry) == sent.slot:
+            s.held[entry] = replace(h, ask=sent.ask, iat=sent.iat, wants_ask=False)
+        got.append(entry in s.held and s.held[entry].ask == sent.ask)  # an answer may have written it already
+    _change(write, strict=True)
+    slots.settled(entry, sent.ask)
     return got[-1]
 
 
-def not_written(entry: str, ask: str, iat: int) -> None:
-    """The ask for `post` went out, but `asked` did not land (Busy): this process counts it as asked meanwhile, so
-    an answer finds its entry (`entry_of_ask`, `answer_once`), and writes it later."""
-    _unwritten[entry] = (ask, iat)
-
-
-def unwritten(entry: str) -> tuple[str, int] | None:
-    """The ask (and the record's number) this process sent for `entry` and could not write yet."""
-    return _unwritten.get(entry)
-
-
-def forget_unwritten(entry: str) -> tuple[str, int] | None:
-    """The ask this process sent for `entry` and could not write, forgotten (its ask is closed instead)."""
-    return _unwritten.pop(entry, None)
-
-
 def _as_asked(h: Held) -> Held:
-    """`h` with the ask this process sent and could not write yet (`not_written`), else as it is."""
-    late = _unwritten.get(h.key)
+    """`h` with the ask this process sent and could not write yet for the slot it holds now, else as it is."""
+    late = slots.waiting(h.key)
     if late is None or not h.reserved_here:
         return h
-    return replace(h, ask=late[0], iat=late[1], wants_ask=False)
+    return replace(h, ask=late.ask, iat=late.iat, wants_ask=False)
 
 
-def reserve_ask(entry: str, now: float | None = None, *, read: Mapping[str, Any] | None = None) -> bool:
+def reserve_ask(entry: str, now: float | None = None, *, read: Mapping[str, Any] | None = None) -> int:
     """Take the slot of the server's ask for `post` under the entry's lock, before the ask goes out (ADR-045
-    point 4: one per person, home and agent, at most ASKS_MAX open): True when it got one; else it waits
-    (`wants_ask`) for a free slot. `read`: the post as the ask shows it (`as_read`), kept with the slot."""
-    got: list[bool] = []
+    point 4: one per person, home and agent, at most ASKS_MAX open): the slot's number (`slots`) when it got one;
+    else 0, and it waits (`wants_ask`) for a free slot. `read`: the post as the ask shows it (`as_read`), kept with
+    the slot."""
+    got: list[int] = []
 
     at = time.time() if now is None else now
 
     def take(s: _State) -> None:
         h = s.held.get(entry)
         if h is None or not h.askable(at):
-            got.append(False)
+            got.append(0)
             return
         free = _slot_free(s, h, at)
         s.held[entry] = replace(h, ask=RESERVED if free else "", wants_ask=True, by=_process if free else h.by,
                                **((read or {}) if free else {}))
-        got.append(free)
+        got.append(slots.take(entry) if free else 0)
     _change(take, now, strict=True)
-    taken = bool(got and got[-1]) and entry in load(now).held  # _fit may have dropped it at once: no ask
-    if taken:
-        _asked_here.add(entry)
-    return taken
+    if not (got and got[-1]) or entry not in load(now).held:  # _fit may have dropped it at once: no ask
+        return 0
+    _asked_here.add(entry)
+    return got[-1]
 
 
 def _slot_free(s: _State, h: Held, at: float) -> bool:
@@ -745,11 +733,13 @@ def _slot_free(s: _State, h: Held, at: float) -> bool:
     return len(mine) < ASKS_MAX and not any(e.anchor == h.anchor and e.home == h.home for e in mine)
 
 
-def unreserve(entry: str) -> None:
-    """The ask for `post` did not go out: its slot, while this process still holds it, is free again, and it waits
-    for the next try. Busy when it was not written."""
+def unreserve(entry: str, slot: int) -> None:
+    """The ask for `post` did not go out: its slot, the one of that number while this process still holds it, is
+    free again, and it waits for the next try; never the slot of an ask that went out. Busy when it was not
+    written."""
     def free(s: _State) -> None:
-        if (h := s.held.get(entry)) is not None and h.reserved_here:
+        h = s.held.get(entry)
+        if h is not None and _as_asked(h).reserved_here and slots.number(entry) == slot:
             s.held[entry] = replace(h, ask="", wants_ask=True)
     _change(free, strict=True)
 
@@ -764,7 +754,8 @@ def answer_once(entry: str, ask: str, got: str, now: float | None = None, *,
     as it is now when this call set it, None when another answer came first (a release happens once). A release
     stays `pending` until the post is handed to the agent. `no` (anchor, home, the record's number): the "No" for
     that person and home, in the same write. `still`, asked under the lock: whether the answer is still the one to
-    write (a newer one took its place meanwhile: nothing is written). Busy when the lock is not free: tried
+    write (a newer one took its place meanwhile: nothing is written). It counts only for an ask this process sent,
+    whose card shows the post as the entry keeps it (`Slots.showed`). Busy when the lock is not free: tried
     again."""
     out: list[Held] = []
     at = int(time.time() if now is None else now)
@@ -773,7 +764,7 @@ def answer_once(entry: str, ask: str, got: str, now: float | None = None, *,
         if still is not None and not still():
             return
         h = s.held.get(entry)
-        if h is None or not (h := _as_asked(h)).waits_for(ask):
+        if h is None or not _answers(h := _as_asked(h), ask):
             return
         s.held[entry] = replace(h, answer=got, pending=got in RELEASED)
         if no is not None:
@@ -781,8 +772,27 @@ def answer_once(entry: str, ask: str, got: str, now: float | None = None, *,
         out.append(s.held[entry])
     _change(take, now, local=True, strict=True)
     if out:
-        _unwritten.pop(entry, None)
+        slots.settled(entry, ask)
     return out[0] if out else None
+
+
+def _answers(h: Held, ask: str) -> bool:
+    """An answer to `ask` may count: it is the entry's open ask, this process sent it, and its card shows the post
+    as the entry keeps it. Only the process that asked knows the text on the card."""
+    return h.waits_for(ask) and slots.showed(h.key, ask, (h.digest, h.edit_at))
+
+
+def uncounted(entry: str, ask: str) -> str:
+    """Why an answer to `ask` set nothing (`answer_once`), as the store reads now: for the log alone."""
+    try:
+        h = load().held.get(entry)
+    except Busy:
+        return "the store is not read"
+    if h is None or (h := _as_asked(h)).ask != ask:
+        return "it is not the entry's open ask"
+    if h.answer:
+        return ANSWERED
+    return "its card shows the post in another state" if h.by == _process else "another process sent it"
 
 
 def _set(state: _State, entry: str, **fields: Any) -> None:

@@ -435,7 +435,7 @@ each component's pull request renames its own reads.
 | `MM_BUS_ENDPOINT` | `CB_BUS_ENDPOINT` | no | `hookapi.py`, `sandbox.py`; `cli/choirbus-lib.sh` | internal: the hook API, set by the host hook |
 | `MM_BUS_KEPT_SID` | `CB_BUS_KEPT_SID` | no |  | internal |
 | `MM_BUS_KEY` | `CB_BUS_KEY` | no | `hookapi.py`; `cli/choirbus-lib.sh` | internal |
-| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-statusline.sh` | internal |
+| `MM_BUS_MCP_ENDPOINT` | `CB_BUS_MCP_ENDPOINT` | no | `sandbox.py`; `cli/choirbus-lib.sh` | internal |
 | `MM_BUS_UNAVAILABLE` | `CB_BUS_UNAVAILABLE` | no | `sandbox.py` (the guard, RT-6.18 step 15); | internal |
 | `MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `compose.py`, `homes.py`, `port.py`, `server.py`, `session_file.py`, `websocket_inbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `cli/choirbus-post.sh`, `testrig/src/bus_testrig/bus.py` | the lobby's channel name; renamed in 0.118.0 (#815): `CB_MM_CHANNEL` was read with a notice from 0.118.0 to 0.121.x and is refused since 0.122.0 ([Renamed with a grace release](#renamed-with-a-grace-release)), `MM_CHANNEL` stays refused since 0.106.0; a console served it under both labels until 0.121.x |
 | `CB_MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the lobby: read with a notice from 0.118.0 to 0.121.x, refused since 0.122.0; the same setting as the row above |
@@ -578,7 +578,7 @@ request renamed them by the same rule, without a fallback (each was the same
 name with `MM_` for `CB_`):
 
 - under `CB_…`: `CB_ANSWER`, `CB_AUTO_FILE`, `CB_AUTO_LOG`, `CB_BUS_BODY`,
-  `CB_BUS_CHANNEL`, `CB_BUS_FROM`, `CB_BUS_PROJECT`, `CB_BUS_STATUS`,
+  `CB_BUS_FROM`, `CB_BUS_PROJECT`, `CB_BUS_STATUS`,
   `CB_CREDS_FROM_FD`, `CB_CROWN`, `CB_CROWN_UNTIL`, `CB_HOLD_FILE`,
   `CB_HOOK_INPUT`, `CB_INBOX`, `CB_LISTENING`,
   `CB_SIGNOFF`, `CB_UPDATE`;
@@ -846,12 +846,12 @@ no code today. The column says where each name still appears in the code (checke
 
 | Old name | Where it appears | Why it goes with the registrar |
 |---|---|---|
-| `MM_REG_SECRET` | read nowhere; named in `profile.py` (a warning text), `buserror.py` and `server.py` (docstrings), `.env.example` | the enrollment secret a bot was registered with |
+| `MM_REG_SECRET` | read nowhere; named in `profile.py` (a warning text), `buserror.py` and `server.py` (docstrings) | the enrollment secret a bot was registered with |
 | `MM_REG_SECRET_GOPASS` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | where the secret was read from |
 | `MM_REG_SECRET_CMD` | (read nowhere since 0.118.0; `pi/choirbus.ts` read it) | the same, as a command (pi only) |
 | `MM_REG_SECRET_FD` | read nowhere | handed the secret to a helper on a file descriptor |
 | `MM_REGISTER` | read nowhere | `always` registered a bot in every session |
-| `MM_REGISTER_URL` | read nowhere; named in `config.py`'s docstring and `.env.example` | the registrar's URL; it also served the release record |
+| `MM_REGISTER_URL` | read nowhere; named in `config.py`'s docstring | the registrar's URL; it also served the release record |
 | `MM_REG_BOT_NAME` | `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the registrar's short name of the bot; names the old session files the sweep still reads |
 | `MM_AGENT_PREFIX` | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | the username prefix of the registrar's bots, set from its answer (the host half is gone since 0.118.0); the bridge's bots have their own, `BRIDGE_BOT_PREFIX` |
 | `MM_BOT_ATTESTATION` | `attest.py`, `server.py`; `cli/choirbus-lib.sh` | the registrar's signed record of the bot |
@@ -984,7 +984,7 @@ Each component's pull request also updates:
 - **The lab:** the manifests in the lab's infrastructure repository set the old names. They change
   through their own ask to the owner, after 0.103.0 is out, while the
   fallbacks still read the old names.
-- **`.envrc` and configuration examples:** `.env.example`, the examples in
+- **`.envrc` and configuration examples:** the examples in
   `adapters/*.md` (Claude Code, Codex, corral, Cursor, OpenCode, pi),
   `console/server/README.md`, `services/auth/README.md`,
   `services/auth/nats-server.example.conf` and `console/server/Dockerfile`.

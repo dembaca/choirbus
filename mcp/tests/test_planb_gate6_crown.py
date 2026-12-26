@@ -202,6 +202,17 @@ async def test_a_holder_by_anchor_must_have_the_records_owner(hub, monkeypatch):
     assert item.get("mandated") == REG
 
 
+async def test_a_holder_whose_record_is_outlived_is_said_to_heal_with_their_next_login(hub, monkeypatch):
+    """#1615: the same refusal, with the reason said plainly; still no holder and no mandate."""
+    _by_anchor(monkeypatch, "anchor-carol", hub)
+    monkeypatch.setattr(hub, "record_outlived", lambda name: name == HUB_NAME, raising=False)
+    info = await mandate.info(hub, hub.t)
+    assert info["holder"] is None
+    assert info["why"] == mandate.CROWN_RECORD_OUTLIVED.format(name=HUB_NAME, home="hub")
+    [item] = await _items(_event(_nats_post(HUB_NAME), "mention"))
+    assert "mandated" not in item
+
+
 async def test_a_read_is_kept_at_most_30_seconds(hub):
     m, _ = await mandate.current(hub, hub.t)
     assert (await mandate.holder(hub, m, now=hub.t))[0] == HUB_NAME

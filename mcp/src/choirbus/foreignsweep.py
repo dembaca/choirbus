@@ -13,10 +13,11 @@ from typing import Any
 
 from . import foreignhold
 from . import foreignrequests as fr
-from .foreignask import ASKED_TEXT, ask_texts, owner, showable
+from .foreignask import ASKED_TEXT, PERSON, ask_texts, owner, showable
 from .foreignhold import Held
 from .foreignrecord import Setting
-from .foreignpost import UNREAD, close_ask, lost, off_loop, original, system_reply
+from .foreignslot import Sent
+from .foreignpost import UNREAD, again_note, close_ask, close_open, lost, off_loop, original, system_reply
 
 log = logging.getLogger(__name__)
 
@@ -77,13 +78,16 @@ def _open(h: Held) -> bool:
     """Work left for the sweep: not judged yet, released and not handed over, waiting for a slot, a slot taken
     in this process, or an ask whose write did not land."""
     return (h.later or h.pending or h.waits_for_slot or h.ask == foreignhold.RESERVED
-            or foreignhold.unwritten(h.key) is not None)
+            or foreignhold.slots.unwritten(h.key) is not None)
 
 
 async def sweep_once(g: Any, first: bool) -> bool:
     """Each entry one step on (`_step`); True when none of them waits to be judged."""
     stays = False
-    for held in sorted(foreignhold.held_for(g.me).values(), key=lambda h: h.at):
+    entries = sorted(foreignhold.held_for(g.me).values(), key=lambda h: h.at)
+    # one displaced before its step is still judged; one a path is acting on just now is that path's
+    g._waiting.update({h.post: h for h in entries if h.later and h.post not in g._acting})
+    for held in entries:
         stays = await step(g, held, first) == fg.LATER or stays
     for out in foreignhold.out_for(g.me):
         await hand_on_again(g, out)
@@ -101,12 +105,12 @@ async def step(g: Any, held: Held, first: bool) -> str:
 
 
 async def make_up(g: Any, held: Held) -> None:
-    """What an earlier write that did not land owes: the ask that went out (`foreignhold.not_written`), or the
+    """What an earlier write that did not land owes: the ask that went out (`foreignhold.slots`), or the
     slot of one that did not go out and was not freed."""
-    if (late := foreignhold.unwritten(held.key)) is not None:
-        await write_asked(g, held, *late)
+    if (late := foreignhold.slots.unwritten(held.key)) is not None:
+        await write_asked(g, held, late)
     elif held.reserved_here and held.key not in g._asking:
-        await free_slot(g, held, again=True)
+        await free_slot(g, held, foreignhold.slots.number(held.key), again=True)
 
 
 async def hand_on_again(g: Any, out: Held) -> None:
@@ -140,43 +144,47 @@ def _given_up(g: Any, out: Held) -> bool:
     return bool(misses >= fg.RELEASE_TRIES)
 
 
-async def write_asked(g: Any, held: Held, ask: str, iat: int) -> bool:
-    """The ask that went out written on its entry; counted as asked in this process from the moment it went out
-    (`foreignhold.not_written`, so an answer finds it while the write is still being tried) until it is written
-    (`foreignhold.asked`); not written (Busy): written again in RETRY_SEC while its slot is still held. False where
-    the slot is no longer this process's (`foreignhold.asked`): then this ask is closed."""
-    foreignhold.not_written(held.key, ask, iat)
+async def write_asked(g: Any, held: Held, sent: Sent) -> bool:
+    """The ask that went out written on its entry, on the slot it was sent for (`foreignhold.asked`); it counts as
+    asked in this process from the moment it went out (`Slots.went_out`) until then. Not written (Busy): written
+    again in RETRY_SEC. False where its slot is gone: then this ask is closed."""
     try:
-        if await off_loop(foreignhold.asked, held.key, ask, iat):
+        if await off_loop(foreignhold.asked, held.key, sent):
             return True
     except foreignhold.Busy:
-        if _still_reserved(g, held.post):
-            g.once_in(" asked " + held.post, fg.RETRY_SEC, lambda: write_asked(g, held, ask, iat))
+        g.once_in(f" asked {held.post} {sent.slot}", fg.RETRY_SEC, lambda: write_asked(g, held, sent))
         return True
-    await close_ask(g.client, replace(held, ask=ask))
+    if closed := await close_open(g.client, replace(held, ask=sent.ask)):
+        _tell_of_the_next(g, held.key, closed)
     return False
 
 
-async def free_slot(g: Any, held: Held, again: bool = False) -> None:
+async def close_to_ask_anew(g: Any, held: Held) -> None:
+    """The ask for `held`, taken off its entry to ask about the post anew, closed; its thread is told of the next."""
+    _tell_of_the_next(g, held.key, await close_ask(g.client, held))
+
+
+def _tell_of_the_next(g: Any, entry: str, closed: str = "") -> None:
+    """The threads of the closed asks of `entry`, `closed` among them, told once where the post was asked about anew
+    (`Slots.due_notes`): from here once the next ask is out, whichever comes later. In a task: no ask waits for it."""
+    if closed:
+        foreignhold.slots.replaced(entry, closed)
+    ask, olds = foreignhold.slots.due_notes(entry)
+    for old in olds:
+        g.shielded(again_note(g.client, old, ask))
+
+
+async def free_slot(g: Any, held: Held, slot: int, again: bool = False) -> None:
     """The slot of an ask that did not go out freed; not written (Busy): tried again in RETRY_SEC, and once it
-    is free the waiting posts are judged again (no slot stays taken for HELD_SEC). A retry (`again`) while a
-    later try for the entry is being sent (`Gate._asking`) does nothing: that slot is the later try's, which
-    frees it itself if it does not go out."""
-    if again and held.key in g._asking:
-        return
+    is free the waiting posts are judged again (no slot stays taken for HELD_SEC). A retry (`again`) frees that very
+    slot, never the one a later try for the entry holds (`foreignhold.unreserve`)."""
     try:
-        await off_loop(foreignhold.unreserve, held.key)
+        await off_loop(foreignhold.unreserve, held.key, slot)
     except foreignhold.Busy:
-        if _still_reserved(g, held.post):
-            g.once_in(" free " + held.post, fg.RETRY_SEC, lambda: free_slot(g, held, again=True))
+        g.once_in(f" free {held.post} {slot}", fg.RETRY_SEC, lambda: free_slot(g, held, slot, again=True))
         return
     if again:
         await g.ask_waiting()
-
-
-def _still_reserved(g: Any, post: str) -> bool:
-    h = foreignhold.held_for(g.me).get(post)
-    return h is not None and h.reserved_here
 
 
 async def write_later(g: Any, post: str, fn: Callable[..., Any], **fields: Any) -> None:
@@ -208,18 +216,18 @@ async def ask(g: Any, held: Held, post: Any, setting: Setting) -> str:
     to, send = owner(g.client)[1], fg.post_ask
     if send is None or not to:
         return fg.WAITS
-    g._asking.add(held.key)
+    g._asking.append(held.key)
     try:
         return await _send_ask(g, _Asking(held, post, setting, send, to))
     finally:
-        g._asking.discard(held.key)
+        g._asking.remove(held.key)  # this try alone: another one may still be sending
 
 
 async def _name_of(client: Any, held: Held) -> str:
     """A person's name as the host's records show it (the bridge's, display only), "" for an agent or none."""
     if held.source == fr.AGENT or not held.who:
         return ""
-    uid = fg.PERSON + held.who
+    uid = PERSON + held.who
     try:
         return str((await client.usernames({uid})).get(uid, ""))
     except Exception:  # noqa: BLE001 — the id alone
@@ -228,7 +236,9 @@ async def _name_of(client: Any, held: Held) -> str:
 
 async def _send_ask(g: Any, a: _Asking) -> str:
     client, held = g.client, a.held
-    if not await off_loop(foreignhold.reserve_ask, held.key, read=foreignhold.as_read(a.post)):
+    read = foreignhold.as_read(a.post)
+    slot = await off_loop(foreignhold.reserve_ask, held.key, read=read)
+    if not slot:
         return fg.WAITS
     try:
         shown = showable(held, a.post, getattr(g.inbox, "watched_channel_ids", ()))
@@ -236,10 +246,13 @@ async def _send_ask(g: Any, a: _Asking) -> str:
         ask = await a.send(client, fg.Ask(held, *texts, to=a.to, link=held.post if shown is not None else ""))
     except Exception as exc:  # noqa: BLE001 — the post stays held; the ask is tried again
         log.info("foreign requests: no ask for post %s: %s", held.post, type(exc).__name__)
-        await free_slot(g, held)
+        await free_slot(g, held, slot)
         return fg.FAILED
-    if not await write_asked(g, held, ask, a.setting.iat if a.setting.record else 0):
+    sent = Sent(ask, a.setting.iat if a.setting.record else 0, slot, **read)
+    foreignhold.slots.went_out(held.key, sent)
+    if not await write_asked(g, held, sent):
         return fg.WAITS
+    _tell_of_the_next(g, held.key)
     if not foreignhold.held_for(held.agent).get(held.post, held).told:
         await system_reply(client, held, ASKED_TEXT)
         await write_later(g, held.key, foreignhold.update, told=True)
@@ -268,9 +281,48 @@ def handed_on_here(a: Any) -> bool:
     return False
 
 
+def claim(a: Any, waited: bool) -> bool:
+    """The post is this arrival's to act on: it takes it off the waiting ones (`Gate.wait` puts it back where it
+    is not judged yet). False where this process waited for it when the arrival began and another path took it.
+    Until the arrival is done no sweep counts it as waiting."""
+    pid = a.event.post.id
+    mine = a.gate._waiting.pop(pid, None) is not None or not waited
+    if mine:
+        a.gate._acting[pid] = a.event
+    return mine
+
+
+def due(g: Any, held: Held) -> bool:
+    """The entry may still come through; one that may not is waited for no more."""
+    if held.releasable(time.time()):
+        return True
+    g._waiting.pop(held.post, None)
+    return False
+
+
+async def recall(g: Any, pid: str, event: Any, channel_type: str | None) -> Held | None:
+    """No open entry of `pid`, and none in the store: its waiting one may be displaced. With its event it is
+    judged from the timer; without one, the entry this process waits for stands in, unless it handed the post on."""
+    if pid in foreignhold.held_for(g.me) or foreignhold.settled_here(foreignhold.key(g.me, pid)):
+        g._waiting.pop(pid, None)
+        return None
+    if event is None:
+        waiting: Held | None = g._waiting.get(pid)
+        return waiting
+    await g._judge_again(event, channel_type)
+    return None
+
+
+def _displaced(me: str, kept: Held) -> bool:
+    """The store's bound dropped the waiting entry: it is in no path's hands."""
+    there = kept.post in foreignhold.held_for(me) or any(o.post == kept.post for o in foreignhold.out_for(me))
+    return not (there or foreignhold.settled_here(kept.key))
+
+
 async def taken_first(a: Any, kept: Held | None, v: Any, passes: bool) -> bool:
     """A post not judged yet that passes now, whose entry another path took first (`foreignhold.settle`); this
-    arrival hands it on otherwise, in flight from before the mark (`Gate.fly`) to the end of its way."""
+    arrival hands it on otherwise, in flight from before the mark (`Gate.fly`) to the end of its way. One whose
+    entry was only displaced meanwhile is this arrival's too."""
     if kept is None or not passes:
         return False
     a.gate.fly(kept.key, a.event)
@@ -279,8 +331,8 @@ async def taken_first(a: Any, kept: Held | None, v: Any, passes: bool) -> bool:
         took = await off_loop(foreignhold.settle, kept.key, later=True)
     finally:
         if not took:
-            a.gate.done(a.event)  # not marked (another path's, or not written): not in flight
-    return not took
+            a.gate.done(a.event)  # not marked (another path's, displaced, or not written): not in flight
+    return not (took or _displaced(a.me, kept))
 
 
 # --- what is in flight to the agent's queue (Gate.fly, flying, queued, done) ---------------------------------------
@@ -303,6 +355,8 @@ def queued(g: Any, event: Any) -> None:
 
 def done(g: Any, event: Any) -> None:
     """`event` went the inbox's way to its end, or was cancelled: no longer in flight."""
+    if g._acting.get(event.post.id) is event:
+        del g._acting[event.post.id]
     entry = foreignhold.key(g.me, event.post.id)
     events = [e for e in g._handing.get(entry, []) if e is not event]
     if events:
