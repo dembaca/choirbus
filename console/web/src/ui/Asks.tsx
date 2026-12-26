@@ -17,6 +17,7 @@ import { AskSigns, SignerContext, useAnswerSign, useSigner, type Sign } from "./
 import { useWaived, WAIVED_MARK } from "./waived"
 import { ForeignBox, foreignTitle, foreignWho, useForeignData, type ForeignData } from "./ForeignAsk"
 import "./Asks.css"
+import "./Sending.css"
 
 export type { Sign } from "./AskSign"
 
@@ -794,6 +795,24 @@ export async function sendAnswer(api: ConsoleApi, ask: Ask, answers: readonly st
   }
 }
 
+/** Where the focus goes as the answer box changes: to Send on a pick, back to the picked answer after a
+ * Cancel or a refusal, and to the status region while a send runs and after it, the buttons being gone or
+ * disabled then. */
+function useAnswerFocus(state: AnswerState, { buttons, sendButton, status, last }: {
+  buttons: { current: (HTMLButtonElement | null)[] }
+  sendButton: { current: HTMLButtonElement | null }
+  status: { current: HTMLDivElement | null }
+  last: { current: number | null }
+}): void {
+  useEffect(() => {
+    if (state.busy) status.current?.focus()
+    else if (state.picked !== null) sendButton.current?.focus()
+    else if (last.current === null) return
+    else if (sentAlready(state)) status.current?.focus()
+    else buttons.current[last.current]?.focus()
+  }, [state])
+}
+
 /** The answer buttons that send (RT-6.43 step 14): a click picks an answer, a second
  * step sends it, so a stray click approves nothing. What went out, and what the server
  * refused, is said below the buttons; a login whose answer right ended gets the link to
@@ -819,12 +838,7 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   const [andFollow, setAndFollow] = useState(false)
   const { sign, pick } = useAnswerSign(ask)
   useEffect(() => { dispatch({ type: "card", card }) }, [card])
-  useEffect(() => {
-    if (state.picked !== null) sendButton.current?.focus()
-    else if (state.busy || last.current === null) return
-    else if (sentAlready(state)) status.current?.focus()   // the buttons are disabled now
-    else buttons.current[last.current]?.focus()
-  }, [state])
+  useAnswerFocus(state, { buttons, sendButton, status, last })
   const send = async (at: number, pickedOn: string | null) => {
     dispatch({ type: "sending" })
     const outcome = await sendAnswer(api, ask, answers, at, pickedOn, sign)
@@ -859,15 +873,37 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
   onSend: (at: number) => void
   onCancel: () => void
 }) {
-  const { picked, busy, outcome } = state
+  const { busy, outcome } = state
+  const as = who ? `as ${who}` : "under your name"
+  return (
+    <>
+      {!busy && <AnswerChoices answers={answers} state={state} buttons={buttons} sendButton={sendButton}
+        follow={follow} onPick={onPick} onSend={onSend} onCancel={onCancel} />}
+      {/* One live region, there from the start, so its new text is announced; focus goes here
+          while a send runs (#1598) and after it, since the buttons are gone or disabled then. */}
+      <div role="status" tabIndex={-1} ref={(el) => { if (status) status.current = el }}>
+        {busy && <p className="small muted">Sending…</p>}
+        {outcome?.kind === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
+        {outcome?.kind === "sent" && <p className="small asks__why">
+          Sent {as}. The agent has not shown it yet; its server decides whether it counts.</p>}
+        {outcome?.kind === "unsure" && <p className="small asks__why">{outcome.text}</p>}
+      </div>
+      {outcome?.kind === "refused" && <RefusedLine text={outcome.text} login={outcome.login ?? outcome.again ?? null} />}
+    </>
+  )
+}
+
+/** The answer buttons, the follow offer and the second step that sends; gone while a send runs (#1598). */
+function AnswerChoices({ answers, state, buttons, sendButton, follow, onPick, onSend, onCancel }:
+  Omit<Parameters<typeof AnswerView>[0], "status" | "who">) {
+  const { picked } = state
   const following = follow?.picked === true && picked === 0
   const sent = sentAlready(state)
-  const as = who ? `as ${who}` : "under your name"
   return (
     <>
       <div className={`asks__answers asks__answers--${answers.length === 2 ? "side" : "stack"}`}>
         {answers.map((a, i) => (
-          <button key={i} type="button" disabled={busy || sent} aria-pressed={picked === i && !(following && i === 0)}
+          <button key={i} type="button" disabled={sent} aria-pressed={picked === i && !(following && i === 0)}
             ref={(el) => { if (buttons) buttons.current[i] = el }}
             onClick={() => onPick(i)}>
             {answers.length > 2 && <kbd className="asks__key">{KEYS[i]}</kbd>}<span>{a}</span>
@@ -876,7 +912,7 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
       </div>
       {follow && (
         <div className="asks__answers asks__answers--stack">
-          <button type="button" disabled={busy || sent} aria-pressed={following} onClick={() => onPick(0, true)}>
+          <button type="button" disabled={sent} aria-pressed={following} onClick={() => onPick(0, true)}>
             <span>Yes, and accept tasks from {follow.offer.owner} here</span>
           </button>
         </div>
@@ -889,20 +925,11 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
               coordinator in {follow.offer.home}: this answer counts for this one ask, and your agents accept them
               only once you save that form with your passkey.</>}
           </p>
-          <button type="button" disabled={busy} ref={(el) => { if (sendButton) sendButton.current = el }}
+          <button type="button" ref={(el) => { if (sendButton) sendButton.current = el }}
             onKeyDown={holdKeyRepeat} onClick={() => onSend(picked)}>Send</button>
-          <button type="button" disabled={busy} onClick={onCancel}>Cancel</button>
+          <button type="button" onClick={onCancel}>Cancel</button>
         </div>
       )}
-      {/* One live region, there from the start, so its new text is announced; focus goes here
-          after a send, since the buttons are disabled then. */}
-      <div role="status" tabIndex={-1} ref={(el) => { if (status) status.current = el }}>
-        {outcome?.kind === "confirmed" && <p className="small asks__why">Answered: the agent took it.</p>}
-        {outcome?.kind === "sent" && <p className="small asks__why">
-          Sent {as}. The agent has not shown it yet; its server decides whether it counts.</p>}
-        {outcome?.kind === "unsure" && <p className="small asks__why">{outcome.text}</p>}
-      </div>
-      {outcome?.kind === "refused" && <RefusedLine text={outcome.text} login={outcome.login ?? outcome.again ?? null} />}
     </>
   )
 }
