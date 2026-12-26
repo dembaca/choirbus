@@ -183,6 +183,19 @@ async def test_a_keycap_picks_its_alternative():
     p = await slim.post(_asker(), _reacted(three, (HUMAN, "two")))
     assert p["ask_card"]["answers"] == ["A", "B", "C"]
     assert p["ask_card"]["chosen"] == "B"
+    # #1596: with three answers a position says neither yes nor no, the first included
+    for emoji, chosen in (("one", "A"), ("two", "B"), ("three", "C"), ("thumbsup", None), ("thumbsdown", None)):
+        p = await slim.post(_asker(), _reacted(three, (HUMAN, emoji)))
+        assert "answer" not in p["ask_card"], emoji
+        assert p["ask_card"].get("chosen") == chosen, emoji
+        assert p["reactions"][0]["emoji"] == emoji
+    # the judge still reads the verdict (server._card_judge), and its mark stands beside `chosen`
+    async def judge(post, reaction, facts):
+        return {"unsigned": True} if facts.get("answer") else {}
+
+    (p,) = await slim.posts(_asker(), [_reacted(three, (HUMAN, "two"))], judge=judge)
+    assert p["ask_card"]["unsigned"] is True and p["ask_card"]["chosen"] == "B"
+    assert "answer" not in p["ask_card"]
 
 
 @pytest.mark.asyncio
@@ -420,13 +433,12 @@ async def test_a_keycap_out_of_range_answers_nothing_and_the_older_answer_stands
         ],
     }]}
     raw = dict(three, metadata={"reactions": [
-        {"user_id": HUMAN, "post_id": ASK_ID, "emoji_name": "thumbsdown",
-         "create_at": 1_000_002},
+        {"user_id": HUMAN, "post_id": ASK_ID, "emoji_name": "two", "create_at": 1_000_002},
         {"user_id": HUMAN, "post_id": ASK_ID, "emoji_name": "four", "create_at": 1_000_003},
     ]})
     p = await slim.post(_asker(), post_of(raw))
-    assert p["ask_card"]["answer"] == "no"
-    assert "chosen" not in p["ask_card"]
+    assert p["ask_card"]["chosen"] == "B"
+    assert "answer" not in p["ask_card"]  # three answers (#1596)
 
 
 @pytest.mark.asyncio

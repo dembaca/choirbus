@@ -257,7 +257,8 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
     could carry: anyone may write a post's props, so a card on a person's post
     is no ask and shows nothing. Its `decision` is cut like a message. `answer`
     and `chosen` count only a trusted human's reaction; where two contradict,
-    the newest wins, as the live reaction event does."""
+    the newest wins, as the live reaction event does. An ask with more than two
+    answers has no `answer`, only `chosen` (#1596)."""
     from . import gate
 
     try:
@@ -297,10 +298,21 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
                    for a in a2a.ask_answer_list(p)]
         if answers:
             facts["answers"] = answers
-        counted = _card_answer(p, answers, trusted, unapproved, facts)
-        if judge is not None and counted is not None:
-            facts.update(await judge(p, counted, facts))  # #1596: does that answer count here?
+        await _judged_answer(p, answers, trusted, unapproved, facts, judge)
     return {pid: facts for pid, facts in out.items() if facts}
+
+
+async def _judged_answer(p: Post, answers: list[str], trusted: Mapping[str, str],
+                         unapproved: AbstractSet[tuple[str, ...]], facts: dict[str, Any],
+                         judge: Judge | None) -> None:
+    """_card_answer, then `judge` on it. With more than two answers the card ends up without
+    `answer`: they are no yes or no, only `chosen` counts (#1596). Dropped after the judge, which
+    reads `answer` for whether the card shows a verdict it has to mark."""
+    counted = _card_answer(p, answers, trusted, unapproved, facts)
+    if judge is not None and counted is not None:
+        facts.update(await judge(p, counted, facts))  # #1596: does that answer count here?
+    if len(answers) > 2:
+        facts.pop("answer", None)
 
 
 def _card_answer(p: Post, answers: list[str], trusted: Mapping[str, str],
