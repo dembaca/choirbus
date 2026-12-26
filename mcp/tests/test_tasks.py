@@ -953,7 +953,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1510 (0.133.0): turnend.py: the digest's age from `queued_at` (code and docstring lines, no model text).
 # #1656 (0.133.0): a pushed tag: `expired_hint`, a signed approval that ran out before it was read (RT-6.56 step 5a).
 # trial 0.133.0: #1656 merged with the texts above.
-_MODEL_TEXT_SHA256 = "92bc284eb465f1eb4de5075b19b782627d60deabd044c61f9f37dce87ddb5ebf"
+# trial 0.133.0 round 7: #1640 (#1665): SKILL.md, a DM to a signed-off agent waits only for that same session (RT-6.36).
+_MODEL_TEXT_SHA256 = "09dce4ec2e300a2a70ccfe0373ed11700e51d3add19d9466e1f45288e334205f"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
