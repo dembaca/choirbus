@@ -1,0 +1,66 @@
+# promtool unit test of the dashboard's Bridge tile (files/dashboard.json): 0 DOWN, 1 OK, 2 STUCK.
+# It needs no rule file; tests/helm/test_chart.py holds its expressions to the dashboard's.
+evaluation_interval: 1m
+tests:
+  - name: "well"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_bridge_connected{to=\"nats\"}", values: "1x5"}
+      - {series: "choirbus_bridge_connected{to=\"mattermost\"}", values: "1x5"}
+      - {series: "choirbus_bridge_failed", values: "0x5"}
+      - {series: "choirbus_bridge_homes_stuck", values: "0x5"}
+    promql_expr_test:
+      - expr: "(min(choirbus_bridge_connected) * (max(choirbus_bridge_failed) == bool 0) * (1 + (max(choirbus_bridge_homes_stuck) > bool 0))) or vector(0)"
+        eval_time: 2m
+        exp_samples: [{labels: "{}", value: 1}]
+  - name: "homes stuck"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_bridge_connected{to=\"nats\"}", values: "1x5"}
+      - {series: "choirbus_bridge_connected{to=\"mattermost\"}", values: "1x5"}
+      - {series: "choirbus_bridge_failed", values: "0x5"}
+      - {series: "choirbus_bridge_homes_stuck", values: "3x5"}
+    promql_expr_test:
+      - expr: "(min(choirbus_bridge_connected) * (max(choirbus_bridge_failed) == bool 0) * (1 + (max(choirbus_bridge_homes_stuck) > bool 0))) or vector(0)"
+        eval_time: 2m
+        exp_samples: [{labels: "{}", value: 2}]
+  - name: "NATS lost, homes stuck"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_bridge_connected{to=\"nats\"}", values: "0x5"}
+      - {series: "choirbus_bridge_connected{to=\"mattermost\"}", values: "1x5"}
+      - {series: "choirbus_bridge_failed", values: "0x5"}
+      - {series: "choirbus_bridge_homes_stuck", values: "3x5"}
+    promql_expr_test:
+      - expr: "(min(choirbus_bridge_connected) * (max(choirbus_bridge_failed) == bool 0) * (1 + (max(choirbus_bridge_homes_stuck) > bool 0))) or vector(0)"
+        eval_time: 2m
+        exp_samples: [{labels: "{}", value: 0}]
+  - name: "Mattermost lost"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_bridge_connected{to=\"nats\"}", values: "1x5"}
+      - {series: "choirbus_bridge_connected{to=\"mattermost\"}", values: "0x5"}
+      - {series: "choirbus_bridge_failed", values: "0x5"}
+      - {series: "choirbus_bridge_homes_stuck", values: "0x5"}
+    promql_expr_test:
+      - expr: "(min(choirbus_bridge_connected) * (max(choirbus_bridge_failed) == bool 0) * (1 + (max(choirbus_bridge_homes_stuck) > bool 0))) or vector(0)"
+        eval_time: 2m
+        exp_samples: [{labels: "{}", value: 0}]
+  - name: "failed, homes stuck"
+    interval: 1m
+    input_series:
+      - {series: "choirbus_bridge_connected{to=\"nats\"}", values: "1x5"}
+      - {series: "choirbus_bridge_connected{to=\"mattermost\"}", values: "1x5"}
+      - {series: "choirbus_bridge_failed", values: "1x5"}
+      - {series: "choirbus_bridge_homes_stuck", values: "3x5"}
+    promql_expr_test:
+      - expr: "(min(choirbus_bridge_connected) * (max(choirbus_bridge_failed) == bool 0) * (1 + (max(choirbus_bridge_homes_stuck) > bool 0))) or vector(0)"
+        eval_time: 2m
+        exp_samples: [{labels: "{}", value: 0}]
+  - name: "no bridge metrics"
+    interval: 1m
+    input_series: [{series: "up", values: "0x5"}]
+    promql_expr_test:
+      - expr: "(min(choirbus_bridge_connected) * (max(choirbus_bridge_failed) == bool 0) * (1 + (max(choirbus_bridge_homes_stuck) > bool 0))) or vector(0)"
+        eval_time: 2m
+        exp_samples: [{labels: "{}", value: 0}]

@@ -2,6 +2,7 @@ package theft
 
 import (
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 )
@@ -99,6 +100,23 @@ func (g *Guard) HostKey(nkey, network string) Verdict {
 		return Same
 	}
 	return g.observe("nkey:"+nkey, network, false)
+}
+
+// Blocked is how many sessions the guard refuses now: those whose block after
+// alternating has not run out. Host keys are never blocked. It is the login
+// service's gauge choirbus_auth_blocked_sessions (ADR-044 point 1); it counts,
+// it names nobody, and it starts at 0 after a restart, as the blocks do.
+func (g *Guard) Blocked() int {
+	now, _, _ := g.clock()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := 0
+	for id, e := range g.seen {
+		if strings.HasPrefix(id, "sid:") && now.Before(e.blockedUntil) {
+			n++
+		}
+	}
+	return n
 }
 
 func (g *Guard) observe(id, network string, block bool) Verdict {

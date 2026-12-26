@@ -2,6 +2,7 @@ package reader
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -87,21 +88,51 @@ func operator(t *testing.T, js jetstream.JetStream) {
 func start(t *testing.T, nc *nats.Conn, js jetstream.JetStream, kv *store.KV,
 	s *sink) (context.CancelFunc, chan error) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
+	return run(t, nc, homeReader(kv, s), func(context.Context) (string, error) { return "chan", nil })
+}
+
+// homeReader is the home's reader into s, not yet running.
+func homeReader(kv *store.KV, s *sink) *Reader {
 	m := &mirror.Mirror{Home: "home", Prefix: "a2a.", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Sink: s, Store: kv, Links: mirror.LinksNone{}, Owners: noOwners{}, Usernames: noOwners{}, Answers: kv}
-	r := &Reader{Home: "home", Deliver: "deliver.bridge.home", Stream: "BUS", Log: m.Log, Mirror: m,
-		Store: kv, Prefix: "bus", PropsPrefix: "a2a.", Ready: make(chan struct{})}
-	go func() {
-		done <- r.Run(ctx, nc, func(context.Context) (string, error) { return "chan", nil })
-	}()
+	return &Reader{Home: "home", Deliver: "deliver.bridge.home", Stream: "BUS", Log: m.Log, Mirror: m,
+		Store: kv, Prefix: "bus", PropsPrefix: "a2a."}
+}
+
+// run runs r and returns once it has subscribed.
+func run(t *testing.T, nc *nats.Conn, r *Reader,
+	channel func(context.Context) (string, error)) (context.CancelFunc, chan error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	r.Ready = make(chan struct{})
+	go func() { done <- r.Run(ctx, nc, channel) }()
 	select {
 	case <-r.Ready:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the reader did not subscribe")
 	}
 	return cancel, done
+}
+
+// waitingSince is when r's waiting post began to wait; it fails with none.
+func waitingSince(t *testing.T, r *Reader) time.Time {
+	t.Helper()
+	since, waits := r.Undelivered()
+	if !waits {
+		t.Fatal("no post waits")
+	}
+	return since
+}
+
+// nothingMirrored fails when a post reached Mattermost.
+func nothingMirrored(t *testing.T, s *sink) {
+	t.Helper()
+	select {
+	case got := <-s.got:
+		t.Fatalf("mirrored: %+v", got)
+	default:
+	}
 }
 
 // A message on the delivery subject that is no delivery — an idle heartbeat,
@@ -365,46 +396,114 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 // they are mirrored, in order, once the guard lets the channel through.
 func TestAPausedHomeWaitsAndIsNeverStuck(t *testing.T) {
 	nc, js := lab(t)
-	kv := operatorBucket(t, nc, js)
 	s := &sink{got: make(chan [3]string, 8), react: make(chan string, 4)}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	m := &mirror.Mirror{Home: "home", Prefix: "a2a.", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Sink: s, Store: kv, Links: mirror.LinksNone{}, Owners: noOwners{}, Usernames: noOwners{}, Answers: kv}
-	var open atomic.Bool
+	var open, stuck atomic.Bool
 	open.Store(true)
-	var stuck atomic.Bool
-	r := &Reader{Home: "home", Deliver: "deliver.bridge.home", Stream: "BUS", Log: m.Log, Mirror: m,
-		Store: kv, Prefix: "bus", PropsPrefix: "a2a.", Ready: make(chan struct{}),
-		StuckAfter: 50 * time.Millisecond, PausedEvery: 30 * time.Millisecond,
-		Stuck: func(on bool) {
-			if on {
-				stuck.Store(true)
-			}
-		}}
-	go func() {
-		_ = r.Run(ctx, nc, func(context.Context) (string, error) {
-			if open.Load() {
-				return "", fmt.Errorf("the home is paused: %w", homes.ErrOpenChannel)
-			}
-			return "chan", nil
-		})
-	}()
-	select {
-	case <-r.Ready:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the reader did not subscribe")
-	}
+	r := homeReader(operatorBucket(t, nc, js), s)
+	r.StuckAfter, r.PausedEvery = 50*time.Millisecond, 30*time.Millisecond
+	r.Stuck = func(on bool) { stuck.CompareAndSwap(false, on) }
+	cancel, _ := run(t, nc, r, func(context.Context) (string, error) {
+		if open.Load() {
+			return "", fmt.Errorf("the home is paused: %w", homes.ErrOpenChannel)
+		}
+		return "chan", nil
+	})
+	defer cancel()
 	mustPublish(t, nc, "bus.ch.home.agent-a", `{"v":1,"kind":"post","text":"waits"}`)
 	time.Sleep(400 * time.Millisecond) // many times StuckAfter
-	select {
-	case got := <-s.got:
-		t.Fatalf("mirrored into an open channel: %+v", got)
-	default:
+	// undelivered, so it counts in the age, since its first paused attempt
+	if age := time.Since(waitingSince(t, r)); age < 300*time.Millisecond {
+		t.Fatalf("a paused post's age: %v", age)
 	}
+	nothingMirrored(t, s)
 	if stuck.Load() {
 		t.Fatal("a paused home counted as stuck: the bridge's health would fail and restart every home")
 	}
 	open.Store(false)
 	until(t, s, mirror.SenderMark+"**agent-a**\n\nwaits")
+	untilDelivered(t, r)
+}
+
+// untilDelivered waits for the reader to hold no waiting post.
+func untilDelivered(t *testing.T, r *Reader) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, waits := r.Undelivered(); !waits {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the age stays after the delivery")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A stuck post's age runs from its first failed attempt, stays when the reader
+// starts again, and ends when the post goes through.
+func TestAStuckPostHasAnAgeUntilItIsDelivered(t *testing.T) {
+	nc, js := lab(t)
+	s := &sink{got: make(chan [3]string, 8), react: make(chan string, 4)}
+	var down atomic.Bool
+	down.Store(true)
+	stuck := make(chan bool, 4)
+	r := homeReader(operatorBucket(t, nc, js), s)
+	r.StuckAfter, r.Stuck = 50*time.Millisecond, func(on bool) { stuck <- on }
+	channel := func(context.Context) (string, error) {
+		if down.Load() {
+			return "", errors.New("mattermost is down")
+		}
+		return "chan", nil
+	}
+	if _, waits := r.Undelivered(); waits {
+		t.Fatal("a post waits before any came")
+	}
+	cancel, done := run(t, nc, r, channel)
+	mustPublish(t, nc, "bus.ch.home.agent-a", `{"v":1,"kind":"post","text":"stuck"}`)
+	select {
+	case <-stuck:
+	case <-time.After(10 * time.Second):
+		t.Fatal("never stuck")
+	}
+	first := waitingSince(t, r)
+	cancel()
+	<-done
+	cancel, _ = run(t, nc, r, channel) // the unacked post comes back
+	defer cancel()
+	if since := waitingSince(t, r); !since.Equal(first) {
+		t.Fatalf("after a restart: %v, want %v", since, first)
+	}
+	down.Store(false)
+	until(t, s, mirror.SenderMark+"**agent-a**\n\nstuck")
+	untilDelivered(t, r)
+}
+
+// noSave is a bucket that takes no write.
+type noSave struct{ *store.KV }
+
+func (noSave) Save(context.Context, string, uint64, mirror.Post) error {
+	return errors.New("the bucket takes no write")
+}
+
+// A post refused at the first attempt whose skip cannot be stored stops the
+// reader; it is still undelivered, so it has an age.
+func TestARefusedPostThatCannotBeSkippedHasAnAge(t *testing.T) {
+	nc, js := lab(t)
+	kv := operatorBucket(t, nc, js)
+	r := homeReader(kv, &sink{got: make(chan [3]string, 8), react: make(chan string, 4)})
+	r.Store = noSave{kv}
+	cancel, done := run(t, nc, r, func(context.Context) (string, error) {
+		return "", &mirror.Refused{Status: 400, Err: errors.New("no")}
+	})
+	defer cancel()
+	mustPublish(t, nc, "bus.ch.home.agent-a", `{"v":1,"kind":"post","text":"refused"}`)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the reader stopped without an error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader goes on")
+	}
+	waitingSince(t, r)
 }

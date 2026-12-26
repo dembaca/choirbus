@@ -34,9 +34,25 @@ func New(cfg Config) *http.Server {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz)
+	return withTimeouts(mux, logger)
+}
 
+// NewMetrics returns the server of the metrics page's own listener
+// (CB_AUTH_METRICS_LISTEN_ADDR, ADR-044 point 3): h (metrics.Handler) with the
+// main server's timeouts. Run serves it the same way.
+func NewMetrics(cfg Config, h http.Handler) *http.Server {
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return withTimeouts(h, logger)
+}
+
+// withTimeouts is the service's HTTP server around h: the timeouts both
+// listeners share.
+func withTimeouts(h http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
-		Handler:           mux,
+		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

@@ -27,25 +27,43 @@ import (
 // are a few KiB; group lists make them grow, not to this.
 const MaxTokenBytes = 16 << 10
 
-// Why a token was refused. Verify returns exactly one of them.
+// ErrRefused matches every reason a token was refused (ErrInvalid to
+// ErrIdentity below) by errors.Is, so a caller that only needs "the token was
+// refused" tests one error: the login service's metrics count it as the
+// reason `token` (ADR-044 point 1). ErrDirectory is no refusal of the token.
+var ErrRefused = errors.New("token refused")
+
+// refusal is a reason a token was refused: its text alone, and it is
+// ErrRefused for errors.Is.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
+// Is makes every refusal match ErrRefused.
+func (r refusal) Is(target error) bool { return target == ErrRefused }
+
+// Why a token was refused. Verify returns exactly one of them; each matches
+// ErrRefused.
 var (
 	// ErrInvalid: too long, malformed, unsigned, a refused signing method, a
 	// bad signature, no or an unknown key id, or not yet valid.
-	ErrInvalid = errors.New("token invalid")
+	ErrInvalid error = refusal("token invalid")
 	// ErrExpired: `exp` has passed (beyond the leeway) or is missing.
-	ErrExpired = errors.New("token expired")
+	ErrExpired error = refusal("token expired")
 	// ErrIssuer: `iss` is not the realm, or missing.
-	ErrIssuer = errors.New("token from another issuer")
+	ErrIssuer error = refusal("token from another issuer")
 	// ErrAudience: `aud` lacks the bus's audience, or `azp` is another client.
-	ErrAudience = errors.New("token for another client")
+	ErrAudience error = refusal("token for another client")
 	// ErrTokenType: not an access token (`typ` is not "Bearer").
-	ErrTokenType = errors.New("not an access token")
+	ErrTokenType error = refusal("not an access token")
 	// ErrIdentity: `sub` or `preferred_username` is missing.
-	ErrIdentity = errors.New("token without an identity")
-	// ErrDirectory: the directory (the channel record, the anchor, the account
-	// index) could not be read or written; try again later.
-	ErrDirectory = errors.New("directory lookup failed")
+	ErrIdentity error = refusal("token without an identity")
 )
+
+// ErrDirectory: the directory (the channel record, the anchor, the account
+// index) could not be read or written; try again later. It is no refusal of
+// the token; the login service's metrics count it as the reason `directory`.
+var ErrDirectory = errors.New("directory lookup failed")
 
 // Identity is the human a valid token stands for.
 type Identity struct {
