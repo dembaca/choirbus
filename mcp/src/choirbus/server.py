@@ -1687,7 +1687,10 @@ async def _leave_bus() -> None:
     task = asyncio.create_task(_leave_steps())
     _leaves.add(task)
     task.add_done_callback(_leave_done)
-    await asyncio.shield(task)
+    # Not asyncio.shield: from Python 3.13 it logs a shielded task's exception with its text when the caller was
+    # cancelled. A cancelled wait leaves the task running, and _leave_done logs what it raised by its type only.
+    await asyncio.wait({task})
+    task.result()
 
 
 def _leave_done(task: asyncio.Task[None]) -> None:
