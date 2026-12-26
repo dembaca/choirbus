@@ -64,8 +64,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.py != 'false' }}
     runs-on: ubuntu-latest
-    # Like the 3.11 job's bound for the same suite; a hang fails in minutes.
-    timeout-minutes: 15
+    # Like the 3.11 job's bound for the same suite, which takes 13 to 15 min by now; a hang still ends.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       # The older hosts' readers run from their own release tags (older_hosts.py,
@@ -82,10 +82,10 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.py != 'false' }}
     runs-on: ubuntu-latest
-    # The old suite's wall (7-8 min plain plus the real-server tests). This
+    # The suite with the real-server tests takes 16 to 20 min by now. This
     # bounds a hang (a stuck test once held the runner to GitHub's 6 h default),
     # with room for a slow runner.
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       # The older hosts' tags, as in the tests job.
@@ -117,7 +117,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.py != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15   # the suite without the live NATS tests, ~2 min
+    timeout-minutes: 30   # the suite without the live NATS tests, 13 to 16 min
     steps:
       - uses: actions/checkout@v4
       # The older hosts' tags, as in the tests job.
