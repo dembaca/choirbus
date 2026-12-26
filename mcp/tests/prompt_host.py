@@ -21,7 +21,7 @@ from test_nats_port import _settings
 from test_planb_piece6 import Recording
 from fakes import WORK, FakeRegistrar
 
-from choirbus import approvals, channel, keystore, natsbus, ownerkeys, permission, requests, server, signedobj, trust
+from choirbus import approvals, background, channel, keystore, natsbus, ownerkeys, permission, promptrelay, requests, server, signedobj, trust
 from choirbus.nats_port import NatsPort
 from choirbus.natsbus import Attestation, PersonMessage
 from choirbus.signedobj import b64u, unb64u
@@ -29,6 +29,7 @@ from choirbus.signedobj import b64u, unb64u
 HOME, AGENT, ID, OWNER, TOKEN = "projekt-x", "agent-a", "abcde", "ann.k", "ann~k"
 KEY, OTHER_KEY = Dev.make("ann-laptop"), Dev.make("ann-phone")
 POST, ANSWER = "p" * 26, "r" * 26
+ASKED = 4_000_000_000.0  # the bus's server time when a prompt is added; a person's answer is newer (RT-6.13 step 7)
 BASH = {"request_id": ID, "tool_name": "Bash", "description": "Remove the build folder",
         "input_preview": '{"command": "rm -rf build", "description": "Remove the build folder"}'}
 WRITE = {"request_id": ID, "tool_name": "Write", "description": "Notes",
@@ -135,6 +136,7 @@ class Host:
         self.fake.name, self.fake.carries, self.fake.pieces = AGENT, {HOME}, ALL_PIECES | {14}
         self.fake.attestations[AGENT] = Attestation(
             owner_anchor=OWNER, owner_name="ann", trusted=((OWNER, "ann"),), cut=False, exp=1e12)
+        self.fake.server_now = ASKED
         self.port.use_bus(self.fake)
         self.port._ids = {HOME: WORK}
         self.bridge, self.conn = Bridge(), _Conn()
@@ -147,9 +149,9 @@ class Host:
         pusher.connection = self.conn  # type: ignore[assignment]
         monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
         monkeypatch.setattr(server, "_get_client", lambda: self.port)
-        monkeypatch.setattr(server, "_relay", permission.Relay())
-        monkeypatch.setattr(server, "_pusher", pusher)
-        monkeypatch.setattr(server, "_verdict_tasks", {"allow": set(), "deny": set()})
+        monkeypatch.setattr(promptrelay, "_relay", permission.Relay())
+        monkeypatch.setattr(promptrelay, "_pusher", pusher)
+        monkeypatch.setattr(promptrelay, "_verdict_tasks", {"allow": set(), "deny": set()})
         monkeypatch.setattr(ownerkeys, "overlay", lambda base, now=None: self.pins)
         monkeypatch.setattr(requests, "request", self.bridge.request)
         monkeypatch.setattr(permission, "note",
@@ -160,7 +162,7 @@ class Host:
 
     async def asks(self, params: Obj | None = None) -> Obj:
         """Claude Code opens a prompt; the request the bridge got for it."""
-        await within(server._permission_request(dict(params or BASH)), 20)
+        await within(promptrelay._permission_request(dict(params or BASH)), 20)
         return self.bridge.prompts[-1]
 
     async def hears(self, body: Obj | bytes, *, sender: str = TOKEN, home: str = HOME) -> None:
@@ -172,21 +174,26 @@ class Host:
         await self.bus._on_person_deliver(home, f"bus.ans.{home}.{sender}", reply, raw)
 
     async def settle(self) -> None:
-        while tasks := [t for some in server._verdict_tasks.values() for t in some]:
+        while tasks := [t for some in promptrelay._verdict_tasks.values() for t in some]:
             await within(asyncio.gather(*tasks))
 
     async def answered(self, body: Obj | bytes, **kw: Any) -> None:
         await self.hears(body, **kw)
         await self.settle()
 
-    async def dm(self, text: str = "", *, sender: str = OWNER, **where: str) -> None:
+    async def dm(self, text: str = "", *, sender: str = OWNER, at: float | None = None, **where: str) -> None:
         """An answer in the DM, the owner's, as the bridge carries it: a text, under the post `root` when
-        that is given, or the reaction `emoji` on the prompt's post."""
+        that is given, or the reaction `emoji` on the prompt's post. `at` is the server's time of it, 5 s after
+        the newest the bus has seen unless given; the bus takes it into its clock before it hands the message on."""
+        at = self.fake.server_now + 5 if at is None else at
+        self.fake.server_now = max(self.fake.server_now, at)
         message = PersonMessage("reaction", POST, "ann", emoji=where["emoji"]) if "emoji" in where else \
             PersonMessage("post", ANSWER, "ann", text=text, mm_root=where.get("root"))
-        await self.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, sender, 1, time.time(), message))
+        await self.port._on_person_dm(natsbus.PersonEvent(natsbus.DM_SINCE, sender, 1, at, message))
 
     async def turn_ends(self) -> None:
+        """No subagent runs on, as the Stop hook reports it first."""
+        background.record((0, 0))
         await server.permissions_obsolete(self.port)
 
     # --- what became of it
@@ -197,7 +204,7 @@ class Host:
         return [p["behavior"] for p in self.conn.sent]
 
     def is_open(self) -> bool:
-        return server._relay.get(ID) is not None
+        return promptrelay._relay.get(ID) is not None
 
     def spent(self) -> int:
         """How many nonces this host has kept as used, since `from_here`."""

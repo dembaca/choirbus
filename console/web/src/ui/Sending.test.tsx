@@ -28,7 +28,7 @@ vi.mock("react", async (orig) => {
 import type { Ask, ConsoleApi, ForeignInfo, Operator, PermissionPrompt } from "../api/types"
 import { AnswerView, answerStep, ANSWER_START, type AnswerState, type Outcome } from "./Asks"
 import { ForeignBox } from "./ForeignAsk"
-import { Answer } from "./PermissionPrompts"
+import { Answer, useAnswer } from "./PermissionPrompts"
 import { Sending } from "./Sending"
 
 type Props = { children?: ReactNode; onClick?: () => void; disabled?: boolean; busy?: boolean; type?: string }
@@ -117,8 +117,9 @@ describe("#1598 a permission prompt's buttons", () => {
   it("give way to Sending… at the first tap, send once, and come back after a failure", async () => {
     const call = held<never>()
     const answerPrompt = vi.fn(() => call.promise)
-    const render = mount(() => Answer({ p, api: { answerPrompt } as unknown as ConsoleApi, anchor: "ann.k",
-      keys: { hostKey: null, pick: null }, changed: false, locked: false, onAnswered: () => {}, onShift: () => {} }))
+    const row = { p, api: { answerPrompt } as unknown as ConsoleApi, anchor: "ann.k",
+      keys: { hostKey: null, pick: null }, changed: false, locked: false, onAnswered: () => {}, onShift: () => {} }
+    const render = mount(() => Answer({ ...row, ...useAnswer(row), shown: null, buttons: true }))   // as the row does
     render().buttons.get("Deny")!.onClick!()
     const during = render()
     expect(during.sending).toBe(true)

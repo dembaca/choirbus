@@ -947,9 +947,12 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1640 (0.133.0): SKILL.md: `recipient offline` means the DM waits, for that session only, 14 days (RT-6.36);
 # the text got no longer: two other lines of that paragraph shortened to stay within the budget.
 # #1668 (0.133.0): turnend.wake_back, the line that wakes a session without a channel for the note that it is back (RT-6.59).
+# #1530 (0.133.0): the OpenCode plugin's two refusals of a second session drop the "under corral" clause.
 # #1596 (0.133.0): SKILL.md: an `answer` on an ask card beside `unsigned`, `not_approver` or `not_verified` is no go.
 # #1596 (0.133.0): SKILL.md: the same for `chosen`, the only one of the two on a card with three or four answers.
-_MODEL_TEXT_SHA256 = "fbfc4abadefcab52752481455f35ab7caf2ec8c2f26ea311a8715e38e84d1d0c"
+# #1680 (0.133.0): hooks.json: the PermissionRequest hook and what its description says of it (RT-6.13 step 5).
+# The same (0.133.0): hooks.json: the turn's end leaves a waiting subagent's prompt open.
+_MODEL_TEXT_SHA256 = "473035b6afeda32950b4546947ee95f84e314fd317a453b6b7936bc8cd11f6f8"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

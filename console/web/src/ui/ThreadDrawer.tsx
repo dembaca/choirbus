@@ -4,6 +4,7 @@ import { repliesByOthers } from "../reads"
 import { PostRow } from "./Detail"
 import { loadThread } from "./threadPosts"
 import { since } from "../clock"
+import { running } from "./gaps"
 
 export const ANSWER_DISABLED = "answer in the chat for now"
 
@@ -54,7 +55,7 @@ export function ThreadDrawer({ api, ask, operator = null, onClose, onRead, onFai
         <button type="button" className="detail__close" aria-label="Close" onClick={onClose}>×</button>
       </div>
       <p className="muted threadd__sub">
-        {ask.need} · asked {since(ask.at)} ago
+        {running(ask.need)} · asked {since(ask.at)} ago
       </p>
       <section className="panel thread" aria-label="Thread">
         <div className="panel__head">

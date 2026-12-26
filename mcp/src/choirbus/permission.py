@@ -18,9 +18,12 @@ A verdict counts only from a trusted human (server-verified author, RT-6.8):
 `yes <id>` / `no <id>`, or 👍/👎 on the prompt post. On a host that pins keys only the
 no counts there, a yes needs the terminal (ADR-022, step 10).
 
-Claude Code says nothing when the terminal answers first. An open dialog lets
-no turn end, so the turn's end (the Stop hook's presence idle or listening)
-closes every prompt still open, with a note in the DM.
+Claude Code says nothing when the terminal answers first. An open dialog of the
+main conversation lets no turn end, so the turn's end (the Stop hook's presence
+idle or listening) closes its prompts, with a note in the DM; those of a
+subagent, which may wait on in the background, only when none runs any more. A
+turn the person interrupts runs no Stop hook: their next prompt closes what the
+main conversation left (step 5).
 
 Each step leaves one JSON line in the relay log (`note`), so a prompt that got
 no DM can be told from one Claude Code never sent.
@@ -29,6 +32,10 @@ In a home over NATS with plan B piece 10 on (RT-6.13 step 7) the session makes n
 Mattermost call for a prompt: the bridge DMs it to the responsible human and carries
 their answer back on `<bus>.hu.dm.<agent>.<anchor>`; a verdict counts only from that
 very person (`Pending.to`), one of the session's attested trusted anchors who approves.
+A verdict counts only for a prompt that was asked before it: Claude Code's ids come again, so
+an answer must be newer, by the NATS server's time, than the prompt it names (`Pending.since`),
+and a `yes <id>` as a message of its own newer than the bridge's answer that names the prompt's
+post (`Pending.named`).
 
 Where the bridge names piece 14 (since 0.132.0) the console answers too (RT-6.13 step 11, #1380): a
 no by a click, a yes only signed, checked by `approvals.verify_verdict` in `in_thread`.
@@ -42,6 +49,7 @@ import contextlib
 import fnmatch
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -52,7 +60,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 from urllib.parse import unquote, urlsplit
 
-from . import a2a, asks, attach, config, owners, secret_scan, session_file, stats
+from . import a2a, asks, attach, config, owners, promptorigin, secret_scan, session_file, stats
 from .model import Answer, Mark
 
 if TYPE_CHECKING:
@@ -73,6 +81,9 @@ REPLY = re.compile(r"^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$", re.I)
 # A verdict counts as long as a yes on an ask (RT-6.11); and Claude Code says
 # nothing when the terminal answered first: forget then.
 MAX_AGE_SEC = float(asks.APPROVAL_SEC)
+# Prompts that may still wait, a subagent's or one in doubt, stay open past a turn: the newest ones only.
+# Those answered at the terminal look open too, and the bridge takes no 17th of an agent (RT-6.13 step 5).
+MAYBE_WAITING_MAX = 4
 # A post holds 16383 characters; Claude Code caps each field at 3,500.
 PREVIEW_CHARS = 12000
 CUT = " ⋯ cut"
@@ -623,21 +634,46 @@ def unsigned_yes(rid: str, *, pinned: bool = True, signed: bool = False) -> str:
             f"sending `no {rid}` as a new message; it applies unless the terminal answered first.")
 
 
+def older_yes(rid: str) -> str:
+    """The line under a prompt for a yes that is not newer than the prompt itself, or as a message of
+    its own not newer than the bridge's word on the prompt's post (RT-6.13 step 7)."""
+    return (f"A yes from before this prompt was asked does not count; `{rid}` is still open. "
+            "Answer it again here, or at the terminal.")
+
+
+def untimed_yes(rid: str) -> str:
+    """The line under a prompt for which the host did not know the NATS server's time (RT-6.13 step 7)."""
+    return (f"A yes here does not count: this host cannot tell when it asked `{rid}`. "
+            f"Allow it at the terminal, or deny it by sending `no {rid}` as a new message.")
+
+
+def unposted_yes(rid: str) -> str:
+    """The line under a prompt whose post the host never learned, for a `yes <id>` as a message of its
+    own (RT-6.13 step 7)."""
+    return (f"A yes here does not count: the bridge's answer about `{rid}` did not reach this host. "
+            f"Allow it at the terminal, or deny it by sending `no {rid}` as a new message.")
+
+
+def of_mcp_server(tool: str) -> bool:
+    """Whether Claude Code gives this tool's help text as a prompt's description, not the agent's words."""
+    return tool.startswith("mcp__")
+
+
 def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool | None = None,
            how: bool = True) -> str:
     """The DM to the human: what wants to run, and how to answer (`pinned`: whether this host
     pins keys, `credential`: credential_prompt's answer; `how` false: without that last line, which
     the bridge writes then, step 11). Both texts come from the model's tool call: shown as code,
-    never as markdown."""
-    rid, description = str(params.get("request_id", "")), str(params.get("description", ""))
-    tool = re.sub(r"[^\w.:-]", "", str(params.get("tool_name", ""))) or "?"
+    never as markdown. The help text of an MCP server's tool is left out, with its block (#1680)."""
+    rid, description, name = (str(params.get(key, "")) for key in ("request_id", "description", "tool_name"))
+    tool, words = re.sub(r"[^\w.:-]", "", name) or "?", not of_mcp_server(name)
     args = preview(tool, str(params.get("input_preview", "")), credential)
 
     def text(most: int) -> str:
         """The DM with none of its three parts longer than `most`."""
         return "\n".join([
             f"{a2a.symbol(Mark.LOCK)} **Permission for `{_start(tool, most)}`?** · id `{rid}`",
-            _fenced(_start(description, most)),
+            *([_fenced(_start(description, most))] if words else []),
             _fenced(_start(args, min(most, PREVIEW_CHARS))),
             *([_how_to_answer(rid, pinned)] if how else []),
         ])
@@ -678,7 +714,15 @@ class Pending:
     out: bool = False  # the request was written to the bus: from here on the bridge may have it
     asked: asyncio.Event = field(default_factory=asyncio.Event)  # the request is over, answered or not
     again: tuple[str, str] | None = None  # a closing line (text, outcome) to send once more after it
+    # The NATS server's time when the prompt was added (RT-6.13 step 7): only an answer the server
+    # stamped later is one to this prompt, since Claude Code's ids come again. 0.0: not known.
+    since: float = 0.0
+    # The same when the bridge's answer came that names the post: a `yes <id>` as a message of its own is
+    # one to this prompt only when it is newer than that, since the person saw no DM before. 0.0: not known.
+    named: float = 0.0
+    said: set[str] = field(default_factory=set)  # the reasons a yes did not count that the person was told
     checking: asyncio.Lock = field(default_factory=asyncio.Lock)  # one signature at a time
+    crowded_out: bool = False  # closed by MAYBE_WAITING_MAX alone: it may still wait at the terminal
 
     def went_out(self) -> None:
         self.out = True
@@ -702,11 +746,13 @@ class Relay:
             self.lapsed.add(rid)
 
     def add(self, request_id: str, tool: str, *, to: str = "", name: str = "", pinned: bool = False,
-            offer: Offer | None = None) -> Pending:
-        """A prompt that is about to go out; its post is not known yet."""
+            offer: Offer | None = None, since: float = 0.0) -> Pending:
+        """A prompt that is about to go out; its post is not known yet. `since` is the NATS server's
+        time now, `at` the host's own for the 24 h."""
         self._expire()
         self.lapsed.discard(request_id)
-        made = self.pending[request_id] = Pending("", tool, time.time(), to, name, pinned=pinned, offer=offer)
+        made = self.pending[request_id] = Pending("", tool, time.time(), to, name, pinned=pinned, offer=offer,
+                                                  since=since)
         return made
 
     def get(self, request_id: str) -> Pending | None:
@@ -736,15 +782,30 @@ class Relay:
     async def settled(self, post_id: str, sender: str, request_id: str = "") -> None:
         """Waits until a prompt of this post is known or no request is out that could name it: one for a
         prompt to `sender`, with this id when the answer names one. The people's other messages wait
-        meanwhile, so not at all for a post that is known already."""
+        meanwhile, so not at all for a post that is known already. Without a post (a `yes <id>` as a
+        message of its own) it waits for the request of the prompt with that id alone."""
         for rid, pending in list(self.pending.items()):
             if self.for_post(post_id) is not None:
                 return
             if request_id in ("", rid) and pending.awaited_by(sender):
                 await pending.asked.wait()
 
+    def take_left(self, before: float = math.inf) -> dict[str, Pending]:
+        """The prompts of the main conversation asked before the person's new prompt, or all of its own at
+        the turn's end, now closed (RT-6.13 step 5): it waits at none of them any more. Of those that are
+        not surely its own (promptorigin.of_main) the newest MAYBE_WAITING_MAX stay."""
+        self._expire()
+        old = {r: p for r, p in self.pending.items() if p.at < before}
+        maybe = sorted((r for r, p in old.items() if not promptorigin.of_main(p.tool, p.at)), key=lambda r: old[r].at)
+        for rid in maybe[:-MAYBE_WAITING_MAX]:
+            old[rid].crowded_out = True
+        taken = {r: p for r, p in old.items() if r not in maybe[-MAYBE_WAITING_MAX:]}
+        for rid in taken:
+            del self.pending[rid]
+        return taken
+
     def take_all(self) -> dict[str, Pending]:
-        """Every open prompt, now closed: the turn ended (RT-6.13 step 5)."""
+        """Every open prompt, now closed: the turn ended and no subagent runs (RT-6.13 step 5)."""
         self._expire()
         taken, self.pending = self.pending, {}
         self.lapsed.clear()

@@ -379,6 +379,18 @@ def card(uid: str, post_id: str) -> dict[str, str]:
     return card_of(_all_cards(uid).get(post_id, ""))
 
 
+def signed_decision(uid: str, post_id: str) -> str:
+    """The decision of this bot's own ask as its full card carries it, and so as an approval
+    signs it (natsbus.card_block, #1692): what the agent reads and runs, never the post's form.
+    '' when the file does not keep the ask's whole wording."""
+    blob = _all_cards(uid).get(post_id, "")
+    if not (card_full(blob) or post_id in _whole):
+        return ""
+    from . import natsbus  # late: a hook reads this module without the NATS client
+
+    return natsbus.card_block(card_of(blob)["decision"], natsbus._UNBOUNDED) or ""
+
+
 def questions(uid: str) -> dict[str, str]:
     """The questions to the 👑 (RT-6.25), open or not: "<human> <0|1>" each,
     oldest first."""

@@ -9,6 +9,7 @@ import {
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
 import { CrownIcon } from "./icons"
+import { running } from "./gaps"
 import { MarkdownInline } from "./markdown"
 import "./Detail.css"
 
@@ -162,7 +163,7 @@ export function Detail({ api, card, ask, asks, stats = null, onClose, onFail, on
               <ul>
                 {others.map((a) => (
                   <li key={a.id}>
-                    <AskLink ask={a} onShow={onShowAsk} className="detail__ask-link">{a.need}</AskLink>
+                    <AskLink ask={a} onShow={onShowAsk} className="detail__ask-link">{running(a.need)}</AskLink>
                     <span className="muted nowrap">
                       {a.forMe && <span className="chip chip--for-me">for you</span>} {since(a.at)}
                     </span>

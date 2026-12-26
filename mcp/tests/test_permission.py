@@ -16,7 +16,7 @@ from mcp_types.version import HANDSHAKE_PROTOCOL_VERSIONS
 
 from choirbus.mmjson import post_of
 from choirbus.model import Me
-from choirbus import channel, permission, requests, server
+from choirbus import channel, permission, requests, promptrelay, server
 
 
 BOT = "b" * 26
@@ -621,10 +621,10 @@ def relay(monkeypatch):
     monkeypatch.delenv("CB_RESPONSIBLE_HUMAN", raising=False)
     c = _Client()
     monkeypatch.setattr(server, "_get_client", lambda: c)
-    monkeypatch.setattr(server, "_relay", permission.Relay())
+    monkeypatch.setattr(promptrelay, "_relay", permission.Relay())
     pusher = channel.Pusher()
     pusher.connection = _Conn()
-    monkeypatch.setattr(server, "_pusher", pusher)
+    monkeypatch.setattr(promptrelay, "_pusher", pusher)
     return c, pusher.connection
 
 
@@ -643,8 +643,8 @@ async def test_no_trusted_responsible_human_keeps_the_terminal(relay, monkeypatc
     responsible human who is not trusted gets nothing."""
     c, _ = relay
     monkeypatch.setenv("CB_RESPONSIBLE_HUMAN", "someone-else")
-    await server._permission_request(REQUEST)
-    assert c.posted == [] and server._relay.pending == {}
+    await promptrelay._permission_request(REQUEST)
+    assert c.posted == [] and promptrelay._relay.pending == {}
 
 
 @pytest.mark.anyio
@@ -713,9 +713,9 @@ def _lines():
 async def test_the_log_never_holds_the_description_or_the_input(logged):
     """RT-6.13 step 6: no description, no preview, no command, path or content
     in the log, whichever step wrote the line."""
-    await server._permission_request(SECRET_REQUEST)
+    await promptrelay._permission_request(SECRET_REQUEST)
     assert await server._push_intercept(_item("yes abcde"))
-    await server._permission_request(SECRET_REQUEST | {"request_id": "fghij", "tool_name": "Write",
+    await promptrelay._permission_request(SECRET_REQUEST | {"request_id": "fghij", "tool_name": "Write",
                                                        "input_preview": '{"file_path": "/r/.env", "content": "PW=x"}'})
     text = permission.log_path().read_text()
     assert text.count("\n") == 5

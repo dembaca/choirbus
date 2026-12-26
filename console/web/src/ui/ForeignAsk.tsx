@@ -308,7 +308,8 @@ export function ForeignBox(props: ForeignBoxProps) {
   const plan = usePlan(ask.foreign, me, data)
   const state = useForeignAnswer(props)
   const sending = useSendingFocus(state.busy)
-  const context = ask.context?.trim()
+  // the start is kept: an indented ``` there is text, and trimmed it would open a block (#1692)
+  const context = ask.context?.trimEnd()
   const ready = typeof plan === "object" ? plan : null
   return (
     <div className="asks__foreign" aria-label="Answer the request">
