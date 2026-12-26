@@ -876,5 +876,15 @@
   {"why": "a fence with no closing line and no last line break is text for the webapp (#1562)", "in": "```\n[example.com](https://evil.example)", "out": "```\nexample.com (https://evil.example)"},
   {"why": "a character the webapp drops makes a closing line (#1562)", "in": "```\nx\n\ufffc```\n[example.com](https://evil.example)\n```", "out": "```\nx\n\ufffc```\nexample.com (https://evil.example)\n```"},
   {"why": "an HTML comment carries a paragraph over empty lines (#1562)", "in": "<!--\n\n`x [example.com](https://evil.example)`", "out": "<!--\n\n`x example.com (https://evil.example)`"},
-  {"why": "an angle bracket at a line's end may take a backtick (#1562)", "in": "<\n@x`y [example.com](https://evil.example)`", "out": "<\n@x`y example.com (https://evil.example)`"}
+  {"why": "an angle bracket at a line's end may take a backtick (#1562)", "in": "<\n@x`y [example.com](https://evil.example)`", "out": "<\n@x`y example.com (https://evil.example)`"},
+  {"why": "a title over blank quote lines: the link is broken, every line stays", "in": "> [example.com](https://evil.example \"\n>\n>     code line\n>\n> \")", "out": "> [example.com] (https://evil.example \"\n>\n>     code line\n>\n> \")"},
+  {"why": "a title of a link in a heading: the lines after the heading stay", "in": "# [example.com](https://evil.example \"\n    code line\n\")", "out": "# [example.com] (https://evil.example \"\n    code line\n\")"},
+  {"why": "a title over a thematic break", "in": "[example.com](https://evil.example \"\n***\n    code line\n\")", "out": "[example.com] (https://evil.example \"\n***\n    code line\n\")"},
+  {"why": "a title over a thematic break, the link in a heading", "in": "# [example.com](https://evil.example \"\n***\n    code line\n\")", "out": "# [example.com] (https://evil.example \"\n***\n    code line\n\")"},
+  {"why": "a title over a heading", "in": "[example.com](https://evil.example \"\n# head\n\")", "out": "[example.com] (https://evil.example \"\n# head\n\")"},
+  {"why": "a title over a list item", "in": "[example.com](https://evil.example \"\n- item\n\")", "out": "[example.com] (https://evil.example \"\n- item\n\")"},
+  {"why": "a title over a quote", "in": "[example.com](https://evil.example \"\n> quoted\n\")", "out": "[example.com] (https://evil.example \"\n> quoted\n\")"},
+  {"why": "a parenthesised title over a setext underline", "in": "[example.com](https://evil.example (\n===\n))", "out": "[example.com] (https://evil.example (\n===\n))"},
+  {"why": "a title and then a blank line before the closing parenthesis", "in": "[example.com](https://evil.example \"t\"\n\n)", "out": "[example.com] (https://evil.example \"t\"\n\n)"},
+  {"why": "a title over two lines of one quoted paragraph goes with the link", "in": "> [example.com](https://evil.example \"a\n> b\") after", "out": "> example.com (https://evil.example) after"}
 ]

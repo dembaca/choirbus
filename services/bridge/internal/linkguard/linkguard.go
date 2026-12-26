@@ -476,6 +476,57 @@ func scan(r []rune, at func(*cursor) (int, string)) string {
 	return out.String()
 }
 
+var (
+	// endsParagraphRE: a line that ends the paragraph of a link running over it:
+	// blank (a blank quote line too), a heading, a thematic break, a setext
+	// underline or a list item. A code fence ends it too (fenceRE).
+	endsParagraphRE = regexp.MustCompile(`^(?:[ \t]*>)*(?:[ \t\r]*$| {0,3}(?:#{1,6}(?:[ \t\r]|$)` +
+		`|(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*|-+[ \t]*)\r?$` +
+		`|(?:[-+*]|1[.)])[ \t]+[^ \t\r\n]))`)
+	quoteMarksRE   = regexp.MustCompile(`^(?:[ \t]*>)*`)
+	openingMarksRE = regexp.MustCompile(`^(?:[ \t]*(?:>|[-+*]|[0-9]{1,9}[.)]))*[ \t]*`)
+	headingRE      = regexp.MustCompile(`^#{1,6}[ \t]`)
+)
+
+// spansParagraphEnd: what follows the label of the link r[at:end], from its
+// `]` at shut on, runs over something that ends the paragraph: the link opens in
+// a heading line, or a later line of it ends the paragraph or is quoted deeper
+// than the opening one.
+func spansParagraphEnd(r []rune, at, shut, end int) bool {
+	if !slices.Contains(r[shut:end], '\n') {
+		return false
+	}
+	first := at
+	for first > 0 && r[first-1] != '\n' {
+		first--
+	}
+	opening := lineAt(r, first)
+	marks := openingMarksRE.FindString(opening)
+	if headingRE.MatchString(opening[len(marks):]) {
+		return true
+	}
+	depth := strings.Count(marks, ">")
+	for i := shut; i < end; i++ {
+		if r[i] != '\n' {
+			continue
+		}
+		line := lineAt(r, i+1)
+		if endsParagraphRE.MatchString(line) || strings.Count(quoteMarksRE.FindString(line), ">") > depth {
+			return true
+		}
+	}
+	return false
+}
+
+// lineAt is the line that starts at from, without its line break.
+func lineAt(r []rune, from int) string {
+	to := from
+	for to < len(r) && r[to] != '\n' {
+		to++
+	}
+	return string(r[from:to])
+}
+
 // token is the one pass of _TOKEN, post ids aside (they change nothing without a
 // post URL): a link, code to leave alone, a bare URL.
 func (c *cursor) token() (int, string) {
@@ -485,7 +536,13 @@ func (c *cursor) token() (int, string) {
 	switch c.r[c.i] {
 	case '!', '[':
 		if l, ok := c.link(); ok {
-			if out := l.rewrite(); out != l.raw || !l.nested {
+			out := l.rewrite()
+			if out != l.raw && spansParagraphEnd(c.r, c.i, c.i+l.shut, c.i+l.n) {
+				// replacing it would drop the lines in its title: a blank after the
+				// label's `]` makes it no link, every other character stays
+				return l.shut + 1, string(c.r[c.i:c.i+l.shut+1]) + " "
+			}
+			if out != l.raw || !l.nested {
 				return l.n, out
 			}
 			c.again = l.n
@@ -573,6 +630,8 @@ type link struct {
 	raw   string
 	label string
 	dest  string
+	// shut is where the `]` after the label stands, from the link's start
+	shut int
 	// nested: a `[` stands inside, after its own. Mattermost may read a link there instead, so
 	// a link left as written is read on from inside.
 	nested bool
@@ -624,7 +683,7 @@ func (c *cursor) link() (link, bool) {
 	if c.badges[ls-1] {
 		label = ""
 	}
-	return link{n: d.end - c.i, raw: string(r[c.i:d.end]), label: label, dest: string(r[d.from:d.to]), nested: slices.Contains(r[ls:d.end], '[')}, true
+	return link{n: d.end - c.i, raw: string(r[c.i:d.end]), label: label, dest: string(r[d.from:d.to]), shut: end - c.i, nested: slices.Contains(r[ls:d.end], '[')}, true
 }
 
 // destination reads what follows a label's `]` at p: `(`, blanks, the

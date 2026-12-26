@@ -296,6 +296,15 @@ _WHITE = re.compile(r"(?:[^\S\n]|\n(?:[ \t]*+>)*+)*+")
 _BLANKS = " \t\n\v\f\r"  # what ends a destination for Mattermost
 # a line that opens a code block and so ends a paragraph
 _FENCE_LINE = re.compile(r"\n(?=(?: {0,3}>)* {0,3}(?:(?:[-+*]|1[.)])[ \t]+)?(?:```|~~~)[^`\n]*+(?:\n|\Z))")
+# A line that ends the paragraph of a link running over it: blank (a blank quote line too), a
+# heading, a thematic break, a setext underline or a list item. A code fence ends it too
+# (_FENCE_LINE: no link is read across one).
+_ENDS_PARAGRAPH = re.compile(r"(?:[ \t]*>)*(?:[ \t\r]*$| {0,3}(?:#{1,6}(?:[ \t\r]|$)"
+                             r"|(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|=+[ \t]*|-+[ \t]*)\r?$"
+                             r"|(?:[-+*]|1[.)])[ \t]+[^ \t\r\n]))", re.M)
+_QUOTE_MARKS = re.compile(r"(?:[ \t]*>)*")
+_OPENING_MARKS = re.compile(r"(?:[ \t]*(?:>|[-+*]|[0-9]{1,9}[.)]))*[ \t]*")
+_HEADING = re.compile(r"#{1,6}[ \t]")
 # an escape (skipped), a parenthesis or a blank
 _PAREN = re.compile(r"\\[!-/:-@\[-`{-~]|[() \t\n\v\f\r]")
 _ASCII_WHITE = re.compile(r"(?:[ \t\v\f\r]|\n(?:[ \t]*+>)*+)*+")
@@ -310,6 +319,7 @@ class _Link:
                  url: tuple[int, int], title: str | None) -> None:
         self.string, self._start, self._end = text, pre_start, end
         self.at, self.label_start = start, label[0]  # its `!` or `[`, and the label's first character
+        self.shut = text.rindex("]", label[0], url[0])  # the `]` after the label
         self._group = {"link": text[start:end], "label": text[label[0]:label[1]],
                        "url": text[url[0]:url[1]], "title": title,
                        "pre": text[pre_start:start] if pre_start < start else None}
@@ -676,12 +686,39 @@ def _pairs(text: str) -> dict[int, int]:
     return pairs
 
 
+def _spans_paragraph_end(text: str, link: _Link) -> bool:
+    """What follows the link's label, its title included, runs over something that ends the
+    paragraph: the link opens in a heading line, or a later line of it ends the paragraph
+    or is quoted deeper than the opening one."""
+    nl = text.find("\n", link.shut, link.end())
+    if nl < 0:
+        return False
+    marks = _OPENING_MARKS.match(text, text.rfind("\n", 0, link.at) + 1)
+    assert marks  # it matches the empty string
+    if _HEADING.match(text, marks.end()):
+        return True
+    depth = marks[0].count(">")
+    while nl >= 0:
+        quoted = _QUOTE_MARKS.match(text, nl + 1)
+        if _ENDS_PARAGRAPH.match(text, nl + 1) or (quoted and quoted[0].count(">") > depth):
+            return True
+        nl = text.find("\n", nl + 1, link.end())
+    return False
+
+
 def _judged(message: str, one: Callable[[Any], str], link: _Link) -> tuple[str, int]:
     """A link judged, and where to read on. Mattermost may read a link further in (a `[`
-    there), so one left as written is read on from inside."""
+    there), so one left as written is read on from inside.
+
+    A link to be replaced whose title runs over the end of a paragraph is not replaced as a
+    whole, which would drop the lines in the title: a blank after the label's `]` makes it no
+    link, every other character stays, and what follows is read as text."""
     out = one(link)
-    if out == message[link.start():link.end()] and message.find("[", link.label_start, link.end()) >= 0:
-        return message[link.start():link.at + 1], link.at + 1
+    if out == message[link.start():link.end()]:
+        if message.find("[", link.label_start, link.end()) >= 0:
+            return message[link.start():link.at + 1], link.at + 1
+    elif _spans_paragraph_end(message, link):
+        return message[link.start():link.shut + 1] + " ", link.shut + 1
     return out, link.end()
 
 
