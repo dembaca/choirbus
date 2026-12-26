@@ -164,9 +164,9 @@ line mentions; a reminder carries `ask_to` alone. The bridge posts the copy with
 card and the card's question after the mention, and keeps that one mention when the
 username is an active person's account; the three props never reach Mattermost. An ask that only a
 signed answer releases (a class of effect or host on a host that pins keys, RT-6.56) adds a fourth, `ask_signed` =
-`"1"` (0.132.0, [#1312](https://github.com/dembaca/choirbus/issues/1312)): the bridge ends the copy's text with a line
-holding the link to the ask in the console, offers no 👍 on the copy's card, and the prop does not reach Mattermost either (a bridge before 0.132.0 copies
-it into the post's hidden props and writes no line). A host's own ask about a held foreign request adds
+`"1"` (0.132.0, [#1312](https://github.com/dembaca/choirbus/issues/1312)): the bridge offers no 👍 on the copy's
+card and puts the link to the ask in the console there (under the text where the card has no `Answer` field), and the prop does not reach Mattermost either (a bridge before 0.132.0 copies
+it into the post's hidden props and writes no link). A host's own ask about a held foreign request adds
 `ask_request`, the held post's id (0.132.0, never a direct message's): the bridge shows that id, where the card has it as
 code, as a link called "the request" ([arc42 §6.15 step 7](arc42/06-runtime-view.md#615-references-as-links)); this prop does
 not reach Mattermost either. A post
