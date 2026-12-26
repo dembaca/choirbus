@@ -859,7 +859,7 @@ async def test_a_thumbs_down_more_than_five_seconds_before_the_go_is_dropped_and
     await p.thumb(ask, "-1", seq=601)
     assert await p.reactions() == []
     (line,) = [r.getMessage() for r in caplog.records if "older" in r.getMessage()]
-    assert line == (f"a 👎 on ask {ask} not told: 5250 ms older than its person's last other answer, "
+    assert line == (f"a no on ask {ask} not told: 5250 ms older than its person's last other answer, "
                     "more than the 5000 ms a no may be")
     assert "dembaca" not in line
     caplog.clear()
